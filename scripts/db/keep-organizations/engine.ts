@@ -44,7 +44,7 @@ export interface Plan {
   alreadyBroken: Record<string, number>;
   /** Names only: what is kept and also opens the server the copy came from. */
   alsoOpensTheSource: string[];
-  /** Memories of a kept owner that go because the Agent they are held for goes: without it they would be shared. */
+  /** Memories of a kept owner that go because the Agent they are held for, or customise, goes: without it more people could read them. */
   droppedHoldings: string[];
 }
 
@@ -52,7 +52,7 @@ const q = (name: string) => `"${name.replaceAll('"', '""')}"`;
 const lit = (s: string) => `'${s.replaceAll("'", "''")}'`;
 const set = (name: string) => `SELECT id FROM pg_temp.${q(`keep_${name}`)}`;
 
-export const inputDigest = (input: KeepInput) => createHash('sha256').update(JSON.stringify(Object.entries(input).sort(([a], [b]) => (a < b ? -1 : 1)))).digest('hex');
+export const inputDigest = (input: KeepInput) => createHash('sha256').update(JSON.stringify(Object.entries(input).map(([k, v]) => [k, Array.isArray(v) ? [...v].sort() : v]).sort(([a], [b]) => (a < b ? -1 : 1)))).digest('hex');
 
 /**
  * A row of `apps`, `agents` or `memories` whose owner stays. A CHECK on each of the three allows exactly one owner
@@ -165,9 +165,10 @@ const FOLLOWS = ['users', 'passkey_credentials'];
 /**
  * Nullable columns that must not be cleared, so the row goes with its target. A CHECK forbids it for the reporters. A
  * revision names the memory its text was written in: without it the text is read as the node's current memory's
- * (nodeRevisionRead.ts), so a node moved out of a memory that goes would show that memory's old text.
+ * (nodeRevisionRead.ts), so a node moved out of a memory that goes would show that memory's old text. An App key reads
+ * its own usage events that name no memory (resolvers.query.session.ts), and an event carries the node's address.
  */
-const GOES_WITH = [...['reporter_run_id', 'reporter_worker_id', 'reporter_app_key_id'].map((col) => `node_content_validation_reports.${col}`), 'node_revisions.memory_id'];
+const GOES_WITH = [...['reporter_run_id', 'reporter_worker_id', 'reporter_app_key_id'].map((col) => `node_content_validation_reports.${col}`), 'node_revisions.memory_id', 'usage_events.memory_id'];
 
 /** What a row can belong to: with such a column cleared, more people might see it. */
 const SCOPES = ['organizations', 'apps', 'agents', 'memories', 'scopes', 'channels'];
@@ -235,6 +236,8 @@ export async function buildKeepSets(c: Client, cat: Catalog, input: KeepInput): 
   if (fullOrgs.some((o) => !orgs.includes(o))) throw new KeepRefusal('fullPeopleOf names an organization that is not kept');
   if (!input.admins.length) throw new KeepRefusal('no administrator was named: nobody could manage the new server');
   if (!input.keepOrganizations.includes(input.serverOrganization)) throw new KeepRefusal('serverOrganization is not one of the organizations to keep');
+  const servers = (await c.query('SELECT id FROM hadron_server')).rowCount;
+  if (servers !== 1) throw new KeepRefusal(`expected one hadron_server row, found ${servers}`);
   const people = await named(c, 'users', [...new Set([...input.people, ...input.admins])]);
   const removed = await named(c, 'apps', input.removeApps);
   const uninstalled = await named(c, 'apps', input.uninstallApps);
@@ -248,30 +251,36 @@ export async function buildKeepSets(c: Client, cat: Catalog, input: KeepInput): 
   await fill(c, 'full_users', `SELECT id FROM users WHERE deleted_at IS NULL AND id IN (${ids(people)}
     UNION SELECT user_id FROM org_members WHERE deleted_at IS NULL AND organization_id IN (${ids(fullOrgs)})
     UNION SELECT user_id FROM app_members WHERE app_id IN (${theirApps})
-    UNION SELECT m.user_id FROM memory_members m JOIN memories g ON g.id = m.memory_id WHERE g.organization_id IN (${ids(fullOrgs)}) AND NOT ${isRemoved('g.app_id')}
-      AND NOT EXISTS (SELECT 1 FROM apps a WHERE a.id = g.app_id AND a.organization_id NOT IN (${ids(orgs)}))
     UNION SELECT id FROM users WHERE external_app_id IN (${theirApps}))`);
+  // A member of a memory that stays keeps their data, and with it their own Apps and Agents, on which more memories may
+  // stand. So round and round until nobody is added; the sets only grow.
+  const fullPeople = async () => Number((await c.query(`SELECT count(*) AS n FROM pg_temp.keep_full_users`)).rows[0].n);
+  for (let before = -1, now = await fullPeople(); now !== before; before = now, now = await fullPeople()) {
+    await fill(c, 'apps', `SELECT id FROM apps WHERE ${OWNER_STAYS} AND NOT ${isRemoved('id')}`);
+    // The Agents owned here, and everything a kept Agent, install or worker stands on.
+    await fill(c, 'agents', `WITH RECURSIVE need(id) AS (
+        SELECT id FROM agents WHERE ${OWNER_STAYS}
+        UNION SELECT agent_id FROM app_agents WHERE app_id IN (${set('apps')})
+        UNION SELECT agent_id FROM workers WHERE app_id IN (${set('apps')})
+        UNION SELECT b.id FROM need n CROSS JOIN LATERAL (
+          SELECT extends_agent_id FROM agents WHERE id = n.id AND extends_agent_id IS NOT NULL
+          UNION ALL SELECT imported_agent_id FROM agent_imports WHERE parent_agent_id = n.id) b(id)
+      ) SELECT id FROM need`);
+    await fill(c, 'memories', `SELECT id FROM memories WHERE ${OWNER_STAYS}
+        AND (app_id IS NULL OR app_id IN (${set('apps')})) AND (user_id IS NULL OR user_id IN (${set('full_users')}))
+        -- user_memory_of_agent_id hides a person's or session's holding from the App's team. Without its Agent it would be shared.
+        AND (user_memory_of_agent_id IS NULL OR class IN ('personal', 'private') OR user_memory_of_agent_id IN (${set('agents')}))
+        -- An install memory without its Agent is readable by every participant of the App (installMemory.ts, textAllowed).
+        AND (install_of_agent_id IS NULL OR install_of_agent_id IN (${set('agents')}))
+      UNION SELECT system_memory_id FROM agents WHERE id IN (${set('agents')})`);
+    await fill(c, 'full_users', `SELECT m.user_id FROM memory_members m JOIN memories g ON g.id = m.memory_id JOIN users u ON u.id = m.user_id
+      WHERE u.deleted_at IS NULL AND g.organization_id IN (${ids(fullOrgs)}) AND g.id IN (${set('memories')})`);
+  }
   if ((await c.query(`${ids(removed)} EXCEPT SELECT id FROM apps WHERE ${OWNER_STAYS}`)).rowCount) throw new KeepRefusal('removeApps names an App that goes anyway: its owner is not kept');
-  await fill(c, 'apps', `SELECT id FROM apps WHERE ${OWNER_STAYS} AND NOT ${isRemoved('id')}`);
   for (const [field, apps] of Object.entries({ keepCredentialsOfApps: credentialApps, uninstallApps: uninstalled })) {
     if ((await c.query(`${ids(apps)} EXCEPT ${set('apps')}`)).rowCount) throw new KeepRefusal(`${field} names an App that is not kept`);
   }
   await fill(c, 'credential_apps', ids(credentialApps));
-
-  // The Agents owned here, and everything a kept Agent, install or worker stands on.
-  await fill(c, 'agents', `WITH RECURSIVE need(id) AS (
-      SELECT id FROM agents WHERE ${OWNER_STAYS}
-      UNION SELECT agent_id FROM app_agents WHERE app_id IN (${set('apps')})
-      UNION SELECT agent_id FROM workers WHERE app_id IN (${set('apps')})
-      UNION SELECT b.id FROM need n CROSS JOIN LATERAL (
-        SELECT extends_agent_id FROM agents WHERE id = n.id AND extends_agent_id IS NOT NULL
-        UNION ALL SELECT imported_agent_id FROM agent_imports WHERE parent_agent_id = n.id) b(id)
-    ) SELECT id FROM need`);
-  await fill(c, 'memories', `SELECT id FROM memories WHERE ${OWNER_STAYS}
-      AND (app_id IS NULL OR app_id IN (${set('apps')})) AND (user_id IS NULL OR user_id IN (${set('full_users')}))
-      -- user_memory_of_agent_id hides a person's or session's holding from the App's team. Without its Agent it would be shared.
-      AND (user_memory_of_agent_id IS NULL OR class IN ('personal', 'private') OR user_memory_of_agent_id IN (${set('agents')}))
-    UNION SELECT system_memory_id FROM agents WHERE id IN (${set('agents')})`);
 
   const foreign = (await c.query(
     `SELECT 'agent ' || urn AS name FROM agents WHERE id IN (${set('agents')}) AND NOT ${OWNER_STAYS}
@@ -377,7 +386,7 @@ export async function makePlan(c: Client, cat: Catalog, input: KeepInput): Promi
   )).rows.map((r) => r.name as string);
   const droppedHoldings = (await c.query(
     `SELECT urn AS name FROM memories WHERE ${OWNER_STAYS} AND (app_id IS NULL OR app_id IN (${set('apps')}))
-        AND class NOT IN ('personal', 'private') AND user_memory_of_agent_id IS NOT NULL AND id NOT IN (${set('memories')}) ORDER BY 1`,
+        AND class NOT IN ('personal', 'private') AND COALESCE(user_memory_of_agent_id, install_of_agent_id) IS NOT NULL AND id NOT IN (${set('memories')}) ORDER BY 1`,
   )).rows.map((r) => r.name as string);
   const alreadyBroken = await broken(c, cat, (t) => keepWhere(cat, t));
   const body = { tables, people: { full, stubs: tables.users.keep - full }, lostLinks, alreadyBroken, alsoOpensTheSource, droppedHoldings };

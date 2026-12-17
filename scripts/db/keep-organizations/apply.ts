@@ -1,6 +1,6 @@
 /** The guards, the clean-up of kept rows, the check and the two runs of the keep-organizations tool (epic #7095). */
 import { Client } from 'pg';
-import { broken, buildKeepSets, type Catalog, type KeepInput, KeepRefusal, keepWhere, makePlan, type Plan, readCatalog, removeTheRest } from './engine.js';
+import { broken, buildKeepSets, type Catalog, type KeepInput, KeepRefusal, makePlan, type Plan, readCatalog, removeTheRest } from './engine.js';
 import { RULES } from './rules.js';
 
 export const MARKER = '_keep_organizations_copy';
@@ -46,8 +46,11 @@ export async function refuseOtherSessions(c: Client): Promise<void> {
   if (others) throw new KeepRefusal(`${others} other session(s) are connected to this database`);
 }
 
-/** The keep sets are id lists: in memory each is one hash, beyond work_mem they are read again for every row. */
-const ROOM = `SET LOCAL work_mem = '1GB'`;
+/**
+ * The keep sets are id lists: in memory each is one hash, beyond work_mem they are read again for every row. A time limit
+ * set on the role or the database must not stop a long run half way.
+ */
+const ROOM = `SET LOCAL work_mem = '1GB'; SET LOCAL statement_timeout = 0; SET LOCAL idle_in_transaction_session_timeout = 0`;
 
 /**
  * Begin with every table locked BEFORE the snapshot is taken. REPEATABLE READ fixes the snapshot at the first query, and
@@ -129,7 +132,7 @@ export async function apply(url: string, input: KeepInput, planHash: string, saf
       await recount(c);
       await c.query('SET CONSTRAINTS ALL IMMEDIATE');
       for (const t of cat.tables) await c.query(`ALTER TABLE ${q(t)} ENABLE TRIGGER USER`);
-      const wrong = [...(await countsDiffer(c, cat, now)), ...(await newlyBroken(c, cat, now)), ...(await findings(c, cat, input))];
+      const wrong = [...(await countsDiffer(c, cat, now)), ...(await newlyBroken(c, cat, now.alreadyBroken)), ...(await findings(c, cat, input))];
       if (wrong.length) throw new KeepRefusal(`the result does not pass the check, nothing was changed:\n${wrong.join('\n')}`);
       // The marker is for one run. What becomes a server must not still say that it may be cut down.
       await c.query(`DROP TABLE public.${MARKER}`);
@@ -174,8 +177,7 @@ async function quiet(c: Client, input: KeepInput): Promise<void> {
   await c.query(`UPDATE apps SET uninstalled_at = COALESCE(uninstalled_at, now()) WHERE urn = ANY ($1::text[]) AND deleted_at IS NULL`, [input.uninstallApps]);
   await c.query(`UPDATE sessions SET ended_at = now(), end_reason = 'ended' WHERE ended_at IS NULL AND app_id IN (SELECT id FROM apps WHERE uninstalled_at IS NOT NULL)`);
 
-  const servers = await c.query(`UPDATE hadron_server SET url = $1, organization_id = (SELECT id FROM organizations WHERE urn = $2), last_heartbeat_at = NULL`, [input.serverUrl, input.serverOrganization]);
-  if (servers.rowCount !== 1) throw new KeepRefusal(`expected one hadron_server row, found ${servers.rowCount}`);
+  await c.query(`UPDATE hadron_server SET url = $1, organization_id = (SELECT id FROM organizations WHERE urn = $2), last_heartbeat_at = NULL`, [input.serverUrl, input.serverOrganization]);
 }
 
 /** What an empty account keeps. Every other column of `users` is cleared, so a new personal column is cleared too. */
@@ -208,10 +210,10 @@ async function countsDiffer(c: Client, cat: Catalog, p: Plan): Promise<string[]>
 }
 
 /** A column without a foreign key may only name a missing row where it already did before the wipe. */
-async function newlyBroken(c: Client, cat: Catalog, p: Plan): Promise<string[]> {
+async function newlyBroken(c: Client, cat: Catalog, before: Plan['alreadyBroken']): Promise<string[]> {
   return Object.entries(await broken(c, cat, () => 'true'))
-    .filter(([link, n]) => n > (p.alreadyBroken[link] ?? 0))
-    .map(([link, n]) => `${link} names a missing row: ${n}, before the wipe ${p.alreadyBroken[link] ?? 0}`);
+    .filter(([link, n]) => n > (before[link] ?? 0))
+    .map(([link, n]) => `${link} names a missing row: ${n}, before the wipe ${before[link] ?? 0}`);
 }
 
 /**
@@ -247,6 +249,7 @@ export async function findings(c: Client, cat: Catalog, input: KeepInput): Promi
     ['signature stamps of the source server', `SELECT count(*) AS n FROM node_signatures WHERE num_nonnulls(ceremony_stamp, stamp_key_id) > 0`],
     ['enabled schedules', `SELECT count(*) AS n FROM agent_schedules WHERE enabled`],
     ['open runs', `SELECT count(*) AS n FROM app_runs WHERE status IN ('PENDING', 'RUNNING')`],
+    ['memories whose node total is wrong', `SELECT count(*) AS n FROM memories m LEFT JOIN memory_node_totals s ON s.memory_id = m.id LEFT JOIN (SELECT memory_id, count(*) AS live FROM nodes WHERE deleted_at IS NULL GROUP BY 1) n ON n.memory_id = m.id WHERE COALESCE(s.live_nodes, 0) <> COALESCE(n.live, 0)`],
     ['usable passkeys', `SELECT count(*) AS n FROM passkey_credentials WHERE revoked_at IS NULL`],
   ] as const) await count(label, sql);
   const named = [...new Set([...input.people, ...input.admins])];
@@ -267,14 +270,13 @@ export async function findings(c: Client, cat: Catalog, input: KeepInput): Promi
 export async function check(url: string, input: KeepInput, safety: Safety, alreadyBroken: Plan['alreadyBroken'] = {}): Promise<string[]> {
   return connected(url, async (c) => {
     await refuseServing(c, safety);
-    await c.query('BEGIN READ ONLY');
+    await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     try {
+      await c.query(ROOM);
       const cat = await readCatalog(c);
-      return [...(await newlyBroken(c, cat, { alreadyBroken } as Plan)), ...(await findings(c, cat, input))];
+      return [...(await newlyBroken(c, cat, alreadyBroken)), ...(await findings(c, cat, input))];
     } finally {
       await c.query('ROLLBACK').catch(() => {});
     }
   });
 }
-
-export { KeepRefusal, keepWhere };

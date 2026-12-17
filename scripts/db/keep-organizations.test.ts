@@ -209,6 +209,44 @@ describe('keep-organizations: the wipe', () => {
     await cutDown();
     expect(await column(`SELECT handle AS v FROM users ORDER BY 1`)).toEqual(['both', 'cara', 'guest', 'mate', 'owner', 'reader', 'removed-staff']);
   });
+  it('empties the members of a memory of a kept organization that goes itself, and keeps those of one that stays through another member', async () => {
+    await sql(url, `INSERT INTO users (id, handle, email, updated_at) VALUES ('held', 'held', 'h@x.test', now()), ('guest', 'guest', 'g@x.test', now()), ('first', 'first', 'f@x.test', now()), ('second', 'second', 's@x.test', now()),
+        ('basemate', 'basemate', 'b@x.test', now()), ('quit', 'quit', 'q@x.test', now());
+      UPDATE users SET deleted_at = now() WHERE id = 'quit';
+      INSERT INTO agents (id, urn, name, owner_user_id, visibility, type) VALUES ('first-agent', 'first:agent', 'F', 'first', 'PERSONAL', 'ASSISTANT');
+      INSERT INTO apps (id, name, urn, owner_user_id) VALUES ('a-eve', 'E', 'eve:app', 'eve');
+      INSERT INTO memories (id, name, urn, class, organization_id, app_id, user_memory_of_agent_id, updated_at) VALUES ('g-held', 'g', 'client.test:held', 'group', 'client', 'a-client', 'gone-agent', now()),
+        ('g-eve', 'g', 'client.test:at-eve', 'group', 'client', 'a-eve', NULL, now()), ('g-one', 'g', 'client.test:one', 'group', 'client', NULL, NULL, now()), ('g-two', 'g', 'client.test:two', 'group', 'client', 'a-client', 'first-agent', now());
+      INSERT INTO memory_members (memory_id, user_id, role) VALUES ('g-held', 'held', 'reader'), ('g-eve', 'guest', 'reader'), ('g-one', 'first', 'reader'), ('g-two', 'second', 'reader'), ('am-base', 'basemate', 'reader'), ('g-one', 'quit', 'reader');
+      UPDATE nodes SET updated_by = 'basemate' WHERE id = 'n-k-client'; UPDATE nodes SET updated_by = 'quit' WHERE id = 'n-s-child';
+      UPDATE agent_tasks SET created_by = 'held', updated_by = 'guest' WHERE id = 't-client'`);
+    expect((await cutDown()).droppedHoldings).toEqual(['client.test:held']);
+    expect(await column(`SELECT handle AS v FROM users ORDER BY 1`)).toEqual(['both', 'cara', 'first', 'owner', 'removed-basemate', 'removed-guest', 'removed-held', 'removed-quit', 'removed-staff', 'second']);
+    expect(await column(`SELECT id AS v FROM memories WHERE class = 'group' ORDER BY 1`)).toEqual(['g-one', 'g-two']);
+  });
+  it('drops an install memory whose Agent goes, and the usage events of a memory that goes', async () => {
+    await sql(url, `INSERT INTO memories (id, name, urn, class, organization_id, app_id, is_install_memory, install_of_agent_id, updated_at) VALUES
+        ('in-kept', 'i', 'client.test:in-kept', 'system', 'client', 'a-client', true, 'child', now()), ('in-lost', 'i', 'client.test:in-lost', 'system', 'client', 'a-client', true, 'gone-agent', now()), ('in-old', 'i', 'client.test:in-old', 'system', 'client', 'a-client', true, NULL, now());
+      INSERT INTO usage_events (id, type, organization_id, app_id, app_key_id, user_id, memory_id, node_loc) VALUES ('ue-kept', 'node_read', 'client', 'a-client', 'key-client', 'cara', 'k-client', 'x'), ('ue-lost', 'node_read', 'client', 'a-client', 'key-client', 'cara', 'k-gone', 'x')`);
+    expect((await cutDown()).droppedHoldings).toEqual(['client.test:in-lost']);
+    expect(await column(`SELECT id AS v FROM memories WHERE is_install_memory ORDER BY 1`)).toEqual(['in-kept', 'in-old']);
+    expect(await column('SELECT id AS v FROM usage_events ORDER BY 1')).toEqual(['ue-kept', 'us-client']);
+  });
+  it('takes only the lost id out of a list, in the order it had', async () => {
+    await sql(url, `INSERT INTO channels (id, memory_id, loc, name, chat_root_node_id) VALUES ('c1', 'k-client', 'c1', 'C', 'n-k-client'), ('c2', 'k-gone', 'c2', 'C', 'n-k-gone'), ('c3', 's-child', 'c3', 'C', 'n-s-child');
+      INSERT INTO tickers (id, app_id, name, slug, tick_code, cadence_seconds, channel_ids, owner_user_id) VALUES ('tick', 'a-client', 'T', 't', 'tick.t', 60, ARRAY['c3', 'c2', 'c1'], 'cara')`);
+    expect((await cutDown()).lostLinks['tickers.channel_ids > channels']).toBe(1);
+    expect(await sql(url, 'SELECT channel_ids FROM tickers')).toEqual([{ channel_ids: ['c3', 'c1'] }]);
+  });
+  it('sets the node totals to the live nodes, whatever they were, and the check sees one that is wrong', async () => {
+    await sql(url, `UPDATE nodes SET deleted_at = now() WHERE id = 'n-s-root'; UPDATE memory_node_totals SET live_nodes = 77 WHERE memory_id = 'k-client'`);
+    await cutDown();
+    expect(await sql(url, `SELECT memory_id AS m, live_nodes::int AS n FROM memory_node_totals ORDER BY 1`)).toEqual(
+      [['am-base', 0], ['k-client', 1], ['pm-cara', 1], ['s-child', 1], ['s-personal', 1], ['s-root', 0]].map(([m, n]) => ({ m, n })));
+    expect(await column('SELECT count(*)::text AS v FROM memory_node_pending')).toEqual(['0']);
+    await sql(url, `UPDATE memory_node_totals SET live_nodes = 2 WHERE memory_id = 'k-client'`);
+    expect((await check(url, INPUT, SAFE)).join()).toContain('node total is wrong: 1');
+  });
   it('empties a deleted account, also one that still has a membership and personal data', async () => {
     await sql(url, `UPDATE users SET deleted_at = now() WHERE id IN ('cara', 'both')`);
     await cutDown();
@@ -295,8 +333,8 @@ describe('keep-organizations: the guards', () => {
       await expect(act({ ...SAFE, confirm: 'hadron' })).rejects.toThrow('typed database name');
     }
   });
-  it('takes the same input in another order of its fields as the same plan', async () => {
-    const turned = Object.fromEntries(Object.entries(INPUT).reverse()) as unknown as KeepInput;
+  it('takes the same input in another order of its fields and names as the same plan', async () => {
+    const turned = Object.fromEntries(Object.entries(INPUT).map(([k, v]) => [k, Array.isArray(v) ? [...v].reverse() : v]).reverse()) as unknown as KeepInput;
     expect((await plan(url, turned, SAFE)).hash).toBe((await plan(url, INPUT, SAFE)).hash);
   });
   it('refuses a plan that has changed, and a trigger that is off', async () => {
@@ -322,7 +360,7 @@ describe('keep-organizations: the guards', () => {
     expect(await column('SELECT id AS v FROM node_content_validation_reports')).toEqual(['rep-key-client']);
     expect(await column('SELECT id AS v FROM served_prompts')).toEqual(['sp-n-k-client']);
   });
-  it('drops a snapshot grant to a webhook, for every webhook goes', async () => {
+  it('drops a snapshot grant to a webhook, because every webhook goes', async () => {
     await sql(url, `INSERT INTO app_automation_team_snapshot_grants (id, app_id, trigger_kind, trigger_id, granted_by) VALUES ('g-sch', 'a-client', 'SCHEDULE', 'sch', 'cara'), ('g-hook', 'a-client', 'WEBHOOK', 'wh', 'cara')`);
     await cutDown();
     expect(await column('SELECT id AS v FROM app_automation_team_snapshot_grants')).toEqual(['g-sch']);
@@ -345,6 +383,9 @@ describe('keep-organizations: the guards', () => {
       expect(command(url, 'plan', join(dir, 'broken.json'), safe).stderr).toContain('broken.json: not valid JSON');
       const failed = command(at('no_such_database'), 'plan', good, safe);
       expect([failed.status, failed.stdout, failed.stderr.trim()]).toEqual([1, '', 'failed: error code=3D000']);
+      expect(command(url, 'plan', file('proto.json', { ...INPUT, constructor: [] }), safe).stderr).toContain('unknown: constructor');
+      for (const read of [good, safe]) expect(command(url, 'plan', good, safe, read).stderr).toContain('is the input or the safety file');
+      expect(JSON.parse(readFileSync(good, 'utf8'))).toEqual(INPUT);
       writeFileSync(join(dir, 'plan.json'), 'old', { mode: 0o644 });
       const planned = command(url, 'plan', good, safe, join(dir, 'plan.json'));
       expect(statSync(join(dir, 'plan.json')).mode & 0o777).toBe(0o600);
@@ -408,6 +449,15 @@ describe('keep-organizations: the guards', () => {
     await sql(url, `ALTER TABLE users ADD COLUMN badge text NOT NULL DEFAULT 'x'`);
     await expect(check(url, INPUT, SAFE)).rejects.toThrow('users.badge');
   });
+  it('plan refuses a database with two server rows', async () => {
+    await sql(url, `INSERT INTO hadron_server (id, url) VALUES ('srv2', 'https://second.test')`);
+    await expect(plan(url, INPUT, SAFE)).rejects.toThrow('one hadron_server row, found 2');
+  });
+  it('is not stopped by a time limit on the database', async () => {
+    await sql(url, `CREATE FUNCTION slow() RETURNS boolean LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1.5); RETURN true; END $$;
+      ALTER TABLE memory_node_totals ADD CONSTRAINT slow CHECK (memory_id <> 'k-client' OR slow()) NOT VALID; ALTER DATABASE ${NAME} SET statement_timeout = '1s'`);
+    await cutDown();
+  });
   it('refuses a second mark, a table without a rule, and a server organization that goes', async () => {
     await markCopy(url, SAFE);
     await expect(markCopy(url, SAFE)).rejects.toThrow('marker already');
@@ -420,10 +470,11 @@ describe('keep-organizations: the guards', () => {
     await expect(plan(url, INPUT, SAFE)).rejects.toThrow('nobody has decided that it does not: node_edge_marks.audience_app_id, sessions.only_memory_id');
   });
   it('rolls everything back, triggers included, when the work fails half way', async () => {
-    await sql(url, `INSERT INTO hadron_server (id, url) VALUES ('srv2', 'https://second.test')`);
+    // The totals are written after every delete.
+    await sql(url, `ALTER TABLE memory_node_totals ADD CONSTRAINT stays_as_it_is CHECK (live_nodes < 0) NOT VALID`);
     const p = await plan(url, INPUT, SAFE);
     await markCopy(url, SAFE);
-    await untouched(() => apply(url, INPUT, p.hash, SAFE), 'one hadron_server row');
+    await untouched(() => apply(url, INPUT, p.hash, SAFE), 'stays_as_it_is');
     expect(await column(`SELECT count(*)::text AS v FROM pg_trigger WHERE tgenabled <> 'O' AND NOT tgisinternal`)).toEqual(['0']);
   });
   it('the check finds a person the wipe forgot, whatever their account looks like, and a named person who is missing', async () => {
@@ -514,6 +565,7 @@ describe('keep-organizations: every table', () => {
       keepCredentialsOfApps: ['apps-keep'], serverOrganization: 'organizations-keep', serverUrl: 'https://new.test',
     };
     const p = await plan(url, input, SAFE);
+    // Taken from the rules, so this proves the engine. Whether a rule is right is for the rehearsal above.
     const expected = Object.fromEntries(tables.map((t) => [t, RULES[t] === 'none' ? 0 : t === 'hadron_server' ? 1 : RULES[t] === 'all' ? 2 : 1]));
     // The shared tables keep both rows, and one of them names the other side's person: an empty account.
     expected.users = 2;

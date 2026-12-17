@@ -65,7 +65,7 @@ const CLEARED_IS_SAFE: Readonly<Record<string, string>> = {
   'memories.app_id': 'judged when the keep sets are filled',
   'memories.user_memory_of_agent_id': 'judged when the keep sets are filled; a personal memory leaves the App with it',
   'memories.shared_memory_of_agent_id': 'says which Agent finds the memory, not who may read it',
-  'memories.install_of_agent_id': 'may be empty on an install memory; the App still owns it',
+  'memories.install_of_agent_id': 'judged when the keep sets are filled: the memory goes with its Agent',
   'agents.system_memory_id': 'always kept with its Agent',
   'agents.extends_agent_id': 'always kept with its Agent',
   'apps.default_channel_id': 'a default',
@@ -86,7 +86,6 @@ const CLEARED_IS_SAFE: Readonly<Record<string, string>> = {
   'sessions.selected_scope_id': 'a selection, authorized again on every use',
   'agent_schedules.scope_id': "empty is the App's own scope, and every schedule is switched off",
   'tickers.channel_ids': 'empty is the channels the worker watches already; not a grant',
-  'usage_events.memory_id': 'context of a count; the organization or App decides who reads it',
 };
 /** Who did something. */
 const ACTOR = /(_by|^actor|^reporter)_agent_id$/;

@@ -24,9 +24,9 @@
  *
  * Exit codes: 0 done, 1 refused, failed or the check found something, 2 usage.
  */
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { apply, check, KeepRefusal, markCopy, plan, type Safety } from './keep-organizations/apply.js';
-import { inputDigest, type KeepInput } from './keep-organizations/engine.js';
+import { readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { apply, check, markCopy, plan, type Safety } from './keep-organizations/apply.js';
+import { inputDigest, type KeepInput, KeepRefusal } from './keep-organizations/engine.js';
 
 function readJson(path: string): unknown {
   let text: string;
@@ -49,7 +49,7 @@ function read<T extends object>(path: string, shape: Record<keyof T & string, 't
   const wrong = [
     ...Object.entries<string>(shape).filter(([k, kind]) =>
       kind === 'text' ? typeof value[k] !== 'string' || !value[k] : !Array.isArray(value[k]) || !(value[k] as unknown[]).every((x) => typeof x === 'string')).map(([k]) => k),
-    ...Object.keys(value).filter((k) => !(k in shape)),
+    ...Object.keys(value).filter((k) => !Object.hasOwn(shape, k)),
   ];
   if (wrong.length) throw new KeepRefusal(`${path}: missing, mistyped or unknown: ${wrong.join(', ')}`);
   return value as T;
@@ -94,6 +94,12 @@ async function main(argv: string[]): Promise<number> {
     for (const f of found) console.log(f);
     console.log(found.length ? `check FAILED: ${found.length} finding(s)` : 'check passed');
     return found.length ? 1 : 0;
+  }
+  if (verb === 'plan' && rest[2]) {
+    // An existing plan file is replaced, so it must not be one of the two files that were just read.
+    let old: string | null = null;
+    try { old = realpathSync(rest[2]); } catch { /* a new file */ }
+    if (old && [rest[0], rest[1]].some((path) => realpathSync(path) === old)) throw new KeepRefusal(`${rest[2]}: is the input or the safety file, and the plan would replace it`);
   }
   const p = verb === 'plan' ? await plan(url, input, safety) : await apply(url, input, rest[2], safety);
   if (verb === 'plan' && rest[2]) {
