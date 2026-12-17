@@ -1,4 +1,4 @@
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context } from './resolvers.helpers.js';
 
 /**
  * #3867: one request's field-resolver lookups raised in the current tick, served together. Keyed by the Context OBJECT

@@ -585,11 +585,18 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // else. An App is named only when the caller may see it; any other row has `app: null` and its attacher withheld. Every row carries an opaque
 // `linkHandle`, and `detachMemoryFromApp` takes it as `linkHandle: String` in place of `appRef` (exactly one of the two, else
 // BAD_USER_INPUT; `appRef` is now optional in the SDL, its behaviour unchanged). No migration.
-// 0.98.0 — ADDITIVE (GraphQL and MCP) (#5961, cor:api:020:01; Holger's QCE answer B): `ServerInfo.commit` and a `commit:` line
+// 0.98.0 — BREAKING (SDL removal, no alias) (#271, Holger's answer A to QJB, 2026-12-15): `Query.agentAIConfig`,
+// `Query.appAIConfig` and `Mutation.updateAgentAIConfig` are removed. A client that still sends one gets a GraphQL
+// validation error. Read a credential with `resolveAIConfig` and write one with `createAiServiceConfig` /
+// `updateAiServiceConfig`. These are not drop-in: `resolveAIConfig` walks App, Agent, Org, then server rather than
+// reading one row, and throws `NoAiConfigAvailableError` where the old reads answered null; the two writers create
+// and update separately where `updateAgentAIConfig` did either. `clearAgentAIConfig` (cor:dmo:050:13), the
+// `updateApp` AI arguments and the Agent/App AI fields are unchanged. No migration.
+// 0.99.0 — ADDITIVE (GraphQL and MCP) (#5961, cor:api:020:01; Holger's QCE answer B): `ServerInfo.commit` and a `commit:` line
 // on `hadron_server_info`, the 40-hex SHA the image was built from (the `HADRON_COMMIT_SHA` build argument), for a signed-in
 // caller (a person or a key) only; anonymous, unset or malformed answers null (MCP: `none`). Identifies a build, never a feature:
 // test capability tokens, not the commit. No migration.
-export const HADRON_SERVER_VERSION = '0.98.0';
+export const HADRON_SERVER_VERSION = '0.99.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

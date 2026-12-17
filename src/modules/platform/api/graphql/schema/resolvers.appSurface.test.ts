@@ -3,7 +3,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
  * Phase 3a-2 (US3) of the Station -> App migration: GraphQL App-shaped
  * surface tests.
  *
- * Covers the new App-shaped queries (myApp, myApps, appNodes, appAIConfig,
+ * Covers the new App-shaped queries (myApp, myApps, appNodes,
  * appKeys), the new field resolvers (App.hasAiApiKey, App.agentSubscriptions,
  * AppAgentSub.agent), and the extensions to createApp / updateApp /
  * addAgentToApp that absorb Station fields and AppAgent role /
@@ -1515,56 +1515,6 @@ describe('appNodes', () => {
 });
 
 // ---------------------------------------------------------------------------
-// appAIConfig
-// ---------------------------------------------------------------------------
-
-describe('appAIConfig', () => {
-  it('returns null when the App has no AI provider configured', async () => {
-    const created = await resolvers.Mutation.createApp(
-      {},
-      { orgRef: orgId, agentRef: agentId, name: 'No AI Config' },
-      adminCtx(),
-    );
-    const cfg = await resolvers.Query.appAIConfig({}, { appRef: created.id }, adminCtx());
-    expect(cfg).toBeNull();
-  });
-
-  it('returns decrypted provider/model/apiKey when configured', async () => {
-    const created = await resolvers.Mutation.createApp(
-      {},
-      {
-        orgRef: orgId,
-        agentRef: agentId,
-        name: 'Configured',
-        aiProvider: 'anthropic',
-        aiModel: 'claude-sonnet-4-20250514',
-        aiApiKey: 'sk-real',
-      },
-      adminCtx(),
-    );
-    const cfg = await resolvers.Query.appAIConfig({}, { appRef: created.id }, adminCtx());
-    expect(cfg).not.toBeNull();
-    expect(cfg!.provider).toBe('anthropic');
-    expect(cfg!.model).toBe('claude-sonnet-4-20250514');
-    expect(cfg!.apiKey).toBe('sk-real');
-  });
-
-  it('rejects non-org-admin callers (Forbidden)', async () => {
-    const created = await resolvers.Mutation.createApp(
-      {},
-      { orgRef: orgId, agentRef: agentId, name: 'Locked', aiProvider: 'anthropic', aiModel: 'm', aiApiKey: 'k' },
-      adminCtx(),
-    );
-    const otherUser = await db.user.create({
-      data: { githubId: 9999, githubUsername: 'other', roles: ['READER'] },
-    });
-    await expect(
-      resolvers.Query.appAIConfig({}, { appRef: created.id }, ctx({ userId: otherUser.id })),
-    ).rejects.toThrow();
-  });
-});
-
-// ---------------------------------------------------------------------------
 // appKeys
 // ---------------------------------------------------------------------------
 
@@ -1767,7 +1717,7 @@ describe('007-entity-id-or-urn — App ops accept ID or URN', () => {
     expect(result.rawKey).toMatch(/^hdr_app_[0-9a-f]{64}$/);
   });
 
-  it('appNodes / appAIConfig / appKeys accept URN as appRef', async () => {
+  it('appNodes / appKeys accept URN as appRef', async () => {
     const created = await resolvers.Mutation.createApp(
       {},
       { orgRef: orgId, agentRef: agentId, name: 'urn-reads', aiProvider: 'anthropic', aiModel: 'claude-opus-4-6', aiApiKey: 'sk-test' },
@@ -1780,10 +1730,6 @@ describe('007-entity-id-or-urn — App ops accept ID or URN', () => {
     // appNodes — empty, but the call should succeed.
     const nodes = await resolvers.Query.appNodes({}, { appRef: stored.urn }, adminCtx());
     expect(Array.isArray(nodes)).toBe(true);
-
-    const cfg = await resolvers.Query.appAIConfig({}, { appRef: stored.urn }, adminCtx());
-    expect(cfg?.provider).toBe('anthropic');
-    expect(cfg?.apiKey).toBe('sk-test');
 
     const keys = await resolvers.Query.appKeys({}, { appRef: stored.urn }, adminCtx());
     expect(Array.isArray(keys)).toBe(true);

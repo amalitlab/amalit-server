@@ -13,6 +13,7 @@
  * records in the event stream: never the content, which may describe sensitive scheduling.
  */
 import { assertNoReservedJsonKey } from '../../../../shared/lib/jsonKeyReserved.js';
+import { canonicalJson } from '../../../../shared/lib/canonicalJson.js';
 import { createHash } from 'node:crypto';
 import { GraphQLError } from 'graphql';
 import Ajv from 'ajv';
@@ -54,15 +55,8 @@ export type PropertiesFingerprint = { bytes: number; sha256: string };
 
 const refusal = (code: string, message: string) => new GraphQLError(message, { extensions: { code } });
 
-/** Compact JSON with object keys in code-unit order at every depth: the one spelling a size and a hash are taken of. */
-export function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
-  if (value !== null && typeof value === 'object') {
-    const o = value as Record<string, unknown>;
-    return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(o[k])}`).join(',')}}`;
-  }
-  return JSON.stringify(value);
-}
+// #6153: `canonicalJson` lives in `shared/lib/canonicalJson.ts`; it is re-exported for the files that take it from here.
+export { canonicalJson };
 
 export function propertiesFingerprint(value: unknown): PropertiesFingerprint {
   const text = canonicalJson(value);
