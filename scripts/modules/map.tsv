@@ -3630,6 +3630,7 @@ src/modules/team/lib/agentTasks/hosts.ts	team
 src/modules/team/lib/agentTasks/relaunchStuck.ts	team
 src/modules/team/lib/agentTasks/relaunchStuck5704.test.ts	team
 src/modules/team/lib/agentTasks/relaunchStuckReason5870.test.ts	team
+src/modules/team/lib/agentTasks/stallPassCost7092.test.ts	team
 src/modules/team/lib/agentTasks/sweepRuns.ts	team
 src/modules/team/lib/agentTasks/teamDark.ts	team
 src/modules/team/lib/agentTasks/teamDark4531.test.ts	team

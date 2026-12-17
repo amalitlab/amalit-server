@@ -35,7 +35,7 @@ import { getAccessibleMemoryIds } from '../../../core/api/graphql/schema/resolve
 import { isAppParticipant } from '../../../platform/lib/auth/appParticipantRead.js';
 import { loadWorkersActivity } from '../../../platform/lib/workerActivity.js';
 import { recordInEffect } from '../../../proj/lib/agentTasks/availability.js';
-import { collectRegisterRows } from '../../../platform/lib/resolveRegister.js';
+import { collectWorkersRegisterRows } from '../../../platform/lib/resolveRegister.js';
 import { loadPendingReasons } from './checkPending.js';
 import { decryptNodeFields } from '../../../core/lib/nodeCrypto.js';
 import { BROADCAST_MENTION_TOKENS, mentionTokenOf } from '../../../platform/lib/mentionToken.js';
@@ -313,7 +313,11 @@ function mattersTo(m: RoutedMessage, w: Watcher): boolean {
   return w.subAll;
 }
 
-/** The SQL twin of {@link mattersTo}, for the rows still worth fetching: one OR-ed term per unmet watcher. */
+/**
+ * The SQL twin of {@link mattersTo}, for the rows still worth fetching: one OR-ed term per unmet watcher, each from that
+ * watcher's OWN floor (#7092). Without the floor, one reader far behind made the scan fetch every old mention of everyone
+ * else too, and those used up `maxRows` before the scan reached the rows the others were waiting for.
+ */
 function candidatesFor(unmet: Watcher[]): Prisma.Sql {
   const terms = unmet.map((w) => {
     const notOwn = Prisma.sql`(n.data->>'authorWorkerId') IS DISTINCT FROM ${w.workerId}`;
@@ -326,7 +330,7 @@ function candidatesFor(unmet: Watcher[]): Prisma.Sql {
       parts.push(Prisma.sql`((n.data->'teamTagsVersion') IS DISTINCT FROM '1'::jsonb AND (${Prisma.join(legacy, ' OR ')}))`);
     }
     if (w.subAll) parts.push(Prisma.sql`TRUE`);
-    return Prisma.sql`(${notOwn} AND (${Prisma.join(parts, ' OR ')}))`;
+    return Prisma.sql`(n.seq > ${w.floor} AND ${notOwn} AND (${Prisma.join(parts, ' OR ')}))`;
   });
   return Prisma.join(terms, ' OR ');
 }
@@ -360,6 +364,17 @@ async function scanChannel(
     cursor = Math.max(page[page.length - 1]!.seq, Math.min(...unmet.map((w) => w.floor)));
     only = unmet;
   }
+}
+
+/**
+ * #7092: one instant per worker, in ms, from `probe`: a one-row, newest-first subquery on `w.id`. One index step per
+ * worker, where a grouped maximum read the whole table (one row per delivery ever made) on every wake read. The probe's
+ * worker key is a range, as in `loadWorkersActivity` (#4397): with an equality the planner may drop it from the order.
+ */
+async function latestPerWorker(db: Context['db'], workerIds: string[], probe: Prisma.Sql): Promise<Map<string, number>> {
+  const rows = await db.$queryRaw<{ id: string; at: Date }[]>(Prisma.sql`
+    SELECT w.id, l.at FROM unnest(${workerIds}::text[]) AS w(id) CROSS JOIN LATERAL (${probe}) l`);
+  return new Map(rows.map((r) => [r.id, r.at.getTime()]));
 }
 
 /**
@@ -420,7 +435,7 @@ export async function computeDueWakes(args: {
   const nextAfter = hasMore ? workers[workers.length - 1]!.id : null;
   const ids = workers.map((w) => w.id);
 
-  const [wakeSettings, availability, activity, subs, deliveryChannels, deliveryTicks, readStates, deliveryTasks, wakeAcks] = await Promise.all([
+  const [wakeSettings, availability, activity, subs, deliveryChannels, deliveryTicks, readStates, taskDeliveredOf, wakeAckedOf] = await Promise.all([
     db.workerWakeSettings.findMany({ where: { workerId: { in: ids } } }),
     db.workerAvailability.findMany({ where: { workerId: { in: ids } } }),
     loadWorkersActivity(ctx.db, ids, now),
@@ -432,9 +447,15 @@ export async function computeDueWakes(args: {
     db.workerDeliveryTick.findMany({ where: { workerId: { in: ids } } }),
     db.channelReadState.findMany({ where: { workerId: { in: ids } }, select: { workerId: true, channelId: true, lastSeenSeq: true, lastCheckedAt: true } }),
     // #1708: the latest task-event delivery per worker, for the floor (cor:agt:080:13).
-    db.workerDeliveryTaskEvent.groupBy({ by: ['workerId'], where: { workerId: { in: ids }, deliveredAt: { not: null } }, _max: { deliveredAt: true } }),
+    latestPerWorker(db, ids, Prisma.sql`
+      SELECT d.delivered_at AS at FROM worker_delivery_task_events d
+      WHERE d.worker_id >= w.id AND d.worker_id <= w.id AND d.delivered_at IS NOT NULL
+      ORDER BY d.worker_id DESC, d.delivered_at DESC LIMIT 1`),
     // #2072 (R53): the latest acknowledged wake per worker. A textless wake moves no mark, so its receipt is the floor's clock.
-    db.workerWakeAck.groupBy({ by: ['workerId'], where: { workerId: { in: ids } }, _max: { ackedAt: true } }),
+    latestPerWorker(db, ids, Prisma.sql`
+      SELECT a.acked_at AS at FROM worker_wake_acks a
+      WHERE a.worker_id >= w.id AND a.worker_id <= w.id
+      ORDER BY a.worker_id DESC, a.acked_at DESC LIMIT 1`),
   ]);
   const roleSubs = await resolveRoleAgentTickers(db, app.id, workers);
   // #5899 (cor:agt:080:20): a worker's own end of a ticker suppresses BOTH sources for that worker and ticker, the list
@@ -444,8 +465,6 @@ export async function computeDueWakes(args: {
     (await db.workerTickerExclusion.findMany({ where: { workerId: { in: ids }, endedAt: null }, select: { workerId: true, tickerId: true } }))
       .map(e => `${e.workerId}:${e.tickerId}`),
   );
-  const taskDeliveredOf = new Map(deliveryTasks.map((d) => [d.workerId, d._max.deliveredAt?.getTime() ?? 0]));
-  const wakeAckedOf = new Map(wakeAcks.map((d) => [d.workerId, d._max.ackedAt?.getTime() ?? 0]));
   const settingsOf = new Map(wakeSettings.map((s) => [s.workerId, s]));
   const availabilityOf = new Map(availability.map((a) => [a.workerId, a]));
   type WakeSubscription = { workerId: string; tickerId: string; ticker: (typeof subs)[number]['ticker']; createdAt: Date };
@@ -471,8 +490,8 @@ export async function computeDueWakes(args: {
   const stopOf = args.acceptsStop ? await pendingStopNotices(db, app.id, ids) : new Map<string, PendingStopNotice>();
 
   // Registers: the channels each worker watches (not POST-only).
-  const registers = await Promise.all(ids.map(async (id) => [id, await collectRegisterRows(db, { workerId: id })] as const));
-  const channelIds = [...new Set(registers.flatMap(([, c]) => (c?.rows ?? []).filter((r) => r.role !== 'POST').map((r) => r.channelId)))];
+  const registers = await collectWorkersRegisterRows(db, ids);
+  const channelIds = [...new Set(ids.flatMap((id) => (registers.get(id) ?? []).filter((r) => r.role !== 'POST').map((r) => r.channelId)))];
   const channelRows = channelIds.length === 0 ? [] : await db.channel.findMany({
     where: { id: { in: channelIds }, deletedAt: null },
     select: { id: true, memoryId: true, lastSeq: true, incarnation: true, memory: { select: { isEncrypted: true } } },
@@ -540,7 +559,7 @@ export async function computeDueWakes(args: {
   type Counted = { channelId: string; mentionOnly: boolean; seen: number; delivered: number; head: number; checkedAtMs: number | null };
   const countedOf = new Map<string, Counted[]>();
   for (const w of workers) {
-    const rows = registers.find(([id]) => id === w.id)?.[1]?.rows ?? [];
+    const rows = registers.get(w.id) ?? [];
     const holder = w.heldByUserId ? await holderAccess(ctx, app, w.heldByUserId, holderCache) : 'all';
     holderOf.set(w.id, holder);
     const list: Counted[] = [];
@@ -723,10 +742,6 @@ export async function computeDueWakes(args: {
   // RESERVES its slot until it is acknowledged or its proof expires, under one lock per App, so readers running
   // at the same time cannot hand out more than the budget (Diego P2-4).
   const day = utcDay(now);
-  const budget = settings.wakeDailyBudget ?? defaultWakeBudget(
-    await db.worker.count({ where: { appId: app.id, retiredAt: null } }),
-    settings.tickerSelfSubscribeCadenceSeconds,
-  );
   let withheld = 0;
   const wakes: DueWakeOut[] = [];
   const deliverySettings = await loadDeliverySettings(db, app.id);
@@ -766,6 +781,10 @@ export async function computeDueWakes(args: {
     }
     return { status: 'OK', withheld: 0, wakes, dormant: [], nextAfter, budgetNotice: null, ceilingHolds: null };
   }
+  const budget = settings.wakeDailyBudget ?? defaultWakeBudget(
+    await db.worker.count({ where: { appId: app.id, retiredAt: null } }),
+    settings.tickerSelfSubscribeCadenceSeconds,
+  );
   if (issued.length > 0) {
     await db.$transaction(async (tx) => {
       // #1708 (Riana P2-1 on #1859): task reasons are decided again HERE, under the authority anchors a revoker takes
