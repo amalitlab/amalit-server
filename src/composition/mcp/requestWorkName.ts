@@ -1,7 +1,7 @@
 import type { Request } from 'express';
 import { callerKind } from '../../modules/auth/lib/callerKind.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
-import { noteCaller } from '../../shared/lib/telemetry/workScope.js';
+import { addRefusedChild, noteCaller, rootWorkScope, type WorkScope } from '../../shared/lib/telemetry/workScope.js';
 
 /**
  * hadron-server#7097 — the name of an MCP request's line when it called no tool (a tool call names its own line in the
@@ -57,4 +57,60 @@ export function jsonRpcErrorOutcome(error: unknown): string {
   if (typeof data === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(data)) return data;
   const code = (error as { code?: unknown } | null)?.code;
   return typeof code === 'number' && JSON_RPC_CODES[code] ? JSON_RPC_CODES[code] : 'INTERNAL_ERROR';
+}
+
+/** Per request: the JSON-RPC error each answered id carried, and the ids of the tool calls that reached a handler. */
+const answeredErrors = new WeakMap<WorkScope, Map<string | number, string>>();
+const reachedCalls = new WeakMap<WorkScope, Set<string | number>>();
+
+const rpcId = (value: unknown): string | number | null => typeof value === 'string' || typeof value === 'number' ? value : null;
+
+/**
+ * #7097: every JSON-RPC message the server sends for a request passes here (the transport's `send`, wrapped in
+ * server.ts). An error answer is recorded against its id, so a request the SDK refused before any handler ran (an
+ * unknown method, a `tools/call` whose parameters fail its schema) is not logged as `ok`. Only the code is kept.
+ */
+export function noteJsonRpcSent(message: unknown): void {
+  const error = (message as { error?: unknown } | null)?.error;
+  const id = rpcId((message as { id?: unknown } | null)?.id);
+  if (!error || typeof error !== 'object' || id === null) return;
+  const scope = rootWorkScope();
+  if (!scope) return;
+  let errors = answeredErrors.get(scope);
+  if (!errors) answeredErrors.set(scope, errors = new Map());
+  if (!errors.has(id)) errors.set(id, jsonRpcErrorOutcome(error));
+}
+
+/** #7097: a `tools/call` with this id reached the server's handler, which gives it a line of its own. */
+export function noteToolCallReached(id: unknown): void {
+  const scope = rootWorkScope();
+  const key = rpcId(id);
+  if (!scope || key === null) return;
+  let ids = reachedCalls.get(scope);
+  if (!ids) reachedCalls.set(scope, ids = new Set());
+  ids.add(key);
+}
+
+/**
+ * #7097: complete an MCP request's scope before its lines are written. A `tools/call` the SDK answered with an error
+ * before any handler ran gets a line of its own, named `tools/call (refused)` (its tool name is what failed). A request
+ * that called no tool is named by {@link mcpRequestWorkName} and takes the first error it was answered with.
+ */
+export function finishMcpRequestWork(req: Request, scope: WorkScope): void {
+  const errors = answeredErrors.get(scope);
+  if (errors && req.method === 'POST') {
+    const reached = reachedCalls.get(scope);
+    const messages: unknown[] = Array.isArray(req.body) ? req.body : [req.body];
+    for (const message of messages) {
+      const { method, id } = (message ?? {}) as { method?: unknown; id?: unknown };
+      const key = rpcId(id);
+      if (method !== 'tools/call' || key === null || reached?.has(key)) continue;
+      const outcome = errors.get(key);
+      if (outcome) addRefusedChild(scope, 'tools/call (refused)', 'tools/call', outcome);
+    }
+  }
+  if (scope.name === null) scope.name = mcpRequestWorkName(req);
+  if (scope.children.length === 0 && errors && errors.size > 0 && (scope.outcome === null || scope.outcome === 'ok')) {
+    scope.outcome = errors.values().next().value!;
+  }
 }

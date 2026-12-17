@@ -87,7 +87,7 @@ import {
 } from '../../shared/lib/urn.js';
 import { composeWorkerUrn } from '../../shared/lib/entityRef/workerUrn.js';
 import { nameWork, runInChildWorkScope, setWorkOutcome } from '../../shared/lib/telemetry/workScope.js';
-import { jsonRpcErrorOutcome, toolResultOutcome } from './requestWorkName.js';
+import { jsonRpcErrorOutcome, noteJsonRpcSent, noteToolCallReached, toolResultOutcome } from './requestWorkName.js';
 import { currentActorAmbiguity, publishActor, publishUser, runInChildActorScope } from '../../shared/lib/requestActor.js';
 import { runInFlightCall } from './sessionlessInFlight.js';
 import {
@@ -1286,6 +1286,7 @@ export function createMcpServerInstance(
     if (!registeredTools || typeof registeredTools !== 'object') throw new Error('#7097: the MCP SDK no longer exposes _registeredTools; the request line cannot name tool calls');
     mcp.server.setRequestHandler = (method, handler) => setHandler(method, method !== 'tools/call' ? handler : async (request, ctx) => runInChildWorkScope(async () => {
       const name = (request as { params?: { name?: unknown } } | null)?.params?.name;
+      noteToolCallReached((ctx as { mcpReq?: { id?: unknown } } | null)?.mcpReq?.id);
       nameWork(typeof name === 'string' && Object.hasOwn(registeredTools, name) ? name : 'tools/call (unknown tool)', 'tools/call');
       try {
         const result = !inFlight ? await serveCall(handler, request, ctx) : await (() => {
@@ -1300,6 +1301,19 @@ export function createMcpServerInstance(
         throw e;
       }
     }));
+    // #7097: every answer goes out through the transport's `send`, refusals the SDK makes before any handler included;
+    // each is noted (its error code only) for the request line. Wrapped at connect, for both serving modes.
+    const protocol = mcp.server as unknown as { connect: (transport: { send: (message: unknown, options?: unknown) => Promise<void> }) => Promise<void> };
+    if (typeof protocol.connect !== 'function') throw new Error('#7097: the MCP SDK no longer exposes connect; the request line cannot see refused calls');
+    const connectProtocol = protocol.connect.bind(protocol);
+    protocol.connect = async (transport) => {
+      const send = transport.send.bind(transport);
+      transport.send = async (message, options) => {
+        try { noteJsonRpcSent(message); } catch { /* the line only: the answer goes out whatever happens here */ }
+        return send(message, options);
+      };
+      return connectProtocol(transport);
+    };
     mcp.server.removeRequestHandler('tools/list');
     mcp.server.removeRequestHandler('tools/call');
     mcp._toolHandlersInitialized = false;

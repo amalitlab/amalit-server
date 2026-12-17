@@ -64,6 +64,14 @@ export interface ClosedResponse {
 export function requestLineFields(scope: WorkScope, response: ClosedResponse, requestId: string | null, now = performance.now()): Array<Record<string, unknown>> {
   const requestMs = now - scope.startedAt;
   const fallbackOutcome = !response.writableFinished ? 'CLIENT_CLOSED' : response.statusCode >= 400 ? `HTTP_${response.statusCode}` : 'ok';
+  // A call that finished `ok` inside a response that failed as a whole (a 5xx after the call, a client that left) says
+  // how the response ended; a child that never finished did not get to answer.
+  const outcomeOf = (work: WorkScope): string => {
+    if (work === scope) return work.outcome ?? fallbackOutcome;
+    if (work.durationMs === null) return work.outcome ?? 'CLIENT_CLOSED';
+    if ((work.outcome ?? 'ok') === 'ok' && fallbackOutcome !== 'ok') return fallbackOutcome;
+    return work.outcome ?? 'ok';
+  };
   const line = (work: WorkScope, counts: WorkScope, durationMs: number): Record<string, unknown> => ({
     event: 'request',
     surface: scope.surface,
@@ -71,7 +79,7 @@ export function requestLineFields(scope: WorkScope, response: ClosedResponse, re
     op_type: work.operationType ?? scope.operationType ?? null,
     caller: work.callerKind ?? scope.callerKind ?? 'unresolved',
     session: work.session ?? scope.session ?? 'none',
-    outcome: work.outcome ?? (work === scope ? fallbackOutcome : (work.durationMs === null ? 'CLIENT_CLOSED' : 'ok')),
+    outcome: outcomeOf(work),
     status: response.statusCode,
     duration_ms: round(durationMs),
     db_ops: counts.dbOps,
@@ -102,23 +110,38 @@ export function writeRequestLines(scope: WorkScope, response: ClosedResponse, re
   }
 }
 
+const RESPONSE_SCOPE = Symbol('hadron.requestWorkScope');
+type ScopedResponse = Response & { [RESPONSE_SCOPE]?: WorkScope };
+
 /**
- * Express middleware: open the request's work scope, and write its lines when the response closes. Mount it right
- * after `bindRequestId`, so the request id is known and everything after it (the context builder's own reads too)
- * counts. `name` names a request that no inner code named (an MCP request that called no tool).
+ * Express middleware: open the request's work scope, and write its lines when the response closes. Mounted early, right
+ * after `assignRequestId` and before any body parser, so a request refused there (malformed JSON, a body over the limit,
+ * a query over the source cap) still writes its line. `finish` runs just before the lines are written, with the request
+ * and its scope (it names a request that no inner code named, and adds what only the surface knows).
+ *
+ * Body parsers resume on stream events, which can drop AsyncLocalStorage, so the handler re-enters the scope with
+ * {@link enterRequestWork} (the bindRequestId pattern).
  */
-export function openRequestWork(surface: WorkSurface, name?: (req: Request) => string) {
+export function openRequestWork(surface: WorkSurface, finish?: (req: Request, scope: WorkScope) => void) {
   return (req: Request, res: Response, next: NextFunction): void => {
     const scope = newWorkScope(surface);
+    (res as ScopedResponse)[RESPONSE_SCOPE] = scope;
     const requestId = typeof res.locals?.requestId === 'string' ? res.locals.requestId : currentRequestId() ?? null;
     res.once('close', () => {
       try {
-        if (scope.name === null && name) scope.name = name(req);
+        finish?.(req, scope);
       } catch {
-        // A namer that fails leaves the line named `unresolved`.
+        // A finisher that fails leaves the line as it stands (named `unresolved` when nothing named it).
       }
       writeRequestLines(scope, res, requestId);
     });
     runInWorkScope(scope, next);
   };
+}
+
+/** Express middleware: re-enter the scope {@link openRequestWork} opened for this response (a no-op when none was). */
+export function enterRequestWork(_req: Request, res: Response, next: NextFunction): void {
+  const scope = (res as ScopedResponse)[RESPONSE_SCOPE];
+  if (scope) runInWorkScope(scope, next);
+  else next();
 }

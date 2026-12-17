@@ -107,11 +107,11 @@ import { provisionEmailUser, provisionGithubUser } from '../modules/auth/auth/us
 import { controller } from './controller/controller.js';
 import { syncGraphFromGithub } from '../tools/gh/integrations/github/syncGraphFromGithub.js';
 import { assignRequestId, bindRequestId, REQUEST_ID_HEADER } from '../shared/lib/requestContext.js';
-import { openRequestWork, slowRequestMs, stableCode } from '../shared/lib/telemetry/requestLine.js';
+import { enterRequestWork, openRequestWork, slowRequestMs, stableCode } from '../shared/lib/telemetry/requestLine.js';
 import { noteCaller, noteSessionRefused, setWorkOutcome } from '../shared/lib/telemetry/workScope.js';
 import { callerKind } from '../modules/auth/lib/callerKind.js';
 import { requestTelemetryPlugin } from './api/graphql/requestTelemetryPlugin.js';
-import { mcpRequestWorkName } from './mcp/requestWorkName.js';
+import { finishMcpRequestWork } from './mcp/requestWorkName.js';
 import { respondInternalFault } from '../shared/lib/internalFault.js';
 import { internalFaultErrorHandler } from './lib/internalFaultErrorHandler.js';
 import { handleMcpRequest, handleMcpDelete, handleMcpSessionlessRequest, mcpServingMode, startMcpTransportSweepLoop } from './mcp/server.js';
@@ -247,13 +247,16 @@ const sentryApolloPlugin: ApolloServerPlugin<BaseContext> = {
 /**
  * #7097: a refusal of the GraphQL context builder never reaches a plugin (Apollo answers it before any plugin runs), so
  * the request line takes its outcome here: the refusal's stable code, or `INTERNAL_SERVER_ERROR` for an error that is
- * not a GraphQL error (Apollo answers that one 500). The error is rethrown untouched.
+ * not a GraphQL error (Apollo answers that one 500), and a superseded session is noted as refused. The error is
+ * rethrown untouched.
  */
 async function recordContextRefusal<T>(build: () => Promise<T>): Promise<T> {
   try {
     return await build();
   } catch (error) {
     setWorkOutcome(error instanceof GraphQLError ? stableCode(error.extensions?.code) ?? 'ERROR' : 'INTERNAL_SERVER_ERROR');
+    // A superseded session refuses wherever the context builder meets it; the line says the session was refused.
+    if (isSessionSupersededError(error)) noteSessionRefused();
     throw error;
   }
 }
@@ -344,6 +347,21 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     }),
   );
   mountTeamSpecSchemaRoutes(app);
+  // #6153: a module's own GraphQL endpoint takes the same body limit as /graphql.
+  const graphqlPaths = ['/graphql', ...moduleGraphqlPaths(modules)];
+  // #7097: a GraphQL request, and an MCP POST or DELETE, opens its work scope here, before any body parser, so a request
+  // the parser or the source cap refuses still writes its line (the routes re-enter the scope with enterRequestWork).
+  // Matched as Express matches a mount path: case-insensitive, a trailing slash allowed. GET /mcp opens the long-lived
+  // SSE stream, which is no request to time, and writes none; neither does a CORS preflight.
+  const openGraphqlWork = openRequestWork('graphql');
+  const openMcpWork = openRequestWork('mcp', finishMcpRequestWork);
+  const lowerGraphqlPaths = graphqlPaths.map((path) => path.toLowerCase());
+  app.use((req, res, next) => {
+    const path = req.path.toLowerCase().replace(/\/$/, '') || '/';
+    if (req.method !== 'OPTIONS' && lowerGraphqlPaths.includes(path)) return openGraphqlWork(req, res, next);
+    if (path === '/mcp' && (req.method === 'POST' || req.method === 'DELETE')) return openMcpWork(req, res, next);
+    next();
+  });
   // Default express.json cap is 100kb, which rejects large payloads such as
   // full-page HTML clips from the Web Clipper with 413. Raise it for
   // /graphql only — every other JSON endpoint (auth, webhooks, usage, ...)
@@ -376,8 +394,6 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       },
     }),
   );
-  // #6153: a module's own GraphQL endpoint takes the same body limit as /graphql.
-  const graphqlPaths = ['/graphql', ...moduleGraphqlPaths(modules)];
   app.use((req, res, next) => {
     if (graphqlPaths.some((path) => req.path === path || req.path.startsWith(`${path}/`))) {
       jsonParserLarge(req, res, next);
@@ -1383,9 +1399,9 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       // invisible to concurrent requests and vanish with the request's async
       // context — aborted responses included (PR-514 review, Codex P1 ×2).
       bindRequestId,
-      // #7097: the request's work scope, right after its id, so the context builder's own reads count; one line per
-      // request is written when the response closes.
-      openRequestWork('graphql'),
+      // #7097: back into the request's work scope (opened before the body parser), so the context builder's own reads
+      // count; one line per request is written when the response closes.
+      enterRequestWork,
       (_req, _res, next) => requestKeyStorage.run(new Map(), next),
       (_req, _res, next) => requestFirstEncryptionStorage.run(new Map(), next),
       (_req, _res, next) => requestOperationKeyStorage.run({}, next),
@@ -1395,6 +1411,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       expressMiddleware(apollo, {
         context: async ({ req }) => recordContextRefusal(async () => {
           const { auth, credentialStatus } = await resolveCredentialContextWithStatus(req, db);
+          // #7097: who called, as soon as the credential is read, so a refusal below still says it.
+          noteCaller(callerKind(auth), 'none');
           const surfaceRefusal = oauthSurfaceRefusal(auth, 'account');
           if (surfaceRefusal) {
             // #1303: `code` and prose unchanged; `reason` & co. are additive.
@@ -1409,12 +1427,9 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
             await bindPresentedSession(req, db, auth);
           } catch (error) {
             // #3818: a pre-work refusal is not an ambiguous gateway/internal 5xx to clients.
-            if (isSessionSupersededError(error)) {
-              noteSessionRefused();
-              throw new GraphQLError(error.message, {
-                extensions: { ...error.extensions, http: { status: 409 } },
-              });
-            }
+            if (isSessionSupersededError(error)) throw new GraphQLError(error.message, {
+              extensions: { ...error.extensions, http: { status: 409 } },
+            });
             throw error;
           }
           noteCaller(callerKind(auth), auth.sessionId ? 'bound' : auth.sessionBindingRefused ? 'refused' : 'none');
@@ -1965,9 +1980,9 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // #1610: each MCP request gets its own actor holder (see requestActor.ts).
   // #2605: MCP_SERVING_MODE=sessionless (off by default, read per request) serves every method through the
   // sessionless path; anything else is today's sessionful serving.
-  // #7097: POST and DELETE each open a work scope and write their request lines (one per tool call) when the response
-  // closes. GET opens the long-lived SSE stream, which is no request to time, and writes none.
-  app.post('/mcp', bindRequestId, openRequestWork('mcp', mcpRequestWorkName), async (req, res) => {
+  // #7097: POST and DELETE re-enter the work scope opened before the body parser; their request lines (one per tool
+  // call) are written when the response closes. GET opens none (see where the scopes open).
+  app.post('/mcp', bindRequestId, enterRequestWork, async (req, res) => {
     const handle = mcpServingMode() === 'sessionless' ? handleMcpSessionlessRequest : handleMcpRequest;
     await requestActorStorage.run(emptyActor(), () => handle(req, res));
   });
@@ -1977,7 +1992,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     await requestActorStorage.run(emptyActor(), () => handle(req, res));
   });
 
-  app.delete('/mcp', bindRequestId, openRequestWork('mcp', mcpRequestWorkName), async (req, res) => {
+  app.delete('/mcp', bindRequestId, enterRequestWork, async (req, res) => {
     const handle = mcpServingMode() === 'sessionless' ? handleMcpSessionlessRequest : handleMcpDelete;
     await requestActorStorage.run(emptyActor(), () => handle(req, res));
   });

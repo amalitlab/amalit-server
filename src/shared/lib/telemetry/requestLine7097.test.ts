@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { log, readLogLevel, redirectLogOutput } from '../log/index.js';
 import { DEFAULT_SLOW_REQUEST_MS, readSlowRequestMs, requestLineFields, slowRequestMs, stableCode, writeRequestLines } from './requestLine.js';
-import { nameWork, newWorkScope, noteCaller, runInChildWorkScope, runInWorkScope, setWorkOutcome } from './workScope.js';
+import { addRefusedChild, nameWork, newWorkScope, noteCaller, runInChildWorkScope, runInWorkScope, setWorkOutcome } from './workScope.js';
 
 let restore: (() => void) | undefined;
 afterEach(() => { restore?.(); restore = undefined; vi.restoreAllMocks(); });
@@ -116,6 +116,25 @@ describe('#7097 request lines', () => {
   it('a logger that throws loses the line and nothing else', () => {
     vi.spyOn(log, 'info').mockImplementation(() => { throw new Error('down'); });
     expect(() => writeRequestLines(newWorkScope('graphql'), done, 'x')).not.toThrow();
+  });
+
+  it('a destination that throws loses the line and nothing else (#7151 BLIND F11)', () => {
+    restore = redirectLogOutput(() => { throw new Error('stdout gone'); }, 'info');
+    expect(() => writeRequestLines(newWorkScope('graphql'), done, 'x')).not.toThrow();
+  });
+
+  it('a call that finished ok inside a response that failed takes the response outcome (#7151 BLIND F1)', async () => {
+    const scope = newWorkScope('mcp');
+    await runInWorkScope(scope, () => runInChildWorkScope(async () => { nameWork('hadron_whoami', 'tools/call'); setWorkOutcome('ok'); }));
+    expect(requestLineFields(scope, { statusCode: 500, writableFinished: true }, null)[0]).toMatchObject({ name: 'hadron_whoami', outcome: 'HTTP_500' });
+    expect(requestLineFields(scope, { statusCode: 200, writableFinished: false }, null)[0]).toMatchObject({ outcome: 'CLIENT_CLOSED' });
+    expect(requestLineFields(scope, { statusCode: 200, writableFinished: true }, null)[0]).toMatchObject({ outcome: 'ok' });
+  });
+
+  it('a refused child is a finished line with no time and no database work', () => {
+    const scope = newWorkScope('mcp');
+    addRefusedChild(scope, 'tools/call (refused)', 'tools/call', 'INVALID_PARAMS');
+    expect(requestLineFields(scope, done, null)).toEqual([expect.objectContaining({ name: 'tools/call (refused)', outcome: 'INVALID_PARAMS' })]);
   });
 
   it('a code is kept only when it is a plain identifier', () => {

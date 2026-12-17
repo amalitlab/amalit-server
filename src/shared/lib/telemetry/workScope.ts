@@ -76,6 +76,26 @@ export async function runInChildWorkScope<T>(fn: () => T | PromiseLike<T>): Prom
   }
 }
 
+/** The root of the current scope (the request), or undefined outside one. */
+export function rootWorkScope(): WorkScope | undefined {
+  let scope = storage.getStore();
+  while (scope?.parent) scope = scope.parent;
+  return scope;
+}
+
+/**
+ * Record a unit of work that never ran in a scope of its own (an MCP tool call the SDK refused before any handler), as
+ * a finished child of `scope` with no time and no database work.
+ */
+export function addRefusedChild(scope: WorkScope, name: string, operationType: string | null, outcome: string): void {
+  const child = newScope(scope.surface, scope);
+  child.durationMs = 0;
+  child.name = name;
+  child.operationType = operationType;
+  child.outcome = outcome;
+  scope.children.push(child);
+}
+
 /** Name the current scope: the operation type and the server-side name (never a client's operation name). */
 export function nameWork(name: string, operationType: string | null = null): void {
   const scope = storage.getStore();

@@ -17,6 +17,9 @@ import { mintUserApiKey } from '../../modules/auth/middleware/auth.js';
 import { signJwt } from '../../modules/auth/auth/jwt.js';
 import { createDbAppWithKey } from '../../modules/platform/test/appWithKey.js';
 import { requestTelemetryPlugin } from '../api/graphql/requestTelemetryPlugin.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
+import { serveAgentBootPrompt } from '../../modules/platform/test/servedBootPrompt.js';
 
 const MARK = {
   variable: 'mk7097variable',
@@ -42,6 +45,8 @@ afterAll(async () => { await closeServerIfStarted(server); });
 let userKey: string;
 let appKey: string;
 let jwt: string;
+let mcpOnlyKey: string;
+let userId: string;
 const savedMode = process.env.MCP_SERVING_MODE;
 
 beforeEach(async () => {
@@ -55,7 +60,26 @@ beforeEach(async () => {
   userKey = (await mintUserApiKey(db, { userId: user.id, label: 'rl', createdBy: user.id, issuedVia: 'portal' })).rawKey;
   appKey = (await createDbAppWithKey(db, 'rl-app', org.id)).rawKey;
   jwt = await signJwt({ sub: user.id, roles: [], email: MARK.email });
+  mcpOnlyKey = (await mintUserApiKey(db, { userId: user.id, label: 'rl-mcp', createdBy: user.id, issuedVia: 'portal', oauthScopes: ['mcp'] })).rawKey;
+  userId = user.id;
 });
+
+/** A session of the user that a newer one has superseded (#3818), for the refused-session lines. */
+async function supersededSession(): Promise<string> {
+  const M = resolvers.Mutation as Record<string, (...args: unknown[]) => Promise<{ id: string }>>;
+  const ctx = { db, userId, roles: ['READER'] } as unknown as Context;
+  const app = await db.app.create({ data: { ownerUserId: userId, name: 'rl-sup', urn: `hrn:app:test:rl-sup-${generateId()}` } });
+  const agent = await db.agent.create({ data: { ownerUserId: userId, name: 'rl-role', urn: `hrn:agent:test:rl-role-${generateId()}` } });
+  await serveAgentBootPrompt(db, agent.id, 'Synthetic boot prompt.');
+  await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
+  const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name: 'rl', slug: 'rl', heldByUserId: userId } });
+  const bind = () => M.startSession({}, { input: { id: generateId(), workerRef: worker.id, tool: 'codex', force: false } }, ctx);
+  const a = await bind();
+  const old = new Date(Date.now() - 72 * 3600000);
+  await db.session.update({ where: { id: a.id }, data: { startedAt: old, updatedAt: old } });
+  await bind();
+  return a.id;
+}
 
 afterEach(() => {
   restoreLog();
@@ -90,7 +114,7 @@ async function mcp(body: unknown, key: string, headers: Record<string, string> =
   const res = await fetch(`${baseUrl}/mcp`, {
     method: 'POST',
     headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json', authorization: `Bearer ${key}`, ...headers },
-    body: JSON.stringify(body),
+    body: typeof body === 'string' ? body : JSON.stringify(body),
   });
   return { status: res.status, requestId: res.headers.get('x-request-id'), session: res.headers.get('mcp-session-id'), text: await res.text() };
 }
@@ -184,6 +208,71 @@ describe('#7097 MCP: one line per tool call', () => {
     expect(batch.map((l) => l.name).sort()).toEqual(['hadron_get_node', 'hadron_whoami']);
     for (const line of batch) expect(line).toMatchObject({ caller: 'user_key', surface: 'mcp', status: 200 });
     expectNothingPlanted([userKey]);
+  });
+});
+
+describe('#7097 requests refused before any handler still write their line (#7151 LOCAL F1, F2)', () => {
+  it('GraphQL: malformed JSON and a query over the source cap', async () => {
+    const malformed = await graphql(`{"query": "{ me { id } }", "variables": {"v": "${MARK.variable}"`, userKey);
+    expect(malformed.status).toBe(400);
+    expect(await linesOf(malformed.requestId, 1)).toEqual([expect.objectContaining({ surface: 'graphql', name: 'unresolved', outcome: 'HTTP_400', status: 400 })]);
+    const big = await graphql({ query: `{ __typename } # ${'x'.repeat(40_000)}` }, userKey);
+    expect(big.status).toBe(413);
+    expect(await linesOf(big.requestId, 1)).toEqual([expect.objectContaining({ surface: 'graphql', outcome: 'HTTP_413', status: 413 })]);
+    expectNothingPlanted([userKey]);
+  });
+
+  it('MCP: malformed JSON writes a line', async () => {
+    process.env.MCP_SERVING_MODE = 'sessionless';
+    const r = await mcp(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"${MARK.tool}"`, userKey);
+    expect(r.status).toBe(400);
+    expect(await linesOf(r.requestId, 1)).toEqual([expect.objectContaining({ surface: 'mcp', status: 400, outcome: 'HTTP_400' })]);
+    expectNothingPlanted([userKey]);
+  });
+
+  it.each(['sessionless', 'sessionful'])('%s: a tools/call the SDK refuses on its schema is not ok, and in a batch keeps its own line', async (mode) => {
+    let headers: Record<string, string> = {};
+    if (mode === 'sessionless') process.env.MCP_SERVING_MODE = 'sessionless';
+    else {
+      delete process.env.MCP_SERVING_MODE;
+      const init = await mcp(initialize, userKey);
+      await linesOf(init.requestId, 1);
+      headers = { 'mcp-session-id': init.session!, 'mcp-protocol-version': '2025-06-18' };
+    }
+    const noName = await mcp({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { arguments: { a: MARK.argument } } }, userKey, headers);
+    expect(noName.text).toContain('-32602');
+    expect(await linesOf(noName.requestId, 1)).toEqual([expect.objectContaining({ name: 'tools/call (refused)', op_type: 'tools/call', outcome: 'INVALID_PARAMS', status: 200 })]);
+
+    const unknownMethod = await mcp({ jsonrpc: '2.0', id: 4, method: 'mk7097/made-up', params: {} }, userKey, headers);
+    expect(await linesOf(unknownMethod.requestId, 1)).toEqual([expect.objectContaining({ name: 'other', outcome: 'METHOD_NOT_FOUND' })]);
+
+    if (mode === 'sessionless') {
+      const batch = await mcp([toolCall('hadron_whoami', {}, 5), { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 7 } }], userKey, headers);
+      const lines = await linesOf(batch.requestId, 2);
+      expect(lines.map((l) => [l.name, l.outcome]).sort()).toEqual([['hadron_whoami', 'ok'], ['tools/call (refused)', 'INVALID_PARAMS']]);
+    }
+    expectNothingPlanted([userKey]);
+  });
+});
+
+describe('#7097 refusals record their code, caller and session (#7151 LOCAL F3, F4)', () => {
+  it('GraphQL: a context refusal keeps its code and names the caller read before it', async () => {
+    const r = await graphql({ query: '{ me { id } }' }, mcpOnlyKey);
+    expect(r.status).toBe(403);
+    expect(await linesOf(r.requestId, 1)).toEqual([expect.objectContaining({ caller: 'user_key', outcome: 'FORBIDDEN', status: 403 })]);
+    expectNothingPlanted([mcpOnlyKey]);
+  });
+
+  it('GraphQL and MCP: a superseded session is refused, with its code', async () => {
+    const stale = await supersededSession();
+    const g = await graphql({ query: '{ __typename }' }, jwt, { 'x-hadron-session': stale });
+    expect(g.status).toBe(409);
+    expect(await linesOf(g.requestId, 1)).toEqual([expect.objectContaining({ session: 'refused', outcome: 'SESSION_SUPERSEDED', status: 409 })]);
+
+    process.env.MCP_SERVING_MODE = 'sessionless';
+    const m = await mcp(toolCall('hadron_whoami', {}), jwt, { 'x-hadron-session': stale });
+    expect(m.status).toBe(409);
+    expect(await linesOf(m.requestId, 1)).toEqual([expect.objectContaining({ surface: 'mcp', session: 'refused', outcome: 'SESSION_SUPERSEDED', status: 409 })]);
   });
 });
 
