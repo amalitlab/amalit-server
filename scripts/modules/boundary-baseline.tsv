@@ -7,7 +7,7 @@ import	src/modules/platform/api/graphql/schema/resolvers.grantActions.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.grantManage.ts	2
 import	src/modules/platform/api/graphql/schema/resolvers.grantSigning.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.instruction.ts	2
-import	src/modules/platform/api/graphql/schema/resolvers.mutation.app.ts	3
+import	src/modules/platform/api/graphql/schema/resolvers.mutation.app.ts	2
 import	src/modules/platform/api/graphql/schema/resolvers.mutation.chat.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.mutation.session.ts	2
 import	src/modules/platform/api/graphql/schema/resolvers.query.agent.ts	3
@@ -22,7 +22,6 @@ import	src/modules/platform/lib/agentSkeleton.ts	1
 import	src/modules/platform/lib/aiConfig.ts	1
 import	src/modules/platform/lib/global-search/entities.ts	1
 import	src/modules/platform/lib/runner/runAiConfig.ts	1
-import	src/modules/platform/lib/sessionOwnership.ts	1
 import	src/modules/platform/lib/taskMatch/instructions.ts	1
 import	src/modules/platform/lib/workerMiscastRepair.ts	1
 import	src/modules/platform/lib/workerReportsTo.ts	1

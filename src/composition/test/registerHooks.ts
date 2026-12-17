@@ -20,7 +20,7 @@ import { markNeedsComposed, type SlotFunction } from '../../shared/lib/needs.js'
 import { refuseReservedTeamHandle } from '../../modules/platform/lib/teamTagSnapshot.js';
 import { testCleanupNeeds } from '../../shared/test/cleanupSteps.js';
 import { dbClientNeeds } from '../../shared/integrations/db/needs.js';
-import { platformNeeds } from '../../modules/platform/needs.js';
+import { platformNeeds, type UsageActivityRead, type WorkerTerminalNeed } from '../../modules/platform/needs.js';
 import { analyticsNeeds } from '../../modules/analytics/needs.js';
 import { isUsageActivityBucketSize } from '../../modules/analytics/lib/usageActivity.js';
 import { authoredNodeFields } from '../../modules/core/lib/nodeTrackedFields.js';
@@ -288,35 +288,37 @@ platformNeeds.provide('runTools', 'composition', async (names) => (await import(
 // `platform`'s slot `usageActivity` (`platform/needs.ts`), under the composition's name. The query loads on the call,
 // as every filler here does; the bucket-size guard answers at once, so its file is imported: it imports nothing but
 // the generated client, and no test mocks it.
-platformNeeds.provide('usageActivity', 'analytics', () => ({
+platformNeeds.provide('usageActivity', 'analytics', () => Object.freeze<UsageActivityRead>({
   query: async (args, ctx) =>
     (await import('../../modules/analytics/api/graphql/schema/resolvers.query.usage.js')).usageQueries.usageActivity(null, args, ctx),
   isBucketSize: isUsageActivityBucketSize,
 }));
 
 // `platform`'s six slots of `team` (`platform/needs.ts`, "The six slots of `team`"), under the composition's name.
+// Every record the setup hands to a slot of `platform` is frozen, as the composition's are: a test that changed one
+// would pass here and throw on a server.
 // Each loads `team`'s file on the call and hands over its functions as they are, as the composition does
 // (`hooks.ts`, `providePlatformNeeds`); the slots answer with a promise for this reason.
 platformNeeds.provide('stopSignals', 'team', async () => {
   const state = await import('../../modules/team/lib/stopSignals/state.js');
   const lifecycle = await import('../../modules/team/lib/stopSignals/lifecycle.js');
-  return {
+  return Object.freeze({
     lockStopFence: state.lockStopFence, appStopSignalLive: state.appStopSignalLive,
     reconcileStopCoverage: lifecycle.reconcileStopCoverage,
-  };
+  });
 });
 platformNeeds.provide('workerResets', 'team', async () => {
   const m = await import('../../modules/team/lib/contextReset/contextReset.js');
-  return { isWorkerResetting: m.isWorkerResetting };
+  return Object.freeze({ isWorkerResetting: m.isWorkerResetting });
 });
 platformNeeds.provide('launchGrants', 'team', async () => {
   const m = await import('../../modules/team/lib/hostOperations/launch.js');
-  return { loadLiveGrant: m.loadLiveGrant, sameHold: m.sameHold, consumeGrant: m.consumeGrant, failOperation: m.failOperation };
+  return Object.freeze({ loadLiveGrant: m.loadLiveGrant, sameHold: m.sameHold, consumeGrant: m.consumeGrant, failOperation: m.failOperation });
 });
 platformNeeds.provide('generatedTickers', 'team', async () => {
   const templates = await import('../../modules/team/lib/tickers/agentTickerTemplates.js');
   const ticker = await import('../../modules/team/api/graphql/schema/resolvers.ticker.js');
-  return {
+  return Object.freeze({
     lockAppTickers: ticker.lockAppTickers, lockAgentTemplates: templates.lockAgentTemplates,
     planGeneratedTickers: templates.planGeneratedTickers,
     instantiateAgentTickerTemplates: templates.instantiateAgentTickerTemplates,
@@ -326,38 +328,44 @@ platformNeeds.provide('generatedTickers', 'team', async () => {
     GeneratedAgentNotInstalledError: templates.GeneratedAgentNotInstalledError,
     GeneratedTickerNameTakenError: templates.GeneratedTickerNameTakenError,
     GeneratedNameTooLongError: templates.GeneratedNameTooLongError,
-  };
+  });
 });
 platformNeeds.provide('roleRepoAffinity', 'team', async () => {
   const m = await import('../../modules/team/api/graphql/schema/resolvers.teamRole.js');
-  return { loadAppRepoAffinity: m.loadAppRepoAffinity };
+  return Object.freeze({ loadAppRepoAffinity: m.loadAppRepoAffinity });
 });
 platformNeeds.provide('workerTerminal', 'team', async () => {
   const m = await import('../../modules/team/lib/workerTerminal.js');
-  return { workerTerminalView: (stored) => m.workerTerminalView(stored as Parameters<typeof m.workerTerminalView>[0]) };
+  return Object.freeze<WorkerTerminalNeed>({ workerTerminalView: (stored) => m.workerTerminalView(stored as Parameters<typeof m.workerTerminalView>[0]) });
 });
 
 // `platform`'s five more slots of `team` (`platform/needs.ts`, "Five more slots of `team`"), the same way.
 platformNeeds.provide('teamHosts', 'team', async () => {
   const m = await import('../../modules/team/lib/hostOperations/teamHosts.js');
-  return { isLiveTeamHost: m.isLiveTeamHost };
+  return Object.freeze({ isLiveTeamHost: m.isLiveTeamHost });
 });
 platformNeeds.provide('hostKeyUseReads', 'team', async () => {
   const m = await import('../../modules/team/api/graphql/schema/resolvers.hostOperation.js');
-  return { appKeyHostUses: m.appKeyHostUses, appKeyHostUsesPage: m.appKeyHostUsesPage };
+  return Object.freeze({ appKeyHostUses: m.appKeyHostUses, appKeyHostUsesPage: m.appKeyHostUsesPage });
 });
 platformNeeds.provide('postStamps', 'team', async () => {
   const m = await import('../../modules/team/lib/tickers/postStamp.js');
-  return { lockStampAuthority: m.lockStampAuthority, wakeStampsFor: m.wakeStampsFor };
+  return Object.freeze({ lockStampAuthority: m.lockStampAuthority, wakeStampsFor: m.wakeStampsFor });
 });
 platformNeeds.provide('actionAnswers', 'team', async () => {
   const index = await import('../../modules/team/api/graphql/schema/resolvers.actionRegisterIndex.js');
   const answer = await import('../../modules/team/lib/actionRegister/answer.js');
-  return { askingAgentId: index.askingAgentId, resolveActionAnswer: answer.resolveActionAnswer };
+  return Object.freeze({ askingAgentId: index.askingAgentId, resolveActionAnswer: answer.resolveActionAnswer });
 });
 platformNeeds.provide('pendingChecks', 'team', async () => {
   const m = await import('../../modules/team/lib/tickers/checkPending.js');
-  return { loadPendingReasons: m.loadPendingReasons };
+  return Object.freeze({ loadPendingReasons: m.loadPendingReasons });
+});
+
+// `platform`'s slot `hostKeys` (`platform/needs.ts`, "`hostKeys`"), the same way: `team`'s own three functions.
+platformNeeds.provide('hostKeys', 'team', async () => {
+  const m = await import('../../modules/team/lib/hostOperations/hostKey.js');
+  return Object.freeze({ keyEverHeldHostOperate: m.keyEverHeldHostOperate, recordHostKeyUseApart: m.recordHostKeyUseApart, recordedKeyCall: m.recordedKeyCall });
 });
 
 // `analytics`' slot `requestCountsAsActivity` (`analytics/needs.ts`), under the composition's name. It loads

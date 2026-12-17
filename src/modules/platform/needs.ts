@@ -22,6 +22,7 @@
  * | `postStamps` | Lock who may stamp a team-chat post, and the wake stamps that post carries. | `team` | the same |
  * | `actionAnswers` | The Agent a caller asks as, and the role task an action code maps to, read as the caller. | `team` | the same |
  * | `pendingChecks` | Which of these workers are not expected to check their team channel now, and why. | `team` | the same |
+ * | `hostKeys` | Has this App key ever been a host key; record a host key's use apart from the call; run a call and record it as one use. | `team` | the same |
  *
  * **Why an empty slot refuses.** A run that names a tool the server does not have fails loud before any model call.
  * A server that has not said which tools it has cannot tell an unknown name from a known one, so it must not answer
@@ -99,6 +100,26 @@
  * | `actionAnswers` | `askingAgentId` | a gate: the Agent the caller asks as must be live, readable and installed | none (reads) |
  * | | `resolveActionAnswer` | reads the action register as the caller (cor:agt:110:03), in a bounded read of its own, after the caller's commit | none |
  * | `pendingChecks` | `loadPendingReasons` | reads | none |
+ *
+ * **`hostKeys` (hadron-server#6884, slice 20, part B).** Which App keys are host keys, and the record of what a host
+ * key did, are `team`'s (cor:agt:070:04, cor:agt:070:07). Two places of `platform` need them: the session write gate
+ * (`lib/sessionOwnership.ts`: a key that holds or ever held `host:operate` writes no session, and its refused write
+ * is recorded), and `updateApp` (an App key's call is refused and recorded). `platform` asks through
+ * `lib/hostKeyNeeds.ts`; the decisions and the record stay `team`'s functions, handed over as they are.
+ *
+ * - **An empty slot refuses.** Rule 2 of `appPrincipalMayWriteSession` asks `keyEverHeldHostOperate`; if nothing
+ *   answers, the gate throws. It never reads as "not a host key", which would let a host key write a session.
+ * - **The record is written apart.** `recordHostKeyUseApart` and `recordedKeyCall` are handed the ROOT client by
+ *   their callers and write the use row in a write of its own, so the refused call's rollback keeps it. `team`'s
+ *   `recordHostKeyUseApart` never throws: a failed record is logged and the caller's answer stands.
+ * - **One call is one row.** `recordedKeyCall` keeps, in `team`'s file, the mark that stops a nested recording. The
+ *   slot hands over that very function, so the mark is the one every other door of the server uses.
+ *
+ * | Member | Lock it takes | Writes |
+ * |---|---|---|
+ * | `keyEverHeldHostOperate` | none (one read) | none |
+ * | `recordHostKeyUseApart` | none of the caller's: its own write on the root client | `HostKeyUse`, one row, only for a key that is or was a host key |
+ * | `recordedKeyCall` | none of its own; it runs the caller's function, then records as above | `HostKeyUse`, at most one row for the call |
  *
  * A process that reads the slot without having loaded the composition is refused (`NeedsNotComposedError`);
  * `scripts/modules/check-slot-readers.mjs` names such a script before it is run.
@@ -221,7 +242,10 @@ export interface TeamHostsNeed {
   isLiveTeamHost: (tx: Tx, appId: string, hostId: string) => Promise<boolean>;
 }
 
-/** The uses recorded for a host key. Each member gates the read itself, for the caller of `ctx`. */
+/**
+ * The uses recorded for a host key. Each member gates the read itself, for the caller of `ctx`. The answers are
+ * `unknown` on purpose: `platform` hands them to GraphQL as they are and reads nothing inside.
+ */
 export interface HostKeyUseReadsNeed {
   appKeyHostUses: (key: { id: string; appId: string }, a: { first?: number | null }, ctx: Context) => Promise<unknown>;
   appKeyHostUsesPage: (
@@ -231,21 +255,24 @@ export interface HostKeyUseReadsNeed {
   ) => Promise<unknown>;
 }
 
+/** The App of a post, as far as its stamps need it. */
+export type StampApp = { id: string; organizationId: string | null; ownerUserId: string | null };
+
 /** Who may stamp a post, as decided under locks: the App as it stands and the caller's live context. */
-export type StampAuthority = { app: { id: string; organizationId: string | null; ownerUserId: string | null }; live: Context };
+export type StampAuthority = { app: StampApp; live: Context };
 
 /** The stamps of a team-chat post. Both members run in the post's transaction, for the caller of `ctx`. */
 export interface PostStampsNeed {
   lockStampAuthority: (
     ctx: Context,
     tx: Tx,
-    app: { id: string; organizationId: string | null; ownerUserId: string | null } | null,
+    app: StampApp | null,
     beforeCallerRows?: () => Promise<void>,
   ) => Promise<StampAuthority | null>;
   wakeStampsFor: (
     ctx: Context,
     tx: Tx,
-    app: { id: string; organizationId: string | null; ownerUserId: string | null } | null,
+    app: StampApp | null,
     authorWorkerId: string | null,
     mentions: string[],
     held?: { authority: StampAuthority | null },
@@ -271,6 +298,30 @@ export interface PendingChecksNeed {
   loadPendingReasons: (db: Db, appId: string, workerIds: string[], now: Date) => Promise<Map<string, PendingReason | null>>;
 }
 
+/** What a host key did, as `platform` records it: a refused session write, a refused App write. `team` knows more. */
+export type PlatformHostKeyAction = 'session' | 'app_write';
+
+/** Host keys (cor:agt:070:04, cor:agt:070:07). See "`hostKeys`" at the head of this file. */
+export interface HostKeysNeed {
+  /** Whether this App key was EVER granted `host:operate`, live or revoked. */
+  keyEverHeldHostOperate: (db: Db, appKeyId: string) => Promise<boolean>;
+  /** Record a host key's use in its own write on the root client `db`. Never throws; writes nothing for a key that never was a host key. */
+  recordHostKeyUseApart: (
+    db: PrismaClient,
+    key: { appKeyId: string; appId: string },
+    action: PlatformHostKeyAction,
+    detail?: { operationId?: string | null; count?: number | null; refusedCode?: string | null },
+  ) => Promise<void>;
+  /** Run `fn` and record it as ONE use of the key, apart from the call: a refusal with its code, an admitted call with `countOf`'s count. */
+  recordedKeyCall: <T>(
+    db: PrismaClient,
+    key: { appKeyId: string; appId: string },
+    action: PlatformHostKeyAction,
+    fn: () => Promise<T>,
+    countOf: ((answer: T) => number | null) | null,
+  ) => Promise<T>;
+}
+
 /** The terminal report a host stores on a worker. */
 export interface WorkerTerminalNeed {
   /** The GraphQL view of the stored report (`workers.terminal`, JSON). */
@@ -293,6 +344,7 @@ export interface PlatformNeeds {
   postStamps: () => Promise<PostStampsNeed>;
   actionAnswers: () => Promise<ActionAnswersNeed>;
   pendingChecks: () => Promise<PendingChecksNeed>;
+  hostKeys: () => Promise<HostKeysNeed>;
 }
 
 export const platformNeeds = defineNeeds<PlatformNeeds>('platform', {
@@ -309,4 +361,5 @@ export const platformNeeds = defineNeeds<PlatformNeeds>('platform', {
   postStamps: { required: true },
   actionAnswers: { required: true },
   pendingChecks: { required: true },
+  hostKeys: { required: true },
 });

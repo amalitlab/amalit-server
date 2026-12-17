@@ -1,5 +1,6 @@
 import type { PrismaClient } from '../../../generated/prisma/index.js';
-import { keyEverHeldHostOperate, recordHostKeyUseApart } from '../../team/lib/hostOperations/hostKey.js';
+// `team`'s host-key questions, asked through `platform`'s slot `hostKeys` (`platform/needs.ts`).
+import { keyEverHeldHostOperate, recordHostKeyUseApart } from './hostKeyNeeds.js';
 
 /**
  * Session attribution ownership, shared by binding and usage recording (#1662).

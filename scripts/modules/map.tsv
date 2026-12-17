@@ -140,6 +140,7 @@ src/composition/test/mcpSyncAccess140.test.ts	composition
 src/composition/test/passkeyRevokeUrl4051.test.ts	composition
 src/composition/test/platformNeeds6879.test.ts	composition
 src/composition/test/platformNeedsSetup6879.test.ts	composition
+src/composition/test/platformHostKeySlot6884.test.ts	composition
 src/composition/test/platformTeamReadSlots6884.test.ts	composition
 src/composition/test/platformTeamSlots6883.test.ts	composition
 src/composition/test/platformUsageActivity6873.test.ts	composition
@@ -317,6 +318,7 @@ src/modules/core/mcp/coreToolShapes.ts	core
 src/modules/platform/lib/agentListsTask.ts	platform
 src/modules/platform/lib/chatEncryption.ts	platform
 src/modules/platform/lib/hostId.ts	platform
+src/modules/platform/lib/hostKeyNeeds.ts	platform
 src/modules/platform/lib/needsCalls.ts	platform
 src/modules/platform/lib/requestActivity.ts	platform
 src/modules/platform/lib/workerHandoff.test.ts	platform
