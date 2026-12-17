@@ -1,0 +1,99 @@
+/**
+ * #6580: variants of #6204 that its table did not list, and the open outer fence its pins named. The next part's anchor must stay a live anchor
+ * in every reader (cor:spc:030:02 (b)).
+ */
+import * as commonmark from 'commonmark';
+import MarkdownIt from 'markdown-it';
+import { marked } from 'marked';
+import { parseHTML } from 'linkedom';
+import { describe, expect, it } from 'vitest';
+import { neutraliseBodyEnd } from './unterminatedHtml.js';
+
+const parser = new commonmark.Parser();
+const html = new commonmark.HtmlRenderer();
+const md = new MarkdownIt({ html: true });
+const readers: Record<string, (source: string) => string> = {
+  commonmark: source => html.render(parser.parse(source)),
+  markdownIt: source => md.render(source),
+  marked: source => marked.parse(source, { async: false }),
+};
+const page = (body: string, render: (source: string) => string): Document =>
+  parseHTML(`<!doctype html><html><body>${render(`${body}\n\n<a id="srv-a"></a>\n\n## Heading Z\nstate`)}</body></html>`).document;
+function keepsAnchor(body: string, render: (source: string) => string): boolean {
+  const document = page(body, render);
+  const a = document.getElementById('srv-a');
+  return a !== null && a.tagName === 'A' && [...a.attributes].length === 1 &&
+    a.closest('textarea,script,style,title,xmp,iframe,noembed,noframes,noscript,template') === null &&
+    (document.body.textContent ?? '').includes('Heading Z');
+}
+const losers = (body: string) => Object.entries(readers).filter(([, render]) => !keepsAnchor(body, render)).map(([name]) => name);
+const all = ['commonmark', 'markdownIt', 'marked'];
+
+describe('#6580 hash line variants of #6204', () => {
+  it.each([
+    ['- a\n#x\n  ```js'],
+    ['- a\n#x\n  ~~~js'],
+    ['- a\n#x\n#y\n  ~~~'],
+    ['- a\nb\n#x\n  ~~~'],
+    ['- a\n  b\n#x\n  ~~~'],
+    ['- a\n #x\n  ~~~'],
+    ['- a\n#x\n   ~~~ js'],
+    ['1. a\n#123\n   ```ts'],
+  ])('keeps the anchor after %j', body => {
+    expect(losers(body)).toEqual(['marked']);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+  it('keeps the anchor when the fence holds content', () => {
+    const body = '- a\n#x\n  ~~~\ncode';
+    expect(losers(body)).toEqual(['marked']);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+  it('a fence with content is still a code block in every reader', () => {
+    for (const render of Object.values(readers)) {
+      const document = page(neutraliseBodyEnd('- a\n#x\n  ~~~js\nlet x = 1'), render);
+      expect([...document.querySelectorAll('pre code')].map(code => code.textContent?.trim())).toEqual(['let x = 1']);
+      expect(document.body.textContent).not.toMatch(/~~~|&#/);
+    }
+  });
+});
+
+describe('#6580 open outer fence above a #6204 shape', () => {
+  it.each(['```\n- a\n#x\n  ~~~', '~~~~\n- a\n#x\n  ~~~', '```\n- a\n#x\n\n  ~~~', 'text\n\n```js\n- a\n#x\n  ~~~'])('closes the outer fence: %j', body => {
+    expect(losers(body)).toEqual(all);
+    const out = neutraliseBodyEnd(body);
+    expect(losers(out)).toEqual([]);
+    expect(out.startsWith(body)).toBe(true);
+  });
+  it('shows the lines it held as code', () => {
+    for (const render of Object.values(readers)) {
+      const document = page(neutraliseBodyEnd('```\n- a\n#x\n  ~~~'), render);
+      expect(document.querySelector('pre code')?.textContent).toBe('- a\n#x\n  ~~~\n');
+    }
+  });
+});
+
+describe('#6580 shapes that stay as they were', () => {
+  it.each([
+    // A real heading is #6204's own guard.
+    '- a\n##\n  ~~~',
+    // A list line that is no item above the hash line.
+    'a\n#x\n  ~~~',
+    // A blank line ends the item: the hash line is no continuation.
+    '- a\n\nb\n#x\n  ~~~',
+    // A fence line inside an open fence is code.
+    '```\nx\n```\n- a\n#x\n  ~~~js\n```',
+  ])('leaves %j alone or serves every reader', body => {
+    const out = neutraliseBodyEnd(body);
+    expect(losers(out).filter(name => !losers(body).includes(name))).toEqual([]);
+  });
+  it('leaves an in-item fence that keeps the anchor byte for byte', () => {
+    for (const body of ['- a\nb\n  ~~~', '- a\n  b\n  ~~~js', '- a\n  ~~~\ncode']) {
+      expect(losers(body)).toEqual([]);
+      expect(neutraliseBodyEnd(body)).toBe(body);
+    }
+  });
+  it('leaves a closed outer fence alone', () => {
+    const body = '```\n- a\n```\n- b\n  text';
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+});
