@@ -2,10 +2,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { recordUrnRename } from '../urnAlias.js';
-import { spliceIncludes, BROKEN_INCLUDE_NOTICE } from './spliceIncludes.js';
-import { assertIncludesWritable, syncDerivedIncludesEdges } from './writeIncludes.js';
-import { assembleBootPrompt, type AssembleInput } from '../../../platform/lib/bootCompile/assemble.js';
+import { recordUrnRename } from '../../../core/lib/urnAlias.js';
+import { spliceIncludes, BROKEN_INCLUDE_NOTICE } from '../../../core/lib/includes/spliceIncludes.js';
+import { assertIncludesWritable, syncDerivedIncludesEdges } from '../../../core/lib/includes/writeIncludes.js';
+import { assembleBootPrompt, type AssembleInput } from '../../lib/bootCompile/assemble.js';
 
 let memory: { id: string; urn: string };
 let source: { id: string; memoryId: string; loc: string };

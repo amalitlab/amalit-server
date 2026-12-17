@@ -10,12 +10,12 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { insertSoftPasskey, softPasskey } from '../../../auth/test/softPasskey.js';
-import { DB_NOW, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from '../../../platform/lib/grants/grantFixtures3668.js';
-import { grantTermsFromRow, grantTermsHash } from '../../../platform/lib/grants/terms.js';
-import { newSigningRequestId } from './requests.js';
+import { DB_NOW, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from '../../lib/grants/grantFixtures3668.js';
+import { grantTermsFromRow, grantTermsHash } from '../../lib/grants/terms.js';
+import { newSigningRequestId } from '../../../core/lib/signing/requests.js';
 import {
   createGrantSigningRequestInTransaction, GrantSigningRefusal, withdrawGrantSigningRequestInTransaction,
-} from '../../../platform/lib/signing/grantRequests.js';
+} from '../../lib/signing/grantRequests.js';
 
 const RP = 'localhost';
 const V1 = 'hadron-grant-signature-v1';

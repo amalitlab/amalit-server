@@ -11,13 +11,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { assembleBootPrompt, type AssembleInput } from '../../../platform/lib/bootCompile/assemble.js';
-import { lintWarningPageForNodeId } from '../../../platform/lib/bootPromptLint.js';
-import { withCompileWrite } from '../../../platform/lib/bootPrompt.js';
-import { sha256Hex } from '../../../platform/lib/bootCompile/provenance.js';
-import { BROKEN_INCLUDE_NOTICE, IncludeReadMemo, selectIncludeRevision } from './spliceIncludes.js';
-import { NEWEST_APPROVED_REVISION_SCAN_BATCHES, NEWEST_APPROVED_REVISION_SCAN_CAP } from '../nodeApproval.js';
-import { setResolutionLimits } from './resolutionBudget.js';
+import { assembleBootPrompt, type AssembleInput } from '../../lib/bootCompile/assemble.js';
+import { lintWarningPageForNodeId } from '../../lib/bootPromptLint.js';
+import { withCompileWrite } from '../../lib/bootPrompt.js';
+import { sha256Hex } from '../../lib/bootCompile/provenance.js';
+import { BROKEN_INCLUDE_NOTICE, IncludeReadMemo, selectIncludeRevision } from '../../../core/lib/includes/spliceIncludes.js';
+import { NEWEST_APPROVED_REVISION_SCAN_BATCHES, NEWEST_APPROVED_REVISION_SCAN_CAP } from '../../../core/lib/nodeApproval.js';
+import { setResolutionLimits } from '../../../core/lib/includes/resolutionBudget.js';
 
 vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 

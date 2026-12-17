@@ -6,8 +6,8 @@ import {
   ORDINARY_NODE_TYPES,
   ORDINARY_NODE_TYPES_TEXT,
   PLATFORM_DEFINED_NODE_TYPES,
-} from './nodeTypes.js';
-import { BOOT_PROMPT_NODE_TYPE, RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE } from '../../platform/lib/bootPrompt.js';
+} from '../../../core/lib/nodeTypes.js';
+import { BOOT_PROMPT_NODE_TYPE, RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE } from '../../lib/bootPrompt.js';
 
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
 
@@ -23,7 +23,7 @@ describe('#909 slice (a): one canonical node-type list', () => {
 
   it('agrees with the schema default and the boot-prompt kind', () => {
     expect(DEFAULT_NODE_TYPE).toBe('info');
-    expect(read('../../../../prisma/schema.prisma')).toContain('nodeType            String              @default("info")');
+    expect(read('../../../../../prisma/schema.prisma')).toContain('nodeType            String              @default("info")');
     // #5453: a boot-prompt node is an ordinary `system` node; the type a compiled prompt used to carry is not in the vocabulary.
     expect(ORDINARY_NODE_TYPES).toContain(BOOT_PROMPT_NODE_TYPE);
     expect(NODE_TYPES as readonly string[]).not.toContain(RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE);
@@ -33,13 +33,13 @@ describe('#909 slice (a): one canonical node-type list', () => {
   });
 
   it('is what the MCP create and update descriptions print, not a second copy', () => {
-    const server = read('../mcp/coreToolShapes.ts');
+    const server = read('../../../core/mcp/coreToolShapes.ts');
     expect(server).not.toContain('canonical values: abstract, chat, data, info (default)');
     expect(server.match(/canonical values: \$\{ORDINARY_NODE_TYPES_TEXT\}/g)).toHaveLength(2);
   });
 
   it('is cited by the schema comment, which documents exactly these values (both directions)', () => {
-    const schema = read('../../../../prisma/schema.prisma');
+    const schema = read('../../../../../prisma/schema.prisma');
     const start = schema.indexOf("/// - `nodeType` is the platform's kind.");
     const end = schema.indexOf('/// - `objectType`', start);
     expect(start).toBeGreaterThan(-1);

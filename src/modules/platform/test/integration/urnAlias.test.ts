@@ -1,4 +1,4 @@
-import { WORKER_SIGNATURE_DEFAULTS } from '../../platform/lib/workerSignature.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../lib/workerSignature.js';
 /**
  * #1079 — the URN alias map: a rename no longer 404s every published URN.
  *
@@ -24,24 +24,24 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../platform/lib/workerSignature.js
  *     they rewrite, and only those.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
-import { generateId } from '../../../shared/lib/id.js';
-import { resolveAppRef } from '../../platform/lib/entityRef/appRef.js';
-import { resolveMemoryRef } from './entityRef/memoryRef.js';
-import { resolveAgentRef } from '../../platform/lib/entityRef/agentRef.js';
-import { resolveOrgRef } from '../../auth/lib/entityRef/orgRef.js';
-import { resolveWorkerRef } from '../../platform/lib/entityRef/workerRef.js';
-import { composeWorkerUrn } from '../../../shared/lib/entityRef/workerUrn.js';
-import { recordUrnRename, findUrnAliasTargetIds, dedupeById } from './urnAlias.js';
-import { propagateOrgUrnRename } from '../../platform/lib/org/propagateOrgUrnRename.js';
-import { renameOwnerNamespacedUrns } from '../../platform/lib/ownerUrnRename.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolveAppRef } from '../../lib/entityRef/appRef.js';
+import { resolveMemoryRef } from '../../../core/lib/entityRef/memoryRef.js';
+import { resolveAgentRef } from '../../lib/entityRef/agentRef.js';
+import { resolveOrgRef } from '../../../auth/lib/entityRef/orgRef.js';
+import { resolveWorkerRef } from '../../lib/entityRef/workerRef.js';
+import { composeWorkerUrn } from '../../../../shared/lib/entityRef/workerUrn.js';
+import { recordUrnRename, findUrnAliasTargetIds, dedupeById } from '../../../core/lib/urnAlias.js';
+import { propagateOrgUrnRename } from '../../lib/org/propagateOrgUrnRename.js';
+import { renameOwnerNamespacedUrns } from '../../lib/ownerUrnRename.js';
 import {
   AmbiguousLegacyUrnError,
   AppNotFoundError,
   OrganizationNotFoundError,
-} from '../../../shared/lib/entityRef/errors.js';
-import { MemoryNotFoundError } from './asset/gate.js';
+} from '../../../../shared/lib/entityRef/errors.js';
+import { MemoryNotFoundError } from '../../../core/lib/asset/gate.js';
 
 let org: { id: string; urn: string };
 let user: { id: string };
@@ -121,7 +121,7 @@ describe('#1079 — DERIVED URNs heal through their parent, with no change of th
     const node = await db.node.create({
       data: { id: generateId(), memoryId: mem.id, loc: 'cor:api:230', name: 'n' },
     });
-    const { resolveNodeRef } = await import('./entityRef/nodeRef.js');
+    const { resolveNodeRef } = await import('../../../core/lib/entityRef/nodeRef.js');
     const published = `hrn:node:${org.urn}:specs:cor:api:230`;
     expect(await resolveNodeRef(db, published)).toEqual({ id: node.id });
 
@@ -394,7 +394,7 @@ describe('#1080 review — defects the first draft shipped', () => {
     const node = await db.node.create({
       data: { id: generateId(), memoryId: live.id, loc: 'a:b', name: 'n' },
     });
-    const { resolveNodeRef } = await import('./entityRef/nodeRef.js');
+    const { resolveNodeRef } = await import('../../../core/lib/entityRef/nodeRef.js');
     expect(await resolveNodeRef(db, `hrn:node:${shared}:a:b`)).toEqual({ id: node.id });
   });
 
@@ -409,7 +409,7 @@ describe('#1080 review — defects the first draft shipped', () => {
     const node = await db.node.create({
       data: { id: generateId(), memoryId: live.id, loc: 'a:b', name: 'n' },
     });
-    const { resolveNodeRef } = await import('./entityRef/nodeRef.js');
+    const { resolveNodeRef } = await import('../../../core/lib/entityRef/nodeRef.js');
     expect(await resolveNodeRef(db, `hrn:node:${shared}:a:b`)).toEqual({ id: node.id });
   });
 
@@ -428,7 +428,7 @@ describe('#1080 review — defects the first draft shipped', () => {
     });
     const published = `hrn:node:${org.urn}:helper-system:roles:backend`;
 
-    const { resolvers } = await import('../../../composition/api/graphql/schema/resolvers.js');
+    const { resolvers } = await import('../../../../composition/api/graphql/schema/resolvers.js');
     await resolvers.Mutation.updateAgent(
       {},
       { ref: agent.id, urn: 'assistant' } as never,
@@ -438,7 +438,7 @@ describe('#1080 review — defects the first draft shipped', () => {
     expect((await db.memory.findUniqueOrThrow({ where: { id: sysMem.id } })).urn).toBe(
       `${org.urn}:assistant-system`,
     );
-    const { resolveNodeRef } = await import('./entityRef/nodeRef.js');
+    const { resolveNodeRef } = await import('../../../core/lib/entityRef/nodeRef.js');
     expect(await resolveNodeRef(db, published)).toEqual({ id: node.id });
   });
 });
@@ -518,7 +518,7 @@ describe('#1080 re-review — a bound must never precede liveness', () => {
     // derived from the agent urn this call read.
     await db.memory.update({ where: { id: sysMem.id }, data: { urn: `${org.urn}:moved-system` } });
 
-    const { resolvers } = await import('../../../composition/api/graphql/schema/resolvers.js');
+    const { resolvers } = await import('../../../../composition/api/graphql/schema/resolvers.js');
     await resolvers.Mutation.updateAgent(
       {},
       { ref: agent.id, urn: 'assistant' } as never,

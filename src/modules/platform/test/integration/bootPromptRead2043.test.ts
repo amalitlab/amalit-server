@@ -12,7 +12,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
-import { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_NODE_TYPE } from '../../../platform/lib/bootPrompt.js';
+import { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_NODE_TYPE } from '../../lib/bootPrompt.js';
 
 vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),

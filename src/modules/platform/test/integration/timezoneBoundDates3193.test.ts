@@ -1,12 +1,12 @@
 /** #3193: own-connection zones follow sweepGitMirrorObligations3174.test.ts; never change the shared DB zone. */
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { db } from '../../../shared/integrations/db/client.js';
-import { PrismaClient } from '../../../generated/prisma/index.js';
-import { cleanDb, createDbOrgAndGraph } from '../../../shared/test/helpers.js';
-import { generateId } from '../../../shared/lib/id.js';
-import { ensureChannelWithRoot } from '../../platform/lib/channels.js';
-import { postgresRetrievalProvider as retrieval } from './retrieval/postgres.js';
-import type { NodeSqlFilter } from './retrieval/provider.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { PrismaClient } from '../../../../generated/prisma/index.js';
+import { cleanDb, createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { ensureChannelWithRoot } from '../../lib/channels.js';
+import { postgresRetrievalProvider as retrieval } from '../../../core/lib/retrieval/postgres.js';
+import type { NodeSqlFilter } from '../../../core/lib/retrieval/provider.js';
 
 const ZONES = ['UTC', 'America/Los_Angeles', 'Asia/Tokyo'] as const;
 const clients = new Map<string, PrismaClient>();
