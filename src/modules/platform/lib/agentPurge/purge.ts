@@ -164,6 +164,8 @@ export const AGENT_PURGE_CASCADE_KEYS: Readonly<Record<string, PurgeCascadeAnswe
   'edges.source_id': 'INCOMING_EDGE',
   'edges.target_id': 'INCOMING_EDGE',
   'node_embeddings.node_id': 'NODE_EMBEDDING',
+  // #6592's marker of a node's edge writes.
+  'node_edge_marks.node_id': 'NODE_EDGE_MARK',
   'node_revisions.node_id': 'NODE_REVISION',
   'signing_requests.node_id': 'SIGNING_REQUEST',
   'node_signatures.node_id': 'NODE_SIGNATURE',

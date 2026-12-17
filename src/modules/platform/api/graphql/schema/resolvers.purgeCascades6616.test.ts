@@ -305,6 +305,10 @@ const CASES: Case[] = [
     },
   },
   {
+    kind: 'NODE_EDGE_MARK', table: 'node_edge_marks', key: 'node_id',
+    plant: async (t) => { await db.nodeEdgeMark.create({ data: { nodeId: (await nodeIn(t.systemMemoryId, 'marked')).id, seq: 1 } }); },
+  },
+  {
     kind: 'AGENT_MEMORY_ITEM', table: 'agent_memory_items', key: 'id',
     plant: async (t, other) => { await db.agentMemoryItem.create({ data: { agentId: t.id, memoryId: other.memoryId, role: 'read' } }); },
   },
