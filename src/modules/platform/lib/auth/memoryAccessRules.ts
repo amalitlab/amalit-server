@@ -15,7 +15,6 @@ import { mayBeOwnAppMemory } from '../appOwnMemory.js';
 import { createSystemMemoryGrantBatch, type SystemMemoryGrantBatch } from './systemMemoryGrantBatch.js';
 
 const definitions = () => import('./managedSystemMemory.js');
-const personOwnedDefinitions = () => import('./userOwnedAgentDefinition.js');
 const strictOwner = () => import('./strictOwnerHold.js');
 const installAudience = () => import('./installMemory.js');
 // The one body outside `lib/`: the fenced audience and the write-authority locks live beside the install memory's write
@@ -45,7 +44,7 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
     manages: async ({ db, caller, memoryId }) => (await definitions()).canManageAgentSystemMemory(db, caller, memoryId),
     managed: async ({ db, userId, onlyMemoryId, restrictToOrgId, memberships }) =>
       (await definitions()).getManagedSystemMemoryIds(db, userId, onlyMemoryId, restrictToOrgId, memberships),
-    personOwnedDefinition: async ({ db, memoryId }) => (await personOwnedDefinitions()).isUserOwnedAgentDefinition(db, memoryId),
+    definitions: async ({ db, memoryIds }) => (await definitions()).liveAgentDefinitionIds(db, memoryIds),
   },
   strictOwnerHold: {
     kind: 'strict-owner-row',

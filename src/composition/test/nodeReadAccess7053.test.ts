@@ -49,6 +49,7 @@ beforeAll(async () => {
   await db.worker.create({ data: {
     ...WORKER_SIGNATURE_DEFAULTS, appId: ids.app2!, agentId: agent.id, name: 'w7053', slug: 'w7053', memoryId: memories['app:worker:app2']!.id,
   } });
+  callers['padmin+app1'] = { ...callers.padmin!, appId: ids.app1 };
   callers[`${IMPERSONATED}+app1`] = { ...callers[IMPERSONATED]!, appId: ids.app1 };
   for (const [name, memory] of Object.entries(memories)) {
     const made = {} as Record<(typeof LOCS)[number], string>;
@@ -63,7 +64,7 @@ afterAll(() => server.stop());
 
 describe('#7053 the answer about one memory is the list\'s answer', () => {
   it.each([
-    'o1-owner', 'o1-contrib', 'o1-contrib+app1', 'padmin', 'app-member', 'x-member', 'o1-reader',
+    'o1-owner', 'o1-contrib', 'o1-contrib+app1', 'padmin', 'padmin+app1', 'app-member', 'x-member', 'o1-reader',
     IMPERSONATED, `${IMPERSONATED}+app1`, 'run:app1:o1-contrib', 'run:app1:userless', 'key:app1', 'key:app1+session', 'nobody',
   ])('%s', async (name) => {
     const auth = callers[name]!;
@@ -113,6 +114,20 @@ describe('#7053 the answer about one memory is the list\'s answer', () => {
     expect(await reach(ids.o2!)).toContain(worker);
     expect(await reach('')).toEqual([]);
   });
+
+  it.each([['sys:agentA', 'o1-owner'], ['sys:agentSolo', 'solo']])(
+    '#6715: the platform role alone opens no Agent\'s instructions through a one-memory read, its manager does: %s', async (memory, manager) => {
+      const ref = nodes[memory]!['c:out'];
+      const urn = `hrn:node:${memories[memory]!.urn}:c:out`;
+      const answers = async (caller: string) => {
+        const auth = callers[caller]!;
+        const [resolved, single, batch] = [await ask(auth, RESOLVE, { urn }), await ask(auth, NODE, { ref }), await ask(auth, BATCH, { refs: [ref] })];
+        for (const { errors } of [resolved, single, batch]) expect(errors).toBeUndefined();
+        return [resolved.data!.resolveUrn?.id, single.data!.node?.id, batch.data!.nodeBatch.nodes[0]?.id];
+      };
+      expect(await answers(manager)).toEqual([ref, ref, ref]);
+      for (const admin of ['padmin', 'padmin+app1']) expect([admin, await answers(admin)]).toEqual([admin, [undefined, undefined, undefined]]);
+    });
 
   it('a caller without a user reads a named PUBLIC memory through node(ref:) only, as before', async () => {
     const { id, urn } = memories['k:o2:public']!;

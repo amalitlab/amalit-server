@@ -1040,11 +1040,28 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     return above === definitionLineAt && MARKED_DEFINITION_LINE.test(text.slice(above, from - 1));
   };
   // #6418 — `<!` or `</` with no letter after it on the rest of such a line: text to marked (no block or inline rule takes it).
-  // #6421 — whether the line-head construct at `j` sits on a paragraph's continuation line at the top level, where marked lets no PI start a block.
-  const markedParagraphLine = (j: number): boolean => model === 'marked' && j >= rawUntil && lineContainers.length === 0 && prevBefore === 'other' && !loneEqualsAbove(text, lineFrom);
+  // #6714 — the containers of the paragraph open before the current line, outermost first, one character each (`>` a block quote, `-` a list item): `>>` is a paragraph in
+  // a quote in a quote, `->` one in a quote inside a list item. Meaningful only where `prevBefore` says a paragraph is open. A lazy continuation line (`> a\nb`, `> - a\n> b`)
+  // names fewer containers and keeps it; a line whose containers are not a prefix of it starts a paragraph afresh, unless a list item is involved and the line's indentation shows
+  // it still sits inside the item (the item's content width); a blank line or any other block ends the paragraph. `paraNext` is what the last line classified
+  // leaves open, taken over at the next line head.
+  let paraSeq: string = '';
+  let paraNext: string = '';
+  // The content width of the outermost list item among them (columns from where its marker starts), 0 when none.
+  let paraWidth: number = 0;
+  let paraNextWidth: number = 0;
+  // #6421, #6714 — whether the line-head construct at `j` sits on a paragraph's continuation line, where marked lets no PI start a block: at the top level, or in
+  // block quotes alone (no list item among the containers) when the open paragraph sits in exactly these quotes. A deeper quote on this line starts a paragraph afresh,
+  // and a shallower one (`> > e\n> <?>`) is another quote's.
+  const markedParagraphLine = (j: number): boolean => {
+    if (model !== 'marked' || j < rawUntil || prevBefore !== 'other' || loneEqualsAbove(text, lineFrom)) return false;
+    if (lineContainers.length === 0) return true;
+    return lineContainers.every((c) => c.quote) && lineContainers.length === paraSeq.length && !paraSeq.includes('-');
+  };
   const markedRestText = (j: number): boolean => model === 'marked' && j >= markedRestFrom && j < markedRestTo && j >= rawUntil && !isLetter(text[j + 2]);
   let i = from;
   while (i < n) {
+    if (i === 0 || text[i - 1] === '\n') { paraSeq = paraNext; paraWidth = paraNextWidth; }
     if ((i === 0 || text[i - 1] === '\n') && i < markedFenceUntil && i >= rawUntil) {
       prevBefore = prev;
       prev = 'nonpara';
@@ -1074,6 +1091,26 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       if (listed && prev === 'other' && !inList && /^ {0,3}(?:> ?)*(?!0*1[.)])\d/.test(line)) here = { list: [], at: 0 };
       if (here.list.some((c) => !c.quote)) inList = true;
       else if (line.trim() !== '' && prev === 'blank' && !/^[ \t]{2}/.test(line)) inList = false;
+      const hereListed = here.list.some((c) => !c.quote);
+      const lineSeq = here.list.map((c) => (c.quote ? '>' : '-')).join('');
+      const hereWidth = ((here.list.find((c) => !c.quote) ?? { width: 0 }) as { width: number }).width;
+      if (hereListed || prevBefore !== 'other') { paraNext = lineSeq; paraNextWidth = hereWidth; }
+      else if (paraSeq.startsWith(lineSeq)) { paraNext = paraSeq; paraNextWidth = paraWidth; }
+      else if (!paraSeq.includes('-')) { paraNext = lineSeq; paraNextWidth = 0; }
+      else {
+        // A list item is involved and the line's containers are no prefix of the paragraph's: after the quotes outside the item, its indentation (in columns, tabs to the stop)
+        // against the item's content width says whether the line is still in the item (the paragraph stays) or leaves it (it opens its own).
+        const outside = paraSeq.indexOf('-');
+        let rest = line;
+        let outsideQuotes = true;
+        for (let k = 0; k < outside && outsideQuotes; k += 1) {
+          const m = /^ {0,3}> ?/.exec(rest);
+          if (m === null) outsideQuotes = false; else rest = rest.slice(m[0].length);
+        }
+        const leaves = outsideQuotes && paraWidth > 0 && columnAfter((/^[ \t]*/.exec(rest) as RegExpExecArray)[0]) < paraWidth;
+        paraNext = leaves ? lineSeq : paraSeq;
+        paraNextWidth = leaves ? 0 : paraWidth;
+      }
       const content = line.slice(here.at);
       // A fence lives in the containers of the line that opened it, and ends with them.
       const within = fence === null ? null : contentInside(line, fenceContainers);
@@ -2219,10 +2256,31 @@ function escapeHashInterruptedListFence(text: string): string {
 }
 
 /**
+ * #6473 — a bare `<!`, a blank line and a `<textarea` start at a line head, with only plain lines (if any) before the `<!`. Attribute values are
+ * a narrow set, so the start is one complete open tag in every reader and in HTML.
+ */
+const BARE_TEXTAREA_START = /^(?:\p{L}[^<`~\r\n]*\r?\n|\r?\n)*<!\r?\n[ \t]*\r?\n {0,3}<textarea(?:[ \t\r\n]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:="[A-Za-z0-9 _-]*")?)*[ \t\r\n]*>/iu;
+/** #6473 — an end tag that ends a type 1 HTML block in some reader, so what follows it is Markdown again. */
+const TYPE1_END_TAG = /<\/(?:textarea|pre|script|style)/i;
+
+/**
+ * #6473 (cor:spc:030:02 (b)) — the textarea start {@link escapeUnterminatedHtml} leaves alone because escaping it would turn the blocks behind
+ * it (a list, a heading, a quote) from the textarea's text into blocks of the page. It is closed instead: with no type 1 end tag after it, the
+ * HTML block runs to the end of the body in every reader, so a `</textarea>` line appended there ends it and moves nothing. Only `textarea`:
+ * closing a `script` would let an unterminated one run.
+ */
+function closeBareTextareaAtEnd(text: string): string {
+  const start = BARE_TEXTAREA_START.exec(text);
+  if (start === null || TYPE1_END_TAG.test(text.slice(start[0].length))) return text;
+  return `${text}${text.endsWith('\n') ? '' : '\n'}</textarea>`;
+}
+
+/**
  * #5523 — the part body as the document shows it: {@link escapeUnterminatedHtml}, then {@link escapeHashInterruptedListFence} (#6204, the one
  * fence a closer cannot serve, so it goes before the closer), then {@link closeFenceAtEnd}. The closing lines hold no `<`
  * and only end a fence, so what the first pass judged stays judged (nothing inside a fence is read, and the lines come after the whole body).
  */
 export function neutraliseBodyEnd(text: string): string {
-  return closeFenceAtEnd(escapeHashInterruptedListFence(escapeUnterminatedHtml(text)));
+  // #6473 comes last: a start the first pass escaped no longer matches it.
+  return closeBareTextareaAtEnd(closeFenceAtEnd(escapeHashInterruptedListFence(escapeUnterminatedHtml(text))));
 }
