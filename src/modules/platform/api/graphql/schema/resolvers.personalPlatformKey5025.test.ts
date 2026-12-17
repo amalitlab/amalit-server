@@ -17,8 +17,6 @@ import { effectiveChatToolChoice } from '../../../../chatbot/lib/chatbotAiConfig
 import { chatToolChoiceFor } from '../../../lib/llm/chatToolChoice.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
-
 const Q = resolvers.Query as any;
 const KEY = 'platform-provider-key-5025';
 // An `AUTO` model, so the platform row's tool-choice decision differs from the publisher organization's `openai` row (`FORCED`):

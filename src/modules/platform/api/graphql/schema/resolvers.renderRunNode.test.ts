@@ -58,10 +58,6 @@ async function waitForReads(ids: string[]): Promise<void> {
   );
 }
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 const Q = resolvers.Query as any;
 
 const ctx = (userId?: string, roles: Context['roles'] = ['READER']): Context =>

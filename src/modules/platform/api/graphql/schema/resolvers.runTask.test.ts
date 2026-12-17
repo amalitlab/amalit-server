@@ -12,13 +12,6 @@ import { deriveEdgeLoc } from '../../../../core/lib/edgeLoc.js';
 import { GraphQLError } from 'graphql';
 import { drainNodeUsage } from '../../../../analytics/lib/usageRecorder.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
-
 interface Mem {
   id: string;
   urn: string;
