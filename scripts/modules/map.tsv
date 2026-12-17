@@ -216,6 +216,8 @@ src/composition/test/partialIndexes4334.test.ts	composition
 src/composition/test/personAccessReducedNeed1880.test.ts	composition
 src/composition/test/platformAdminActDoors1734.test.ts	composition
 src/composition/test/platformAdminAppLifecycle6717.test.ts	composition
+src/composition/test/platformAdminGateCost6715.test.ts	composition
+src/composition/test/platformAdminInstructions6715.test.ts	composition
 src/composition/test/platformAdminUserOwned1734.test.ts	composition
 src/composition/test/postPushManifest.test.ts	composition
 src/composition/test/postPushTextArrayNotNull4336.test.ts	composition
@@ -311,6 +313,7 @@ src/modules/auth/api/graphql/schema/resolvers.deleteUserBlankRef3016.test.ts	aut
 src/modules/auth/api/graphql/schema/resolvers.effectiveAccess.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.handleCollision2868.test.ts	auth
 src/modules/core/mcp/server.matchPaths589.test.ts	core
+src/modules/core/test/signingFieldSettlement6636.test.ts	core
 src/modules/core/test/integration/resolvers.impersonation.test.ts	core
 src/modules/auth/api/graphql/schema/resolvers.impersonation.ts	auth
 src/modules/platform/test/integration/resolvers.impersonationMail876.test.ts	platform
@@ -955,6 +958,7 @@ src/modules/core/api/graphql/schema/resolvers.nodeAttribution.ts	core
 src/modules/core/api/graphql/schema/resolvers.nodeAuthoringCheck.ts	core
 src/modules/core/api/graphql/schema/resolvers.nodeAuthoringCheck4168.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.nodeBatchEdges.ts	core
+src/modules/core/api/graphql/schema/resolvers.nodeBatchEdgePins6679.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.nodeBatchGuards2792.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.nodeBatchMemory2758.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.nodeBytes5018.test.ts	core
@@ -1192,6 +1196,7 @@ src/modules/core/lib/asset/storageKey.ts	core
 src/modules/core/lib/asset/uploadRegistry.test.ts	core
 src/modules/core/lib/asset/uploadRegistry.ts	core
 src/modules/core/lib/auth/actInstruction.ts	core
+src/modules/core/lib/auth/agentDefinitionRow.ts	core
 src/modules/core/lib/auth/allowed.ts	core
 src/modules/core/lib/auth/appIdTenant.ts	core
 src/modules/core/lib/auth/branchRead.ts	core
@@ -1200,6 +1205,8 @@ src/modules/core/lib/auth/independentUserItemAccess.ts	core
 src/modules/core/lib/auth/installMemoryRow.ts	core
 src/modules/core/lib/auth/locPrefix.ts	core
 src/modules/core/lib/auth/memoryAccessRules.ts	core
+src/modules/core/lib/auth/memoryAccessMemo.ts	core
+src/modules/core/lib/auth/memoryAccessMemo.test.ts	core
 src/modules/core/lib/auth/memoryIdScope.ts	core
 src/modules/core/lib/auth/memoryMembersAudience.ts	core
 src/modules/core/lib/auth/memoryOwnership.ts	core
@@ -2501,6 +2508,7 @@ src/modules/platform/lib/appRunAgentIdNotNullGuard5282.test.ts	platform
 src/modules/platform/lib/appUserMemoryName.ts	platform
 src/modules/platform/lib/articleExtract.test.ts	platform
 src/modules/platform/lib/articleExtract.ts	platform
+src/modules/platform/lib/auth/agentDefinitionAccess.ts	platform
 src/modules/platform/lib/auth/agentManagementWorkerSession.ts	platform
 src/modules/platform/lib/auth/access-control.participation.test.ts	platform
 src/modules/platform/lib/auth/agentMemoryLinkCap.test.ts	platform
@@ -2540,7 +2548,6 @@ src/modules/platform/lib/auth/subscriptionDifferential3289.test.ts	platform
 src/modules/platform/lib/auth/systemMemoryGrantBatch.ts	platform
 src/modules/platform/lib/auth/systemMemoryRead.ts	platform
 src/modules/platform/lib/auth/teamSpace.ts	platform
-src/modules/platform/lib/auth/userOwnedAgentDefinition.ts	platform
 src/modules/platform/lib/auth/userOwnedAppMembers1764.test.ts	platform
 src/modules/platform/lib/auth/workerRead.malformedRef4876.test.ts	platform
 src/modules/platform/lib/auth/workerRead.test.ts	platform
@@ -3478,6 +3485,7 @@ src/modules/specs/lib/specDocument/unterminatedHtml5457.test.ts	specs
 src/modules/specs/lib/specDocument/unterminatedHtml5966.test.ts	specs
 src/modules/specs/lib/specDocument/unterminatedHtml6033.test.ts	specs
 src/modules/specs/lib/specDocument/unterminatedHtml6105.test.ts	specs
+src/modules/specs/lib/specDocument/unterminatedHtml6714.test.ts	specs
 src/modules/specs/lib/specDocument/unterminatedHtml6733.test.ts	specs
 src/modules/specs/lib/specDocument/unterminatedHtmlBareCr6022.test.ts	specs
 src/modules/specs/lib/specDocument/unterminatedHtmlRender5151.test.ts	specs
@@ -4134,5 +4142,6 @@ src/modules/platform/api/graphql/schema/resolvers.memoryAppLinks5276.test.ts	pla
 src/modules/platform/lib/appLinkHandle.ts	platform
 src/modules/platform/lib/appLinkHandle.test.ts	platform
 src/shared/test/cleanDbNamesBlocker6926.test.ts	shared
+src/composition/test/moduleManifestRouteNames6363.test.ts	composition
 src/composition/test/claimantPredicate6509.test.ts	composition
 src/composition/test/claimantPredicateInherited6509.test.ts	composition
