@@ -75,9 +75,10 @@ describe('#6778 canWriteToMemory refuses a soft-deleted memory to every caller',
   }
 
   it('the bulk gate agrees with the single gate', async () => {
+    const liveMemoryId = (await db.node.findUniqueOrThrow({ where: { id: liveNodeId } })).memoryId;
     await softDelete(orgMemoryId);
-    const writable = await filterWritableMemoryIds(db, auth(adminId, ['ADMIN']), [orgMemoryId, ownedMemoryId]);
-    expect([...writable]).toEqual([ownedMemoryId]);
+    const writable = await filterWritableMemoryIds(db, auth(adminId, ['ADMIN']), [orgMemoryId, liveMemoryId]);
+    expect([...writable]).toEqual([liveMemoryId]);
   });
 
   it('restoring the memory restores the write (the refusal is the tombstone, not a lasting state)', async () => {
