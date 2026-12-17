@@ -1,5 +1,5 @@
 // sessionQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
-import { countListOrOne } from '../../../../team/lib/hostOperations/hostKey.js';
+import { countListOrOne } from '../../../../core/lib/keyCallUse.js';
 import {
   assertFullyQualifiedUrn,
   hasSchemePrefix,
