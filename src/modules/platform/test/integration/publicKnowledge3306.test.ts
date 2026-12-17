@@ -19,7 +19,6 @@ import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../../../
 import type { RunToolContext } from '../../lib/runner/tools/types.js';
 import { testRunAgentId } from '../runAgent.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const Q = resolvers.Query as any;
 const LOC = 'docs:entry';
 let f: Awaited<ReturnType<typeof fixture>>;

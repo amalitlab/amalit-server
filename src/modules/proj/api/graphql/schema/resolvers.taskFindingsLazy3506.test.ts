@@ -6,7 +6,7 @@
  * (cor:acl:110:02); the findings ride the result (cor:agt:050:30) inside the task's App
  * scope (cor:agt:050:01). Tests only; production behavior unchanged.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "../../../../../shared/integrations/db/client.js";
 import { cleanDb } from "../../../../../shared/test/helpers.js";
 import { generateId } from "../../../../../shared/lib/id.js";

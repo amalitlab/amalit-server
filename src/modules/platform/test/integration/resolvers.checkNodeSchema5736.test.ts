@@ -14,10 +14,6 @@ import { resolvers, type Context } from '../../../../composition/api/graphql/sch
 import { validateMemoryNodes } from '../../../core/lib/memoryValidation.js';
 import { judgeNodeSchema, checkNodeSchemaById } from '../../../core/lib/memoryValidation.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 
 const SCHEMA = { objectTypes: { task: { fields: { title: { type: 'text', required: true } } } } };

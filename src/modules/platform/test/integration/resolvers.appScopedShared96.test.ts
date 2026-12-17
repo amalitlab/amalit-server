@@ -13,7 +13,7 @@
  * The structural "write never wider than read" test covers both classes and does not rely on nobody reading a group row:
  * R1 is built (#5027), and its MemoryMember writer writes both group rows here.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -27,10 +27,6 @@ import { runAuthContext } from '../../../auth/lib/auth/runPrincipal.js';
 import { attestedAuthoring } from '../../../core/lib/authoringAttestation.js';
 import { activeMemoryWriteGrant } from '../appGrants5404.js';
 import { writeNodeCore } from '../../../core/api/graphql/schema/resolvers.mutation.node.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;

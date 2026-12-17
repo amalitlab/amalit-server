@@ -4,7 +4,7 @@
  */
 import { readdirSync, readFileSync } from 'fs';
 import { inFreshRolledBackSession, shadowTable } from '../freshSession5089.js';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { PrismaClient } from '../../../../generated/prisma/index.js';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../shared/integrations/db/client.js';
@@ -26,8 +26,6 @@ import {
   type ContentValidationReportInput,
 } from '../../../core/lib/contentValidationReport.js';
 import { testRunAgentId } from '../runAgent.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 type Fn = (p: unknown, a: unknown, c: Context) => Promise<Record<string, unknown>>;
 const M = resolvers.Mutation as unknown as Record<string, Fn>;

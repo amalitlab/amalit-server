@@ -26,10 +26,6 @@ import { makeProdRunDeps, runContext } from '../../jobs/appRunDeps.js';
 import { testRunAgentId } from '../runAgent.js';
 import { runAuthContext } from '../../../auth/lib/auth/runPrincipal.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 const UNSUPPORTED = 'ROLE_WRITERS_UNSUPPORTED';
 const REFUSED = 'ROLE_WRITER_LEVEL_REQUIRED';
 

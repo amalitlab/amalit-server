@@ -10,7 +10,7 @@
  * source). PR B (Ask 5) removed guard B, so those three tests are restated at the end: a worker session writes a
  * rule AND a source, and a compiled node stays out of its reach like anyone's.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -20,10 +20,6 @@ import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { withCompileWrite } from '../../lib/bootPrompt.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../lib/workerSignature.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const COMPILED = 'prompt.boot.compiled';
 const SOURCE = 'prompt.boot.source';

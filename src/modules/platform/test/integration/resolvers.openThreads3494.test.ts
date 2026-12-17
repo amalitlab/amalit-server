@@ -12,7 +12,6 @@ import { embedNode } from '../../../core/jobs/embedNodes.js';
 import { runContext } from '../../jobs/appRunDeps.js';
 import { openThreadCounts } from '../../../core/lib/comments/summary.js';
 import { testRunAgentId } from '../runAgent.js';
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const Q = resolvers.Query as any, M = resolvers.Mutation as any;
 let userId: string, otherId: string, memoryId: string;
 const ctx = (id = userId): Context => ({ db, userId: id, roles: [] });

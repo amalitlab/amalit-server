@@ -24,7 +24,6 @@ import { drainNodeUsage } from '../../analytics/lib/usageRecorder.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const opKey = Buffer.alloc(32, 34).toString('base64');
 let server: Server;

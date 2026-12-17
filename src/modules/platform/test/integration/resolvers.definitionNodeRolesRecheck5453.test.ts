@@ -18,10 +18,6 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { withCompileWrite } from '../../lib/bootPrompt.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 // How many of the next calls to each guard are let through unjudged (the door's preflight), and how many were judged.
 const pierce = vi.hoisted(() => ({ skipAllowed: 0, judged: 0 }));
 vi.mock('../../lib/bootPrompt.js', async (importOriginal) => {

@@ -4,13 +4,9 @@
  * depth 1 answered "No child nodes found" while the nodes existed (they showed only at depth 5). A whole-memory listing counts a
  * top-level node as depth 1; for a branch-only memory the branch root is that first level.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node } from '../../lib/grants/branchReadFixtures5982.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const call = (tool: string, args: Record<string, unknown>) => createTestableMcpServer(keyAuth()).callToolText(tool, args);
 

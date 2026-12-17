@@ -9,8 +9,6 @@ import { GraphQLError } from 'graphql';
 
 const hooks = vi.hoisted(() => ({ afterCheck: null as null | ((tx: unknown) => Promise<void>) }));
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 vi.mock('../../../../tools/gh/integrations/localFs/saveNodeToFs.js', () => ({ saveNodeToFs: vi.fn().mockResolvedValue({}) }));
 vi.mock('../../../core/integrations/objectstore/index.js', () => ({
   putObject: vi.fn().mockResolvedValue(undefined),

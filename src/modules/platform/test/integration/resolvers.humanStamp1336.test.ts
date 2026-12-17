@@ -7,7 +7,7 @@
  * task and revision NULL. Restore, clone and a node-merge fold never mint it.
  * Every other surface keeps #1328's attestation, and a forged signal stays inert.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -15,8 +15,6 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { typeResolvers } from '../../../../composition/api/graphql/schema/resolvers.types.js';
 import { hadronUpdateNode } from '../../lib/runner/tools/nodeTools.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<Record<string, unknown>>>;
 

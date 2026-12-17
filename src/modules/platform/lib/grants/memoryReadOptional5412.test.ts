@@ -15,8 +15,6 @@ import { renderGrantSummary, GrantSummaryError } from './summary.js';
 import { dropTestActions, seedWorld, type World } from './grantFixtures3668.js';
 import { summaryFor, type GrantRow } from '../signing/grantCeremony.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 const ENTRY = 'hrn:node:example.com:m:flows:entry';
 let w: World;
 let manager: string;

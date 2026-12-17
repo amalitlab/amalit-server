@@ -12,7 +12,7 @@
  *    own-App arm, so the list leaves it out (list != reads).
  * Every control below is green on main and must stay green.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -29,10 +29,6 @@ import { memoryAccessRules } from '../../../core/lib/auth/memoryAccessRules.js';
 const ownAppMemoryIds = (c: unknown, caller: AuthContext, onlyIds?: readonly string[]) =>
   memoryAccessRules().ownAppIdMemory.reach({ db: c as typeof db, caller, ...(onlyIds ? { onlyIds } : {}) });
 import type { AuthContext } from '../../../auth/middleware/auth.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;

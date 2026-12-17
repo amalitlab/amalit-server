@@ -8,7 +8,7 @@
  * grants nothing for that shape, not that the shape is unreachable. GraphQL is asserted only for the legal H shapes
  * it already serves on the checked base. Writes and the access map are pinned unchanged.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../appWithKey.js';
@@ -23,7 +23,6 @@ import type { AuthContext } from '../../../auth/middleware/auth.js';
 import type { RunToolContext } from '../../lib/runner/tools/types.js';
 import { testRunAgentId } from '../runAgent.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const Q = resolvers.Query as any;
 const LOC = 'chat:entry';
 let f: Awaited<ReturnType<typeof fixture>>;

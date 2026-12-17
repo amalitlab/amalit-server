@@ -18,7 +18,6 @@ import { hadronReadNode, hadronUpdateNode, hadronCreateNode } from '../../lib/ru
 import { testRunAgentId } from '../runAgent.js';
 
 vi.mock('../../../core/integrations/objectstore/index.js', () => ({ putObject: vi.fn(), deleteObject: vi.fn() }));
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 beforeEach(async () => { await cleanDb(db); });
 
 async function fixture(cls: 'private' | 'personal', scoped: boolean) {

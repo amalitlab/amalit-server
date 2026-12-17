@@ -11,7 +11,7 @@
  */
 import { readFileSync } from 'node:fs';
 import pg from 'pg';
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { insertSoftPasskey, softPasskey } from '../../../auth/test/softPasskey.js';
@@ -28,8 +28,6 @@ import { completeSigningRequestInTransaction, createSigningRequestInTransaction 
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { roleWritersRefusal } from '../../../core/lib/nodeRoleWriters.js';
 import { approvalRecordOf, approvalStateOf } from '../../../core/lib/nodeApproval.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const MIGRATION = read('../../../../../prisma/migrations/20261129130000_definition_node_roles/migration.sql');

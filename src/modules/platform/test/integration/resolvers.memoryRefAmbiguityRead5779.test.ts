@@ -17,7 +17,7 @@
  * The user block compares wire output: GraphQL over the real HTTP server (formatError included) with a user API key,
  * and MCP through the registered tool handlers (the text a client receives).
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { db } from '../../../../shared/integrations/db/client.js';
@@ -35,8 +35,6 @@ import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../lib/grants/
 import { isConcealedMemoryRefAmbiguity } from '../../../core/lib/entityRef/memoryRef.js';
 import { AmbiguousLegacyUrnError } from '../../../../shared/lib/entityRef/errors.js';
 import { emitNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<{ id: string }>>;
 

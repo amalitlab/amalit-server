@@ -18,7 +18,6 @@ import { setResolutionLimits } from '../../../core/lib/includes/resolutionBudget
 import { revisionSignatureCounts } from '../../../core/lib/signing/revisionSignatureCounts.js';
 import { generateId } from '../../../../shared/lib/id.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const ORIGIN = 'https://sign.example.test', RP = 'example.test';
 let orgId: string, memoryId: string, agentId: string, adminId: string, writerId: string, partId: string, sourceId: string;
 interface NodeResolvers { content(node: unknown, args: object, ctx: Context, info: object): Promise<string> }
