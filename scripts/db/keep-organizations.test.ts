@@ -1,0 +1,228 @@
+/**
+ * Epic #7095: the rehearsal of the keep-organizations tool on made-up data, in a database of its own. Two organizations
+ * stay (`client.test`, `base.test`), one goes (`gone.test`).
+ */
+import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { Client } from 'pg';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { apply, check, MARKER, markCopy, plan, type Safety } from './keep-organizations/apply.js';
+import type { KeepInput } from './keep-organizations/engine.js';
+
+const admin = new URL(process.env.DATABASE_URL!);
+const run = randomBytes(5).toString('hex');
+const TEMPLATE = `keep_orgs_${run}_tpl`;
+const NAME = `keep_orgs_${run}`;
+const at = (db: string) => Object.assign(new URL(admin), { pathname: `/${db}`, search: '' }).toString();
+const url = at(NAME);
+
+async function sql<T = Record<string, unknown>>(to: string, text: string, params: unknown[] = []): Promise<T[]> {
+  const c = new Client({ connectionString: to });
+  await c.connect();
+  try {
+    return (await c.query(text, params)).rows as T[];
+  } finally {
+    await c.end();
+  }
+}
+const column = async (text: string) => (await sql<{ v: string }>(url, text)).map((r) => r.v);
+
+const INPUT: KeepInput = {
+  keepOrganizations: ['client.test', 'base.test'], fullPeopleOf: ['client.test'], people: ['owner'], admins: ['owner'], removeApps: [],
+  uninstallApps: ['base.test:team'], keepCredentialsOfApps: ['client.test:team'], serverUrl: 'https://new.test',
+};
+const SAFE: Safety = { liveClusters: ['1111111111111111111'], confirm: NAME };
+
+const SEED = `
+INSERT INTO hadron_server (id, url) VALUES ('srv', 'https://old.test');
+INSERT INTO principals (id, name, kind, updated_at) VALUES ('p-client', 'client.test', 'org', now()), ('p-gone', 'gone.test', 'org', now()), ('p-eve', 'eve', 'user', now());
+INSERT INTO organizations (id, name, urn, principal_id, github_installation_id, updated_at) VALUES
+  ('client', 'Client', 'client.test', 'p-client', 7, now()), ('base', 'Base', 'base.test', NULL, 8, now()), ('gone', 'Gone', 'gone.test', 'p-gone', 9, now());
+-- cara: client only. both: client and gone. staff: base only. eve: gone only. owner: base, named as a person to keep.
+INSERT INTO users (id, handle, email, name, roles, principal_id, updated_at) VALUES
+  ('cara', 'cara', 'cara@x.test', 'Cara', '{ADMIN}', NULL, now()), ('both', 'both', 'both@x.test', 'Both', '{READER}', NULL, now()),
+  ('staff', 'staff', 'staff@x.test', 'Staff', '{ADMIN}', NULL, now()), ('eve', 'eve', 'eve@x.test', 'Eve', '{READER}', 'p-eve', now()),
+  ('owner', 'owner', 'owner@x.test', 'Owner', '{ADMIN}', NULL, now());
+INSERT INTO org_members (id, organization_id, user_id, role) VALUES ('m1', 'client', 'cara', 'OWNER'), ('m2', 'client', 'both', 'READER'), ('m3', 'gone', 'both', 'OWNER'),
+  ('m4', 'base', 'staff', 'OWNER'), ('m5', 'gone', 'eve', 'OWNER'), ('m6', 'base', 'owner', 'OWNER');
+INSERT INTO apps (id, name, urn, organization_id) VALUES ('a-client', 'C', 'client.test:team', 'client'), ('a-base', 'B', 'base.test:team', 'base'), ('a-gone', 'G', 'gone.test:team', 'gone');
+INSERT INTO memories (id, name, urn, class, organization_id, owner_user_id, app_id, user_id, user_memory_of_agent_id, source, write_branch, updated_at) VALUES
+  ('s-root', 'r', 'base.test:root-sys', 'system', 'base', NULL, NULL, NULL, NULL, NULL, NULL, now()),
+  ('s-personal', 'p', 'owner:mid-sys', 'system', NULL, 'owner', NULL, NULL, NULL, NULL, NULL, now()),
+  ('s-child', 'c', 'client.test:child-sys', 'system', 'client', NULL, NULL, NULL, NULL, NULL, NULL, now()),
+  ('s-gone', 'g', 'gone.test:agent-sys', 'system', 'gone', NULL, NULL, NULL, NULL, NULL, NULL, now()),
+  ('k-client', 'k', 'client.test:docs', 'knowledge', 'client', NULL, NULL, NULL, NULL, 'github.com/x/y', 'main', now()),
+  ('k-gone', 'k', 'gone.test:docs', 'knowledge', 'gone', NULL, NULL, NULL, NULL, 'github.com/x/z', 'main', now());
+INSERT INTO agents (id, urn, name, organization_id, owner_user_id, visibility, type, system_memory_id) VALUES
+  ('root', 'base.test:root', 'Root', 'base', NULL, 'PUBLIC', 'ASSISTANT', 's-root'), ('gone-agent', 'gone.test:agent', 'G', 'gone', NULL, 'ORGANIZATION', 'ASSISTANT', 's-gone');
+INSERT INTO agents (id, urn, name, owner_user_id, visibility, type, system_memory_id, extends_agent_id) VALUES ('mid', 'owner:mid', 'Mid', 'owner', 'PERSONAL', 'ASSISTANT', 's-personal', 'root');
+INSERT INTO agents (id, urn, name, organization_id, visibility, type, system_memory_id, extends_agent_id) VALUES
+  ('child', 'client.test:child', 'Child', 'client', 'ORGANIZATION', 'ASSISTANT', 's-child', 'mid'), ('gone-child', 'gone.test:child', 'GC', 'gone', 'ORGANIZATION', 'ASSISTANT', NULL, 'gone-agent');
+INSERT INTO memories (id, name, urn, class, organization_id, app_id, user_id, user_memory_of_agent_id, updated_at) VALUES
+  ('pm-cara', 'm', 'client.test:cara-mem', 'personal', 'client', 'a-client', 'cara', 'child', now()), ('pm-staff', 'm', 'base.test:staff-mem', 'personal', 'base', 'a-base', 'staff', 'root', now()),
+  ('pm-both', 'm', 'gone.test:both-mem', 'personal', 'gone', 'a-gone', 'both', 'gone-agent', now());
+INSERT INTO nodes (id, memory_id, node_type, name, loc, content, created_by, updated_at) SELECT 'n-' || id, id, 'info', 'N', 'topic', 'text of ' || id, CASE WHEN id = 's-root' THEN 'staff' ELSE 'cara' END, now() FROM memories;
+INSERT INTO edges (id, memory_id, source_id, target_id, loc) VALUES ('e-kept', 'k-client', 'n-k-client', 'n-s-root', 'a'), ('e-lost', 'k-client', 'n-k-client', 'n-k-gone', 'b'), ('e-gone', 'k-gone', 'n-k-gone', 'n-s-gone', 'c');
+INSERT INTO urn_aliases (id, urn, entity_type, entity_id, reason) SELECT 'al-' || id, 'old:' || id, 'MEMORY', id, 'RENAME' FROM memories WHERE id IN ('k-client', 'k-gone');
+INSERT INTO app_agents (app_id, agent_id) VALUES ('a-client', 'child'), ('a-base', 'root'), ('a-gone', 'gone-agent');
+INSERT INTO workers (id, app_id, agent_id, name, slug, signature, trailer, held_by_user_id, held_at) VALUES ('w-client', 'a-client', 'child', 'W', 'w', '', '', 'cara', now()), ('w-base', 'a-base', 'root', 'W', 'w', '', '', 'staff', now()), ('w-gone', 'a-gone', 'gone-agent', 'W', 'w', '', '', 'eve', now());
+INSERT INTO sessions (id, app_id, user_id, worker_id, agent_id, started_at) VALUES ('ses-client', 'a-client', 'cara', 'w-client', 'child', now()), ('ses-base', 'a-base', 'staff', 'w-base', 'root', now()), ('ses-gone', 'a-gone', 'eve', 'w-gone', 'gone-agent', now());
+INSERT INTO agent_tasks (id, app_id, handle, task_number, title, owner_user_id) VALUES ('t-client', 'a-client', 'AT1', 1, 'T', 'cara'), ('t-base', 'a-base', 'AT1', 1, 'T', 'staff'), ('t-gone', 'a-gone', 'AT1', 1, 'T', 'eve');
+INSERT INTO agent_tasks (id, app_id, handle, task_number, title, owner_user_id, parent_task_id) VALUES ('t-gone-2', 'a-gone', 'AT1.1', 1, 'T', 'eve', 't-gone');
+INSERT INTO app_keys (id, app_id, key_hash, key_preview, label) VALUES ('key-client', 'a-client', 'h1', 'p1', 'backend'), ('key-base', 'a-base', 'h2', 'p2', 'ours'), ('key-gone', 'a-gone', 'h3', 'p3', 'theirs');
+INSERT INTO user_api_keys (id, user_id, key_hash, key_preview, oauth_scopes) VALUES ('uk-cara', 'cara', 'u1', 'p', '{}'), ('uk-eve', 'eve', 'u2', 'p', '{}');
+INSERT INTO secrets (id, owner_type, owner_id, name, kind, metadata, value_encrypted, updated_at) VALUES ('sec', 'org', 'client', 'TOKEN', 'generic', '{}', 'cipher', now());
+INSERT INTO ai_service_configs (id, name, organization_id, provider, model, api_key_encrypted) VALUES ('ai', 'default', 'client', 'x', 'y', 'cipher');
+INSERT INTO agent_schedules (id, organization_id, app_id, name, cron, timezone, entry_node_urn, enabled) VALUES ('sch', 'client', 'a-client', 'S', '* * * * *', 'UTC', 'x', true);
+INSERT INTO app_runs (id, organization_id, app_id, agent_id, trigger_kind, entry_node_urn, status) SELECT 'run-' || o, o, 'a-' || o, g, (enum_range(NULL::"AppRunTriggerKind"))[1], 'x', 'PENDING' FROM (VALUES ('client', 'child'), ('gone', 'gone-agent')) v(o, g);
+INSERT INTO usage_events (id, type, organization_id, app_id, user_id) VALUES ('us-client', 'node_read', 'client', 'a-client', 'cara'), ('us-gone', 'node_read', 'gone', 'a-gone', 'both'), ('us-none', 'node_read', NULL, NULL, 'eve');
+INSERT INTO credit_ledger_entries (id, organization_id, kind, amount_micro_cents) VALUES ('cr-client', 'client', 'grant', 5), ('cr-gone', 'gone', 'grant', 5);
+`;
+
+beforeAll(async () => {
+  await sql(at('postgres'), `CREATE DATABASE ${TEMPLATE}`);
+  await sql(at(TEMPLATE), 'CREATE EXTENSION IF NOT EXISTS vector');
+  execFileSync('node_modules/.bin/prisma', ['db', 'push', '--skip-generate'], { env: { ...process.env, DATABASE_URL: at(TEMPLATE) }, stdio: 'pipe' });
+  execFileSync('psql', [at(TEMPLATE), '-v', 'ON_ERROR_STOP=1', '-q', '-f', 'prisma/post-push.sql'], { stdio: 'pipe' });
+  await sql(at(TEMPLATE), SEED);
+}, 180_000);
+beforeEach(async () => {
+  await sql(at('postgres'), `DROP DATABASE IF EXISTS ${NAME}`);
+  await sql(at('postgres'), `CREATE DATABASE ${NAME} TEMPLATE ${TEMPLATE}`);
+}, 60_000);
+afterAll(async () => {
+  for (const d of [NAME, TEMPLATE]) await sql(at('postgres'), `DROP DATABASE IF EXISTS ${d}`);
+});
+
+/** Every row of every table, as one number per table. */
+async function fingerprint(): Promise<string> {
+  const tables = await column(`SELECT relname AS v FROM pg_class WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace ORDER BY 1`);
+  const all = await sql<{ h: string }>(url, tables.map((t) => `SELECT '${t}' || COALESCE(md5(string_agg(x::text, '|' ORDER BY x::text)), '') AS h FROM "${t}" x`).join(' UNION ALL '));
+  return all.map((r) => r.h).sort().join();
+}
+async function cutDown(input = INPUT) {
+  const p = await plan(url, input);
+  await markCopy(url, SAFE);
+  return apply(url, input, p.hash, SAFE);
+}
+
+describe('keep-organizations: the wipe', () => {
+  it('plan writes nothing and names the lost links and the keys that also open the source', async () => {
+    const before = await fingerprint();
+    const p = await plan(url, INPUT);
+    expect(await fingerprint()).toBe(before);
+    expect(p.tables.organizations).toEqual({ before: 3, keep: 2 });
+    expect(p.tables.edges).toEqual({ before: 3, keep: 1 });
+    expect(p.people).toEqual({ full: 3, stubs: 1 });
+    expect(p.alsoOpensTheSource).toEqual(['App key "backend" of client.test:team']);
+    expect((await plan(url, INPUT)).hash).toBe(p.hash);
+  });
+
+  it('keeps the two organizations with the whole chain of bases, and nothing of the third', async () => {
+    await cutDown();
+    expect(await column('SELECT urn AS v FROM organizations ORDER BY 1')).toEqual(['base.test', 'client.test']);
+    expect(await column('SELECT id AS v FROM agents ORDER BY 1')).toEqual(['child', 'mid', 'root']);
+    expect(await column(`SELECT id || '>' || COALESCE(extends_agent_id, '') AS v FROM agents ORDER BY 1`)).toEqual(['child>mid', 'mid>root', 'root>']);
+    expect(await column('SELECT id AS v FROM memories ORDER BY 1')).toEqual(['k-client', 'pm-cara', 's-child', 's-personal', 's-root']);
+    expect(await column('SELECT content AS v FROM nodes ORDER BY 1')).toEqual(['k-client', 'pm-cara', 's-child', 's-personal', 's-root'].map((m) => `text of ${m}`));
+    expect(await column('SELECT id AS v FROM edges')).toEqual(['e-kept']);
+    expect(await column('SELECT entity_id AS v FROM urn_aliases')).toEqual(['k-client']);
+    for (const [table, kept] of [['agent_tasks', ['t-base', 't-client']], ['sessions', ['ses-base', 'ses-client']], ['workers', ['w-base', 'w-client']], ['app_runs', ['run-client']], ['usage_events', ['us-client']], ['credit_ledger_entries', ['cr-client']]] as const) {
+      expect(await column(`SELECT id AS v FROM ${table} ORDER BY 1`), table).toEqual(kept);
+    }
+  });
+
+  it('keeps a person of two organizations, empties one who is only named, removes one nothing names', async () => {
+    await cutDown();
+    expect(await sql(url, 'SELECT id, handle, email, name, roles::text[] AS roles, deleted_at IS NOT NULL AS deleted FROM users ORDER BY id')).toEqual([
+      { id: 'both', handle: 'both', email: 'both@x.test', name: 'Both', roles: ['READER'], deleted: false },
+      { id: 'cara', handle: 'cara', email: 'cara@x.test', name: 'Cara', roles: ['READER'], deleted: false },
+      { id: 'owner', handle: 'owner', email: 'owner@x.test', name: 'Owner', roles: ['READER', 'ADMIN'], deleted: false },
+      { id: 'staff', handle: 'removed-staff', email: null, name: null, roles: [], deleted: true },
+    ]);
+    expect(await column('SELECT id AS v FROM org_members ORDER BY 1')).toEqual(['m1', 'm2', 'm6']);
+    expect(await column('SELECT name AS v FROM principals WHERE kind <> \'platform\'')).toEqual(['client.test']);
+  });
+
+  it('leaves no key, secret, connection to GitHub, schedule or open run', async () => {
+    await cutDown();
+    expect(await column('SELECT id AS v FROM app_keys')).toEqual(['key-client']);
+    for (const t of ['user_api_keys', 'secrets', 'git_mirror_obligations']) expect(await column(`SELECT count(*)::text AS v FROM ${t}`), t).toEqual(['0']);
+    expect(await column('SELECT count(*)::text AS v FROM organizations WHERE github_installation_id IS NOT NULL')).toEqual(['0']);
+    expect(await column('SELECT count(*)::text AS v FROM memories WHERE source IS NOT NULL OR write_branch IS NOT NULL')).toEqual(['0']);
+    expect(await column('SELECT api_key_encrypted AS v FROM ai_service_configs')).toEqual([null]);
+    expect(await column('SELECT enabled::text AS v FROM agent_schedules')).toEqual(['false']);
+    expect(await column('SELECT status::text AS v FROM app_runs')).toEqual(['CANCELLED']);
+    expect(await column('SELECT id AS v FROM apps WHERE uninstalled_at IS NOT NULL')).toEqual(['a-base']);
+    expect(await column('SELECT id AS v FROM sessions WHERE ended_at IS NULL')).toEqual(['ses-client']);
+    expect(await check(url, INPUT)).toEqual([]);
+  });
+
+  it('refuses when a kept Agent stands on a base whose owner is not kept, and names the base', async () => {
+    await expect(plan(url, { ...INPUT, people: [], admins: ['cara'] })).rejects.toThrow('agent owner:mid');
+  });
+  it('refuses a name that matches nothing', async () => {
+    await expect(plan(url, { ...INPUT, keepOrganizations: ['client.test', 'base.test', 'typo.test'] })).rejects.toThrow('typo.test');
+  });
+});
+
+describe('keep-organizations: the guards', () => {
+  const untouched = async (act: () => Promise<unknown>, message: string) => {
+    const before = await fingerprint();
+    await expect(act()).rejects.toThrow(message);
+    expect(await fingerprint()).toBe(before);
+  };
+  const cluster = async () => (await column('SELECT system_identifier::text AS v FROM pg_control_system()'))[0];
+
+  it('refuses an unmarked database', async () => {
+    const p = await plan(url, INPUT);
+    await untouched(() => apply(url, INPUT, p.hash, SAFE), 'copy marker');
+  });
+  it('refuses a marker that came with the dump from another database', async () => {
+    const p = await plan(url, INPUT);
+    await markCopy(url, SAFE);
+    await sql(url, `UPDATE ${MARKER} SET oid = '1'`);
+    await untouched(() => apply(url, INPUT, p.hash, SAFE), 'copy marker');
+  });
+  it('refuses a live cluster, an empty list, a wrong name and a second session, for mark and for apply', async () => {
+    const p = await plan(url, INPUT);
+    const live = await cluster();
+    const all = async (act: (s: Safety) => Promise<unknown>) => {
+      await untouched(() => act({ ...SAFE, liveClusters: [live] }), 'list of live clusters');
+      await untouched(() => act({ ...SAFE, liveClusters: [] }), 'every live cluster');
+      await untouched(() => act({ ...SAFE, confirm: 'hadron' }), 'typed database name');
+      const other = new Client({ connectionString: url });
+      await other.connect();
+      try {
+        await expect(act(SAFE)).rejects.toThrow('other session');
+      } finally {
+        await other.end();
+      }
+    };
+    await all((s) => markCopy(url, s));
+    await markCopy(url, SAFE);
+    await all((s) => apply(url, INPUT, p.hash, s));
+  });
+  it('refuses a plan that has changed, and a trigger that is off', async () => {
+    const p = await plan(url, INPUT);
+    await markCopy(url, SAFE);
+    await untouched(() => apply(url, { ...INPUT, uninstallApps: [] }, p.hash, SAFE), 'plan has changed');
+    await sql(url, 'ALTER TABLE grants DISABLE TRIGGER grants_guard');
+    await untouched(() => apply(url, INPUT, p.hash, SAFE), 'grants.grants_guard');
+  });
+  it('rolls everything back, triggers included, when the work fails half way', async () => {
+    await sql(url, `INSERT INTO hadron_server (id, url) VALUES ('srv2', 'https://second.test')`);
+    const p = await plan(url, INPUT);
+    await markCopy(url, SAFE);
+    await untouched(() => apply(url, INPUT, p.hash, SAFE), 'one hadron_server row');
+    expect(await column(`SELECT count(*)::text AS v FROM pg_trigger WHERE tgenabled <> 'O' AND NOT tgisinternal`)).toEqual(['0']);
+  });
+  it('the check finds what a wipe must not leave', async () => {
+    await cutDown();
+    await sql(url, `INSERT INTO user_api_keys (id, user_id, key_hash, key_preview, oauth_scopes) VALUES ('late', 'cara', 'z', 'p', '{}')`);
+    await sql(url, `UPDATE agents SET system_memory_id = 'nowhere' WHERE id = 'child'`);
+    await sql(url, 'ALTER TABLE nodes DISABLE TRIGGER node_content_change');
+    const found = (await check(url, INPUT)).join('\n');
+    for (const f of ['rows in user_api_keys', 'system memory is missing', 'nodes.node_content_change']) expect(found).toContain(f);
+  });
+});
