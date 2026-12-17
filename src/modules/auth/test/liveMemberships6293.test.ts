@@ -47,6 +47,13 @@ describe('#6293 liveMembershipsOf', () => {
     expect(ids(await liveMembershipsOf(db, USER, LIVE, memo))).toEqual([LIVE]);
   });
 
+  it('#7053: an empty restriction names no organization, so it matches none: it is not the absence of one', async () => {
+    for (const memo of [undefined, new Map() as MembershipReads]) {
+      expect(await liveMembershipsOf(db, USER, '', memo)).toEqual([]);
+      expect(ids(await liveMembershipsOf(db, USER, undefined, memo))).toEqual([LIVE, OTHER]);
+    }
+  });
+
   it('keys by user, and reads nothing for a missing one', async () => {
     const memo: MembershipReads = new Map();
     await liveMembershipsOf(db, USER, undefined, memo);
@@ -66,6 +73,19 @@ describe('#6293 liveMembershipsOf', () => {
     reads().mockRejectedValueOnce(new Error('pool exhausted'));
     await expect(liveMembershipsOf(db, USER, undefined, memo)).rejects.toThrow('pool exhausted');
     expect(ids(await liveMembershipsOf(db, USER, undefined, memo))).toEqual([LIVE, OTHER]);
+  });
+
+  it('#7053: a transaction\'s client never answers from the memo, nor fills it', async () => {
+    const memo: MembershipReads = new Map();
+    const before = liveMembershipsOf(db, USER, undefined, memo);
+    expect(ids(await before)).toEqual([LIVE, OTHER]);
+    await db.orgMember.update({ where: { organizationId_userId: { organizationId: OTHER, userId: USER } }, data: { deletedAt: new Date() } });
+    try {
+      expect(ids(await db.$transaction((tx) => liveMembershipsOf(tx, USER, undefined, memo)))).toEqual([LIVE]);
+      expect([...memo.values()]).toEqual([before]);
+    } finally {
+      await db.orgMember.update({ where: { organizationId_userId: { organizationId: OTHER, userId: USER } }, data: { deletedAt: null } });
+    }
   });
 
   it('a transaction-time copy of the context carries no memo', () => {

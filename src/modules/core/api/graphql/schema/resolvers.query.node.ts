@@ -366,6 +366,41 @@ async function judgeNodeRefMemoryAddress(
 }
 
 /**
+ * #7053: the caller's node-content access for one read. The list of EVERY readable memory costs some fifty statements, and
+ * a read that names one memory needs one answer. So a named memory is asked alone, through the same gate narrowed to it
+ * (`isMemoryReadableCached`). The list is loaded at most once, by a read that needs it: an unscoped loc, or a batch over
+ * several memories, which never asks them one by one.
+ *
+ * A caller without a user always gets the list: for it the narrowed gate also admits a named PUBLIC memory (0114 B),
+ * which the list leaves to each surface. Branch grants (#5412) are in neither form; a surface asks `nodeBranchScopes`.
+ */
+function nodeMemoryAccess(ctx: Context) {
+  let list: ReturnType<typeof memoryAccessFilter> | undefined;
+  const everything = () => (list ??= memoryAccessFilter(ctx));
+  const listed = async (memoryId: string) => accessIdsOf(await everything()).includes(memoryId);
+  const reads = async (memoryId: string): Promise<boolean> => {
+    if (!ctx.userId || list) return listed(memoryId);
+    // #4763: only a plain yes admits. Any other shape the gate might one day answer fails CLOSED, as a filter without an
+    // `in` list does (`accessIdsOf`).
+    return (await isMemoryReadableCached(ctx, memoryId)) === true;
+  };
+  return {
+    /** The `where` filter over every readable memory. */
+    everything,
+    /** Is this memory in the list? Always loads the list. */
+    listed,
+    /** The same answer, asked about this memory alone where that is cheaper. */
+    reads,
+    /** The `where` filter over the readable ones among these memories. */
+    among: async (memoryIds: readonly string[]): Promise<Record<string, unknown>> => {
+      const distinct = [...new Set(memoryIds)];
+      if (distinct.length !== 1) return distinct.length === 0 ? { memoryId: { in: [] } } : everything();
+      return { memoryId: { in: (await reads(distinct[0]!)) ? distinct : [] } };
+    },
+  };
+}
+
+/**
  * The node-content read gate shared by node(ref:) and nodeExport (#4139,
  * cor:dmo:150:03 "exports read like any reader"): the caller's accessible
  * memory list, plus (#3306, cor:acl:010:01) PUBLIC knowledge for a pure App key
@@ -599,17 +634,9 @@ export const nodeQueries = {
             select: { memoryId: true },
           });
           if (!node) return null;
-          // Same access gate as nodeById. memoryAccessFilter returns either an
-          // explicit allow-list filter (`{ memoryId: { in: [...] } }`) — which
-          // for platform ADMIN/OWNER still carves out other users' personal/
-          // private memories (034) — or `{}` (no `memoryId` key) when the
-          // caller's access is genuinely unrestricted. We only apply the
-          // allow-list when the `memoryId` key is present; an empty filter
-          // falls through and admits the node, exactly as nodeById does.
-          const access = await memoryAccessFilter(ctx);
-          if (access.memoryId && typeof access.memoryId === 'object' && 'in' in access.memoryId) {
-            if (!(access.memoryId.in as string[]).includes(node.memoryId)) return null;
-          }
+          // Same access gate as node(ref:); for platform ADMIN/OWNER it still carves out other users' personal/private
+          // memories (034).
+          if (!(await nodeMemoryAccess(ctx).reads(node.memoryId))) return null;
           return { kind: 'node', id, memoryId: node.memoryId, ...(fragment ? { fragment } : {}) };
         }
         case 'org': {
@@ -715,14 +742,16 @@ export const nodeQueries = {
       { ref, memoryRef, raw }: { ref: string; memoryRef?: string | null; raw?: boolean | null },
       ctx: Context,
     ) => {
-      const access = await memoryAccessFilter(ctx);
+      const access = nodeMemoryAccess(ctx);
       const include = {
         outgoingEdges: { include: { target: true }, orderBy: edgeDisplayOrder() },
         incomingEdges: { include: { source: true }, orderBy: edgeDisplayOrder() },
       };
       // Denied ≡ not-found (null) — same non-disclosure the old queries had.
       // #4139: the gate is shared with nodeExport (nodeReadMemoryAllowed).
-      const allowed = (memoryId: string): Promise<boolean> => nodeReadMemoryAllowed(ctx, access, memoryId);
+      // #7053: the PUBLIC arm of that gate is for a caller without a user only.
+      const allowed = async (memoryId: string): Promise<boolean> =>
+        ctx.userId ? access.reads(memoryId) : nodeReadMemoryAllowed(ctx, await access.everything(), memoryId);
       // #5412 section 5: a memory read only through `branch` grants admits a node inside its branch and nothing else; outside the
       // branch every form below ends in the same null as a missing node (no inheritance, no other answer).
       const branches = await nodeBranchScopes(ctx);
@@ -912,7 +941,7 @@ export const nodeQueries = {
       // soft-deleted rows so node(ref:) matches resolveUrn.
       const candidates = await ctx.db.node.findMany({
         // loc-scope-ok: deliberately cross-memory — scoped to the caller's readable set by ...access, then fails loud with AMBIGUOUS_NODE_LOC on >1 (#335)
-        where: { loc: value, ...branchAwareScopeWhere(accessIdsOf(access), branches), deletedAt: null },
+        where: { loc: value, ...branchAwareScopeWhere(accessIdsOf(await access.everything()), branches), deletedAt: null },
         include,
       });
       if (candidates.length === 0) return null;
@@ -2117,7 +2146,9 @@ export const nodeQueries = {
         );
       }
 
-      const access = await memoryAccessFilter(ctx);
+      const gate = nodeMemoryAccess(ctx);
+      // The filter both identity reads below apply; each form sets it once it knows which memories it names.
+      let access: Record<string, unknown>;
       // Select identities before reconciliation and packing. A response-size cap
       // checked AFTER loading every body does not bound the allocating read.
       const identity = { id: true, loc: true, memoryId: true, deletedAt: true, revSeq: true, role: true } as const;
@@ -2139,10 +2170,6 @@ export const nodeQueries = {
       // #1885 — explicit refs that read through a child's effective system
       // memory (as node(ref:) does), with the child each came through.
       const explicitInherited = new Map<string, InheritedFrom>();
-      const memoryAllowed = (memoryId: string) => {
-        const scoped = access.memoryId as { in: string[] } | undefined;
-        return !scoped || scoped.in.includes(memoryId);
-      };
 
       if (hasSet) {
         // Count cap (cor:api:040:02) — caller knows the count; fail loud up front.
@@ -2194,6 +2221,8 @@ export const nodeQueries = {
         // URN are different strings naming one node, and the single nodeById
         // can't duplicate, so neither should the batch.
         const uniqueRefs = [...new Set(refs!)];
+        // #7053: one ref asks about its one memory; several may name several, so they ask the list, once.
+        const memoryAllowed = uniqueRefs.length === 1 ? gate.reads : gate.listed;
         // Resolve every ref concurrently. A ref that names no live node
         // (NodeNotFoundError) is reported in `unavailable` exactly like a
         // denied one — one bad ref never fails the batch. A malformed /
@@ -2209,7 +2238,7 @@ export const nodeQueries = {
         // #6509: and it is the single read's predicate (node(ref:) and MCP hadron_get_node): the memory read whole, PUBLIC
         // included, or a `branch` grant. The access filter alone leaves out a branch-only memory and a PUBLIC one.
         // The branch map is asked only when an address is actually judged (an id-only batch stays at its one query).
-        const readsMemory = async (id: string) => (await nodeBranchScopes(ctx)).has(id) || nodeReadMemoryAllowed(ctx, access, id);
+        const readsMemory = async (id: string) => (await nodeBranchScopes(ctx)).has(id) || nodeReadMemoryAllowed(ctx, await gate.everything(), id);
         // Judges a ref's memory address once per distinct address of this request. Throws the ambiguity (the batch's
         // refusal) when the address is held by several live memories and the caller reads ANY of them. Otherwise it
         // returns, also for an address the caller reads none of (concealed): node resolution below then answers as it
@@ -2258,7 +2287,7 @@ export const nodeQueries = {
                 return { ref, id: null };
               }
               const child = await resolveMemoryRef(ctx.db, parts.memoryUrn).catch(() => null);
-              if (!child || !memoryAllowed(child.id)) return { ref, id: null };
+              if (!child || !(await memoryAllowed(child.id))) return { ref, id: null };
               const effective = await inheritedNodeAtLoc(ctx.db, child.id, parts.loc);
               if (!effective) return { ref, id: null };
               explicitInherited.set(effective.id, effective.inheritedFrom);
@@ -2279,12 +2308,15 @@ export const nodeQueries = {
         // The access filter scopes to readable memories, so a denied node is
         // simply absent from the result — reported indistinguishably from a
         // ref that never resolved.
-        const rows = await ctx.db.node.findMany({
-          where: explicitInherited.size > 0
-            ? { id: { in: [...refByNodeId.keys()] }, deletedAt: null, OR: [access, { id: { in: [...explicitInherited.keys()] } }] }
-            : { id: { in: [...refByNodeId.keys()] }, deletedAt: null, ...access },
+        const found = await ctx.db.node.findMany({
+          where: { id: { in: [...refByNodeId.keys()] }, deletedAt: null },
           select: identity,
         });
+        // #7053: the gate is asked about the memories the refs name, so it is asked after the rows are known. An inherited
+        // node was admitted through its child's memory above; its own memory is not judged.
+        access = await gate.among(found.filter((n) => !explicitInherited.has(n.id)).map((n) => n.memoryId));
+        const admitted = new Set(accessIdsOf(access));
+        const rows = found.filter((n) => explicitInherited.has(n.id) || admitted.has(n.memoryId));
         const byId = new Map(rows.map((n) => [n.id, n]));
         for (const [id, ref] of refByNodeId) {
           const n = byId.get(id);
@@ -2296,6 +2328,7 @@ export const nodeQueries = {
         // missing one; the FORBIDDEN it used to throw disclosed existence.
         // Gated on `access`, the node-content filter computed above, rather
         // than a second authorization round (@copilot, #1350).
+        access = await gate.everything();
         const accessibleIds = access.memoryId as { in: string[] } | undefined;
         // #5779: an ambiguous memory ref with no claimant inside `access` answers the same MEMORY_NOT_FOUND.
         const { id: memId } = await resolveReadableMemoryRef(
