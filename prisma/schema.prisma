@@ -9578,7 +9578,7 @@ model TaskSessionEndRequest {
   requestedAt         DateTime  @map("requested_at")
   dueAt               DateTime  @map("due_at")
   resolvedAt          DateTime? @map("resolved_at")
-  /// `ended` | `end-issued` | `no-live-host`; null while open.
+  /// `ended` | `end-issued` | `no-live-host` | `withdrawn` (#7057); null while open.
   resolution          String?
   operationId         String?   @map("operation_id")
 
