@@ -12,6 +12,10 @@
  * The rule here: a test file that writes the horizon wait itself either uses the shared helper instead or is named
  * below with its reason, and every file that waits on the horizon, by hand or through the helper, holds the gate.
  * Like the #6101 guard it reads source text: a guard rail, not a proof.
+ *
+ * Polling a forward feed until a row shows up is the same wait without the horizon's name in it:
+ * `resolvers.agentTaskReject6054.test.ts` did that for 30 s, held no gate, and ran out in two merge trains. So a file
+ * that reads a forward feed and calls `vi.waitFor` holds the gate too.
  */
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -30,6 +34,8 @@ walk(root);
 const read = (path: string) => readFileSync(path, 'utf8');
 /** The horizon wait written out: the snapshot's xmin compared with a transaction id taken before it. */
 const handWritten = (text: string) => /pg_snapshot_xmin\s*\(\s*pg_current_snapshot\s*\(\s*\)\s*\)\s*>/.test(text);
+/** A forward feed read in a file that also polls; source text can't tell whether the poll is of the feed. */
+const pollsFeed = (text: string) => /\b(agentTaskExternalIdChanges|agentTeamEvents(Page)?)\b/.test(text) && /\bwaitFor\s*\(/.test(text);
 const holdsGate = (text: string) => /\buseTeamEventHorizon(Timeout|Gate)\(\)/.test(text);
 
 /**
@@ -52,5 +58,10 @@ describe('#6127 a test file that waits on the horizon by hand', () => {
 
   it('names only files that still wait by hand (a stale entry is removed, not kept)', () => {
     expect([...OWN_WAIT].filter((f) => !byHand.includes(f))).toEqual([]);
+  });
+
+  it('holds the horizon gate when it reads a forward feed and polls', () => {
+    const self = relative(root, import.meta.filename);
+    expect(files.filter((f) => pollsFeed(read(f)) && !holdsGate(read(f))).map((f) => relative(root, f)).filter((f) => f !== self)).toEqual([]);
   });
 });
