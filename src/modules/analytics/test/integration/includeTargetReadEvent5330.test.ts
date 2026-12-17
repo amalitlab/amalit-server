@@ -11,7 +11,7 @@
  *
  * Written against main 312663dd6: the pins land GREEN there (include resolution calls no recorder), as the issue expects.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -21,8 +21,6 @@ import { resolvers, type Context } from '../../../../composition/api/graphql/sch
 import { BROKEN_INCLUDE_NOTICE } from '../../../core/lib/includes/resolveNodeContent.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import { drainNodeUsage } from '../../lib/usageRecorder.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 async function run(query: string, ctx: Context, variables?: Record<string, unknown>) {

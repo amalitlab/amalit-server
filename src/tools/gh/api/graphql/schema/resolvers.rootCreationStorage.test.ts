@@ -16,7 +16,6 @@ const fixture = await vi.hoisted(async () => {
     observing: false, operations: [] as string[], write: vi.fn() };
 });
 vi.mock('../../../../../shared/config.js', async original => ({ ...await original<typeof import('../../../../../shared/config.js')>(), GRAPHS_PATH: fixture.root }));
-vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 // Observe real filesystem operations only while the resolver runs. Removed export
 // names cannot observe a new snapshot/restore implementation; these can.
 vi.mock('node:fs', async original => {

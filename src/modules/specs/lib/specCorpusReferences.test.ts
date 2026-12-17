@@ -18,9 +18,6 @@ import { AmbiguousLegacyUrnError, NodeNotFoundError } from '../../../shared/lib/
 import { nodeMoveOps } from '../../core/api/graphql/schema/resolvers.mutation.node.js';
 import { mirrorNodeMoveToGit } from '../../../tools/gh/integrations/github/mirrorNodeMove.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 vi.mock('../../../tools/gh/integrations/github/mirrorNodeMove.js', () => ({
   mirrorNodeMoveToGit: vi.fn().mockResolvedValue(undefined),
 }));

@@ -13,9 +13,6 @@ import { createTestableMcpServer } from '../mcp/server.js';
 import { CONTENT_RESOLUTION_LIMIT_EXCEEDED, setResolutionLimits } from '../../modules/core/lib/includes/resolutionBudget.js';
 import { drainNodeUsage } from '../../modules/analytics/lib/usageRecorder.js';
 
-vi.mock('../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 vi.mock('../../modules/core/lib/pdfClient.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../modules/core/lib/pdfClient.js')>()),
   renderMarkdownToPdf: vi.fn(async () => ({ base64: 'UERG', bytes: 3 })),

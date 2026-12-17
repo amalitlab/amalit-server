@@ -16,9 +16,6 @@ import { requireMemoryWriteAccess } from '../../../../modules/core/api/graphql/s
 import { reassertManage } from '../../../../modules/core/api/graphql/schema/resolvers.memoryConfig.js';
 import { syncGraphFromGithub } from '../../integrations/github/syncGraphFromGithub.js';
 
-vi.mock('../../integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 vi.mock('../../integrations/github/syncGraphFromGithub.js', () => ({
   syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
 }));
