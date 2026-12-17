@@ -1,0 +1,80 @@
+/**
+ * Keep a list of organizations in a COPY of the database and delete everything else (epic #7095).
+ *
+ *   export DATABASE_URL=<the copy, as the owner of its tables>
+ *   pnpm tsx scripts/db/keep-organizations.ts plan  <input.json>                 # writes nothing
+ *   pnpm tsx scripts/db/keep-organizations.ts mark  <safety.json>                # once, right after the restore
+ *   pnpm tsx scripts/db/keep-organizations.ts apply <input.json> <safety.json> <plan hash>
+ *   pnpm tsx scripts/db/keep-organizations.ts check <input.json>
+ *
+ * NEVER on a database that serves people. `mark` and `apply` refuse a cluster on the list of live ones, a wrong typed
+ * name and a second connected session; `apply` also refuses a copy without its own marker and a plan that has changed.
+ * `apply` is one transaction, triggers included: to repeat a round, restore the dump again.
+ *
+ * input.json is `KeepInput` (keep-organizations/engine.ts), safety.json is `Safety` (keep-organizations/apply.ts).
+ * Both name real organizations and clusters: keep them out of this public repository.
+ *
+ * Deleted rows stay in free space and WAL. Hand over a fresh dump of the result, not this database's files.
+ *
+ * Exit codes: 0 done, 1 refused, failed or the check found something, 2 usage.
+ */
+import { readFileSync } from 'node:fs';
+import { apply, check, KeepRefusal, markCopy, plan, type Safety } from './keep-organizations/apply.js';
+import type { KeepInput } from './keep-organizations/engine.js';
+
+/** Every field present and of its type, and no field beside them: a misspelled one must not be ignored. */
+function read<T extends object>(path: string, shape: Record<keyof T & string, 'text' | 'list'>): T {
+  const value = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+  const wrong = [
+    ...Object.entries<string>(shape).filter(([k, kind]) =>
+      kind === 'text' ? typeof value[k] !== 'string' || !value[k] : !Array.isArray(value[k]) || !(value[k] as unknown[]).every((x) => typeof x === 'string')).map(([k]) => k),
+    ...Object.keys(value).filter((k) => !(k in shape)),
+  ];
+  if (wrong.length) throw new KeepRefusal(`${path}: missing, mistyped or unknown: ${wrong.join(', ')}`);
+  return value as T;
+}
+const readInput = (path: string) => read<KeepInput>(path, {
+  keepOrganizations: 'list', fullPeopleOf: 'list', people: 'list', admins: 'list', removeApps: 'list', uninstallApps: 'list', keepCredentialsOfApps: 'list', serverUrl: 'text',
+});
+const readSafety = (path: string) => read<Safety>(path, { liveClusters: 'list', confirm: 'text' });
+
+async function main(argv: string[]): Promise<number> {
+  const url = process.env.DATABASE_URL;
+  const [verb, ...rest] = argv;
+  const wants = { plan: 1, mark: 1, apply: 3, check: 1 }[verb ?? ''];
+  if (!url || wants === undefined || rest.length !== wants) {
+    console.error('usage: DATABASE_URL=<copy> keep-organizations.ts plan <input> | mark <safety> | apply <input> <safety> <plan hash> | check <input>');
+    return 2;
+  }
+  if (verb === 'mark') {
+    await markCopy(url, readSafety(rest[0]));
+    console.log('marked as a copy');
+    return 0;
+  }
+  const input = readInput(rest[0]);
+  if (verb === 'check') {
+    const found = await check(url, input);
+    for (const f of found) console.log(f);
+    console.log(found.length ? `check FAILED: ${found.length} finding(s)` : 'check passed');
+    return found.length ? 1 : 0;
+  }
+  const p = verb === 'plan' ? await plan(url, input) : await apply(url, input, rest[2], readSafety(rest[1]));
+  console.log('table, rows before, rows kept');
+  for (const [t, n] of Object.entries(p.tables)) if (n.before) console.log(`${t}, ${n.before}, ${n.keep}`);
+  console.log(`people: ${p.people.full} in full, ${p.people.stubs} as an empty account`);
+  for (const [link, n] of Object.entries(p.lostLinks)) console.log(`lost link: ${link}: ${n}`);
+  for (const name of p.alsoOpensTheSource) console.log(`kept, and also opens the source server: ${name}`);
+  console.log(verb === 'plan' ? `plan ${p.hash}` : 'applied, check passed');
+  return 0;
+}
+
+main(process.argv.slice(2)).then(
+  (code) => { process.exitCode = code; },
+  (e: unknown) => {
+    // A refusal is ours to print. Any other message can carry the URL or row content: its name and code only.
+    const code = (e as { code?: unknown } | null)?.code;
+    const table = (e as { table?: unknown } | null)?.table;
+    console.error(e instanceof KeepRefusal ? `refused: ${e.message}` : `failed: ${e instanceof Error ? e.name : typeof e}${code ? ` code=${code}` : ''}${table ? ` table=${table}` : ''}`);
+    process.exitCode = 1;
+  },
+);

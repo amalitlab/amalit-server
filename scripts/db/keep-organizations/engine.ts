@@ -125,11 +125,14 @@ function reads(cat: Catalog, table: string): string[] {
   return [...named, ...required(cat, table).map((r) => r.target)];
 }
 
-/** Required columns the rule does not judge itself. A person is never a reason to lose a row: they become a stub. */
+/** Kept because a kept row names them, so never themselves the reason to lose that row. */
+const FOLLOWS = ['users', 'passkey_credentials'];
+
+/** Required columns the rule does not judge itself. */
 function required(cat: Catalog, table: string): Ref[] {
   const rule = RULES[table] ?? '';
   const judged = rule.startsWith('need ') ? parts(rule).map((p) => p.column) : [];
-  return cat.refs.filter((r) => r.table === table && r.notNull && !r.array && r.target !== 'users' && r.target !== table && !judged.includes(r.column));
+  return cat.refs.filter((r) => r.table === table && r.notNull && !r.array && !FOLLOWS.includes(r.target) && r.target !== table && !judged.includes(r.column));
 }
 
 /** The WHERE over alias `t` that says a row stays. */
@@ -150,7 +153,7 @@ export function keepWhere(cat: Catalog, table: string): string {
 function goes(cat: Catalog, r: Ref): string {
   if (RULES[r.target] === 'all') return 'false';
   const k = q(cat.key.get(r.target) ?? 'id');
-  return `(EXISTS (SELECT 1 FROM ${q(r.target)} x WHERE x.${k} = t.${q(r.column)}) AND t.${q(r.column)} NOT IN (${set(r.target)}))`;
+  return `(EXISTS (SELECT 1 FROM ${q(r.target)} x WHERE x.${k} = t.${q(r.column)}) AND t.${q(r.column)}::text NOT IN (${set(r.target)}))`;
 }
 
 async function fill(c: Client, name: string, select: string): Promise<void> {
