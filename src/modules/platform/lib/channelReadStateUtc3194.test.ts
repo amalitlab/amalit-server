@@ -6,7 +6,7 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
 import { advanceReadState, stampChannelCheck, stampTeamChannelChecks } from './channelReadState.js';
-import type { RegisterAttendee } from '../../team/lib/resolveRegister.js';
+import type { RegisterAttendee } from './resolveRegister.js';
 
 const ZONES = ['UTC', 'America/Los_Angeles', 'Asia/Tokyo'] as const;
 const OLD = new Date('2026-01-01T00:00:00.000Z');

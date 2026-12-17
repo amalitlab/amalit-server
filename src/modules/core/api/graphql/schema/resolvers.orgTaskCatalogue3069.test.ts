@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { buildSchema, parse, validate } from 'graphql';
+import { buildSchema, getNamedType, isLeafType, isNonNullType, isObjectType, parse, validate, type GraphQLObjectType } from 'graphql';
+import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -108,8 +109,69 @@ describe('#3069 what the portal filter relies on', () => {
     expect(await exported('owner', await orgTaskSet('owner'))).toEqual(['tasks:agent-task', 'tasks:org-task']);
   });
 
-  it('a platform-ADMIN org member: the export of the filtered set does not fail', async () => {
-    expect(await exported('admin', await orgTaskSet('admin'))).toEqual(['tasks:agent-task', 'tasks:org-task']);
+  // #6715 (QMX A; Peter's ruling B on #6826, https://github.com/hadron-memory/hadron-server/pull/6826#issuecomment-7756927858):
+  // turned round. A platform ADMIN who is only an org READER no longer reads the Agent's instructions, but keeps the
+  // record read (the gate's point 4), so the unfiltered org system list still names the Agent's system memory, and
+  // createScope refuses a set holding it, as for any memory the caller cannot read. Leaving it out is the portal's job
+  // (hadron-portal#3343); without it the export holds the org task.
+  it('a platform-ADMIN org member: the list still names the Agent\'s system memory; createScope refuses a set holding it; without it, the org task exports', async () => {
+    const set = await orgTaskSet('admin');
+    expect(set).toContain(agentMemoryId);
+    await expect(exported('admin', set)).rejects.toThrow('No match for memoryRef.');
+    expect(await exported('admin', set.filter((id) => id !== agentMemoryId))).toEqual(['tasks:org-task']);
+  });
+
+  // The ruling rests on this (the gate's point 4): the record this caller opens returns no node text. Every field of the
+  // record that takes no argument, and of its Agent, is read from the schema, so a field added later is covered too.
+  it('a platform-ADMIN org member: no field of the Agent\'s system memory record, or of its Agent, returns node text', async () => {
+    await db.node.updateMany({ where: { memoryId: agentMemoryId }, data: { content: 'SECRET-INSTRUCTION-3069', abstract: 'SECRET-ABSTRACT-3069' } });
+    const schema = buildSchema(typeDefs);
+    const leafFields = (typeName: string) => {
+      const type = schema.getType(typeName) as GraphQLObjectType;
+      return Object.values(type.getFields())
+        .filter((f) => f.args.every((arg) => !isNonNullType(arg.type)) && isLeafType(getNamedType(f.type)))
+        .map((f) => f.name);
+    };
+    // #7039 BLIND P2-6 (Jamir; ruling 7782280237): and every argument-free OBJECT field of each, one level down with its
+    // own leaf fields (an abstract type by its typename), so a nested node list or boot prompt is read too.
+    // #7039 BLIND delta P3 3 (Jamir at 6eb3b0ee): what the selection does not read is collected and named below, so a skip
+    // is never silent: a field with a required argument, an object field below the first level, and the members of an
+    // abstract type (read by its typename only).
+    const skipped: string[] = [];
+    const selection = (typeName: string, depth: number): string => {
+      const type = schema.getType(typeName) as GraphQLObjectType;
+      return Object.values(type.getFields())
+        .filter((f) => {
+          const free = f.args.every((arg) => !isNonNullType(arg.type));
+          if (!free) skipped.push(`${typeName}.${f.name} (required argument)`);
+          return free;
+        })
+        .map((f) => {
+          const named = getNamedType(f.type);
+          if (isLeafType(named)) return f.name;
+          if (depth === 0) { skipped.push(`${typeName}.${f.name} (below the first level)`); return null; }
+          if (!isObjectType(named)) { skipped.push(`${typeName}.${f.name} (abstract ${named.name}: typename only)`); return `${f.name} { __typename }`; }
+          const inner = selection(named.name, depth - 1);
+          return inner ? `${f.name} { ${inner} }` : `${f.name} { __typename }`;
+        })
+        .filter((x): x is string => x !== null)
+        .join(' ');
+    };
+    expect(leafFields('Memory').length).toBeGreaterThan(0);
+    const query = `query($ref: ID!) { memory(ref: $ref) { ${selection('Memory', 1)} agent { ${selection('Agent', 1)} } } }`;
+    // Nothing is skipped for a required argument or as an abstract type's members; what stops is the object fields of
+    // these types at the second level (Agent's own are read in full through the outer `agent` selection).
+    expect(skipped.filter((x) => !x.endsWith('(below the first level)'))).toEqual([]);
+    expect([...new Set(skipped.map((x) => x.split('.')[0]))].sort()).toEqual([
+      'Agent', 'AgentExtensionPage', 'AgentImport', 'AgentMemoryItem', 'AgentOfferReadiness', 'AgentOrgGrant',
+      'AgentTickerTemplate', 'App', 'AppAgent', 'BootPromptServeOutcome', 'MemoryAppLinksPage', 'MemoryConfig', 'MemoryMember', 'MemoryShare',
+      'MemorySubscription', 'Organization',
+    ]);
+    const api = new ApolloServer<Context>({ typeDefs, resolvers });
+    const res = await api.executeOperation({ query, variables: { ref: agentMemoryId } }, { contextValue: context('admin') });
+    const body = (res.body.kind === 'single' ? res.body.singleResult : null) as { data?: { memory?: { id?: string } | null } | null } | null;
+    expect(body?.data?.memory?.id).toBe(agentMemoryId); // the record opens: the point 4 read
+    expect(JSON.stringify(body)).not.toMatch(/SECRET-(INSTRUCTION|ABSTRACT)-3069|tasks:agent-task/);
   });
 });
 

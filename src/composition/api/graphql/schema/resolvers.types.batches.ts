@@ -9,7 +9,7 @@ import { AGENT_INCLUDE, type Context } from '../../../../modules/core/api/graphq
 import { defaultAiConfigMemo } from '../../../../modules/platform/api/graphql/schema/resolvers.helpers.aiConfig.js';
 import { loadApp } from '../../../../modules/platform/api/graphql/schema/resolvers.helpers.app.js';
 import { appInstallationWhere, countAppInstallations, listAppInstallations } from '../../../../modules/platform/lib/appInstallations.js';
-import { tickBatch } from '../../../../modules/team/api/graphql/schema/tickBatch.js';
+import { tickBatch } from '../../../../modules/core/api/graphql/schema/tickBatch.js';
 import type { Prisma } from '../../../../generated/prisma/index.js';
 
 const groupBy = <Row>(rows: readonly Row[], keyOf: (row: Row) => string | null): Map<string, Row[]> => {

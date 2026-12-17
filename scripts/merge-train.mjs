@@ -38,7 +38,11 @@
  *   created with only `--source` has no pull-request reference (the completion task on hadron-server#5773, AT0.11999.14).
  * - The build task: the root among those tasks (its parent is not one of them) with a `pr.frozen` event for this PR
  *   (`hadron team events --task <id> --type pr.frozen --newest --limit 1 --json`; payload `{head, pullRequest}`). The
- *   newest one is the frozen head.
+ *   newest one is the frozen head. A replaced build task is left out (#7048, `buildTaskCandidacy`): a root whose task
+ *   row says `status` `CANCELLED`, or `FINISHED` with `result.outcome` exactly `superseded`, is not a candidate, since
+ *   an ended task refuses edits and its pull-request reference cannot be taken off. Any other readable row stays a
+ *   candidate; a row whose status, or a FINISHED row whose result, cannot be read is never left out and holds the PR.
+ *   `list` and `record` pick the build task by this same rule.
  * - Seats at the head: `hadron team pr readiness <build> --head <sha> --json` (`{ready, head, slots}`; exit 5 with
  *   PR_HEAD_NOT_FROZEN when the head is not the frozen one). Printed per seat (slot, verdict, seat task, counts).
  * - The ready call: `hadron team events --task <build> --type pr.ready --newest --limit 200 --json`, payload `{head}`.
@@ -287,7 +291,7 @@ export function classify(facts) {
   const head = pr?.head;
 
   const builds = facts.buildTasks ?? [];
-  if (builds.length === 0) held(HELD.NO_BUILD_TASK, 'no task carrying this PR has a pr.frozen event for it');
+  if (builds.length === 0) held(HELD.NO_BUILD_TASK, 'no task carrying this PR has a pr.frozen event for it (a CANCELLED or superseded one is left out, #7048)');
   else if (builds.length > 1) held(HELD.BUILD_TASK_AMBIGUOUS, `${builds.length} tasks froze this PR: ${builds.map((b) => b.handle).join(', ')}`);
   const build = builds.length === 1 ? builds[0] : null;
 
@@ -405,6 +409,27 @@ export function recordInputs(result, receipt, signature) {
     dropped: result.dropped.map((p) => p.number), pushedAt: receipt.pushedAt, signature };
 }
 
+/**
+ * #7048: whether a root task that froze the PR is a build-task candidate, judged from its task row alone. Both pickers
+ * use it: `collect` (for `list`) and `resolveRecordTask` (for `record`).
+ *
+ * - `{ excluded: true }` only when the row PROVES the task was replaced: `status` exactly `CANCELLED`, or `status` exactly
+ *   `FINISHED` with `result.outcome` exactly `superseded` (no case folding or trimming).
+ * - `{ excluded: false, unreadable: <why> }` when the status is not a non-empty string, or the task is FINISHED and its
+ *   result has no string outcome. Such a row stays a candidate and the caller holds the PR on it: fail closed.
+ * - `{ excluded: false, unreadable: null }` for every other row: a STARTED task (no result yet), a task FINISHED with
+ *   any other outcome, any other status.
+ */
+export function buildTaskCandidacy(task) {
+  const status = task?.status;
+  if (typeof status !== 'string' || status === '') return { excluded: false, unreadable: `the status of ${task?.handle ?? task?.id ?? 'a task'} cannot be read` };
+  if (status === 'CANCELLED') return { excluded: true, unreadable: null };
+  if (status !== 'FINISHED') return { excluded: false, unreadable: null };
+  const outcome = task.result !== null && typeof task.result === 'object' ? task.result.outcome : undefined;
+  if (typeof outcome !== 'string') return { excluded: false, unreadable: `the result of the finished ${task.handle ?? task.id} cannot be read` };
+  return { excluded: outcome === 'superseded', unreadable: null };
+}
+
 /** Find the one open merge task using the same build/completion/creator invariant as list. */
 export function resolveRecordTask(run, repo, number, expectedHead, operator) {
   const url = `https://github.com/${repo}/pull/${number}`;
@@ -423,7 +448,10 @@ export function resolveRecordTask(run, repo, number, expectedHead, operator) {
     const ev = runJson(run, 'hadron', ['team', 'events', '--task', t.id, '--type', 'pr.frozen', '--newest', '--limit', '1', '--json']).value;
     if (!Array.isArray(ev?.events)) throw new DataError(`frozen event for #${number} unavailable`);
     const payload = ev.events[0]?.payload;
-    if (payload?.pullRequest === url) builds.push({ id: t.id, handle: t.handle, frozenHead: payload.head });
+    if (payload?.pullRequest !== url) continue;
+    const candidacy = buildTaskCandidacy(t);
+    if (candidacy.unreadable) throw new DataError(`build task for #${number}: ${candidacy.unreadable}`);
+    if (!candidacy.excluded) builds.push({ id: t.id, handle: t.handle, frozenHead: payload.head });
   }
   if (builds.length !== 1 || builds[0].frozenHead !== expectedHead)
     throw new DataError(`build task or frozen head for #${number} is ambiguous`);
@@ -786,7 +814,10 @@ export function collect(run, repo, number, operator, now = Date.now()) {
   for (const t of facts.tasks.filter((x) => !byId.has(x.parentTaskId))) {
     const ev = step(`pr.frozen of ${t.handle}`, () => runJson(run, 'hadron', ['team', 'events', '--task', t.id, '--type', 'pr.frozen', '--newest', '--limit', '1', '--json']).value);
     const last = ev?.events?.[0];
-    if (last && last.payload?.pullRequest === url) facts.buildTasks.push({ id: t.id, handle: t.handle, frozenHead: last.payload.head });
+    if (!last || last.payload?.pullRequest !== url) continue;
+    const candidacy = buildTaskCandidacy(t);
+    if (candidacy.unreadable) facts.errors.push(`build task: ${candidacy.unreadable}`);
+    if (!candidacy.excluded) facts.buildTasks.push({ id: t.id, handle: t.handle, frozenHead: last.payload.head });
   }
 
   if (facts.buildTasks.length === 1) {
