@@ -33,6 +33,7 @@ let unlistedId: string;
 let aId: string;
 let bId: string;
 let guideId: string;
+let guide2Id: string;
 
 beforeAll(async () => {
   http = httpServer(await createServerOnCleanDb());
@@ -75,6 +76,7 @@ beforeEach(async () => {
   const config = await db.memoryConfig.create({ data: { id: generateId(), memoryId: notesId } });
   await db.nodeRoleRule.create({ data: { id: generateId(), configId: config.id, role: 'guide', authorTaskId: listedId, authorTaskRequired: true } });
   guideId = await node(notesId, 'g', { role: 'guide', nodeType: 'note' });
+  guide2Id = await node(notesId, 'g2', { role: 'guide', nodeType: 'note' });
 });
 
 async function gql(query: string, variables: Record<string, unknown>): Promise<any> {
@@ -179,8 +181,7 @@ describe('#7040 the claim is every node\'s claim for the role rule', () => {
     const withClaim = await batch([guideId], { authoredWith: claim(listedId) });
     expect(statuses(withClaim)).toEqual(['UPDATED']);
     expect(await db.node.findUniqueOrThrow({ where: { id: guideId } })).toMatchObject({ authorshipKind: 'TASK', authoredByTask: listedId });
-    await db.node.update({ where: { id: guideId }, data: { nodeType: 'note', authorshipKind: null, authoredByTask: null, authoredByRevision: null } });
-    const without = await batch([guideId]);
+    const without = await batch([guide2Id]);
     expect(statuses(without)).toEqual(['SKIPPED']);
     expect(without.data.updateNodes.results[0].reason).toBe('AUTHORING_ATTESTATION_MISSING');
   });
