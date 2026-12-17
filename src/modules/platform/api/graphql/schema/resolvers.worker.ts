@@ -40,7 +40,7 @@ import {
   appStopSignalLive, endGeneratedTickersForWorker, instantiateAgentTickerTemplates, loadAppRepoAffinity, lockAgentTemplates,
   lockAppTickers, lockStopFence, planGeneratedTickers, reconcileStopCoverage, workerTerminalView,
 } from '../../../lib/workerWriteNeeds.js';
-import { platformNeeds } from '../../../needs.js';
+import { platformNeeds, type GeneratedTickersNeed } from '../../../needs.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { GraphQLError } from 'graphql';
 import { WORKER_SIGNATURE_DEFAULTS, normalizeWorkerSignature, withWorkerSignatures } from '../../../lib/workerSignature.js';
@@ -1022,11 +1022,19 @@ async function resolveCastTarget(ctx: Context, args: CastArgs, expectedAgentId?:
   return { admission, appId, app: app as CastTarget['app'], agent, workerRole, requestedRole: roleNorm, requestedName, choice, reportingHeadId };
 }
 
+/**
+ * `team`'s four refusal classes, as the slot `generatedTickers` hands them over (`platform/needs.ts`). A caller reads
+ * the slot's record BEFORE its `try` and passes it in, so the error path waits for nothing and this function answers
+ * at once: a refusal that answered with a promise could be thrown unawaited (hadron-server#7130, blind review F1, F2).
+ */
+type TickerRefusals = Pick<
+  GeneratedTickersNeed,
+  'GeneratedTickerLimitError' | 'GeneratedAgentNotInstalledError' | 'GeneratedTickerNameTakenError' | 'GeneratedNameTooLongError'
+>;
+
 /** The typed refusal for a failure while a cast generates its tickers (#2024); anything else is not ours. */
-async function generatedTickerRefusal(e: unknown): Promise<GraphQLError | null> {
-  const {
-    GeneratedTickerLimitError, GeneratedAgentNotInstalledError, GeneratedTickerNameTakenError, GeneratedNameTooLongError,
-  } = await platformNeeds.use('generatedTickers')();
+function generatedTickerRefusal(e: unknown, refusals: TickerRefusals): GraphQLError | null {
+  const { GeneratedTickerLimitError, GeneratedAgentNotInstalledError, GeneratedTickerNameTakenError, GeneratedNameTooLongError } = refusals;
   if (e instanceof GeneratedTickerLimitError) {
     return new GraphQLError(
       `${e.message} Delete a ticker, or ask whoever manages the App to raise the limit; nothing was cast.`,
@@ -1201,12 +1209,13 @@ export const workerMutations = {
             if (freshTarget.reportingHeadId || stopFenced) await reconcileStopCoverage(tx, appId, new Date());
             // #2024 (S8): the Agent's declared tickers become this worker's, with the worker subscribed, in this
             // same transaction. Any refusal rolls the whole cast back, the name allocation included.
+            const tickerRefusals = await platformNeeds.use('generatedTickers')();
             try {
               await instantiateAgentTickerTemplates(tx, {
                 appId, agentId: agent.id, worker: castWorkerRow, createdBy: ctx.userId ?? null,
               });
             } catch (e) {
-              throw (await generatedTickerRefusal(e)) ?? e;
+              throw generatedTickerRefusal(e, tickerRefusals) ?? e;
             }
             return castWorkerRow;
           }, { lockMode: 'exclusive', timeout: 30_000, afterLock: async tx => {
@@ -1954,6 +1963,7 @@ export const workerMutations = {
       // #2917: the plan above is a read made before this write, and the write is ON CONFLICT DO NOTHING, so a
       // concurrent revoked row would leave it stale; provisionCastGrants judges the licence again (as the cast does).
       await provisionCastGrants(tx, freshApp, agent.id, provisionGrantsFor, ctx.userId ?? null);
+      const tickerRefusals = await platformNeeds.use('generatedTickers')();
       try {
         await endGeneratedTickersForWorker(tx, { workerId: worker.id, deletedBy: ctx.userId ?? null, at: new Date() });
         const beforeRegister = await collectRegisterRows(tx, { workerId: worker.id });
@@ -1967,7 +1977,7 @@ export const workerMutations = {
           appId: app.id, agentId: agent.id, worker: { id: worker.id, name: locked.name }, createdBy: ctx.userId ?? null,
         });
       } catch (e) {
-        throw (await generatedTickerRefusal(e)) ?? e;
+        throw generatedTickerRefusal(e, tickerRefusals) ?? e;
       }
       await appendWorkerCastingEvent(tx, {
         appId: app.id, actor: admission.kind === 'instructed-worker' ? {userId:admission.userId,workerId:admission.workerId,agentId:admission.agentId} : eventActor(ctx.userId), workerId: worker.id,
@@ -2369,15 +2379,16 @@ export const workerQueries = {
 
       // #2024 (S8): the tickers this cast would create, validated by the cast's own planner. Non-reserving: it reads
       // what is committed now without reserving a worker or ticker, so a cast may still differ if the App changes.
+      const generatedTickers = await platformNeeds.use('generatedTickers')();
       let tickers;
       try {
         tickers = await planGeneratedTickers(ctx.db as unknown as Prisma.TransactionClient, { appId, agentId: agent.id, workerName: name });
       } catch (e) {
-        throw (await generatedTickerRefusal(e)) ?? e;
+        throw generatedTickerRefusal(e, generatedTickers) ?? e;
       }
 
       await appendStaffingInstructionClaim(tx, { appId, admission, operation: 'worker.preview', agentId: agent.id });
-      const { enumReasons, alarmReasonsOf } = await platformNeeds.use('generatedTickers')();
+      const { enumReasons, alarmReasonsOf } = generatedTickers;
       return {
         name,
         role: workerRole,

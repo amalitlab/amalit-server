@@ -46,7 +46,8 @@ import { appendChatMessage } from '../../../lib/chatRoot.js';
 import { raisePostLimitAlarm } from '../../../../proj/lib/agentTasks/postLimit.js';
 import { markFirstActivityAfterAlarm } from '../../../../proj/lib/agentTasks/activityMarks.js';
 import { admissionTime, findBrokenPostLimit, findEarlierDuplicate, lockWorkerPostAdmission } from '../../../lib/teamChatAdmission.js';
-import { lockStampAuthority, wakeStampsFor } from '../../../../team/lib/tickers/postStamp.js';
+// `team`'s post stamps, asked through `platform`'s slot `postStamps` (`platform/needs.ts`).
+import { lockStampAuthority, wakeStampsFor } from '../../../lib/needsCalls.js';
 import { deriveEdgeLoc, sanitizeLocAtom } from '../../../../core/lib/edgeLoc.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { resolveChannelRefId } from '../../../lib/entityRef/channelRef.js';

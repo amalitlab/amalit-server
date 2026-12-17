@@ -118,9 +118,9 @@ import { preserveHeartbeatIfLapsed } from '../../../lib/sessionActivity.js';
 import { recordSessionOutcome as recordOutcome } from '../../../lib/sessionOutcome.js';
 // `team`'s stop signals, context resets and launch grants, asked through `platform`'s slots (`platform/needs.ts`).
 import {
-  consumeGrant, failOperation, isWorkerResetting, loadLiveGrant, lockStopFence, reconcileStopCoverage, sameHold,
+  consumeGrant, failOperation, isWorkerResetting, loadLiveGrant, lockStopFence, reconcileStopCoverage,
 } from '../../../lib/workerWriteNeeds.js';
-import type { LoadedGrant } from '../../../needs.js';
+import { platformNeeds, type LoadedGrant } from '../../../needs.js';
 import {
   consumeResumeClaim,
   liveClaimsOf,
@@ -1702,11 +1702,15 @@ export const sessionMutations = {
               { extensions: { code: 'WORKER_HELD', workerId, heldBy: locked.held_by_user_id, heldByName: who } },
             );
           }
+          // `team`'s comparison of two holds, read from the slot's record so that the call below answers at once: a
+          // comparison that answered with a promise would read as "same hold" wherever its `await` was forgotten
+          // (hadron-server#7130, blind review F1).
+          const { sameHold } = await platformNeeds.use('launchGrants')();
           // #1709 (Holger via Vera #10775): a launch binds only a worker its
           // holder still holds. A hold released or moved since the start was
           // issued refuses the bind (never a claim), and nothing forces it.
           if (launch && (locked.held_by_user_id !== ctx.userId ||
-              !(await sameHold(launch.hold, { userId: locked.held_by_user_id, at: locked.held_at })))) {
+              !sameHold(launch.hold, { userId: locked.held_by_user_id, at: locked.held_at }))) {
             // Diego P2-1: not only the holder, the very hold the start was issued under (a release and re-hold, or
             // a move and back, is a changed hold).
             throw new GraphQLError('The hold changed after this start was issued.', { extensions: { code: 'LAUNCH_REFUSED', reason: 'hold-changed' } });

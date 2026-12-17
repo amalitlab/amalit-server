@@ -1,6 +1,6 @@
 kind	file	count
 import	src/modules/platform/api/graphql/schema/appUpdateAccess.ts	1
-import	src/modules/platform/api/graphql/schema/resolvers.appKeyScope.ts	5
+import	src/modules/platform/api/graphql/schema/resolvers.appKeyScope.ts	2
 import	src/modules/platform/api/graphql/schema/resolvers.appProperties.ts	3
 import	src/modules/platform/api/graphql/schema/resolvers.grant.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.grantActions.ts	1
@@ -13,7 +13,7 @@ import	src/modules/platform/api/graphql/schema/resolvers.mutation.session.ts	2
 import	src/modules/platform/api/graphql/schema/resolvers.query.agent.ts	3
 import	src/modules/platform/api/graphql/schema/resolvers.query.globalSearch.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.questions.ts	2
-import	src/modules/platform/api/graphql/schema/resolvers.teamChat.ts	3
+import	src/modules/platform/api/graphql/schema/resolvers.teamChat.ts	2
 import	src/modules/platform/api/graphql/schema/resolvers.worker.ts	5
 import	src/modules/platform/controller/operations/chatTurn.ts	2
 import	src/modules/platform/controller/operations/testAiServiceConfig.ts	3
@@ -23,8 +23,7 @@ import	src/modules/platform/lib/aiConfig.ts	1
 import	src/modules/platform/lib/global-search/entities.ts	1
 import	src/modules/platform/lib/runner/runAiConfig.ts	1
 import	src/modules/platform/lib/sessionOwnership.ts	1
-import	src/modules/platform/lib/taskMatch/instructions.ts	3
-import	src/modules/platform/lib/workerCheckStatus.ts	1
+import	src/modules/platform/lib/taskMatch/instructions.ts	1
 import	src/modules/platform/lib/workerMiscastRepair.ts	1
 import	src/modules/platform/lib/workerReportsTo.ts	1
 import	src/modules/platform/mcp/agentDefinitionTools.ts	2
