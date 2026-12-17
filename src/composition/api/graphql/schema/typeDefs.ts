@@ -15533,6 +15533,10 @@ const restTypeDefs = `#graphql
     """
     Push all nodes in a memory to its configured git repo.
 
+    Refuses GIT_TWO_ROOT_PAGES, before anything is written or pushed, while the memory has two live root pages: a
+    legacy root at the empty loc and a node at the memory's slug loc. Both belong in README.md, which the legacy root
+    owns. The message names both nodes; move the one at the slug loc, or delete it if it is redundant.
+
     Accepts the entity's ID or URN.
     """
     pushMemoryToGit(ref: ID!): Boolean!

@@ -63,6 +63,7 @@ vi.mock('./execGit.js', async (importOriginal) => {
 import { gitMirrorMutations } from '../../api/graphql/schema/resolvers.mutation.gitMirror.js';
 import { gitMirrorSweepTick } from '../../jobs/sweepGitMirrorObligations.js';
 import { deriveEdgeLoc } from '../../../../modules/core/lib/edgeLoc.js';
+import { acquireLockSet } from '../../../../modules/core/lib/nodeSubtreeLock.js';
 import { archivedTombstoneLoc } from '../../../../modules/core/lib/tombstoneArchive.js';
 import { memoryLocalPath } from './gitMirrorCheckout.js';
 import { mirrorNodeMoveToGit } from './mirrorNodeMove.js';
@@ -96,9 +97,27 @@ const written = (nodeId: string) => handleNodeWrittenForGit(db, { nodeId, memory
 const sync = async () =>
   syncGraphFromGithub(await db.memory.findUniqueOrThrow({ where: { id: memoryId }, include: { organization: true } }) as MemoryWithOrg);
 
+/** Run a sync that has to wait for `loc`'s address lock; `during` runs in the holder's transaction while it waits. */
+async function syncWaitingFor(loc: string, during: (tx: Parameters<Parameters<typeof db.$transaction>[0]>[0]) => Promise<unknown>) {
+  let pending!: ReturnType<typeof sync>;
+  await db.$transaction(async (tx) => {
+    await acquireLockSet(tx, [{ memoryId, loc }]);
+    pending = sync();
+    await vi.waitFor(async () => {
+      const [{ waiting }] = await db.$queryRaw<Array<{ waiting: boolean }>>`
+        SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objsubid = 2
+          AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+          AND classid = hashtext(${memoryId})::oid AND objid = hashtext(${loc})::oid) AS waiting`;
+      expect(waiting).toBe(true);
+    }, { timeout: 10_000, interval: 25 });
+    await during(tx);
+  }, { timeout: 20_000 });
+  return pending;
+}
+
 /** The state a push before #7067 left behind: README.md on the branch holds the slug node's id and text. */
 function badPush(slugId: string) {
-  writeFrontmatterNode(join(local, 'README.md'), { id: slugId, name: SLUG, author: 'A Human' }, SLUG_TEXT);
+  writeFrontmatterNode(join(local, 'README.md'), { id: slugId, name: SLUG, author: 'A Human' } as Parameters<typeof writeFrontmatterNode>[1], SLUG_TEXT);
   git(local, 'add', 'README.md');
   git(local, 'commit', '-m', 'bad push');
   git(local, 'push', env.bare, 'main');
@@ -321,6 +340,16 @@ describe('#7067 item 4: vacating the slug loc gives README.md back to the legacy
     expectFrontPage(root.id, slug.id);
   });
 
+  it('a README.md that names neither node is not overwritten when the slug node is deleted', async () => {
+    await legacyRoot();
+    const slug = await slugNode();
+    badPush(generateId());
+    const text = remoteReadme();
+    await vacate['soft-deleted'](slug.id);
+    await gitMirrorSweepTick(db, later());
+    expect(remoteReadme()).toBe(text);
+  });
+
   it('control: without a legacy root the deleted slug page still leaves no README.md (#5204)', async () => {
     const slug = await slugNode();
     badPush(slug.id);
@@ -367,6 +396,53 @@ describe('#7067 item 5: a soft delete frees the slug loc for the sync', () => {
     expect(await db.node.findUniqueOrThrow({ where: { id } })).toMatchObject({ loc: SLUG, deletedAt: null });
     expect(await db.node.findUniqueOrThrow({ where: { id: gone.id } })).toMatchObject({ loc: archivedTombstoneLoc(SLUG, gone.id), content: SLUG_TEXT });
   });
+
+  it('deleted children of the deleted slug node are archived with it; a live child keeps its loc', async () => {
+    const gone = await makeNode(SLUG, SLUG_TEXT, { deletedAt: new Date() });
+    const goneChild = await makeNode(`${SLUG}:old`, 'old child', { deletedAt: new Date() });
+    const liveChild = await makeNode(`${SLUG}:live`, 'live child');
+    writeFrontmatterNode(join(local, 'README.md'), { id: generateId(), name: 'New page' }, 'a new front page');
+
+    expect((await sync()).error).toBeUndefined();
+
+    expect((await db.node.findUniqueOrThrow({ where: { id: goneChild.id } })).loc).toBe(`${archivedTombstoneLoc(SLUG, gone.id)}:old`);
+    expect(await db.node.findUniqueOrThrow({ where: { id: liveChild.id } })).toMatchObject({ loc: `${SLUG}:live`, deletedAt: null });
+  });
+
+  it('a child deleted under the slug loc while the sync waits for its locks makes it plan again, not fail', async () => {
+    const gone = await makeNode(SLUG, SLUG_TEXT, { deletedAt: new Date() });
+    writeFrontmatterNode(join(local, 'README.md'), { id: generateId(), name: 'New page' }, 'a new front page');
+    const lateId = generateId();
+
+    const result = await syncWaitingFor(SLUG, (tx) =>
+      tx.node.create({ data: { id: lateId, memoryId, loc: `${SLUG}:late`, name: 'late', tags: [], deletedAt: new Date() } }));
+
+    expect(result.error).toBeUndefined();
+    expect((await db.node.findUniqueOrThrow({ where: { id: lateId } })).loc).toBe(`${archivedTombstoneLoc(SLUG, gone.id)}:late`);
+  }, 30_000);
+
+  it('the deleted children\'s address locks belong to the one ordered set, so no later key is held while waiting for them', async () => {
+    const child = `${SLUG}:old`;
+    await makeNode(SLUG, SLUG_TEXT, { deletedAt: new Date() });
+    await makeNode(child, 'old child', { deletedAt: new Date() });
+    // A folder of the repository whose key sorts AFTER the child's: taken late from an ordered set, early if the child is an extra.
+    const names = Array.from({ length: 64 }, (_, i) => `folder${i}`);
+    const [{ folder }] = await db.$queryRaw<Array<{ folder: string }>>`
+      SELECT n AS folder FROM unnest(${names}::text[]) AS n ORDER BY hashtext(n) DESC LIMIT 1`;
+    const [{ after }] = await db.$queryRaw<Array<{ after: boolean }>>`SELECT hashtext(${folder}) > hashtext(${child}) AS after`;
+    expect(after).toBe(true);
+    writeFrontmatterNode(join(local, 'README.md'), { id: generateId(), name: 'New page' }, 'a new front page');
+    writeFrontmatterNode(join(local, folder, 'page.md'), { id: generateId(), name: 'Page' }, 'page');
+    let free = false;
+
+    const result = await syncWaitingFor(child, async () => {
+      [{ free }] = await db.$queryRaw<Array<{ free: boolean }>>`
+        SELECT pg_try_advisory_xact_lock(hashtext(${memoryId}), hashtext(${folder})) AS free`;
+    });
+
+    expect(free).toBe(true);
+    expect(result.error).toBeUndefined();
+  }, 30_000);
 
   it('control: a LIVE node at the slug loc still refuses the sync, and nothing moves', async () => {
     const root = await legacyRoot();

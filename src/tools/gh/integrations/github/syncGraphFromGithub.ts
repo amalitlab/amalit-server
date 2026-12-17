@@ -59,6 +59,7 @@ import { mirrorFailureMetadata } from './mirrorFailureMetadata.js';
 import { lockMemoryStructures } from '../../../../modules/core/lib/memoryStructureLock.js';
 import { deletePendingEdgesTargetingNodes, reconcilePendingEdgeCount, reconcilePendingEdgeCounts } from '../../../../modules/core/lib/pendingEdgePromotion.js';
 import { ENCRYPTED_GIT_SYNC_MESSAGE, ENCRYPTED_GIT_SYNC_UNAVAILABLE } from './encryptedGitSync.js';
+import { ArchivePlanStaleError, archiveTombstone, discoverArchivePlan, validateArchivePlan } from '../../../../modules/core/lib/tombstoneArchive.js';
 import {
   buildNodeRevisionSnapshot,
   createNodeRevision,
@@ -679,6 +680,10 @@ const syncGraphFromGithubAsSystem = async (
         .map((n) => n.loc)
         .filter((l): l is string => typeof l === 'string' && !isProtected(l));
 
+      // #7067: a soft-deleted node keeps its loc. If one holds the root page's slug loc, it is moved out of the way below,
+      // so its deleted descendants' keys belong to the one set taken here.
+      const slugPlan = rootNode && !isProtected(rootNode.loc!) ? await discoverArchivePlan(tx, graph.id, rootNode.loc!) : null;
+
       // Declare the COMPLETE loc-key set before taking any of it. Incoming
       // nodes need ancestor keys for create/delete coordination; every edge
       // source and preflighted external endpoint needs its full path (strict
@@ -690,6 +695,7 @@ const syncGraphFromGithubAsSystem = async (
         ...readmeSources.flatMap(source => [source.node.loc!, source.node.loc! + ':README']
           .map(loc => ({ memoryId: graph.id, loc }))),
         ...(rootNode ? [{ memoryId: graph.id, loc: rootNode.loc! }, { memoryId: graph.id, loc: '' }] : []),
+        ...(slugPlan?.occupant?.deletedAt ? slugPlan.descendantLocs.map((loc) => ({ memoryId: graph.id, loc })) : []),
         ...writableLocs.flatMap((loc) =>
           ancestorLocs(loc).map((ancestor) => ({ memoryId: graph.id, loc: ancestor })),
         ),
@@ -749,6 +755,7 @@ const syncGraphFromGithubAsSystem = async (
       // #1228: operator-owned rollout prerequisites, judged before any Node
       // write. Never replace a legacy root via loc fallback or silently park
       // an API node at an invalid address. README owns the slug after repair.
+      let slugTombstone: { id: string; loc: string; memoryId: string } | null = null;
       if (rootNode) {
         if (memoryState.urn !== graph.urn) {
           throw new GitSyncRefusalError(SYNC_REFUSAL_TEXT.readmeRenamed);
@@ -763,7 +770,9 @@ const syncGraphFromGithubAsSystem = async (
           where: { loc_memoryId: { loc: rootNode.loc!, memoryId: graph.id } },
         });
         if (occupant && occupant.id !== rootNode.id && occupant.ownerRepo !== ownerRepo) {
-          throw new GitSyncRefusalError(SYNC_REFUSAL_TEXT.readmeSlugOccupied);
+          // #7067: deleting the redundant node is one of the two repairs this text asks for, so a soft delete must do.
+          if (occupant.deletedAt === null || slugPlan === null) throw new GitSyncRefusalError(SYNC_REFUSAL_TEXT.readmeSlugOccupied);
+          slugTombstone = occupant;
         }
       }
 
@@ -817,6 +826,16 @@ const syncGraphFromGithubAsSystem = async (
           WHERE c."memory_id" = ${graph.id}
           ORDER BY r."id" FOR UPDATE OF r`;
         await lockMemoryConfigShared(tx, graph.id);
+      }
+      // #7067: free the slug loc, keeping the deleted node, its text and its edges (`<slug>__deleted-<id>`, the address every
+      // other door that reuses a deleted node's loc archives it at). Here, not at the check above: the prelock takes node
+      // rows in id order, so no row may be written before it.
+      if (slugTombstone && slugPlan) {
+        try { await validateArchivePlan(tx, slugPlan); } catch (err) {
+          if (err instanceof ArchivePlanStaleError) throw new EdgeEndpointPreflightStale('The root slug changed after preflight');
+          throw err;
+        }
+        await archiveTombstone(tx, slugTombstone, slugPlan);
       }
       // #3516 / ruling0231: positively identify live P/P:README pairs after
       // the plaintext and prelock fences, before any loc-keyed overlay or move.

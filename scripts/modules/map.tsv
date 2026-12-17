@@ -4024,6 +4024,7 @@ src/tools/gh/integrations/github/rootPageCleanupMarker5798.test.ts	tools/gh
 src/tools/gh/integrations/github/rootPageDeadlock5798.test.ts	tools/gh
 src/tools/gh/integrations/github/rootPageDeadlock5855.test.ts	tools/gh
 src/tools/gh/integrations/github/rootPageTriggerWhen5798.test.ts	tools/gh
+src/tools/gh/integrations/github/rootPages.ts	tools/gh
 src/tools/gh/integrations/github/syncAttestation1328.test.ts	tools/gh
 src/tools/gh/integrations/github/syncChatbotAncestors5390.test.ts	tools/gh
 src/tools/gh/integrations/github/syncEntryCondition4039.test.ts	tools/gh
