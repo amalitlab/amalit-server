@@ -80,7 +80,7 @@ const DIAGNOSTIC_ERROR_CLASSES = [
   ['Error', Error],
 ] as const;
 
-function diagnosticErrorClass(thrown: unknown): string {
+export function diagnosticErrorClass(thrown: unknown): string {
   return DIAGNOSTIC_ERROR_CLASSES.find(([, type]) => thrown instanceof type)?.[0] ?? 'NonError';
 }
 

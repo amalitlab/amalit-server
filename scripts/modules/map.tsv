@@ -3661,6 +3661,7 @@ src/modules/team/lib/hostOperations/darkRestart4855.test.ts	team
 src/modules/team/lib/hostOperations/hostHasOpenSession5363.test.ts	team
 src/modules/team/lib/hostOperations/hostKey.ts	team
 src/modules/team/lib/hostOperations/hostKeyUseMcp5814.test.ts	team
+src/modules/team/lib/hostOperations/hostKeyLogDiagnostic7003.test.ts	team
 src/modules/team/lib/hostOperations/hostRegistrationError.ts	team
 src/modules/team/lib/hostOperations/hostWorkerView.ts	team
 src/modules/team/lib/hostOperations/invariants.test.ts	team
