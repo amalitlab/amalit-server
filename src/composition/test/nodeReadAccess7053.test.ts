@@ -166,6 +166,15 @@ describe('#7053 several memories in one batch', () => {
     const whole = await cost(auth, (ctx) => getAccessibleMemoryIds(ctx));
     expect(await cost(auth, (ctx) => QUERY.nodeBatch!(null, { refs: refused }, ctx))).toBeLessThanOrEqual(whole + 2);
   });
+
+  it('refs that name no node of their own memory ask the list once too, not once per memory', async () => {
+    const auth = callers['o1-contrib']!;
+    const refs = Object.values(memories).map(({ urn }) => `hrn:node:${urn}:no:such`);
+    const batch = (count: number) => cost(auth, (ctx) => QUERY.nodeBatch!(null, { refs: refs.slice(0, count) }, ctx));
+    const [three, six] = [await batch(3), await batch(6)];
+    // Resolving one such ref runs 7 reads; asking the gate about each memory by itself would make it 16.
+    expect((six - three) / 3).toBeLessThanOrEqual(10);
+  });
 });
 
 describe('#7053 access ends when it ends', () => {
