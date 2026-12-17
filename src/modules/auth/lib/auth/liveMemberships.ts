@@ -24,8 +24,9 @@ export function liveMembershipsOf(
 ): Promise<MembershipRow[]> {
   // Prisma DROPS an `undefined` filter, so a missing userId would read every membership. Fail closed.
   if (!userId) return Promise.resolve([]);
+  // Only an ABSENT restriction reads every membership: an empty one names no organization and matches none.
   const read = () => db.orgMember.findMany({
-    where: { userId, ...LIVE_ORG_MEMBERSHIP, ...(restrictToOrgId ? { organizationId: restrictToOrgId } : {}) },
+    where: { userId, ...LIVE_ORG_MEMBERSHIP, ...(restrictToOrgId !== undefined ? { organizationId: restrictToOrgId } : {}) },
     select: { organizationId: true, role: true },
   });
   // #7053: a check on a transaction's client answers from that transaction, also when its caller passed the request's
