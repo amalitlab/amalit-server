@@ -58,14 +58,15 @@ import { managesApp } from '../../../lib/auth/appManagement.js';
 import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import { attributedRequestActivity } from '../../../lib/requestActivity.js';
 import { nodesUsed, toNodeRefs } from '../../../../core/lib/nodeUse.js';
-import { trackUsageWrite, usageAppKeyOf } from '../../../../core/lib/usageWrites.js';
+import { usageAppKeyOf } from '../../../../core/lib/usageWrites.js';
+import { trackUsageWrite } from '../../../../../shared/lib/pendingUsageWrites.js';
 import {
   HANDOFFS_PARENT_LOC,
   HANDOFF_SESSION_KEY,
   nextHandoffLoc,
   newestHandoff,
   handoffSessionId,
-} from '../../../../team/lib/workerHandoff.js';
+} from '../../../lib/workerHandoff.js';
 import { assembleRunNodePrompt } from '../../../lib/runNodeRender.js';
 import { assertTemplateArgsDepth, usageActionArgs } from '../../../lib/templateArgs.js';
 import { foreignIncludeReader } from '../../../../core/lib/includes/foreignIncludeReader.js';

@@ -31,7 +31,7 @@ import { serveEveryAgent } from '../../test/servedBootPrompt.js';
 import { ensureChannelWithRoot } from '../../lib/channels.js';
 import { appendChatMessage } from '../../lib/chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../../core/lib/nodeCrypto.js';
-import { drainNodeUsage } from '../../../core/lib/usageWrites.js';
+import { drainNodeUsage } from '../../../../shared/lib/pendingUsageWrites.js';
 import { APP_KEY_PREFIX, hashAppKey, mintUserApiKey } from '../../../auth/middleware/auth.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';

@@ -154,7 +154,7 @@ describe('bounded chat audit stamps #915', () => {
     await M.processChatResponse({}, { chatId: h.chatId, toolResponse: { message: 'platform words' } }, ctx(bob.id));
     const assistant = await db.node.findFirstOrThrow({ where: { memoryId: h.memory.id, nodeType: 'record' } });
     expect(assistant.createdBy).toBeNull();
-    const { drainNodeUsage } = await import('../../../../core/lib/usageWrites.js');
+    const { drainNodeUsage } = await import('../../../../../shared/lib/pendingUsageWrites.js');
     await drainNodeUsage(db);
     expect(await db.usageEvent.findFirst({ where: { nodeId: assistant.id, type: 'write', userId: bob.id } })).not.toBeNull();
   });

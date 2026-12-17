@@ -20,7 +20,7 @@ import { executeAppRun, type RunExecutionDeps } from '../jobs/appRuns.js';
 import { makeProdRunDeps } from '../jobs/appRunDeps.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { drainNodeUsage } from '../../core/lib/usageWrites.js';
+import { drainNodeUsage } from '../../../shared/lib/pendingUsageWrites.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 

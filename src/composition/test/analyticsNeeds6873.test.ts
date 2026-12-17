@@ -17,7 +17,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { provideAnalyticsNeeds } from '../hooks.js';
 import { analyticsNeeds } from '../../modules/analytics/needs.js';
 import { recordNodeUsage } from '../../modules/analytics/lib/usageRecorder.js';
-import { drainNodeUsage } from '../../modules/core/lib/usageWrites.js';
+import { drainNodeUsage } from '../../shared/lib/pendingUsageWrites.js';
 import { attributedRequestActivity } from '../../modules/platform/lib/requestActivity.js';
 import {
   assertRequiredNeedsFilled, NeedsNotComposedError, NeedsUnfilledError, uncomposeNeedsForTests, unfilledRequiredNeeds,
@@ -105,12 +105,14 @@ describe('the requests that can count as session activity (cor:agt:020:03)', () 
     const src = join(import.meta.dirname, '..', '..');
     const direct: Record<string, number> = {};
     const throughSlot: Record<string, number> = {};
+    const importers: string[] = [];
     for (const file of sourceFiles(src)) {
       const text = readFileSync(file, 'utf8');
       const name = relative(src, file).split(sep).join('/');
       // A call of the judgment, not its declaration.
       const calls = (text.match(/(?<!function )\battributedRequestActivity\(/g) ?? []).length;
       if (calls > 0) direct[name] = calls;
+      if (/from '[^']*\/requestActivity\.js'|import\('[^']*\/requestActivity\.js'\)/.test(text)) importers.push(name);
       const reads = (text.match(/use\('requestCountsAsActivity'\)/g) ?? []).length;
       if (reads > 0) throughSlot[name] = reads;
     }
@@ -124,5 +126,13 @@ describe('the requests that can count as session activity (cor:agt:020:03)', () 
     });
     // Every node read and write, through the recorder.
     expect(throughSlot).toEqual({ 'modules/analytics/lib/usageRecorder.ts': 1 });
+    // A call under another name needs the function imported first, so the importers are fixed too: the three callers
+    // above and the composition, which hands the function to the slot.
+    expect(importers.sort()).toEqual([
+      'composition/hooks.ts',
+      'modules/billing/lib/metering/index.ts',
+      'modules/platform/api/graphql/schema/resolvers.mutation.session.ts',
+      'modules/platform/api/graphql/schema/resolvers.teamChat.ts',
+    ]);
   });
 });

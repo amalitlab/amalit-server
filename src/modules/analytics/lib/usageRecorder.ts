@@ -46,7 +46,8 @@
  */
 
 import { analyticsNeeds } from '../needs.js';
-import { trackUsageWrite, usageAppKeyOf } from '../../core/lib/usageWrites.js';
+import { usageAppKeyOf } from '../../core/lib/usageWrites.js';
+import { trackUsageWrite } from '../../../shared/lib/pendingUsageWrites.js';
 import { generateId } from '../../../shared/lib/id.js';
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 
@@ -228,8 +229,9 @@ export function recordNodeWrite(
 export { toNodeRef as toUsageNodeRef, toNodeRefs as toUsageNodeRefs } from '../../core/lib/nodeUse.js';
 
 /**
- * The App-key stamp and the wait for writes in flight, which every writer of a usage row shares. #6153 slice 09: moved
- * down to `core` (`core/lib/usageWrites.ts`), so that `platform` reaches them without importing this module; these
- * names stay for the callers above `core`.
+ * The App-key stamp and the wait for writes in flight, which every writer of a usage row shares. #6153 slice 09: the
+ * stamp moved down to `core` (`core/lib/usageWrites.ts`) and the wait to `shared` (`shared/lib/pendingUsageWrites.ts`),
+ * so that `platform` reaches them without importing this module; these names stay for the callers above.
  */
-export { drainNodeUsage, trackUsageWrite, usageAppKeyOf } from '../../core/lib/usageWrites.js';
+export { usageAppKeyOf } from '../../core/lib/usageWrites.js';
+export { drainNodeUsage, trackUsageWrite } from '../../../shared/lib/pendingUsageWrites.js';

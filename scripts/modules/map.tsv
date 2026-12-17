@@ -140,6 +140,7 @@ src/composition/test/mcpSyncAccess140.test.ts	composition
 src/composition/test/passkeyRevokeUrl4051.test.ts	composition
 src/composition/test/platformNeeds6879.test.ts	composition
 src/composition/test/platformNeedsSetup6879.test.ts	composition
+src/composition/test/platformUsageActivity6873.test.ts	composition
 src/composition/test/reverseEdgeWarning378.test.ts	composition
 src/composition/test/accessGateMemoryOnly6153.golden.txt	composition
 src/composition/test/accessGateMemoryOnly6153.test.ts	composition
@@ -263,7 +264,6 @@ src/modules/analytics/api/graphql/schema/resolvers.usageEventsAppKey2944.test.ts
 src/modules/analytics/api/graphql/schema/resolvers.usageEventsIdentity3688.test.ts	analytics
 src/modules/analytics/api/graphql/schema/resolvers.usageEventsScope2817.test.ts	analytics
 src/modules/analytics/api/graphql/schema/resolvers.usageEventsWindow2784.test.ts	analytics
-src/modules/analytics/api/graphql/schema/resolvers.usageProjection.ts	analytics
 src/modules/analytics/jobs/foldReadUsageEvents.ts	analytics
 src/modules/analytics/jobs/foldReadUsageEvents5607.test.ts	analytics
 src/modules/analytics/jobs/usageActivityRollup.ts	analytics
@@ -305,6 +305,7 @@ src/modules/auth/api/graphql/schema/resolvers.authContext.e2e.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.crossEntityUser1522.test.ts	auth
 src/modules/core/api/graphql/schema/resolvers.batchAmbiguity6059.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.query.matchPaths.ts	core
+src/modules/core/api/graphql/schema/resolvers.usageProjection.ts	core
 src/modules/core/lib/memoryChangeHooks.ts	core
 src/modules/core/lib/pathGlob.test.ts	core
 src/modules/core/lib/pathGlob.ts	core
@@ -314,6 +315,8 @@ src/modules/core/mcp/coreToolShapes.ts	core
 src/modules/platform/lib/agentListsTask.ts	platform
 src/modules/platform/lib/chatEncryption.ts	platform
 src/modules/platform/lib/requestActivity.ts	platform
+src/modules/platform/lib/workerHandoff.test.ts	platform
+src/modules/platform/lib/workerHandoff.ts	platform
 src/modules/platform/mcp/appKeySystemMemoryRead6690.test.ts	platform
 src/modules/platform/mcp/platformToolShapes.ts	platform
 src/modules/platform/needs.ts	platform
@@ -1554,6 +1557,7 @@ src/shared/lib/lockSet.ts	shared
 src/shared/lib/needs.test.ts	shared
 src/shared/lib/needs.ts	shared
 src/shared/lib/naiveUtc.ts	shared
+src/shared/lib/pendingUsageWrites.ts	shared
 src/shared/lib/taskUsedScope.ts	shared
 src/shared/lib/urnEmit.action2610.test.ts	shared
 src/shared/lib/urnEmit.test.ts	shared
@@ -3779,7 +3783,6 @@ src/modules/team/lib/tickers/wakeTaskLock3345.test.ts	team
 src/modules/team/lib/tickers/workerTickerExclusion5899.test.ts	team
 src/modules/team/lib/workRef.test.ts	team
 src/modules/team/lib/workRef.ts	team
-src/modules/team/lib/workerHandoff.test.ts	team
 src/modules/team/lib/workerHandoff.ts	team
 src/modules/team/lib/workerTerminal.ts	team
 src/modules/team/mcp/agentTickerSubscriptionRefusedBinding6053.test.ts	team

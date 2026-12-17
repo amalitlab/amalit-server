@@ -22,6 +22,7 @@ import { testCleanupNeeds } from '../../shared/test/cleanupSteps.js';
 import { dbClientNeeds } from '../../shared/integrations/db/needs.js';
 import { platformNeeds } from '../../modules/platform/needs.js';
 import { analyticsNeeds } from '../../modules/analytics/needs.js';
+import { isUsageActivityBucketSize } from '../../modules/analytics/lib/usageActivity.js';
 import { authoredNodeFields } from '../../modules/core/lib/nodeTrackedFields.js';
 import { workerReferenceError } from '../../modules/platform/lib/workerReferenceError.js';
 import { platformUrnKindList } from '../../modules/platform/lib/urnKinds.js';
@@ -283,6 +284,15 @@ registerOwnRightReader(async (ctx, memoryId) =>
 // otherwise load them), and a test's `vi.mock` of any of them must still apply (the header above). The slot answers
 // with a promise for this reason. A test that loads the composition gets the composition's own filler.
 platformNeeds.provide('runTools', 'composition', async (names) => (await import('../lib/runner/tools/index.js')).resolveRunTools(names));
+
+// `platform`'s slot `usageActivity` (`platform/needs.ts`), under the composition's name. The query loads on the call,
+// as every filler here does; the bucket-size guard answers at once, so its file is imported: it imports nothing but
+// the generated client, and no test mocks it.
+platformNeeds.provide('usageActivity', 'analytics', () => ({
+  query: async (args, ctx) =>
+    (await import('../../modules/analytics/api/graphql/schema/resolvers.query.usage.js')).usageQueries.usageActivity(null, args, ctx),
+  isBucketSize: isUsageActivityBucketSize,
+}));
 
 // `analytics`' slot `requestCountsAsActivity` (`analytics/needs.ts`), under the composition's name. It loads
 // `platform`'s judgment on the call, never here: tests replace the session files it reads with `vi.mock`, and a module

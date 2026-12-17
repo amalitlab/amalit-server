@@ -69,6 +69,7 @@
  * | Slot of `platform` (`needs.ts`) | Filled by |
  * |---|---|
  * | `runTools`, required | the composition (`lib/runner/tools/index.ts`: the run tools of every module) |
+ * | `usageActivity`, required | `analytics` (the `usageActivity` query and its bucket-size guard, for the dashboard's widget) |
  *
  * Importing this module registers them. `registerOwnerRootHooks` is exported for a test that cleared them.
  */
@@ -82,10 +83,12 @@ import { refuseReservedTeamHandle } from '../modules/platform/lib/teamTagSnapsho
 import { organizationsOnceNamed } from '../modules/core/lib/urnAlias.js';
 import { coreNeeds } from '../modules/core/needs.js';
 import { dbClientNeeds } from '../shared/integrations/db/needs.js';
-import { platformNeeds } from '../modules/platform/needs.js';
+import { platformNeeds, type UsageActivityRead } from '../modules/platform/needs.js';
 import { analyticsNeeds } from '../modules/analytics/needs.js';
 import { attributedRequestActivity } from '../modules/platform/lib/requestActivity.js';
 import { resolveRunTools } from './lib/runner/tools/index.js';
+import { usageQueries } from '../modules/analytics/api/graphql/schema/resolvers.query.usage.js';
+import { isUsageActivityBucketSize } from '../modules/analytics/lib/usageActivity.js';
 import { authoredNodeFields } from '../modules/core/lib/nodeTrackedFields.js';
 import { workerReferenceError } from '../modules/platform/lib/workerReferenceError.js';
 import { questionLogBeforeMemoryReconfigured, questionsBeforeMemoryRemoved } from '../modules/platform/lib/questions/memoryContainment.js';
@@ -218,7 +221,16 @@ provideCoreNeeds();
  */
 export function providePlatformNeeds(): void {
   platformNeeds.provide('runTools', 'composition', async (names) => resolveRunTools(names));
+  // The dashboard's usage widget runs `analytics`' own query with the caller's context, passed on unchanged: the
+  // query's memory read gate judges the caller (`platform/needs.ts`, "`usageActivity`").
+  platformNeeds.provide('usageActivity', 'analytics', () => analyticsUsageActivity);
 }
+
+/** What fills `platform`'s slot `usageActivity`: `analytics`' query and guard, nothing added. */
+const analyticsUsageActivity: UsageActivityRead = {
+  query: (args, ctx) => usageQueries.usageActivity(null, args, ctx),
+  isBucketSize: isUsageActivityBucketSize,
+};
 
 providePlatformNeeds();
 

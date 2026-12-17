@@ -11,8 +11,15 @@ import { platformNeeds } from '../../modules/platform/needs.js';
 
 describe("the test setup fills platform's slot runTools", () => {
   it("under the composition's name", () => {
-    expect(platformNeeds.providers()).toEqual({ runTools: ['composition'] });
+    expect(platformNeeds.providers().runTools).toEqual(['composition']);
     expect(platformNeeds.unfilled()).toEqual([]);
+  });
+
+  it("and platform's slot usageActivity under analytics' name, with analytics' bucket-size guard (hadron-server#6873)", () => {
+    expect(platformNeeds.providers().usageActivity).toEqual(['analytics']);
+    const { isBucketSize } = platformNeeds.use('usageActivity')();
+    expect(['DAY', 'WEEK', 'MONTH'].map((v) => isBucketSize(v))).toEqual([true, true, true]);
+    expect(['day', 'DROP TABLE nodes', '__proto__', 7, null].map((v) => isBucketSize(v))).toEqual([false, false, false, false, false]);
   });
 
   it("with the server's tool list: the always-on tools, a known name's definition, and the unknown names", async () => {
