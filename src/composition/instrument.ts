@@ -13,6 +13,11 @@
 // default; tracing is opt-in (SENTRY_TRACES_SAMPLE_RATE) because spans multiply
 // event volume against the free-tier quota and, under ESM, need the
 // `--import ./dist/instrument.js` loader flag to instrument correctly.
+//
+// Off means the option is ABSENT, not 0 (epic #7095). The SDK reads any rate, 0
+// included, as tracing being on: it then instruments every Prisma query,
+// Express layer and GraphQL operation and samples none of them, which costs CPU
+// on every request and yields nothing.
 import 'dotenv/config';
 import * as Sentry from '@sentry/node';
 import {
@@ -25,13 +30,18 @@ const dsn = process.env.SENTRY_DSN?.trim();
 const environment =
   process.env.SENTRY_ENVIRONMENT ?? process.env.NODE_ENV ?? 'development';
 
+const configuredRate = Number(process.env.SENTRY_TRACES_SAMPLE_RATE?.trim() || 0);
+// Anything but a rate above 0 and up to 1 (so also NaN) leaves tracing off.
+const tracesSampleRate =
+  configuredRate > 0 && configuredRate <= 1 ? configuredRate : undefined;
+
 if (dsn) {
   Sentry.init({
     dsn,
     initialScope: { tags: { service: 'hadron-server' } },
     environment,
     release: process.env.SENTRY_RELEASE || undefined,
-    tracesSampleRate: Number(process.env.SENTRY_TRACES_SAMPLE_RATE ?? 0),
+    ...(tracesSampleRate === undefined ? {} : { tracesSampleRate }),
     // scrubSentrySpan consumes the static SpanJSON shape. Pin this explicitly
     // so an SDK default change cannot move spans onto the streamed path and
     // bypass the sanitizer.
@@ -40,7 +50,7 @@ if (dsn) {
     beforeSendTransaction: scrubSentryTransaction,
     beforeSendSpan: scrubSentrySpan,
   });
-  console.log(`[sentry] initialized (environment=${environment})`);
+  console.log(`[sentry] initialized (environment=${environment}, traces=${tracesSampleRate ?? 'off'})`);
 } else if (process.env.NODE_ENV !== 'test') {
   // Informative for a real boot with no DSN configured; stays silent under
   // vitest so the test/CI logs aren't flooded on every server boot.
