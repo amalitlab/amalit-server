@@ -35,7 +35,7 @@ import { getAccessibleMemoryIds } from '../../../core/api/graphql/schema/resolve
 import { isAppParticipant } from '../../../platform/lib/auth/appParticipantRead.js';
 import { loadWorkersActivity } from '../../../platform/lib/workerActivity.js';
 import { recordInEffect } from '../../../proj/lib/agentTasks/availability.js';
-import { collectRegisterRows } from '../resolveRegister.js';
+import { collectRegisterRows } from '../../../platform/lib/resolveRegister.js';
 import { loadPendingReasons } from './checkPending.js';
 import { decryptNodeFields } from '../../../core/lib/nodeCrypto.js';
 import { BROADCAST_MENTION_TOKENS, mentionTokenOf } from '../../../platform/lib/mentionToken.js';

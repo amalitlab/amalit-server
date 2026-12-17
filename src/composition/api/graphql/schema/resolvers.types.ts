@@ -60,7 +60,7 @@ import { servedEndpointInEffect } from '../../../../modules/platform/lib/effecti
 import type { InheritedFrom } from '../../../../modules/core/lib/inheritedFrom.js';
 // Spec 049 Phase 3b — AppRun.scope: the mint snapshot as the caller may read it.
 import { parseRunScopeSnapshot, resolveRunScope, scopeInfoOf } from '../../../../modules/core/lib/scopes.js';
-import { parseRunRegisterSnapshot, resolveRegister, snapshotRowsAsEntries, toGqlRegisterRows } from '../../../../modules/team/lib/resolveRegister.js';
+import { parseRunRegisterSnapshot, resolveRegister, snapshotRowsAsEntries, toGqlRegisterRows } from '../../../../modules/platform/lib/resolveRegister.js';
 import { composeNodeRevUrn } from '../../../../modules/core/lib/entityRef/nodeRevRef.js';
 import {
   type SnapshotSourceNode,
