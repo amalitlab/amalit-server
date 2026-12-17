@@ -1436,6 +1436,7 @@ src/modules/core/lib/nodeSubtreeLock.test.ts	core
 src/modules/core/lib/nodeSubtreeLock.ts	core
 src/modules/core/lib/nodeSubtreeLock1214.test.ts	core
 src/modules/core/lib/nodeSubtreeMove.test.ts	core
+src/modules/core/lib/nodeSubtreeMoveSpecPlacement6701.test.ts	core
 src/modules/core/lib/nodeSubtreeMove.ts	core
 src/modules/core/lib/nodeTypes.ts	core
 src/modules/core/lib/nodeTypes909.test.ts	core
