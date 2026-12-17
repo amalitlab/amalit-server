@@ -20,6 +20,7 @@ import { markNeedsComposed, type SlotFunction } from '../../shared/lib/needs.js'
 import { refuseReservedTeamHandle } from '../../modules/platform/lib/teamTagSnapshot.js';
 import { testCleanupNeeds } from '../../shared/test/cleanupSteps.js';
 import { dbClientNeeds } from '../../shared/integrations/db/needs.js';
+import { platformNeeds } from '../../modules/platform/needs.js';
 import { authoredNodeFields } from '../../modules/core/lib/nodeTrackedFields.js';
 import { workerReferenceError } from '../../modules/platform/lib/workerReferenceError.js';
 import { platformUrnKindList } from '../../modules/platform/lib/urnKinds.js';
@@ -275,6 +276,12 @@ coreNeeds.provide('installTarget', 'platform', () => appInstallTargetWrites);
 // loads the composition's resolver map, or the composition itself, registers the helpers' function directly.
 registerOwnRightReader(async (ctx, memoryId) =>
   (await import('../../modules/core/api/graphql/schema/resolvers.helpers.js')).holdsContentReadIndependently(ctx as never, memoryId));
+
+// `platform`'s slot `runTools` (`platform/needs.ts`), under the composition's name. It loads the run tools on the call,
+// never here: the list imports the run tools of every module (about two seconds for a test file that would not
+// otherwise load them), and a test's `vi.mock` of any of them must still apply (the header above). The slot answers
+// with a promise for this reason. A test that loads the composition gets the composition's own filler.
+platformNeeds.provide('runTools', 'composition', async (names) => (await import('../lib/runner/tools/index.js')).resolveRunTools(names));
 
 // The database client's two slots (`shared/integrations/db/needs.ts`), under the composition's names. Both are called
 // inside a statement and answer at once, so neither can load its module on the call. Neither needs to:

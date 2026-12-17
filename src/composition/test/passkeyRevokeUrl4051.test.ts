@@ -3,12 +3,12 @@ import { createServer as httpServer, request as httpRequest, type Server } from 
 import type { AddressInfo } from 'node:net';
 import { buildSchema } from 'graphql';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { createServer } from '../../../../composition/server.js';
-import { db } from '../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../shared/test/helpers.js';
-import { signJwt } from '../../../auth/auth/jwt.js';
-import { appQueries } from '../../api/graphql/schema/resolvers.query.app.js';
-import { deploymentSchema } from '../../../../composition/api/graphql/schema/deploymentSchema.js';
+import { createServer } from '../server.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { signJwt } from '../../modules/auth/auth/jwt.js';
+import { serverInfoQueries } from '../api/graphql/schema/resolvers.serverInfo.js';
+import { deploymentSchema } from '../api/graphql/schema/deploymentSchema.js';
 
 // #4051: ServerInfo.passkeyRevokeUrl — the fixed revoke page's URL, registration-gated through capabilityFields
 // (removed, never null, while off); value = the same response's baseUrl + CEREMONY_NEXT_PAGES.revoke.
@@ -148,7 +148,7 @@ describe('#4051 passkeyRevokeUrl', () => {
     vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', 'true');
     vi.stubEnv('BASE_URL', '/');
     vi.stubEnv('PORT', '4123');
-    const info = await (appQueries.serverInfo as any)({}, {}, {});
+    const info = await (serverInfoQueries.serverInfo as any)({}, {}, {});
     expect(info.baseUrl).toBe('http://localhost:4123');
     expect(info.passkeyRevokeUrl).toBe('http://localhost:4123/passkeys/revoke');
   });
@@ -156,7 +156,7 @@ describe('#4051 passkeyRevokeUrl', () => {
   it('off: the resolver value has no passkeyRevokeUrl key and the SDL drops it', async () => {
     vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true');
     vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', 'false');
-    const info = await (appQueries.serverInfo as any)({}, {}, {});
+    const info = await (serverInfoQueries.serverInfo as any)({}, {}, {});
     expect('passkeyRevokeUrl' in info).toBe(false);
     expect('passkeyRevokeUrl' in (buildSchema(deploymentSchema().typeDefs).getType('ServerInfo') as any).getFields()).toBe(false);
   });
