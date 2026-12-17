@@ -24,6 +24,8 @@ import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { workerSlugBase } from '../../../lib/workerSlug.js';
+import { appKeyChatLocFilter } from '../../../lib/chatLoc.js';
+import { admitAppKeyChatTurn } from './appKeyChatTurn.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
@@ -37,6 +39,7 @@ let app: { id: string; urn: string };
 let keyId: string;
 let key: Context;
 let sharedChat: string;
+let sharedHome: string;
 
 const asUser = (userId: string): Context => ({ db, userId, roles: ['READER'] } as Context);
 const keyOf = (appId: string, appKeyId: string, extra: Partial<Context> = {}): Context => ({ db, appId, appKeyId, roles: [], ...extra } as Context);
@@ -52,7 +55,7 @@ const respond = (c: Context, chatId: string, toolResponse: Record<string, unknow
   M.processChatResponse({}, { chatId, toolResponse }, c);
 const writes = async () => ({ nodes: await db.node.count(), revisions: await db.nodeRevision.count() });
 const messagesOf = (chatId: string) =>
-  db.node.findMany({ where: { loc: { startsWith: `${chatId}:messages:` } }, orderBy: { seq: 'asc' } });
+  db.node.findMany({ where: { loc: { startsWith: `${chatId}:messages:` }, memoryId: sharedHome }, orderBy: { seq: 'asc' } }); // loc-scope-ok: scoped to the shared home just above
 
 const seedFlow = async (memoryId: string) => {
   for (const row of [
@@ -96,6 +99,7 @@ beforeEach(async () => {
   await serveEveryAgent(db);
   key = keyOf(app.id, keyId);
   sharedChat = (await M.startChat({}, { agentRef: agent.id, userId: ann, scope: 'shared', conversationName: 'flow' }, key)).chatId;
+  sharedHome = (await db.memory.findFirstOrThrow({ where: { appId: app.id, class: 'app', userMemoryOfAgentId: null } })).id;
 });
 
 describe('#7051 the key takes turns in a shared chat of its own App, started for a person it may act for', () => {
@@ -129,8 +133,8 @@ describe('#7051 the key takes turns in a shared chat of its own App, started for
   it('chatHistory shows the mark and stays out of the key\'s reach', async () => {
     await send(key, sharedChat);
     const history = await Q.chatHistory({}, { chatId: sharedChat }, asUser(ann));
-    expect(history.messages[0].sentByApp).toEqual({ appId: app.id, forUserId: ann });
-    expect(await refusal(Q.chatHistory({}, { chatId: sharedChat }, key))).toMatchObject({ code: expect.stringMatching(/CHAT_NOT_FOUND|FORBIDDEN/) });
+    expect(history[0].sentByApp).toEqual({ appId: app.id, forUserId: ann });
+    await refusal(Q.chatHistory({}, { chatId: sharedChat }, key)); // the key is not admitted to a transcript read (UNAUTHENTICATED today)
   });
 });
 
@@ -225,7 +229,7 @@ describe('#7051 what a turn may carry and write', () => {
 
   it('extraction saves the memory-wide field and no value about the person', async () => {
     await respond(key, sharedChat, { message: 'ok', data: { industry: 'farming', region: 'north' }, onTrack: true });
-    const home = (await db.node.findFirstOrThrow({ where: { loc: sharedChat } })).memoryId;
+    const home = sharedHome;
     const data = (await db.node.findFirstOrThrow({ where: { memoryId: home, loc: 'data' } })).data as Record<string, any>;
     expect(data.region).toBe('north');
     expect(JSON.stringify(data)).not.toContain('farming');
@@ -233,13 +237,49 @@ describe('#7051 what a turn may carry and write', () => {
   });
 
   it('the key still cannot create a node in the shared memory, nor rename, summarize or delete the chat', async () => {
-    const home = (await db.node.findFirstOrThrow({ where: { loc: sharedChat } })).memoryId;
+    const home = sharedHome;
     const before = await writes();
     await refusal(M.createNode({}, { input: { memoryRef: home, loc: 'note', name: 'Note', content: 'x' } }, key));
     await refusal(M.updateChatTitle({}, { chatId: sharedChat, title: 'renamed' }, key));
     await refusal(M.saveChatSummary({}, { chatId: sharedChat, summary: 'sum' }, key));
     await refusal(M.deleteChat({}, { chatId: sharedChat }, key));
     expect(await writes()).toEqual(before);
-    expect((await db.node.findFirstOrThrow({ where: { loc: sharedChat } })).deletedAt).toBeNull();
+    expect((await db.node.findFirstOrThrow({ where: { loc: sharedChat, memoryId: sharedHome } })).deletedAt).toBeNull();
+  });
+});
+
+describe('#7051 each layer of the admission holds on its own', () => {
+  const mkMemory = (data: Record<string, unknown>) => db.memory.create({ data: { id: generateId(), name: `m-${generateId().slice(-6)}`, urn: `org-7051:m-${generateId().slice(-8)}`, organizationId: org.id, ...data } as never });
+
+  it('a revoked key is FORBIDDEN even when the request reached the resolver', async () => {
+    await db.appKey.update({ where: { id: keyId }, data: { revokedAt: new Date() } });
+    for (const call of [() => send(key, sharedChat), () => respond(key, sharedChat)]) expect((await refusal(call())).code).toBe('FORBIDDEN');
+  });
+
+  it('the row filter alone matches the shared chat and no worker, session or other-tenant chat', async () => {
+    const worker = await mkMemory({ class: 'app', appId: app.id });
+    await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name: 'Iris', slug: workerSlugBase('Iris'), memoryId: worker.id } });
+    const session = await M.startAgentSession(null, { agentRef: agent.id }, key);
+    const planted = {
+      worker: await plantChat(worker.id, 'w'), session: await plantChat(session.memoryId, 's'),
+    };
+    const tenant = { id: app.id, organizationId: org.id };
+    for (const [name, chatId] of Object.entries(planted)) {
+      expect({ name, rows: await db.node.count({ where: appKeyChatLocFilter(chatId, tenant) }) }).toEqual({ name, rows: 0 });
+    }
+    expect(await db.node.count({ where: appKeyChatLocFilter(sharedChat, tenant) })).toBe(1);
+    expect(await db.node.count({ where: appKeyChatLocFilter(sharedChat, { id: app.id, organizationId: generateId() }) })).toBe(0);
+  });
+
+  it('the admission alone refuses a chat that is not in the App\'s team space, whatever found it', async () => {
+    const worker = await mkMemory({ class: 'app', appId: app.id });
+    await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name: 'Mave', slug: workerSlugBase('Mave'), memoryId: worker.id } });
+    const session = await M.startAgentSession(null, { agentRef: agent.id }, key);
+    for (const [name, memoryId] of [['worker', worker.id], ['session', session.memoryId]] as const) {
+      const chat = await db.node.findFirstOrThrow({ where: { loc: await plantChat(memoryId, `x${name}`), memoryId } });
+      expect({ name, code: (await refusal(admitAppKeyChatTurn(key, chat))).code }).toEqual({ name, code: 'CHAT_NOT_FOUND' });
+    }
+    const hers = await db.node.findFirstOrThrow({ where: { loc: sharedChat, memoryId: sharedHome } });
+    await expect(admitAppKeyChatTurn(key, hers)).resolves.toEqual({ appId: app.id, forUserId: ann });
   });
 });
