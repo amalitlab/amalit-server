@@ -1,0 +1,63 @@
+/**
+ * What an id column WITHOUT a foreign key points at (epic #7095). The catalog gives the foreign keys; these columns it
+ * cannot give. `engine.ts` refuses when an id-like column is neither a foreign key nor answered here.
+ */
+
+/** Columns that look like an id or a person and are neither: an outside id, a free text, a date, an own key. */
+const NOT_A_REFERENCE = new Set([
+  'agent_tasks.external_id', 'agent_tasks.finish_by', 'agent_tasks.start_by', 'agent_tasks.unresolved_finding_ids',
+  'agents.cloned_from_agent_ref', 'automation_adoption_events.trigger_ref', 'context_resets.recovery_ref',
+  'credit_ledger_entries.source_id', 'memory_config_template_rules.validate_by', 'node_role_rules.validate_by',
+  'nodes.message_channel_id', 'organizations.github_app_id', 'organizations.github_installation_id', 'owner_limits.source_id',
+  'passkey_credentials.credential_id', 'passkey_credentials.enrollment_rp_id', 'sessions.customer_id', 'sessions.launch_issued_by',
+  'sessions.outcome_ref', 'users.apple_id', 'users.external_id', 'users.github_id', 'users.google_id', 'worker_availability.set_by',
+  'include_retention_generation.source_high_water_id', 'node_edge_removals.edge_id', 'chat_turns.message_id',
+  // Judged by the table's own rule.
+  'urn_aliases.entity_id', 'usage_activity_cells.scope_id', 'grant_signatures.holder_id', 'node_signatures.stamp_owner_id',
+]);
+
+const EXACT: Readonly<Record<string, string>> = {
+  'agent_schedules.trigger_id': 'agent_schedules',
+  'app_automation_team_snapshot_grant_events.grant_id': 'app_automation_team_snapshot_grants',
+  'comment_meta.thread_root_id': 'nodes',
+  'grant_events.grant_id': 'grants',
+  'node_content_validation_reports.validation_task_id': 'nodes',
+  'node_edge_removals.target_id': 'nodes',
+  'pending_edges.target_id': 'nodes',
+  'node_role_rules.source_template_id': 'memory_config_templates',
+  'tickers.source_template_id': 'agent_ticker_templates',
+  'tickers.channel_ids': 'channels',
+  'ticker_subscriptions.via_grant_id': 'grants',
+  'ticker_subscriptions.ended_via_grant_id': 'grants',
+  'worker_ticker_exclusions.ended_subscription_id': 'ticker_subscriptions',
+  'worker_availability.context_reset_id': 'context_resets',
+  'asset_public_link_audits.asset_id': 'assets',
+};
+
+/** First match wins, on the column name alone. */
+const BY_NAME: ReadonlyArray<readonly [RegExp, string | null]> = [
+  [/(^|_)(host_id|rp_id|tx_id|trigger_id|operation_id)$/, null],
+  [/(^|_)app_key_id$/, 'app_keys'],
+  [/(^|_)worker_id$/, 'workers'],
+  [/(^|_)(user_id|signer_id|person_id)$/, 'users'],
+  [/(^|_)agent_id$/, 'agents'],
+  [/(^|_)app_id$/, 'apps'],
+  [/(^|_)(organization_id|org_id)$/, 'organizations'],
+  [/(^|_)memory_id$/, 'memories'],
+  [/(^|_)session_id$/, 'sessions'],
+  [/(^|_)run_id$/, 'app_runs'],
+  [/(^|_)node_id$/, 'nodes'],
+  [/(^|_)task_id$/, 'agent_tasks'],
+  [/(^|_)scope_id$/, 'scopes'],
+  [/_by$/, 'users'],
+];
+
+export const LOOKS_LIKE_A_REFERENCE = /(_id|_ids|_by|_ref)$/;
+
+/** The table a loose column points at, `null` for none, `undefined` when nobody has decided. */
+export function looseTarget(table: string, column: string): string | null | undefined {
+  const key = `${table}.${column}`;
+  if (NOT_A_REFERENCE.has(key)) return null;
+  if (EXACT[key]) return EXACT[key];
+  return BY_NAME.find(([re]) => re.test(column))?.[1];
+}
