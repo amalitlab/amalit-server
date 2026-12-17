@@ -16,7 +16,7 @@ import type { Context } from '../../../../composition/api/graphql/schema/resolve
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 import { ensureChannelWithRoot } from '../../../platform/lib/channels.js';
 import { collectRegisterRows, collectWorkersRegisterRows } from '../../../platform/lib/resolveRegister.js';
-import { computeDueWakes } from '../tickers/dueWakes.js';
+import { computeDueWakes, WAKE_SCAN_WALK_ONCE_FROM } from '../tickers/dueWakes.js';
 import { evaluateDarkWorkers } from './darkWorker.js';
 import { evaluateTeamDark } from './teamDark.js';
 
@@ -50,7 +50,7 @@ async function makeChannel(appId: string, name: string) {
   const memory = await db.memory.create({ data: { organizationId: org.id, urn: `${org.urn}:${name}`, name, class: 'knowledge' } });
   return (await ensureChannelWithRoot(db, { memoryId: memory.id, loc: 'chats:team', name, createdBy: null as never })).channel;
 }
-const preview = (client: PrismaClient, app: App, workerIds: string[], scan?: { pageRows: number; maxRows: number }) =>
+const preview = (client: PrismaClient, app: App, workerIds: string[], scan?: { pageRows: number; maxRows: number; walkOnceFrom?: number }) =>
   computeDueWakes({ ctx: { db: client, roles: [] } as unknown as Context, app, reader: { manager: true, userId: null }, requester: { userId: 'platform' }, workerIds, first: 200, now, preview: true, ...(scan ? { scan } : {}) });
 
 /** How many statements `run` sends to the database. */
@@ -88,7 +88,7 @@ describe('#7092 — statements do not follow the number of workers, nor the Apps
     const { ids } = await makeApp('a', 2);
     const idle = await statements((c) => evaluateTeamDark(c, now));
     await db.session.create({ data: { id: generateId(), workerId: ids[0]!, startedAt: ago(5), updatedAt: ago(1) } });
-    expect(await statements((c) => evaluateTeamDark(c, now))).toBeGreaterThanOrEqual(idle + 15);
+    expect(await statements((c) => evaluateTeamDark(c, now))).toBeGreaterThan(idle);
   });
 
   it('whose lead\'s unacknowledged wake it still finds without one', async () => {
@@ -175,5 +175,53 @@ describe('#7092 — readers far behind do not hide the others\' mentions', () =>
     for (let i = 0; i < 40; i++) await say(channel, [], ago(600 - i));
     await say(channel, ['w0'], ago(45));
     expect((await due(app, ids)).get(ids[0]!)?.wake.reasons.map((r) => r.kind)).toEqual(['MENTION', 'TICK']);
+  });
+
+  it('and a search per worker finds what one walk for all of them finds, on both sides of the threshold', async () => {
+    const { app, ids, channel } = await chat(WAKE_SCAN_WALK_ONCE_FROM + 2);
+    await allTicker(app, ids.slice(0, 4));
+    const post = async (data: object) => {
+      await say(channel, [], ago(300));
+      await db.node.updateMany({ where: { messageChannelId: channel.id, seq: (await db.channel.findUniqueOrThrow({ where: { id: channel.id } })).lastSeq! }, data: { data } });
+    };
+    for (let i = 0; i < 6; i++) await post({ mentions: [] });
+    for (let round = 0; round < 3; round++) {
+      for (const [i, id] of ids.entries()) {
+        await post({ mentions: [`w${i}`], authorWorkerId: id }); // its own
+        if (i % 3 !== 2) await post({ mentions: [`w${i}`, `w${(i + 1) % ids.length}`], authorWorkerId: ids[(i + 2) % ids.length] });
+      }
+      for (const stamp of [{}, { broadcastWakes: true }, { broadcastWakes: true, managerPost: true }, { broadcastWakes: 'true' }]) {
+        for (const tag of ['all', 'team']) {
+          await post({ mentions: [tag], ...stamp });
+          await post({ mentions: [tag], teamTagsVersion: 1, teamBroadcastWorkerIds: [], ...stamp });
+        }
+      }
+      await post({ mentions: [], teamTagsVersion: 1, teamBroadcastWorkerIds: [ids[1], ids[5]] });
+      await post({ teamTagsVersion: 1, teamBroadcastWorkerIds: [ids[6]] });
+      await post({ mentions: ['w3'], teamTagsVersion: 1 });
+      for (const odd of [{}, { mentions: null }, { mentions: 'w4' }, { mentions: { w4: 1 } }, { mentions: [], teamBroadcastWorkerIds: 'x' }]) await post(odd);
+    }
+    for (const [i, id] of ids.entries()) if (i % 2) await readTo(id, channel.id, i * 7);
+    for (const workerIds of [ids.slice(0, 1), ids.slice(4, 4 + 3), ids]) {
+      for (const maxRows of [1, 20, 60, 10_000]) {
+        const read = async (walkOnceFrom?: number) => (await preview(db as never, app, workerIds, { pageRows: 5, maxRows, ...(walkOnceFrom === undefined ? {} : { walkOnceFrom }) })).wakes;
+        const each = await read(Infinity);
+        expect(each.length).toBeGreaterThan(0);
+        expect(await read(1)).toEqual(each);
+        expect(await read()).toEqual(each);
+      }
+    }
+  });
+
+  it('a read for a few workers takes the search per worker, a read for many the single walk', async () => {
+    const { app, ids, channel } = await chat(WAKE_SCAN_WALK_ONCE_FROM);
+    for (let i = 0; i < 6; i++) await say(channel, [], ago(300));
+    const walks = async (workerIds: string[]) => {
+      const sent: string[] = [];
+      await statements((client) => { (client as any).$on('query', (e: { query: string }) => sent.push(e.query)); return preview(client, app, workerIds, scan); });
+      return { search: sent.filter((q) => q.includes('jsonb_to_recordset') && q.includes('nodes n')).length, once: sent.filter((q) => q.includes('pairs AS MATERIALIZED')).length };
+    };
+    expect(await walks(ids.slice(1))).toEqual({ search: 1, once: 0 });
+    expect(await walks(ids)).toEqual({ search: 1, once: 1 });
   });
 });

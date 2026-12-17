@@ -66,6 +66,12 @@ import { pendingTaskWakes, pendingSubscribedAlarmWakes, pendingSubscribedEventWa
  */
 export const WAKE_SCAN_ROWS_PER_CHANNEL = 5_000;
 export const WAKE_SCAN_MAX_ROWS_PER_CHANNEL = 50_000;
+/**
+ * From this many mention searches on, one channel is walked once for all of them — see `searchMessages`. Over 188,000
+ * messages a search takes about 80 ms and the walk about 700 (#7092). A read for one worker has at most two.
+ */
+export const WAKE_SCAN_WALK_ONCE_FROM = 8;
+type WakeScan = { pageRows: number; maxRows: number; walkOnceFrom?: number };
 export const DUE_WAKES_PAGE_DEFAULT = 20;
 export const DUE_WAKES_PAGE_MAX = 200;
 /**
@@ -220,6 +226,25 @@ function envelopeOf(data: unknown): RoutedMessage | null {
   };
 }
 
+type PlainRow = { seq: number; data: unknown; bw: boolean | null; mp: boolean | null; at: Date };
+const inChannel = (channelId: string, head: number) =>
+  Prisma.sql`n.message_channel_id = ${channelId} AND n.node_type = 'chat-message' AND n.deleted_at IS NULL AND n.seq <= ${head}`;
+/** What routing needs of a plaintext message `n`. */
+const plainColumns = Prisma.sql`n.id, n.seq::int AS seq,
+  jsonb_build_object('authorWorkerId', n.data->'authorWorkerId', 'mentions', n.data->'mentions', 'broadcastWakes', n.data->'broadcastWakes', 'teamTagsVersion', n.data->'teamTagsVersion', 'teamBroadcastWorkerIds', n.data->'teamBroadcastWorkerIds') AS data,
+  (n.data->>'broadcastWakes') = 'true' AS bw, (n.data->>'managerPost') = 'true' AS mp, n.created_at AS at`;
+function routedPlain(r: PlainRow): RoutedMessage {
+  const reach = reachEnvelopeOf(r.data);
+  return {
+    seq: r.seq,
+    ...reach,
+    // Preserve the existing plaintext loader for legacy envelopes; S3 stamps are strict.
+    broadcastWakes: reach.teamTagsVersion === 1 ? reach.broadcastWakes : r.bw === true,
+    managerPost: r.mp === true,
+    postedAtMs: new Date(r.at).getTime(),
+  };
+}
+
 /** The routing view of messages `(lo, head]` of one channel: plaintext in SQL, encrypted decrypted row by row. */
 async function loadMessages(
   db: Context['db'],
@@ -227,41 +252,12 @@ async function loadMessages(
   lo: number,
   head: number,
   limit: number,
-  /** Plaintext channels: only each of these probes' own first `perProbe` rows (an encrypted row can't be judged in SQL). */
-  only?: { probes: Probe[]; perProbe: number },
 ): Promise<RoutedMessage[]> {
   if (head <= lo) return [];
   if (!channel.encrypted) {
-    const inChannel = Prisma.sql`n.message_channel_id = ${channel.id} AND n.node_type = 'chat-message' AND n.deleted_at IS NULL AND n.seq <= ${head}`;
-    const source = only
-      ? Prisma.sql`(
-        SELECT DISTINCT hit.id FROM jsonb_to_recordset(${JSON.stringify(only.probes)}::jsonb) AS p("from" int, "workerId" text, tokens text[], by text)
-        CROSS JOIN LATERAL (
-          SELECT n.id FROM nodes n WHERE ${inChannel} AND n.seq > p."from" AND ${probeMatches}
-          ORDER BY n.message_channel_id, n.seq LIMIT ${only.perProbe}) hit
-      ) hits JOIN nodes n ON n.id = hits.id`
-      : Prisma.sql`nodes n WHERE ${inChannel} AND n.seq > ${lo}`;
-    const rows = await db.$queryRaw<Array<{ seq: number; data: unknown; bw: boolean | null; mp: boolean | null; at: Date }>>(Prisma.sql`
-      SELECT n.seq::int AS seq,
-             jsonb_build_object('authorWorkerId', n.data->'authorWorkerId', 'mentions', n.data->'mentions', 'broadcastWakes', n.data->'broadcastWakes', 'teamTagsVersion', n.data->'teamTagsVersion', 'teamBroadcastWorkerIds', n.data->'teamBroadcastWorkerIds') AS data,
-             (n.data->>'broadcastWakes') = 'true' AS bw,
-             (n.data->>'managerPost') = 'true' AS mp,
-             n.created_at AS at
-      FROM ${source}
-      ORDER BY n.seq
-      LIMIT ${limit}
-    `);
-    return rows.map((r) => {
-      const reach = reachEnvelopeOf(r.data);
-      return {
-        seq: r.seq,
-        ...reach,
-        // Preserve the existing plaintext loader for legacy envelopes; S3 stamps are strict.
-        broadcastWakes: reach.teamTagsVersion === 1 ? reach.broadcastWakes : r.bw === true,
-        managerPost: r.mp === true,
-        postedAtMs: new Date(r.at).getTime(),
-      };
-    });
+    const rows = await db.$queryRaw<PlainRow[]>(Prisma.sql`
+      SELECT ${plainColumns} FROM nodes n WHERE ${inChannel(channel.id, head)} AND n.seq > ${lo} ORDER BY n.seq LIMIT ${limit}`);
+    return rows.map(routedPlain);
   }
   const rows = await db.$queryRaw<Array<{ seq: number; data: unknown; at: Date }>>(Prisma.sql`
     SELECT n.seq::int AS seq, n.data, n.created_at AS at
@@ -324,8 +320,52 @@ const probeMatches = Prisma.sql`(
   (n.data->>'authorWorkerId') IS DISTINCT FROM p."workerId" AND CASE
     WHEN p.by = 'any' THEN TRUE
     WHEN (n.data->'teamTagsVersion') = '1'::jsonb THEN ${mentionReachSql(Prisma.sql`n.data`, Prisma.sql`p.tokens`, Prisma.sql`ARRAY[p."workerId"]`)}
-    ELSE jsonb_exists_any(n.data->'mentions', p.tokens)
-      OR (jsonb_exists_any(n.data->'mentions', ${[...BROADCAST]}::text[]) AND (p.by = 'mention' OR (n.data->>'broadcastWakes') = 'true')) END)`;
+    ELSE jsonb_typeof(n.data->'mentions') = 'array' AND (jsonb_exists_any(n.data->'mentions', p.tokens)
+      OR (jsonb_exists_any(n.data->'mentions', ${[...BROADCAST]}::text[]) AND (p.by = 'mention' OR (n.data->>'broadcastWakes') = 'true'))) END)`;
+
+/**
+ * Each probe's own first `perProbe` messages of a plaintext channel, together, each message once. Two forms, one answer:
+ *   - a search per probe walks the channel from that probe's position until it has its rows. A probe nothing mentions
+ *     walks to the head, so the rows walked grow with the number of probes times the backlog (18 s for 258 of them over
+ *     183,000 messages);
+ *   - from `walkOnceFrom` mention probes on, the channel is walked once for all of them: the messages that mention
+ *     anyone are joined to the probes by token, and the same predicate and limit are applied to the pairs.
+ * An `any` probe is always searched on its own: it has its rows within the first few it reads.
+ */
+async function searchMessages(db: Context['db'], channelId: string, head: number, probes: Probe[], perProbe: number, walkOnceFrom: number): Promise<RoutedMessage[]> {
+  const p = Prisma.sql`p AS MATERIALIZED (
+    SELECT row_number() OVER () AS i, x.* FROM jsonb_to_recordset(${JSON.stringify(probes)}::jsonb) AS x("from" int, "workerId" text, tokens text[], by text))`;
+  const each = Prisma.sql`
+    SELECT h.* FROM p CROSS JOIN LATERAL (
+      SELECT ${plainColumns} FROM nodes n WHERE ${inChannel(channelId, head)} AND n.seq > p."from" AND ${probeMatches}
+      ORDER BY n.message_channel_id, n.seq LIMIT ${perProbe}) h`;
+  const listOf = (field: Prisma.Sql) => Prisma.sql`jsonb_array_elements_text(CASE WHEN jsonb_typeof(${field}) = 'array' THEN ${field} ELSE '[]'::jsonb END)`;
+  const once = Prisma.sql`
+    WITH ${p},
+    keys AS MATERIALIZED (
+      SELECT i, unnest(tokens || ${[...BROADCAST]}::text[]) AS k FROM p WHERE by <> 'any'
+      UNION SELECT i, 'worker:' || "workerId" FROM p WHERE by <> 'any'),
+    m AS MATERIALIZED (
+      SELECT n.id, n.seq, n.created_at, jsonb_build_object('authorWorkerId', n.data->'authorWorkerId', 'mentions', n.data->'mentions', 'broadcastWakes', n.data->'broadcastWakes', 'managerPost', n.data->'managerPost', 'teamTagsVersion', n.data->'teamTagsVersion', 'teamBroadcastWorkerIds', n.data->'teamBroadcastWorkerIds') AS data
+      FROM nodes n WHERE ${inChannel(channelId, head)} AND n.seq > (SELECT min("from") FROM p WHERE by <> 'any')
+        AND ((jsonb_typeof(n.data->'mentions') = 'array' AND n.data->'mentions' <> '[]'::jsonb) OR jsonb_typeof(n.data->'teamBroadcastWorkerIds') = 'array')),
+    pairs AS MATERIALIZED (
+      SELECT DISTINCT keys.i, m.id FROM m CROSS JOIN LATERAL (
+        SELECT ${listOf(Prisma.sql`m.data->'mentions'`)} AS k
+        UNION ALL SELECT 'worker:' || ${listOf(Prisma.sql`m.data->'teamBroadcastWorkerIds'`)}) e
+      JOIN keys ON keys.k = e.k),
+    hits AS (
+      SELECT n.id, row_number() OVER (PARTITION BY p.i ORDER BY n.seq) AS nth
+      FROM pairs JOIN p ON p.i = pairs.i JOIN m n ON n.id = pairs.id WHERE n.seq > p."from" AND ${probeMatches})
+    SELECT DISTINCT ON (q.seq, q.id) q.* FROM (
+      SELECT ${plainColumns} FROM m n WHERE n.id IN (SELECT id FROM hits WHERE nth <= ${perProbe})
+      UNION ALL ${each} WHERE p.by = 'any') q
+    ORDER BY q.seq, q.id`;
+  const rows = await db.$queryRaw<PlainRow[]>(probes.filter((x) => x.by !== 'any').length >= walkOnceFrom
+    ? once
+    : Prisma.sql`WITH ${p} SELECT DISTINCT ON (q.seq, q.id) q.* FROM (${each}) q ORDER BY q.seq, q.id`);
+  return rows.map(routedPlain);
+}
 
 /**
  * Read a channel from `lo`. The first page is everything. If it comes back full, each watcher is then asked for on its
@@ -342,7 +382,7 @@ async function scanChannel(
   lo: number,
   head: number,
   watchers: Watcher[],
-  scan: { pageRows: number; maxRows: number },
+  scan: WakeScan,
 ): Promise<RoutedMessage[]> {
   const out: RoutedMessage[] = [];
   const unmet = (): Probe[] => watchers.flatMap((w) => waysOf(w)
@@ -357,7 +397,7 @@ async function scanChannel(
     if (probes.length === 0) return out;
     if (!channel.encrypted) {
       const perProbe = Math.max(1, Math.floor(scan.maxRows / probes.length));
-      return out.concat(await loadMessages(db, channel, cursor, head, perProbe * probes.length, { probes, perProbe }));
+      return out.concat(await searchMessages(db, channel.id, head, probes, perProbe, scan.walkOnceFrom ?? WAKE_SCAN_WALK_ONCE_FROM));
     }
     if (out.length >= scan.maxRows) return out;
     cursor = Math.max(page[page.length - 1]!.seq, Math.min(...probes.map((p) => p.from)));
@@ -393,7 +433,7 @@ export async function computeDueWakes(args: {
   after?: string | null;
   now?: Date;
   /** Page size and per-channel ceiling of the message scan (tests lower them). */
-  scan?: { pageRows: number; maxRows: number };
+  scan?: WakeScan;
   /**
    * Re-decides the caller's right to be handed wakes at all, first in the transaction that issues them (before the
    * budget lock). An App key's scope is checked here, under the App's authority anchor, so a revocation either
