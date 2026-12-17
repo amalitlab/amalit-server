@@ -1,4 +1,4 @@
-import { WORKER_SIGNATURE_DEFAULTS } from '../../platform/lib/workerSignature.js';
+import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
 /**
  * Spec 049 Phase 6 — resolveRegister and its consumers, what is pinned:
  *   - the install default applies to a Worker through its Agent-in-App
@@ -20,13 +20,13 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { ensureChannelWithRoot } from '../../platform/lib/channels.js';
-import { appendChatMessage } from '../../platform/lib/chatRoot.js';
+import { ensureChannelWithRoot } from './channels.js';
+import { appendChatMessage } from './chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../core/lib/nodeCrypto.js';
 import { collectRegisterRows, parseRunRegisterSnapshot, renderDerivedBlocks, resolveRegister } from './resolveRegister.js';
 import { ensureInstallRegisterRows } from './registerInstall.js';
-import { mintAppRun } from '../../platform/jobs/appRuns.js';
-import { serveAgentBootPrompt, serveEveryAgent } from '../../platform/test/servedBootPrompt.js';
+import { mintAppRun } from '../jobs/appRuns.js';
+import { serveAgentBootPrompt, serveEveryAgent } from '../test/servedBootPrompt.js';
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;

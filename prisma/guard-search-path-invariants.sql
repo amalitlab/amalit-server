@@ -1,6 +1,6 @@
 -- #5096 (same class as #5089): pin the schema search path of every guard function, so a session-local (pg_temp) table or function
--- of the same name cannot stand in for the real one a guard reads. One source: the newest migration to carry it (today
--- 20261129120100_guard_function_search_path_repin) ends with it verbatim (pinned by src/lib/guardSearchPath5096.test.ts), and post-push.sql
+-- of the same name cannot stand in for the real one a guard reads. One source: the newest migration to carry it ends with it
+-- verbatim (src/modules/platform/lib/guardSearchPath5096.test.ts finds that migration and pins it), and post-push.sql
 -- applies it LAST, after every file that (re)creates a function: CREATE OR REPLACE FUNCTION without a SET clause resets a function's
 -- configuration, so this must run after them.
 --
@@ -14,7 +14,7 @@
 --
 -- Scope: every function in schema public that is not extension-owned and has no search_path setting yet (another SET, such as work_mem,
 -- does not exempt it). IMMUTABLE functions are included: Postgres does not enforce "immutable means reads no table", and pinning one
--- changes nothing a caller can see. Procedures and aggregates are out of the loop; src/lib/guardSearchPath5096.test.ts proves none
+-- changes nothing a caller can see. Procedures and aggregates are out of the loop; src/modules/platform/lib/guardSearchPath5096.test.ts proves none
 -- exist in public. A function the migrating role cannot alter (not its own, or a member's) is skipped with a NOTICE and then named by
 -- that test, instead of aborting the deploy. A new function must carry `SET search_path = public, pg_temp` in its own CREATE or be
 -- covered by a later migration that re-runs this loop; the test is red on any that is neither.

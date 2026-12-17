@@ -16,7 +16,7 @@ import { endGrantsOfAgentsNoLongerInstalled, importedPairsOfParent } from '../..
 import { ensureAgentOrgGrant } from '../../../controller/operations/ensureAgentOrgGrant.js';
 import { ensureAgentSubscription } from '../../../controller/operations/ensureAgentSubscription.js';
 import { requireSubscriptionNotRevoked } from '../../../lib/auth/revokedAgentSubscription.js';
-import { ensureInstallRegisterRows, removeRegisterRowsForUninstall } from '../../../../team/lib/registerInstall.js';
+import { ensureInstallRegisterRows, removeRegisterRowsForUninstall } from '../../../lib/registerInstall.js';
 import { lockAppAgentCustomization, lockAppInstallation, readInstallBootPrompt, resolveAppInstallation } from '../../../lib/appInstallations.js';
 import { planOrgAgentInstallGrant } from '../../../lib/auth/orgAgentInstallLicense.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';

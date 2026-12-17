@@ -14,7 +14,7 @@
  */
 import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../generated/prisma/index.js';
-import { canonicalJson } from '../../proj/lib/agentTasks/properties.js';
+import { canonicalJson } from '../../../shared/lib/canonicalJson.js';
 
 export const APP_PROPERTIES_MAX_BYTES = 16 * 1024;
 export const APP_PROPERTIES_MAX_DEPTH = 64;

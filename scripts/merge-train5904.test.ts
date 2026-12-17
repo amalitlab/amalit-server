@@ -376,7 +376,7 @@ describe('#5904 default readiness path', () => {
       if (cmd === 'hadron' && args[1] === 'task' && args[2] === 'list') {
         const tasks = args.includes('--parent')
           ? [{ id: 'c', handle: 'C', parentTaskId: 'b', status: 'STARTED', assignee: {id:'owner'}, properties:{} }]
-          : [{ id:'b', handle:'B', parentTaskId:'root', properties:{} }, { id:'m', handle:'M', parentTaskId:'c', status:'PENDING', createdBy:{id:'owner'}, assignee:{name:'test'}, properties:{} }];
+          : [{ id:'b', handle:'B', parentTaskId:'root', status:'STARTED', properties:{} }, { id:'m', handle:'M', parentTaskId:'c', status:'PENDING', createdBy:{id:'owner'}, assignee:{name:'test'}, properties:{} }];
         return ok({ tasks, hasMore:false });
       }
       if (cmd === 'hadron' && args[1] === 'events') {
