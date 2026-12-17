@@ -32,7 +32,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { buildAuthUrl } from '../auth/github.js';
 import { buildGoogleAuthUrl } from '../auth/google.js';
 import { buildAppleAuthUrl, isAppleConfigured } from '../auth/apple.js';
-import { EMAIL_MAX_LENGTH, sendCeremonySignInLink } from '../auth/email.js';
+import { EMAIL_MAX_LENGTH, isEmailSenderConfigured, sendCeremonySignInLink } from '../auth/email.js';
 import { mintProviderNonce } from '../auth/providerNonce.js';
 import { createPendingLoginState, LOGIN_STATE_TTL_MS, type LoginProvider } from '../auth/pendingLoginState.js';
 import {
@@ -210,6 +210,8 @@ export function mountFreshSignInRoutes(
         await sweep();
         const user = await db.user.findFirst({ where: { email, deletedAt: null }, select: { id: true, email: true } });
         if (user?.email) {
+          // #7110 (Jill, #7153): no leg for a link that can never be sent.
+          if (!isEmailSenderConfigured()) throw new Error('mail sender is not configured');
           const { token } = await startEmailSignIn(db, { userId: user.id, browserNonceHash });
           const baseUrl = getProjectBaseUrl();
           await sendCeremonySignInLink(user.email, `${baseUrl}${FRESH_SIGN_IN_EMAIL_VERIFY_PATH}?token=${token}`);

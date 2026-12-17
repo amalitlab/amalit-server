@@ -94,7 +94,7 @@ services:
     env_file:
       - path: .env.localFs
         # Place secrets (GITHUB_CLIENT_SECRET etc.) here, with JWT_SECRET, BASE_URL and FRONTEND_URL: NODE_ENV=production
-        # refuses to boot without those three.
+        # refuses to boot without those three, and, when RESEND_API_KEY is set, without EMAIL_FROM and CONTACT_EMAIL.
         required: false
     depends_on:
       db:

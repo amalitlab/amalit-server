@@ -7,8 +7,9 @@
  *
  * ## What counts
  *
- * One of OWN_DOMAINS used as a HOST: after `//`, after `@`, as the parent of a subdomain, or as a whole quoted string.
- * Comments count too: an example is what the next author copies.
+ * One of OWN_DOMAINS used as a HOST: after `//`, after `@`, as the parent of a subdomain (`${sub}.` too), as a quoted
+ * string that is the domain or starts with it (a leading dot, a `:<port>`, a `/path` or a `${...}` may follow), or
+ * escaped in a regular expression. Comments count too: an example is what the next author copies.
  *
  * An organization's root inside a URN (`hrn:node:<domain>:...`) is an identifier, not a host, and does not count; a URN in
  * the path of a link is read the same way, so only the link's own host decides.
@@ -24,10 +25,22 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const OWN_DOMAINS = ['hadronmemory.com', 'hadrongraph.io'];
+/** The old product domains and the company's own (the contact form's removed default was at the latter). */
+export const OWN_DOMAINS = ['hadronmemory.com', 'hadrongraph.io', 'baragaun.com'];
 
-const DOMAIN = `(?:${OWN_DOMAINS.map((d) => d.replaceAll('.', '\\.')).join('|')})`;
-const HOST = new RegExp(`(?:(?://|@|[a-z0-9-]\\.)${DOMAIN}(?![a-z0-9-]|\\.[a-z0-9])|(['"\`])${DOMAIN}\\1)`, 'i');
+const domains = (dot) => `(?:${OWN_DOMAINS.map((d) => d.replaceAll('.', dot)).join('|')})`;
+const DOMAIN = domains('\\.');
+// `own\.com` in a regex literal, `own\\.com` in a string: a URN never escapes its dots.
+const ESCAPED = domains('\\\\+\\.');
+const HOST = new RegExp(
+  [
+    `(?://|@|[a-z0-9}-]\\.)${DOMAIN}(?![a-z0-9-]|\\.[a-z0-9])`,
+    // Group 1 is the quote: the one shape a comment may hold, where a quoted domain is an organization's name.
+    `(['"\`])\\.?${DOMAIN}(?=\\1|:\\d|/|\\$\\{)`,
+    `${ESCAPED}(?![a-z0-9-])`,
+  ].join('|'),
+  'i',
+);
 const COMMENT_LINE = /^\s*(?:\/\/|\/?\*)/;
 
 /** The 1-based lines of `source` that name one of our domains as a host. */

@@ -58,12 +58,15 @@ describe('mail addresses come from configuration (#7110)', () => {
 
   it('sendContactMessage sends from EMAIL_FROM to CONTACT_EMAIL', async () => {
     await expect(sendContact()).resolves.toBe(true);
-    expect(JSON.parse(fetchSpy.mock.calls[0]![1].body)).toMatchObject({ from: SENDER, to: CONTACT });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]![0]).toMatchObject({ from: SENDER, to: CONTACT });
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it.each(['EMAIL_FROM', 'CONTACT_EMAIL'])('sendContactMessage refuses without %s and sends nothing', async (name) => {
     vi.stubEnv(name, '');
     await expect(sendContact()).rejects.toThrow('Email service not configured');
+    expect(send).not.toHaveBeenCalled();
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 

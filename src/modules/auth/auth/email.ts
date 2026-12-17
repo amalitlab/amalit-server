@@ -21,9 +21,12 @@ function getResend(): Resend {
   return resend;
 }
 
-/** Is an outbound mail provider configured? (#1647: a notice with no sender is UNAVAILABLE, not retried.) */
+/**
+ * Is an outbound mail provider configured, with a sender to send as? (#1647: a notice with no sender is UNAVAILABLE,
+ * not retried. #7110: a key without `EMAIL_FROM` sends nothing, so it is not a configured sender.)
+ */
 export function isEmailSenderConfigured(): boolean {
-  return !!process.env.RESEND_API_KEY;
+  return !!process.env.RESEND_API_KEY && !!process.env.EMAIL_FROM?.trim();
 }
 
 /**
@@ -65,6 +68,19 @@ export async function sendAccountDeletionNotice(to: string): Promise<void> {
     subject: 'Your Hadron account was deleted',
     html: '<p>A Hadron administrator deleted your account, and your data was erased.</p>' +
       '<p>If you believe this was a mistake, contact Hadron support.</p>',
+  });
+}
+
+/**
+ * The public contact form (#7110): to the operator's `CONTACT_EMAIL`, from `EMAIL_FROM`, with the provider's
+ * acknowledgement required like every other send. Plain text, so nothing the visitor typed is rendered.
+ */
+export async function sendContactFormMessage(to: string, visitor: { name: string; email: string; message: string }): Promise<void> {
+  await sendAcked({
+    from: mailSender(),
+    to,
+    subject: `Contact from ${visitor.name}`,
+    text: `New contact form submission:\n\nFrom: ${visitor.name} <${visitor.email}>\n\n${visitor.message}`,
   });
 }
 

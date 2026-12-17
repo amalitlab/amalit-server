@@ -14,6 +14,7 @@ import {
 } from '../../../lib/userHandle.js';
 import { runOwnerRootRenamed } from '../../../lib/hooks/ownerRoot.js';
 import { mergeUsers } from '../../../controller/operations/mergeUsers.js';
+import { isEmailSenderConfigured, sendContactFormMessage } from '../../../auth/email.js';
 import { beginUserMergeConsent, approveUserMergeConsent } from '../../../lib/userMergeConsent.js';
 import {
   deleteUserAccount,
@@ -992,24 +993,10 @@ export const orgMutations = {
       _: unknown,
       { name, email, message }: { name: string; email: string; message: string },
     ) => {
-      const apiKey = process.env.RESEND_API_KEY;
-      const sender = process.env.EMAIL_FROM?.trim();
       const contactEmail = process.env.CONTACT_EMAIL?.trim();
-      if (!apiKey || !sender || !contactEmail) throw new Error('Email service not configured');
-
-      await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          from: sender,
-          to: contactEmail,
-          subject: `Contact from ${name}`,
-          text: `New contact form submission:\n\nFrom: ${name} <${email}>\n\n${message}`,
-        }),
-      });
+      if (!isEmailSenderConfigured() || !contactEmail) throw new Error('Email service not configured');
+      // #7110 (Joran, #7153): through the shared sender, so a message the provider refuses is an error, not `true`.
+      await sendContactFormMessage(contactEmail, { name, email, message });
       return true;
     },
 
