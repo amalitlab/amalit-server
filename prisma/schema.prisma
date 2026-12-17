@@ -6955,6 +6955,7 @@ model MemoryNodePending {
 /// - No row reads as 0.
 /// - No foreign key (#6483): the row outlives a hard delete of its node, so a node re-created under the same id continues
 ///   the count and never restarts at 0. The hard delete itself advances an existing row by one.
+///   Only the purge of a deleted Agent removes rows, those of the memory it purges.
 model NodeEdgeMark {
   nodeId String @id @map("node_id")
   seq    Int
