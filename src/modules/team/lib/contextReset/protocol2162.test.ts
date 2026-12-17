@@ -14,7 +14,6 @@ import { taskStallTick } from '../../../proj/jobs/taskStallEvaluator.js';
 import { taskMatcherTick } from '../../../proj/jobs/taskMatcher.js';
 import { HOST_REPORT_TIMEOUT_DEFAULT_MINUTES } from '../hostOperations/settle.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 let f: ResetFixture;
