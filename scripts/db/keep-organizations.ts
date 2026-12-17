@@ -97,8 +97,8 @@ async function main(argv: string[]): Promise<number> {
   }
   const p = verb === 'plan' ? await plan(url, input, safety) : await apply(url, input, rest[2], safety);
   if (verb === 'plan' && rest[2]) {
-    rmSync(rest[2], { force: true }); // `mode` counts only for a new file
-    writeFileSync(rest[2], JSON.stringify(p, null, 2), { mode: 0o600 });
+    rmSync(rest[2], { force: true }); // `mode` counts only for a new file, and `wx` writes to no other
+    writeFileSync(rest[2], JSON.stringify(p, null, 2), { mode: 0o600, flag: 'wx' });
   }
   console.log(`the new server belongs to ${input.serverOrganization}, at ${input.serverUrl}`);
   console.log('table, rows before, rows kept');

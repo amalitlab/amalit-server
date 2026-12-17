@@ -17,8 +17,8 @@ import { RULES } from './keep-organizations/rules.js';
 // on a loaded CI runner (hadron-server#7146, first head).
 vi.setConfig({ testTimeout: 60_000 });
 
-if (!process.env.DATABASE_URL) throw new Error('set DATABASE_URL to a superuser of a disposable cluster');
-const admin = new URL(process.env.DATABASE_URL);
+// vitest.config.ts always sets it, to the test cluster. This file only makes and drops databases of its own there.
+const admin = new URL(process.env.DATABASE_URL!);
 const run = randomBytes(5).toString('hex');
 const TEMPLATE = `keep_orgs_${run}_tpl`;
 const NAME = `keep_orgs_${run}`;
@@ -201,6 +201,14 @@ describe('keep-organizations: the wipe', () => {
       { handle: 'owner', email: 'owner@x.test' }, { handle: 'removed-staff', email: null },
     ]);
   });
+  it('keeps the people whom an App or a group memory that stays ties to a kept organization, and not those of a memory that goes', async () => {
+    await sql(url, `INSERT INTO users (id, handle, email, external_app_id, updated_at) VALUES ('mate', 'mate', 'm@x.test', NULL, now()), ('guest', 'guest', 'g@x.test', 'a-client', now()), ('reader', 'reader', 'r@x.test', NULL, now()), ('stranger', 'stranger', 's@x.test', NULL, now());
+      INSERT INTO app_members (app_id, user_id, role) VALUES ('a-client', 'mate', 'READER');
+      INSERT INTO memories (id, name, urn, class, organization_id, app_id, updated_at) VALUES ('g-kept', 'g', 'client.test:group', 'group', 'client', NULL, now()), ('g-lost', 'g', 'client.test:lost', 'group', 'client', 'a-gone', now());
+      INSERT INTO memory_members (memory_id, user_id, role) VALUES ('g-kept', 'reader', 'reader'), ('g-lost', 'stranger', 'reader')`);
+    await cutDown();
+    expect(await column(`SELECT handle AS v FROM users ORDER BY 1`)).toEqual(['both', 'cara', 'guest', 'mate', 'owner', 'reader', 'removed-staff']);
+  });
   it('empties a deleted account, also one that still has a membership and personal data', async () => {
     await sql(url, `UPDATE users SET deleted_at = now() WHERE id IN ('cara', 'both')`);
     await cutDown();
@@ -221,6 +229,13 @@ describe('keep-organizations: the wipe', () => {
     await cutDown({ ...INPUT, removeApps: ['base.test:team'], uninstallApps: [] });
     expect(await column('SELECT app_id AS v FROM pii_access_app_owners ORDER BY 1')).toEqual(['a-client', 'x-client', 'x-owner']);
     expect(await column('SELECT app_id AS v FROM pii_access_records ORDER BY 1')).toEqual(['a-client', 'x-client', 'x-owner']);
+  });
+
+  it('drops the old text of a node that was moved out of a memory that goes, and keeps the rest of its history', async () => {
+    await sql(url, `INSERT INTO node_revisions (id, node_id, memory_id, loc, name, content, rev_no) VALUES ('r-gone', 'n-k-client', 'k-gone', 'a', 'N', 'their text', 1),
+      ('r-kept', 'n-k-client', 'k-client', 'a', 'N', 'x', 2), ('r-legacy', 'n-k-client', NULL, 'a', 'N', 'x', 3), ('r-dangling', 'n-k-client', 'long-gone', 'a', 'N', 'x', 4)`);
+    await cutDown();
+    expect(await sql(url, 'SELECT id, memory_id FROM node_revisions ORDER BY id')).toEqual([{ id: 'r-dangling', memory_id: 'long-gone' }, { id: 'r-kept', memory_id: 'k-client' }, { id: 'r-legacy', memory_id: null }]);
   });
 
   it('refuses when a kept Agent stands on a base whose owner is not kept, and names the base', async () => {
@@ -401,6 +416,8 @@ describe('keep-organizations: the guards', () => {
     await expect(plan(url, INPUT, SAFE)).rejects.toThrow('no rule for [brand_new]');
     await sql(url, 'DROP TABLE brand_new; ALTER TABLE rate_limit_policies ADD COLUMN organization_id text');
     await expect(plan(url, INPUT, SAFE)).rejects.toThrow('name a tenant: rate_limit_policies.organization_id');
+    await sql(url, 'ALTER TABLE rate_limit_policies DROP COLUMN organization_id; ALTER TABLE node_edge_marks ADD COLUMN audience_app_id text; ALTER TABLE sessions ADD COLUMN only_memory_id text');
+    await expect(plan(url, INPUT, SAFE)).rejects.toThrow('nobody has decided that it does not: node_edge_marks.audience_app_id, sessions.only_memory_id');
   });
   it('rolls everything back, triggers included, when the work fails half way', async () => {
     await sql(url, `INSERT INTO hadron_server (id, url) VALUES ('srv2', 'https://second.test')`);
@@ -408,6 +425,15 @@ describe('keep-organizations: the guards', () => {
     await markCopy(url, SAFE);
     await untouched(() => apply(url, INPUT, p.hash, SAFE), 'one hadron_server row');
     expect(await column(`SELECT count(*)::text AS v FROM pg_trigger WHERE tgenabled <> 'O' AND NOT tgisinternal`)).toEqual(['0']);
+  });
+  it('the check finds a person the wipe forgot, whatever their account looks like, and a named person who is missing', async () => {
+    await cutDown();
+    const broken = { 'agent_tasks.assigned_by_agent_id > agents': 1 };
+    expect(await check(url, INPUT, SAFE, broken)).toEqual([]);
+    await sql(url, `INSERT INTO users (id, handle, email, updated_at) VALUES ('eve', 'eve', 'eve@x.test', now())`);
+    expect(await check(url, INPUT, SAFE, broken)).toEqual(['people who are not to be kept and still have personal data: 1']);
+    await sql(url, `DELETE FROM users WHERE id = 'eve'; UPDATE users SET handle = 'renamed' WHERE id = 'owner'`);
+    expect((await check(url, INPUT, SAFE, broken)).join()).toContain('named people who are missing: 1');
   });
   it('the check finds what a wipe must not leave', async () => {
     await cutDown();

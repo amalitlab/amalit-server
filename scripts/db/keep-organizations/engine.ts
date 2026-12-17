@@ -4,7 +4,7 @@
  */
 import { createHash } from 'node:crypto';
 import type { Client } from 'pg';
-import { LOOKS_LIKE_A_REFERENCE, looseTarget } from './references.js';
+import { LOOKS_LIKE_A_REFERENCE, looseTarget, SAFE_TO_CLEAR } from './references.js';
 import { RULES, SEEDED } from './rules.js';
 
 export interface KeepInput {
@@ -115,6 +115,8 @@ export async function readCatalog(c: Client): Promise<Catalog> {
   // Cleared, such a column would turn one tenant's row into everybody's. The server's own organization is set by `apply`.
   const widening = refs.filter((r) => RULES[r.table] === 'all' && ['organizations', 'apps', 'agents', 'memories'].includes(r.target) && r.table !== 'hadron_server').map((r) => `${r.table}.${r.column}`);
   if (widening.length) throw new KeepRefusal(`every row of these tables is kept, but they name a tenant: ${widening.join(', ')}`);
+  const open = losable({ tables, refs, key, primary, blocks: [] }).filter((r) => SCOPES.includes(r.target) && RULES[r.table] !== 'all' && !judgedByRule(r) && !SAFE_TO_CLEAR(`${r.table}.${r.column}`));
+  if (open.length) throw new KeepRefusal(`clearing these columns could show a row to more people, and nobody has decided that it does not: ${open.map((r) => `${r.table}.${r.column}`).join(', ')}`);
   if (undecided.length) throw new KeepRefusal(`nobody has decided what these columns point at: ${undecided.join(', ')}`);
   // Every foreign key that is not SET NULL, over one column or several: its rows have to go before its target's.
   const blocks = (await c.query(
@@ -160,8 +162,22 @@ function reads(cat: Catalog, table: string): string[] {
 /** Kept because a kept row names them, so never themselves the reason to lose that row. */
 const FOLLOWS = ['users', 'passkey_credentials'];
 
-/** Nullable columns a CHECK does not let us clear on every row, so the row goes with its target. */
-const GOES_WITH = ['reporter_run_id', 'reporter_worker_id', 'reporter_app_key_id'].map((col) => `node_content_validation_reports.${col}`);
+/**
+ * Nullable columns that must not be cleared, so the row goes with its target. A CHECK forbids it for the reporters. A
+ * revision names the memory its text was written in: without it the text is read as the node's current memory's
+ * (nodeRevisionRead.ts), so a node moved out of a memory that goes would show that memory's old text.
+ */
+const GOES_WITH = [...['reporter_run_id', 'reporter_worker_id', 'reporter_app_key_id'].map((col) => `node_content_validation_reports.${col}`), 'node_revisions.memory_id'];
+
+/** What a row can belong to: with such a column cleared, more people might see it. */
+const SCOPES = ['organizations', 'apps', 'agents', 'memories', 'scopes', 'channels'];
+
+/** The table's rule, or GOES_WITH, already decides what happens to the row when this column's target goes. */
+function judgedByRule(r: Ref): boolean {
+  const rule = RULES[r.table] ?? '';
+  if (r.fk === 'c' && RULES[r.table]) return true;
+  return GOES_WITH.includes(`${r.table}.${r.column}`) || (rule.startsWith('need ') ? parts(rule).some((p) => p.column === r.column) : new RegExp(`\\bt\\.${r.column}\\b`).test(rule));
+}
 
 /** Columns that take their row along and that the rule does not judge itself: required, ON DELETE CASCADE, or listed above. */
 function required(cat: Catalog, table: string): Ref[] {
@@ -233,6 +249,7 @@ export async function buildKeepSets(c: Client, cat: Catalog, input: KeepInput): 
     UNION SELECT user_id FROM org_members WHERE deleted_at IS NULL AND organization_id IN (${ids(fullOrgs)})
     UNION SELECT user_id FROM app_members WHERE app_id IN (${theirApps})
     UNION SELECT m.user_id FROM memory_members m JOIN memories g ON g.id = m.memory_id WHERE g.organization_id IN (${ids(fullOrgs)}) AND NOT ${isRemoved('g.app_id')}
+      AND NOT EXISTS (SELECT 1 FROM apps a WHERE a.id = g.app_id AND a.organization_id NOT IN (${ids(orgs)}))
     UNION SELECT id FROM users WHERE external_app_id IN (${theirApps}))`);
   if ((await c.query(`${ids(removed)} EXCEPT SELECT id FROM apps WHERE ${OWNER_STAYS}`)).rowCount) throw new KeepRefusal('removeApps names an App that goes anyway: its owner is not kept');
   await fill(c, 'apps', `SELECT id FROM apps WHERE ${OWNER_STAYS} AND NOT ${isRemoved('id')}`);

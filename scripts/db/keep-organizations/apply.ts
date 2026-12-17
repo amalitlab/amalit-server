@@ -171,7 +171,7 @@ async function quiet(c: Client, input: KeepInput): Promise<void> {
 
   await c.query(`UPDATE agent_schedules SET enabled = false, next_run_at = NULL`);
   await c.query(`UPDATE app_runs SET status = 'CANCELLED', finished_at = now() WHERE status IN ('PENDING', 'RUNNING')`);
-  await c.query(`UPDATE apps SET uninstalled_at = COALESCE(uninstalled_at, now()) WHERE urn = ANY ($1::text[])`, [input.uninstallApps]);
+  await c.query(`UPDATE apps SET uninstalled_at = COALESCE(uninstalled_at, now()) WHERE urn = ANY ($1::text[]) AND deleted_at IS NULL`, [input.uninstallApps]);
   await c.query(`UPDATE sessions SET ended_at = now(), end_reason = 'ended' WHERE ended_at IS NULL AND app_id IN (SELECT id FROM apps WHERE uninstalled_at IS NOT NULL)`);
 
   const servers = await c.query(`UPDATE hadron_server SET url = $1, organization_id = (SELECT id FROM organizations WHERE urn = $2), last_heartbeat_at = NULL`, [input.serverUrl, input.serverOrganization]);
@@ -214,6 +214,16 @@ async function newlyBroken(c: Client, cat: Catalog, p: Plan): Promise<string[]> 
     .map(([link, n]) => `${link} names a missing row: ${n}, before the wipe ${p.alreadyBroken[link] ?? 0}`);
 }
 
+/**
+ * Who may have personal data, worked out again from the input and the finished database: $1 the handles, $2 the
+ * organizations whose people stay. Apps that were removed are gone by now, and their people's links with them.
+ */
+const MAY_STAY = `WITH orgs AS (SELECT id FROM organizations WHERE urn = ANY ($2::text[])), theirs AS (SELECT id FROM apps WHERE organization_id IN (SELECT id FROM orgs))
+  SELECT id FROM users WHERE deleted_at IS NULL AND (handle = ANY ($1::text[]) OR external_app_id IN (SELECT id FROM theirs)
+    OR id IN (SELECT user_id FROM org_members WHERE deleted_at IS NULL AND organization_id IN (SELECT id FROM orgs))
+    OR id IN (SELECT user_id FROM app_members WHERE app_id IN (SELECT id FROM theirs))
+    OR id IN (SELECT m.user_id FROM memory_members m JOIN memories g ON g.id = m.memory_id WHERE g.organization_id IN (SELECT id FROM orgs)))`;
+
 /** The check. It reads the finished database only, never the keep sets, so a mistake there cannot hide itself. */
 export async function findings(c: Client, cat: Catalog, input: KeepInput): Promise<string[]> {
   const out: string[] = [];
@@ -231,7 +241,6 @@ export async function findings(c: Client, cat: Catalog, input: KeepInput): Promi
   for (const [label, sql] of [
     ['agents whose system memory is missing', `SELECT count(*) AS n FROM agents a WHERE a.deleted_at IS NULL AND a.system_memory_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM memories m WHERE m.id = a.system_memory_id)`],
     ['agents whose boot prompt is missing', `SELECT count(*) AS n FROM agents a WHERE a.deleted_at IS NULL AND a.boot_prompt_node_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM nodes n WHERE n.id = a.boot_prompt_node_id)`],
-    ['deleted people who still have personal data', `SELECT count(*) AS n FROM users WHERE handle = 'removed-' || id AND (num_nonnulls(${personal}) > 0 OR cardinality(roles) > 0 OR deleted_at IS NULL)`],
     ['organizations bound to GitHub', `SELECT count(*) AS n FROM organizations WHERE num_nonnulls(github_installation_id, github_app_id, github_app_private_key_encrypted) > 0`],
     ['memories bound to a repository', `SELECT count(*) AS n FROM memories WHERE num_nonnulls(source, source_token_encrypted, source_token_expires_at, read_branch, write_branch) > 0`],
     ['AI keys', `SELECT count(*) AS n FROM ai_service_configs WHERE num_nonnulls(api_key_encrypted, api_key_preview) > 0`],
@@ -240,6 +249,10 @@ export async function findings(c: Client, cat: Catalog, input: KeepInput): Promi
     ['open runs', `SELECT count(*) AS n FROM app_runs WHERE status IN ('PENDING', 'RUNNING')`],
     ['usable passkeys', `SELECT count(*) AS n FROM passkey_credentials WHERE revoked_at IS NULL`],
   ] as const) await count(label, sql);
+  const named = [...new Set([...input.people, ...input.admins])];
+  await count('people who are not to be kept and still have personal data', `SELECT count(*) AS n FROM users
+    WHERE (handle <> 'removed-' || id OR num_nonnulls(${personal}) > 0 OR cardinality(roles) > 0 OR deleted_at IS NULL) AND id NOT IN (${MAY_STAY})`, [named, input.fullPeopleOf]);
+  await count('named people who are missing', `SELECT count(*) AS n FROM unnest($1::text[]) want(handle) WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.handle = want.handle AND u.deleted_at IS NULL)`, [named]);
   await count('App keys of an App that was not named', `SELECT count(*) AS n FROM app_keys k JOIN apps a ON a.id = k.app_id WHERE a.urn <> ALL ($1::text[])`, [input.keepCredentialsOfApps]);
   await count('administrators that were not named', `SELECT count(*) AS n FROM users WHERE 'ADMIN' = ANY (roles) AND handle <> ALL ($1::text[])`, [input.admins]);
   await count('server rows with another address or organization', `SELECT count(*) AS n FROM hadron_server s WHERE s.url <> $1 OR NOT EXISTS (SELECT 1 FROM organizations o WHERE o.id = s.organization_id AND o.urn = $2)`, [input.serverUrl, input.serverOrganization]);

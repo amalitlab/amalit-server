@@ -54,6 +54,44 @@ const BY_NAME: ReadonlyArray<readonly [RegExp, string | null]> = [
   [/_by$/, 'users'],
 ];
 
+/**
+ * Nullable columns naming an organization, App, Agent, memory, scope or channel that may be cleared on a kept row: no
+ * gate reads the empty column as "everybody". The engine refuses any other one that its table's rule does not judge.
+ */
+const CLEARED_IS_SAFE: Readonly<Record<string, string>> = {
+  'agents.organization_id': 'the owner, judged when the keep sets are filled',
+  'apps.organization_id': 'the owner, judged when the keep sets are filled',
+  'memories.organization_id': 'the owner, judged when the keep sets are filled',
+  'memories.app_id': 'judged when the keep sets are filled',
+  'memories.user_memory_of_agent_id': 'judged when the keep sets are filled; a personal memory leaves the App with it',
+  'memories.shared_memory_of_agent_id': 'says which Agent finds the memory, not who may read it',
+  'memories.install_of_agent_id': 'may be empty on an install memory; the App still owns it',
+  'agents.system_memory_id': 'always kept with its Agent',
+  'agents.extends_agent_id': 'always kept with its Agent',
+  'apps.default_channel_id': 'a default',
+  'users.external_app_id': 'gives the App its own end user; empty gives nobody',
+  'workers.memory_id': "the worker's own notes; empty gives nobody",
+  'app_log.memory_id': 'context of a log line of the App',
+  'automation_adoption_events.organization_id': 'context of an event of the App',
+  'chat_root_counters.agent_id': 'which Agent answers; empty falls back to the memory',
+  'include_references.target_memory_id': 'matched by equality: empty matches nothing',
+  'signing_requests.requester_app_id': 'who may withdraw: empty is nobody',
+  'grant_signing_requests.requester_app_id': 'who may withdraw: empty is nobody',
+  'grant_signing_selections.requester_app_id': 'who may withdraw: empty is nobody',
+  'node_signatures.stamp_memory_id': 'the stamp is cleared as a whole',
+  'nodes.message_channel_id': 'a message without its channel is not served as one; the memory decides who reads the node',
+  'sessions.agent_id': 'a record of who ran',
+  'sessions.memory_id': 'a selection, authorized again on every use',
+  'sessions.selected_organization_id': 'a selection, authorized again on every use',
+  'sessions.selected_scope_id': 'a selection, authorized again on every use',
+  'agent_schedules.scope_id': "empty is the App's own scope, and every schedule is switched off",
+  'tickers.channel_ids': 'empty is the channels the worker watches already; not a grant',
+  'usage_events.memory_id': 'context of a count; the organization or App decides who reads it',
+};
+/** Who did something. */
+const ACTOR = /(_by|^actor|^reporter)_agent_id$/;
+export const SAFE_TO_CLEAR = (column: string): boolean => column in CLEARED_IS_SAFE || ACTOR.test(column.split('.')[1]);
+
 export const LOOKS_LIKE_A_REFERENCE = /(_id|_ids|_by|_ref)$/;
 
 /** The table a loose column points at, `null` for none, `undefined` when nobody has decided. */
