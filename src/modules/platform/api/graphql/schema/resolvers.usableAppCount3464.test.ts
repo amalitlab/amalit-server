@@ -87,6 +87,23 @@ describe('Agent.appCount counts usable installs only (#3464 Q2)', () => {
     expect([await A.appCount(agent, {}, ctx(member)), await A.appCount(other, {}, ctx(member))]).toEqual([2, 3]);
   });
 
+  it('in the many-Agent read, one Agent\'s grant or subscription licenses no other Agent', async () => {
+    const tag = generateId().slice(-8);
+    const before = await countUsableAppInstallations(db, [agent.id, other.id]);
+    // A foreign org App and a personal App hold `other` as a ROW; only `agent` is granted and subscribed there.
+    const foreign = await db.organization.create({ data: { id: generateId(), name: 'foreign', urn: `foreign-${tag}` } });
+    const orgApp = await db.app.create({ data: { id: generateId(), name: 'f', urn: `f-${tag}:app`, organizationId: foreign.id } });
+    const mine = await db.app.create({ data: { id: generateId(), name: 'p', urn: `p-${tag}:app`, ownerUserId: outsider } });
+    for (const appId of [orgApp.id, mine.id]) await db.appAgent.create({ data: { appId, agentId: other.id } });
+    await db.agentOrgGrant.create({ data: { orgId: foreign.id, agentId: agent.id, activatedAt: new Date() } });
+    await db.agentSubscription.create({ data: { userId: outsider, agentId: agent.id, activatedAt: new Date() } });
+    // The pairs must be asked for in the same read, so `agent` needs a candidate App of its own in each.
+    for (const appId of [orgApp.id, mine.id]) await db.appAgent.create({ data: { appId, agentId: agent.id } });
+    const many = await countUsableAppInstallations(db, [agent.id, other.id]);
+    expect(many.get(agent.id)).toBe(before.get(agent.id)! + 2);
+    expect(many.get(other.id)).toBe(before.get(other.id));
+  });
+
   it.each([
     ['an active grant', { activatedAt: new Date() }, true],
     ['an expired grant', { activatedAt: new Date(), expiresAt: new Date('2000-01-01T00:00:00Z') }, false],
