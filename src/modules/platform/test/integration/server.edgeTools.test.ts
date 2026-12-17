@@ -10,24 +10,24 @@
  */
 import { readFileSync } from 'node:fs';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
-import { generateId } from '../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { createTestableMcpServer, describeEdgeUpdate, EDGE_DESCRIPTION_DOC } from '../../../composition/mcp/server.js';
-import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
-import type { AuthContext } from '../../auth/middleware/auth.js';
-import { ensureChannelWithRoot } from '../../platform/lib/channels.js';
-import { lockMemoryStructure } from '../lib/memoryStructureLock.js';
-import { acquireLockSet } from '../lib/nodeSubtreeLock.js';
-import { runPendingEdgePromotionSweep } from '../jobs/promotePendingEdges.js';
-import { pendingEdgeStableTargetKey } from '../lib/pendingEdgePromotion.js';
-import { waitForLockWaitersOfType } from '../../../shared/test/lockWait.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { createTestableMcpServer, describeEdgeUpdate, EDGE_DESCRIPTION_DOC } from '../../../../composition/mcp/server.js';
+import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import type { AuthContext } from '../../../auth/middleware/auth.js';
+import { ensureChannelWithRoot } from '../../lib/channels.js';
+import { lockMemoryStructure } from '../../../core/lib/memoryStructureLock.js';
+import { acquireLockSet } from '../../../core/lib/nodeSubtreeLock.js';
+import { runPendingEdgePromotionSweep } from '../../../core/jobs/promotePendingEdges.js';
+import { pendingEdgeStableTargetKey } from '../../../core/lib/pendingEdgePromotion.js';
+import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
+vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
   syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
 }));
 
@@ -590,7 +590,7 @@ describe('the hazard #835 exists to remove', () => {
  * coreToolShapes.ts (#46 seam D).
  */
 function updateEdgeShapeSource(): string {
-  const src = readFileSync(new URL('./coreToolShapes.ts', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('../../../core/mcp/coreToolShapes.ts', import.meta.url), 'utf8');
   const start = src.indexOf('const SHAPE_HADRON_UPDATE_EDGE = ');
   expect(start).toBeGreaterThan(-1);
   return src.slice(start, src.indexOf('\n};', start));
@@ -721,7 +721,7 @@ describe('hadron_update_edge — the single-edge intent (#835)', () => {
   // "retarget", which the schema cannot express and the resolver cannot do.
   it('does not advertise retargeting, which it cannot do', () => {
     // #46 seam B: the edge tools live in edgeTools.ts.
-    const src = readFileSync(new URL('../../../composition/mcp/edgeTools.ts', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../../../composition/mcp/edgeTools.ts', import.meta.url), 'utf8');
     expect(src.indexOf("'hadron_update_edge'")).toBeGreaterThan(-1);
     const desc = src.slice(src.indexOf("'hadron_update_edge'"), src.indexOf("'hadron_delete_edge'"));
     expect(desc).not.toMatch(/relabel or retarget/);
@@ -753,8 +753,8 @@ describe('the destructive semantics are legible at the callsite (#835 item 2)', 
   // the source text — the same audit-by-regex shape used elsewhere in the repo
   // for schema-text guarantees.
   const serverSource = () =>
-    readFileSync(new URL('../../../composition/mcp/server.ts', import.meta.url), 'utf8')
-    + readFileSync(new URL('./coreToolShapes.ts', import.meta.url), 'utf8');
+    readFileSync(new URL('../../../../composition/mcp/server.ts', import.meta.url), 'utf8')
+    + readFileSync(new URL('../../../core/mcp/coreToolShapes.ts', import.meta.url), 'utf8');
 
   it('hadron_update_node advertises that `edges` REPLACES, not merges', () => {
     // Pre-#835 the warning lived only on the SAFE tool (hadron_create_edge

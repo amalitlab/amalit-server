@@ -5,21 +5,21 @@
  * listing (`hadron_list_memories`, the access map) never enumerates it.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../shared/integrations/db/client.js';
-import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
-import { createDbAppWithKey } from '../../platform/test/appWithKey.js';
-import { generateId } from '../../../shared/lib/id.js';
-import { runAuthContext } from '../../auth/lib/auth/runPrincipal.js';
-import { hadronReadNode, hadronCreateNode } from '../../platform/lib/runner/tools/nodeTools.js';
-import { canReadMemory, canWriteToMemory, filterReadableMemoryIds, getMemoryAccess, EXPLICIT_REF } from './access-control.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { getAccessibleMemoryIds } from '../api/graphql/schema/resolvers.helpers.js';
-import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../lib/auth/publicKnowledgeRead.js';
-import type { RunToolContext } from '../../platform/lib/runner/tools/types.js';
-import { testRunAgentId } from '../../platform/test/runAgent.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../appWithKey.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { runAuthContext } from '../../../auth/lib/auth/runPrincipal.js';
+import { hadronReadNode, hadronCreateNode } from '../../lib/runner/tools/nodeTools.js';
+import { canReadMemory, canWriteToMemory, filterReadableMemoryIds, getMemoryAccess, EXPLICIT_REF } from '../../../core/mcp/access-control.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { getAccessibleMemoryIds } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../../../core/lib/auth/publicKnowledgeRead.js';
+import type { RunToolContext } from '../../lib/runner/tools/types.js';
+import { testRunAgentId } from '../runAgent.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const Q = resolvers.Query as any;
 const LOC = 'docs:entry';
 let f: Awaited<ReturnType<typeof fixture>>;

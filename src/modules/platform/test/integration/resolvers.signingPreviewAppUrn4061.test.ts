@@ -1,15 +1,15 @@
 /** #4061 — BootPromptSigningPreviewRow.appUrn is the canonical v2 URN like its sibling agentUrn/workerUrn (hrn:node:hadronmemory.com:specs:cor:urn:010:01). */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { computeApprovalHash } from '../../../lib/approvalHash.js';
-import { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_NODE_TYPE, withCompileWrite } from '../../../../platform/lib/bootPrompt.js';
-import { sha256Hex } from '../../../../platform/lib/bootCompile/provenance.js';
-import { signingPreviewDigest } from '../../../../platform/lib/bootPrompt/signingSwitch.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { computeApprovalHash } from '../../../core/lib/approvalHash.js';
+import { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_NODE_TYPE, withCompileWrite } from '../../lib/bootPrompt.js';
+import { sha256Hex } from '../../lib/bootCompile/provenance.js';
+import { signingPreviewDigest } from '../../lib/bootPrompt/signingSwitch.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 
 const api = new ApolloServer<Context>({ typeDefs, resolvers });
 afterAll(() => api.stop());

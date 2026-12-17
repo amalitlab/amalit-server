@@ -5,15 +5,15 @@
  * promotion keeps the organization root.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { withTestOperationKey } from '../../../../../shared/test/operationKey.js';
-import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { propagateOrgUrnRename } from '../../../../platform/lib/org/propagateOrgUrnRename.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { withTestOperationKey } from '../../../../shared/test/operationKey.js';
+import { resolveMemoryRef } from '../../../core/lib/entityRef/memoryRef.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { propagateOrgUrnRename } from '../../lib/org/propagateOrgUrnRename.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
 }));
 

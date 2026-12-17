@@ -5,17 +5,17 @@
  * (cor:api:260:01; precedent #2730/#2759 for the engineering convention).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { ensureChannelWithRoot } from '../../../../platform/lib/channels.js';
-import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { teamChatMutations } from '../../../../platform/api/graphql/schema/resolvers.teamChat.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { ensureChannelWithRoot } from '../../lib/channels.js';
+import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { teamChatMutations } from '../../api/graphql/schema/resolvers.teamChat.js';
 
-vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
+vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 afterEach(() => vi.restoreAllMocks());
 
 const M = resolvers.Mutation as any;
@@ -232,7 +232,7 @@ describe('#4096 team-chat append', () => {
 
 describe('#4096 the shared wrapper stays untyped (server-copied text is a server fault)', () => {
   it('mapChatSeqConflict rethrows a 22021 unchanged', async () => {
-    const { mapChatSeqConflict } = await import('../../../../../shared/lib/prismaErrors.js');
+    const { mapChatSeqConflict } = await import('../../../../shared/lib/prismaErrors.js');
     const fault = Object.assign(new Error('invalid byte sequence for encoding "UTF8": 0x00'), { code: '22021' });
     await expect(mapChatSeqConflict(() => Promise.reject(fault))).rejects.toBe(fault);
   });

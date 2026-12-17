@@ -9,20 +9,20 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { buildSchema, type GraphQLInputObjectType, type GraphQLObjectType } from 'graphql';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { splitNodeUrn } from '../../../../../shared/lib/urn.js';
-import { revisionStateHashRefreshMarker } from '../../../lib/nodeRevisionSnapshot.js';
-import { hash } from '../../../../platform/lib/skilldoc/hash.js';
-import { MAX_RESOLVE_DEPTH } from '../../../lib/includes/spliceIncludes.js';
+import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { splitNodeUrn } from '../../../../shared/lib/urn.js';
+import { revisionStateHashRefreshMarker } from '../../../core/lib/nodeRevisionSnapshot.js';
+import { hash } from '../../lib/skilldoc/hash.js';
+import { MAX_RESOLVE_DEPTH } from '../../../core/lib/includes/spliceIncludes.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
 }));
 
-const { resolvers } = await import('../../../../../composition/api/graphql/schema/resolvers.js');
+const { resolvers } = await import('../../../../composition/api/graphql/schema/resolvers.js');
 type Ctx = Parameters<typeof resolvers.Mutation.createMemory>[2];
 
 let org: { id: string; urn: string };
