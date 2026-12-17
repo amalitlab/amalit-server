@@ -70,6 +70,19 @@
  * |---|---|
  * | `runTools`, required | the composition (`lib/runner/tools/index.ts`: the run tools of every module) |
  * | `usageActivity`, required | `analytics` (the `usageActivity` query and its bucket-size guard, for the dashboard's widget) |
+ * | `stopSignals`, `workerResets`, `launchGrants`, `generatedTickers`, `roleRepoAffinity`, `workerTerminal`, all required | `team` (its own functions, for a session start and a worker write) |
+ *
+ * **Counted beside the transaction inventory.** `pnpm modules:transactions` does not follow a call through a slot
+ * (hadron-server#7128), so it no longer shows what these members of `platform`'s slots write in their CALLER's
+ * transaction. They write it all the same, in one transaction with `platform`'s own rows:
+ *
+ * | Member | Tables it writes | `platform`'s transactions that call it |
+ * |---|---|---|
+ * | `launchGrants.failOperation` | `HostOperation`, `LaunchGrant`, `AgentTeamEvent` | a refused launch (`withLaunch`, `resolvers.mutation.session.ts`) |
+ * | `launchGrants.consumeGrant` | `LaunchGrant` | session start (`startSession`) |
+ * | `stopSignals.reconcileStopCoverage` | `TeamStopSignal`, `TeamStopCoverage` | session start; cast, retire and set reports-to (`createWithSlug`, `retireWorker`, `setWorkerReportsTo`, `resolvers.worker.ts`) |
+ * | `generatedTickers.instantiateAgentTickerTemplates` | `Ticker`, `TickerSubscription` | cast; change of a worker's Agent (`changeWorkerAgent`) |
+ * | `generatedTickers.endGeneratedTickersForWorker` | `Ticker`, `TickerSubscription`, `WorkerTickerExclusion` | retire; change of a worker's Agent |
  *
  * Importing this module registers them. `registerOwnerRootHooks` is exported for a test that cleared them.
  */
@@ -83,7 +96,21 @@ import { refuseReservedTeamHandle } from '../modules/platform/lib/teamTagSnapsho
 import { organizationsOnceNamed } from '../modules/core/lib/urnAlias.js';
 import { coreNeeds } from '../modules/core/needs.js';
 import { dbClientNeeds } from '../shared/integrations/db/needs.js';
-import { platformNeeds, type UsageActivityRead } from '../modules/platform/needs.js';
+import {
+  platformNeeds, type GeneratedTickersNeed, type LaunchGrantsNeed, type RoleRepoAffinityNeed, type StopSignalsNeed,
+  type UsageActivityRead, type WorkerResetsNeed, type WorkerTerminalNeed,
+} from '../modules/platform/needs.js';
+import { appStopSignalLive, lockStopFence } from '../modules/team/lib/stopSignals/state.js';
+import { reconcileStopCoverage } from '../modules/team/lib/stopSignals/lifecycle.js';
+import { isWorkerResetting } from '../modules/team/lib/contextReset/contextReset.js';
+import { consumeGrant, failOperation, loadLiveGrant, sameHold } from '../modules/team/lib/hostOperations/launch.js';
+import {
+  GeneratedAgentNotInstalledError, GeneratedNameTooLongError, GeneratedTickerLimitError, GeneratedTickerNameTakenError,
+  endGeneratedTickersForWorker, instantiateAgentTickerTemplates, lockAgentTemplates, planGeneratedTickers,
+} from '../modules/team/lib/tickers/agentTickerTemplates.js';
+import { alarmReasonsOf, enumReasons, lockAppTickers } from '../modules/team/api/graphql/schema/resolvers.ticker.js';
+import { loadAppRepoAffinity } from '../modules/team/api/graphql/schema/resolvers.teamRole.js';
+import { workerTerminalView, type StoredWorkerTerminal } from '../modules/team/lib/workerTerminal.js';
 import { analyticsNeeds } from '../modules/analytics/needs.js';
 import { attributedRequestActivity } from '../modules/platform/lib/requestActivity.js';
 import { resolveRunTools } from './lib/runner/tools/index.js';
@@ -214,6 +241,27 @@ export function provideCoreNeeds(): void {
 
 provideCoreNeeds();
 
+/** What fills `platform`'s slot `usageActivity`: `analytics`' query and guard, nothing added. */
+const analyticsUsageActivity: UsageActivityRead = {
+  query: (args, ctx) => usageQueries.usageActivity(null, args, ctx),
+  isBucketSize: isUsageActivityBucketSize,
+};
+
+const teamStopSignals: StopSignalsNeed = { lockStopFence, appStopSignalLive, reconcileStopCoverage };
+const teamWorkerResets: WorkerResetsNeed = { isWorkerResetting };
+/** The launch grant decision (cor:agt:070:04) is these four functions of `team`, handed over as they are. */
+const teamLaunchGrants: LaunchGrantsNeed = { loadLiveGrant, sameHold, consumeGrant, failOperation };
+const teamGeneratedTickers: GeneratedTickersNeed = {
+  lockAppTickers, lockAgentTemplates, planGeneratedTickers, instantiateAgentTickerTemplates, endGeneratedTickersForWorker,
+  enumReasons, alarmReasonsOf,
+  GeneratedTickerLimitError, GeneratedAgentNotInstalledError, GeneratedTickerNameTakenError, GeneratedNameTooLongError,
+};
+const teamRoleRepoAffinity: RoleRepoAffinityNeed = { loadAppRepoAffinity };
+/** `workers.terminal` is JSON that only `team` writes; the filler names its type and does nothing else. */
+const teamWorkerTerminal: WorkerTerminalNeed = {
+  workerTerminalView: (stored) => workerTerminalView(stored as StoredWorkerTerminal | null | undefined),
+};
+
 /**
  * `platform`'s slot (`platform/needs.ts`), required: which run tools this server has. The list is the composition's
  * because it joins the tools of `platform`, `proj` and `tools/gh`, so the composition is the provider it names. The
@@ -224,13 +272,16 @@ export function providePlatformNeeds(): void {
   // The dashboard's usage widget runs `analytics`' own query with the caller's context, passed on unchanged: the
   // query's memory read gate judges the caller (`platform/needs.ts`, "`usageActivity`").
   platformNeeds.provide('usageActivity', 'analytics', () => analyticsUsageActivity);
+  // What a session start and a worker write ask of `team` (`platform/needs.ts`, "The six slots of `team`"): each
+  // record below holds `team`'s own functions, so the call runs on the client the caller hands it, in the caller's
+  // transaction, with the locks `team`'s function takes and no other.
+  platformNeeds.provide('stopSignals', 'team', async () => teamStopSignals);
+  platformNeeds.provide('workerResets', 'team', async () => teamWorkerResets);
+  platformNeeds.provide('launchGrants', 'team', async () => teamLaunchGrants);
+  platformNeeds.provide('generatedTickers', 'team', async () => teamGeneratedTickers);
+  platformNeeds.provide('roleRepoAffinity', 'team', async () => teamRoleRepoAffinity);
+  platformNeeds.provide('workerTerminal', 'team', async () => teamWorkerTerminal);
 }
-
-/** What fills `platform`'s slot `usageActivity`: `analytics`' query and guard, nothing added. */
-const analyticsUsageActivity: UsageActivityRead = {
-  query: (args, ctx) => usageQueries.usageActivity(null, args, ctx),
-  isBucketSize: isUsageActivityBucketSize,
-};
 
 providePlatformNeeds();
 

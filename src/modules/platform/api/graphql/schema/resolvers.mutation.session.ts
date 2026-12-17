@@ -3,10 +3,7 @@ import { requireAgentDefinitionAccess } from '../../../lib/auth/agentDefinitionA
 import { ownerLimitCaller, requireNodeHeadroom } from '../../../../auth/lib/ownerLimits/nodes.js';
 import { assertPositiveSessionTimeout } from '../../../lib/sessionTimeout.js';
 import { edgeRunOrder } from '../../../../core/lib/edgeOrder.js';
-import { lockStopFence } from '../../../../team/lib/stopSignals/state.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
-import { isWorkerResetting } from '../../../../team/lib/contextReset/contextReset.js';
-import { reconcileStopCoverage } from '../../../../team/lib/stopSignals/lifecycle.js';
 import { storedIncludeTags, syncDerivedIncludesEdges } from '../../../../core/lib/includes/writeIncludes.js';
 import { sessionEndReason } from '../../../lib/sessionEndReason.js';
 // sessionMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
@@ -119,7 +116,11 @@ import { requireSessionWriteAccess, SESSION_INCLUDE, type SessionInput, sessionS
 import { mapToolCalendarEvent, runOwnedEmailOperation, requireEmailConnection, ConnectionNotFoundError } from './resolvers.helpers.connection.js';
 import { preserveHeartbeatIfLapsed } from '../../../lib/sessionActivity.js';
 import { recordSessionOutcome as recordOutcome } from '../../../lib/sessionOutcome.js';
-import { consumeGrant, failOperation, loadLiveGrant, sameHold, type LoadedGrant } from '../../../../team/lib/hostOperations/launch.js';
+// `team`'s stop signals, context resets and launch grants, asked through `platform`'s slots (`platform/needs.ts`).
+import {
+  consumeGrant, failOperation, isWorkerResetting, loadLiveGrant, lockStopFence, reconcileStopCoverage, sameHold,
+} from '../../../lib/workerWriteNeeds.js';
+import type { LoadedGrant } from '../../../needs.js';
 import {
   consumeResumeClaim,
   liveClaimsOf,
@@ -1705,7 +1706,7 @@ export const sessionMutations = {
           // holder still holds. A hold released or moved since the start was
           // issued refuses the bind (never a claim), and nothing forces it.
           if (launch && (locked.held_by_user_id !== ctx.userId ||
-              !sameHold(launch.hold, { userId: locked.held_by_user_id, at: locked.held_at }))) {
+              !(await sameHold(launch.hold, { userId: locked.held_by_user_id, at: locked.held_at })))) {
             // Diego P2-1: not only the holder, the very hold the start was issued under (a release and re-hold, or
             // a move and back, is a changed hold).
             throw new GraphQLError('The hold changed after this start was issued.', { extensions: { code: 'LAUNCH_REFUSED', reason: 'hold-changed' } });

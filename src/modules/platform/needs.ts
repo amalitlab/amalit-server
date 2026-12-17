@@ -11,6 +11,12 @@
  * |---|---|---|---|
  * | `runTools` | Of these tool names, which are run tools of this server (with their definitions, and the tools every run has), and which are unknown? | the composition | `use` throws and the server does not start (`NeedsUnfilledError`) |
  * | `usageActivity` | The usage-activity read for a dashboard widget: the `usageActivity` query as any caller reaches it, and whether a value names one of its bucket sizes. | `analytics` | `use` throws and the server does not start (`NeedsUnfilledError`) |
+ * | `stopSignals` | Lock an App's stop fence; is an App-wide stop signal live; bring the coverage ledger up to now. | `team` | the same |
+ * | `workerResets` | Is this worker in a context reset now? | `team` | the same |
+ * | `launchGrants` | The live launch grant a token names; is the worker's hold still the one the start was issued under; use the grant once; fail its host operation. | `team` | the same |
+ * | `generatedTickers` | Lock an App's tickers and an Agent's templates; plan, create and end the tickers an Agent declares for a worker; the refusals these raise; the two views of a stored reasons list. | `team` | the same |
+ * | `roleRepoAffinity` | The repositories each team role of an App works in. | `team` | the same |
+ * | `workerTerminal` | The view of a worker's stored terminal report. | `team` | the same |
  *
  * **Why an empty slot refuses.** A run that names a tool the server does not have fails loud before any model call.
  * A server that has not said which tools it has cannot tell an unknown name from a known one, so it must not answer
@@ -32,15 +38,59 @@
  * The slot is required for the reason above: an empty one would otherwise read as "no usage", silently, on every
  * dashboard (decided when the slot was proposed, hadron-server#6873, 2026-12-17).
  *
+ * **The six slots of `team` (hadron-server#6883, slice 19).** `platform` owns sessions and workers; `team`, above
+ * it, owns stop signals, context resets, launch grants, tickers, team roles and the terminal report. A session start
+ * and a worker write must still fence, check and update those in their own transaction (decided for now: counted
+ * in-transaction slots, an outbox later; question QOR of hadron-server#6864). So each slot answers with a record of
+ * `team`'s own functions, and `platform` calls them where it called them before, with the same arguments
+ * (`lib/workerWriteNeeds.ts` holds the calls, each under the name of the function that answers it).
+ *
+ * What the filler must keep to:
+ *
+ * - **Every member is `team`'s function itself, nothing added and nothing removed.** The one exception is
+ *   `workerTerminalView`, whose filler narrows the stored JSON to `team`'s type and does nothing else.
+ * - **Each runs on the client it is handed**: the caller's transaction where the caller has one. No member opens a
+ *   transaction of its own, and none may: the fences below order a write against stop-signal and ticker writes only
+ *   inside the caller's transaction.
+ * - **The launch grant decision stays `team`'s** (cor:agt:070:04: a launch grant is used once, by the holder it was
+ *   issued to). `platform` asks `loadLiveGrant`, `sameHold` and `consumeGrant` here and decides nothing itself.
+ * - The slot answers with a promise so that the test setup can load `team`'s files when it is first asked, as
+ *   `runTools` does; the server's filler has them loaded.
+ *
+ * The locks each member takes (the order between them is the caller's, and is unchanged by the slot):
+ *
+ * | Slot | Member | Lock it takes in the transaction it is handed |
+ * |---|---|---|
+ * | `stopSignals` | `lockStopFence` | the App's stop fence: advisory `stop-signals:<appId>`, exclusive or shared as asked |
+ * | | `appStopSignalLive` | none (one read) |
+ * | | `reconcileStopCoverage` | none of its own; its caller holds the fence exclusive; it writes the coverage ledger and notices |
+ * | `workerResets` | `isWorkerResetting` | none (reads) |
+ * | `launchGrants` | `loadLiveGrant` | none (reads; `platform` calls it outside a transaction) |
+ * | | `sameHold` | none (compares two values) |
+ * | | `consumeGrant` | the grant's row, by one conditional update |
+ * | | `failOperation` | the host operation's row and its grants' rows, by conditional updates |
+ * | `generatedTickers` | `lockAppTickers` | advisory `tickers:<appId>`, exclusive |
+ * | | `lockAgentTemplates` | advisory `agent-ticker-templates:<agentId>`, exclusive or shared as asked |
+ * | | `planGeneratedTickers` | none (reads) |
+ * | | `instantiateAgentTickerTemplates` | `tickers:<appId>`, then the Agent's templates shared, then the App's installation rows FOR SHARE; then it writes tickers and subscriptions |
+ * | | `endGeneratedTickersForWorker` | none of its own; the rows it soft-deletes |
+ * | | `enumReasons`, `alarmReasonsOf`, the four refusal classes | none (no database) |
+ * | `roleRepoAffinity` | `loadAppRepoAffinity` | none (reads) |
+ * | `workerTerminal` | `workerTerminalView` | none (no database) |
+ *
  * A process that reads the slot without having loaded the composition is refused (`NeedsNotComposedError`);
  * `scripts/modules/check-slot-readers.mjs` names such a script before it is run.
  *
- * The ruling for both slots is the blanket one for slots that carry existing behaviour unchanged (question QOS of
+ * The ruling for every slot here is the blanket one for slots that carry existing behaviour unchanged (question QOS of
  * the remainder epic hadron-server#6864, answered by Holger on 2026-12-16).
  */
 import { defineNeeds } from '../../shared/lib/needs.js';
 import type { RunToolDef } from './lib/runner/tools/types.js';
 import type { Context } from '../core/api/graphql/schema/resolvers.helpers.js';
+import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
+
+type Tx = Prisma.TransactionClient;
+type Db = PrismaClient | Prisma.TransactionClient;
 
 /** What the server answers about a list of run-tool names. */
 export interface ResolvedRunTools {
@@ -70,14 +120,105 @@ export interface UsageActivityRead {
   isBucketSize: (v: unknown) => v is UsageActivityBucketSize;
 }
 
+/** An App's stop signals, as a session start and a worker write need them. See "The six slots of `team`". */
+export interface StopSignalsNeed {
+  /** Take the App's stop fence in the caller's transaction. */
+  lockStopFence: (tx: Tx, appId: string, mode: 'exclusive' | 'shared') => Promise<void>;
+  /** Whether an App-wide stop signal has not ended. */
+  appStopSignalLive: (db: Db, appId: string) => Promise<boolean>;
+  /** Bring the coverage ledger up to `now`, in a transaction that holds the fence exclusive. */
+  reconcileStopCoverage: (tx: Tx, appId: string, now: Date) => Promise<unknown>;
+}
+
+/** Worker context resets. */
+export interface WorkerResetsNeed {
+  /** Whether the worker is in a context reset at `now`. */
+  isWorkerResetting: (db: Db, workerId: string, appId: string, now: Date) => Promise<boolean>;
+}
+
+/** A launch grant as stored. */
+export type LoadedGrant = Prisma.LaunchGrantGetPayload<Record<string, never>>;
+
+/** Launch grants (cor:agt:070:04). The decisions are `team`'s; `platform` asks and obeys. */
+export interface LaunchGrantsNeed {
+  /** The live grant a raw token names, or null; every reason it is not live reads the same. */
+  loadLiveGrant: (db: Db, raw: string, now: Date) => Promise<LoadedGrant | null>;
+  /** Whether the hold now is the very hold the start was issued under. */
+  sameHold: (issued: { holdUserId: string | null; holdAt: Date | null }, now: { userId: string | null; at: Date | null }) => boolean;
+  /** Use the grant for this session; false when it was used, revoked or has expired. */
+  consumeGrant: (tx: Tx, grantId: string, sessionId: string, now: Date) => Promise<boolean>;
+  /** Fail the grant's host operation and revoke its grants. */
+  failOperation: (tx: Tx, operationId: string, now: Date, reason: string) => Promise<boolean>;
+}
+
+/** What `platform` shows of one planned ticker of a cast. */
+export interface PlannedGeneratedTicker {
+  templateId: string;
+  templateRevision: number;
+  name: string;
+  requestedCadenceSeconds: number;
+  effectiveCadenceSeconds: number;
+  relevance: string;
+  reasons: string[];
+}
+
+/** A class of refusal, told by `instanceof`; `platform` never constructs one. */
+type RefusalClass<Fields> = abstract new (...args: never[]) => Error & Readonly<Fields>;
+
+/** The tickers an Agent declares for its workers, and the ticker locks a worker write takes. */
+export interface GeneratedTickersNeed {
+  lockAppTickers: (tx: Tx, appId: string) => Promise<void>;
+  lockAgentTemplates: (tx: Tx, agentId: string, mode: 'shared' | 'exclusive') => Promise<void>;
+  /** What a cast would create, without writing. */
+  planGeneratedTickers: (tx: Tx, args: { appId: string; agentId: string; workerName: string }) => Promise<PlannedGeneratedTicker[]>;
+  /** Create the worker's tickers and subscriptions; takes the ticker locks itself. */
+  instantiateAgentTickerTemplates: (
+    tx: Tx,
+    args: { appId: string; agentId: string; worker: { id: string; name: string }; createdBy: string | null },
+  ) => Promise<unknown>;
+  endGeneratedTickersForWorker: (tx: Tx, args: { workerId: string; deletedBy: string | null; at: Date }) => Promise<number>;
+  /** The closed-enum half of a stored reasons list, as GraphQL enum values. */
+  enumReasons: (stored: readonly string[]) => string[];
+  /** The alarm half of a stored reasons list. */
+  alarmReasonsOf: (stored: readonly string[]) => string[];
+  GeneratedTickerLimitError: RefusalClass<{ live: number; adding: number; liveCap: number }>;
+  GeneratedAgentNotInstalledError: RefusalClass<{ appId: string }>;
+  GeneratedTickerNameTakenError: RefusalClass<{ name: string }>;
+  GeneratedNameTooLongError: RefusalClass<{ workerName: string }>;
+}
+
+/** Team roles. */
+export interface RoleRepoAffinityNeed {
+  /** The repositories of each role of the App, keyed by the role's name in lower case. */
+  loadAppRepoAffinity: (ctx: Context, appId: string, opts?: { memoize?: boolean }) => Promise<Map<string, string[]>>;
+}
+
+/** The terminal report a host stores on a worker. */
+export interface WorkerTerminalNeed {
+  /** The GraphQL view of the stored report (`workers.terminal`, JSON). */
+  workerTerminalView: (stored: unknown) => unknown;
+}
+
 export interface PlatformNeeds {
   /** Which of `names` are run tools of this server. Reads no database; see the head of this file. */
   runTools: (names: readonly string[]) => Promise<ResolvedRunTools>;
   /** The usage-activity read, as a record; answers at once. */
   usageActivity: () => UsageActivityRead;
+  stopSignals: () => Promise<StopSignalsNeed>;
+  workerResets: () => Promise<WorkerResetsNeed>;
+  launchGrants: () => Promise<LaunchGrantsNeed>;
+  generatedTickers: () => Promise<GeneratedTickersNeed>;
+  roleRepoAffinity: () => Promise<RoleRepoAffinityNeed>;
+  workerTerminal: () => Promise<WorkerTerminalNeed>;
 }
 
 export const platformNeeds = defineNeeds<PlatformNeeds>('platform', {
   runTools: { required: true },
   usageActivity: { required: true },
+  stopSignals: { required: true },
+  workerResets: { required: true },
+  launchGrants: { required: true },
+  generatedTickers: { required: true },
+  roleRepoAffinity: { required: true },
+  workerTerminal: { required: true },
 });

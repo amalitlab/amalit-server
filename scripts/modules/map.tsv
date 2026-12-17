@@ -140,6 +140,7 @@ src/composition/test/mcpSyncAccess140.test.ts	composition
 src/composition/test/passkeyRevokeUrl4051.test.ts	composition
 src/composition/test/platformNeeds6879.test.ts	composition
 src/composition/test/platformNeedsSetup6879.test.ts	composition
+src/composition/test/platformTeamSlots6883.test.ts	composition
 src/composition/test/platformUsageActivity6873.test.ts	composition
 src/composition/test/reverseEdgeWarning378.test.ts	composition
 src/composition/test/accessGateMemoryOnly6153.golden.txt	composition
@@ -317,6 +318,7 @@ src/modules/platform/lib/chatEncryption.ts	platform
 src/modules/platform/lib/requestActivity.ts	platform
 src/modules/platform/lib/workerHandoff.test.ts	platform
 src/modules/platform/lib/workerHandoff.ts	platform
+src/modules/platform/lib/workerWriteNeeds.ts	platform
 src/modules/platform/mcp/appKeySystemMemoryRead6690.test.ts	platform
 src/modules/platform/mcp/platformToolShapes.ts	platform
 src/modules/platform/needs.ts	platform
