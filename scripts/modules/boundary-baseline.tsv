@@ -1415,6 +1415,7 @@ table-write	src/modules/platform/lib/runner/tools/storeTools.ts	1
 table-write	src/modules/platform/lib/sharedMemoryAdoption.ts	1
 table-write	src/modules/platform/lib/workerMiscastRepair.ts	1
 table-write	src/modules/proj/api/graphql/schema/resolvers.agentTask.ts	1
+table-write	src/modules/proj/api/graphql/schema/resolvers.runTeamSnapshot.ts	2
 table-write	src/modules/specs/api/graphql/schema/resolvers.mutation.retireSpec.ts	1
 table-write	src/modules/specs/api/graphql/schema/resolvers.searchReplaceSpec.ts	1
 table-write	src/modules/specs/api/graphql/schema/resolvers.specCorpus.ts	2

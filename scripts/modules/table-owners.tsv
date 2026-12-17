@@ -192,8 +192,8 @@ RateLimitPolicy	rate_limit_policies	auth	listed
 RateLimitBucket	rate_limit_buckets	auth	listed	
 RateLimitManifest	rate_limit_manifests	auth	listed	
 RateLimitPolicyAudit	rate_limit_policy_audits	auth	listed	
-AppAutomationTeamSnapshotGrant	app_automation_team_snapshot_grants	proj	follows	
-AppAutomationTeamSnapshotGrantEvent	app_automation_team_snapshot_grant_events	proj	follows	
+AppAutomationTeamSnapshotGrant	app_automation_team_snapshot_grants	platform	ruled	an automation's grant to read its App's team; platform's run team read gate (lib/auth/runTeamRead.ts) reads it. proj's grant resolvers write it today (QPP, Holger 2026-12-16)
+AppAutomationTeamSnapshotGrantEvent	app_automation_team_snapshot_grant_events	platform	ruled	the grant's history; goes where AppAutomationTeamSnapshotGrant goes. proj's grant resolvers write it today (QPP, Holger 2026-12-16)
 ChatRootCounter	chat_root_counters	platform	listed	
 ChatRootEngineState	chat_root_engine_states	platform	listed	
 Grant	grants	platform	listed	
