@@ -12,7 +12,7 @@
  */
 import type { Prisma } from '../../../generated/prisma/index.js';
 import { advanceReadState } from './channelReadState.js';
-import { collectRegisterRows } from '../../team/lib/resolveRegister.js';
+import { collectRegisterRows } from './resolveRegister.js';
 
 export type AckedBy = { ackedByUserId: string | null; ackedByWorkerId: string | null; ackedByAppKeyId: string | null };
 
