@@ -47,6 +47,13 @@ describe('#6293 liveMembershipsOf', () => {
     expect(ids(await liveMembershipsOf(db, USER, LIVE, memo))).toEqual([LIVE]);
   });
 
+  it('#7053: an empty restriction names no organization, so it matches none: it is not the absence of one', async () => {
+    for (const memo of [undefined, new Map() as MembershipReads]) {
+      expect(await liveMembershipsOf(db, USER, '', memo)).toEqual([]);
+      expect(ids(await liveMembershipsOf(db, USER, undefined, memo))).toEqual([LIVE, OTHER]);
+    }
+  });
+
   it('keys by user, and reads nothing for a missing one', async () => {
     const memo: MembershipReads = new Map();
     await liveMembershipsOf(db, USER, undefined, memo);

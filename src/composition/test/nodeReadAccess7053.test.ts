@@ -13,6 +13,7 @@ import { readsPublicKnowledgeWithoutUser } from '../../modules/core/lib/auth/pub
 import { resolvers } from '../api/graphql/schema/resolvers.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 import { requestReadCachesPlugin } from '../api/graphql/requestReadCachesPlugin.js';
+import { getWorkerMemoryAccess } from '../../modules/platform/lib/auth/workingMemoryReach.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { callers, gctx, ids, memories, seedWorld, users } from './accessGateWorld6153.js';
 
@@ -103,6 +104,15 @@ describe('#7053 the answer about one memory is the list\'s answer', () => {
       expect((await ask(callers[IMPERSONATED]!, NODE, { ref })).data!.node).toBeNull();
       expect((await ask(callers[`${IMPERSONATED}+app1`]!, NODE, { ref })).data!.node).toBeNull();
     });
+
+  it('an impersonation whose organization is empty manages no Worker memory, rather than every one the person manages', async () => {
+    const worker = memories['app:worker:app2']!.id;
+    const reach = (orgId: string) => getWorkerMemoryAccess(db, {
+      userId: users['o1-reader']!, impersonation: { ...callers[IMPERSONATED]!.impersonation!, orgId },
+    });
+    expect(await reach(ids.o2!)).toContain(worker);
+    expect(await reach('')).toEqual([]);
+  });
 
   it('a caller without a user reads a named PUBLIC memory through node(ref:) only, as before', async () => {
     const { id, urn } = memories['k:o2:public']!;
