@@ -3537,6 +3537,7 @@ src/modules/team/api/graphql/schema/resolvers.hostKeyUseInventory5817.test.ts	te
 src/modules/team/api/graphql/schema/resolvers.hostNotRegistered5734.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.hostOperation.context4225.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.hostOperation.terminal.test.ts	team
+src/modules/team/api/graphql/schema/resolvers.hostOperation.terminalBatch7063.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.hostOperation.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.hostOperation.ts	team
 src/modules/team/api/graphql/schema/resolvers.hostOperationAlreadyReported4062.test.ts	team
