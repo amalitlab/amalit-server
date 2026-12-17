@@ -68,8 +68,8 @@ describe('#6855 the index on unacknowledged alarms by type', () => {
         const rows = await tx.$queryRaw<{ 'QUERY PLAN': { Plan: PlanNode }[] }[]>(Prisma.sql`EXPLAIN (FORMAT JSON) ${s}`);
         const nodes = flatten(rows[0]['QUERY PLAN'][0].Plan);
         const scans = nodes.filter((n) => n['Index Name'] === INDEX);
-        // One scan, or several under a BitmapOr. The condition on `type` is what makes each a lookup: without it the scan
-        // goes through every unacknowledged alarm.
+        // One scan, or several under a BitmapOr. Without a condition on `type` a scan goes through every unacknowledged
+        // alarm. That `type` is the leading column is the shape test's to check.
         expect(scans.length, `${read}: the index is not in the plan`).toBeGreaterThan(0);
         for (const n of scans) expect(n['Index Cond'] ?? 'no index condition', read).toContain('(type = ');
         expect(nodes.filter((n) => n['Node Type'] === 'Seq Scan' && n['Relation Name'] === 'agent_team_events'), read).toEqual([]);
