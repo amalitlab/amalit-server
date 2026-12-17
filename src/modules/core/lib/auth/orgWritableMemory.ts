@@ -16,15 +16,24 @@
  */
 
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
-import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
+import { liveMembershipsOf, type MembershipReads } from '../../../auth/lib/auth/liveMemberships.js';
+import { orgRoleAtLeast } from '../../../auth/lib/auth/orgRole.js';
 import { memoryIdFilter, type OnlyMemoryIds } from './memoryIdScope.js';
 import { SUBSCRIPTION_WRITE_CLASSES } from './memorySubscriptionAccess.js';
 import { groupMemberMemoryWhere } from './groupMemberMemory.js';
+
+/** The organizations this user is a live CONTRIBUTOR or above of. */
+async function contributorOrgIds(db: PrismaClient, userId: string, memo?: MembershipReads): Promise<string[]> {
+  return (await liveMembershipsOf(db, userId, undefined, memo))
+    .filter((m) => orgRoleAtLeast(m.role, 'CONTRIBUTOR')).map((m) => m.organizationId);
+}
 
 export async function getOrgWritableMemoryIds(
   db: PrismaClient,
   userId: string,
   onlyMemoryId?: OnlyMemoryIds,
+  /** #7053: the request's membership memo, when the caller holds one. */
+  memo?: MembershipReads,
 ): Promise<string[]> {
   // Prisma drops an `undefined` filter, which would read as "every membership".
   if (!userId) return [];
@@ -34,11 +43,7 @@ export async function getOrgWritableMemoryIds(
     deletedAt: null, appId: null, ownerUserId: null, userMemoryOfAgentId: null,
   };
 
-  const contributorOrgs = await db.orgMember.findMany({
-    where: { userId, ...LIVE_ORG_MEMBERSHIP, role: { in: ['CONTRIBUTOR', 'ADMIN', 'OWNER'] as never } },
-    select: { organizationId: true },
-  });
-  const orgIds = contributorOrgs.map((m: { organizationId: string }) => m.organizationId);
+  const orgIds = await contributorOrgIds(db, userId, memo);
 
   const [knowledge, groups] = await Promise.all([
     orgIds.length === 0 ? [] : db.memory.findMany({
@@ -61,13 +66,10 @@ export async function getOrgWritableMemoryIds(
 
 /** #3280: independent subscription WRITE on live item-eligible rows, matching the GraphQL user gate's role rule. */
 export async function getSubscribedWritableMemoryIds(
-  db: PrismaClient, userId: string, onlyMemoryId?: OnlyMemoryIds,
+  db: PrismaClient, userId: string, onlyMemoryId?: OnlyMemoryIds, memo?: MembershipReads,
 ): Promise<string[]> {
   if (!userId) return [];
-  const memberships = await db.orgMember.findMany({
-    where: { userId, ...LIVE_ORG_MEMBERSHIP, role: { in: ['CONTRIBUTOR', 'ADMIN', 'OWNER'] } },
-    select: { organizationId: true },
-  });
+  const orgIds = await contributorOrgIds(db, userId, memo);
   const rows = await db.memory.findMany({
     where: {
       ...(onlyMemoryId ? { id: memoryIdFilter(onlyMemoryId) } : {}),
@@ -75,7 +77,7 @@ export async function getSubscribedWritableMemoryIds(
       // #329 audit use — one list, three readers, no drift.
       deletedAt: null, class: { in: [...SUBSCRIPTION_WRITE_CLASSES] }, appId: null, ownerUserId: null, userMemoryOfAgentId: null,
       subscriptions: { some: {
-        organizationId: { in: memberships.map(m => m.organizationId) }, deletedAt: null,
+        organizationId: { in: orgIds }, deletedAt: null,
         role: { in: ['CONTRIBUTOR', 'ADMIN', 'OWNER'] },
       } },
     },
