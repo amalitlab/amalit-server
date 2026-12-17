@@ -61,6 +61,12 @@ async function bootAndProbe(ipv4: string[]) {
       CLOUDFLARE_IPS_API_URL: `http://127.0.0.1:${address.port}/ips`,
       CLOUDFLARE_IPS_CACHE_PATH: join(cache, 'ips.json'),
       DISABLE_RUN_WORKER: 'true', DISABLE_SCHEDULER: 'true',
+      // The child loads the whole server through tsx. tsx's disk cache (one directory for a user on a host,
+      // `<tmpdir>/tsx-<uid>`) is listed at start and searched from its first entry for every module, so the boot
+      // gets slower as that directory grows: with 161,538 files in it this import took 5.4 s on an idle host and
+      // more than the 20 s below under a full suite, against 2.0 s with the cache off. The child transforms in
+      // memory instead; nothing else of the boot changes.
+      TSX_DISABLE_CACHE: '1',
     },
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
