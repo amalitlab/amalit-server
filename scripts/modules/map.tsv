@@ -125,6 +125,8 @@ src/composition/mcp/toolError.ts	composition
 src/composition/mcp/transportBounds.ts	composition
 src/composition/mcp/transportRegistry.ts	composition
 src/composition/server.ts	composition
+src/composition/test/analyticsNeeds6873.test.ts	composition
+src/composition/test/analyticsNeedsSetup6873.test.ts	composition
 src/composition/test/__fixtures__/memoryChangeStatementOrder6153.encrypt-clean.txt	composition
 src/composition/test/__fixtures__/memoryChangeStatementOrder6153.encrypt-held-back.txt	composition
 src/composition/test/__fixtures__/memoryChangeStatementOrder6153.narrow-refused.txt	composition
@@ -273,6 +275,7 @@ src/modules/analytics/lib/usageActivityRollup2719.test.ts	analytics
 src/modules/analytics/lib/usageActivityRollup4348.test.ts	analytics
 src/modules/analytics/lib/usageRecorder.lifecycle.test.ts	analytics
 src/modules/analytics/lib/usageRecorder.ts	analytics
+src/modules/analytics/needs.ts	analytics
 src/modules/analytics/test/drainUsage.ts	analytics
 src/modules/analytics/test/migrations/usageReadFold5607.test.ts	analytics
 src/modules/auth/admin/mint-bootstrap-token.test.ts	auth
@@ -306,9 +309,11 @@ src/modules/core/lib/memoryChangeHooks.ts	core
 src/modules/core/lib/pathGlob.test.ts	core
 src/modules/core/lib/pathGlob.ts	core
 src/modules/core/lib/pruneMatchedRevision6235.test.ts	core
+src/modules/core/lib/usageWrites.ts	core
 src/modules/core/mcp/coreToolShapes.ts	core
 src/modules/platform/lib/agentListsTask.ts	platform
 src/modules/platform/lib/chatEncryption.ts	platform
+src/modules/platform/lib/requestActivity.ts	platform
 src/modules/platform/mcp/appKeySystemMemoryRead6690.test.ts	platform
 src/modules/platform/mcp/platformToolShapes.ts	platform
 src/modules/platform/needs.ts	platform

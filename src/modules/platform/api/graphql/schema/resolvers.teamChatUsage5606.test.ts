@@ -26,7 +26,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { drainNodeUsage } from '../../../../analytics/lib/usageRecorder.js';
+import { drainNodeUsage } from '../../../../core/lib/usageWrites.js';
 import { generateDataKey } from '../../../../../shared/lib/crypto.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { encryptNodeFieldsWithKey, getMemoryEncryptionInfo } from '../../../../core/lib/nodeCrypto.js';

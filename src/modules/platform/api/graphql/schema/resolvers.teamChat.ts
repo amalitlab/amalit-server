@@ -76,7 +76,8 @@ import { appTenantRowFilter } from '../../../../core/lib/auth/appIdTenant.js';
 // Spec 049 Phase 4 — the Channel row the team chat became.
 import { DEFAULT_CHANNEL_NAME, ensureChannelWithRoot } from '../../../lib/channels.js';
 import { locateTeamAgent, appNotFound, resolveAppRefConcealed, isAppGateRefusal } from '../../../lib/auth/workerRead.js';
-import { attributedRequestActivity, recordNodeWrite } from '../../../../analytics/lib/usageRecorder.js';
+import { attributedRequestActivity } from '../../../lib/requestActivity.js';
+import { nodesUsed } from '../../../../core/lib/nodeUse.js';
 import { escapePrismaLikePattern } from '../../../../core/lib/literalLocPrefix.js';
 import { nodeUrnRoundTrips, safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { mapChatSeqConflict } from '../../../../../shared/lib/prismaErrors.js';
@@ -1261,8 +1262,9 @@ async function postToChannelRoot(
   // instrumentation: `hadron_team_chat_post` created more nodes on a busy day
   // than every instrumented write tool combined, and counted for none of it.
   if (!opts.system) {
-    recordNodeWrite(
+    nodesUsed(
       ctx.db,
+      'write',
       messageLoc ? { id: messageId, loc: messageLoc, memoryId: root.memoryId } : null,
       ctx,
     );
