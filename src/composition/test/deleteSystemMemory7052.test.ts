@@ -6,18 +6,16 @@
  *   3. a caller who cannot open the memory still gets MEMORY_NOT_FOUND, and never learns it is a system memory;
  *   4. an install memory is unaffected (whoever manages the App still deletes it) — see the existing install-memory pins.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { deleteMemoryInTx } from './memoryDelete.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import { typeDefs } from '../api/graphql/schema/typeDefs.js';
+import { formatGraphQLError } from '../api/graphql/formatError.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { deleteMemoryInTx } from '../../modules/core/api/graphql/schema/memoryDelete.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const MESSAGE = 'Cannot delete an agent system memory directly. Delete the owning agent instead.';
 
