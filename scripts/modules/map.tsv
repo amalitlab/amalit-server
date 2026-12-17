@@ -3822,6 +3822,7 @@ src/shared/lib/bus/natsBusClient.ts	shared
 src/shared/lib/bus/types.ts	shared
 src/shared/lib/canonical-form-logger.test.ts	shared
 src/shared/lib/canonical-form-logger.ts	shared
+src/shared/lib/canonicalJson.test.ts	shared
 src/shared/lib/canonicalJson.ts	shared
 src/shared/lib/canonicalizeTeamJson.ts	shared
 src/shared/lib/collapseLineBreaks.test.ts	shared
