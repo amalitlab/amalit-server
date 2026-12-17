@@ -168,6 +168,7 @@ describe('App CRUD', () => {
   });
 
   it('generates an App Key with the hdr_app_ prefix', async () => {
+    await db.orgMember.upsert({ where: { organizationId_userId: { organizationId: orgA.id, userId: adminUser.id } }, create: { organizationId: orgA.id, userId: adminUser.id, role: 'ADMIN' }, update: { role: 'ADMIN' } }); // #7044: a key needs more than the platform role
     const { rawKey, key } = await resolvers.Mutation.createAppKey(
       {},
       { appRef: app.id, label: 'test-key' },
@@ -181,6 +182,7 @@ describe('App CRUD', () => {
   });
 
   it('revokes an App Key', async () => {
+    await db.orgMember.upsert({ where: { organizationId_userId: { organizationId: orgA.id, userId: adminUser.id } }, create: { organizationId: orgA.id, userId: adminUser.id, role: 'ADMIN' }, update: { role: 'ADMIN' } }); // #7044: a key needs more than the platform role
     const { key } = await resolvers.Mutation.createAppKey(
       {},
       { appRef: app.id },
