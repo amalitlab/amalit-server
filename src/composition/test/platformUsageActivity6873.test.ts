@@ -50,7 +50,8 @@ describe("platform's slot usageActivity (hadron-server#6873)", () => {
       const [root, passedArgs, passedCtx] = query.mock.calls[0]!;
       expect(root).toBeNull();
       expect(passedArgs).toBe(args);
-      expect(passedCtx).toBe(caller);
+      // A plain boolean: on a mismatch vitest would try to print the database client inside the context.
+      expect(passedCtx === caller, "the context handed on is the caller's own object").toBe(true);
       expect(out).toBe(answer);
     } finally {
       query.mockRestore();
@@ -102,7 +103,8 @@ describe('the dashboard widget USAGE_ACTIVITY asks through the slot (hadron-serv
       expect(guarded).toEqual(['MONTH']);
       expect(query).toHaveBeenCalledTimes(1);
       const [args, passedCtx] = query.mock.calls[0] as unknown as [Record<string, unknown>, Context];
-      expect(passedCtx).toBe(caller);
+      // A plain boolean: on a mismatch vitest would try to print the database client inside the context.
+      expect(passedCtx === caller, "the context handed on is the caller's own object").toBe(true);
       expect(args).toMatchObject({ bucket: 'MONTH', memoryRefs: ['m1', 'm2'], timeZone: 'Europe/Berlin' });
       expect(new Date(args.to as string).getTime() - new Date(args.from as string).getTime()).toBe(30 * 86_400_000);
       expect(data[0].data).toEqual({ windowDays: 30, buckets: [{ date: '2026-12-17', reads: 2, writes: 0 }] });

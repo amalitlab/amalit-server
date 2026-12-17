@@ -294,6 +294,49 @@ platformNeeds.provide('usageActivity', 'analytics', () => ({
   isBucketSize: isUsageActivityBucketSize,
 }));
 
+// `platform`'s six slots of `team` (`platform/needs.ts`, "The six slots of `team`"), under the composition's name.
+// Each loads `team`'s file on the call and hands over its functions as they are, as the composition does
+// (`hooks.ts`, `providePlatformNeeds`); the slots answer with a promise for this reason.
+platformNeeds.provide('stopSignals', 'team', async () => {
+  const state = await import('../../modules/team/lib/stopSignals/state.js');
+  const lifecycle = await import('../../modules/team/lib/stopSignals/lifecycle.js');
+  return {
+    lockStopFence: state.lockStopFence, appStopSignalLive: state.appStopSignalLive,
+    reconcileStopCoverage: lifecycle.reconcileStopCoverage,
+  };
+});
+platformNeeds.provide('workerResets', 'team', async () => {
+  const m = await import('../../modules/team/lib/contextReset/contextReset.js');
+  return { isWorkerResetting: m.isWorkerResetting };
+});
+platformNeeds.provide('launchGrants', 'team', async () => {
+  const m = await import('../../modules/team/lib/hostOperations/launch.js');
+  return { loadLiveGrant: m.loadLiveGrant, sameHold: m.sameHold, consumeGrant: m.consumeGrant, failOperation: m.failOperation };
+});
+platformNeeds.provide('generatedTickers', 'team', async () => {
+  const templates = await import('../../modules/team/lib/tickers/agentTickerTemplates.js');
+  const ticker = await import('../../modules/team/api/graphql/schema/resolvers.ticker.js');
+  return {
+    lockAppTickers: ticker.lockAppTickers, lockAgentTemplates: templates.lockAgentTemplates,
+    planGeneratedTickers: templates.planGeneratedTickers,
+    instantiateAgentTickerTemplates: templates.instantiateAgentTickerTemplates,
+    endGeneratedTickersForWorker: templates.endGeneratedTickersForWorker,
+    enumReasons: ticker.enumReasons, alarmReasonsOf: ticker.alarmReasonsOf,
+    GeneratedTickerLimitError: templates.GeneratedTickerLimitError,
+    GeneratedAgentNotInstalledError: templates.GeneratedAgentNotInstalledError,
+    GeneratedTickerNameTakenError: templates.GeneratedTickerNameTakenError,
+    GeneratedNameTooLongError: templates.GeneratedNameTooLongError,
+  };
+});
+platformNeeds.provide('roleRepoAffinity', 'team', async () => {
+  const m = await import('../../modules/team/api/graphql/schema/resolvers.teamRole.js');
+  return { loadAppRepoAffinity: m.loadAppRepoAffinity };
+});
+platformNeeds.provide('workerTerminal', 'team', async () => {
+  const m = await import('../../modules/team/lib/workerTerminal.js');
+  return { workerTerminalView: (stored) => m.workerTerminalView(stored as Parameters<typeof m.workerTerminalView>[0]) };
+});
+
 // `analytics`' slot `requestCountsAsActivity` (`analytics/needs.ts`), under the composition's name. It loads
 // `platform`'s judgment on the call, never here: tests replace the session files it reads with `vi.mock`, and a module
 // this file imports is evaluated before a test's mocks apply (the header above).

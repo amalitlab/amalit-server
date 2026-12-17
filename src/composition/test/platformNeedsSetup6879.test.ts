@@ -6,7 +6,7 @@
  * run without loading the server still learns which tools exist. The setup's filler loads the tool list when it is
  * first asked, not when the setup file is imported, which is why the slot answers with a promise.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { platformNeeds } from '../../modules/platform/needs.js';
 
 describe("the test setup fills platform's slot runTools", () => {
@@ -20,6 +20,62 @@ describe("the test setup fills platform's slot runTools", () => {
     const { isBucketSize } = platformNeeds.use('usageActivity')();
     expect(['DAY', 'WEEK', 'MONTH'].map((v) => isBucketSize(v))).toEqual([true, true, true]);
     expect(['day', 'DROP TABLE nodes', '__proto__', 7, null].map((v) => isBucketSize(v))).toEqual([false, false, false, false, false]);
+  });
+
+  it("and its usageActivity filler runs analytics' query with the caller's own context and arguments, the same objects", async () => {
+    const { usageQueries } = await import('../../modules/analytics/api/graphql/schema/resolvers.query.usage.js');
+    const answer = [{ bucketStart: 'x' }];
+    const spy = vi.spyOn(usageQueries, 'usageActivity').mockResolvedValue(answer as never);
+    try {
+      const args = { from: '2026-12-01T00:00:00.000Z', memoryRefs: ['hrn:mem:acme:notes'] };
+      const ctx = { userId: 'the-caller' } as never;
+      await expect(platformNeeds.use('usageActivity')().query(args, ctx)).resolves.toBe(answer);
+      expect(spy).toHaveBeenCalledTimes(1);
+      const [parent, passedArgs, passedCtx] = spy.mock.calls[0]!;
+      expect(parent).toBeNull();
+      expect(passedArgs).toBe(args);
+      expect(passedCtx === ctx, "the context handed on is the caller's own object").toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("and platform's six slots of team under team's name, with team's own functions (hadron-server#6883)", async () => {
+    const state = await import('../../modules/team/lib/stopSignals/state.js');
+    const lifecycle = await import('../../modules/team/lib/stopSignals/lifecycle.js');
+    const resets = await import('../../modules/team/lib/contextReset/contextReset.js');
+    const launch = await import('../../modules/team/lib/hostOperations/launch.js');
+    const templates = await import('../../modules/team/lib/tickers/agentTickerTemplates.js');
+    const ticker = await import('../../modules/team/api/graphql/schema/resolvers.ticker.js');
+    const teamRole = await import('../../modules/team/api/graphql/schema/resolvers.teamRole.js');
+    const terminal = await import('../../modules/team/lib/workerTerminal.js');
+    for (const slot of ['stopSignals', 'workerResets', 'launchGrants', 'generatedTickers', 'roleRepoAffinity', 'workerTerminal'] as const) {
+      expect(platformNeeds.providers()[slot], slot).toEqual(['team']);
+    }
+    const same = (record: object, own: Record<string, unknown>) => {
+      expect(Object.keys(record).sort()).toEqual(Object.keys(own).sort());
+      for (const [member, fn] of Object.entries(own)) expect((record as Record<string, unknown>)[member], member).toBe(fn);
+    };
+    same(await platformNeeds.use('stopSignals')(), {
+      lockStopFence: state.lockStopFence, appStopSignalLive: state.appStopSignalLive, reconcileStopCoverage: lifecycle.reconcileStopCoverage,
+    });
+    same(await platformNeeds.use('workerResets')(), { isWorkerResetting: resets.isWorkerResetting });
+    same(await platformNeeds.use('launchGrants')(), {
+      loadLiveGrant: launch.loadLiveGrant, sameHold: launch.sameHold, consumeGrant: launch.consumeGrant, failOperation: launch.failOperation,
+    });
+    same(await platformNeeds.use('generatedTickers')(), {
+      lockAppTickers: ticker.lockAppTickers, lockAgentTemplates: templates.lockAgentTemplates,
+      planGeneratedTickers: templates.planGeneratedTickers, instantiateAgentTickerTemplates: templates.instantiateAgentTickerTemplates,
+      endGeneratedTickersForWorker: templates.endGeneratedTickersForWorker,
+      enumReasons: ticker.enumReasons, alarmReasonsOf: ticker.alarmReasonsOf,
+      GeneratedTickerLimitError: templates.GeneratedTickerLimitError, GeneratedAgentNotInstalledError: templates.GeneratedAgentNotInstalledError,
+      GeneratedTickerNameTakenError: templates.GeneratedTickerNameTakenError, GeneratedNameTooLongError: templates.GeneratedNameTooLongError,
+    });
+    same(await platformNeeds.use('roleRepoAffinity')(), { loadAppRepoAffinity: teamRole.loadAppRepoAffinity });
+    const { workerTerminalView } = await platformNeeds.use('workerTerminal')();
+    const stored = { host: { id: 'h1', label: 'host one' }, status: 'idle', prompt: 'empty', reason: null, lastTurnAt: null, checkedAt: '2026-12-17T09:01:00.000Z', reportedAt: '2026-12-17T09:01:05.000Z' };
+    expect(workerTerminalView(stored)).toEqual(terminal.workerTerminalView(stored as never));
+    expect(workerTerminalView(null)).toBeNull();
   });
 
   it("with the server's tool list: the always-on tools, a known name's definition, and the unknown names", async () => {

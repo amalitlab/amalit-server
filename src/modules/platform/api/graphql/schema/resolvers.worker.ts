@@ -34,19 +34,18 @@ import { previewServedBootPrompt, readRecordedRevisionContent, recordServedPromp
 import { tierOf } from '../../../lib/family.js';
 import { appWorkerActivity, loadWorkersActivity, queryWorkerActivity, type WorkerActivity } from '../../../lib/workerActivity.js';
 import { workerRunRecordOf, type WorkerRunRecord } from '../../../../proj/lib/agentTasks/runSettings.js';
-import { appStopSignalLive, lockStopFence } from '../../../../team/lib/stopSignals/state.js';
-import { reconcileStopCoverage } from '../../../../team/lib/stopSignals/lifecycle.js';
+// `team`'s stop signals, tickers, role repositories and terminal view, asked through `platform`'s slots
+// (`platform/needs.ts`).
+import {
+  appStopSignalLive, endGeneratedTickersForWorker, instantiateAgentTickerTemplates, loadAppRepoAffinity, lockAgentTemplates,
+  lockAppTickers, lockStopFence, planGeneratedTickers, reconcileStopCoverage, workerTerminalView,
+} from '../../../lib/workerWriteNeeds.js';
+import { platformNeeds } from '../../../needs.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { GraphQLError } from 'graphql';
 import { WORKER_SIGNATURE_DEFAULTS, normalizeWorkerSignature, withWorkerSignatures } from '../../../lib/workerSignature.js';
 import { safeEntityUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { assertWorkerNameNotConfusable, castNameCaseWarning, lockWorkerNames } from '../../../lib/workerName.js';
-import {
-  GeneratedNameTooLongError, GeneratedTickerLimitError, GeneratedTickerNameTakenError,
-  endGeneratedTickersForWorker, instantiateAgentTickerTemplates, planGeneratedTickers,
-  GeneratedAgentNotInstalledError, lockAgentTemplates,
-} from '../../../../team/lib/tickers/agentTickerTemplates.js';
-import { lockAppTickers, enumReasons, alarmReasonsOf } from '../../../../team/api/graphql/schema/resolvers.ticker.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
@@ -101,7 +100,6 @@ import type { AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors
 import { appendWorkerCastEvent, appendWorkerCastingEvent, appendWorkerDeletedEvent, appendWorkerRenamedEvent, appendWorkerRetiredEvent, eventActor } from '../../../../proj/lib/agentTasks/events.js';
 import { assertCastable, provisionCastGrants, requireWorkerAgentRole, workerAgentNotInstalled } from '../../../lib/workerCasting.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
-import { workerTerminalView, type StoredWorkerTerminal } from '../../../../team/lib/workerTerminal.js';
 import {
   type Context,
   requireOrgRole,
@@ -1025,7 +1023,10 @@ async function resolveCastTarget(ctx: Context, args: CastArgs, expectedAgentId?:
 }
 
 /** The typed refusal for a failure while a cast generates its tickers (#2024); anything else is not ours. */
-function generatedTickerRefusal(e: unknown): GraphQLError | null {
+async function generatedTickerRefusal(e: unknown): Promise<GraphQLError | null> {
+  const {
+    GeneratedTickerLimitError, GeneratedAgentNotInstalledError, GeneratedTickerNameTakenError, GeneratedNameTooLongError,
+  } = await platformNeeds.use('generatedTickers')();
   if (e instanceof GeneratedTickerLimitError) {
     return new GraphQLError(
       `${e.message} Delete a ticker, or ask whoever manages the App to raise the limit; nothing was cast.`,
@@ -1205,7 +1206,7 @@ export const workerMutations = {
                 appId, agentId: agent.id, worker: castWorkerRow, createdBy: ctx.userId ?? null,
               });
             } catch (e) {
-              throw generatedTickerRefusal(e) ?? e;
+              throw (await generatedTickerRefusal(e)) ?? e;
             }
             return castWorkerRow;
           }, { lockMode: 'exclusive', timeout: 30_000, afterLock: async tx => {
@@ -1966,7 +1967,7 @@ export const workerMutations = {
           appId: app.id, agentId: agent.id, worker: { id: worker.id, name: locked.name }, createdBy: ctx.userId ?? null,
         });
       } catch (e) {
-        throw generatedTickerRefusal(e) ?? e;
+        throw (await generatedTickerRefusal(e)) ?? e;
       }
       await appendWorkerCastingEvent(tx, {
         appId: app.id, actor: admission.kind === 'instructed-worker' ? {userId:admission.userId,workerId:admission.workerId,agentId:admission.agentId} : eventActor(ctx.userId), workerId: worker.id,
@@ -2372,10 +2373,11 @@ export const workerQueries = {
       try {
         tickers = await planGeneratedTickers(ctx.db as unknown as Prisma.TransactionClient, { appId, agentId: agent.id, workerName: name });
       } catch (e) {
-        throw generatedTickerRefusal(e) ?? e;
+        throw (await generatedTickerRefusal(e)) ?? e;
       }
 
       await appendStaffingInstructionClaim(tx, { appId, admission, operation: 'worker.preview', agentId: agent.id });
+      const { enumReasons, alarmReasonsOf } = await platformNeeds.use('generatedTickers')();
       return {
         name,
         role: workerRole,
@@ -3268,10 +3270,8 @@ export const workerFieldResolvers = {
     ): Promise<string[]> => {
       if (!worker.role) return [];
       if (!(await maySeeWorkerInternals(ctx, worker.appId))) return [];
-      // LAZY import: resolvers.teamRole imports this module (withRoleWriteLock,
-      // locateTeamAgent), so a static import would close the cycle. Same shape
-      // as the teamChat locator below.
-      const { loadAppRepoAffinity } = await import('../../../../team/api/graphql/schema/resolvers.teamRole.js');
+      // `team`'s read, through `platform`'s slot `roleRepoAffinity` (`platform/needs.ts`). Before the slot this
+      // was a lazy import of resolvers.teamRole, which imports this module (withRoleWriteLock, locateTeamAgent).
       // Memoize only inside a QUERY. In a mutation the same request can write
       // the roles this answer derives from, and a request-scoped memo over
       // writable data is stale by construction — so a mutation pays the
@@ -3534,7 +3534,7 @@ export const workerFieldResolvers = {
     terminal: async (worker: { appId: string; terminal?: unknown }, _: unknown, ctx: Context) => {
       if (!worker.terminal) return null;
       if (!(await maySeeWorkerInternals(ctx, worker.appId))) return null;
-      return workerTerminalView(worker.terminal as StoredWorkerTerminal);
+      return workerTerminalView(worker.terminal);
     },
     /**
      * The role-agent behind the casting — behind Query.agent's OWN read gate

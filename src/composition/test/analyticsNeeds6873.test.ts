@@ -112,7 +112,7 @@ describe('the requests that can count as session activity (cor:agt:020:03)', () 
       // A call of the judgment, not its declaration.
       const calls = (text.match(/(?<!function )\battributedRequestActivity\(/g) ?? []).length;
       if (calls > 0) direct[name] = calls;
-      if (/from '[^']*\/requestActivity\.js'|import\('[^']*\/requestActivity\.js'\)/.test(text)) importers.push(name);
+      if (/from ['"][^'"]*\/requestActivity\.js['"]|import\(['"][^'"]*\/requestActivity\.js['"]\)/.test(text)) importers.push(name);
       const reads = (text.match(/use\('requestCountsAsActivity'\)/g) ?? []).length;
       if (reads > 0) throughSlot[name] = reads;
     }
@@ -128,7 +128,11 @@ describe('the requests that can count as session activity (cor:agt:020:03)', () 
     expect(throughSlot).toEqual({ 'modules/analytics/lib/usageRecorder.ts': 1 });
     // A call under another name needs the function imported first, so the importers are fixed too: the three callers
     // above and the composition, which hands the function to the slot.
-    expect(importers.sort()).toEqual([
+    expect(
+      importers.sort(),
+      'A file that imports platform/lib/requestActivity.js can decide what counts as session activity (cor:agt:020:03). '
+        + 'A new one is listed here with its reason; a module that may not import platform asks through the slot requestCountsAsActivity.',
+    ).toEqual([
       'composition/hooks.ts',
       'modules/billing/lib/metering/index.ts',
       'modules/platform/api/graphql/schema/resolvers.mutation.session.ts',
