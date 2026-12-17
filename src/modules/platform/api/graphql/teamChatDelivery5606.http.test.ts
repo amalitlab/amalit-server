@@ -37,8 +37,6 @@ import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composi
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 let server: Server;
 let baseUrl: string;

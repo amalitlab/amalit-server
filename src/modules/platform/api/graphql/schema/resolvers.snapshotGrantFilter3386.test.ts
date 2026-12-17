@@ -11,7 +11,6 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { registerAutomationTeamSnapshotGrantTools } from '../../../../proj/mcp/automationTeamSnapshotGrantTools.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const Q = resolvers.Query as any;
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 beforeAll(() => server.start()); afterAll(() => server.stop());
