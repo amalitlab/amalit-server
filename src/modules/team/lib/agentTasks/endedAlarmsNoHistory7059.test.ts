@@ -179,6 +179,20 @@ describe('#7059: the answers are the ones before the split', () => {
     expect([...(await endedAlarmEpisodeInstants(db, alarms, now)).keys()].sort()).toEqual([...ended].sort());
   });
 
+  it('an open task the evaluator no longer loads (it ended between the two reads) is unknown, not ended', async () => {
+    const alarms = await everyRule((label) => label === 'not-started moved');
+    expect((await endedAlarmEpisodes(db, alarms, now)).size).toBe(1);
+    let reads = 0;
+    const agentTask = new Proxy(db.agentTask, {
+      get: (model, method) => method === 'findMany'
+        ? (args: any) => (++reads === 1 ? model.findMany(args) : Promise.resolve([]))
+        : (model as any)[method],
+    });
+    const raced = new Proxy(db, { get: (target, prop) => (prop === 'agentTask' ? agentTask : (target as any)[prop]) }) as PrismaClient;
+    expect((await endedAlarmEpisodes(raced, alarms, now)).size).toBe(0);
+    expect(reads).toBe(2);
+  });
+
   it('the roster holds the lead to the running alarms only, and the metrics count their assignees overdue', async () => {
     const alarms = await everyRule();
     const running = alarms.filter((a) => a.label.endsWith('running'));
