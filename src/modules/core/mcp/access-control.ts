@@ -933,9 +933,12 @@ export async function getAccessibleMemoryIds(
       select: { id: true },
     });
     const workerIds = await memoryAccessRules().workingMemoryReach.reach({ db, caller: auth });
+    // #6352: the filter above leaves out other people's personal memories, so a share with this caller comes in here, as
+    // it does for every other caller below (readableSharedMemoryIds is already decided by the row gate).
+    const sharedIds = await readableSharedMemoryIds(db, auth);
     const candidates = [...new Set([...all.map((memory) => memory.id), ...workerIds])];
     const readable = await filterReadableMemoryIds(db, auth, candidates);
-    return candidates.filter((id) => readable.has(id));
+    return [...new Set([...candidates.filter((id) => readable.has(id)), ...sharedIds])];
   }
 
   // Per D-2026-05-21-003 advisory branch: when no active App is selected

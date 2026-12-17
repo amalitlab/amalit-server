@@ -19,7 +19,7 @@ import { reservedJsonKeyRefusal, refusalResult, toolErrorResult, urnRefusalResul
 import { federationRefusalOf } from '../../modules/fed/lib/federationRefusal.js';
 import { textResult } from '../../shared/mcp/textResult.js';
 import { SHAPE_HADRON_RUN_ACTION, SHAPE_HADRON_GET_RUN, SHAPE_HADRON_RUN_TASK } from '../../modules/platform/mcp/platformToolShapes.js';
-import { canReadMemory, filterReadableMemoryIds, getAccessibleMemoryIds, getMemoryAccess, readableSharedMemoryIds } from '../../modules/core/mcp/access-control.js';
+import { canReadMemory, filterReadableMemoryIds, getAccessibleMemoryIds, getMemoryAccess } from '../../modules/core/mcp/access-control.js';
 import { assembleRunNodePrompt } from '../../modules/platform/lib/runNodeRender.js';
 import { usageActionArgs } from '../../modules/platform/lib/templateArgs.js';
 import { foreignIncludeReader } from '../../modules/core/lib/includes/foreignIncludeReader.js';
@@ -412,16 +412,6 @@ export function registerRunTools(server: McpServer, deps: RunToolsDeps): void {
         select: { id: true, urn: true, name: true },
       });
       for (const m of own) byId.set(m.id, m);
-    }
-    // #6352: an admin's "see all" above leaves out other people's personal memories, so a share comes in here
-    // (for everyone else getAccessibleMemoryIds already holds it); the batch gate below decides it as every row.
-    if (ids === null) {
-      const shared = await readableSharedMemoryIds(db, auth);
-      if (shared.length > 0) {
-        for (const m of await db.memory.findMany({ where: { id: { in: shared }, deletedAt: null }, select: { id: true, urn: true, name: true } })) {
-          byId.set(m.id, m);
-        }
-      }
     }
     // The queries above deliberately over-select so their indexed predicates
     // remain cheap. Ownership is only one part of the real gate: an App-scoped
