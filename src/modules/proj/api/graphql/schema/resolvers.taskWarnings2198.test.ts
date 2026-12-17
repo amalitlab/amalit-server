@@ -23,7 +23,6 @@ import {
   MAX_WARNINGS_PER_OPERATION, MAX_WARNINGS_PER_RESPONSE, type TaskWarning, type TaskWarningCode,
 } from './resolvers.taskWarnings.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const hooks: { afterCommit: (() => Promise<void>) | null } = { afterCommit: null };
 vi.mock('../../../../team/lib/hostOperations/launch.js', async (orig) => ({
   ...(await orig<typeof import('../../../../team/lib/hostOperations/launch.js')>()),
@@ -32,7 +31,6 @@ vi.mock('../../../../team/lib/hostOperations/launch.js', async (orig) => ({
     return (await orig<typeof import('../../../../team/lib/hostOperations/launch.js')>()).launchForAssignment(...(a as [never, never]));
   },
 }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const M = resolvers.Mutation as any;
 

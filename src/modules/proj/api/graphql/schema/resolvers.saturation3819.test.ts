@@ -3,7 +3,7 @@
  * saturation on the utilization read, the saturation episode, its evaluator, one alarm per episode, and its acknowledgement.
  * Slice 2 (#4777: the wake-roles list and the wake) is not built here: no wake is pinned.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { createServer as httpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { randomBytes } from 'node:crypto';
@@ -17,7 +17,6 @@ import { purgeMatchOutcomes, recordMatchOutcome, type MatchOutcomeKind } from '.
 import type { Requirements } from '../../../lib/agentTasks/matcher.js';
 import { taskStallTick } from '../../../jobs/taskStallEvaluator.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;

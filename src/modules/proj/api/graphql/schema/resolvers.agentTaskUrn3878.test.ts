@@ -16,8 +16,6 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { seedScheduledRun, setTeamSnapshotGrant } from '../../../../platform/test/teamReadRun.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 // A fault inside the urn field's compose step (#2975: only a compose refusal may read as null), switchable per test.
 // #3950: injected at the URN composer the served-URN helper reaches across a module boundary (servedAgentTaskUrn ->
 // agentTaskUrn -> composeAgentTaskUrnV2), so the real field path is what is faulted.

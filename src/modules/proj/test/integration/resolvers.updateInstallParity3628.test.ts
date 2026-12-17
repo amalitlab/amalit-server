@@ -11,7 +11,6 @@ import { taskWarningsPlugin } from '../../api/graphql/taskWarningsPlugin.js';
 import { includePinWarningsFor } from '../../../core/lib/includes/plainPinWarnings.js';
 import { publishNodeWritten } from '../../../core/lib/events/nodeWritten.js';
 vi.mock('../../../core/lib/events/nodeWritten.js', () => ({ publishNodeWritten: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 beforeEach(async () => { await cleanDb(db); vi.mocked(publishNodeWritten).mockClear(); });
 

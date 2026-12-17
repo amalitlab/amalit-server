@@ -4,7 +4,7 @@
  * The install-create writer runs in a held transaction whose context is a copy of the request's; response-only
  * warnings are keyed by the exact request Context, so the create door must hand the outer one through.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAgentOrgGrant, createDbAppMember } from '../../../../shared/test/helpers.js';
@@ -16,7 +16,6 @@ import { includePinWarningsFor } from '../../../core/lib/includes/plainPinWarnin
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 beforeEach(async () => { await cleanDb(db); });
 

@@ -1,5 +1,5 @@
 /** #2063 P4: advice requires the writer's own history read, never a privileged probe. */
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -14,7 +14,6 @@ import { taskWarningsPlugin } from '../../api/graphql/taskWarningsPlugin.js';
 import { ApolloServer } from '@apollo/server';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import * as warnings from '../../../core/lib/includes/plainPinWarnings.js';
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 let userId: string;
 let memoryId: string;
 const ctx = (id = userId): Context => ({ db, userId: id, roles: ['READER'] });
