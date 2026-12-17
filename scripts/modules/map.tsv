@@ -321,6 +321,7 @@ src/modules/platform/lib/hostId.ts	platform
 src/modules/platform/lib/hostKeyNeeds.ts	platform
 src/modules/platform/lib/needsCalls.ts	platform
 src/modules/platform/lib/requestActivity.ts	platform
+src/modules/platform/lib/webFetchUserAgent7110.test.ts	platform
 src/modules/platform/lib/workerHandoff.test.ts	platform
 src/modules/platform/lib/workerHandoff.ts	platform
 src/modules/platform/lib/workerWriteNeeds.ts	platform
@@ -442,6 +443,7 @@ src/modules/auth/auth/loginEvidence.ts	auth
 src/modules/auth/auth/loopbackRedirect.ts	auth
 src/modules/auth/auth/loopbackRedirect5508.fixture.ts	auth
 src/modules/auth/auth/loopbackRedirect5508.test.ts	auth
+src/modules/auth/auth/mailAddresses7110.test.ts	auth
 src/modules/auth/auth/oauth.base-url.test.ts	auth
 src/modules/auth/auth/oauth.metadata.test.ts	auth
 src/modules/auth/auth/oauth.ts	auth
@@ -1564,6 +1566,8 @@ src/shared/lib/lockSet.ts	shared
 src/shared/lib/needs.test.ts	shared
 src/shared/lib/needs.ts	shared
 src/shared/lib/naiveUtc.ts	shared
+src/shared/lib/ownAddresses.test.ts	shared
+src/shared/lib/ownAddresses.ts	shared
 src/shared/lib/pendingUsageWrites.ts	shared
 src/shared/lib/taskUsedScope.ts	shared
 src/shared/lib/urnEmit.action2610.test.ts	shared
