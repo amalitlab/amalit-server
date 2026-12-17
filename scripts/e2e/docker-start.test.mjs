@@ -94,6 +94,7 @@ test('the server runs on jemalloc and no boot step does', t => {
   assert.equal(run.calls.at(-1)[4], run.lib);
   assert(run.calls.slice(0, -1).every(row => row[4] === 'unset'), 'a boot step was preloaded');
   assert.match(run.stdout, /^server\.allocator=jemalloc$/m);
+  assert.doesNotMatch(run.stderr, /server\.allocator/, 'an unset SERVER_ALLOCATOR is the normal case and warns of nothing');
 });
 test('SERVER_ALLOCATOR=system turns jemalloc off without a rebuild', t => {
   const run = boot(t, { jemalloc: true, allocator: 'system' });
