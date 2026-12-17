@@ -27,6 +27,16 @@ export function isEmailSenderConfigured(): boolean {
 }
 
 /**
+ * The sender of every mail this server sends (#7110). No default: an address on a domain the operator does not own is
+ * refused by the provider or, worse, sent in somebody else's name.
+ */
+export function mailSender(): string {
+  const sender = process.env.EMAIL_FROM?.trim();
+  if (!sender) throw new Error('EMAIL_FROM env var is required');
+  return sender;
+}
+
+/**
  * #3047 (same class as #3012 item 1): send one message and require the provider's acknowledgement. A THROWN SDK error's
  * message is free text that can name the recipient (a network error does), and these errors reach the fault log, Sentry
  * and the deletion-notice job's console.error, so only the thrown error's name is kept. A refusal the SDK RESOLVES goes
@@ -49,9 +59,8 @@ async function sendAcked(message: Parameters<Resend['emails']['send']>[0]): Prom
  * audit record, not something the notice discloses. Throws when the provider refuses, so the caller can count a try.
  */
 export async function sendAccountDeletionNotice(to: string): Promise<void> {
-  const fromAddress = process.env.EMAIL_FROM || 'Hadron <noreply@hadrongraph.io>';
   await sendAcked({
-    from: fromAddress,
+    from: mailSender(),
     to,
     subject: 'Your Hadron account was deleted',
     html: '<p>A Hadron administrator deleted your account, and your data was erased.</p>' +
@@ -347,6 +356,8 @@ export async function sendMagicLink(
    *  a different browser), so a browser binding is impossible by design. */
   returnTo?: string,
 ): Promise<void> {
+  // Before the token is written: without a sender its link can never be delivered.
+  const fromAddress = mailSender();
   const token = crypto.randomBytes(32).toString('hex');
   const expiresAt = new Date(Date.now() + TOKEN_EXPIRY_MINUTES * 60 * 1000);
 
@@ -364,8 +375,6 @@ export async function sendMagicLink(
   let verifyUrl = `${baseUrl}/auth/email/verify?token=${token}`;
   if (redirect) verifyUrl += `&redirect=${encodeURIComponent(redirect)}`;
   if (returnTo) verifyUrl += `&return_to=${encodeURIComponent(returnTo)}`;
-
-  const fromAddress = process.env.EMAIL_FROM || 'Hadron <noreply@hadrongraph.io>';
 
   // #2988: the SDK resolves a refused send as `{ data: null, error }`; an unchecked await reported it as sent.
   // Throwing lets both callers answer a fault, and the token that can no longer be delivered is removed.
@@ -423,9 +432,8 @@ function logMagicLinkSend(
  * the leg and signs the person in to nothing, so the text says so rather than "sign in".
  */
 export async function sendCeremonySignInLink(to: string, verifyUrl: string): Promise<void> {
-  const fromAddress = process.env.EMAIL_FROM || 'Hadron <noreply@hadrongraph.io>';
   await sendAcked({
-    from: fromAddress,
+    from: mailSender(),
     to,
     subject: 'Confirm it is you, to manage your Hadron passkeys',
     html: `
@@ -475,8 +483,7 @@ export function passkeyNoticeEmail(n: PasskeyNoticeContent): { subject: string; 
 /** Send a registration notice. Throws when the provider refuses, so the caller can count a try. */
 export async function sendPasskeyRegisteredNotice(to: string, n: PasskeyNoticeContent): Promise<void> {
   const { subject, html } = passkeyNoticeEmail(n);
-  const fromAddress = process.env.EMAIL_FROM || 'Hadron <noreply@hadrongraph.io>';
-  await sendAcked({ from: fromAddress, to, subject, html });
+  await sendAcked({ from: mailSender(), to, subject, html });
 }
 
 export async function verifyMagicLink(

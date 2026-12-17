@@ -236,22 +236,20 @@ import {
 } from '../../modules/platform/mcp/platformToolShapes.js';
 export { EDGE_DESCRIPTION_DOC };
 
-// Spec 025-oauth-for-mcp / research §R-6: error_description in the
-// 409 multi-App response links to a docs page that explains the
-// situation + (eventually) lists the App-identification regimes
-// added by the sibling spec 02X-app-identification-regimes. The
-// page doesn't exist yet (T056 in Polish phase); the URL is
-// env-overrideable so docs reorganization doesn't require a code
-// change.
 /**
  * #6070: `hadron_start_session`'s refusal when its `app` argument and the session the request names (X-Hadron-Session,
  * sessionless) are in different Apps (cor:acl:020:01: two references that disagree are refused with both named).
  */
 export const SESSION_APP_CONFLICT = 'session_app_conflict';
 
-const MULTIPLE_APPS_DOCS_URL =
-  process.env.HADRON_MULTIPLE_APPS_DOCS_URL ??
-  'https://hadronmemory.com/docs/auth/multiple-apps-resolved';
+/**
+ * The way out that the more-than-one-App refusal names. It links a page about App selection only where the operator has
+ * configured one (`HADRON_MULTIPLE_APPS_DOCS_URL`); the server knows no docs host of its own (#7110).
+ */
+function multipleAppsWayOut(): string {
+  const docsUrl = process.env.HADRON_MULTIPLE_APPS_DOCS_URL?.trim();
+  return `${docsUrl ? `See ${docsUrl} for guidance. Or call` : 'Call'} hadron_list_apps to see your accessible Apps and hadron_set_active_app to pick one.`;
+}
 import {
   canReadMemory,
   canWriteToMemory,
@@ -1493,7 +1491,7 @@ export function createMcpServerInstance(
       // continues to work even when the legacy spec-025 HTTP 409 path is
       // gone.
       const message =
-        `User has more than one Hadron App; this MCP client does not support App selection. See ${MULTIPLE_APPS_DOCS_URL} for guidance. Or call hadron_list_apps to see your accessible Apps and hadron_set_active_app to pick one.` +
+        `User has more than one Hadron App; this MCP client does not support App selection. ${multipleAppsWayOut()}` +
         (isReconnect ? RECONNECT_NOTE : '');
       mcpLog('warn', 'multiple_apps_resolved_fallthrough', {
         userId: auth.userId,

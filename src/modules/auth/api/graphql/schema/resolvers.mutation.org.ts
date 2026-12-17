@@ -993,8 +993,9 @@ export const orgMutations = {
       { name, email, message }: { name: string; email: string; message: string },
     ) => {
       const apiKey = process.env.RESEND_API_KEY;
-      if (!apiKey) throw new Error('Email service not configured');
-      const contactEmail = process.env.CONTACT_EMAIL ?? 'info@baragaun.com';
+      const sender = process.env.EMAIL_FROM?.trim();
+      const contactEmail = process.env.CONTACT_EMAIL?.trim();
+      if (!apiKey || !sender || !contactEmail) throw new Error('Email service not configured');
 
       await fetch('https://api.resend.com/emails', {
         method: 'POST',
@@ -1003,7 +1004,7 @@ export const orgMutations = {
           Authorization: `Bearer ${apiKey}`,
         },
         body: JSON.stringify({
-          from: 'Hadron <noreply@hadronmemory.com>',
+          from: sender,
           to: contactEmail,
           subject: `Contact from ${name}`,
           text: `New contact form submission:\n\nFrom: ${name} <${email}>\n\n${message}`,
