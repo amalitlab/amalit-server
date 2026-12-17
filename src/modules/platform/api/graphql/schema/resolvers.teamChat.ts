@@ -38,7 +38,7 @@ import { requireWorkerReadAccess } from '../../../lib/auth/workerRead.js';
 //   mentions       — lowercased mention tokens extracted server-side at write
 //   replyToSeq     — the seq this message replies to (also a `replies-to` edge)
 import { GraphQLError, type GraphQLResolveInfo } from 'graphql';
-import { selectsField } from '../../../../../composition/api/graphql/selectsField.js';
+import { selectsField } from '../../../../../shared/lib/selectsField.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import type { InputJsonValue } from '../../../../../generated/prisma/runtime/library.js';
 import { generateId } from '../../../../../shared/lib/id.js';

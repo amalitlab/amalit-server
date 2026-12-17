@@ -67,7 +67,7 @@ import { requireSecretReadClientIssuer } from '../../../lib/secrets/readClientIs
 import { generateId } from '../../../../../shared/lib/id.js';
 import { revealWithReadClient } from '../../../lib/secrets/readClientReveal.js';
 import { myReadClients, readClientPages, readClientViewer, type ReadClientPageRequest } from '../../../lib/secrets/readClientList.js';
-import { tickBatch } from '../../../../team/api/graphql/schema/tickBatch.js';
+import { tickBatch } from '../../../../core/api/graphql/schema/tickBatch.js';
 
 function badInput(message: string): GraphQLError {
   return new GraphQLError(message, { extensions: { code: 'BAD_USER_INPUT' } });

@@ -585,7 +585,14 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // else. An App is named only when the caller may see it; any other row has `app: null` and its attacher withheld. Every row carries an opaque
 // `linkHandle`, and `detachMemoryFromApp` takes it as `linkHandle: String` in place of `appRef` (exactly one of the two, else
 // BAD_USER_INPUT; `appRef` is now optional in the SDL, its behaviour unchanged). No migration.
-export const HADRON_SERVER_VERSION = '0.97.0';
+// 0.98.0 — BREAKING (SDL removal, no alias) (#271, Holger's answer A to QJB, 2026-12-15): `Query.agentAIConfig`,
+// `Query.appAIConfig` and `Mutation.updateAgentAIConfig` are removed. A client that still sends one gets a GraphQL
+// validation error. Read a credential with `resolveAIConfig` and write one with `createAiServiceConfig` /
+// `updateAiServiceConfig`. These are not drop-in: `resolveAIConfig` walks App, Agent, Org, then server rather than
+// reading one row, and throws `NoAiConfigAvailableError` where the old reads answered null; the two writers create
+// and update separately where `updateAgentAIConfig` did either. `clearAgentAIConfig` (cor:dmo:050:13), the
+// `updateApp` AI arguments and the Agent/App AI fields are unchanged. No migration.
+export const HADRON_SERVER_VERSION = '0.98.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
