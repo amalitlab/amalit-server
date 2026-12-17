@@ -8,7 +8,8 @@
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { personalOrgAgentTextBatch } from './personalOrgAgentInstall.js';
 import { loadAppInstallationPage } from '../appInstallations.js';
-import { participantAppIds, userOwnedTeamSpaceIdsForMember } from './appParticipation.js';
+import { participantAppIds, participantAppWhere, userOwnedTeamSpaceIdsForMember } from './appParticipation.js';
+import { isPlatformAdmin } from '../../../auth/lib/auth/platformRole.js';
 import { activeAgentInstallLicenseIds, activeAgentInstallLicenseIdsAcross, isGrantedAgentMemoryRole } from '../appAgent.js';
 import { resolveUserApps } from '../../../auth/auth/user-app-resolution.js';
 import { independentUserItemAccess } from '../../../core/lib/auth/independentUserItemAccess.js';
@@ -480,6 +481,7 @@ export async function getPrincipalAppMemoryAccess(
     appKeyId?: string | null;
     sessionBindingRefused?: boolean;
     requestSession?: { sessionId?: string; refused: boolean } | null;
+    roles?: readonly string[] | null;
   },
 ): Promise<Map<string, string>> {
   const folds: Array<{ appId: string; map: Map<string, string> }> = [];
@@ -507,7 +509,7 @@ export async function getPrincipalAppMemoryAccess(
       appId: principal.appId,
       map: await getAppMemoryAccess(db, principal.appId, {
         includeTeamSpace: !sessionIsolated,
-        includeSystemMemories: !isRunPrincipal(principal),
+        includeSystemMemories: !isRunPrincipal(principal) && !(await platformRoleAloneInSelectedApp(db, principal)),
         callerUserId: principal.userId ?? null,
         memberAdmitted: !principal.impersonation,
         // #3278 / cor:dmo:050:09: an item never admits a userless principal, including an AppRun.
@@ -647,6 +649,26 @@ async function participantTeamSpaceFolds(
   const apps = await db.app.findMany({ where: { id: { in: ids } }, select: { id: true, ownerUserId: true, organizationId: true } });
   const maps = await Promise.all(apps.map((app) => getAppTeamSpaceAccess(db, app, userId, !principal.impersonation)));
   return apps.map((app, i) => ({ appId: app.id, map: maps[i] }));
+}
+
+/**
+ * #6715 (QMT A, QMX A; cor:dmo:050:13; ruling on #7039, comment 7782280237): is this a platform ADMIN/OWNER, acting as a
+ * user, whose selected App they take no part in as the person they are? The MCP pins (`hadron_start_session`'s `app`
+ * and worker bind, `adoptAppFromSession`, `adoptAppFromWorker`) admit a caller `isAppParticipant` admits, which counts
+ * the platform role as a participant of every organization's App; the role opens no Agent's instructions, so for such
+ * a caller the selected App's fold carries no system memory. Participation is the shared set
+ * ({@link participantAppWhere}: a member, an org CONTRIBUTOR or higher, a user-owned App's owner), which never reads the
+ * platform role, as {@link participantSystemMemoryFolds} judges it. Anyone without the role: false, at no cost, so no
+ * other caller's answer moves. A manager of the Agent reads its instructions through `definitionManagers` instead.
+ */
+async function platformRoleAloneInSelectedApp(
+  db: PrismaClient,
+  principal: { userId?: string | null; appId?: string | null; roles?: readonly string[] | null; impersonation?: { orgId: string } | null },
+): Promise<boolean> {
+  if (!principal.userId || !principal.appId || !isPlatformAdmin({ roles: principal.roles as Parameters<typeof isPlatformAdmin>[0]['roles'] })) return false;
+  const where = await participantAppWhere(db, principal, { includeMemberships: true });
+  if (!where) return true;
+  return !(await db.app.findFirst({ where: { AND: [where, { id: principal.appId }] }, select: { id: true } }));
 }
 
 /**

@@ -195,7 +195,6 @@ export function apiKeyPreviewOf(rawKey: string): string {
  *   undefined    → keep stored key (no change)
  *   ''           → clear the stored key
  *   non-empty    → encrypt + recompute preview
- * Matches the legacy updateAgentAIConfig behavior.
  */
 export function apiKeyWriteFields(
   apiKey: string | null | undefined,

@@ -113,6 +113,8 @@ import {
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { isNonReaderAppMember } from './resolvers.helpers.app.js';
+import { withoutPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
+import { withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
 
 /**
  * #4809 (cor:dmo:050:11): the census ran out of its bound. Its own code, never `WORKER_IN_USE` (no reference was found):
@@ -2361,7 +2363,8 @@ export const workerQueries = {
         if (typeof code !== 'string' || !code.startsWith('BOOT_PROMPT_')) throw err;
         servedTemplate = null;
       }
-      const prompt = servedTemplate ? applyPlatformVariables(servedTemplate, values) : null;
+      // #6715 (QMT A, QMX A): the preview's prompt is the Agent's instructions; the platform role does not open them.
+      const prompt = servedTemplate && await maySeeWorkerInstructions(ctx, appId) ? applyPlatformVariables(servedTemplate, values) : null;
 
       // #2024 (S8): the tickers this cast would create, validated by the cast's own planner. Non-reserving: it reads
       // what is committed now without reserving a worker or ticker, so a cast may still differ if the App changes.
@@ -2616,7 +2619,7 @@ export async function composeWorkerPrompt(
   // template, which this loads WITHOUT the Agent read gate — so every caller
   // must sit behind the worker read gate itself (#983 review; see
   // maySeeWorkerInternals).
-  if (!(await maySeeWorkerInternals(ctx, worker.appId))) {
+  if (!(await maySeeWorkerInternals(ctx, worker.appId)) || !(await maySeeWorkerInstructions(ctx, worker.appId))) {
     return { text: null, renderedAt: new Date(), roleAgentUpdatedAt: null };
   }
   // #2458 (cor:dmo:050:11): the worker's own open session finishes under the agent and role it was bound with, so a shed
@@ -2886,6 +2889,19 @@ export async function maySeeWorkerInternals(ctx: Context, appId: string): Promis
     cache.set(appId, pending);
   }
   return pending;
+}
+
+/**
+ * #6715 (QMT A, QMX A; cor:dmo:050:13): may this caller, past the worker read gate, see the text a worker of `appId` is
+ * served (its Agent's instructions)? The worker read gate counts a platform ADMIN/OWNER as a participant of every
+ * organization's App (`requireOrgRole`'s platform arm, through `isAppParticipant`), and that role opens no Agent's
+ * instructions: such a caller is judged again as the person they are (`withoutPlatformRole`), so a membership of the App
+ * or of its organization keeps its answer. Judged without the request's caches: `workerInternalsCache` holds the answer
+ * the platform role gave. Anyone else: true, at no cost.
+ */
+async function maySeeWorkerInstructions(ctx: Context, appId: string): Promise<boolean> {
+  if (!isPlatformAdmin(ctx)) return true;
+  return maySeeWorkerInternals(withoutRequestCaches(withoutPlatformRole(ctx)) as Context, appId);
 }
 
 /**
