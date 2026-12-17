@@ -201,10 +201,18 @@ describe('keep-organizations: the wipe', () => {
       { handle: 'owner', email: 'owner@x.test' }, { handle: 'removed-staff', email: null },
     ]);
   });
-  it('keeps the recorded owner of a deleted App of a kept organization only', async () => {
-    await sql(url, `INSERT INTO pii_access_app_owners (app_id, app_name, organization_id, deleted_at) VALUES ('a-client', 'C', 'client', now()), ('a-gone', 'G', 'gone', now())`);
-    await cutDown();
-    expect(await column('SELECT app_id AS v FROM pii_access_app_owners')).toEqual(['a-client']);
+  it('lets the organization decide when a row names two owners, which only a missing CHECK allows', async () => {
+    const seen = await plan(url, INPUT);
+    for (const t of ['apps', 'agents', 'memories']) await sql(url, `ALTER TABLE ${t} DROP CONSTRAINT chk_${t === 'memories' ? 'memory' : t.slice(0, -1)}_owner_xor; UPDATE ${t} SET owner_user_id = 'both' WHERE organization_id = 'gone'`);
+    const p = await plan(url, INPUT);
+    for (const t of ['apps', 'agents', 'memories', 'agent_tasks', 'nodes']) expect(p.tables[t], t).toEqual(seen.tables[t]);
+  });
+  it('keeps the access record and recorded owner of an App of a kept organization, also when its row is gone already', async () => {
+    await sql(url, `INSERT INTO pii_access_app_owners (app_id, app_name, organization_id, deleted_at) VALUES ('a-client', 'C', 'client', now()), ('a-gone', 'G', 'gone', now()), ('x-client', 'X', 'client', now()), ('x-gone', 'X', 'gone', now()), ('a-base', 'B', 'base', now());
+      INSERT INTO pii_access_records (id, app_id, kind, actor_user_id, tool_name, harness, list_revision) SELECT 'r-' || app_id, app_id, 'ACCESS', 'cara', 't', 'h', 1 FROM pii_access_app_owners`);
+    await cutDown({ ...INPUT, removeApps: ['base.test:team'], uninstallApps: [] });
+    expect(await column('SELECT app_id AS v FROM pii_access_app_owners ORDER BY 1')).toEqual(['a-client', 'x-client']);
+    expect(await column('SELECT app_id AS v FROM pii_access_records ORDER BY 1')).toEqual(['a-client', 'x-client']);
   });
 
   it('refuses when a kept Agent stands on a base whose owner is not kept, and names the base', async () => {
@@ -291,6 +299,7 @@ describe('keep-organizations: the guards', () => {
     try {
       const good = file('good.json', INPUT);
       expect(command(url, 'plan').status).toBe(2);
+      expect(command(url, 'constructor', good).status).toBe(2);
       const bad = command(url, 'plan', file('bad.json', { ...INPUT, keepOrganisations: [] }));
       expect([bad.status, bad.stderr]).toEqual([1, expect.stringContaining('unknown: keepOrganisations')]);
       expect(command(url, 'plan', file('list.json', [])).stderr).toContain('not a JSON object');
@@ -309,6 +318,9 @@ describe('keep-organizations: the guards', () => {
       const applied = command(url, 'apply', good, safe, hash);
       expect([applied.status, applied.stderr, applied.stdout]).toEqual([0, '', expect.stringContaining('applied, check passed')]);
       expect(command(url, 'check', good, join(dir, 'plan.json')).status).toBe(0);
+      const p = JSON.parse(readFileSync(join(dir, 'plan.json'), 'utf8'));
+      expect(command(url, 'check', file('other.json', { ...INPUT, people: [] }), join(dir, 'plan.json')).stderr).toContain('not a plan for this input');
+      expect(command(url, 'check', good, file('many.json', { ...p, alreadyBroken: { x: 'many' } })).stderr).toContain('not a list of counts');
       const without = command(url, 'check', good);
       expect([without.status, without.stdout]).toEqual([1, expect.stringContaining('check FAILED: 1 finding(s)')]);
     } finally {
@@ -364,6 +376,8 @@ describe('keep-organizations: the guards', () => {
     await expect(plan(url, { ...INPUT, serverOrganization: 'gone.test' })).rejects.toThrow('serverOrganization');
     await sql(url, 'CREATE TABLE brand_new (id text PRIMARY KEY)');
     await expect(plan(url, INPUT)).rejects.toThrow('no rule for [brand_new]');
+    await sql(url, 'DROP TABLE brand_new; ALTER TABLE rate_limit_policies ADD COLUMN organization_id text');
+    await expect(plan(url, INPUT)).rejects.toThrow('name a tenant: rate_limit_policies.organization_id');
   });
   it('rolls everything back, triggers included, when the work fails half way', async () => {
     await sql(url, `INSERT INTO hadron_server (id, url) VALUES ('srv2', 'https://second.test')`);

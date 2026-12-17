@@ -150,9 +150,10 @@ export const RULES: Readonly<Record<string, Rule>> = {
   grant_events: APP,
   app_pii_access_lists: APP,
   app_security_reviewers: 'need app_id>apps, user_id>full_users',
-  pii_access_records: APP,
-  // The owner a deleted App had, so that its access records stay readable for that owner.
-  pii_access_app_owners: 'need app_id>apps, organization_id?>organizations, owner_user_id?>full_users',
+  // Both outlive their App, whose row may be gone already: then the recorded owner decides. An App the wipe removes takes
+  // them along (`app_id` is required).
+  pii_access_records: 'sql t.app_id IN ({apps}) OR t.app_id IN ({pii_access_app_owners})',
+  pii_access_app_owners: 'sql t.organization_id IN ({organizations}) OR t.owner_user_id IN ({full_users})',
 
   // This server
   actions: 'all',

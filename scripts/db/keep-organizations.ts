@@ -9,7 +9,7 @@
  *
  * Give `check` the file `plan` wrote. Without it, links that were broken before the wipe count as findings too.
  *
- * NEVER on a database that serves people. `mark` and `apply` refuse a cluster on the list of live ones, a wrong typed
+ * NEVER on a database that serves people, `plan` included: it writes nothing, but it takes memory and holds a snapshot. `mark` and `apply` refuse a cluster on the list of live ones, a wrong typed
  * name and a second connected session; `apply` also refuses a copy without its own marker and a plan that has changed.
  * `apply` is one transaction, triggers included: to repeat a round, restore the dump again.
  *
@@ -23,9 +23,9 @@
  *
  * Exit codes: 0 done, 1 refused, failed or the check found something, 2 usage.
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
 import { apply, check, KeepRefusal, markCopy, plan, type Safety } from './keep-organizations/apply.js';
-import type { KeepInput, Plan } from './keep-organizations/engine.js';
+import { inputDigest, type KeepInput } from './keep-organizations/engine.js';
 
 function readJson(path: string): unknown {
   const text = readFileSync(path, 'utf8');
@@ -56,12 +56,22 @@ const readInput = (path: string): KeepInput => {
   if (!URL.canParse(input.serverUrl) || new URL(input.serverUrl).protocol !== 'https:') throw new KeepRefusal(`${path}: serverUrl is not an https address`);
   return input;
 };
+/** The links `plan` found broken, from a plan made for this same input: any other file could hide a new one. */
+function readAlreadyBroken(path: string, input: KeepInput): Record<string, number> {
+  const p = readJson(path) as { input?: unknown; alreadyBroken?: unknown } | null;
+  if (p?.input !== inputDigest(input)) throw new KeepRefusal(`${path}: not a plan for this input`);
+  const links = p.alreadyBroken;
+  if (typeof links !== 'object' || links === null || Array.isArray(links) || !Object.values(links).every((n) => Number.isInteger(n) && (n as number) > 0)) {
+    throw new KeepRefusal(`${path}: alreadyBroken is not a list of counts`);
+  }
+  return links as Record<string, number>;
+}
 const readSafety = (path: string) => read<Safety>(path, { liveClusters: 'list', confirm: 'text' });
 
 async function main(argv: string[]): Promise<number> {
   const url = process.env.DATABASE_URL;
   const [verb, ...rest] = argv;
-  const wants = { plan: [1, 2], mark: [1], apply: [3], check: [1, 2] }[verb ?? ''];
+  const wants = new Map([['plan', [1, 2]], ['mark', [1]], ['apply', [3]], ['check', [1, 2]]]).get(verb ?? '');
   if (!url || !wants?.includes(rest.length)) {
     console.error('usage: DATABASE_URL=<copy> keep-organizations.ts plan <input> [plan.json] | mark <safety> | apply <input> <safety> <plan hash> | check <input> [plan.json]');
     return 2;
@@ -73,13 +83,16 @@ async function main(argv: string[]): Promise<number> {
   }
   const input = readInput(rest[0]);
   if (verb === 'check') {
-    const found = await check(url, input, rest[1] ? (readJson(rest[1]) as Plan).alreadyBroken : {});
+    const found = await check(url, input, rest[1] ? readAlreadyBroken(rest[1], input) : {});
     for (const f of found) console.log(f);
     console.log(found.length ? `check FAILED: ${found.length} finding(s)` : 'check passed');
     return found.length ? 1 : 0;
   }
   const p = verb === 'plan' ? await plan(url, input) : await apply(url, input, rest[2], readSafety(rest[1]));
-  if (verb === 'plan' && rest[1]) writeFileSync(rest[1], JSON.stringify(p, null, 2), { mode: 0o600 });
+  if (verb === 'plan' && rest[1]) {
+    writeFileSync(rest[1], JSON.stringify(p, null, 2), { mode: 0o600 });
+    chmodSync(rest[1], 0o600); // `mode` counts only for a new file
+  }
   console.log(`the new server belongs to ${input.serverOrganization}, at ${input.serverUrl}`);
   console.log('table, rows before, rows kept');
   for (const [t, n] of Object.entries(p.tables)) if (n.before) console.log(`${t}, ${n.before}, ${n.keep}`);

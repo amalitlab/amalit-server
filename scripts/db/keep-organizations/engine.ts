@@ -34,6 +34,8 @@ interface Ref { table: string; column: string; notNull: boolean; array: boolean;
 export interface Catalog { tables: string[]; refs: Ref[]; key: Map<string, string>; primary: Map<string, string[]>; blocks: { table: string; target: string }[] }
 export interface Plan {
   hash: string;
+  /** `inputDigest` of the input it was made from. */
+  input: string;
   tables: Record<string, { before: number; keep: number }>;
   people: { full: number; stubs: number };
   /** Nullable references from a kept row to a row that goes: cleared, with their count. */
@@ -49,6 +51,14 @@ export interface Plan {
 const q = (name: string) => `"${name.replaceAll('"', '""')}"`;
 const lit = (s: string) => `'${s.replaceAll("'", "''")}'`;
 const set = (name: string) => `SELECT id FROM pg_temp.${q(`keep_${name}`)}`;
+
+export const inputDigest = (input: KeepInput) => createHash('sha256').update(JSON.stringify(Object.entries(input).sort(([a], [b]) => (a < b ? -1 : 1)))).digest('hex');
+
+/**
+ * A row of `apps`, `agents` or `memories` whose owner stays. A CHECK on each of the three allows exactly one owner
+ * (chk_app_owner_xor and its two siblings); the organization decides here even without it.
+ */
+const OWNER_STAYS = `COALESCE(organization_id IN (${set('organizations')}) OR (organization_id IS NULL AND owner_user_id IN (${set('full_users')})), false)`;
 
 /** References cleared on rows that go, so that a circle of RESTRICT or NO ACTION keys can be deleted at all. */
 const CIRCLES = ['agents.extends_agent_id', 'grants.signature_id'];
@@ -100,6 +110,11 @@ export async function readCatalog(c: Client): Promise<Catalog> {
     if (target && !r.txt) undecided.push(`${r.t}.${r.col} (neither text nor text[])`);
     else if (target) refs.push({ table: r.t, column: r.col, notNull: r.nn, array: r.arr, target, fk: null });
   }
+  const strange = refs.filter((r) => !tables.includes(r.target)).map((r) => `${r.table}.${r.column} > ${r.target}`);
+  if (strange.length) throw new KeepRefusal(`these columns point at a table that does not exist: ${strange.join(', ')}`);
+  // Cleared, such a column would turn one tenant's row into everybody's. The server's own organization is set by `apply`.
+  const widening = refs.filter((r) => RULES[r.table] === 'all' && ['organizations', 'apps', 'agents', 'memories'].includes(r.target) && r.table !== 'hadron_server').map((r) => `${r.table}.${r.column}`);
+  if (widening.length) throw new KeepRefusal(`every row of these tables is kept, but they name a tenant: ${widening.join(', ')}`);
   if (undecided.length) throw new KeepRefusal(`nobody has decided what these columns point at: ${undecided.join(', ')}`);
   // Every foreign key that is not SET NULL, over one column or several: its rows have to go before its target's.
   const blocks = (await c.query(
@@ -218,7 +233,7 @@ export async function buildKeepSets(c: Client, cat: Catalog, input: KeepInput): 
     UNION SELECT user_id FROM app_members WHERE app_id IN (${theirApps})
     UNION SELECT m.user_id FROM memory_members m JOIN memories g ON g.id = m.memory_id WHERE g.organization_id IN (${ids(fullOrgs)}) AND NOT ${isRemoved('g.app_id')}
     UNION SELECT id FROM users WHERE external_app_id IN (${theirApps})`);
-  await fill(c, 'apps', `SELECT id FROM apps WHERE (organization_id IN (${set('organizations')}) OR owner_user_id IN (${set('full_users')})) AND NOT ${isRemoved('id')}`);
+  await fill(c, 'apps', `SELECT id FROM apps WHERE ${OWNER_STAYS} AND NOT ${isRemoved('id')}`);
   for (const [field, apps] of Object.entries({ keepCredentialsOfApps: credentialApps, uninstallApps: uninstalled })) {
     if ((await c.query(`${ids(apps)} EXCEPT ${set('apps')}`)).rowCount) throw new KeepRefusal(`${field} names an App that is not kept`);
   }
@@ -226,22 +241,22 @@ export async function buildKeepSets(c: Client, cat: Catalog, input: KeepInput): 
 
   // The Agents owned here, and everything a kept Agent, install or worker stands on.
   await fill(c, 'agents', `WITH RECURSIVE need(id) AS (
-      SELECT id FROM agents WHERE organization_id IN (${set('organizations')}) OR owner_user_id IN (${set('full_users')})
+      SELECT id FROM agents WHERE ${OWNER_STAYS}
       UNION SELECT agent_id FROM app_agents WHERE app_id IN (${set('apps')})
       UNION SELECT agent_id FROM workers WHERE app_id IN (${set('apps')})
       UNION SELECT b.id FROM need n CROSS JOIN LATERAL (
         SELECT extends_agent_id FROM agents WHERE id = n.id AND extends_agent_id IS NOT NULL
         UNION ALL SELECT imported_agent_id FROM agent_imports WHERE parent_agent_id = n.id) b(id)
     ) SELECT id FROM need`);
-  await fill(c, 'memories', `SELECT id FROM memories WHERE (organization_id IN (${set('organizations')}) OR owner_user_id IN (${set('full_users')}))
+  await fill(c, 'memories', `SELECT id FROM memories WHERE ${OWNER_STAYS}
       AND (app_id IS NULL OR app_id IN (${set('apps')})) AND (user_id IS NULL OR user_id IN (${set('full_users')}))
       -- user_memory_of_agent_id hides a person's or session's holding from the App's team. Without its Agent it would be shared.
       AND (user_memory_of_agent_id IS NULL OR class IN ('personal', 'private') OR user_memory_of_agent_id IN (${set('agents')}))
     UNION SELECT system_memory_id FROM agents WHERE id IN (${set('agents')})`);
 
   const foreign = (await c.query(
-    `SELECT 'agent ' || urn AS name FROM agents WHERE id IN (${set('agents')}) AND NOT COALESCE(organization_id IN (${set('organizations')}) OR owner_user_id IN (${set('full_users')}), false)
-     UNION ALL SELECT 'memory ' || urn FROM memories WHERE id IN (${set('memories')}) AND NOT COALESCE(organization_id IN (${set('organizations')}) OR owner_user_id IN (${set('full_users')}), false) ORDER BY 1`,
+    `SELECT 'agent ' || urn AS name FROM agents WHERE id IN (${set('agents')}) AND NOT ${OWNER_STAYS}
+     UNION ALL SELECT 'memory ' || urn FROM memories WHERE id IN (${set('memories')}) AND NOT ${OWNER_STAYS} ORDER BY 1`,
   )).rows.map((r) => r.name);
   if (foreign.length) throw new KeepRefusal(`kept Agents stand on rows of an owner who is not kept. Keep the organization, or name the person under people: ${foreign.join(', ')}`);
 
@@ -342,14 +357,14 @@ export async function makePlan(c: Client, cat: Catalog, input: KeepInput): Promi
      UNION ALL SELECT 'host "' || h.label || '" of ' || a.urn FROM host_registrations h JOIN apps a ON a.id = h.app_id WHERE h.id IN (${set('host_registrations')}) ORDER BY 1`,
   )).rows.map((r) => r.name as string);
   const droppedHoldings = (await c.query(
-    `SELECT urn AS name FROM memories WHERE (organization_id IN (${set('organizations')}) OR owner_user_id IN (${set('full_users')})) AND (app_id IS NULL OR app_id IN (${set('apps')}))
+    `SELECT urn AS name FROM memories WHERE ${OWNER_STAYS} AND (app_id IS NULL OR app_id IN (${set('apps')}))
         AND class NOT IN ('personal', 'private') AND user_memory_of_agent_id IS NOT NULL AND id NOT IN (${set('memories')}) ORDER BY 1`,
   )).rows.map((r) => r.name as string);
   const alreadyBroken = await broken(c, cat, (t) => keepWhere(cat, t));
   const body = { tables, people: { full, stubs: tables.users.keep - full }, lostLinks, alreadyBroken, alsoOpensTheSource, droppedHoldings };
   const digest = createHash('sha256').update(JSON.stringify({ input, rules: RULES, body }));
   for (const s of [...SEEDED, 'full_users']) digest.update((await c.query(`SELECT COALESCE(md5(string_agg(id, ',' ORDER BY id)), '') AS h FROM pg_temp.${q(`keep_${s}`)}`)).rows[0].h);
-  return { hash: digest.digest('hex'), ...body };
+  return { hash: digest.digest('hex'), input: inputDigest(input), ...body };
 }
 
 /** Delete what goes and clear the links to it. Triggers are off; foreign keys stay on. */
