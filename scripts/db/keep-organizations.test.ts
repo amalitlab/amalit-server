@@ -5,10 +5,14 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { Client } from 'pg';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apply, check, MARKER, markCopy, plan, type Safety } from './keep-organizations/apply.js';
 import { type KeepInput, readCatalog } from './keep-organizations/engine.js';
 import { RULES } from './keep-organizations/rules.js';
+
+// Every test plans or wipes a whole database, several statements per table over 208 tables: more than the default 5 s
+// on a loaded CI runner (hadron-server#7146, first head).
+vi.setConfig({ testTimeout: 60_000 });
 
 const admin = new URL(process.env.DATABASE_URL!);
 const run = randomBytes(5).toString('hex');
