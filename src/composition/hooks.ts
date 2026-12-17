@@ -72,6 +72,7 @@
  * | `usageActivity`, required | `analytics` (the `usageActivity` query and its bucket-size guard, for the dashboard's widget) |
  * | `stopSignals`, `workerResets`, `launchGrants`, `generatedTickers`, `roleRepoAffinity`, `workerTerminal`, all required | `team` (its own functions, for a session start and a worker write) |
  * | `teamHosts`, `hostKeyUseReads`, `postStamps`, `actionAnswers`, `pendingChecks`, all required | `team` (its own functions, for App key scopes, a team-chat post, the task-match instruction and the worker check status) |
+ * | `hostKeys`, required | `team` (which App keys are host keys, and the record of a host key's use; for the session write gate and `updateApp`) |
  *
  * **Counted beside the transaction inventory.** `pnpm modules:transactions` does not follow a call through a slot
  * (hadron-server#7128), so it no longer shows what these members of `platform`'s slots write in their CALLER's
@@ -100,7 +101,7 @@ import { dbClientNeeds } from '../shared/integrations/db/needs.js';
 import {
   platformNeeds, type GeneratedTickersNeed, type LaunchGrantsNeed, type RoleRepoAffinityNeed, type StopSignalsNeed,
   type UsageActivityRead, type WorkerResetsNeed, type WorkerTerminalNeed,
-  type ActionAnswersNeed, type HostKeyUseReadsNeed, type PendingChecksNeed, type PostStampsNeed, type TeamHostsNeed,
+  type ActionAnswersNeed, type HostKeyUseReadsNeed, type HostKeysNeed, type PendingChecksNeed, type PostStampsNeed, type TeamHostsNeed,
 } from '../modules/platform/needs.js';
 import { appStopSignalLive, lockStopFence } from '../modules/team/lib/stopSignals/state.js';
 import { reconcileStopCoverage } from '../modules/team/lib/stopSignals/lifecycle.js';
@@ -138,7 +139,7 @@ import { chatbotContainerParents } from '../modules/chatbot/lib/containerParents
 import { agentListsTask } from '../modules/platform/lib/agentListsTask.js';
 import { appInstallTargetWrites } from '../modules/platform/lib/installTarget.js';
 import { recordEmbeddingSpend } from '../modules/billing/lib/metering/embeddingSpend.js';
-import { recordedKeyCall } from '../modules/team/lib/hostOperations/hostKey.js';
+import { keyEverHeldHostOperate, recordHostKeyUseApart, recordedKeyCall } from '../modules/team/lib/hostOperations/hostKey.js';
 import { platformUrnKindList } from '../modules/platform/lib/urnKinds.js';
 import { projUrnKindList } from '../modules/proj/lib/urnKinds.js';
 import { urnKindsByWord } from '../modules/core/lib/urnKinds.js';
@@ -271,6 +272,7 @@ const teamHostKeyUseReads: HostKeyUseReadsNeed = Object.freeze({ appKeyHostUses,
 const teamPostStamps: PostStampsNeed = Object.freeze({ lockStampAuthority, wakeStampsFor });
 const teamActionAnswers: ActionAnswersNeed = Object.freeze({ askingAgentId, resolveActionAnswer });
 const teamPendingChecks: PendingChecksNeed = Object.freeze({ loadPendingReasons });
+const teamHostKeys: HostKeysNeed = Object.freeze({ keyEverHeldHostOperate, recordHostKeyUseApart, recordedKeyCall });
 /** `workers.terminal` is JSON that only `team` writes; the filler names its type and does nothing else. */
 const teamWorkerTerminal: WorkerTerminalNeed = Object.freeze<WorkerTerminalNeed>({
   workerTerminalView: (stored) => workerTerminalView(stored as StoredWorkerTerminal | null | undefined),
@@ -302,6 +304,9 @@ export function providePlatformNeeds(): void {
   platformNeeds.provide('postStamps', 'team', async () => teamPostStamps);
   platformNeeds.provide('actionAnswers', 'team', async () => teamActionAnswers);
   platformNeeds.provide('pendingChecks', 'team', async () => teamPendingChecks);
+  // Host keys (`platform/needs.ts`, "`hostKeys`"): `team`'s three functions as they are. `recordedKeyCall` is the
+  // one `core`'s slot `recordedCall` is filled with above, so one call is one use row whichever module's door ran it.
+  platformNeeds.provide('hostKeys', 'team', async () => teamHostKeys);
 }
 
 providePlatformNeeds();

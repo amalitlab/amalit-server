@@ -103,6 +103,16 @@ describe("the test setup fills platform's slot runTools", () => {
     same(await platformNeeds.use('pendingChecks')(), { loadPendingReasons: checkPending.loadPendingReasons });
   });
 
+  it("and platform's slot hostKeys under team's name, with team's own three functions (hadron-server#6884)", async () => {
+    const hostKey = await import('../../modules/team/lib/hostOperations/hostKey.js');
+    expect(platformNeeds.providers().hostKeys).toEqual(['team']);
+    const record = await platformNeeds.use('hostKeys')();
+    expect(Object.keys(record).sort()).toEqual(['keyEverHeldHostOperate', 'recordHostKeyUseApart', 'recordedKeyCall']);
+    expect(record.keyEverHeldHostOperate === hostKey.keyEverHeldHostOperate, "keyEverHeldHostOperate is team's function").toBe(true);
+    expect(record.recordHostKeyUseApart === hostKey.recordHostKeyUseApart, "recordHostKeyUseApart is team's function").toBe(true);
+    expect(record.recordedKeyCall === hostKey.recordedKeyCall, "recordedKeyCall is team's function").toBe(true);
+  });
+
   it("with the server's tool list: the always-on tools, a known name's definition, and the unknown names", async () => {
     const { resolveRunTools, ALWAYS_ON_TOOLS } = await import('../lib/runner/tools/index.js');
     const names = ['hadron_read_node', 'no_such_tool'];
