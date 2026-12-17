@@ -9,7 +9,7 @@
  *
  * Lives in `composition/test`: it runs the assembled resolver map, which a `core` test may not import (#6867).
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode } from '../../shared/test/helpers.js';
@@ -112,6 +112,25 @@ describe('#7015 the issue\'s table, as the org owner', () => {
     expect(ab.target).toEqual(await direct(b, context(owner)));
     const one = await ok(`{ edge(ref: "${ab.source.outgoingEdges[0] && (ab.source.outgoingEdges[0] as { id: string }).id}") { target { ${LISTS} } } }`, context(owner));
     expect(one.edge.target).toEqual(await direct(b, context(owner)));
+  });
+});
+
+describe('#7015 the cost of many ends', () => {
+  it('the ends one read reaches share one edge query per direction', async () => {
+    for (let i = 0; i < 10; i++) {
+      const end = (await createDbNode(db, { loc: `end-${i}`, memoryId: shared })).id;
+      await edge(`a-end-${i}`, shared, a, end);
+      await edge(`end-${i}-c`, shared, end, c);
+    }
+    const ctx = context(owner);
+    const findMany = vi.spyOn(ctx.db.edge, 'findMany');
+    try {
+      const data = await ok(`{ node(ref: "${a}") { outgoingEdges { target { id outgoingEdges { name } incomingEdges { name } } } } }`, ctx);
+      expect(data.node.outgoingEdges).toHaveLength(11);
+      expect(findMany).toHaveBeenCalledTimes(2);
+    } finally {
+      findMany.mockRestore();
+    }
   });
 });
 
