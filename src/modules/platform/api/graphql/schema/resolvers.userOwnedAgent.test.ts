@@ -298,7 +298,7 @@ describe('#1787 — a platform admin manages a user-owned Agent (cor:dmo:050:13,
     await expect(resolvers.Query.memory(null, { ref: agent.systemMemoryId! }, ordinary)).resolves.toBeNull();
   });
 
-  it("the decrypted AI key stays owner-only: agentAIConfig refuses the admin (#8075 split, manage yes / read the key no)", async () => {
+  it("the decrypted AI key stays owner-only: resolveAIConfig refuses the admin (#8075 split, manage yes / read the key no)", async () => {
     const agent = await rogueAgent();
     await db.aiServiceConfig.create({
       data: {
@@ -306,8 +306,8 @@ describe('#1787 — a platform admin manages a user-owned Agent (cor:dmo:050:13,
         apiKeyEncrypted: encryptToken('sk-live-1787'), model: 'gpt-test', createdBy: ownerId,
       },
     });
-    await expect(resolvers.Query.agentAIConfig(null, { agentRef: agent.id }, admin())).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
-    const ownerCfg = await resolvers.Query.agentAIConfig(
+    await expect(resolvers.Query.resolveAIConfig(null, { agentRef: agent.id }, admin())).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    const ownerCfg = await resolvers.Query.resolveAIConfig(
       null, { agentRef: agent.id }, ctx({ userId: ownerId, roles: ['READER'] }),
     );
     expect(ownerCfg?.apiKey).toBe('sk-live-1787');
@@ -384,9 +384,9 @@ describe('#1787 — a platform admin manages a user-owned Agent (cor:dmo:050:13,
     )).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
     await expect(resolvers.Mutation.testAiServiceConfig(null, { ref: cfg.id }, admin())).rejects.toMatchObject({ extensions: { code: 'AiServiceConfigNotFoundError' } });
     await expect(resolvers.Mutation.deleteAiServiceConfig(null, { ref: cfg.id }, admin())).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
-    // The agentAIConfig upsert has the same kept-key shape — owner-only too.
-    await expect(resolvers.Mutation.updateAgentAIConfig(
-      null, { agentRef: agent.id, provider: 'openai', model: 'gpt-x' }, admin(),
+    // Writing a new row is owner-only too.
+    await expect(resolvers.Mutation.createAiServiceConfig(
+      null, { ownerType: 'AGENT', ownerRef: agent.id, name: 'second', provider: 'openai', model: 'gpt-x', apiKey: 'sk-admin' }, admin(),
     )).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
     // Clearing is pure deletion (no exfil): the admin arm holds, covering shutdown.
     expect(await resolvers.Mutation.clearAgentAIConfig(null, { agentRef: agent.id }, admin())).not.toBeNull();
@@ -394,8 +394,8 @@ describe('#1787 — a platform admin manages a user-owned Agent (cor:dmo:050:13,
     // clear above removed the stored one). The test operation is not exercised
     // for the owner: it would call the real provider; its owner path is
     // unchanged by this diff and covered by the 036 suites.
-    const set = await resolvers.Mutation.updateAgentAIConfig(
-      null, { agentRef: agent.id, provider: 'openai', model: 'gpt-x', apiKey: 'sk-owner-new' },
+    const set = await resolvers.Mutation.createAiServiceConfig(
+      null, { ownerType: 'AGENT', ownerRef: agent.id, name: 'default', provider: 'openai', model: 'gpt-x', apiKey: 'sk-owner-new' },
       ctx({ userId: ownerId, roles: ['READER'] }),
     );
     expect(set).not.toBeNull();

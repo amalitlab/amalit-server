@@ -3,8 +3,6 @@ import { admitCredentialList } from './resolvers.instruction.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 // appQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
-import { decryptToken } from '../../../../../shared/lib/tokenCrypto.js';
-import { DEFAULT_AI_CONFIG_NAME } from '../../../lib/aiConfig.js';
 import { getDeploymentInfo } from '../../../../../composition/mcp/deploymentInfo.js';
 import { CEREMONY_NEXT_PAGES } from '../../../../auth/api/freshSignInRoutes.js';
 import { serverInfoFieldPresence } from '../../../../auth/lib/signing/surface.js';
@@ -19,7 +17,6 @@ import {
   type Context,
   pageArgs,
   requireOrgRole,
-  requireOwnerOrOrgRole,
   requireAppRead,
   APP_OWNER_MEMBER_ROLE,
   liveOrgAppWhere,
@@ -305,7 +302,7 @@ export const appQueries = {
       // #473: org MEMBER (or platform ADMIN) — the myApps exposure bar; the
       // pre-473 org-ADMIN gate was stricter than the list a plain member
       // could already read this App through. Admin-only material (keys,
-      // decrypted AI config) keeps its own gates (appKeys / appAIConfig).
+      // decrypted AI config) keeps its own gates (appKeys / resolveAIConfig).
       // #2089: the App-specific read gate (org arms unchanged, plus a current
       // owner-role member of a user-owned App). Children stay gated per field.
       const admission = await requireAppRead(ctx, app);
@@ -321,28 +318,6 @@ export const appQueries = {
         where: { id: ctx.appId, deletedAt: null },
         include: APP_INCLUDE,
       });
-    },
-
-    appAIConfig: async (_: unknown, { appRef }: { appRef: string }, ctx: Context) => {
-      // 007-entity-id-or-urn: appRef may be ID, bare URN, or prefixed URN.
-      const { id: resolvedAppId } = await resolveAppRef(ctx.db, appRef);
-      const app = await ctx.db.app.findUniqueOrThrow({ where: { id: resolvedAppId } });
-      // Auth via the shared gate (unconditional): it grants a platform admin on
-      // an ORG-owned App but enforces OWNER-ONLY on a user-owned App. The old
-      // `if (!isPlatformAdmin)` skip leaked a user-owned App's decrypted AI key
-      // to a platform admin (spec 047 blocker 3, #682 security review).
-      await requireOwnerOrOrgRole(ctx, app, 'ADMIN');
-      // 036-ai-service-config: registry-backed — the App's 'default'
-      // config (single-entity contract preserved; no resolution walk).
-      const config = await ctx.db.aiServiceConfig.findFirst({
-        where: { appId: resolvedAppId, name: DEFAULT_AI_CONFIG_NAME },
-      });
-      if (!config?.apiKeyEncrypted) return null;
-      return {
-        provider: config.provider,
-        apiKey: decryptToken(config.apiKeyEncrypted),
-        model: config.model,
-      };
     },
 
     appKeys: async (_: unknown, { appRef, instruction }: { appRef: string; instruction?: ActInstruction | null }, ctx: Context) => {

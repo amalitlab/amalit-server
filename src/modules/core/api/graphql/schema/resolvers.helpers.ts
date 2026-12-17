@@ -1100,8 +1100,8 @@ export async function requirePersonRecordRead(ctx: Context, userRef: string): Pr
  * requireOrgRole's bypass), and impersonation gains nothing (identity-scoped
  * like the owner arm it extends).
  *
- * NOT routed through here: the decrypted AI-config reads (`agentAIConfig`,
- * `resolveAIConfig`'s user-owned arm) — a user's own provider key on their
+ * NOT routed through here: the decrypted AI-config read (`resolveAIConfig`'s
+ * user-owned arm) — a user's own provider key on their
  * own Agent is a user-owned credential and stays owner-only (Holger #8075,
  * the same split Ada ruled for Apps on #1734 at #9051: manage yes, read the
  * key no). Set/clear of the config IS management and uses this gate.
