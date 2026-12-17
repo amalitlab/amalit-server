@@ -11,7 +11,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
-import { diagnosticErrorClass } from '../../../core/api/graphql/schema/signingKeyUse5815.js';
+import { diagnosticErrorClass } from '../../../core/lib/diagnosticErrorClass.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { EntityNotFoundError } from '../../../../shared/lib/entityRef/entityNotFound.js';
 

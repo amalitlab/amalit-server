@@ -1376,6 +1376,7 @@ src/modules/core/lib/includes/writeNodeCoreIncludes.test.ts	core
 src/modules/core/lib/installTarget.ts	core
 src/modules/core/lib/instructionRoles.ts	core
 src/modules/core/lib/keyCallUse.ts	core
+src/modules/core/lib/diagnosticErrorClass.ts	core
 src/modules/core/lib/literalLocPrefix.ts	core
 src/modules/core/lib/lockAcquisitionOrder.test.ts	core
 src/modules/core/lib/lockSetOfCore6153.test.ts	core
