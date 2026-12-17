@@ -111,6 +111,17 @@ describe('a whole host\'s batch', () => {
     expect(await statementsFor(batch(200))).toBe(ten);
   });
 
+  it('sends as many statements for 200 dark workers with a repair outcome as for 10, opening their episodes or updating them', async () => {
+    const batch = (n: number) => mine.slice(0, n).map((w) => rep(w.id, refusedRelaunch));
+    const ten = await statementsFor(batch(10));
+    await db.relaunchStuckEpisode.deleteMany({});
+    expect(await statementsFor(batch(200))).toBe(ten);
+    expect(await openEpisodes()).toBe(200);
+    const again = await statementsFor(batch(200));
+    expect(again).toBeLessThanOrEqual(ten);
+    expect(await openEpisodes()).toBe(200);
+  });
+
   it('stores 130 reports with 30 ms added to every database call', async () => {
     const r = await send(mine.slice(0, 130).map((w) => rep(w.id)), slowed(30));
     expect(r.stored).toHaveLength(130);
@@ -119,9 +130,7 @@ describe('a whole host\'s batch', () => {
   }, 60_000);
 
   it('stores 130 dark reports with a repair outcome with 30 ms added to every database call, and opens their episodes', async () => {
-    const started = Date.now();
     const r = await send(mine.slice(0, 130).map((w) => rep(w.id, refusedRelaunch)), slowed(30));
-    console.info(`[7063] 130 dark reports with a repair outcome at +30 ms: ${Date.now() - started} ms`);
     expect(r.stored).toHaveLength(130);
     expect(await openEpisodes()).toBe(130);
   }, 60_000);
@@ -186,8 +195,9 @@ describe('the answer and the stored rows stay what they were', () => {
     for (const ref of refs) expect([ref, bulk.get(ref)]).toEqual([ref, await resolveTaskWorkerId({ db } as Context, app.id, ref)]);
     expect([...bulk.values()].filter((id) => id !== null)).toEqual([a.id, b.id, c.id, d.id, mine[4].id]);
     // Another App's worker is found by the single lookup (its callers judge the App); the bulk one answers for this App only.
-    const theirs = [foreign.id, urnOf(foreign, other)];
-    expect([...(await resolveTaskWorkerIds({ db } as Context, app.id, theirs)).values()]).toEqual([null, null]);
+    // The last one carries the slug of a worker of OURS under the other App's URN: it must not reach our worker.
+    const theirs = [foreign.id, urnOf(foreign, other), urnOf(a, other)];
+    expect([...(await resolveTaskWorkerIds({ db } as Context, app.id, theirs)).values()]).toEqual([null, null, null]);
   });
 
   it('resolves no reference for a key the host gate refuses', async () => {
@@ -253,6 +263,21 @@ describe('the episodes: one end for the batch, and one bad row costs only its ow
       rep(dark.id, { status: 'dark', reason: 'no_agent' }),
     ]);
     expect(await openWorkers()).toEqual([dark.id]);
+  });
+
+  it('one batch opens, updates and ends: each stay-down worker keeps its own outcome, and a continuing clock never moves', async () => {
+    const [opens, continues, ends, unbound] = mine;
+    const since = (await db.relaunchStuckEpisode.findUniqueOrThrow({ where: { id: (await openEpisode(continues.id)).id } })).openedAt;
+    await openEpisode(ends.id);
+    await db.session.updateMany({ where: { workerId: unbound.id }, data: { endedAt: now() } });
+    const r = await send([
+      rep(opens.id, refusedRelaunch), rep(continues.id, { ...refusedRelaunch, repair: 'RELAUNCH_FAILED', repairReason: 'TIMEOUT' }), rep(ends.id), rep(unbound.id, refusedRelaunch),
+    ]);
+    expect(r.refused).toEqual([]);
+    const open = await db.relaunchStuckEpisode.findMany({ where: { endedAt: null }, select: { workerId: true, repair: true, repairReason: true, openedAt: true } });
+    expect(open).toHaveLength(2);
+    expect(open.find((e) => e.workerId === opens.id)).toMatchObject({ repair: 'RELAUNCH_REFUSED', repairReason: 'NO_LAUNCHER_PROFILE' });
+    expect(open.find((e) => e.workerId === continues.id)).toMatchObject({ repair: 'RELAUNCH_FAILED', repairReason: 'TIMEOUT', openedAt: since });
   });
 
   it('a refused or stale report ends no episode', async () => {

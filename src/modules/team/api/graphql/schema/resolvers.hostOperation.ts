@@ -40,6 +40,7 @@ import {
   requireWritable,
   resolveParticipatedApp,
   resolveTaskWorkerId,
+  resolveTaskWorkerIds,
   taskError,
   withReadableApp,
   type TaskActor,
@@ -51,6 +52,7 @@ import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
+import { toNaiveUtc } from '../../../../platform/lib/sessionActivity.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { keyEverHeldHostOperate, keyHostId, recordHostKeyUse, recordHostKeyUseApart, runAsSelfRecordedKeyCall, type HostKey, type HostKeyAction } from '../../../lib/hostOperations/hostKey.js';
 import {
@@ -80,8 +82,8 @@ import { AGENT_ABSENT, AgentlessEndRefusal, endAgentlessSession, isAgentAbsentRe
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
 import { normalizeAvailability, type AvailabilityInput } from '../../../../proj/api/graphql/schema/resolvers.agentTaskAlarms.js';
 import { lockWorkersForAssignment } from '../../../../platform/lib/agentTasks/workerLock.js';
-import { noteRelaunchReport } from '../../../lib/agentTasks/relaunchStuck.js';
-import { buildWorkerTerminal, repairRefusal, validateTerminalBatch, type StoredWorkerTerminal, type TerminalReportInput } from '../../../lib/workerTerminal.js';
+import { noteRelaunchReports, type StoredRelaunchReport } from '../../../lib/agentTasks/relaunchStuck.js';
+import { buildWorkerTerminal, repairRefusal, validateTerminalBatch, type StoredWorkerTerminal, type TerminalReportInput, type WorkerTerminal } from '../../../lib/workerTerminal.js';
 import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
 import {
   authorizeContextResetStop,
@@ -106,6 +108,9 @@ const appNotFound = (_appRef: string): GraphQLError => taskError('APP_NOT_FOUND'
 // #5168: the miss does not relay the caller's id.
 const opNotFound = (_id: string): GraphQLError => taskError('HOST_OPERATION_NOT_FOUND', 'Host operation not found.');
 const badInput = (message: string): GraphQLError => taskError('BAD_USER_INPUT', message);
+
+/** #7063: how long the store of one terminal batch may take. Prisma's default is 5 s, which a slow server passed. */
+const TERMINAL_STORE_TIMEOUT_MS = 15_000;
 
 /** At most this many operations per collection or page. */
 const PAGE_MAX = 200;
@@ -166,11 +171,23 @@ export async function asHost<T>(
   appRef: string,
   body: (tx: Prisma.TransactionClient, app: TaskApp, host: HostKey) => Promise<T>,
 ): Promise<T> {
-  const { app, host, authorize } = await hostKeyEntry(ctx, appRef);
+  return asAdmittedHost(ctx, await hostKeyEntry(ctx, appRef), body);
+}
+
+/**
+ * The transaction of {@link asHost}, for a host {@link hostKeyEntry} has admitted: a door that must read something after
+ * the gate and before the transaction opens calls the two itself. The key is re-checked inside, as always.
+ */
+async function asAdmittedHost<T>(
+  ctx: Context,
+  { app, host, authorize }: Awaited<ReturnType<typeof hostKeyEntry>>,
+  body: (tx: Prisma.TransactionClient, app: TaskApp, host: HostKey) => Promise<T>,
+  options?: { timeout: number },
+): Promise<T> {
   return ctx.db.$transaction(async (tx) => {
     await authorize(tx);
     return body(tx, app, host);
-  });
+  }, options);
 }
 
 type RegisterHostInput = {
@@ -565,6 +582,7 @@ export const hostOperationMutations = {
    * registration's `lostAt` is irrelevant), so a worker retired between the host's refresh and its sweep does not blank
    * the team's report. An older report than the stored one is skipped. Lock order: every batch worker FOR UPDATE in id
    * order, then the registration FOR SHARE once (workers before registration, as registerHost, so no cycle).
+   * #7063: the batch is locked, written and its episodes noted in a fixed number of statements, whatever its size.
    *
    * The server builds what it stores (`buildWorkerTerminal`): `host` is the key's host and its registration's label,
    * `reportedAt` is the server's clock. #4225 S4a: a report may carry the worker's context size (`contextTokens` with
@@ -582,19 +600,13 @@ export const hostOperationMutations = {
     const checked = validateTerminalBatch(input.reports, now);
     if (!checked.ok) throw badInput(checked.message);
     // #6057: no repair outcome posts in the team chat; one that lasts raises `alarm.relaunch-stuck` (#5704).
-    return asHost(ctx, input.appRef, async (tx, app, host) => {
-      const refs = new Map<string, string | null>();
-      for (const r of checked.reports) refs.set(r.worker, await resolveTaskWorkerId(ctx, app.id, r.worker));
-      // #2791 §10: the resolver spans every App, so a worker of ANOTHER tenant must read as absent BEFORE the duplicate
-      // check; otherwise naming it twice answers BAD_USER_INPUT while an absent worker answers WORKER_NOT_FOUND twice.
-      const resolved = [...refs.values()].filter((id): id is string => id !== null);
-      const inApp = new Set(
-        resolved.length
-          ? (await tx.worker.findMany({ where: { id: { in: resolved }, appId: app.id }, select: { id: true } })).map((w) => w.id)
-          : [],
-      );
-      for (const [k, id] of refs) if (id !== null && !inApp.has(id)) refs.set(k, null);
-      // Two refs naming one worker (an id and its name) are one report twice: sender's bug, nothing stored.
+    // #7063: the references are resolved after the host key's gate (a batch refusal never resolves a name before it) and
+    // before the transaction opens, so the store holds one connection and its time goes to the writes.
+    const entry = await hostKeyEntry(ctx, input.appRef);
+    const refs = await resolveTaskWorkerIds(ctx, entry.app.id, checked.reports.map((r) => r.worker));
+    return asAdmittedHost(ctx, entry, async (tx, app, host) => {
+      // Two refs naming one worker (an id and its name) are one report twice: sender's bug, nothing stored. #2791 §10: a
+      // worker of ANOTHER tenant is null here like an absent one, so naming it twice answers as an absent one does.
       const named = [...refs.values()].filter((id): id is string => id !== null);
       if (new Set(named).size !== named.length) {
         // #6306: name both references exactly as the sender wrote them (cor:agt:070:01).
@@ -603,12 +615,10 @@ export const hostOperationMutations = {
         const twice = [...byId.values()].find((list) => list.length > 1) ?? [];
         throw badInput(`Worker ${twice.map((r) => `"${r}"`).join(' and ')} is reported at most once per call.`);
       }
-      const rows = new Map<string, { appId: string; retiredAt: Date | null; slug: string; terminal: StoredWorkerTerminal | null }>();
-      for (const id of [...named].sort()) {
-        const [w] = await tx.$queryRaw<{ appId: string; retiredAt: Date | null; slug: string; terminal: StoredWorkerTerminal | null }[]>`
-          SELECT app_id AS "appId", retired_at AS "retiredAt", slug, terminal FROM workers WHERE id = ${id} FOR UPDATE`;
-        if (w) rows.set(id, w);
-      }
+      const locked = await tx.$queryRaw<{ id: string; appId: string; retiredAt: Date | null; slug: string; terminal: StoredWorkerTerminal | null }[]>`
+        SELECT id, app_id AS "appId", retired_at AS "retiredAt", slug, terminal
+        FROM workers WHERE id = ANY(${named}::text[]) ORDER BY id FOR UPDATE`;
+      const rows = new Map(locked.map((w) => [w.id, w]));
       const [reg] = await tx.$queryRaw<{ id: string; label: string }[]>`
         SELECT id, label FROM host_registrations WHERE app_id = ${app.id} AND host_id = ${host.hostId} FOR SHARE`;
       const listed = new Set(
@@ -618,6 +628,8 @@ export const hostOperationMutations = {
       );
       const stored: { id: string; urn: string }[] = [];
       const refused: { worker: string; code: string }[] = [];
+      const writes: { id: string; terminal: WorkerTerminal }[] = [];
+      const notes: { workerId: string; report: StoredRelaunchReport }[] = [];
       for (const r of checked.reports) {
         const id = refs.get(r.worker) ?? null;
         const w = id ? rows.get(id) : undefined;
@@ -635,15 +647,22 @@ export const hostOperationMutations = {
           refused.push({ worker: r.worker, code: refusal });
           continue;
         }
-        const terminal = buildWorkerTerminal(r, { id: host.hostId, label: reg.label }, now);
-        await tx.worker.update({ where: { id }, data: { terminal: terminal as unknown as Prisma.InputJsonObject } });
-        // #5704: this alarm's own episode, under the worker's row lock.
-        await noteRelaunchReport(tx, { appId: app.id, workerId: id, report: { status: r.status, repair: r.repair, repairReason: r.repairReason }, now });
+        writes.push({ id, terminal: buildWorkerTerminal(r, { id: host.hostId, label: reg.label }, now) });
+        notes.push({ workerId: id, report: { status: r.status, repair: r.repair, repairReason: r.repairReason } });
         stored.push({ id, urn: composeWorkerUrn(app.urn, w.slug) });
+      }
+      if (writes.length > 0) {
+        // One statement for the batch (#7063). It is raw, so it sets `updated_at` itself (Prisma's `@updatedAt`).
+        await tx.$executeRaw`
+          UPDATE workers w SET terminal = r.terminal, updated_at = ${toNaiveUtc(new Date())}::timestamp
+          FROM jsonb_to_recordset(${JSON.stringify(writes)}::jsonb) AS r(id text, terminal jsonb)
+          WHERE w.id = r.id`;
+        // #5704: each alarm's own episode, under the workers' row locks.
+        await noteRelaunchReports(tx, { appId: app.id, reports: notes, now });
       }
       await recordHostKeyUse(tx, host, 'terminal', { count: stored.length });
       return { stored, refused };
-    });
+    }, { timeout: TERMINAL_STORE_TIMEOUT_MS });
   }),
 
   /**

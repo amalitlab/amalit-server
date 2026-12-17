@@ -478,6 +478,21 @@ export async function resolveWorkerIdByName(
   return rows[0]?.id ?? null;
 }
 
+/** #7063 — {@link resolveWorkerIdByName} for many names in one query: the worker of each name that has one, by the name as given. */
+export async function resolveWorkerIdsByName(
+  db: Context['db'],
+  appId: string,
+  names: readonly string[],
+): Promise<Map<string, string>> {
+  const usable = names.filter((n) => n.trim() !== '' && !refHasUnstorableChars(n.trim())); // as the single lookup
+  if (usable.length === 0) return new Map();
+  const rows = await db.$queryRaw<{ i: number; id: string }[]>`
+    SELECT n.i::int AS i, w.id
+    FROM unnest(${usable.map((n) => n.trim())}::text[]) WITH ORDINALITY AS n(name, i)
+    JOIN workers w ON w.app_id = ${appId} AND lower(w.name) = lower(n.name)`;
+  return new Map(rows.map((r) => [usable[r.i - 1], r.id]));
+}
+
 /** #1597: authorized, live-App NAME discovery for a bind with no App context.
  * Reuses the participation set and point gate (hrn:node:hadronmemory.com:specs:cor:agt:020:00).
  * No name query runs for a denied App; hold/liveness decisions remain with startSession.
