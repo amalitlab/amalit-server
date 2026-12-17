@@ -48,11 +48,18 @@ describe('#6580 hash line variants of #6204', () => {
     expect(losers(body)).toEqual(['marked']);
     expect(losers(neutraliseBodyEnd(body))).toEqual([]);
   });
-  it('a fence with content is still a code block in every reader', () => {
+  // CommonMark ends the item at the unindented `let` line, so the fence never held it there: only marked read it as code. The escaped opener
+  // makes it the same prose in every reader.
+  it('shows a fence with content as the same prose in every reader', () => {
     for (const render of Object.values(readers)) {
       const document = page(neutraliseBodyEnd('- a\n#x\n  ~~~js\nlet x = 1'), render);
-      expect([...document.querySelectorAll('pre code')].map(code => code.textContent?.trim())).toEqual(['let x = 1']);
-      expect(document.body.textContent).not.toMatch(/~~~|&#/);
+      expect(document.querySelector('pre')).toBeNull();
+      expect(document.body.textContent).toContain('let x = 1');
+    }
+  });
+  it('leaves a fence whose content holds markup as it was', () => {
+    for (const body of ['- a\n#x\n  ~~~\n<b>x</b>', '- a\n#x\n  ~~~\n- b', '- a\n#x\n  ~~~\n# h', '- a\n#x\n  ~~~\n[x](y)']) {
+      expect(neutraliseBodyEnd(body)).toBe(body);
     }
   });
 });
@@ -91,6 +98,11 @@ describe('#6580 shapes that stay as they were', () => {
       expect(losers(body)).toEqual([]);
       expect(neutraliseBodyEnd(body)).toBe(body);
     }
+  });
+  // A backtick run whose info string holds a backtick opens no fence, so nothing there is escaped.
+  it('leaves a backtick run with a backtick in its info string alone', () => {
+    const body = '- a\n#x\n  ```js`x';
+    expect(neutraliseBodyEnd(body)).toBe(body);
   });
   it('leaves a closed outer fence alone', () => {
     const body = '```\n- a\n```\n- b\n  text';
