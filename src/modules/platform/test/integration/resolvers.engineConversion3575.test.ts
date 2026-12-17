@@ -10,18 +10,18 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { generateDataKey, type EncryptionKey } from '../../../../../shared/lib/crypto.js';
-import { isAuthenticatedDataEnvelope } from '../../../lib/nodeCrypto.js';
-import { withTestOperationKey } from '../../../../../shared/test/operationKey.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { encryptWithSecret, withEncryptionSecret } from '../../../../platform/test/encryptMemoryWithSecret.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { generateDataKey, type EncryptionKey } from '../../../../shared/lib/crypto.js';
+import { isAuthenticatedDataEnvelope } from '../../../core/lib/nodeCrypto.js';
+import { withTestOperationKey } from '../../../../shared/test/operationKey.js';
+import { formatGraphQLError } from '../../../../composition/api/graphql/formatError.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { encryptWithSecret, withEncryptionSecret } from '../encryptMemoryWithSecret.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
 type Answer = { data: unknown; error: { message: string; extensions: Record<string, unknown> } | null };
@@ -172,7 +172,7 @@ describe('#3575 encryptMemory continues past an unauthenticated engine envelope,
   });
 
   it('direct fault injection is a different thing: a database failure in the helper is thrown, never classified as blocked', async () => {
-    const { encryptChatEngineStateWithKey } = await import('../../../../platform/lib/chatRootEngineState.js');
+    const { encryptChatEngineStateWithKey } = await import('../../lib/chatRootEngineState.js');
     const failing = { chatRootEngineState: { findUnique: async () => { throw new Error('injected engine read failure'); } } };
     await expect(encryptChatEngineStateWithKey(failing as never, generateId(), generateDataKey())).rejects.toThrow('injected engine read failure');
     const failingWrite = { chatRootEngineState: { findUnique: async () => ({ state: { conversationName: 'x' } }), update: async () => { throw new Error('injected engine write failure'); } } };
@@ -242,7 +242,7 @@ describe('#3575 anonymous promotion refuses whole on an unauthenticated engine e
 
 describe('#3575 the helper classifies; it does not throw for an unauthenticated envelope', () => {
   it('encryptChatEngineStateWithKey: unchanged / converted / blocked', async () => {
-    const { encryptChatEngineStateWithKey } = await import('../../../../platform/lib/chatRootEngineState.js');
+    const { encryptChatEngineStateWithKey } = await import('../../lib/chatRootEngineState.js');
     const { healthy, blocked } = await privateMemory({ healthy: 1, blocked: 1 });
     const key = generateDataKey();
     expect(await db.$transaction(tx => encryptChatEngineStateWithKey(tx, healthy[0]!.id, key))).toBe('converted');
@@ -257,7 +257,7 @@ describe('#3575 the helper classifies; it does not throw for an unauthenticated 
 
 describe('#3575 the error builder owns the id policy (ruling 0228)', () => {
   it('sorts ascending, de-duplicates and caps at 100; the count is the exact distinct total, or null when the scan did not finish', async () => {
-    const { buildEngineStateIncompleteError } = await import('../../../../platform/lib/chatRootEngineState.js');
+    const { buildEngineStateIncompleteError } = await import('../../lib/chatRootEngineState.js');
     const pool = Array.from({ length: 130 }, (_, i) => `node-${String(i).padStart(4, '0')}`);
     const shuffled = [...pool].reverse().concat(pool.slice(0, 20)); // reversed, with 20 duplicates
     const done = buildEngineStateIncompleteError({ memoryId: 'm', operation: 'ENCRYPT_MEMORY', blockedRootIds: shuffled, scanFinished: true, progressCommitted: false });

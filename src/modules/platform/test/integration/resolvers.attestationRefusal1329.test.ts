@@ -4,15 +4,15 @@
  * with no reader, and a content-validation outcome.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { attestedAuthoring, AuthoringAttestationError, judgeAuthoring } from '../../../lib/authoringAttestation.js';
-import { hadronUpdateNode } from '../../../../platform/lib/runner/tools/nodeTools.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../appWithKey.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { attestedAuthoring, AuthoringAttestationError, judgeAuthoring } from '../../../core/lib/authoringAttestation.js';
+import { hadronUpdateNode } from '../../lib/runner/tools/nodeTools.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<Record<string, unknown>>>;
 

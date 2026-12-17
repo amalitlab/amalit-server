@@ -3,20 +3,20 @@
  * Pins follow the issue's acceptance list (1-7, 5a-5e, 6a-6d) and Vera's FIT readings (#80505).
  */
 import { readdirSync, readFileSync } from 'fs';
-import { inFreshRolledBackSession, shadowTable } from '../../../../platform/test/freshSession5089.js';
+import { inFreshRolledBackSession, shadowTable } from '../freshSession5089.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { PrismaClient } from '../../../../../generated/prisma/index.js';
+import { PrismaClient } from '../../../../generated/prisma/index.js';
 import { GraphQLError } from 'graphql';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { publishAmbiguousActor, runAsActor } from '../../../../../shared/lib/requestActor.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { publishAmbiguousActor, runAsActor } from '../../../../shared/lib/requestActor.js';
 import { Client } from 'pg';
-import { runContext } from '../../../../platform/jobs/appRunDeps.js';
-import { DIRECT_USER_REFERENCES } from '../../../../auth/controller/operations/mergeUsers.js';
-import { mergeUsers } from '../../../../auth/test/mergeConsent.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
+import { runContext } from '../../jobs/appRunDeps.js';
+import { DIRECT_USER_REFERENCES } from '../../../auth/controller/operations/mergeUsers.js';
+import { mergeUsers } from '../../../auth/test/mergeConsent.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../lib/workerSignature.js';
 import {
   ContentValidationRefusal,
   deriveReporter,
@@ -24,10 +24,10 @@ import {
   recordContentValidationReportInTx,
   VALIDATION_TASK_SELECT,
   type ContentValidationReportInput,
-} from '../../../lib/contentValidationReport.js';
-import { testRunAgentId } from '../../../../platform/test/runAgent.js';
+} from '../../../core/lib/contentValidationReport.js';
+import { testRunAgentId } from '../runAgent.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 type Fn = (p: unknown, a: unknown, c: Context) => Promise<Record<string, unknown>>;
 const M = resolvers.Mutation as unknown as Record<string, Fn>;
@@ -196,7 +196,7 @@ describe('#1332 who may record (cor:dmo:160:01 table)', () => {
   });
 
   it('(2) a caller that is none of the four reporter kinds is refused; the kinds take precedence run > worker > person > App key', async () => {
-    const { deriveReporter } = await import('../../../lib/contentValidationReport.js');
+    const { deriveReporter } = await import('../../../core/lib/contentValidationReport.js');
     const unknown = await deriveReporter(db, { appId, clientId: 'agent-session-client' }).then(() => null, (e: GraphQLError) => e.extensions?.code);
     expect(unknown).toBe('CONTENT_VALIDATION_REPORTER_UNKNOWN');
     expect(await deriveReporter(db, { appId, appKeyId: 'ak', userId: mia })).toEqual({ kind: 'PERSON', userId: mia });
@@ -219,7 +219,7 @@ describe('#1332 state and history', () => {
     expect(late.state).toBe('STALE');
     expect(await reportCount()).toBe(1);
     const node = await Q.node({}, { ref: nodeId }, person(mia)) as Record<string, unknown>;
-    const { typeResolvers } = await import('../../../../../composition/api/graphql/schema/resolvers.types.js');
+    const { typeResolvers } = await import('../../../../composition/api/graphql/schema/resolvers.types.js');
     const cv = await (typeResolvers.Node.contentValidation as unknown as (n: unknown, a: unknown, c: Context) => Promise<{ state: string }>)(node, {}, person(mia));
     expect(cv.state).not.toBe('PASS');
   });
@@ -233,7 +233,7 @@ describe('#1332 state and history', () => {
     expect(late.state).toBe('PASS');
     expect(await reportCount()).toBe(2);
     const cur = await db.node.findUniqueOrThrow({ where: { id: nodeId } });
-    const { resolveContentValidation } = await import('./resolvers.typeFields.js');
+    const { resolveContentValidation } = await import('../../../core/api/graphql/schema/resolvers.typeFields.js');
     expect((await resolveContentValidation(cur, person(mia))).state).toBe('PASS');
     expect(cur.revSeq).toBe(2);
   });
@@ -246,7 +246,7 @@ describe('#1332 state and history', () => {
     expect(fail.state).toBe('FAIL');
     await M.updateNode({}, { input: { memoryRef: memoryId, loc: 'doc', content: 'edited' } }, person(leo));
     const cur = await db.node.findUniqueOrThrow({ where: { id: nodeId }, select: { revSeq: true } });
-    const { resolveContentValidation } = await import('./resolvers.typeFields.js');
+    const { resolveContentValidation } = await import('../../../core/api/graphql/schema/resolvers.typeFields.js');
     expect((await resolveContentValidation({ nodeId, memoryId, revSeq: cur.revSeq }, person(mia))).state).toBe('STALE');
     // The report never edited the node.
     expect(cur.revSeq).toBe(2);
@@ -293,7 +293,7 @@ describe('#1332 refusal order and the report\'s own checks', () => {
   });
 
   it('(4) a raw-writer drift that races the reconcile is a retryable CONFLICT that writes nothing', async () => {
-    const { recordContentValidationReportInTx } = await import('../../../lib/contentValidationReport.js');
+    const { recordContentValidationReportInTx } = await import('../../../core/lib/contentValidationReport.js');
     await db.$executeRaw`UPDATE nodes SET content = 'raw edit' WHERE id = ${nodeId}`;
     const error = await db.$transaction((tx) => recordContentValidationReportInTx(tx, {
       nodeId, memoryId, nodeRevision: 1, validationTaskRef: validationTask, validationTaskRevision: 1,
@@ -427,9 +427,9 @@ describe('#1332 runId replay (refusal 5)', () => {
 });
 
 describe('#1332 mutant pins (every reporter id, every broken-task shape, impersonation)', () => {
-  type Reporter = Parameters<typeof import('../../../lib/contentValidationReport.js').recordContentValidationReportInTx>[1]['reporter'];
+  type Reporter = Parameters<typeof import('../../../core/lib/contentValidationReport.js').recordContentValidationReportInTx>[1]['reporter'];
   const inTx = async (reporter: Reporter, runId = 'm1') => {
-    const { recordContentValidationReportInTx } = await import('../../../lib/contentValidationReport.js');
+    const { recordContentValidationReportInTx } = await import('../../../core/lib/contentValidationReport.js');
     return db.$transaction((tx) => recordContentValidationReportInTx(tx, {
       nodeId, memoryId, nodeRevision: 1, validationTaskRef: validationTask, validationTaskRevision: 1, outcome: 'PASS', runId, reporter,
       canReadTaskMemory: async () => true,
@@ -654,7 +654,7 @@ describe('#1332 fix head (LOCAL Bruno P2 on 21c79c2c; QA Charles observation)', 
     expect(await refusal(report(person(leo, { sessionBindingRefused: true, impersonation: { orgId } } as Partial<Context>)))).toBe('FORBIDDEN');
     expect(await reportCount()).toBe(0);
     // The reporter derivation refuses it too, for any other caller of the rule.
-    const { deriveReporter } = await import('../../../lib/contentValidationReport.js');
+    const { deriveReporter } = await import('../../../core/lib/contentValidationReport.js');
     const code = await deriveReporter(db, { userId: leo, sessionBindingRefused: true }).then(() => null, (e: GraphQLError) => e.extensions?.code);
     expect(code).toBe('CONTENT_VALIDATION_REPORTER_UNKNOWN');
   });

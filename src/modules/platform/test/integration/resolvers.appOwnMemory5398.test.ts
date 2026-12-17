@@ -13,24 +13,24 @@
  * Every control below is green on main and must stay green.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { canReadMemory, canWriteToMemory, filterReadableMemoryIds, getMemoryAccess } from '../../../mcp/access-control.js';
-import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
-import { generateDataKey } from '../../../../../shared/lib/crypto.js';
-import { encryptNodeFieldsWithKey } from '../../../lib/nodeCrypto.js';
-import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
-import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { canReadMemory, canWriteToMemory, filterReadableMemoryIds, getMemoryAccess } from '../../../core/mcp/access-control.js';
+import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../lib/workerSignature.js';
+import { generateDataKey } from '../../../../shared/lib/crypto.js';
+import { encryptNodeFieldsWithKey } from '../../../core/lib/nodeCrypto.js';
+import { sessionKeyCache } from '../../../core/lib/sessionKeyCache.js';
+import { memoryAccessRules } from '../../../core/lib/auth/memoryAccessRules.js';
 
 /** The own App memory rule as the gate asks it: through `core`'s register (#6153 S5, `ownAppIdMemory.reach`). */
 const ownAppMemoryIds = (c: unknown, caller: AuthContext, onlyIds?: readonly string[]) =>
   memoryAccessRules().ownAppIdMemory.reach({ db: c as typeof db, caller, ...(onlyIds ? { onlyIds } : {}) });
-import type { AuthContext } from '../../../../auth/middleware/auth.js';
+import type { AuthContext } from '../../../auth/middleware/auth.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
 }));
 

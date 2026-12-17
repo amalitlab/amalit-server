@@ -6,15 +6,15 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { validateMemoryNodes } from '../../../lib/memoryValidation.js';
-import { judgeNodeSchema, checkNodeSchemaById } from '../../../lib/memoryValidation.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { validateMemoryNodes } from '../../../core/lib/memoryValidation.js';
+import { judgeNodeSchema, checkNodeSchemaById } from '../../../core/lib/memoryValidation.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -178,8 +178,8 @@ describe('#5736 5. the read gate is reused', () => {
   });
 
   it('a branch-only grantee (a pure App key reading one branch) is refused as validateMemory refuses them the memory', async () => {
-    const { insertGrantUnguarded, DB_NOW, raw } = await import('../../../../platform/lib/grants/grantFixtures3668.js');
-    const { upsertPlatformActions } = await import('../../../../platform/lib/grants/actions.js');
+    const { insertGrantUnguarded, DB_NOW, raw } = await import('../../lib/grants/grantFixtures3668.js');
+    const { upsertPlatformActions } = await import('../../lib/grants/actions.js');
     await upsertPlatformActions(db);
     const otherOrg = await db.organization.create({ data: { id: generateId(), name: 'o3', urn: `o3-${generateId().slice(-8)}` } });
     const app = await db.app.create({ data: { id: generateId(), organizationId: otherOrg.id, name: 'App', urn: `${otherOrg.urn}:app` } as never });

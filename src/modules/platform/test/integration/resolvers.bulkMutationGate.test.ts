@@ -23,16 +23,16 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { ensureChannelWithRoot } from '../../../../platform/lib/channels.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { ensureChannelWithRoot } from '../../lib/channels.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
+vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
   syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
 }));
 
@@ -211,7 +211,7 @@ describe('the gate is AUTHORITATIVE, not a point-in-time read (@codex + @copilot
     await ensureChannelWithRoot(db, {
       memoryId: srcMem.id, loc: 'chats:team', name: 'team', createdBy: admin.id,
     });
-    const { assertBatchMutable } = await import('../../../lib/bulkMutationGate.js');
+    const { assertBatchMutable } = await import('../../../core/lib/bulkMutationGate.js');
 
     await expect(
       db.$transaction((tx) =>
@@ -270,7 +270,7 @@ describe('round 2 — the paths the gate still did not reach (@copilot)', () => 
     await ensureChannelWithRoot(db, {
       memoryId: srcMem.id, loc: 'chats:team', name: 'team', createdBy: admin.id,
     });
-    const { assertNoProtectedReach } = await import('../../../lib/bulkMutationGate.js');
+    const { assertNoProtectedReach } = await import('../../../core/lib/bulkMutationGate.js');
     await expect(
       db.$transaction((tx) => assertNoProtectedReach(tx, srcMem.id, 'all', 'delete')),
     ).rejects.toMatchObject({ extensions: { code: 'LOC_PROTECTED' } });
@@ -291,7 +291,7 @@ describe('round 2 — the paths the gate still did not reach (@copilot)', () => 
     const { channel } = await ensureChannelWithRoot(db, {
       memoryId: srcMem.id, loc: 'chats:team', name: 'team', createdBy: admin.id,
     });
-    const { assertNoProtectedReach } = await import('../../../lib/bulkMutationGate.js');
+    const { assertNoProtectedReach } = await import('../../../core/lib/bulkMutationGate.js');
 
     await expect(
       db.$transaction((tx) => assertNoProtectedReach(tx, srcMem.id, 'all', 'delete')),
@@ -316,7 +316,7 @@ describe('round 2 — the paths the gate still did not reach (@copilot)', () => 
     // committing between this read and the batch's write — is filed, not
     // papered over.
     await mkNode(srcMem.id, 'tasks:promoted', { isRunnable: true });
-    const { assertBatchMutable } = await import('../../../lib/bulkMutationGate.js');
+    const { assertBatchMutable } = await import('../../../core/lib/bulkMutationGate.js');
 
     await expect(
       db.$transaction((tx) =>
@@ -336,7 +336,7 @@ describe('round 2 — the paths the gate still did not reach (@copilot)', () => 
     // Driven the same way as the refuse case above: hand the helper a row that
     // says ungoverned while the database says otherwise.
     await mkNode(srcMem.id, 'tasks:promoted', { role: 'review' });
-    const { assertBatchMutable } = await import('../../../lib/bulkMutationGate.js');
+    const { assertBatchMutable } = await import('../../../core/lib/bulkMutationGate.js');
 
     const snapshot = await db.$transaction((tx) =>
       assertBatchMutable(
@@ -356,7 +356,7 @@ describe('round 2 — the paths the gate still did not reach (@copilot)', () => 
     // across two memories silently returns an arbitrary tenant's signals —
     // `findings:unscoped-loc-lookup-crosses-memories`, one layer up. Not
     // reachable today (extract passes one memory), which is when it is cheap.
-    const { assertBatchMutable } = await import('../../../lib/bulkMutationGate.js');
+    const { assertBatchMutable } = await import('../../../core/lib/bulkMutationGate.js');
     await mkNode(srcMem.id, 'shared:loc', { role: 'review' });
     await mkNode(tgtMem.id, 'shared:loc');
 
@@ -375,7 +375,7 @@ describe('round 2 — the paths the gate still did not reach (@copilot)', () => 
     // would be absent from the map, the caller would fall back to its stale
     // row, and the copy would MINT a marker the source no longer carries.
     await mkNode(srcMem.id, 'was:governed');
-    const { assertBatchMutable } = await import('../../../lib/bulkMutationGate.js');
+    const { assertBatchMutable } = await import('../../../core/lib/bulkMutationGate.js');
 
     const snapshot = await db.$transaction((tx) =>
       assertBatchMutable(

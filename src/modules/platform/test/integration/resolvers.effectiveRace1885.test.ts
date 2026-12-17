@@ -12,18 +12,18 @@ import { randomUUID } from 'node:crypto';
  */
 
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { EmbeddingClient } from '../../../lib/embedding/index.js';
-import { setEmbeddingClientForTests, resetEmbeddingClientForTests } from '../../../lib/embedding/index.js';
-import { embedNode } from '../../../jobs/embedNodes.js';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
+import type { EmbeddingClient } from '../../../core/lib/embedding/index.js';
+import { setEmbeddingClientForTests, resetEmbeddingClientForTests } from '../../../core/lib/embedding/index.js';
+import { embedNode } from '../../../core/jobs/embedNodes.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 
 const hooks: { afterScope?: () => Promise<void>; afterLoc?: () => Promise<void> } = {};
 
-vi.mock('../../../../platform/lib/effectiveSystemMemory.js', async (importOriginal) => {
-  const mod = await importOriginal<typeof import('../../../../platform/lib/effectiveSystemMemory.js')>();
+vi.mock('../../lib/effectiveSystemMemory.js', async (importOriginal) => {
+  const mod = await importOriginal<typeof import('../../lib/effectiveSystemMemory.js')>();
   return {
     ...mod,
     effectiveScope: async (...args: Parameters<typeof mod.effectiveScope>) => {
@@ -42,10 +42,10 @@ vi.mock('../../../../platform/lib/effectiveSystemMemory.js', async (importOrigin
     },
   };
 });
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
+vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
   syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
 }));
 

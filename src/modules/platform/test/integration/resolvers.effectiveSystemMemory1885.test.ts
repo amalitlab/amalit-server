@@ -11,10 +11,10 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import * as nodeCrypto from '../../../lib/nodeCrypto.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import * as nodeCrypto from '../../../core/lib/nodeCrypto.js';
 
 const Q = resolvers.Query as any;
 const N = (resolvers as any).Node;
@@ -240,8 +240,8 @@ describe('an inherited node shows its content and none of the base tenant\'s rec
   });
 
   it('every Node field is either content or covered by the inherited projection (drift pin)', async () => {
-    const { typeDefs } = await import('../../../../../composition/api/graphql/schema/typeDefs.js');
-    const { INHERITED_PROJECTION_FIELDS } = await import('../../../../platform/api/graphql/schema/resolvers.inheritedNode.js');
+    const { typeDefs } = await import('../../../../composition/api/graphql/schema/typeDefs.js');
+    const { INHERITED_PROJECTION_FIELDS } = await import('../../api/graphql/schema/resolvers.inheritedNode.js');
     const sdl = String((typeDefs as any).loc?.source?.body ?? typeDefs);
     const body = sdl.slice(sdl.indexOf('\n  type Node {'), sdl.indexOf('\n  }', sdl.indexOf('\n  type Node {')));
     const fields = [...body.matchAll(/^    ([a-zA-Z]+)[:(]/gm)].map((m) => m[1]);

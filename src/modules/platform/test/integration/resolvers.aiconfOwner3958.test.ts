@@ -6,15 +6,15 @@
  *   F5  one failing owner-kind query errors every row's urn in the tick (decided: never a quiet null).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { loadAiConfigOwners } from '../../../../platform/lib/aiConfigOwner.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { loadAiConfigOwners } from '../../lib/aiConfigOwner.js';
 
 // The owner load is counted at its own seam: resolveUrn's gate (readAiServiceConfigByUrn) reads owner tables too.
-vi.mock('../../../../platform/lib/aiConfigOwner.js', async (orig) => {
-  const real = await orig<typeof import('../../../../platform/lib/aiConfigOwner.js')>();
+vi.mock('../../lib/aiConfigOwner.js', async (orig) => {
+  const real = await orig<typeof import('../../lib/aiConfigOwner.js')>();
   return { ...real, loadAiConfigOwners: vi.fn(real.loadAiConfigOwners) };
 });
 

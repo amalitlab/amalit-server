@@ -9,17 +9,17 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError, parse, type InputObjectTypeDefinitionNode } from 'graphql';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { attestedAuthoring, judgeAuthoring } from '../../../lib/authoringAttestation.js';
-import { lockMemoryConfigExclusive } from '../../../lib/governedRole.js';
-import { waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { hadronUpdateNode } from '../../../../platform/lib/runner/tools/nodeTools.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { attestedAuthoring, judgeAuthoring } from '../../../core/lib/authoringAttestation.js';
+import { lockMemoryConfigExclusive } from '../../../core/lib/governedRole.js';
+import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { hadronUpdateNode } from '../../lib/runner/tools/nodeTools.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<Record<string, unknown>>>;
 
@@ -206,7 +206,7 @@ describe('#1328 trusted portal human', () => {
   });
 
   it('a sign-in JWT with no worker session is the only credential that derives it', async () => {
-    const { portalHumanUserId } = await import('../../../../auth/middleware/auth.js') as unknown as {
+    const { portalHumanUserId } = await import('../../../auth/middleware/auth.js') as unknown as {
       portalHumanUserId: (auth: Record<string, unknown>) => string | undefined;
     };
     const jwt = { userId, signInCredential: true };

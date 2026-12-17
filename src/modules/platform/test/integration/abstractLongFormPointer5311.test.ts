@@ -6,8 +6,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { parse, type InputObjectTypeDefinitionNode } from 'graphql';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { hadronCreateNode, hadronUpdateNode } from '../../../../platform/lib/runner/tools/nodeTools.js';
+import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { hadronCreateNode, hadronUpdateNode } from '../../lib/runner/tools/nodeTools.js';
 
 const POINTER = 'for the long form use `content`';
 
