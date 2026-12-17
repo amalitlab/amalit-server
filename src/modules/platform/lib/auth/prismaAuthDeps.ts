@@ -17,6 +17,7 @@ import { resolveAppInstallation } from '../appInstallations.js';
 
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import type { AuthDeps } from '@hadron-memory/access-control';
+import { findLiveMemoryShare } from '../../../core/lib/memoryShareEnd.js';
 
 export function prismaAuthDeps(db: PrismaClient): AuthDeps {
   return {
@@ -37,11 +38,8 @@ export function prismaAuthDeps(db: PrismaClient): AuthDeps {
       return row ? { exists: true } : null;
     },
 
-    getMemoryShare: async (memoryId, granteeId) =>
-      db.memoryShare.findUnique({
-        where: { memoryId_granteeId: { memoryId, granteeId } },
-        select: { role: true },
-      }),
+    // #6561: a share past its end time is no share.
+    getMemoryShare: async (memoryId, granteeId) => findLiveMemoryShare(db, memoryId, granteeId),
 
     getMemoryMember: async (memoryId, userId) =>
       db.memoryMember.findUnique({

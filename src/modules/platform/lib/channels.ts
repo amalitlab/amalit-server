@@ -52,7 +52,7 @@ import { lockMemoryStructure } from '../../core/lib/memoryStructureLock.js';
 import { getMemoryEncryptionInfo, decryptNodeFields, encryptNodeFields, type MemoryEncryptionInfo } from '../../core/lib/nodeCrypto.js';
 import { locsOverlap } from '../../core/lib/protectedLoc.js';
 import { assertSpecPlacement } from '../../core/lib/specPlacement.js';
-import { ensureInstallRegisterRows } from '../../team/lib/registerInstall.js';
+import { ensureInstallRegisterRows } from './registerInstall.js';
 import { resolveAppTeamSpaceMemoryIds } from '../api/graphql/schema/resolvers.helpers.app.js';
 import { pendingAtForRevival } from '../../core/services/embedding/enqueue.js';
 import { archivedTombstoneLoc } from '../../core/lib/tombstoneArchive.js';

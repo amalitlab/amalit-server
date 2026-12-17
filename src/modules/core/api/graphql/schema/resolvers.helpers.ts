@@ -1,4 +1,5 @@
 import { ORG_OWN_INCLUDE } from '../../../../auth/api/graphql/schema/orgInclude.js';
+import { requirePersonAsThemselves } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { LIST_PAGE_DEFAULT } from '../../../../../shared/api/graphql/listTake.js';
 import { appKeyCaller } from '../../../../auth/lib/auth/appKeyCaller.js';
@@ -75,6 +76,7 @@ import { SUBSCRIPTION_WRITE_CLASSES } from '../../../lib/auth/memorySubscription
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import type { SystemRecordMemo } from '../../../needs.js';
 import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
+import { findLiveMemoryShare, keepLiveShared } from '../../../lib/memoryShareEnd.js';
 import { isAgentDefinitionRow } from '../../../lib/auth/agentDefinitionRow.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 
@@ -1089,8 +1091,8 @@ export async function requirePersonRecordRead(ctx: Context, userRef: string): Pr
  * requireOrgRole's bypass), and impersonation gains nothing (identity-scoped
  * like the owner arm it extends).
  *
- * NOT routed through here: the decrypted AI-config reads (`agentAIConfig`,
- * `resolveAIConfig`'s user-owned arm) — a user's own provider key on their
+ * NOT routed through here: the decrypted AI-config read (`resolveAIConfig`'s
+ * user-owned arm) — a user's own provider key on their
  * own Agent is a user-owned credential and stays owner-only (Holger #8075,
  * the same split Ada ruled for Apps on #1734 at #9051: manage yes, read the
  * key no). Set/clear of the config IS management and uses this gate.
@@ -1407,10 +1409,8 @@ export async function granteeShareAccess(
   opts?: { requireWrite?: boolean },
 ): Promise<boolean> {
   if (memory.class !== 'personal') return false;
-  const share = await db.memoryShare.findUnique({
-    where: { memoryId_granteeId: { memoryId: memory.id, granteeId: userId } },
-    select: { role: true },
-  });
+  // #6561: a share past its end time admits nobody (one statement, the database clock).
+  const share = await findLiveMemoryShare(db, memory.id, userId);
   if (!share) return false;
   if (opts?.requireWrite && share.role !== 'writer') return false;
   // Free-standing (org-less) personal memory — the share alone admits.
@@ -1689,7 +1689,9 @@ export async function getAccessibleMemoryIds(
     // a legacy/revoked cross-org share can't admit a non-member — mirrors the
     // create rule and keeps this node-read gate in lockstep with Query.memory.
     const memberOrgIds = await getMemberOrgIds(ctx.db, ctx.userId, undefined, ctx.membershipReadsCache);
-    const sharedWithMe = await ctx.db.memory.findMany({
+    // #6561: only a share that has not ended. This path runs once per grant giver in a batch, so it reads the share's end time
+    // with the row and asks the database clock only when one is set (keepLiveShared), never a round trip per call.
+    const sharedCandidates = await ctx.db.memory.findMany({
       where: {
         ...scope,
         deletedAt: null,
@@ -1697,8 +1699,9 @@ export async function getAccessibleMemoryIds(
         shares: { some: { granteeId: ctx.userId } },
         OR: [{ organizationId: null }, { organizationId: { in: memberOrgIds } }],
       },
-      select: { id: true },
+      select: { id: true, shares: { where: { granteeId: ctx.userId }, select: { endsAt: true } } },
     });
+    const sharedWithMe = await keepLiveShared(ctx.db, sharedCandidates);
     const accessibleIds = new Set(orgPublicIds);
     for (const g of ownAndHoldings as { id: string }[]) accessibleIds.add(g.id);
     for (const g of sharedWithMe as { id: string }[]) accessibleIds.add(g.id);
@@ -1830,8 +1833,18 @@ function isForeignTenantAppRow(memory: { class: string; organizationId: string |
 /**
  * Verify the caller has write access to a specific memory.
  *
+ * #6383 (hrn:node:hadronmemory.com:specs:cor:dmo:010:04, ruling 0195): a SOFT-DELETED memory takes no writes, whoever
+ * the caller is. Both paths refuse it with `memoryWriteForbidden()` before any arm below can return, the owner's and
+ * the platform roles' included. That is the answer the concealing wrappers (`concealUnreadableNodeDenial` and the rest)
+ * recognise: a soft-deleted memory is readable by nobody, so at the door a node of it answers exactly as a node that
+ * does not exist (Vera's answer on #6383: not the person path's `P2025` for a missing id, which no wrapper conceals and
+ * which surfaced as an internal error). The signer check (`mayWriteIn`,
+ * hrn:node:hadronmemory.com:specs:cor:dmo:130:09) inherits it. A soft-deleted NODE in a live memory is not this gate's
+ * question.
+ *
  * Checks (most restrictive wins):
- * 1. Global ADMIN/OWNER — always allowed (except for personal/private memories,
+ * 0. The memory is live: a soft-deleted memory is refused to everyone (#6383, above), before any check below
+ * 1. Global ADMIN/OWNER — allowed on a live memory (except for personal/private memories,
  *    where strict ownership applies per FR-016)
  * 2. App-keyed callers: write resolved by canWriteToMemory which folds
  *    AppAgent.role + AgentMemoryItem.role + AgentSubscription gates
@@ -1847,8 +1860,9 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
   // with an active App still cannot write another user's personal/private
   // memory (#1492); ownerUserId is null on those org-anchored rows.
   if (ctx.appId) {
+    // #6383: live rows only; a soft-deleted memory is refused here exactly as a missing one.
     const memory = await ctx.db.memory.findUnique({
-      where: { id: memoryId },
+      where: { id: memoryId, deletedAt: null },
       select: { id: true, ownerUserId: true, userId: true, class: true, appId: true, organizationId: true, installOfAgentId: true, isInstallMemory: true, userMemoryOfAgentId: true, createdBy: true, app: { select: { organizationId: true } } },
     });
     if (!memory) throw memoryWriteForbidden();
@@ -1897,8 +1911,11 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
       installOfAgentId: true,
       isInstallMemory: true,
       app: { select: { organizationId: true } },
+      deletedAt: true,
     },
   });
+  // #6383: a soft-deleted memory takes no writes, whoever the caller is; refused before any arm below returns.
+  if (memory.deletedAt !== null) throw memoryWriteForbidden();
 
   // #2044: see the App-keyed branch above.
   if (isInstallMemoryRow(memory)) {
@@ -2223,6 +2240,65 @@ export async function isMemoryMemberOwner(ctx: Context, memoryId: string): Promi
   return member?.role === 'owner';
 }
 
+/**
+ * #801 (QJP = B, hrn:node:hadronmemory.com:specs:cor:dmo:060:07): the organization-OWNER arm of the member-management
+ * gate. The account deletion of a group memory's last owner member goes through, so such a memory can be left with no
+ * owner member; its organization's OWNERs then manage it and may name a new owner. The arm is deliberately narrow, and
+ * each condition is a binding constraint of the gate (P1-P4):
+ *  - P1: it exists only while the memory has NO owner member, counted on `ctx.db`. Each of the three mutations rechecks
+ *    it inside `withAuthorizedMemoryTx` on the transaction's client, under the memory's exclusive authority lock at
+ *    Serializable isolation (`resolvers.mutation.memory.ts`). The guarantee is serial equivalence, not a fresher read:
+ *    the recheck's snapshot is taken before the lock wait, so an act racing the naming of an owner member behaves as if
+ *    it ran just before it (an OWNER who held the authority at that snapshot makes one more edit), or fails to serialize
+ *    and retries (`retryOnSerializationFailure`). Once the naming has committed, a later act is refused.
+ *  - P2: the OWNER may name themself the owner (no extra check; pinned in the test).
+ *  - P3: only a person acting as themself, by the shared gate `requirePersonAsThemselves` (no impersonation, run
+ *    principal, worker-bound or refused session binding, or ambiguous MCP actor), plus no App key or App context.
+ *  - P4: only a LIVE organization membership of a LIVE organization (`LIVE_ORG_MEMBERSHIP`), role OWNER exactly.
+ *    Deliberately not `requireOrgRole`: its platform ADMIN/OWNER short-circuit would make a platform admin an
+ *    organization OWNER here, and an organization ADMIN is not enough (R2 of cor:acl:010:01: admin adds no read).
+ * An organization-less group memory never matches (P-U2: no path makes one; no spec covers it).
+ */
+async function isOrgOwnerOfOwnerlessGroupMemory(ctx: Context, memoryId: string): Promise<boolean> {
+  if (!ctx.userId || ctx.appKeyId || ctx.appId || ctx.sessionId) return false;
+  const notAPerson = new Error('not a person acting as themself');
+  try {
+    await requirePersonAsThemselves(ctx, () => notAPerson);
+  } catch (e) {
+    if (e === notAPerson) return false;
+    throw e; // an unexpected failure is not a denial
+  }
+  const memory = await ctx.db.memory.findUnique({
+    where: { id: memoryId },
+    select: { class: true, deletedAt: true, organizationId: true },
+  });
+  if (!memory || memory.deletedAt || memory.class !== 'group' || !memory.organizationId) return false;
+  const owner = await ctx.db.orgMember.findFirst({
+    where: { organizationId: memory.organizationId, userId: ctx.userId, role: 'OWNER', ...LIVE_ORG_MEMBERSHIP },
+    select: { id: true },
+  });
+  if (!owner) return false;
+  return (await ctx.db.memoryMember.count({ where: { memoryId, role: 'owner' } })) === 0;
+}
+
+/**
+ * Boolean form of {@link requireMemoryMemberManager}: may the caller add, re-role or remove the members of this group
+ * memory? An owner member always; an organization OWNER only through {@link isOrgOwnerOfOwnerlessGroupMemory}.
+ */
+export async function isMemoryMemberManager(ctx: Context, memoryId: string): Promise<boolean> {
+  return (await isMemoryMemberOwner(ctx, memoryId)) || (await isOrgOwnerOfOwnerlessGroupMemory(ctx, memoryId));
+}
+
+/** The member-management gate of addMemoryMember, updateMemoryMemberRole and removeMemoryMember (#801). */
+export async function requireMemoryMemberManager(ctx: Context, memoryId: string): Promise<void> {
+  if (!ctx.userId) {
+    throw new GraphQLError('Authenticated user required', {
+      extensions: { code: 'UNAUTHENTICATED' },
+    });
+  }
+  if (!(await isMemoryMemberManager(ctx, memoryId))) throw memoryMemberForbidden();
+}
+
 export async function requireMemoryMemberOwner(
   ctx: Context,
   memoryId: string,
@@ -2328,7 +2404,7 @@ export async function requireMemoryMemberOwnerOrSelf(
     });
   }
   if (ctx.userId === targetUserId) return; // self-removal always permitted.
-  await requireMemoryMemberOwner(ctx, memoryId);
+  await requireMemoryMemberManager(ctx, memoryId);
 }
 
 /**

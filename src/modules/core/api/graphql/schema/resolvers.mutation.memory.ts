@@ -52,6 +52,7 @@ import {
   updateMemoryShareRole,
   MemoryShareNotFoundError,
 } from '../../../controller/operations/updateMemoryShareRole.js';
+import { ShareEndTimeNotInFutureError, parseShareEnd } from '../../../lib/memoryShareEnd.js';
 import {
   addMemoryMemberInTx,
   InvalidMemoryClassForMemberError,
@@ -146,12 +147,12 @@ import {
   withoutRequestCaches,
   MEMORY_INCLUDE,
   ORG_INCLUDE,
-  requireMemoryMemberOwner,
+  requireMemoryMemberManager,
   requireMemoryMemberOwnerOrSelf,
   requireMemorySharePrincipal,
   isMemorySharePrincipal,
   memoryShareForbidden,
-  isMemoryMemberOwner,
+  isMemoryMemberManager,
   memoryMemberForbidden,
   resolveMemoryRefForMemberGate,
   resolveMemoryRefConcealed,
@@ -2729,7 +2730,8 @@ export const memoryMutations = {
         memoryRef,
         granteeRef,
         role,
-      }: { memoryRef: string; granteeRef: string; role: MemoryShareRoleType },
+        endsAt,
+      }: { memoryRef: string; granteeRef: string; role: MemoryShareRoleType; endsAt?: Date | null },
       ctx: Context,
     ) => {
       requireCallerIdentity(ctx);
@@ -2755,6 +2757,7 @@ export const memoryMutations = {
             memoryId,
             granteeId: resolvedGranteeId,
             role,
+            endsAt: parseShareEnd(endsAt),
             actorId: ctx.userId!,
           }),
           {
@@ -2779,6 +2782,7 @@ export const memoryMutations = {
             extensions: { code: (e as Error).name },
           });
         }
+        if (e instanceof ShareEndTimeNotInFutureError) throw new GraphQLError(e.message, { extensions: { code: 'BAD_USER_INPUT' } });
         throw e;
       }
     },
@@ -2891,7 +2895,8 @@ export const memoryMutations = {
         memoryRef,
         granteeRef,
         role,
-      }: { memoryRef: string; granteeRef: string; role: MemoryShareRoleType },
+        endsAt,
+      }: { memoryRef: string; granteeRef: string; role: MemoryShareRoleType; endsAt?: Date | null },
       ctx: Context,
     ) => {
       requireCallerIdentity(ctx);
@@ -2915,6 +2920,7 @@ export const memoryMutations = {
             memoryId,
             granteeId: resolvedGranteeId,
             role,
+            endsAt: parseShareEnd(endsAt),
             actorId: ctx.userId!,
           }),
           {
@@ -2928,6 +2934,7 @@ export const memoryMutations = {
         );
         return { memoryShare };
       } catch (e: unknown) {
+        if (e instanceof ShareEndTimeNotInFutureError) throw new GraphQLError(e.message, { extensions: { code: 'BAD_USER_INPUT' } });
         if (e instanceof MemoryShareNotFoundError) {
           throw new GraphQLError(e.message, {
             extensions: { code: e.name },
@@ -2938,7 +2945,7 @@ export const memoryMutations = {
     },
 
     // 023-app-shape US4 — add a team member to a group-class memory.
-    // Caller MUST be an existing owner of the memory.
+    // Caller MUST be an owner member of the memory, or (#801) an organization OWNER while it has no owner member.
     addMemoryMember: async (
       _: unknown,
       {
@@ -2964,12 +2971,12 @@ export const memoryMutations = {
       // caller gets FORBIDDEN and can't use NOT_FOUND to enumerate memories or
       // users (mirrors createMemoryShare; #816 review).
       const resolvedMemoryId = await resolveMemoryRefForMemberGate(ctx, memoryRef);
-      await requireMemoryMemberOwner(ctx, resolvedMemoryId);
+      await requireMemoryMemberManager(ctx, resolvedMemoryId);
       const resolvedUserId = await resolveRequiredUserRef(ctx.db, userRef);
       try {
         const memoryMember = await retryOnSerializationFailure(() => withAuthorizedMemoryTx(
           ctx, resolvedMemoryId, [{ kind: 'user', id: resolvedUserId }],
-          (txCtx) => requireMemoryMemberOwner(txCtx, resolvedMemoryId),
+          (txCtx) => requireMemoryMemberManager(txCtx, resolvedMemoryId),
           (tx) => addMemoryMemberInTx(tx, {
             memoryId: resolvedMemoryId, userId: resolvedUserId, role, actorId: ctx.userId!,
           }),
@@ -3031,12 +3038,12 @@ export const memoryMutations = {
       // oracle) + owner-gate FIRST, then resolve the user (auth before
       // revealing user existence — #816 review).
       const resolvedMemoryId = await resolveMemoryRefForMemberGate(ctx, memoryRef);
-      await requireMemoryMemberOwner(ctx, resolvedMemoryId);
+      await requireMemoryMemberManager(ctx, resolvedMemoryId);
       const resolvedUserId = await resolveRequiredUserRef(ctx.db, userRef);
       try {
         const memoryMember = await retryOnSerializationFailure(() => withAuthorizedMemoryTx(
           ctx, resolvedMemoryId, [{ kind: 'user', id: resolvedUserId }],
-          (txCtx) => requireMemoryMemberOwner(txCtx, resolvedMemoryId),
+          (txCtx) => requireMemoryMemberManager(txCtx, resolvedMemoryId),
           (tx) => updateMemoryMemberRoleInTx(tx, {
             memoryId: resolvedMemoryId, userId: resolvedUserId, role, actorId: ctx.userId!,
           }),
@@ -3094,7 +3101,7 @@ export const memoryMutations = {
       // indistinguishable from a real user they can't act on.
       const resolvedMemoryId = await resolveMemoryRefForMemberGate(ctx, memoryRef);
       let resolvedUserId: string;
-      if (await isMemoryMemberOwner(ctx, resolvedMemoryId)) {
+      if (await isMemoryMemberManager(ctx, resolvedMemoryId)) {
         resolvedUserId = await resolveRequiredUserRef(ctx.db, userRef);
       } else {
         resolvedUserId = await resolveSelfUserRefForMemberGate(ctx, userRef);

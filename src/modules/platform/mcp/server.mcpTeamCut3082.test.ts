@@ -192,8 +192,10 @@ describe('#3082 R1: the 68 team tools are disabled', () => {
       const agentNameTools = ['hadron_agent_ticker_subscription_list', 'hadron_agent_ticker_subscription_add', 'hadron_agent_ticker_subscription_remove'];
       // #332 adds the batch classification write.
       const batchTools = ['hadron_update_nodes'];
-      expect([...listed].sort(), 'the kept tool set plus the three Agent configuration tools and the #332 batch write').toEqual(
-        [...before[variant].filter((n) => !DISABLED_SET.has(n) && !RETIRED_2027_SET.has(n) && !RETIRED_5446_SET.has(n)), ...agentNameTools, ...batchTools].sort(),
+      // #589 adds the path-pattern read.
+      const pathTools = ['hadron_match_paths'];
+      expect([...listed].sort(), 'the kept tool set plus the three Agent configuration tools, the #332 batch write and the #589 read').toEqual(
+        [...before[variant].filter((n) => !DISABLED_SET.has(n) && !RETIRED_2027_SET.has(n) && !RETIRED_5446_SET.has(n)), ...agentNameTools, ...batchTools, ...pathTools].sort(),
       );
       for (const k of KEPT_SAMPLE) {
         if (label === 'app-key' && ['hadron_create_task', 'hadron_update_task'].includes(k)) continue;
