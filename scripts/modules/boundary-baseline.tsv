@@ -2,7 +2,6 @@ kind	file	count
 import	src/modules/platform/api/graphql/schema/appUpdateAccess.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.appKeyScope.ts	5
 import	src/modules/platform/api/graphql/schema/resolvers.appProperties.ts	3
-import	src/modules/platform/api/graphql/schema/resolvers.dashboard.ts	2
 import	src/modules/platform/api/graphql/schema/resolvers.grant.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.grantActions.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.grantManage.ts	2
@@ -13,7 +12,6 @@ import	src/modules/platform/api/graphql/schema/resolvers.mutation.chat.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.mutation.session.ts	7
 import	src/modules/platform/api/graphql/schema/resolvers.query.agent.ts	3
 import	src/modules/platform/api/graphql/schema/resolvers.query.globalSearch.ts	1
-import	src/modules/platform/api/graphql/schema/resolvers.query.session.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.questions.ts	2
 import	src/modules/platform/api/graphql/schema/resolvers.teamChat.ts	3
 import	src/modules/platform/api/graphql/schema/resolvers.worker.ts	12

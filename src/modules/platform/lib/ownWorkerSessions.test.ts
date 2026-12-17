@@ -1,6 +1,6 @@
 /** #1353 — loss-safe compact attention, worker-owned reads and switchover. */
 import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
-import { drainNodeUsage } from '../../core/lib/usageWrites.js';
+import { drainNodeUsage } from '../../../shared/lib/pendingUsageWrites.js';
 import { buildSchema, parse, validate } from 'graphql';
 import { readFileSync } from 'node:fs';
 import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';

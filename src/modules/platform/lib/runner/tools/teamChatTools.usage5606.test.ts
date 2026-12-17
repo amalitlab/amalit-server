@@ -16,7 +16,7 @@ import { runContext } from '../../../jobs/appRunDeps.js';
 import { ensureChannelWithRoot } from '../../channels.js';
 import { appendChatMessage } from '../../chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../../../core/lib/nodeCrypto.js';
-import { drainNodeUsage } from '../../../../core/lib/usageWrites.js';
+import { drainNodeUsage } from '../../../../../shared/lib/pendingUsageWrites.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { teamChatRead } from './teamChatTools.js';
 import type { AppRun } from '../../../../../generated/prisma/index.js';

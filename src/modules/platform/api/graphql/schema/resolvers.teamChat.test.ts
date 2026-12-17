@@ -33,7 +33,7 @@ import { writeSessionHandoff } from './resolvers.mutation.session.js';
 import { generateDataKey } from '../../../../../shared/lib/crypto.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { decryptNodeFieldsWithKey, encryptNodeFieldsWithKey } from '../../../../core/lib/nodeCrypto.js';
-import { drainNodeUsage } from '../../../../core/lib/usageWrites.js';
+import { drainNodeUsage } from '../../../../../shared/lib/pendingUsageWrites.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;

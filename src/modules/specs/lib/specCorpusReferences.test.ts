@@ -1,6 +1,6 @@
 import { withIncludeHistoryTransaction } from '../../core/lib/includes/includeHistoryFence.js';
 import { waitForLockWaitersOfType } from '../../../shared/test/lockWait.js';
-import { drainNodeUsage } from '../../core/lib/usageWrites.js';
+import { drainNodeUsage } from '../../../shared/lib/pendingUsageWrites.js';
 /** #1449: backlinks, unresolved references and renumber in a draft spec corpus. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError, buildSchema, graphql } from 'graphql';

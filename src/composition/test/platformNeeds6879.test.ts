@@ -18,12 +18,12 @@ import {
 } from '../../shared/lib/needs.js';
 
 describe("platform's register (hadron-server#6879)", () => {
-  it('the composition fills runTools, the only slot, under its own name', () => {
+  it('the composition fills runTools under its own name, and leaves no slot of the register empty', () => {
     const restore = platformNeeds.clearForTests();
     try {
-      expect(platformNeeds.unfilled()).toEqual(['platform.runTools']);
+      expect(platformNeeds.unfilled()).toContain('platform.runTools');
       providePlatformNeeds();
-      expect(platformNeeds.providers()).toEqual({ runTools: ['composition'] });
+      expect(platformNeeds.providers().runTools).toEqual(['composition']);
       expect(platformNeeds.unfilled()).toEqual([]);
     } finally {
       restore();

@@ -20,7 +20,7 @@ import { validateSessionBinding } from '../lib/requestSessionBinding.js';
 import { parseDataKey } from '../../../shared/lib/crypto.js';
 import { encryptNodeFieldsWithKey } from '../../core/lib/nodeCrypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
-import { drainNodeUsage } from '../../core/lib/usageWrites.js';
+import { drainNodeUsage } from '../../../shared/lib/pendingUsageWrites.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));

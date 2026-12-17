@@ -3,7 +3,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { drainNodeUsage } from '../../../../core/lib/usageWrites.js';
+import { drainNodeUsage } from '../../../../../shared/lib/pendingUsageWrites.js';
 import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
 import { canReadMemory } from '../../../../core/mcp/access-control.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
