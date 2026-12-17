@@ -2,15 +2,16 @@
  * Keep a list of organizations in a COPY of the database and delete everything else (epic #7095).
  *
  *   export DATABASE_URL=<the copy, as the owner of its tables>
- *   pnpm tsx scripts/db/keep-organizations.ts plan  <input.json> [plan.json]     # writes nothing to the database
- *   pnpm tsx scripts/db/keep-organizations.ts mark  <safety.json>                # once, right after the restore
+ *   pnpm tsx scripts/db/keep-organizations.ts plan  <input.json> <safety.json> [plan.json]     # writes nothing to the database
+ *   pnpm tsx scripts/db/keep-organizations.ts mark  <safety.json>                              # once, right after the restore
  *   pnpm tsx scripts/db/keep-organizations.ts apply <input.json> <safety.json> <plan hash>
- *   pnpm tsx scripts/db/keep-organizations.ts check <input.json> [plan.json]
+ *   pnpm tsx scripts/db/keep-organizations.ts check <input.json> <safety.json> [plan.json]
  *
  * Give `check` the file `plan` wrote. Without it, links that were broken before the wipe count as findings too.
  *
- * NEVER on a database that serves people, `plan` included: it writes nothing, but it takes memory and holds a snapshot. `mark` and `apply` refuse a cluster on the list of live ones, a wrong typed
- * name and a second connected session; `apply` also refuses a copy without its own marker and a plan that has changed.
+ * NEVER on a database that serves people, `plan` and `check` included: they write nothing, but they take memory and hold
+ * a snapshot. Every verb refuses a cluster on the list of live ones and a wrong typed name; `mark` and `apply` refuse a
+ * second connected session; `apply` also refuses a copy without its own marker and a plan that has changed.
  * `apply` is one transaction, triggers included: to repeat a round, restore the dump again.
  *
  * input.json is `KeepInput` (keep-organizations/engine.ts), safety.json is `Safety` (keep-organizations/apply.ts).
@@ -23,12 +24,17 @@
  *
  * Exit codes: 0 done, 1 refused, failed or the check found something, 2 usage.
  */
-import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { apply, check, KeepRefusal, markCopy, plan, type Safety } from './keep-organizations/apply.js';
 import { inputDigest, type KeepInput } from './keep-organizations/engine.js';
 
 function readJson(path: string): unknown {
-  const text = readFileSync(path, 'utf8');
+  let text: string;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch {
+    throw new KeepRefusal(`${path}: cannot be read`);
+  }
   try {
     return JSON.parse(text);
   } catch {
@@ -71,9 +77,9 @@ const readSafety = (path: string) => read<Safety>(path, { liveClusters: 'list', 
 async function main(argv: string[]): Promise<number> {
   const url = process.env.DATABASE_URL;
   const [verb, ...rest] = argv;
-  const wants = new Map([['plan', [1, 2]], ['mark', [1]], ['apply', [3]], ['check', [1, 2]]]).get(verb ?? '');
+  const wants = new Map([['plan', [2, 3]], ['mark', [1]], ['apply', [3]], ['check', [2, 3]]]).get(verb ?? '');
   if (!url || !wants?.includes(rest.length)) {
-    console.error('usage: DATABASE_URL=<copy> keep-organizations.ts plan <input> [plan.json] | mark <safety> | apply <input> <safety> <plan hash> | check <input> [plan.json]');
+    console.error('usage: DATABASE_URL=<copy> keep-organizations.ts plan <input> <safety> [plan.json] | mark <safety> | apply <input> <safety> <plan hash> | check <input> <safety> [plan.json]');
     return 2;
   }
   if (verb === 'mark') {
@@ -82,16 +88,17 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
   const input = readInput(rest[0]);
+  const safety = readSafety(rest[1]);
   if (verb === 'check') {
-    const found = await check(url, input, rest[1] ? readAlreadyBroken(rest[1], input) : {});
+    const found = await check(url, input, safety, rest[2] ? readAlreadyBroken(rest[2], input) : {});
     for (const f of found) console.log(f);
     console.log(found.length ? `check FAILED: ${found.length} finding(s)` : 'check passed');
     return found.length ? 1 : 0;
   }
-  const p = verb === 'plan' ? await plan(url, input) : await apply(url, input, rest[2], readSafety(rest[1]));
-  if (verb === 'plan' && rest[1]) {
-    writeFileSync(rest[1], JSON.stringify(p, null, 2), { mode: 0o600 });
-    chmodSync(rest[1], 0o600); // `mode` counts only for a new file
+  const p = verb === 'plan' ? await plan(url, input, safety) : await apply(url, input, rest[2], safety);
+  if (verb === 'plan' && rest[2]) {
+    rmSync(rest[2], { force: true }); // `mode` counts only for a new file
+    writeFileSync(rest[2], JSON.stringify(p, null, 2), { mode: 0o600 });
   }
   console.log(`the new server belongs to ${input.serverOrganization}, at ${input.serverUrl}`);
   console.log('table, rows before, rows kept');

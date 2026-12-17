@@ -1,6 +1,7 @@
 /**
  * What an id column WITHOUT a foreign key points at (epic #7095). The catalog gives the foreign keys; these columns it
- * cannot give. `engine.ts` refuses when an id-like column is neither a foreign key nor answered here.
+ * cannot give. `engine.ts` refuses when an id-like column is neither a foreign key nor answered here. A column that holds
+ * an id under a name that does not look like one (`target`, `holder`) goes unseen: give such a column a line here.
  */
 
 /** Columns that look like an id or a person and are neither: an outside id, a free text, a date, an own key. */

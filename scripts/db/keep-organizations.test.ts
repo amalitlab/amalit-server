@@ -4,7 +4,7 @@
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from 'pg';
@@ -114,7 +114,7 @@ async function fingerprint(): Promise<string> {
   return all.map((r) => r.h).sort().join();
 }
 async function cutDown(input = INPUT) {
-  const p = await plan(url, input);
+  const p = await plan(url, input, SAFE);
   await markCopy(url, SAFE);
   return apply(url, input, p.hash, SAFE);
 }
@@ -122,13 +122,13 @@ async function cutDown(input = INPUT) {
 describe('keep-organizations: the wipe', () => {
   it('plan writes nothing and names the lost links and the keys that also open the source', async () => {
     const before = await fingerprint();
-    const p = await plan(url, INPUT);
+    const p = await plan(url, INPUT, SAFE);
     expect(await fingerprint()).toBe(before);
     expect(p.tables.organizations).toEqual({ before: 3, keep: 2 });
     expect(p.tables.edges).toEqual({ before: 3, keep: 1 });
     expect(p.people).toEqual({ full: 3, stubs: 1 });
     expect(p.alsoOpensTheSource).toEqual(['App key "backend" of client.test:team']);
-    expect((await plan(url, INPUT)).hash).toBe(p.hash);
+    expect((await plan(url, INPUT, SAFE)).hash).toBe(p.hash);
   });
 
   it('keeps the two organizations with the whole chain of bases, and nothing of the third', async () => {
@@ -168,7 +168,7 @@ describe('keep-organizations: the wipe', () => {
     expect(await column('SELECT status::text AS v FROM app_runs')).toEqual(['CANCELLED']);
     expect(await column('SELECT id AS v FROM apps WHERE uninstalled_at IS NOT NULL')).toEqual(['a-base']);
     expect(await column('SELECT id AS v FROM sessions WHERE ended_at IS NULL')).toEqual(['ses-client']);
-    expect(await check(url, INPUT, { 'agent_tasks.assigned_by_agent_id > agents': 1 })).toEqual([]);
+    expect(await check(url, INPUT, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 })).toEqual([]);
   });
 
   it('clears a link to a removed row in a column without a foreign key, and leaves one that was already broken', async () => {
@@ -194,17 +194,24 @@ describe('keep-organizations: the wipe', () => {
       INSERT INTO memories (id, name, urn, class, organization_id, app_id, updated_at) VALUES ('am-old', 'o', 'client.test:old-mem', 'app', 'client', 'a-old', now());
       INSERT INTO memory_members (memory_id, user_id, role) VALUES ('am-old', 'reader', (enum_range(NULL::"MemoryMemberRole"))[1]);
       UPDATE agent_tasks SET created_by = 'mate' WHERE id = 't-client'`);
-    expect((await plan(url, INPUT)).people).toEqual({ full: 6, stubs: 1 });
+    expect((await plan(url, INPUT, SAFE)).people).toEqual({ full: 6, stubs: 1 });
     await cutDown({ ...INPUT, removeApps: ['client.test:old'] });
     expect(await sql(url, 'SELECT handle, email FROM users ORDER BY id')).toEqual([
       { handle: 'both', email: 'both@x.test' }, { handle: 'cara', email: 'cara@x.test' }, { handle: 'removed-mate', email: null },
       { handle: 'owner', email: 'owner@x.test' }, { handle: 'removed-staff', email: null },
     ]);
   });
+  it('empties a deleted account, also one that still has a membership and personal data', async () => {
+    await sql(url, `UPDATE users SET deleted_at = now() WHERE id IN ('cara', 'both')`);
+    await cutDown();
+    expect(await sql(url, 'SELECT id, handle, email, name FROM users ORDER BY id')).toEqual([
+      { id: 'cara', handle: 'removed-cara', email: null, name: null }, { id: 'owner', handle: 'owner', email: 'owner@x.test', name: 'Owner' }, { id: 'staff', handle: 'removed-staff', email: null, name: null },
+    ]);
+  });
   it('lets the organization decide when a row names two owners, which only a missing CHECK allows', async () => {
-    const seen = await plan(url, INPUT);
+    const seen = await plan(url, INPUT, SAFE);
     for (const t of ['apps', 'agents', 'memories']) await sql(url, `ALTER TABLE ${t} DROP CONSTRAINT chk_${t === 'memories' ? 'memory' : t.slice(0, -1)}_owner_xor; UPDATE ${t} SET owner_user_id = 'both' WHERE organization_id = 'gone'`);
-    const p = await plan(url, INPUT);
+    const p = await plan(url, INPUT, SAFE);
     for (const t of ['apps', 'agents', 'memories', 'agent_tasks', 'nodes']) expect(p.tables[t], t).toEqual(seen.tables[t]);
   });
   it('keeps the access record and recorded owner of an App of a kept organization, also when its row is gone already', async () => {
@@ -216,14 +223,15 @@ describe('keep-organizations: the wipe', () => {
   });
 
   it('refuses when a kept Agent stands on a base whose owner is not kept, and names the base', async () => {
-    await expect(plan(url, { ...INPUT, people: [], admins: ['cara'] })).rejects.toThrow('agent owner:mid');
+    await expect(plan(url, { ...INPUT, people: [], admins: ['cara'] }, SAFE)).rejects.toThrow('agent owner:mid');
   });
   it('refuses a name that matches nothing', async () => {
-    await expect(plan(url, { ...INPUT, keepOrganizations: ['client.test', 'base.test', 'typo.test'] })).rejects.toThrow('typo.test');
+    await expect(plan(url, { ...INPUT, keepOrganizations: ['client.test', 'base.test', 'typo.test'] }, SAFE)).rejects.toThrow('typo.test');
   });
   it('refuses to uninstall or to keep the credentials of an App that goes', async () => {
-    await expect(plan(url, { ...INPUT, uninstallApps: ['gone.test:team'] })).rejects.toThrow('uninstallApps names an App that is not kept');
-    await expect(plan(url, { ...INPUT, removeApps: ['client.test:team'] })).rejects.toThrow('keepCredentialsOfApps names an App that is not kept');
+    await expect(plan(url, { ...INPUT, uninstallApps: ['gone.test:team'] }, SAFE)).rejects.toThrow('uninstallApps names an App that is not kept');
+    await expect(plan(url, { ...INPUT, removeApps: ['client.test:team'] }, SAFE)).rejects.toThrow('keepCredentialsOfApps names an App that is not kept');
+    await expect(plan(url, { ...INPUT, removeApps: ['gone.test:team'] }, SAFE)).rejects.toThrow('removeApps names an App that goes anyway');
   });
 });
 
@@ -236,17 +244,17 @@ describe('keep-organizations: the guards', () => {
   const cluster = async () => (await column('SELECT system_identifier::text AS v FROM pg_control_system()'))[0];
 
   it('refuses an unmarked database', async () => {
-    const p = await plan(url, INPUT);
+    const p = await plan(url, INPUT, SAFE);
     await untouched(() => apply(url, INPUT, p.hash, SAFE), 'copy marker');
   });
   it('refuses a marker that came with the dump from another database', async () => {
-    const p = await plan(url, INPUT);
+    const p = await plan(url, INPUT, SAFE);
     await markCopy(url, SAFE);
     await sql(url, `UPDATE ${MARKER} SET oid = '1'`);
     await untouched(() => apply(url, INPUT, p.hash, SAFE), 'copy marker');
   });
   it('refuses a live cluster, an empty list, a wrong name and a second session, for mark and for apply', async () => {
-    const p = await plan(url, INPUT);
+    const p = await plan(url, INPUT, SAFE);
     const live = await cluster();
     const all = async (act: (s: Safety) => Promise<unknown>) => {
       await untouched(() => act({ ...SAFE, liveClusters: [live] }), 'list of live clusters');
@@ -264,8 +272,19 @@ describe('keep-organizations: the guards', () => {
     await markCopy(url, SAFE);
     await all((s) => apply(url, INPUT, p.hash, s));
   });
+  it('refuses a live cluster and a wrong name for plan and check too', async () => {
+    const live = { ...SAFE, liveClusters: [await cluster()] };
+    for (const act of [(s: Safety) => plan(url, INPUT, s), (s: Safety) => check(url, INPUT, s)]) {
+      await expect(act(live)).rejects.toThrow('list of live clusters');
+      await expect(act({ ...SAFE, confirm: 'hadron' })).rejects.toThrow('typed database name');
+    }
+  });
+  it('takes the same input in another order of its fields as the same plan', async () => {
+    const turned = Object.fromEntries(Object.entries(INPUT).reverse()) as unknown as KeepInput;
+    expect((await plan(url, turned, SAFE)).hash).toBe((await plan(url, INPUT, SAFE)).hash);
+  });
   it('refuses a plan that has changed, and a trigger that is off', async () => {
-    const p = await plan(url, INPUT);
+    const p = await plan(url, INPUT, SAFE);
     await markCopy(url, SAFE);
     await untouched(() => apply(url, { ...INPUT, uninstallApps: [] }, p.hash, SAFE), 'plan has changed');
     await sql(url, 'ALTER TABLE grants DISABLE TRIGGER grants_guard');
@@ -298,30 +317,33 @@ describe('keep-organizations: the guards', () => {
     const file = (name: string, value: unknown) => { writeFileSync(join(dir, name), JSON.stringify(value)); return join(dir, name); };
     try {
       const good = file('good.json', INPUT);
-      expect(command(url, 'plan').status).toBe(2);
-      expect(command(url, 'constructor', good).status).toBe(2);
-      const bad = command(url, 'plan', file('bad.json', { ...INPUT, keepOrganisations: [] }));
+      const safe = file('safe.json', SAFE);
+      expect(command(url, 'plan', good).status).toBe(2);
+      expect(command(url, 'constructor', good, safe).status).toBe(2);
+      expect(command(url, 'plan', join(dir, 'none.json'), safe).stderr).toContain('none.json: cannot be read');
+      const bad = command(url, 'plan', file('bad.json', { ...INPUT, keepOrganisations: [] }), safe);
       expect([bad.status, bad.stderr]).toEqual([1, expect.stringContaining('unknown: keepOrganisations')]);
-      expect(command(url, 'plan', file('list.json', [])).stderr).toContain('not a JSON object');
-      expect(command(url, 'plan', file('http.json', { ...INPUT, serverUrl: 'http://new.test' })).stderr).toContain('not an https address');
+      expect(command(url, 'plan', file('list.json', []), safe).stderr).toContain('not a JSON object');
+      expect(command(url, 'plan', file('http.json', { ...INPUT, serverUrl: 'http://new.test' }), safe).stderr).toContain('not an https address');
       writeFileSync(join(dir, 'broken.json'), '{');
-      expect(command(url, 'plan', join(dir, 'broken.json')).stderr).toContain('broken.json: not valid JSON');
-      const failed = command(at('no_such_database'), 'plan', good);
+      expect(command(url, 'plan', join(dir, 'broken.json'), safe).stderr).toContain('broken.json: not valid JSON');
+      const failed = command(at('no_such_database'), 'plan', good, safe);
       expect([failed.status, failed.stdout, failed.stderr.trim()]).toEqual([1, '', 'failed: error code=3D000']);
-      const planned = command(url, 'plan', good, join(dir, 'plan.json'));
+      writeFileSync(join(dir, 'plan.json'), 'old', { mode: 0o644 });
+      const planned = command(url, 'plan', good, safe, join(dir, 'plan.json'));
+      expect(statSync(join(dir, 'plan.json')).mode & 0o777).toBe(0o600);
       expect([planned.status, planned.stderr]).toEqual([0, '']);
       expect(JSON.parse(readFileSync(join(dir, 'plan.json'), 'utf8')).alreadyBroken).toEqual({ 'agent_tasks.assigned_by_agent_id > agents': 1 });
       const hash = /^plan (\w+)$/m.exec(planned.stdout)![1];
-      const safe = file('safe.json', SAFE);
       expect([command(url, 'apply', good, safe, hash)].map((r) => [r.status, r.stderr])).toEqual([[1, expect.stringContaining('run mark')]]);
       expect(command(url, 'mark', safe).status).toBe(0);
       const applied = command(url, 'apply', good, safe, hash);
       expect([applied.status, applied.stderr, applied.stdout]).toEqual([0, '', expect.stringContaining('applied, check passed')]);
-      expect(command(url, 'check', good, join(dir, 'plan.json')).status).toBe(0);
+      expect(command(url, 'check', good, safe, join(dir, 'plan.json')).status).toBe(0);
       const p = JSON.parse(readFileSync(join(dir, 'plan.json'), 'utf8'));
-      expect(command(url, 'check', file('other.json', { ...INPUT, people: [] }), join(dir, 'plan.json')).stderr).toContain('not a plan for this input');
-      expect(command(url, 'check', good, file('many.json', { ...p, alreadyBroken: { x: 'many' } })).stderr).toContain('not a list of counts');
-      const without = command(url, 'check', good);
+      expect(command(url, 'check', file('other.json', { ...INPUT, people: [] }), safe, join(dir, 'plan.json')).stderr).toContain('not a plan for this input');
+      expect(command(url, 'check', good, safe, file('many.json', { ...p, alreadyBroken: { x: 'many' } })).stderr).toContain('not a list of counts');
+      const without = command(url, 'check', good, safe);
       expect([without.status, without.stdout]).toEqual([1, expect.stringContaining('check FAILED: 1 finding(s)')]);
     } finally {
       rmSync(dir, { recursive: true });
@@ -329,7 +351,7 @@ describe('keep-organizations: the guards', () => {
   });
   it('plan names a CHECK that a cleared link would break', async () => {
     await sql(url, `ALTER TABLE agents DISABLE TRIGGER USER; UPDATE agents SET boot_prompt_node_id = 'n-k-gone', boot_prompt_urn = 'x' WHERE id = 'child'; ALTER TABLE agents ENABLE TRIGGER USER`);
-    await expect(plan(url, INPUT)).rejects.toThrow('agents: 1 row(s) would break chk_agents_boot_prompt_pointer_pair');
+    await expect(plan(url, INPUT, SAFE)).rejects.toThrow('agents: 1 row(s) would break chk_agents_boot_prompt_pointer_pair');
   });
   it('sees a session of another role without being superuser, and runs once per mark', async () => {
     const [other, c] = [new Client({ connectionString: url }), new Client({ connectionString: url })];
@@ -341,7 +363,7 @@ describe('keep-organizations: the guards', () => {
       await Promise.all([other.end(), c.end()]);
     }
     await cutDown();
-    await expect(apply(url, INPUT, (await plan(url, INPUT)).hash, SAFE)).rejects.toThrow('run mark');
+    await expect(apply(url, INPUT, (await plan(url, INPUT, SAFE)).hash, SAFE)).rejects.toThrow('run mark');
   });
   it('sees a row that was committed while it waited for the locks', async () => {
     const other = new Client({ connectionString: url });
@@ -366,22 +388,22 @@ describe('keep-organizations: the guards', () => {
     await cutDown();
     expect(await sql(url, `SELECT phone, linked_at, max_referrals FROM users WHERE id = 'staff'`)).toEqual([{ phone: null, linked_at: null, max_referrals: null }]);
     await sql(url, `UPDATE users SET phone = '555' WHERE id = 'staff'`);
-    expect((await check(url, INPUT)).join()).toContain('personal data');
+    expect((await check(url, INPUT, SAFE)).join()).toContain('personal data');
     await sql(url, `ALTER TABLE users ADD COLUMN badge text NOT NULL DEFAULT 'x'`);
-    await expect(check(url, INPUT)).rejects.toThrow('users.badge');
+    await expect(check(url, INPUT, SAFE)).rejects.toThrow('users.badge');
   });
   it('refuses a second mark, a table without a rule, and a server organization that goes', async () => {
     await markCopy(url, SAFE);
     await expect(markCopy(url, SAFE)).rejects.toThrow('marker already');
-    await expect(plan(url, { ...INPUT, serverOrganization: 'gone.test' })).rejects.toThrow('serverOrganization');
+    await expect(plan(url, { ...INPUT, serverOrganization: 'gone.test' }, SAFE)).rejects.toThrow('serverOrganization');
     await sql(url, 'CREATE TABLE brand_new (id text PRIMARY KEY)');
-    await expect(plan(url, INPUT)).rejects.toThrow('no rule for [brand_new]');
+    await expect(plan(url, INPUT, SAFE)).rejects.toThrow('no rule for [brand_new]');
     await sql(url, 'DROP TABLE brand_new; ALTER TABLE rate_limit_policies ADD COLUMN organization_id text');
-    await expect(plan(url, INPUT)).rejects.toThrow('name a tenant: rate_limit_policies.organization_id');
+    await expect(plan(url, INPUT, SAFE)).rejects.toThrow('name a tenant: rate_limit_policies.organization_id');
   });
   it('rolls everything back, triggers included, when the work fails half way', async () => {
     await sql(url, `INSERT INTO hadron_server (id, url) VALUES ('srv2', 'https://second.test')`);
-    const p = await plan(url, INPUT);
+    const p = await plan(url, INPUT, SAFE);
     await markCopy(url, SAFE);
     await untouched(() => apply(url, INPUT, p.hash, SAFE), 'one hadron_server row');
     expect(await column(`SELECT count(*)::text AS v FROM pg_trigger WHERE tgenabled <> 'O' AND NOT tgisinternal`)).toEqual(['0']);
@@ -392,7 +414,7 @@ describe('keep-organizations: the guards', () => {
     await sql(url, `UPDATE agents SET system_memory_id = 'nowhere' WHERE id = 'child'`);
     await sql(url, 'ALTER TABLE nodes DISABLE TRIGGER node_content_change');
     await sql(url, `UPDATE memories SET read_branch = 'main' WHERE id = 'k-client'; UPDATE ai_service_configs SET api_key_preview = 'p'; UPDATE hadron_server SET url = 'https://old.test'`);
-    const found = (await check(url, INPUT)).join('\n');
+    const found = (await check(url, INPUT, SAFE)).join('\n');
     for (const f of ['agent_tasks.assigned_by_agent_id > agents names a missing row: 1, before the wipe 0', 'rows in user_api_keys', 'system memory is missing', 'nodes.node_content_change', 'bound to a repository', 'AI keys', 'another address']) expect(found).toContain(f);
   });
 });
@@ -464,14 +486,14 @@ describe('keep-organizations: every table', () => {
       keepOrganizations: ['organizations-keep'], fullPeopleOf: ['organizations-keep'], people: [], admins: ['users-keep'], removeApps: [], uninstallApps: [],
       keepCredentialsOfApps: ['apps-keep'], serverOrganization: 'organizations-keep', serverUrl: 'https://new.test',
     };
-    const p = await plan(url, input);
+    const p = await plan(url, input, SAFE);
     const expected = Object.fromEntries(tables.map((t) => [t, RULES[t] === 'none' ? 0 : t === 'hadron_server' ? 1 : RULES[t] === 'all' ? 2 : 1]));
     // The shared tables keep both rows, and one of them names the other side's person: an empty account.
     expected.users = 2;
     expect(Object.fromEntries(Object.entries(p.tables).map(([t, n]) => [t, n.keep]))).toEqual(expected);
     await markCopy(url, SAFE);
     await apply(url, input, p.hash, SAFE);
-    expect(await check(url, input)).toEqual([]);
+    expect(await check(url, input, SAFE)).toEqual([]);
     expect(await column('SELECT handle AS v FROM users ORDER BY 1')).toEqual(['removed-users-gone', 'users-keep']);
     for (const t of ['organizations', 'apps', 'agents', 'memories', 'nodes', 'workers', 'agent_tasks']) expect(await column(`SELECT id AS v FROM ${t}`), t).toEqual([`${t}-keep`]);
   });

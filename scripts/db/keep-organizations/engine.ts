@@ -110,8 +110,8 @@ export async function readCatalog(c: Client): Promise<Catalog> {
     if (target && !r.txt) undecided.push(`${r.t}.${r.col} (neither text nor text[])`);
     else if (target) refs.push({ table: r.t, column: r.col, notNull: r.nn, array: r.arr, target, fk: null });
   }
-  const strange = refs.filter((r) => !tables.includes(r.target)).map((r) => `${r.table}.${r.column} > ${r.target}`);
-  if (strange.length) throw new KeepRefusal(`these columns point at a table that does not exist: ${strange.join(', ')}`);
+  const strange = refs.filter((r) => !tables.includes(r.target) || !key.has(r.target)).map((r) => `${r.table}.${r.column} > ${r.target}`);
+  if (strange.length) throw new KeepRefusal(`these columns point at a table that does not exist or has no key of one column: ${strange.join(', ')}`);
   // Cleared, such a column would turn one tenant's row into everybody's. The server's own organization is set by `apply`.
   const widening = refs.filter((r) => RULES[r.table] === 'all' && ['organizations', 'apps', 'agents', 'memories'].includes(r.target) && r.table !== 'hadron_server').map((r) => `${r.table}.${r.column}`);
   if (widening.length) throw new KeepRefusal(`every row of these tables is kept, but they name a tenant: ${widening.join(', ')}`);
@@ -228,11 +228,13 @@ export async function buildKeepSets(c: Client, cat: Catalog, input: KeepInput): 
   // Who only a removed App ties to a kept organization goes with that App.
   const isRemoved = (column: string) => `COALESCE(${column} = ANY (ARRAY[${removed.map(lit).join(',')}]::text[]), false)`;
   const theirApps = `SELECT id FROM apps WHERE organization_id IN (${ids(fullOrgs)}) AND NOT ${isRemoved('id')}`;
-  await fill(c, 'full_users', `${ids(people)}
+  // A deleted account is never kept in full. Deleting one empties it (deleteUser.ts); this holds for any other deleted row too.
+  await fill(c, 'full_users', `SELECT id FROM users WHERE deleted_at IS NULL AND id IN (${ids(people)}
     UNION SELECT user_id FROM org_members WHERE deleted_at IS NULL AND organization_id IN (${ids(fullOrgs)})
     UNION SELECT user_id FROM app_members WHERE app_id IN (${theirApps})
     UNION SELECT m.user_id FROM memory_members m JOIN memories g ON g.id = m.memory_id WHERE g.organization_id IN (${ids(fullOrgs)}) AND NOT ${isRemoved('g.app_id')}
-    UNION SELECT id FROM users WHERE external_app_id IN (${theirApps})`);
+    UNION SELECT id FROM users WHERE external_app_id IN (${theirApps}))`);
+  if ((await c.query(`${ids(removed)} EXCEPT SELECT id FROM apps WHERE ${OWNER_STAYS}`)).rowCount) throw new KeepRefusal('removeApps names an App that goes anyway: its owner is not kept');
   await fill(c, 'apps', `SELECT id FROM apps WHERE ${OWNER_STAYS} AND NOT ${isRemoved('id')}`);
   for (const [field, apps] of Object.entries({ keepCredentialsOfApps: credentialApps, uninstallApps: uninstalled })) {
     if ((await c.query(`${ids(apps)} EXCEPT ${set('apps')}`)).rowCount) throw new KeepRefusal(`${field} names an App that is not kept`);
@@ -362,7 +364,7 @@ export async function makePlan(c: Client, cat: Catalog, input: KeepInput): Promi
   )).rows.map((r) => r.name as string);
   const alreadyBroken = await broken(c, cat, (t) => keepWhere(cat, t));
   const body = { tables, people: { full, stubs: tables.users.keep - full }, lostLinks, alreadyBroken, alsoOpensTheSource, droppedHoldings };
-  const digest = createHash('sha256').update(JSON.stringify({ input, rules: RULES, body }));
+  const digest = createHash('sha256').update(JSON.stringify({ input: inputDigest(input), rules: RULES, body }));
   for (const s of [...SEEDED, 'full_users']) digest.update((await c.query(`SELECT COALESCE(md5(string_agg(id, ',' ORDER BY id)), '') AS h FROM pg_temp.${q(`keep_${s}`)}`)).rows[0].h);
   return { hash: digest.digest('hex'), input: inputDigest(input), ...body };
 }
@@ -380,11 +382,11 @@ export async function removeTheRest(c: Client, cat: Catalog, p: Plan): Promise<v
     const [table, column] = key.split('.');
     await c.query(`UPDATE ${q(table)} t SET ${q(column)} = NULL WHERE ${q(column)} IS NOT NULL AND NOT (${keepWhere(cat, table)})`);
   }
-  const parentsFirst = inOrder(cat.tables, (t) => cat.blocks.filter((b) => b.table === t).map((b) => b.target));
+  const childrenFirst = inOrder(cat.tables, (t) => cat.blocks.filter((b) => b.table === t).map((b) => b.target)).reverse();
   // Judge every table before the first delete: a rule may read rows that are gone by its turn. Rows are remembered by
   // primary key, never by ctid: a SET NULL from an earlier delete rewrites a row and moves it.
   const doomed: string[] = [];
-  for (const t of parentsFirst.reverse()) {
+  for (const t of childrenFirst) {
     if (RULES[t] === 'all') continue;
     await c.query(`CREATE TEMP TABLE ${q(`gone_${t}`)} AS SELECT ${cat.primary.get(t)!.map((k) => `t.${q(k)}`).join(', ')} FROM ${q(t)} t WHERE NOT (${keepWhere(cat, t)})`);
     doomed.push(t);

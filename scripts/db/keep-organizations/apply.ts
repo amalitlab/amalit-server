@@ -20,14 +20,20 @@ export interface Safety {
   confirm: string;
 }
 
-/** Everything that must hold before this database may be marked or changed. */
-async function refuseLive(c: Client, safety: Safety): Promise<Identity> {
+/** Before anything is read: `plan` and `check` write nothing, but they take memory and hold a snapshot. */
+async function refuseServing(c: Client, safety: Safety): Promise<Identity> {
   const me = await identity(c);
   if (!safety.liveClusters.length || safety.liveClusters.some((id) => !/^\d{15,20}$/.test(id))) {
     throw new KeepRefusal('name the system identifier of every live cluster (SELECT system_identifier FROM pg_control_system())');
   }
   if (safety.liveClusters.includes(me.cluster)) throw new KeepRefusal('this cluster is on the list of live clusters');
   if (safety.confirm !== me.database) throw new KeepRefusal('the typed database name is not the name of this database');
+  return me;
+}
+
+/** Everything that must hold before this database may be marked or changed. */
+async function refuseLive(c: Client, safety: Safety): Promise<Identity> {
+  const me = await refuseServing(c, safety);
   await refuseOtherSessions(c);
   return me;
 }
@@ -89,8 +95,9 @@ async function connected<T>(url: string, run: (c: Client) => Promise<T>): Promis
 }
 
 /** What would happen. Rolled back, so nothing stays but the answer. */
-export async function plan(url: string, input: KeepInput): Promise<Plan> {
+export async function plan(url: string, input: KeepInput, safety: Safety): Promise<Plan> {
   return connected(url, async (c) => {
+    await refuseServing(c, safety);
     await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
     try {
       await c.query(ROOM);
@@ -244,8 +251,9 @@ export async function findings(c: Client, cat: Catalog, input: KeepInput): Promi
  * The check on its own, for a copy that was cut down earlier. `alreadyBroken` is the plan's list; without it every
  * broken link counts as a finding.
  */
-export async function check(url: string, input: KeepInput, alreadyBroken: Plan['alreadyBroken'] = {}): Promise<string[]> {
+export async function check(url: string, input: KeepInput, safety: Safety, alreadyBroken: Plan['alreadyBroken'] = {}): Promise<string[]> {
   return connected(url, async (c) => {
+    await refuseServing(c, safety);
     await c.query('BEGIN READ ONLY');
     try {
       const cat = await readCatalog(c);
