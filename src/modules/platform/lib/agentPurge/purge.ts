@@ -125,6 +125,70 @@ export const AGENT_PURGE_SETNULL_KEYS: Readonly<Record<string, PurgeKeyAnswer>> 
   'usage_events.node_id': 'left-in-place',
 };
 
+/** How a purge answers one `ON DELETE CASCADE` key: the `removes` kind that counts its rows, or a blocker kind. */
+export type PurgeCascadeAnswer = string | `blocker:${PurgeBlockerKind}`;
+
+/**
+ * #6616: every `ON DELETE CASCADE` key a purge reaches from a removed system memory or from a purged Agent's scopes,
+ * and how the report answers it: the `removes` kind that counts the rows it deletes (hrn:node:hadronmemory.com:specs:cor:dmo:010:04:
+ * a run "reports what it would remove"), or `blocker:<KIND>` where any row refuses the target, so an apply never
+ * deletes one. A row reachable through two keys (an edge's memory and its endpoints, a signature's node and its request)
+ * is one row under one kind. A key missing here is a row a purge deletes without a word: the guard test
+ * (`resolvers.purgeCascades6616.test.ts`) walks the live catalog from `memories` and `scopes`, so a key declared only in raw
+ * SQL is seen, and fails on any key not listed, or listed and gone; every kind named here has a case there. The
+ * Agent's own keys are #6630's table (`agentFkDisposition.ts`). Exported only for that test.
+ */
+export const AGENT_PURGE_CASCADE_KEYS: Readonly<Record<string, PurgeCascadeAnswer>> = {
+  // From the memory.
+  'nodes.memory_id': 'NODE',
+  'edges.memory_id': 'EDGE',
+  'node_embeddings.memory_id': 'NODE_EMBEDDING',
+  'assets.memory_id': 'ASSET',
+  // A live subscription refuses (MEMORY_SUBSCRIPTION); a soft-deleted one is removed.
+  'memory_subscriptions.memory_id': 'DELETED_MEMORY_SUBSCRIPTION',
+  'memory_members.memory_id': 'MEMORY_MEMBER',
+  'memory_log.memory_id': 'MEMORY_LOG_ENTRY',
+  'memory_licenses.memory_id': 'MEMORY_LICENSE',
+  'channels.memory_id': 'CHANNEL',
+  'memory_configs.memory_id': 'MEMORY_CONFIG',
+  'memory_config_default_skips.memory_id': 'MEMORY_CONFIG_DEFAULT_SKIP',
+  'memory_node_totals.memory_id': 'MEMORY_NODE_TOTAL',
+  'git_mirror_obligations.memory_id': 'GIT_MIRROR_OBLIGATION',
+  // Another Agent's item refuses (AGENT_MEMORY_ITEM blocker); a purged Agent's own item is counted with that Agent.
+  'agent_memory_items.memory_id': 'AGENT_MEMORY_ITEM',
+  'app_memory_links.memory_id': 'blocker:APP_MEMORY_LINK',
+  'memory_shares.memory_id': 'blocker:MEMORY_SHARE',
+  // Another scope's link refuses (SCOPE_MEMORY blocker); a purged Agent's own scope's link is counted with that Agent.
+  'scope_memories.memory_id': 'SCOPE_MEMORY',
+  // From a node of the memory.
+  'edges.source_id': 'INCOMING_EDGE',
+  'edges.target_id': 'INCOMING_EDGE',
+  'node_embeddings.node_id': 'NODE_EMBEDDING',
+  'node_revisions.node_id': 'NODE_REVISION',
+  'signing_requests.node_id': 'SIGNING_REQUEST',
+  'node_signatures.node_id': 'NODE_SIGNATURE',
+  'comment_meta.node_id': 'COMMENT_META',
+  'comment_meta.target_node_id': 'COMMENT_META',
+  'node_content_validation_reports.node_id': 'NODE_CONTENT_VALIDATION_REPORT',
+  'pending_edges.source_id': 'PENDING_EDGE',
+  'node_edge_removals.source_id': 'NODE_EDGE_REMOVAL',
+  'include_references.includer_id': 'INCLUDE_REFERENCE',
+  'include_source_coverage.includer_id': 'INCLUDE_SOURCE_COVERAGE',
+  'compiled_prompt_revisions.compiled_node_id': 'COMPILED_PROMPT_REVISION',
+  'chat_root_counters.chat_root_node_id': 'CHAT_ROOT_COUNTER',
+  'chat_root_engine_states.chat_root_node_id': 'CHAT_ROOT_ENGINE_STATE',
+  'chat_turns.chat_root_node_id': 'CHAT_TURN',
+  'channels.chat_root_node_id': 'CHANNEL',
+  // Raw SQL only (prisma/served-prompt-invariants.sql); Holger's ruling on QLU (A): the record goes with the chat.
+  'served_prompts.chat_id': 'SERVED_PROMPT',
+  // One level further: a removed signing request, channel, memory config or scope.
+  'node_signatures.signing_request_id': 'NODE_SIGNATURE',
+  'register_entries.channel_id': 'REGISTER_ENTRY',
+  'channel_read_states.channel_id': 'CHANNEL_READ_STATE',
+  'node_role_rules.config_id': 'NODE_ROLE_RULE',
+  'scope_memories.scope_id': 'SCOPE_MEMORY',
+};
+
 export const AGENT_PURGE_NOTES: readonly string[] = [
   'Asset bytes in the object store are not deleted with the Asset rows; the orphan sweep collects them (#889).',
 ];
@@ -328,6 +392,17 @@ async function corpusBlockers(tx: Prisma.TransactionClient, memoryId: string): P
 }
 
 /**
+ * #6616: the `served_prompts` rows of the chats whose chat node is in the memory. Their foreign key
+ * (`served_prompts_chat_fkey`) lives in `prisma/served-prompt-invariants.sql` only, so Prisma has no relation to count
+ * through.
+ */
+async function servedPromptsOfChatsIn(tx: Prisma.TransactionClient, memoryId: string): Promise<number> {
+  const [row] = await tx.$queryRaw<Array<{ n: number }>>`
+    SELECT count(*)::int AS n FROM served_prompts sp JOIN nodes n ON n.id = sp.chat_id WHERE n.memory_id = ${memoryId}`;
+  return row?.n ?? 0;
+}
+
+/**
  * The rows an apply removes with a target, by kind. `memory` is null when the target has no system memory, or when an
  * earlier target of the same call names the same memory and already carries its counts: each row is counted once per
  * call. `purgedMemoryIds` are every system memory the call removes.
@@ -337,8 +412,17 @@ async function removesOf(
   agent: AgentRow,
   memory: MemoryRow | null,
   purgedMemoryIds: string[],
+  inSet: string[],
 ): Promise<PurgeCount[]> {
   const agentId = agent.id;
+  // #6616: a channel goes with its memory, and with its chat root node when that node's memory is removed. Counted with
+  // its own memory when that one is removed, else with its root's, so once per call.
+  const channelGoes: Prisma.ChannelWhereInput | null = memory === null ? null : {
+    OR: [{ memoryId: memory.id }, { chatRoot: { memoryId: memory.id }, memoryId: { notIn: purgedMemoryIds } }],
+  };
+  // #6616: a register entry or read state goes with its Agent and with its channel. One of a purged Agent is counted
+  // with that Agent; one of a removed channel whose Agent stays (or that names none) with the channel's memory.
+  const agentOrChannel = <W>(own: W, channelLeg: W): W => (channelGoes === null ? own : { OR: [own, channelLeg] } as W);
   const counts: PurgeCount[] = [
     { kind: 'AGENT', count: 1 },
     { kind: 'AGENT_ALIAS', count: await tx.urnAlias.count({ where: { entityType: 'AGENT', entityId: agentId } }) },
@@ -350,8 +434,17 @@ async function removesOf(
     { kind: 'AGENT_TICKER_SUBSCRIPTION', count: await tx.agentTickerSubscription.count({ where: { agentId } }) },
     { kind: 'AGENT_SUBSCRIPTION', count: await tx.agentSubscription.count({ where: { agentId } }) },
     { kind: 'APP_AGENT_CUSTOMIZATION', count: await tx.appAgentCustomization.count({ where: { agentId } }) },
-    { kind: 'REGISTER_ENTRY', count: await tx.registerEntry.count({ where: { attendeeAgentId: agentId } }) },
-    { kind: 'CHANNEL_READ_STATE', count: await tx.channelReadState.count({ where: { agentId } }) },
+    { kind: 'REGISTER_ENTRY', count: await tx.registerEntry.count({ where: agentOrChannel<Prisma.RegisterEntryWhereInput>(
+      { attendeeAgentId: agentId },
+      { channel: channelGoes!, OR: [{ attendeeAgentId: null }, { attendeeAgentId: { notIn: inSet } }] },
+    ) }) },
+    { kind: 'CHANNEL_READ_STATE', count: await tx.channelReadState.count({ where: agentOrChannel<Prisma.ChannelReadStateWhereInput>(
+      { agentId },
+      { channel: channelGoes!, OR: [{ agentId: null }, { agentId: { notIn: inSet } }] },
+    ) }) },
+    // #6616: the links of the Agent's own scopes, whichever memory they name (a scope cascades from its Agent). A link
+    // from any other scope to the purged memory blocks (SCOPE_MEMORY under blockers), so none is counted twice.
+    { kind: 'SCOPE_MEMORY', count: await tx.scopeMemory.count({ where: { scope: { agentId } } }) },
     { kind: 'AGENT_IMPORT_AS_PARENT', count: await tx.agentImport.count({ where: { parentAgentId: agentId } }) },
     { kind: 'REVOKED_AGENT_ORG_GRANT', count: await tx.agentOrgGrant.count({ where: { agentId, revokedAt: { not: null } } }) },
   ];
@@ -371,17 +464,42 @@ async function removesOf(
           { source: { memoryId }, target: { memoryId: { notIn: purgedMemoryIds } } },
         ],
       } }) },
-      { kind: 'NODE_EMBEDDING', count: await tx.nodeEmbedding.count({ where: { memoryId } }) },
+      // #6616: an embedding goes with its memory column and with its node; counted with its own memory when that one is
+      // removed, else with its node's.
+      { kind: 'NODE_EMBEDDING', count: await tx.nodeEmbedding.count({ where: { OR: [
+        { memoryId }, { node: { memoryId }, memoryId: { notIn: purgedMemoryIds } },
+      ] } }) },
       { kind: 'ASSET', count: await tx.asset.count({ where: { memoryId } }) },
       { kind: 'DELETED_MEMORY_SUBSCRIPTION', count: await tx.memorySubscription.count({ where: { memoryId, deletedAt: { not: null } } }) },
       { kind: 'MEMORY_MEMBER', count: await tx.memoryMember.count({ where: { memoryId } }) },
       { kind: 'MEMORY_LOG_ENTRY', count: await tx.memoryLogEntry.count({ where: { memoryId } }) },
       { kind: 'MEMORY_LICENSE', count: await tx.memoryLicense.count({ where: { memoryId } }) },
-      { kind: 'CHANNEL', count: await tx.channel.count({ where: { memoryId } }) },
+      { kind: 'CHANNEL', count: await tx.channel.count({ where: channelGoes! }) },
       { kind: 'MEMORY_CONFIG', count: await tx.memoryConfig.count({ where: { memoryId } }) },
       { kind: 'MEMORY_CONFIG_DEFAULT_SKIP', count: await tx.memoryConfigDefaultSkip.count({ where: { memoryId } }) },
       { kind: 'MEMORY_NODE_TOTAL', count: await tx.memoryNodeTotal.count({ where: { memoryId } }) },
       { kind: 'GIT_MIRROR_OBLIGATION', count: await tx.gitMirrorObligation.count({ where: { memoryId } }) },
+      // #6616: what cascades from a node of the memory, counted through the node (never through a row's own memory
+      // column, which can name an earlier memory after a move).
+      { kind: 'NODE_REVISION', count: await tx.nodeRevision.count({ where: { node: { memoryId } } }) },
+      { kind: 'SIGNING_REQUEST', count: await tx.signingRequest.count({ where: { node: { memoryId } } }) },
+      // A signature's node is its request's (node_signature_guard), so the node alone finds it.
+      { kind: 'NODE_SIGNATURE', count: await tx.nodeSignature.count({ where: { node: { memoryId } } }) },
+      // A comment is always in its target's memory (hadron_check_comment_node), so its own node finds it.
+      { kind: 'COMMENT_META', count: await tx.commentMeta.count({ where: { node: { memoryId } } }) },
+      { kind: 'NODE_CONTENT_VALIDATION_REPORT', count: await tx.nodeContentValidationReport.count({ where: { node: { memoryId } } }) },
+      { kind: 'PENDING_EDGE', count: await tx.pendingEdge.count({ where: { source: { memoryId } } }) },
+      { kind: 'NODE_EDGE_REMOVAL', count: await tx.nodeEdgeRemoval.count({ where: { source: { memoryId } } }) },
+      { kind: 'INCLUDE_REFERENCE', count: await tx.includeReference.count({ where: { includer: { memoryId } } }) },
+      { kind: 'INCLUDE_SOURCE_COVERAGE', count: await tx.includeSourceCoverage.count({ where: { includer: { memoryId } } }) },
+      { kind: 'COMPILED_PROMPT_REVISION', count: await tx.compiledPromptRevision.count({ where: { compiledNode: { memoryId } } }) },
+      { kind: 'CHAT_ROOT_COUNTER', count: await tx.chatRootCounter.count({ where: { chatRoot: { memoryId } } }) },
+      { kind: 'CHAT_ROOT_ENGINE_STATE', count: await tx.chatRootEngineState.count({ where: { chatRoot: { memoryId } } }) },
+      { kind: 'CHAT_TURN', count: await tx.chatTurn.count({ where: { chatRoot: { memoryId } } }) },
+      // A chat's record of what its AI was given goes with the chat node (served_prompts_chat_fkey, raw SQL only;
+      // Holger's ruling on QLU, A: "the record goes with the chat, and a purge reports how many it removed").
+      { kind: 'SERVED_PROMPT', count: await servedPromptsOfChatsIn(tx, memoryId) },
+      { kind: 'NODE_ROLE_RULE', count: await tx.nodeRoleRule.count({ where: { config: { memoryId } } }) },
     );
   }
   return nonZero(counts);
@@ -499,7 +617,7 @@ export async function purgeDeletedAgents(
         systemMemoryUrn: memory?.urn ?? null,
         purgeable: blockers.length === 0,
         blockers,
-        removes: await removesOf(tx, agent, memoryNotYetCounted ? memory : null, purgedMemoryIds),
+        removes: await removesOf(tx, agent, memoryNotYetCounted ? memory : null, purgedMemoryIds, inSet),
         // The memory's holders once per call; the Agent's own scopes belong to this target alone.
         clears: [...(memoryNotYetCounted && pointers ? pointers.cleared : []), ...scopeTriggers.cleared],
       });

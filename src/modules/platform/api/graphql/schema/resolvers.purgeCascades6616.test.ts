@@ -400,6 +400,9 @@ describe('#6616 acceptance 3: a row two removed parents could claim is counted o
     const ch = await chatIn(b.systemMemoryId, a.systemMemoryId);
     await db.registerEntry.create({ data: { organizationId: org.id, channelId: ch.id, attendeeAgentId: a.id } });
     await db.registerEntry.create({ data: { organizationId: org.id, channelId: ch.id, attendeeAgentId: stays.id } });
+    const app = await appInOrg();
+    await db.channelReadState.create({ data: { channelId: ch.id, agentId: a.id, appId: app.id } });
+    await db.channelReadState.create({ data: { channelId: ch.id, agentId: stays.id, appId: app.id } });
     const embedded = await nodeIn(a.systemMemoryId, 'cross-embedded');
     await db.nodeEmbedding.create({ data: { nodeId: embedded.id, memoryId: b.systemMemoryId, kind: 'abstract', provider: 'local', model: 'm', dim: 3 } });
     const scope = await db.scope.create({ data: { name: 'cross', agentId: a.id } });
