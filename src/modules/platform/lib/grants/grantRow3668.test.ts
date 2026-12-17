@@ -251,6 +251,17 @@ describe('grant_events are append-only: UPDATE, INSERT-rewrite and DELETE', () =
     await refused(insertEvent(w, g, { action: 'EDIT' }), /chk_grant_events_shape/);
     expect(await query('SELECT id FROM grant_events')).toHaveLength(4);
   });
+  it('detail (#6405, #6484 item 6): on a USE event only, 1 to 500 characters counted as code points; NULL anywhere', async () => {
+    const g = await insertGrant(w);
+    for (const detail of ['x', 'x'.repeat(500), '\u{1F600}'.repeat(500), null]) await insertEvent(w, g, { action: 'USE', detail });
+    for (const detail of ['', 'x'.repeat(501)]) await refused(insertEvent(w, g, { action: 'USE', detail }), /chk_grant_events_shape/);
+    // Each of these is accepted without a detail, so the detail is what the constraint refuses.
+    for (const action of ['CREATE', 'ACTIVATE', 'REVOKE', 'WITHDRAW']) {
+      await insertEvent(w, g, { action, actor_user_id: w.userId });
+      await refused(insertEvent(w, g, { action, actor_user_id: w.userId, detail: 'words' }), /chk_grant_events_shape/);
+    }
+    expect(await query('SELECT id FROM grant_events')).toHaveLength(8);
+  });
   it('refuses an UPDATE of any column', async () => {
     const g = await insertGrant(w);
     const e = await insertEvent(w, g);

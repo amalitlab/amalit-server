@@ -39,7 +39,7 @@ import { CreditsExhaustedError, gateCredit } from '../../billing/lib/metering/ga
 import { billableAccountOfRun } from '../../billing/lib/metering/billableAccount.js';
 // Spec 049 Phase 3b — the trigger's scope snapshot on the run.
 import { parseRunScopeSnapshot, snapshotScopeForTrigger } from '../../core/lib/scopes.js';
-import { snapshotRegisterForRun } from '../../team/lib/resolveRegister.js';
+import { snapshotRegisterForRun } from '../lib/resolveRegister.js';
 import { advanceCapturedReadStates, renderAttentionSection } from '../lib/channelReadState.js';
 import {
   generateText,

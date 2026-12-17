@@ -7,7 +7,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { tickBatch } from './tickBatch.js';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context } from './resolvers.helpers.js';
 
 const ctxOf = (name: string): Context => ({ db: { name } as never, roles: ['READER'] });
 

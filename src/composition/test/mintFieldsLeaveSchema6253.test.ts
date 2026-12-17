@@ -97,6 +97,18 @@ const LATER_REMOVALS: Record<string, readonly string[]> = {
     'Mutation.beginAssetUpload',
     'Mutation.beginAssetUpload(input:)',
   ],
+  // #271 (Holger's answer A to QJB): the legacy AI-config operations; the registry and resolveAIConfig replace them.
+  '#271': [
+    'Mutation.updateAgentAIConfig',
+    'Mutation.updateAgentAIConfig(agentRef:)',
+    'Mutation.updateAgentAIConfig(apiKey:)',
+    'Mutation.updateAgentAIConfig(model:)',
+    'Mutation.updateAgentAIConfig(provider:)',
+    'Query.agentAIConfig',
+    'Query.agentAIConfig(agentRef:)',
+    'Query.appAIConfig',
+    'Query.appAIConfig(appRef:)',
+  ],
 };
 
 /** The removed names as words, for the Done-when grep (unrelated "mint" — tokens, runs, keys — is not listed). */

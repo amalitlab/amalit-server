@@ -26,7 +26,7 @@ import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/act
 import { admitAppManagement, requireInstructedActKeepingRuns, readActInstruction, callerIsWorkerSession, lockCallerSession } from './resolvers.instruction.js';
 import { appendCredentialInstructionEvent } from '../../../../proj/lib/agentTasks/events.js';
 import { isLiveTeamHost } from '../../../../team/lib/hostOperations/teamHosts.js';
-import { tickBatch } from '../../../../team/api/graphql/schema/tickBatch.js';
+import { tickBatch } from '../../../../core/api/graphql/schema/tickBatch.js';
 import { composeAppKeyUrn } from '../../../lib/entityRef/appKeyRef.js';
 
 /** #5225: the code only; the caller's id is not relayed (cor:api:140:01). */

@@ -36,7 +36,7 @@ export const AUTHORED_WITH_ARG = z.object({
 export const RENAME_AUTHORED_WITH_ARG = z.object({
   task: z.string().describe('The author task: its node id or canonical URN.'),
   revision: z.number().int().positive().describe('The current revision of that task.'),
-}).optional().describe('The author task this write worked from, required when the node\'s role rule names one. The server compares it and records it as the authored-by stamp of the node (#1328); a move takes no #6360 updatedUsing claim and does not store this one there. It does not prove the task was followed.');
+}).optional().describe('The author task this write worked from, required on a move that changes the name (renameToLeaf) when the node\'s role rule names one. Where a rule governs, the server compares it when the move changes the name, and may mint the authored-by stamp of the node (#1328); a move that keeps the name, with or without renameToLeaf, compares nothing and carries the existing stamp. A move takes no #6360 updatedUsing claim and does not store this one there. It does not prove the task was followed.');
 
 export const SHAPE_HADRON_SET_ACTIVE_MEMORY = {
   memoryUrn: z.string().describe('Memory URN, e.g. hrn:mem:hadronmemory.com:dev (bare hadronmemory.com:dev also accepted). Legacy hrn:memory: and :: forms still resolve.'),
@@ -78,6 +78,12 @@ export const SHAPE_HADRON_CREATE_MEMORY = {
 export const SHAPE_HADRON_GET_RECOVERY_NODE = { nodeRef: z.string().describe('Stable node ID or qualified node URN.') };
 
 export const SHAPE_HADRON_RESTORE_NODE = { nodeRef: z.string().describe('Stable node ID or qualified node URN.') };
+
+export const SHAPE_HADRON_MATCH_PATHS = {
+  memoryUrn: z.string().describe('Fully qualified URN of the memory to search.'),
+  paths: z.array(z.string()).describe('1 to 1000 file paths relative to the repository root, "/"-separated, each at most 1024 characters.'),
+  parentRel: z.string().optional().describe('Search only this node and its subtree: a loc, or the node\'s full URN.'),
+};
 
 export const SHAPE_HADRON_LIST_SCOPES = {
   app: z.string().optional().describe('App URN or id whose context to list. Defaults to the active App.'),

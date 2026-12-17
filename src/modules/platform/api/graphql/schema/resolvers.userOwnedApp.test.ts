@@ -241,7 +241,7 @@ describe('user-owned App: what stays the owner\'s, and what #1734 gives a platfo
     const plain = ctx({ userId: otherId, roles: ['READER'] });
     await expect(resolvers.Query.appKeys(null, { appRef: app.id }, plain)).rejects.toThrow('Forbidden');
     expect(await resolvers.Query.appKeys(null, { appRef: app.id }, adminCtx)).toEqual([]);
-    await expect(resolvers.Query.appAIConfig(null, { appRef: app.id }, adminCtx)).rejects.toThrow('Forbidden');
+    await expect(resolvers.Query.resolveAIConfig(null, { appRef: app.id }, adminCtx)).rejects.toThrow('Forbidden');
   });
 
   it('regenerateAppKey + ensureAppMember deny a non-owner platform admin', async () => {

@@ -13,6 +13,7 @@ import { mcpDelegatedPrincipal, mcpRequestSessionContext } from '../../modules/a
 import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from '../../modules/core/mcp/branchRead.js';
 import { unrelatedPublicWhere, withoutUnrelatedPublic } from '../../modules/core/lib/auth/unrelatedPublicMemory.js';
 import { branchAdmitsLoc } from '../../modules/core/lib/auth/locPrefix.js';
+import { forgetMemoizedMemoryAccess, withMemoryAccessMemo } from '../../modules/core/lib/auth/memoryAccessMemo.js';
 import { branchNodeWhereArms } from '../../modules/core/lib/auth/branchRead.js';
 import { stampEmbeddingObligation } from '../../modules/core/services/embedding/obligation.js';
 import { assertBootPromptWriteAllowed, assertNoBootPromptRows, isBootPromptRole } from '../../modules/platform/lib/bootPrompt.js';
@@ -107,6 +108,7 @@ import { registerChannelTools } from './channelTools.js';
 import { registerRecoveryTools } from './recoveryTools.js';
 import { registerChatRegisterTools } from './registerTools.js';
 import { registerScopeTools } from './scopeTools.js';
+import { registerMatchPathsTools } from './matchPathsTools.js';
 import { registerObjectTools } from './objectTools.js';
 import { registerEdgeTools } from './edgeTools.js';
 import { registerRunTools } from './runTools.js';
@@ -121,7 +123,7 @@ import { validateParentRel, InvalidParentRelError } from '../../modules/core/lib
 import type { NodeWhere } from '../../modules/core/lib/retrieval/nodeWhere.js';
 import { NodeSchemaViolation } from '../../modules/core/lib/validateNodeAgainstSchema.js';
 import { normalizeObjectType, normalizeRole, validateNodeSchemaOnWrite } from '../../modules/core/lib/enforceNodeSchema.js';
-import { validateLoc, InvalidLocError } from '../../modules/core/lib/validateLoc.js';
+import { validateLocOrThrow } from '../../modules/core/lib/validateLocOrThrow.js';
 import { retireSpecDoor } from '../../modules/specs/api/graphql/schema/resolvers.mutation.retireSpec.js';
 import {
   archiveTombstone,
@@ -374,7 +376,7 @@ import { resolveSearchScope, canReadScope, resolveScopeByNameInApp, type SearchS
 import { admitOperationRate } from '../../modules/auth/lib/rateLimit/index.js';
 import { transportRateIdentity } from '../../modules/auth/lib/rateLimit/identity.js';
 // Spec 049 Phase 6 — the register block on hadron_whoami's bound rows.
-import { resolveRegister, renderDerivedBlocks } from '../../modules/team/lib/resolveRegister.js';
+import { resolveRegister, renderDerivedBlocks } from '../../modules/platform/lib/resolveRegister.js';
 import { collapseLineBreaks } from '../../shared/lib/collapseLineBreaks.js';
 import { attendeeMentionTokens } from '../../modules/platform/lib/channelReadState.js';
 import { mentionReach } from '../../modules/platform/lib/mentionReach.js';
@@ -775,11 +777,19 @@ export function createTestableMcpServer(
   };
 }
 
-/**
- * v2 entity URN for user-facing MCP tool text (#697 emission flip). Falls back
- * to the raw stored bare urn if a row can't compose to v2 — display strings must
- * never crash a tool (serve-and-fall-back).
- */
+/** A qualified memory address with an explicit empty node loc is a loc error,
+ * rather than an unqualified-ref error. Other malformed refs retain their own
+ * refusal; never put the supplied ref into this message. */
+function emptyNodeLocRefusal(ref: string, field: string) {
+  const bare = ref.replace(/^(?:hrn|urn):node:/i, '');
+  if (!/^(?:[^:]+:[^:]+:|[^:]+(?:::[^:]+)+::)$/.test(bare)) return null;
+  try { validateLocOrThrow('', field); } catch (e) {
+    if (e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT') return refusalResult(e.message);
+    throw e;
+  }
+  return null;
+}
+
 /**
  * #1332: a trusted resolver refusal as `[<code>] <message>`, then its public extensions as
  * `key: value` lines (the comment tools' format). Only called for a trusted refusal.
@@ -963,7 +973,7 @@ export function createMcpServerInstance(
     // Reads and searches.
     'hadron_search', 'hadron_list_memories', 'hadron_server_info', 'hadron_list_apps', 'hadron_list_scopes',
     'hadron_scope_explain', 'hadron_list_channels', 'hadron_register_list', 'hadron_find_nodes', 'hadron_get_node',
-    'hadron_get_nodes', 'hadron_get_next_node', 'hadron_agent_boot_prompt', 'hadron_list_nodes', 'hadron_get_object', 'hadron_find_objects',
+    'hadron_get_nodes', 'hadron_get_next_node', 'hadron_match_paths', 'hadron_agent_boot_prompt', 'hadron_list_nodes', 'hadron_get_object', 'hadron_find_objects',
     'hadron_get_run', 'hadron_whoami', 'hadron_channel_read', 'hadron_team_chat_read', 'hadron_team_chat_search',
     'hadron_list_workers', 'hadron_get_worker', 'hadron_team_work_items',
     'hadron_list_comments', 'hadron_get_comment', 'hadron_team_chat_mark_read',
@@ -1112,9 +1122,11 @@ export function createMcpServerInstance(
       // #5814 (cor:agt:070:07): every tool call an App key makes is a use of it, answered or refused. This is the one
       // dispatch boundary, outside the error boundary, so a refusal result and a thrown fault both reach it.
       // Read per call: `auth` is the connection's, refreshed per request.
-      args[cbIndex] = (...callArgs: [unknown, unknown]) => auth.appKeyId && auth.appId
+      // #6715 fix forward: each call opens its own access-map memo (memoryAccessMemo.ts), here and nowhere else, so a map
+      // never outlives the call that built it.
+      args[cbIndex] = (...callArgs: [unknown, unknown]) => withMemoryAccessMemo(() => auth.appKeyId && auth.appId
         ? recordedMcpToolCall(db, { appKeyId: auth.appKeyId, appId: auth.appId }, async () => guarded(...callArgs))
-        : guarded(...callArgs);
+        : guarded(...callArgs));
       return sdkRegisterTool(...args);
     };
     (server as unknown as { tool: (...args: unknown[]) => unknown }).tool = (...args: unknown[]) => {
@@ -1428,6 +1440,8 @@ export function createMcpServerInstance(
     if (sel) {
       auth.appId = sel.appId;
       auth.organizationId = sel.organizationId ?? undefined;
+      // #7039: as in pinActiveApp, a map built earlier in this call answered without the App.
+      forgetMemoizedMemoryAccess();
     }
   }
 
@@ -1516,6 +1530,8 @@ export function createMcpServerInstance(
     if (sid) activeAppByMcpSession.set(sid, { appId, organizationId });
     auth.appId = appId;
     auth.organizationId = organizationId ?? undefined;
+    // #7039 (Riana P3 1 and 2): a memory access map built earlier in this tool call answered for the old App.
+    forgetMemoizedMemoryAccess();
     mcpLog('info', 'active_app_pinned', { userId: auth.userId, mcpSessionId: sid, appId, reason });
   }
 
@@ -2653,6 +2669,7 @@ export function createMcpServerInstance(
   };
 
   registerScopeTools(server, { db, auth, scopeCtx, scopeErrorResult });
+  registerMatchPathsTools(server, { db, auth, matchPathsCtx: scopeCtx }); // #589
 
   registerChannelTools(server, { auth, scopeCtx, scopeErrorResult }); // #46 seam B
 
@@ -2707,7 +2724,7 @@ export function createMcpServerInstance(
       try {
         assertFullyQualifiedUrn(rawUrn, 'node');
       } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return refusalResult(refusalText(e));
+        if (e instanceof UrnNotQualifiedError) return emptyNodeLocRefusal(rawUrn, 'loc') ?? refusalResult(refusalText(e));
         throw e;
       }
 
@@ -2725,9 +2742,9 @@ export function createMcpServerInstance(
       const content = description ?? `Section: ${name}`;
 
       try {
-        validateLoc(loc);
+        validateLocOrThrow(loc, 'loc');
       } catch (e) {
-        return e instanceof InvalidLocError ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_create_parent_node:validateLoc');
+        return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_create_parent_node:validateLoc');
       }
 
       if (!(await canWriteToMemory(db, auth, memoryId, EXPLICIT_REF))) {
@@ -5040,7 +5057,7 @@ export function createMcpServerInstance(
       try {
         assertFullyQualifiedUrn(rawUrn, 'node');
       } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return refusalResult(refusalText(e));
+        if (e instanceof UrnNotQualifiedError) return emptyNodeLocRefusal(rawUrn, 'loc') ?? refusalResult(refusalText(e));
         throw e;
       }
 
@@ -5056,9 +5073,9 @@ export function createMcpServerInstance(
       const memoryId = memory.id;
 
       try {
-        validateLoc(loc);
+        validateLocOrThrow(loc, 'loc');
       } catch (e) {
-        return e instanceof InvalidLocError ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_create_node:validateLoc');
+        return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_create_node:validateLoc');
       }
 
       if (!(await canWriteToMemory(db, auth, memoryId, EXPLICIT_REF))) {
@@ -6355,6 +6372,10 @@ export function createMcpServerInstance(
       assertFullyQualifiedUrn(rawUrn, 'node');
       ({ memoryUrn, loc, fragment } = splitNodeUrn(rawUrn));
     } catch (e) {
+      if (e instanceof UrnNotQualifiedError) {
+        const empty = emptyNodeLocRefusal(rawUrn, 'loc');
+        if (empty) return empty;
+      }
       return toolErrorResult(e, () => (e as Error).message, `hadron_${mode}_${kind}:parseUrn`);
     }
     const fragRefusal = nodeFragmentRefusal(rawUrn, fragment);
@@ -6365,9 +6386,9 @@ export function createMcpServerInstance(
     const memory = await resolveVisibleMemoryByUrn(auth, memoryUrn, 'write');
     if (!memory) return refusalResult('Memory not found.');
     try {
-      validateLoc(loc);
+      validateLocOrThrow(loc, 'loc');
     } catch (e) {
-      return e instanceof InvalidLocError ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, `hadron_${mode}_${kind}:validateLoc`);
+      return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, `hadron_${mode}_${kind}:validateLoc`);
     }
 
     // `name` is optional in the shared arg set because an UPDATE preserves it,
@@ -7055,7 +7076,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       try {
         assertFullyQualifiedUrn(rawTo, 'node');
       } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return refusalResult(`Target: ${refusalText(e)}`);
+        if (e instanceof UrnNotQualifiedError) return emptyNodeLocRefusal(rawTo, 'toLoc') ?? refusalResult(`Target: ${refusalText(e)}`);
         throw e;
       }
 
@@ -7083,9 +7104,9 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       }
 
       try {
-        validateLoc(toLoc);
+        validateLocOrThrow(toLoc, 'toLoc');
       } catch (e) {
-        return e instanceof InvalidLocError ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_move_node:validateLoc');
+        return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_move_node:validateLoc');
       }
 
       const existing = await db.node.findUnique({
