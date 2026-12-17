@@ -12,12 +12,10 @@ import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { taskSearchLimits } from '../../../../platform/lib/global-search/entities.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { seedScheduledRun, setTeamSnapshotGrant } from '../../../../platform/test/teamReadRun.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
-// The granted userless run: made admissible on the direct read so the search carve-out is what refuses it.
-const runGrant = vi.hoisted(() => ({ value: false }));
-vi.mock('../../../lib/auth/runTeamRead.js', () => ({ runMayReadTeam: vi.fn(async () => runGrant.value) }));
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -44,7 +42,6 @@ const mkTask = async (u: { id: string }, appRef: string, title: string) =>
 const agentTaskHits = (r: { hits: Array<{ entityType: string }> }) => r.hits.filter((h) => h.entityType === 'agentTask');
 
 beforeEach(async () => {
-  runGrant.value = false;
   await cleanDb(db);
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 100_000)}`;
   const org = await db.organization.create({ data: { id: generateId(), name: 'gs-org', urn: `gs-org-${suffix}.com` } });
@@ -151,13 +148,27 @@ describe('agentTask global search (#3945)', () => {
   });
 
   it('a userless run gets no task hits, with or without the team-read grant', async () => {
-    const runCtx: Context = { db, appId: appX.id, organizationId: orgId, clientId: 'run:r1', roles: [] };
+    // A RUNNING scheduled run of the App, judged by the real gate (`runMayReadTeam`). With the grant the direct read
+    // admits it, so the search carve-out is what refuses it.
+    const run = await seedScheduledRun(db, { id: appX.id, organizationId: orgId });
+    const runCtx: Context = { db, appId: appX.id, organizationId: orgId, clientId: `run:${run.runId}`, roles: [] };
     for (const granted of [false, true]) {
-      runGrant.value = granted;
+      await setTeamSnapshotGrant(db, run, granted, orgAdminRef.id);
+      expect((await Q.agentTask({}, { ref: taskX.id }, runCtx))?.id ?? null, 'the direct read follows the grant').toBe(granted ? taskX.id : null);
       const r = await search(runCtx, 'zebra');
       expect(r.hits).toEqual([]);
       expect(r.total).toBe(0);
     }
+    // cor:agt:050:23 S6 and S7 on the direct read the loop leans on. S6: with this run's grant revoked and ANOTHER
+    // automation of the same App granted, this run is refused. S7: that granted automation's run reads no task of
+    // another App.
+    await setTeamSnapshotGrant(db, run, false, orgAdminRef.id);
+    const other = await seedScheduledRun(db, { id: appX.id, organizationId: orgId });
+    await setTeamSnapshotGrant(db, other, true, orgAdminRef.id);
+    const otherCtx: Context = { db, appId: appX.id, organizationId: orgId, clientId: `run:${other.runId}`, roles: [] };
+    expect((await Q.agentTask({}, { ref: taskX.id }, runCtx))?.id ?? null, "S6: another automation's grant").toBeNull();
+    expect((await Q.agentTask({}, { ref: taskX.id }, otherCtx))?.id ?? null, 'S5: the granted automation reads').toBe(taskX.id);
+    expect((await Q.agentTask({}, { ref: taskY.id }, otherCtx))?.id ?? null, 'S7: another App').toBeNull();
   });
 
   it('unreadable Apps never enter the walk, so they cannot crowd out a readable hit however many match first (#3964 P2)', async () => {

@@ -22,14 +22,13 @@ import	src/modules/platform/api/graphql/schema/resolvers.query.session.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.query.skill.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.questions.ts	2
 import	src/modules/platform/api/graphql/schema/resolvers.teamChat.ts	4
-import	src/modules/platform/api/graphql/schema/resolvers.worker.ts	13
+import	src/modules/platform/api/graphql/schema/resolvers.worker.ts	12
 import	src/modules/platform/controller/operations/chatTurn.ts	2
 import	src/modules/platform/controller/operations/testAiServiceConfig.ts	3
 import	src/modules/platform/jobs/appRunDeps.ts	1
 import	src/modules/platform/jobs/appRuns.ts	3
 import	src/modules/platform/lib/agentSkeleton.ts	1
 import	src/modules/platform/lib/aiConfig.ts	1
-import	src/modules/platform/lib/auth/workerRead.ts	1
 import	src/modules/platform/lib/global-search/entities.ts	1
 import	src/modules/platform/lib/runner/runAiConfig.ts	1
 import	src/modules/platform/lib/sessionOwnership.ts	1
@@ -604,7 +603,7 @@ test-mock	src/modules/platform/api/graphql/schema/resolvers.credentialOnly3354.t
 test-mock	src/modules/platform/api/graphql/schema/resolvers.dateSerialization.test.ts	1
 test-mock	src/modules/platform/api/graphql/schema/resolvers.deciderFollowups3173.test.ts	1
 test-mock	src/modules/platform/api/graphql/schema/resolvers.deciderWrite3161.test.ts	1
-test-mock	src/modules/platform/api/graphql/schema/resolvers.defectLink4280.test.ts	2
+test-mock	src/modules/platform/api/graphql/schema/resolvers.defectLink4280.test.ts	1
 test-mock	src/modules/platform/api/graphql/schema/resolvers.deleteAppOracle3975.test.ts	1
 test-mock	src/modules/platform/api/graphql/schema/resolvers.deleteWorkerPreview3599.test.ts	1
 test-mock	src/modules/platform/api/graphql/schema/resolvers.deleteWorkerPreview3608.test.ts	2
@@ -1328,6 +1327,7 @@ table-write	src/modules/platform/lib/runner/tools/storeTools.ts	1
 table-write	src/modules/platform/lib/sharedMemoryAdoption.ts	1
 table-write	src/modules/platform/lib/workerMiscastRepair.ts	1
 table-write	src/modules/proj/api/graphql/schema/resolvers.agentTask.ts	1
+table-write	src/modules/proj/api/graphql/schema/resolvers.runTeamSnapshot.ts	2
 table-write	src/modules/specs/api/graphql/schema/resolvers.mutation.retireSpec.ts	1
 table-write	src/modules/specs/api/graphql/schema/resolvers.searchReplaceSpec.ts	1
 table-write	src/modules/specs/api/graphql/schema/resolvers.specCorpus.ts	2

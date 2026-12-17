@@ -2558,6 +2558,7 @@ src/modules/platform/lib/auth/workerRead.test.ts	platform
 src/modules/platform/lib/auth/workerRead.ts	platform
 src/modules/platform/lib/auth/workingMemoryReach.ts	platform
 src/modules/platform/lib/auth/revokedAgentSubscription.ts	platform
+src/modules/platform/lib/auth/runTeamRead.ts	platform
 src/modules/platform/lib/automation/approvalSummary.ts	platform
 src/modules/platform/lib/automation/config.ts	platform
 src/modules/platform/lib/automation/format.fixture.json	platform
@@ -3429,7 +3430,6 @@ src/modules/proj/lib/agentTasks/taskWakes.ts	proj
 src/modules/proj/lib/agentTasks/unackedAlarmIndex6855.test.ts	proj
 src/modules/proj/lib/agentTasks/userMergeAlarmCount.ts	proj
 src/modules/proj/lib/agentTasks/teamReadBudget.ts	proj
-src/modules/proj/lib/auth/runTeamRead.ts	proj
 src/modules/proj/lib/automationTeamSnapshotGrantRow3350.test.ts	proj
 src/modules/proj/lib/runner/tools/taskTools.test.ts	proj
 src/modules/proj/lib/runner/tools/taskTools.ts	proj
@@ -3443,6 +3443,7 @@ src/modules/proj/mcp/mcpSearchNoAgentTask3945.test.ts	proj
 src/modules/proj/mcp/taskReadGate.ts	proj
 src/modules/proj/mcp/taskReadGate1329.test.ts	proj
 src/modules/proj/test/migrations/leadCadenceRename4375.test.ts	proj
+src/modules/platform/test/teamReadRun.ts	platform
 src/modules/specs/api/graphql/schema/resolvers.mutation.retireSpec.ts	specs
 src/modules/specs/api/graphql/schema/resolvers.retireSpec3429.test.ts	specs
 src/modules/specs/api/graphql/schema/resolvers.retireSpecPostCommit3429.test.ts	specs
