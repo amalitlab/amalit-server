@@ -60,7 +60,8 @@ async function statements(run: (client: PrismaClient) => Promise<unknown>): Prom
   (client as any).$on('query', () => { n++; });
   try {
     await run(client);
-    await new Promise((r) => setTimeout(r, 50)); // the engine reports a statement just after it answers
+    // The engine reports a statement just after it answers: wait until no more arrive, however slow the host is.
+    for (let seen = -1; seen !== n;) { seen = n; await new Promise((r) => setTimeout(r, 250)); }
     return n;
   } finally {
     await client.$disconnect();
@@ -83,7 +84,14 @@ describe('#7092 — statements do not follow the number of workers, nor the Apps
     expect((five - one) / 4).toBeLessThanOrEqual(8);
   });
 
-  it('and the dark-team step reads no check status for it, yet still finds its lead\'s unacknowledged wake', async () => {
+  it('and the dark-team step reads the check status only of an App with an open session', async () => {
+    const { ids } = await makeApp('a', 2);
+    const idle = await statements((c) => evaluateTeamDark(c, now));
+    await db.session.create({ data: { id: generateId(), workerId: ids[0]!, startedAt: ago(5), updatedAt: ago(1) } });
+    expect(await statements((c) => evaluateTeamDark(c, now))).toBeGreaterThanOrEqual(idle + 15);
+  });
+
+  it('whose lead\'s unacknowledged wake it still finds without one', async () => {
     const { app, ids } = await makeApp('idle', 2);
     const [lead, report] = ids as [string, string];
     await db.worker.update({ where: { id: report }, data: { reportsToWorkerId: lead } });
@@ -124,18 +132,48 @@ async function say(channel: { id: string; memoryId: string }, mentions: string[]
   await db.node.create({ data: { id: generateId(), memoryId: channel.memoryId, loc: `chats:team:messages:${lastSeq}`, name: `${lastSeq}`, nodeType: 'chat-message', messageChannelId: channel.id, seq: lastSeq, data: { mentions }, createdAt: at } });
 }
 
-describe('#7092 — one reader far behind does not hide the others\' mentions', () => {
-  it('old mentions of a worker who has read them do not use up the scan before its new one is reached', async () => {
-    const { app, ids } = await makeApp('chat', 2);
-    const [current, behind] = ids as [string, string];
+describe('#7092 — readers far behind do not hide the others\' mentions', () => {
+  const scan = { pageRows: 5, maxRows: 20 };
+  const due = async (app: App, ids: string[]) => new Map((await preview(db as never, app, ids, scan)).wakes.map((w) => [w.workerId, w]));
+  async function chat(workers: number) {
+    const { app, ids } = await makeApp('chat', workers);
     const channel = await makeChannel(app.id, 'chat');
-    for (const id of ids) await db.registerEntry.create({ data: { appId: app.id, channelId: channel.id, attendeeWorkerId: id, role: 'BOTH' } });
+    await db.registerEntry.create({ data: { appId: app.id, channelId: channel.id, role: 'BOTH' } });
+    return { app, ids, channel };
+  }
+  const readTo = (workerId: string, channelId: string, seq: number) => db.channelReadState.create({ data: { workerId, channelId, lastSeenSeq: seq } });
+  const allTicker = async (app: App, workerIds: string[]) => {
+    const t = await db.ticker.create({ data: { appId: app.id, name: 'all', slug: 'all', tickCode: 'tick.all', cadenceSeconds: 3600, anchorAt: ago(60 * 24), relevance: 'ALL', ownerWorkerId: workerIds[0]! } });
+    for (const workerId of workerIds) await db.tickerSubscription.create({ data: { tickerId: t.id, workerId, createdAt: ago(60 * 24) } });
+  };
+
+  it('old mentions of a worker who has read them do not use up the scan before its new one is reached', async () => {
+    const { app, ids, channel } = await chat(2);
     for (let i = 0; i < 40; i++) await say(channel, ['w0'], ago(600 - i));
-    await db.channelReadState.create({ data: { workerId: current, channelId: channel.id, lastSeenSeq: 40 } });
-    const scan = { pageRows: 5, maxRows: 20 };
-    expect((await preview(db as never, app, [current, behind], scan)).wakes).toEqual([]); // both have nothing due
+    await readTo(ids[0]!, channel.id, 40);
+    expect((await due(app, ids)).size).toBe(0); // control: neither has anything due
     await say(channel, ['w0'], ago(45));
-    const { wakes } = await preview(db as never, app, [current, behind], scan);
-    expect(wakes.map((w) => [w.workerId, w.wake.unreadMentions, w.timing.anchorAt])).toEqual([[current, 1, ago(45)]]);
+    const wakes = await due(app, ids);
+    expect([...wakes.keys()]).toEqual([ids[0]]);
+    expect(wakes.get(ids[0]!)).toMatchObject({ wake: { unreadMentions: 1 }, timing: { anchorAt: ago(45) } });
+  });
+
+  it('nor do the ordinary messages that readers with an ALL ticker, spread over the backlog, are due for', async () => {
+    const { app, ids, channel } = await chat(6);
+    const current = ids[0]!;
+    await allTicker(app, ids.slice(1));
+    for (let i = 0; i < 60; i++) await say(channel, [], ago(600 - i));
+    for (const [i, id] of ids.slice(1).entries()) await readTo(id, channel.id, i * 10);
+    await readTo(current, channel.id, 60);
+    await say(channel, ['w0'], ago(45));
+    expect((await due(app, ids)).get(current)?.timing.anchorAt).toEqual(ago(45));
+  });
+
+  it('nor does the ordinary message that makes a reader\'s own ticker due hide that reader\'s later mention', async () => {
+    const { app, ids, channel } = await chat(1);
+    await allTicker(app, ids);
+    for (let i = 0; i < 40; i++) await say(channel, [], ago(600 - i));
+    await say(channel, ['w0'], ago(45));
+    expect((await due(app, ids)).get(ids[0]!)?.wake.reasons.map((r) => r.kind)).toEqual(['MENTION', 'TICK']);
   });
 });

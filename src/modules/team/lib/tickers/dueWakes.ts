@@ -60,9 +60,9 @@ import { pendingTaskWakes, pendingSubscribedAlarmWakes, pendingSubscribedEventWa
 
 /**
  * Messages read per channel per page, and the most one request reads from one channel. Scanning goes on past a
- * full page for as long as some worker still has nothing relevant in what was read (cor:agt:080:08), so a backlog
+ * full page for each worker that still has nothing relevant in what was read (cor:agt:080:08), so a backlog
  * of messages that are not for a worker (its own posts, chatter in a mention-only channel) cannot hide the
- * message that is — see `scanChannel`. The ceiling bounds the work, not the correctness of the common case.
+ * message that is — see `scanChannel`. The ceiling bounds the rows, shared between the workers still waiting.
  */
 export const WAKE_SCAN_ROWS_PER_CHANNEL = 5_000;
 export const WAKE_SCAN_MAX_ROWS_PER_CHANNEL = 50_000;
@@ -227,25 +227,27 @@ async function loadMessages(
   lo: number,
   head: number,
   limit: number,
-  /** Only the rows that could matter to someone still unmet (plaintext channels; an encrypted row can't be judged in SQL). */
-  only?: Watcher[],
+  /** Plaintext channels: only each of these probes' own first `perProbe` rows (an encrypted row can't be judged in SQL). */
+  only?: { probes: Probe[]; perProbe: number },
 ): Promise<RoutedMessage[]> {
   if (head <= lo) return [];
   if (!channel.encrypted) {
-    const wanted = only && only.length > 0 ? Prisma.sql`AND (${candidatesFor(only)})` : Prisma.empty;
+    const inChannel = Prisma.sql`n.message_channel_id = ${channel.id} AND n.node_type = 'chat-message' AND n.deleted_at IS NULL AND n.seq <= ${head}`;
+    const source = only
+      ? Prisma.sql`(
+        SELECT DISTINCT hit.id FROM jsonb_to_recordset(${JSON.stringify(only.probes)}::jsonb) AS p("from" int, "workerId" text, tokens text[], by text)
+        CROSS JOIN LATERAL (
+          SELECT n.id FROM nodes n WHERE ${inChannel} AND n.seq > p."from" AND ${probeMatches}
+          ORDER BY n.message_channel_id, n.seq LIMIT ${only.perProbe}) hit
+      ) hits JOIN nodes n ON n.id = hits.id`
+      : Prisma.sql`nodes n WHERE ${inChannel} AND n.seq > ${lo}`;
     const rows = await db.$queryRaw<Array<{ seq: number; data: unknown; bw: boolean | null; mp: boolean | null; at: Date }>>(Prisma.sql`
       SELECT n.seq::int AS seq,
              jsonb_build_object('authorWorkerId', n.data->'authorWorkerId', 'mentions', n.data->'mentions', 'broadcastWakes', n.data->'broadcastWakes', 'teamTagsVersion', n.data->'teamTagsVersion', 'teamBroadcastWorkerIds', n.data->'teamBroadcastWorkerIds') AS data,
              (n.data->>'broadcastWakes') = 'true' AS bw,
              (n.data->>'managerPost') = 'true' AS mp,
              n.created_at AS at
-      FROM nodes n
-      WHERE n.message_channel_id = ${channel.id}
-        AND n.node_type = 'chat-message'
-        AND n.deleted_at IS NULL
-        AND n.seq > ${lo}
-        AND n.seq <= ${head}
-        ${wanted}
+      FROM ${source}
       ORDER BY n.seq
       LIMIT ${limit}
     `);
@@ -299,50 +301,40 @@ type Watcher = { floor: number; workerId: string; tokens: string[]; immediate: b
 
 const BROADCAST = BROADCAST_MENTION_TOKENS as readonly string[];
 
-/** Could `m` become (part of) a wake for this watcher? The scan's stopping rule: it must be a real path to one, not a superset. */
-function mattersTo(m: RoutedMessage, w: Watcher): boolean {
+/** One way a message can wake a watcher; `mention` takes in an unstamped broadcast, which only a ticker subscriber is due for. */
+type ReachedBy = 'immediate' | 'mention' | 'any';
+/** One watcher's search, from its own position, for the rows that reach it one way. */
+type Probe = { from: number; workerId: string; tokens: string[]; by: ReachedBy };
+
+const waysOf = (w: Watcher): ReachedBy[] => [
+  ...(w.immediate ? ['immediate' as const] : []), ...(w.subCovers ? ['mention' as const] : []), ...(w.subAll ? ['any' as const] : []),
+];
+
+/** Could `m` become (part of) a wake for this watcher in this way? It must be a real path to one, not a superset. */
+function reaches(m: RoutedMessage, w: Watcher, by: ReachedBy): boolean {
   if (m.authorWorkerId === w.workerId) return false;
-  const direct = m.mentions.some((t) => w.tokens.includes(t));
-  if (m.teamTagsVersion === 1) {
-    if ((w.immediate || w.subCovers) && mentionReach(m, w.tokens, [w.workerId]) !== null) return true;
-  } else {
-    const broadcast = !direct && m.mentions.some((t) => BROADCAST.includes(t));
-    if (w.immediate && (direct || (broadcast && m.broadcastWakes))) return true;
-    if (w.subCovers && (direct || broadcast)) return true;
-  }
-  return w.subAll;
+  if (by === 'any') return true;
+  if (m.teamTagsVersion === 1) return mentionReach(m, w.tokens, [w.workerId]) !== null;
+  if (m.mentions.some((t) => w.tokens.includes(t))) return true;
+  return m.mentions.some((t) => BROADCAST.includes(t)) && (by === 'mention' || m.broadcastWakes);
 }
 
-/**
- * The SQL twin of {@link mattersTo}, for the rows still worth fetching: one OR-ed term per unmet watcher, each from that
- * watcher's OWN floor (#7092). Without the floor, one reader far behind made the scan fetch every old mention of everyone
- * else too, and those used up `maxRows` before the scan reached the rows the others were waiting for.
- */
-function candidatesFor(unmet: Watcher[]): Prisma.Sql {
-  const terms = unmet.map((w) => {
-    const notOwn = Prisma.sql`(n.data->>'authorWorkerId') IS DISTINCT FROM ${w.workerId}`;
-    const parts: Prisma.Sql[] = [];
-    if (w.immediate || w.subCovers) {
-      parts.push(Prisma.sql`((n.data->'teamTagsVersion') = '1'::jsonb AND ${mentionReachSql(Prisma.sql`n.data`, Prisma.sql`${w.tokens}::text[]`, Prisma.sql`${[w.workerId]}::text[]`)})`);
-      const legacy: Prisma.Sql[] = [Prisma.sql`jsonb_exists_any(n.data->'mentions', ${w.tokens}::text[])`];
-      if (w.subCovers) legacy.push(Prisma.sql`jsonb_exists_any(n.data->'mentions', ${[...BROADCAST]}::text[])`);
-      if (w.immediate) legacy.push(Prisma.sql`(jsonb_exists_any(n.data->'mentions', ${[...BROADCAST]}::text[]) AND (n.data->>'broadcastWakes') = 'true')`);
-      parts.push(Prisma.sql`((n.data->'teamTagsVersion') IS DISTINCT FROM '1'::jsonb AND (${Prisma.join(legacy, ' OR ')}))`);
-    }
-    if (w.subAll) parts.push(Prisma.sql`TRUE`);
-    return Prisma.sql`(n.seq > ${w.floor} AND ${notOwn} AND (${Prisma.join(parts, ' OR ')}))`;
-  });
-  return Prisma.join(terms, ' OR ');
-}
+/** The SQL twin of {@link reaches}, for a message `n` and a probe `p`. */
+const probeMatches = Prisma.sql`(
+  (n.data->>'authorWorkerId') IS DISTINCT FROM p."workerId" AND CASE
+    WHEN p.by = 'any' THEN TRUE
+    WHEN (n.data->'teamTagsVersion') = '1'::jsonb THEN ${mentionReachSql(Prisma.sql`n.data`, Prisma.sql`p.tokens`, Prisma.sql`ARRAY[p."workerId"]`)}
+    ELSE jsonb_exists_any(n.data->'mentions', p.tokens)
+      OR (jsonb_exists_any(n.data->'mentions', ${[...BROADCAST]}::text[]) AND (p.by = 'mention' OR (n.data->>'broadcastWakes') = 'true')) END)`;
 
 /**
- * Read a channel from `lo`, a page at a time. The first page is everything; while it comes back full and some watcher
- * has nothing that matters to them in what was read, the next pages are fetched in SQL for exactly the rows that could
- * matter to the watchers still unmet (a mention of them or a broadcast; or a message that is not their own), starting
- * at the lowest unmet floor. So a backlog of unrelated chatter can neither hide the message that matters (Diego P2-5)
- * nor, because the filter is applied in the database and not by counting rows read, push the threshold out to a larger
- * number: the scan ends when every watcher is met or the channel has no more candidates. `maxRows` bounds the rows
- * RETURNED (each a candidate for someone); an encrypted channel cannot be filtered in SQL and is bounded by it as rows read.
+ * Read a channel from `lo`. The first page is everything. If it comes back full, each watcher is then asked for on its
+ * own: for every way a message can wake it that nothing read so far has met, the first rows past the page and past its
+ * OWN position that reach it that way. So a backlog of unrelated chatter cannot hide the message that matters (Diego
+ * P2-5), and neither can another watcher (#7092): read as one shared stream, the rows for a few readers far behind used
+ * up `maxRows` before the scan came to what the others were waiting for. `maxRows` bounds the rows returned, shared
+ * evenly between the searches, at least one each. An encrypted channel can't be searched in SQL: it is read page by page
+ * until every watcher is met or `maxRows` rows are read.
  */
 async function scanChannel(
   db: Context['db'],
@@ -353,16 +345,22 @@ async function scanChannel(
   scan: { pageRows: number; maxRows: number },
 ): Promise<RoutedMessage[]> {
   const out: RoutedMessage[] = [];
+  const unmet = (): Probe[] => watchers.flatMap((w) => waysOf(w)
+    .filter((by) => !out.some((m) => m.seq > w.floor && reaches(m, w, by)))
+    .map((by) => ({ from: Math.max(w.floor, out[out.length - 1]!.seq), workerId: w.workerId, tokens: w.tokens, by })));
   let cursor = lo;
-  let only: Parameters<typeof loadMessages>[5];
   for (;;) {
-    const page = await loadMessages(db, channel, cursor, head, scan.pageRows, only);
+    const page = await loadMessages(db, channel, cursor, head, scan.pageRows);
     out.push(...page);
-    if (page.length < scan.pageRows || out.length >= scan.maxRows) return out;
-    const unmet = watchers.filter((w) => !out.some((m) => m.seq > w.floor && mattersTo(m, w)));
-    if (unmet.length === 0) return out;
-    cursor = Math.max(page[page.length - 1]!.seq, Math.min(...unmet.map((w) => w.floor)));
-    only = unmet;
+    if (page.length < scan.pageRows) return out;
+    const probes = unmet();
+    if (probes.length === 0) return out;
+    if (!channel.encrypted) {
+      const perProbe = Math.max(1, Math.floor(scan.maxRows / probes.length));
+      return out.concat(await loadMessages(db, channel, cursor, head, perProbe * probes.length, { probes, perProbe }));
+    }
+    if (out.length >= scan.maxRows) return out;
+    cursor = Math.max(page[page.length - 1]!.seq, Math.min(...probes.map((p) => p.from)));
   }
 }
 
