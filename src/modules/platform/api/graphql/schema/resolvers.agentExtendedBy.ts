@@ -14,7 +14,7 @@
 import { GraphQLError } from 'graphql';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isPlatformAdmin } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { directReadableAgentFilter, readableNestedAgent } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
+import { directReadableAgentFilter, readableNestedAgent } from './resolvers.helpers.nestedAgent.js';
 import {
   extendedByAudience, InvalidExtendedByCursorError, openExtendedByCursor, sealExtendedByCursor,
 } from '../../../lib/agentExtendedByCursor.js';

@@ -1,4 +1,4 @@
-import { resolveAppInstallation, listAppInstallations } from '../../platform/lib/appInstallations.js';
+import { resolveAppInstallation, listAppInstallations } from './appInstallations.js';
 /**
  * Spec 049 Phase 6 — `resolveRegister` (plan §4.3, D5 local / D-2026-09-13-007)
  * and `renderDerivedBlocks` (the ONE composition point for the briefing's
@@ -33,12 +33,12 @@ import {
   getAccessibleMemoryIds,
   requireMemoryWriteAccess,
 } from '../../core/api/graphql/schema/resolvers.helpers.js';
-import { isAppParticipant } from '../../platform/lib/auth/appParticipantRead.js';
+import { isAppParticipant } from './auth/appParticipantRead.js';
 import { composeWorkerUrn } from '../../../shared/lib/entityRef/workerUrn.js';
 import { normalizeUrnForLookup } from '../../../shared/lib/urn.js';
 import { emitEntityUrnV2 } from '../../../shared/lib/urnEmit.js';
-import { readStatesFor } from '../../platform/lib/channelReadState.js';
-import { openSessionPlacement } from '../../platform/lib/sessionPlacement.js';
+import { readStatesFor } from './channelReadState.js';
+import { openSessionPlacement } from './sessionPlacement.js';
 import { collapseLineBreaks } from '../../../shared/lib/collapseLineBreaks.js';
 
 /** v2 entity URN for display; falls back to the bare urn (display strings never throw). */

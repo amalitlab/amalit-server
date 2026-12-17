@@ -372,7 +372,7 @@ const GATE_CALLS: Record<string, number> = {
   'src/modules/platform/controller/operations/chatTurn.ts': 1, // #1418: the chat's host memory, as sendChatMessage gates it
   'src/modules/core/controller/operations/createAssetReferenceNode.ts': 1,
   'src/modules/platform/jobs/appRunDeps.ts': 1,
-  'src/modules/team/lib/resolveRegister.ts': 1,
+  'src/modules/platform/lib/resolveRegister.ts': 1,
   'src/modules/platform/lib/runner/tools/storeTools.ts': 1,
   'src/modules/core/lib/signing/requestCeremony.ts': 1,
   'src/modules/core/mcp/access-control.ts': 1,
