@@ -1,0 +1,100 @@
+/**
+ * #6636: an unexpected error that escapes the filler while the signing fields' use row is settled leaves one bounded
+ * diagnostic (a fixed operation name and an error class, nothing from the error itself); the deliberate parked failure
+ * stays silent. The client's answer is the same either way.
+ */
+import { ApolloServer } from '@apollo/server';
+import { GraphQLError } from 'graphql';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Prisma } from '../../../generated/prisma/index.js';
+import { coreNeeds } from '../needs.js';
+import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
+import { settleSigningFieldUse, signingFieldReadCall } from '../api/graphql/schema/signingKeyUse5815.js';
+import { signingFieldUsePlugin } from '../api/graphql/signingFieldUsePlugin.js';
+
+const SECRET = 'secret-6636';
+const MESSAGE = '[signing-field-use] settlement failed:';
+const keyCtx = () => ({ db: {}, appKeyId: 'k1', appId: 'a1', roles: [] }) as unknown as Context;
+
+let restore: () => void;
+let logged: ReturnType<typeof vi.spyOn>;
+beforeEach(() => {
+  restore = coreNeeds.clearForTests();
+  logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+});
+afterEach(() => { restore(); logged.mockRestore(); });
+
+/** A filler that runs the call and then fails with `thrown`, as a broken record write would. */
+const fillerThrows = (thrown: unknown) => coreNeeds.provide('recordedCall', 'broken', async (_db, _key, _use, call) => {
+  await call().catch(() => undefined);
+  throw thrown;
+});
+/** A filler that behaves: it answers, or rethrows the call's own error. */
+const fillerPasses = () => coreNeeds.provide('recordedCall', 'passes', (_db, _key, _use, call) => call());
+
+async function settleAfterField(field: () => Promise<unknown> = async () => 'x') {
+  const ctx = keyCtx();
+  await signingFieldReadCall(ctx, field).catch(() => undefined);
+  await settleSigningFieldUse(ctx);
+}
+
+describe('#6636 the diagnostic for an unexpected settlement error', () => {
+  const nasty = Object.assign(new TypeError(SECRET), { code: SECRET, name: SECRET });
+  const cases: Array<[string, unknown, string]> = [
+    ['a plain Error', new Error(SECRET), 'Error'],
+    ['a TypeError with a tampered name', nasty, 'TypeError'],
+    ['a Prisma known error', new Prisma.PrismaClientKnownRequestError(SECRET, { code: 'P2003', clientVersion: 'x' }), 'PrismaClientKnownRequestError'],
+    ['an error subclass of its own', new (class SecretError6636 extends Error {})(SECRET), 'Error'],
+    ['a thrown string', SECRET, 'NonError'],
+    ['a thrown object', { message: SECRET }, 'NonError'],
+    ['a thrown undefined', undefined, 'NonError'],
+  ];
+  for (const [name, thrown, errorClass] of cases) {
+    it(`${name}: one line, the operation and ${errorClass}, nothing else`, async () => {
+      fillerThrows(thrown);
+      await expect(settleAfterField()).resolves.toBeUndefined();
+      expect(logged.mock.calls).toEqual([[MESSAGE, errorClass]]);
+    });
+  }
+
+  it('a filler that throws before answering a promise is logged the same way', async () => {
+    coreNeeds.provide('recordedCall', 'sync', () => { throw new RangeError(SECRET); });
+    await expect(settleAfterField()).resolves.toBeUndefined();
+    expect(logged.mock.calls).toEqual([[MESSAGE, 'RangeError']]);
+  });
+
+  it('an unexpected error beside a parked failure is still logged', async () => {
+    fillerThrows(new Error(SECRET));
+    await settleAfterField(async () => { throw new GraphQLError('refused', { extensions: { code: 'FORBIDDEN' } }); });
+    expect(logged.mock.calls).toEqual([[MESSAGE, 'Error']]);
+  });
+
+  it('the deliberate parked failure is handed to the filler and stays silent', async () => {
+    const parked = new GraphQLError('refused', { extensions: { code: 'FORBIDDEN' } });
+    const seen: unknown[] = [];
+    coreNeeds.provide('recordedCall', 'passes', (_db, _key, _use, call) => call().catch((e) => { seen.push(e); throw e; }) as never);
+    await settleAfterField(async () => { throw parked; });
+    expect(seen).toEqual([parked]);
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it('an admitted settlement is silent', async () => {
+    fillerPasses();
+    await settleAfterField();
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it("the client's answer is unchanged when settlement fails", async () => {
+    fillerThrows(new Error(SECRET));
+    const server = new ApolloServer<Context>({
+      typeDefs: 'type Query { field: String }',
+      resolvers: { Query: { field: (_: unknown, __: unknown, ctx: Context) => signingFieldReadCall(ctx, async () => 'x') } },
+      plugins: [signingFieldUsePlugin],
+    });
+    const response = await server.executeOperation({ query: '{ field }' }, { contextValue: keyCtx() });
+    expect(response.body).toMatchObject({ kind: 'single', singleResult: { data: { field: 'x' } } });
+    expect((response.body as { singleResult: { errors?: unknown } }).singleResult.errors).toBeUndefined();
+    expect(logged.mock.calls).toEqual([[MESSAGE, 'Error']]);
+    await server.stop();
+  });
+});

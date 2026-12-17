@@ -169,7 +169,11 @@ describe('task discovery and run-by-reference never surface a per-user chat hold
     for (const [label, c] of [...principals(), ['creator', gql('creator')] as [string, Context]]) {
       const m = createTestableMcpServer(mcpOf(c) as never);
       for (const args of [{ task: ALIAS }, { task: 'go', memory: holding.name }, { task: ALIAS, memory: `hrn:mem:${holdingUrn}` }, { task: 'private chat' }]) {
-        const text = await m.callToolText('hadron_run_task', args as never);
+        const raw = await m.callToolText('hadron_run_task', args as never);
+        // #6715: the tool's echo of the caller's own query ("No runnable task matching "<task>" in <memory>.") is not the
+        // holding. A platform admin now reads one memory here and gets that echo, which names ALIAS because the caller
+        // typed it; only the echo is removed, so the alias anywhere else still fails the check.
+        const text = raw.split(`No runnable task matching "${args.task}"`).join('No runnable task matching ""');
         expect([label, JSON.stringify(args), LEAK.test(text) || text.includes(holding.name) || text.includes(holdingId) || text.includes(holdingUrn)]).toEqual([label, JSON.stringify(args), false]);
       }
     }

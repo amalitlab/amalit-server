@@ -87,7 +87,6 @@ const EXPECTED_REF_ARGS: Record<string, string[]> = {
   unlinkGithubApp: ['orgRef'],
   createUserInvitation: ['orgRef'],
   startChat: ['agentRef'],
-  updateAgentAIConfig: ['agentRef'],
   clearAgentAIConfig: ['agentRef'],
   clearAppAIConfig: ['appRef'],
   createRevision: ['agentRef'],

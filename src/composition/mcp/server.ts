@@ -13,6 +13,7 @@ import { mcpDelegatedPrincipal, mcpRequestSessionContext } from '../../modules/a
 import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from '../../modules/core/mcp/branchRead.js';
 import { unrelatedPublicWhere, withoutUnrelatedPublic } from '../../modules/core/lib/auth/unrelatedPublicMemory.js';
 import { branchAdmitsLoc } from '../../modules/core/lib/auth/locPrefix.js';
+import { forgetMemoizedMemoryAccess, withMemoryAccessMemo } from '../../modules/core/lib/auth/memoryAccessMemo.js';
 import { branchNodeWhereArms } from '../../modules/core/lib/auth/branchRead.js';
 import { stampEmbeddingObligation } from '../../modules/core/services/embedding/obligation.js';
 import { assertBootPromptWriteAllowed, assertNoBootPromptRows, isBootPromptRole } from '../../modules/platform/lib/bootPrompt.js';
@@ -234,7 +235,6 @@ import {
   SHAPE_HADRON_TEAM_WORK_ITEMS,
 } from '../../modules/platform/mcp/platformToolShapes.js';
 export { EDGE_DESCRIPTION_DOC };
-import { foreignIdentityScopedMemoryFilter } from '../../modules/core/lib/auth/memoryOwnership.js';
 
 // Spec 025-oauth-for-mcp / research §R-6: error_description in the
 // 409 multi-App response links to a docs page that explains the
@@ -255,6 +255,7 @@ const MULTIPLE_APPS_DOCS_URL =
 import {
   canReadMemory,
   canWriteToMemory,
+  filterWritableMemoryIds,
   EXPLICIT_REF,
   explainWriteRefusal,
   filterReadableMemoryIds,
@@ -376,7 +377,7 @@ import { resolveSearchScope, canReadScope, resolveScopeByNameInApp, type SearchS
 import { admitOperationRate } from '../../modules/auth/lib/rateLimit/index.js';
 import { transportRateIdentity } from '../../modules/auth/lib/rateLimit/identity.js';
 // Spec 049 Phase 6 — the register block on hadron_whoami's bound rows.
-import { resolveRegister, renderDerivedBlocks } from '../../modules/team/lib/resolveRegister.js';
+import { resolveRegister, renderDerivedBlocks } from '../../modules/platform/lib/resolveRegister.js';
 import { collapseLineBreaks } from '../../shared/lib/collapseLineBreaks.js';
 import { attendeeMentionTokens } from '../../modules/platform/lib/channelReadState.js';
 import { mentionReach } from '../../modules/platform/lib/mentionReach.js';
@@ -1122,9 +1123,11 @@ export function createMcpServerInstance(
       // #5814 (cor:agt:070:07): every tool call an App key makes is a use of it, answered or refused. This is the one
       // dispatch boundary, outside the error boundary, so a refusal result and a thrown fault both reach it.
       // Read per call: `auth` is the connection's, refreshed per request.
-      args[cbIndex] = (...callArgs: [unknown, unknown]) => auth.appKeyId && auth.appId
+      // #6715 fix forward: each call opens its own access-map memo (memoryAccessMemo.ts), here and nowhere else, so a map
+      // never outlives the call that built it.
+      args[cbIndex] = (...callArgs: [unknown, unknown]) => withMemoryAccessMemo(() => auth.appKeyId && auth.appId
         ? recordedMcpToolCall(db, { appKeyId: auth.appKeyId, appId: auth.appId }, async () => guarded(...callArgs))
-        : guarded(...callArgs);
+        : guarded(...callArgs));
       return sdkRegisterTool(...args);
     };
     (server as unknown as { tool: (...args: unknown[]) => unknown }).tool = (...args: unknown[]) => {
@@ -1438,6 +1441,8 @@ export function createMcpServerInstance(
     if (sel) {
       auth.appId = sel.appId;
       auth.organizationId = sel.organizationId ?? undefined;
+      // #7039: as in pinActiveApp, a map built earlier in this call answered without the App.
+      forgetMemoizedMemoryAccess();
     }
   }
 
@@ -1526,6 +1531,8 @@ export function createMcpServerInstance(
     if (sid) activeAppByMcpSession.set(sid, { appId, organizationId });
     auth.appId = appId;
     auth.organizationId = organizationId ?? undefined;
+    // #7039 (Riana P3 1 and 2): a memory access map built earlier in this tool call answered for the old App.
+    forgetMemoizedMemoryAccess();
     mcpLog('info', 'active_app_pinned', { userId: auth.userId, mcpSessionId: sid, appId, reason });
   }
 
@@ -1956,7 +1963,8 @@ export function createMcpServerInstance(
       // Effective access level per memory. The App/org access map is
       // personal-free by design, so fold in personal-key reads and the
       // caller's own personal/private memories separately below.
-      const levels = new Map<string, string>(await getMemoryAccess(db, auth));
+      const accessMap = await getMemoryAccess(db, auth);
+      const levels = new Map<string, string>(accessMap);
       for (const id of await personalAppKeyReadIds(db, auth)) levels.set(id, 'READ_ONLY');
 
       // #282: a user's own personal/private memories are reachable per-node via
@@ -2026,18 +2034,23 @@ export function createMcpServerInstance(
       });
 
       // #339: the displayed level MUST equal what mutating ops enforce.
-      // canWriteToMemory grants global ADMIN/OWNER an unconditional write
-      // bypass on every NON-personal memory (access-control.ts), but
-      // getMemoryAccess — which `levels` is built from — never encodes that
-      // bypass (it tops out at READ_ONLY for org-readable knowledge/group/
-      // public rows). Without folding the bypass in here, an admin sees their
-      // org's memories labeled read-only while hadron_create_node into them
-      // succeeds — the exact list-vs-enforce divergence #339 reported. The
-      // bypass is non-personal only; personal/private rows keep the strict-
-      // ownership level the owned fold above already computed via
-      // canWriteToMemory, so this can't wrongly upgrade another user's
-      // (unreachable) personal memory.
+      // canWriteToMemory grants global ADMIN/OWNER a write bypass on
+      // non-personal memories, but getMemoryAccess — which `levels` is built
+      // from — never encodes it (it tops out at READ_ONLY for org-readable
+      // rows). So a platform admin's READ_ONLY non-personal rows are asked
+      // of the write gate itself: the bypass does not reach an Agent's
+      // definition (#6715), and a hand-copied role check here would label
+      // such a row read-write while every write into it is refused.
+      // Personal/private rows keep the strict-ownership level the owned fold
+      // above already computed via canWriteToMemory.
+      // In one batch (Jamir BLIND delta P2-C on #6826, Peter's ruling): filterWritableMemoryIds loads the rows and the
+      // Agent definitions once and reuses this access map, so an ordinary row costs no query of its own.
       const isSuperWriter = !!auth.roles?.includes('ADMIN') || !!auth.roles?.includes('OWNER');
+      if (isSuperWriter) {
+        const asked = memories.filter((m) =>
+          levels.get(m.id) !== 'READ_WRITE' && m.class !== 'personal' && m.class !== 'private');
+        for (const id of await filterWritableMemoryIds(db, auth, asked.map((m) => m.id), { access: accessMap })) levels.set(id, 'READ_WRITE');
+      }
 
       // #358: a manager's line `Vector index: N indexed, N waiting, N failed`. Every memory the caller can write is gated
       // first (the field's own manage gate: nothing is said about a memory the caller does not manage), then the managed,
@@ -2056,8 +2069,7 @@ export function createMcpServerInstance(
 
       const lines = memories.map((m) => {
         const isPersonal = m.class === 'personal' || m.class === 'private';
-        const writable =
-          levels.get(m.id) === 'READ_WRITE' || (isSuperWriter && !isPersonal);
+        const writable = levels.get(m.id) === 'READ_WRITE';
         const level = writable ? 'read-write' : 'read-only';
         // Tag personal/private rows so it's clear *why* an otherwise-private
         // memory shows up (it's the caller's own); knowledge/app/group rows
@@ -3120,17 +3132,13 @@ export function createMcpServerInstance(
       // scope-less broad search, but explicit ids bypass that (#567 review,
       // Codex), so a bare undefined here would silently drop the agent's own
       // system memory despite "every memory you can read". accessibleMemoryIds
-      // is null for see-all admins → materialize every live memory so "all"
-      // really means all. The resolver re-gates whatever ids we pass, so this
-      // cannot broaden beyond the caller's actual reach.
+      // is a list for every caller (#6715: a platform admin's too). The
+      // resolver re-gates whatever ids we pass, so this cannot broaden beyond
+      // the caller's actual reach.
       if (allMemories) {
         // #470: `allMemories` names no memory, so the PUBLIC ones the caller has no tie to stay out (the resolver reads
-        // a materialised list as named); a platform admin's `null` is filtered in the query, a list after it.
-        filterMemoryRefs = accessibleMemoryIds
-          ? await withoutUnrelatedPublic(db, auth, accessibleMemoryIds)
-          : (
-              await db.memory.findMany({ where: { deletedAt: null, NOT: await unrelatedPublicWhere(db, auth) }, select: { id: true } })
-            ).map((m) => m.id);
+        // a materialised list as named).
+        filterMemoryRefs = await withoutUnrelatedPublic(db, auth, accessibleMemoryIds);
         // #5412: and every branch-only memory (restricted to its branch by findNodes), as a broad GraphQL search has them.
         filterMemoryRefs = [...new Set([...filterMemoryRefs, ...branches.keys()])];
       }
@@ -4676,19 +4684,8 @@ export function createMcpServerInstance(
       const where: Record<string, unknown> = { deletedAt: null, nodeType: { not: COMMENT_NODE_TYPE } };
       if (prefix) where.loc = { startsWith: prefix + ':' };
       if (memoryId) where.memoryId = memoryId;
-      else if (memoryIds) where.memoryId = { in: memoryIds };
-      else {
-        // memoryIds === null ⇒ ADMIN/OWNER "see all", and no single memory was
-        // resolved (bare parentRel loc). WITHOUT this carve-out the query would
-        // browse EVERY memory at the loc prefix, exposing another user's
-        // personal/private nodes (FR-016) AND (spec 047) user-owned nodes to a
-        // platform admin — the canReadMemory gate above only fires when a
-        // memoryId resolved. Mirror the globalSearch admin carve-out (codex
-        // review, #676).
-        where.memory = {
-          NOT: foreignIdentityScopedMemoryFilter(auth.userId),
-        };
-      }
+      // #6715: the accessible set is a list for every caller, a platform admin's included (no null "see all").
+      else where.memoryId = { in: memoryIds };
       // NB: the runnable filter (cor:api:060) is applied IN-MEMORY below, not
       // here — see the realByKey/nodes split. Filtering it into this DB query
       // would hide real-but-non-runnable ancestors (parent nodes are usually
@@ -4717,11 +4714,9 @@ export function createMcpServerInstance(
         });
       }
 
-      // A bare parentRel can match the same loc in more than one memory. For
       // An unpinned parent can match the same loc in more than one memory. The
-      // query above is only a coarse candidate filter, for both ADMIN/OWNER
-      // callers (`memoryIds === null`) and ordinary callers (whose App-derived
-      // allow-list can contain legacy/directly-created rows). Re-run the
+      // query above is only a coarse candidate filter: an ordinary caller's
+      // App-derived allow-list can contain legacy/directly-created rows. Re-run the
       // canonical gate for every candidate memory before rendering:
       // personal/private access also depends on identity, the selected App and,
       // for legacy rows, the installed Agent + active subscription.
