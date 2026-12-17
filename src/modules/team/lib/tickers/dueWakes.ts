@@ -343,8 +343,8 @@ async function searchMessages(db: Context['db'], channelId: string, head: number
   const once = Prisma.sql`
     WITH ${p},
     keys AS MATERIALIZED (
-      SELECT i, unnest(tokens || ${[...BROADCAST]}::text[]) AS k FROM p WHERE by <> 'any'
-      UNION SELECT i, 'worker:' || "workerId" FROM p WHERE by <> 'any'),
+      SELECT i, "from", unnest(tokens || ${[...BROADCAST]}::text[]) AS k FROM p WHERE by <> 'any'
+      UNION SELECT i, "from", 'worker:' || "workerId" FROM p WHERE by <> 'any'),
     m AS MATERIALIZED (
       SELECT n.id, n.seq, n.created_at, jsonb_build_object('authorWorkerId', n.data->'authorWorkerId', 'mentions', n.data->'mentions', 'broadcastWakes', n.data->'broadcastWakes', 'managerPost', n.data->'managerPost', 'teamTagsVersion', n.data->'teamTagsVersion', 'teamBroadcastWorkerIds', n.data->'teamBroadcastWorkerIds') AS data
       FROM nodes n WHERE ${inChannel(channelId, head)} AND n.seq > (SELECT min("from") FROM p WHERE by <> 'any')
@@ -353,7 +353,7 @@ async function searchMessages(db: Context['db'], channelId: string, head: number
       SELECT DISTINCT keys.i, m.id FROM m CROSS JOIN LATERAL (
         SELECT ${listOf(Prisma.sql`m.data->'mentions'`)} AS k
         UNION ALL SELECT 'worker:' || ${listOf(Prisma.sql`m.data->'teamBroadcastWorkerIds'`)}) e
-      JOIN keys ON keys.k = e.k),
+      JOIN keys ON keys.k = e.k AND m.seq > keys."from"),
     hits AS (
       SELECT n.id, row_number() OVER (PARTITION BY p.i ORDER BY n.seq) AS nth
       FROM pairs JOIN p ON p.i = pairs.i JOIN m n ON n.id = pairs.id WHERE n.seq > p."from" AND ${probeMatches})
