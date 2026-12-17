@@ -1,10 +1,10 @@
 /** #7040 — `hadron_update_nodes` takes the batch's one `authoredWith` and hands it to the `updateNodes` door. */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
-import { generateId } from '../../../shared/lib/id.js';
-import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import type { AuthContext } from '../../auth/middleware/auth.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import { createTestableMcpServer } from '../mcp/server.js';
+import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 
 let userId: string, memoryId: string;
 const mcp = () => createTestableMcpServer({ userId, roles: ['CONTRIBUTOR'], clientId: `user:${userId}` } as AuthContext);
