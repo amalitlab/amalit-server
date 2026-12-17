@@ -62,6 +62,10 @@
  * | `authoredNodeFields` | `core` (which node fields make an authored edit) |
  * | `refusalOfDatabaseError` | `platform` (the refusal for a reference to a worker that no longer exists) |
  *
+ * | Slot of `platform` (`needs.ts`) | Filled by |
+ * |---|---|
+ * | `runTools`, required | the composition (`lib/runner/tools/index.ts`: the run tools of every module) |
+ *
  * Importing this module registers them. `registerOwnerRootHooks` is exported for a test that cleared them.
  */
 import { registerOwnerRootRenamedHandler, registerUsersMergedHandler } from '../modules/auth/lib/hooks/ownerRoot.js';
@@ -74,6 +78,8 @@ import { refuseReservedTeamHandle } from '../modules/platform/lib/teamTagSnapsho
 import { organizationsOnceNamed } from '../modules/core/lib/urnAlias.js';
 import { coreNeeds } from '../modules/core/needs.js';
 import { dbClientNeeds } from '../shared/integrations/db/needs.js';
+import { platformNeeds } from '../modules/platform/needs.js';
+import { resolveRunTools } from './lib/runner/tools/index.js';
 import { authoredNodeFields } from '../modules/core/lib/nodeTrackedFields.js';
 import { workerReferenceError } from '../modules/platform/lib/workerReferenceError.js';
 import { questionLogBeforeMemoryReconfigured, questionsBeforeMemoryRemoved } from '../modules/platform/lib/questions/memoryContainment.js';
@@ -198,6 +204,17 @@ export function provideCoreNeeds(): void {
 }
 
 provideCoreNeeds();
+
+/**
+ * `platform`'s slot (`platform/needs.ts`), required: which run tools this server has. The list is the composition's
+ * because it joins the tools of `platform`, `proj` and `tools/gh`, so the composition is the provider it names. The
+ * test setup fills the slot under the same name (`test/registerHooks.ts`).
+ */
+export function providePlatformNeeds(): void {
+  platformNeeds.provide('runTools', 'composition', async (names) => resolveRunTools(names));
+}
+
+providePlatformNeeds();
 
 /** The database client's two required slots (`shared/integrations/db/needs.ts`): what it does for a module on every write. */
 export function provideDbClientNeeds(): void {

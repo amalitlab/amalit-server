@@ -14,7 +14,6 @@ import	src/modules/platform/api/graphql/schema/resolvers.mutation.app.ts	3
 import	src/modules/platform/api/graphql/schema/resolvers.mutation.chat.ts	2
 import	src/modules/platform/api/graphql/schema/resolvers.mutation.session.ts	8
 import	src/modules/platform/api/graphql/schema/resolvers.query.agent.ts	3
-import	src/modules/platform/api/graphql/schema/resolvers.query.app.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.query.chat.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.query.globalSearch.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.query.runNode.ts	1
@@ -25,7 +24,6 @@ import	src/modules/platform/api/graphql/schema/resolvers.teamChat.ts	4
 import	src/modules/platform/api/graphql/schema/resolvers.worker.ts	12
 import	src/modules/platform/controller/operations/chatTurn.ts	2
 import	src/modules/platform/controller/operations/testAiServiceConfig.ts	3
-import	src/modules/platform/jobs/appRunDeps.ts	1
 import	src/modules/platform/jobs/appRuns.ts	3
 import	src/modules/platform/lib/agentSkeleton.ts	1
 import	src/modules/platform/lib/aiConfig.ts	1

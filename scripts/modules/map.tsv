@@ -43,6 +43,7 @@ src/composition/api/graphql/schema/resolvers.prRoleGuard4921.test.ts	composition
 src/composition/api/graphql/schema/resolvers.refEcho5168.test.ts	composition
 src/composition/api/graphql/schema/resolvers.s7Compatibility3897.test.ts	composition
 src/composition/api/graphql/schema/resolvers.serverInfo.test.ts	composition
+src/composition/api/graphql/schema/resolvers.serverInfo.ts	composition
 src/composition/api/graphql/schema/resolvers.syncReport1507.test.ts	composition
 src/composition/api/graphql/schema/resolvers.systemRecordBatch1813.test.ts	composition
 src/composition/api/graphql/schema/resolvers.ts	composition
@@ -134,6 +135,9 @@ src/composition/test/__fixtures__/schemaCoordinates6253.main-12a439c9ca.txt	comp
 src/composition/test/accessGateDecisions6153.golden.txt	composition
 src/composition/test/accessGateDecisions6153.test.ts	composition
 src/composition/test/mcpSyncAccess140.test.ts	composition
+src/composition/test/passkeyRevokeUrl4051.test.ts	composition
+src/composition/test/platformNeeds6879.test.ts	composition
+src/composition/test/platformNeedsSetup6879.test.ts	composition
 src/composition/test/reverseEdgeWarning378.test.ts	composition
 src/composition/test/accessGateMemoryOnly6153.golden.txt	composition
 src/composition/test/accessGateMemoryOnly6153.test.ts	composition
@@ -307,6 +311,7 @@ src/modules/platform/lib/agentListsTask.ts	platform
 src/modules/platform/lib/chatEncryption.ts	platform
 src/modules/platform/mcp/appKeySystemMemoryRead6690.test.ts	platform
 src/modules/platform/mcp/platformToolShapes.ts	platform
+src/modules/platform/needs.ts	platform
 src/modules/platform/test/matchPathsReach589.test.ts	platform
 src/modules/platform/test/integration/resolvers.deleteUser.test.ts	platform
 src/modules/auth/api/graphql/schema/resolvers.deleteUserBlankRef3016.test.ts	auth
@@ -382,7 +387,6 @@ src/modules/auth/api/passkeyCeremonyRoutes.ts	auth
 src/modules/auth/api/passkeyRegistration1631.test.ts	auth
 src/modules/auth/api/passkeyRevoke1631.test.ts	auth
 src/modules/auth/api/passkeyRevokeStart1631.test.ts	auth
-src/modules/platform/test/integration/passkeyRevokeUrl4051.test.ts	platform
 src/modules/auth/api/passkeySignIn1897.test.ts	auth
 src/modules/auth/api/passkeySignInEnroll1897.test.ts	auth
 src/modules/auth/api/passkeySignInRoutes.ts	auth
