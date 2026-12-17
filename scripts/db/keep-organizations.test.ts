@@ -2,11 +2,14 @@
  * Epic #7095: the rehearsal of the keep-organizations tool on made-up data, in a database of its own. Two organizations
  * stay (`client.test`, `base.test`), one goes (`gone.test`).
  */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Client } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { apply, check, MARKER, markCopy, plan, type Safety } from './keep-organizations/apply.js';
+import { apply, beginLocked, check, MARKER, markCopy, plan, refuseOtherSessions, type Safety } from './keep-organizations/apply.js';
 import { type KeepInput, readCatalog } from './keep-organizations/engine.js';
 import { RULES } from './keep-organizations/rules.js';
 
@@ -34,7 +37,7 @@ const column = async (text: string) => (await sql<{ v: string }>(url, text)).map
 
 const INPUT: KeepInput = {
   keepOrganizations: ['client.test', 'base.test'], fullPeopleOf: ['client.test'], people: ['owner'], admins: ['owner'], removeApps: [],
-  uninstallApps: ['base.test:team'], keepCredentialsOfApps: ['client.test:team'], serverUrl: 'https://new.test',
+  uninstallApps: ['base.test:team'], keepCredentialsOfApps: ['client.test:team'], serverOrganization: 'client.test', serverUrl: 'https://new.test',
 };
 const SAFE: Safety = { liveClusters: ['1111111111111111111'], confirm: NAME };
 
@@ -235,6 +238,95 @@ describe('keep-organizations: the guards', () => {
     await sql(url, 'ALTER TABLE grants DISABLE TRIGGER grants_guard');
     await untouched(() => apply(url, INPUT, p.hash, SAFE), 'grants.grants_guard');
   });
+  it('keeps a personal memory whose Agent goes, as a free-standing one, and drops what would become visible to the team', async () => {
+    await sql(url, `INSERT INTO memories (id, name, urn, class, organization_id, app_id, user_id, user_memory_of_agent_id, updated_at) VALUES
+      ('pm-lost', 'm', 'client.test:cara-lost', 'personal', 'client', 'a-client', 'cara', 'gone-agent', now()), ('am-lost', 'm', 'client.test:session-lost', 'app', 'client', 'a-client', NULL, 'gone-agent', now())`);
+    await cutDown();
+    expect(await sql(url, `SELECT id, app_id, user_id, user_memory_of_agent_id FROM memories WHERE id IN ('pm-lost', 'am-lost')`)).toEqual([{ id: 'pm-lost', app_id: null, user_id: 'cara', user_memory_of_agent_id: null }]);
+  });
+  it('drops a report whose App key goes and a served prompt whose chat goes', async () => {
+    await sql(url, `INSERT INTO node_content_validation_reports (id, node_id, memory_id, node_rev_seq, validation_task_id, validation_task_rev_seq, outcome, author_check, reporter_kind, reporter_app_key_id)
+      SELECT 'rep-' || k, 'n-k-client', 'k-client', 1, 'n-s-child', 1, (enum_range(NULL::"NodeContentValidationOutcome"))[1], (SELECT (enum_range(NULL::"NodeContentValidationAuthorCheck"))[1]), 'APP_KEY', k FROM unnest(ARRAY['key-client', 'key-base']) k`);
+    await sql(url, `INSERT INTO served_prompts (id, kind, agent_id, pointer_level, compiled_node_id, served_rev_seq, provenance_rev_seq, compiled_content_hash, chat_id, ordinal, provenance, variables)
+      SELECT 'sp-' || n, 'CHAT', 'child', 'AGENT', 'n-s-child', 1, 1, 'h', n, 1, '[]', '{}' FROM unnest(ARRAY['n-k-client', 'n-k-gone']) n`);
+    await cutDown();
+    expect(await column('SELECT id AS v FROM node_content_validation_reports')).toEqual(['rep-key-client']);
+    expect(await column('SELECT id AS v FROM served_prompts')).toEqual(['sp-n-k-client']);
+  });
+  it('drops a snapshot grant to a webhook, for every webhook goes', async () => {
+    await sql(url, `INSERT INTO app_automation_team_snapshot_grants (id, app_id, trigger_kind, trigger_id, granted_by) VALUES ('g-sch', 'a-client', 'SCHEDULE', 'sch', 'cara'), ('g-hook', 'a-client', 'WEBHOOK', 'wh', 'cara')`);
+    await cutDown();
+    expect(await column('SELECT id AS v FROM app_automation_team_snapshot_grants')).toEqual(['g-sch']);
+  });
+  it('the command refuses a misspelled field and prints no row content or address when it fails', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'keep-orgs-'));
+    const command = (to: string, ...args: string[]) => spawnSync('node_modules/.bin/tsx', ['scripts/db/keep-organizations.ts', ...args], { env: { ...process.env, DATABASE_URL: to }, encoding: 'utf8' });
+    const file = (name: string, value: unknown) => { writeFileSync(join(dir, name), JSON.stringify(value)); return join(dir, name); };
+    try {
+      const good = file('good.json', INPUT);
+      expect(command(url, 'plan').status).toBe(2);
+      const bad = command(url, 'plan', file('bad.json', { ...INPUT, keepOrganisations: [] }));
+      expect([bad.status, bad.stderr]).toEqual([1, expect.stringContaining('unknown: keepOrganisations')]);
+      expect(command(url, 'plan', file('list.json', [])).stderr).toContain('not a JSON object');
+      expect(command(url, 'plan', file('http.json', { ...INPUT, serverUrl: 'http://new.test' })).stderr).toContain('not an https address');
+      const failed = command(at('no_such_database'), 'plan', good);
+      expect([failed.status, failed.stdout, failed.stderr.trim()]).toEqual([1, '', 'failed: error code=3D000']);
+      const planned = command(url, 'plan', good, join(dir, 'plan.json'));
+      expect([planned.status, planned.stderr]).toEqual([0, '']);
+      expect(JSON.parse(readFileSync(join(dir, 'plan.json'), 'utf8')).alreadyBroken).toEqual({ 'agent_tasks.assigned_by_agent_id > agents': 1 });
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  });
+  it('plan names a CHECK that a cleared link would break', async () => {
+    await sql(url, `ALTER TABLE agents DISABLE TRIGGER USER; UPDATE agents SET boot_prompt_node_id = 'n-k-gone', boot_prompt_urn = 'x' WHERE id = 'child'; ALTER TABLE agents ENABLE TRIGGER USER`);
+    await expect(plan(url, INPUT)).rejects.toThrow('agents: 1 row(s) would break chk_agents_boot_prompt_pointer_pair');
+  });
+  it('sees a session of another role without being superuser, and runs once per mark', async () => {
+    const [other, c] = [new Client({ connectionString: url }), new Client({ connectionString: url })];
+    await Promise.all([other.connect(), c.connect()]);
+    try {
+      await c.query('SET ROLE pg_signal_backend');
+      await expect(refuseOtherSessions(c)).rejects.toThrow('1 other session');
+    } finally {
+      await Promise.all([other.end(), c.end()]);
+    }
+    await cutDown();
+    await expect(apply(url, INPUT, (await plan(url, INPUT)).hash, SAFE)).rejects.toThrow('run mark');
+  });
+  it('sees a row that was committed while it waited for the locks', async () => {
+    const other = new Client({ connectionString: url });
+    const c = new Client({ connectionString: url });
+    await Promise.all([other.connect(), c.connect()]);
+    try {
+      await other.query('BEGIN');
+      await other.query(`INSERT INTO user_api_keys (id, user_id, key_hash, key_preview, oauth_scopes) VALUES ('late', 'cara', 'z', 'p', '{}')`);
+      const locked = beginLocked(c);
+      for (let i = 0; i < 100 && (await column(`SELECT count(*)::text AS v FROM pg_locks WHERE NOT granted AND pid = ${(c as unknown as { processID: number }).processID}`))[0] === '0'; i++) await new Promise((r) => setTimeout(r, 20));
+      await other.query('COMMIT');
+      await locked;
+      expect((await c.query(`SELECT id FROM user_api_keys WHERE id = 'late'`)).rowCount).toBe(1);
+    } finally {
+      await Promise.all([other.end(), c.end()]);
+    }
+  });
+  it('clears a personal column nobody thought of, and refuses one that cannot be empty', async () => {
+    await sql(url, `ALTER TABLE users ADD COLUMN phone text`);
+    await sql(url, `UPDATE users SET phone = '555', linked_at = now(), max_referrals = 3`);
+    await cutDown();
+    expect(await sql(url, `SELECT phone, linked_at, max_referrals FROM users WHERE id = 'staff'`)).toEqual([{ phone: null, linked_at: null, max_referrals: null }]);
+    await sql(url, `UPDATE users SET phone = '555' WHERE id = 'staff'`);
+    expect((await check(url, INPUT)).join()).toContain('personal data');
+    await sql(url, `ALTER TABLE users ADD COLUMN badge text NOT NULL DEFAULT 'x'`);
+    await expect(check(url, INPUT)).rejects.toThrow('users.badge');
+  });
+  it('refuses a second mark, a table without a rule, and a server organization that goes', async () => {
+    await markCopy(url, SAFE);
+    await expect(markCopy(url, SAFE)).rejects.toThrow('marker already');
+    await expect(plan(url, { ...INPUT, serverOrganization: 'gone.test' })).rejects.toThrow('serverOrganization');
+    await sql(url, 'CREATE TABLE brand_new (id text PRIMARY KEY)');
+    await expect(plan(url, INPUT)).rejects.toThrow('no rule for [brand_new]');
+  });
   it('rolls everything back, triggers included, when the work fails half way', async () => {
     await sql(url, `INSERT INTO hadron_server (id, url) VALUES ('srv2', 'https://second.test')`);
     const p = await plan(url, INPUT);
@@ -317,7 +409,7 @@ describe('keep-organizations: every table', () => {
     const tables = await fillEveryTable();
     const input: KeepInput = {
       keepOrganizations: ['organizations-keep'], fullPeopleOf: ['organizations-keep'], people: [], admins: ['users-keep'], removeApps: [], uninstallApps: [],
-      keepCredentialsOfApps: ['apps-keep'], serverUrl: 'https://new.test',
+      keepCredentialsOfApps: ['apps-keep'], serverOrganization: 'organizations-keep', serverUrl: 'https://new.test',
     };
     const p = await plan(url, input);
     const expected = Object.fromEntries(tables.map((t) => [t, RULES[t] === 'none' ? 0 : t === 'hadron_server' ? 1 : RULES[t] === 'all' ? 2 : 1]));

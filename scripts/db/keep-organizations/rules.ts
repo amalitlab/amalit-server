@@ -134,7 +134,8 @@ export const RULES: Readonly<Record<string, Rule>> = {
   agent_schedules: 'need organization_id>organizations, app_id>apps, agent_id?>agents',
   automation_versions: APP,
   automation_adoption_events: APP,
-  app_automation_team_snapshot_grants: APP,
+  // Every webhook goes, so a grant to one has nothing left to name.
+  app_automation_team_snapshot_grants: "sql t.app_id IN ({apps}) AND t.trigger_kind <> 'WEBHOOK'",
   app_automation_team_snapshot_grant_events: APP,
 
   // Signatures and grants

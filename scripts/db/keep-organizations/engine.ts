@@ -22,6 +22,8 @@ export interface KeepInput {
   uninstallApps: string[];
   /** URNs of Apps whose App keys and host registration stay. */
   keepCredentialsOfApps: string[];
+  /** URN of the kept organization that runs the new server. */
+  serverOrganization: string;
   /** The address of the new server. */
   serverUrl: string;
 }
@@ -91,7 +93,8 @@ export async function readCatalog(c: Client): Promise<Catalog> {
     if (!LOOKS_LIKE_A_REFERENCE.test(r.col) || RULES[r.t] === 'none') continue;
     const target = looseTarget(r.t, r.col);
     if (target === undefined) undecided.push(`${r.t}.${r.col}`);
-    if (target && r.txt) refs.push({ table: r.t, column: r.col, notNull: r.nn, array: r.arr, target, fk: null });
+    if (target && !r.txt) undecided.push(`${r.t}.${r.col} (neither text nor text[])`);
+    else if (target) refs.push({ table: r.t, column: r.col, notNull: r.nn, array: r.arr, target, fk: null });
   }
   if (undecided.length) throw new KeepRefusal(`nobody has decided what these columns point at: ${undecided.join(', ')}`);
   // Every foreign key that is not SET NULL, over one column or several: its rows have to go before its target's.
@@ -110,7 +113,7 @@ function inOrder(names: string[], needs: (n: string) => string[]): string[] {
   const state = new Map<string, 'open' | 'done'>();
   const visit = (n: string, path: string[]) => {
     if (state.get(n) === 'done') return;
-    if (state.get(n) === 'open') throw new Error(`circle: ${[...path, n].join(' > ')}`);
+    if (state.get(n) === 'open') throw new KeepRefusal(`circle: ${[...path, n].join(' > ')}`);
     state.set(n, 'open');
     for (const d of needs(n)) if (d !== n && names.includes(d)) visit(d, [...path, n]);
     state.set(n, 'done');
@@ -123,7 +126,7 @@ function inOrder(names: string[], needs: (n: string) => string[]): string[] {
 const parts = (rule: string) =>
   rule.slice(5).split(',').map((p) => {
     const m = /^\s*(\w+)(\?)?>(\w+)\s*$/.exec(p);
-    if (!m) throw new Error(`cannot read the rule part "${p}"`);
+    if (!m) throw new KeepRefusal(`cannot read the rule part "${p}"`);
     return { column: m[1], optional: !!m[2], of: m[3] };
   });
 
@@ -138,11 +141,14 @@ function reads(cat: Catalog, table: string): string[] {
 /** Kept because a kept row names them, so never themselves the reason to lose that row. */
 const FOLLOWS = ['users', 'passkey_credentials'];
 
-/** Required columns the rule does not judge itself. */
+/** Nullable columns a CHECK does not let us clear on every row, so the row goes with its target. */
+const GOES_WITH = ['reporter_run_id', 'reporter_worker_id', 'reporter_app_key_id'].map((col) => `node_content_validation_reports.${col}`);
+
+/** Columns that take their row along and that the rule does not judge itself: required, ON DELETE CASCADE, or listed above. */
 function required(cat: Catalog, table: string): Ref[] {
   const rule = RULES[table] ?? '';
   const judged = rule.startsWith('need ') ? parts(rule).map((p) => p.column) : [];
-  return cat.refs.filter((r) => r.table === table && r.notNull && !r.array && !FOLLOWS.includes(r.target) && r.target !== table && !judged.includes(r.column));
+  return cat.refs.filter((r) => r.table === table && (r.notNull || r.fk === 'c' || GOES_WITH.includes(`${r.table}.${r.column}`)) && !r.array && !FOLLOWS.includes(r.target) && r.target !== table && !judged.includes(r.column));
 }
 
 /** The WHERE over alias `t` that says a row stays. */
@@ -173,6 +179,9 @@ async function fill(c: Client, name: string, select: string): Promise<void> {
   await c.query(`ANALYZE ${t}`);
 }
 
+/** Sets `makePlan` reads, whether or not a rule does. */
+const PLAN_READS = ['app_keys', 'host_registrations'];
+
 /** Every name the operator gave must be exactly one row. A typing error must never read as "keep nothing". */
 async function named(c: Client, what: 'organizations' | 'apps' | 'users', names: string[]): Promise<string[]> {
   const column = what === 'users' ? 'handle' : 'urn';
@@ -190,6 +199,7 @@ export async function buildKeepSets(c: Client, cat: Catalog, input: KeepInput): 
   const fullOrgs = await named(c, 'organizations', input.fullPeopleOf);
   if (fullOrgs.some((o) => !orgs.includes(o))) throw new KeepRefusal('fullPeopleOf names an organization that is not kept');
   if (!input.admins.length) throw new KeepRefusal('no administrator was named: nobody could manage the new server');
+  if (!input.keepOrganizations.includes(input.serverOrganization)) throw new KeepRefusal('serverOrganization is not one of the organizations to keep');
   const people = await named(c, 'users', [...new Set([...input.people, ...input.admins])]);
   const removed = await named(c, 'apps', input.removeApps);
   await named(c, 'apps', input.uninstallApps);
@@ -218,6 +228,8 @@ export async function buildKeepSets(c: Client, cat: Catalog, input: KeepInput): 
     ) SELECT id FROM need`);
   await fill(c, 'memories', `SELECT id FROM memories WHERE (organization_id IN (${set('organizations')}) OR owner_user_id IN (${set('full_users')}))
       AND (app_id IS NULL OR app_id IN (${set('apps')})) AND (user_id IS NULL OR user_id IN (${set('full_users')}))
+      -- user_memory_of_agent_id hides a person's or session's holding from the App's team. Without its Agent it would be shared.
+      AND (user_memory_of_agent_id IS NULL OR class IN ('personal', 'private') OR user_memory_of_agent_id IN (${set('agents')}))
     UNION SELECT system_memory_id FROM agents WHERE id IN (${set('agents')})`);
 
   const foreign = (await c.query(
@@ -230,7 +242,7 @@ export async function buildKeepSets(c: Client, cat: Catalog, input: KeepInput): 
   const derived = cat.tables.filter((t) => !(SEEDED as readonly string[]).includes(t));
   for (const t of inOrder(derived, (n) => reads(cat, n))) {
     const read = derived.some((d) => reads(cat, d).includes(t));
-    if ((!targets.has(t) && !read) || !cat.key.has(t)) continue;
+    if ((!targets.has(t) && !read && !PLAN_READS.includes(t)) || !cat.key.has(t)) continue;
     await fill(c, t, `SELECT t.${q(cat.key.get(t)!)} FROM ${q(t)} t WHERE ${keepWhere(cat, t)}`);
   }
 
@@ -240,14 +252,52 @@ export async function buildKeepSets(c: Client, cat: Catalog, input: KeepInput): 
   }
 }
 
+const linkName = (r: Ref) => `${r.table}.${r.column} > ${r.target}`;
+
 /** Nullable references from kept rows to rows that go. */
 export function losable(cat: Catalog): Ref[] {
   return cat.refs.filter((r) => RULES[r.table] !== 'none' && RULES[r.target] !== 'all' && (!r.notNull || r.array) && cat.key.has(r.target));
 }
 export function lostWhere(cat: Catalog, r: Ref): string {
-  const kept = keepWhere(cat, r.table);
-  if (!r.array) return `${kept} AND ${goes(cat, r)}`;
-  return `${kept} AND EXISTS (SELECT 1 FROM unnest(t.${q(r.column)}) e(id) JOIN ${q(r.target)} x ON x.${q(cat.key.get(r.target)!)} = e.id WHERE e.id NOT IN (${set(r.target)}))`;
+  return `${keepWhere(cat, r.table)} AND ${isLost(cat, r)}`;
+}
+function isLost(cat: Catalog, r: Ref): string {
+  if (!r.array) return goes(cat, r);
+  return `EXISTS (SELECT 1 FROM unnest(t.${q(r.column)}) e(id) JOIN ${q(r.target)} x ON x.${q(cat.key.get(r.target)!)} = e.id WHERE e.id NOT IN (${set(r.target)}))`;
+}
+
+/** What a lost link becomes. */
+const cleared = (r: Ref) => r.array
+  ? `ARRAY(SELECT e.id FROM unnest(t.${q(r.column)}) WITH ORDINALITY e(id, n) WHERE e.id IN (${set(r.target)}) ORDER BY e.n)`
+  : 'NULL';
+
+/** A personal memory that loses its Agent leaves the App as well and is then its owner's free-standing memory (chk_memory_personal_agent_id). */
+const DETACHES = { link: 'memories.user_memory_of_agent_id', column: 'app_id', when: "t.class IN ('personal', 'private')" };
+
+/** Column -> value after the clean-up, for the links one table loses. */
+function afterClearing(cat: Catalog, lost: Ref[]): Map<string, string> {
+  const value = new Map(lost.map((r) => [r.column, `CASE WHEN ${isLost(cat, r)} THEN ${cleared(r)} ELSE t.${q(r.column)} END`]));
+  const agent = lost.find((r) => `${r.table}.${r.column}` === DETACHES.link);
+  if (agent) value.set(DETACHES.column, `CASE WHEN ${DETACHES.when} AND ${isLost(cat, agent)} THEN NULL ELSE t.${q(DETACHES.column)} END`);
+  return value;
+}
+
+/** CHECK constraints a kept row would break once its lost links are cleared, so that `plan` says it and not `apply`. */
+async function brokenShapes(c: Client, cat: Catalog, lost: Ref[]): Promise<string[]> {
+  const out: string[] = [];
+  for (const table of new Set(lost.map((r) => r.table))) {
+    const value = afterClearing(cat, lost.filter((r) => r.table === table));
+    const columns = (await c.query(`SELECT attname FROM pg_attribute WHERE attrelid = $1::regclass AND attnum > 0 AND NOT attisdropped ORDER BY attnum`, [q(table)])).rows.map((r) => r.attname as string);
+    const after = `SELECT ${columns.map((n) => `${value.get(n) ?? `t.${q(n)}`} AS ${q(n)}`).join(', ')} FROM ${q(table)} t WHERE ${keepWhere(cat, table)}`;
+    const checks = (await c.query(
+      `SELECT conname, pg_get_expr(conbin, conrelid) AS expr FROM pg_constraint k WHERE contype = 'c' AND conrelid = $1::regclass
+          AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = k.conrelid AND a.attnum = ANY (k.conkey) AND a.attname = ANY ($2::text[])) ORDER BY 1`, [q(table), [...value.keys()]])).rows;
+    for (const k of checks) {
+      const n = Number((await c.query(`SELECT count(*) AS n FROM (${after}) AS ${q(table)} WHERE (${k.expr}) IS FALSE`)).rows[0].n);
+      if (n) out.push(`${table}: ${n} row(s) would break ${k.conname}`);
+    }
+  }
+  return out;
 }
 
 /** Per column without a foreign key: how many rows name a row that does not exist. */
@@ -270,10 +320,15 @@ export async function makePlan(c: Client, cat: Catalog, input: KeepInput): Promi
     tables[t] = { before: Number(r.before), keep: Number(r.keep) };
   }
   const lostLinks: Plan['lostLinks'] = {};
+  const lost: Ref[] = [];
   for (const r of losable(cat)) {
     const count = await n(`SELECT count(*) AS n FROM ${q(r.table)} t WHERE ${lostWhere(cat, r)}`);
-    if (count) lostLinks[`${r.table}.${r.column} > ${r.target}`] = count;
+    if (!count) continue;
+    lostLinks[linkName(r)] = count;
+    lost.push(r);
   }
+  const shapes = await brokenShapes(c, cat, lost);
+  if (shapes.length) throw new KeepRefusal(`clearing the links to rows that go is not possible everywhere:\n${shapes.join('\n')}`);
   const full = await n(`SELECT count(*) AS n FROM pg_temp.keep_full_users`);
   const alsoOpensTheSource = (await c.query(
     `SELECT 'App key "' || COALESCE(k.label, k.key_preview) || '" of ' || a.urn AS name FROM app_keys k JOIN apps a ON a.id = k.app_id WHERE k.id IN (${set('app_keys')}) AND k.revoked_at IS NULL
@@ -287,12 +342,13 @@ export async function makePlan(c: Client, cat: Catalog, input: KeepInput): Promi
 }
 
 /** Delete what goes and clear the links to it. Triggers are off; foreign keys stay on. */
-export async function removeTheRest(c: Client, cat: Catalog): Promise<void> {
-  for (const r of losable(cat)) {
-    const value = r.array
-      ? `ARRAY(SELECT e.id FROM unnest(t.${q(r.column)}) WITH ORDINALITY e(id, n) WHERE e.id IN (${set(r.target)}) ORDER BY e.n)`
-      : 'NULL';
-    await c.query(`UPDATE ${q(r.table)} t SET ${q(r.column)} = ${value} WHERE ${lostWhere(cat, r)}`);
+export async function removeTheRest(c: Client, cat: Catalog, p: Plan): Promise<void> {
+  // One UPDATE per table: a kept row of a large table is rewritten once, however many links it loses.
+  const lost = losable(cat).filter((r) => p.lostLinks[linkName(r)]);
+  for (const table of new Set(lost.map((r) => r.table))) {
+    const here = lost.filter((r) => r.table === table);
+    const values = [...afterClearing(cat, here)].map(([column, value]) => `${q(column)} = ${value}`).join(', ');
+    await c.query(`UPDATE ${q(table)} t SET ${values} WHERE ${keepWhere(cat, table)} AND (${here.map((r) => isLost(cat, r)).join(' OR ')})`);
   }
   for (const key of CIRCLES) {
     const [table, column] = key.split('.');

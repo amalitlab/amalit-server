@@ -2,12 +2,12 @@
  * Keep a list of organizations in a COPY of the database and delete everything else (epic #7095).
  *
  *   export DATABASE_URL=<the copy, as the owner of its tables>
- *   pnpm tsx scripts/db/keep-organizations.ts plan  <input.json>                 # writes nothing
+ *   pnpm tsx scripts/db/keep-organizations.ts plan  <input.json> [plan.json]     # writes nothing to the database
  *   pnpm tsx scripts/db/keep-organizations.ts mark  <safety.json>                # once, right after the restore
  *   pnpm tsx scripts/db/keep-organizations.ts apply <input.json> <safety.json> <plan hash>
- *   pnpm tsx scripts/db/keep-organizations.ts check <input.json>
+ *   pnpm tsx scripts/db/keep-organizations.ts check <input.json> [plan.json]
  *
- * On its own, `check` also lists links that were broken before the wipe; the plan prints those as `already broken`.
+ * Give `check` the file `plan` wrote. Without it, links that were broken before the wipe count as findings too.
  *
  * NEVER on a database that serves people. `mark` and `apply` refuse a cluster on the list of live ones, a wrong typed
  * name and a second connected session; `apply` also refuses a copy without its own marker and a plan that has changed.
@@ -20,13 +20,14 @@
  *
  * Exit codes: 0 done, 1 refused, failed or the check found something, 2 usage.
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { apply, check, KeepRefusal, markCopy, plan, type Safety } from './keep-organizations/apply.js';
-import type { KeepInput } from './keep-organizations/engine.js';
+import type { KeepInput, Plan } from './keep-organizations/engine.js';
 
 /** Every field present and of its type, and no field beside them: a misspelled one must not be ignored. */
 function read<T extends object>(path: string, shape: Record<keyof T & string, 'text' | 'list'>): T {
   const value = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new KeepRefusal(`${path}: not a JSON object`);
   const wrong = [
     ...Object.entries<string>(shape).filter(([k, kind]) =>
       kind === 'text' ? typeof value[k] !== 'string' || !value[k] : !Array.isArray(value[k]) || !(value[k] as unknown[]).every((x) => typeof x === 'string')).map(([k]) => k),
@@ -35,17 +36,22 @@ function read<T extends object>(path: string, shape: Record<keyof T & string, 't
   if (wrong.length) throw new KeepRefusal(`${path}: missing, mistyped or unknown: ${wrong.join(', ')}`);
   return value as T;
 }
-const readInput = (path: string) => read<KeepInput>(path, {
-  keepOrganizations: 'list', fullPeopleOf: 'list', people: 'list', admins: 'list', removeApps: 'list', uninstallApps: 'list', keepCredentialsOfApps: 'list', serverUrl: 'text',
-});
+const readInput = (path: string): KeepInput => {
+  const input = read<KeepInput>(path, {
+    keepOrganizations: 'list', fullPeopleOf: 'list', people: 'list', admins: 'list', removeApps: 'list', uninstallApps: 'list', keepCredentialsOfApps: 'list',
+    serverOrganization: 'text', serverUrl: 'text',
+  });
+  if (!URL.canParse(input.serverUrl) || new URL(input.serverUrl).protocol !== 'https:') throw new KeepRefusal(`${path}: serverUrl is not an https address`);
+  return input;
+};
 const readSafety = (path: string) => read<Safety>(path, { liveClusters: 'list', confirm: 'text' });
 
 async function main(argv: string[]): Promise<number> {
   const url = process.env.DATABASE_URL;
   const [verb, ...rest] = argv;
-  const wants = { plan: 1, mark: 1, apply: 3, check: 1 }[verb ?? ''];
-  if (!url || wants === undefined || rest.length !== wants) {
-    console.error('usage: DATABASE_URL=<copy> keep-organizations.ts plan <input> | mark <safety> | apply <input> <safety> <plan hash> | check <input>');
+  const wants = { plan: [1, 2], mark: [1], apply: [3], check: [1, 2] }[verb ?? ''];
+  if (!url || !wants?.includes(rest.length)) {
+    console.error('usage: DATABASE_URL=<copy> keep-organizations.ts plan <input> [plan.json] | mark <safety> | apply <input> <safety> <plan hash> | check <input> [plan.json]');
     return 2;
   }
   if (verb === 'mark') {
@@ -55,12 +61,14 @@ async function main(argv: string[]): Promise<number> {
   }
   const input = readInput(rest[0]);
   if (verb === 'check') {
-    const found = await check(url, input);
+    const found = await check(url, input, rest[1] ? (JSON.parse(readFileSync(rest[1], 'utf8')) as Plan).alreadyBroken : {});
     for (const f of found) console.log(f);
     console.log(found.length ? `check FAILED: ${found.length} finding(s)` : 'check passed');
     return found.length ? 1 : 0;
   }
   const p = verb === 'plan' ? await plan(url, input) : await apply(url, input, rest[2], readSafety(rest[1]));
+  if (verb === 'plan' && rest[1]) writeFileSync(rest[1], JSON.stringify(p, null, 2), { mode: 0o600 });
+  console.log(`the new server belongs to ${input.serverOrganization}, at ${input.serverUrl}`);
   console.log('table, rows before, rows kept');
   for (const [t, n] of Object.entries(p.tables)) if (n.before) console.log(`${t}, ${n.before}, ${n.keep}`);
   console.log(`people: ${p.people.full} in full, ${p.people.stubs} as an empty account`);
