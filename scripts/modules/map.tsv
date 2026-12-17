@@ -137,6 +137,7 @@ src/composition/test/__fixtures__/schemaCoordinates6253.main-12a439c9ca.txt	comp
 src/composition/test/accessGateDecisions6153.golden.txt	composition
 src/composition/test/accessGateDecisions6153.test.ts	composition
 src/composition/test/mcpSyncAccess140.test.ts	composition
+src/composition/test/nodeMemoryRecordBatch7093.test.ts	composition
 src/composition/test/passkeyRevokeUrl4051.test.ts	composition
 src/composition/test/platformNeeds6879.test.ts	composition
 src/composition/test/platformNeedsSetup6879.test.ts	composition
