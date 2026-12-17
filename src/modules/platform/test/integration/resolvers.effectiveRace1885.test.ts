@@ -42,12 +42,6 @@ vi.mock('../../lib/effectiveSystemMemory.js', async (importOriginal) => {
     },
   };
 });
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 const Q = resolvers.Query as any;
 

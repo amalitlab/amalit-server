@@ -37,7 +37,6 @@ import { mintUserApiKey } from '../../auth/middleware/auth.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let server: Server;
 let baseUrl: string;

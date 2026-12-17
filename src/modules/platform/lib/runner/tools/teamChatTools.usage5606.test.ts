@@ -23,7 +23,6 @@ import type { AppRun } from '../../../../../generated/prisma/index.js';
 import type { RunToolContext } from './types.js';
 import { testRunAgentId } from '../../../test/runAgent.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;

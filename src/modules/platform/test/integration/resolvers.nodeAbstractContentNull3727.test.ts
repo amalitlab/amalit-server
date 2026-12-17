@@ -25,9 +25,6 @@ import { isCiphertext } from '../../../../shared/lib/crypto.js';
 import { sessionKeyCache } from '../../../core/lib/sessionKeyCache.js';
 import { revisionStateHashRefreshMarker } from '../../../core/lib/nodeRevisionSnapshot.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({
   getBusClient: vi.fn(async () => null),
 }));

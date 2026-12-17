@@ -6,7 +6,7 @@
  *     gate `canReadMemory` (which never receives a batch set) does, with and without `opts.access`;
  *  2. cost: the work the arms do on the batch does not grow with the number of own-shaped or granted rows.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import '../../../../composition/api/graphql/schema/resolvers.js'; // registers the own-right reader the grant arm judges the giver with
 import { cleanDb, createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
@@ -15,8 +15,6 @@ import { canReadMemory, filterReadableMemoryIds, getMemoryAccess } from '../../.
 import { upsertPlatformActions } from '../../lib/grants/actions.js';
 import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../lib/grants/grantFixtures3668.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let org: { id: string; urn: string };
 let otherOrg: { id: string; urn: string };

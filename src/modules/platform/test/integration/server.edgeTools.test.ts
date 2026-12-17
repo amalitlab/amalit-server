@@ -24,13 +24,6 @@ import { runPendingEdgePromotionSweep } from '../../../core/jobs/promotePendingE
 import { pendingEdgeStableTargetKey } from '../../../core/lib/pendingEdgePromotion.js';
 import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
-
 let adminId: string;
 let memId: string;
 let memUrn: string;

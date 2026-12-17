@@ -16,8 +16,6 @@ import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 import { NoAiConfigAvailableError } from '../lib/aiConfig.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 vi.mock('../lib/resendToolClient.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/resendToolClient.js')>();

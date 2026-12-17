@@ -21,8 +21,6 @@ import { resolvers, type Context } from '../../../../composition/api/graphql/sch
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { encryptWithSecret, withEncryptionSecret } from '../encryptMemoryWithSecret.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
 type Answer = { data: unknown; error: { message: string; extensions: Record<string, unknown> } | null };
 async function ask(contextValue: Context, query: string, variables: Record<string, unknown> = {}): Promise<Answer> {

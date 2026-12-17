@@ -19,8 +19,6 @@ import { BROKEN_INCLUDE_NOTICE, IncludeReadMemo, selectIncludeRevision } from '.
 import { NEWEST_APPROVED_REVISION_SCAN_BATCHES, NEWEST_APPROVED_REVISION_SCAN_CAP } from '../../../core/lib/nodeApproval.js';
 import { setResolutionLimits } from '../../../core/lib/includes/resolutionBudget.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 interface NodeResolvers { content(node: unknown, args: object, ctx: Context, info: object): Promise<string> }
 const nodeResolvers = (resolvers as unknown as { Node: NodeResolvers }).Node;
 

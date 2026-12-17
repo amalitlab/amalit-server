@@ -13,7 +13,7 @@
  * user by id or `hrn:user:<handle>`, and a handle is unique, so no fixture can make that ref ambiguous; the worker filter has
  * its own WORKER_NOT_FOUND fold (not foldFilterMiss). Both stay static-only, as the issue allows.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { emitEdgeUrnV2 } from '../../../../shared/lib/urnEmit.js';
 import { db } from '../../../../shared/integrations/db/client.js';
@@ -22,8 +22,6 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { encryptToken } from '../../../../shared/lib/tokenCrypto.js';
 import { composeAiConfigUrn } from '../../lib/entityRef/aiConfigRef.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const Q = resolvers.Query as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;

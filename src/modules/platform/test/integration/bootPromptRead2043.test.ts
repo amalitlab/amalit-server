@@ -4,7 +4,7 @@
  * Red-first on main a2463194: today every non-raw read renders Mustache over
  * the node's data and the memory's default data, boot prompt or not.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -13,13 +13,6 @@ import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_NODE_TYPE } from '../../lib/bootPrompt.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 async function run(query: string, ctx: Context, variables?: Record<string, unknown>) {

@@ -17,10 +17,6 @@ import { resolvers, type Context } from '../../../../composition/api/graphql/sch
 import { getAccessibleMemoryIds, memoryAccessFilter, nodeBranchScopes } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { BRANCH_GUARDED_FIELDS, branchGuardedValue } from '../../../core/api/graphql/schema/branchNodeFields.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 // #5982 item 3 (SEC10 F1, PR #5967): these pins ran tight against the 5 s default on a loaded host and timed out on main too. The heavy
 // cases are the ones that build two or three memories with grants, edges and a listing each (about 1.1 s on a quiet host, several
 // times that under load), so the whole file gets explicit headroom rather than a per-case number that drifts as cases are added.

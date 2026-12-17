@@ -13,10 +13,6 @@ import { resolveMemoryRef } from '../../../core/lib/entityRef/memoryRef.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { propagateOrgUrnRename } from '../../lib/org/propagateOrgUrnRename.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 const dataKey = Buffer.alloc(32, 67).toString('base64');
 const ORG = 'promo5671.test';
 const OLD_URN = `${ORG}:anon-memory`;

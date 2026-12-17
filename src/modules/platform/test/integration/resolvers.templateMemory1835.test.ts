@@ -1,5 +1,5 @@
 /** #1835: bare references stay in the includer's memory AND its read filter. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode } from '../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
@@ -7,7 +7,6 @@ import { compileTemplate } from '../../../core/lib/includes/template.js';
 import { chatScopeAccessFilter } from '../../api/graphql/schema/chat-scope.js';
 import { BROKEN_INCLUDE_NOTICE as N } from '../../../core/lib/includes/spliceIncludes.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 let alpha: string, beta: string, shared: string, alphaOnly: string, parent: string, including: string;
 const template = '{{> chipcross}} / {{chipcross.field}} / {{defaultField}}';
 beforeEach(async () => {

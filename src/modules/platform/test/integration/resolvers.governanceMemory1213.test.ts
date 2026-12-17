@@ -9,7 +9,6 @@ import { writeNodeCore } from '../../../core/api/graphql/schema/resolvers.mutati
 import type { Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { Prisma } from '../../../../generated/prisma/index.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 let memoryId: string;
 let userId: string;
 let nodeId: string;

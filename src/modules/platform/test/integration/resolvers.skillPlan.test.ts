@@ -18,10 +18,6 @@ import { revisionStateHashRefreshMarker } from '../../../core/lib/nodeRevisionSn
 import { hash } from '../../lib/skilldoc/hash.js';
 import { MAX_RESOLVE_DEPTH } from '../../../core/lib/includes/spliceIncludes.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 const { resolvers } = await import('../../../../composition/api/graphql/schema/resolvers.js');
 type Ctx = Parameters<typeof resolvers.Mutation.createMemory>[2];
 
