@@ -592,7 +592,11 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // reading one row, and throws `NoAiConfigAvailableError` where the old reads answered null; the two writers create
 // and update separately where `updateAgentAIConfig` did either. `clearAgentAIConfig` (cor:dmo:050:13), the
 // `updateApp` AI arguments and the Agent/App AI fields are unchanged. No migration.
-export const HADRON_SERVER_VERSION = '0.98.0';
+// 0.99.0 — BEHAVIOR CHANGE (hadron-cli#4001): `recordPiiAccess` no longer refuses a GAP row whose `gapLastAt` is more than 5 minutes ahead of the
+// database clock (a fast host clock; the host dropped the refused row, so the record lost the fact that accesses were missed). The row is stored with
+// `gapLastAt` lowered to the database's time, and `gapFirstAt` lowered with it when it would lie after. The count and the other refusals (a count outside
+// 1 to 1,000,000, a missing time, a first time after the last as sent) are unchanged. No SDL shape change, no migration.
+export const HADRON_SERVER_VERSION = '0.99.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
