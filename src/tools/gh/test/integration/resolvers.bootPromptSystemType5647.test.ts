@@ -16,12 +16,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { join } from 'path';
 import { mkdirSync } from 'fs';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbOrgAndGraph, makeTmpDir, writeFrontmatterNode } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
-import { syncGraphFromGithub, type MemoryWithOrg } from '../../../../../tools/gh/integrations/github/syncGraphFromGithub.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb, createDbOrgAndGraph, makeTmpDir, writeFrontmatterNode } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
+import { syncGraphFromGithub, type MemoryWithOrg } from '../../integrations/github/syncGraphFromGithub.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 
 vi.mock('child_process', () => ({
   execFile: vi.fn((...args: unknown[]) => {
@@ -31,16 +31,16 @@ vi.mock('child_process', () => ({
     cb(null, { stdout: argv.includes('ls-remote') ? 'ref: refs/heads/main\tHEAD\n' : argv.includes('rev-list') ? '0\n' : '', stderr: '' });
   }),
 }));
-vi.mock('../../../../../tools/gh/integrations/github/githubApp.js', () => ({
+vi.mock('../../integrations/github/githubApp.js', () => ({
   getInstallationToken: vi.fn(async () => 'fake-token'),
   toHttpsUrl: vi.fn((source: string) => source),
 }));
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let mockSources: string;
 let cleanup: () => void;
-vi.mock('../../../../../shared/config.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../../../shared/config.js')>()),
+vi.mock('../../../../shared/config.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../shared/config.js')>()),
   get GRAPHS_PATH() { return mockSources; },
 }));
 

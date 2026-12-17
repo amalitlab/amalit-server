@@ -11,7 +11,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, makeTmpDir } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { loadNodeFromFs } from '../../../../tools/gh/integrations/localFs/loadNodeFromFs.js';
+import { loadNodeFromFs } from '../../integrations/localFs/loadNodeFromFs.js';
 
 const nodeExport = (resolvers.Query as Record<string, (p: unknown, a: unknown, c: Context) => Promise<unknown>>)
   .nodeExport;

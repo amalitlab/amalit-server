@@ -1,23 +1,23 @@
 /** Bounded protocol and real transport rollback/refusal pins for #2054. */
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
-import { generateId } from '../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
-import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import { ArchivePlanStaleError, ArchivePlanExhaustedError, discoverArchivePlan, validateArchivePlan, withArchivePlanRetries } from './tombstoneArchive.js';
-import { writeNodeToGit } from '../../../tools/gh/integrations/github/writeNodeToGit.js';
-import { publishNodeWritten } from './events/nodeWritten.js';
-import { acquireLockSet } from './nodeSubtreeLock.js';
-import { observeTransactionBackend, waitForAdvisoryWaiter } from '../../../shared/test/advisoryWaiter.js';
-import { mirrorNodeMoveToGit } from '../../../tools/gh/integrations/github/mirrorNodeMove.js';
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js',()=>({writeNodeToGit:vi.fn().mockResolvedValue(undefined)}));
-vi.mock('../../../tools/gh/integrations/github/mirrorNodeMove.js',()=>({mirrorNodeMoveToGit:vi.fn().mockResolvedValue(undefined)}));
-vi.mock('./events/nodeWritten.js',()=>({publishNodeWritten:vi.fn().mockResolvedValue(undefined)}));
-vi.mock('./tombstoneArchive.js',async original=>{
-  const actual=await original<typeof import('./tombstoneArchive.js')>();
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
+import { ArchivePlanStaleError, ArchivePlanExhaustedError, discoverArchivePlan, validateArchivePlan, withArchivePlanRetries } from '../../../../modules/core/lib/tombstoneArchive.js';
+import { writeNodeToGit } from '../../integrations/github/writeNodeToGit.js';
+import { publishNodeWritten } from '../../../../modules/core/lib/events/nodeWritten.js';
+import { acquireLockSet } from '../../../../modules/core/lib/nodeSubtreeLock.js';
+import { observeTransactionBackend, waitForAdvisoryWaiter } from '../../../../shared/test/advisoryWaiter.js';
+import { mirrorNodeMoveToGit } from '../../integrations/github/mirrorNodeMove.js';
+vi.mock('../../integrations/github/writeNodeToGit.js',()=>({writeNodeToGit:vi.fn().mockResolvedValue(undefined)}));
+vi.mock('../../integrations/github/mirrorNodeMove.js',()=>({mirrorNodeMoveToGit:vi.fn().mockResolvedValue(undefined)}));
+vi.mock('../../../../modules/core/lib/events/nodeWritten.js',()=>({publishNodeWritten:vi.fn().mockResolvedValue(undefined)}));
+vi.mock('../../../../modules/core/lib/tombstoneArchive.js',async original=>{
+  const actual=await original<typeof import('../../../../modules/core/lib/tombstoneArchive.js')>();
   return {...actual,validateArchivePlan:vi.fn(actual.validateArchivePlan)};
 });
 let user:{id:string};let memory:{id:string;urn:string};
@@ -28,7 +28,7 @@ const node=(loc:string,deleted=false)=>db.node.create({data:{id:generateId(),mem
 const validation=vi.mocked(validateArchivePlan);
 let realValidate:typeof validateArchivePlan;
 beforeEach(async()=>{
-  realValidate=(await vi.importActual<typeof import('./tombstoneArchive.js')>('./tombstoneArchive.js')).validateArchivePlan;
+  realValidate=(await vi.importActual<typeof import('../../../../modules/core/lib/tombstoneArchive.js')>('../../../../modules/core/lib/tombstoneArchive.js')).validateArchivePlan;
   validation.mockReset();validation.mockImplementation(realValidate);
   vi.mocked(publishNodeWritten).mockClear();vi.mocked(writeNodeToGit).mockClear();vi.mocked(mirrorNodeMoveToGit).mockClear();
   await cleanDb(db);

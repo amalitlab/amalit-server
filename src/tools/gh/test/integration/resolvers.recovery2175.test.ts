@@ -1,28 +1,28 @@
 /** #2175: explicit writer-only recovery, preserving ordinary read and single-node restore semantics. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { encryptNodeFieldsWithKey } from '../../../lib/nodeCrypto.js';
-import { parseDataKey } from '../../../../../shared/lib/crypto.js';
-import { requestKeyStorage } from '../../../lib/requestKeys.js';
-import { writeNodeToGit } from '../../../../../tools/gh/integrations/github/writeNodeToGit.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
-import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
-import { lockMemoryConfigExclusive } from '../../../lib/governedRole.js';
-import { lockMemoryStructure } from '../../../lib/memoryStructureLock.js';
-import { acquireLockSet } from '../../../lib/nodeSubtreeLock.js';
-import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { MemoryNotFoundError } from '../../../../modules/core/lib/asset/gate.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { encryptNodeFieldsWithKey } from '../../../../modules/core/lib/nodeCrypto.js';
+import { parseDataKey } from '../../../../shared/lib/crypto.js';
+import { requestKeyStorage } from '../../../../modules/core/lib/requestKeys.js';
+import { writeNodeToGit } from '../../integrations/github/writeNodeToGit.js';
+import { waitForLockWaiters } from '../../../../shared/test/lockWait.js';
+import { lockAuthorityAnchors } from '../../../../modules/auth/lib/auth/authorityAnchors.js';
+import { lockMemoryConfigExclusive } from '../../../../modules/core/lib/governedRole.js';
+import { lockMemoryStructure } from '../../../../modules/core/lib/memoryStructureLock.js';
+import { acquireLockSet } from '../../../../modules/core/lib/nodeSubtreeLock.js';
+import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { publishNodeWritten } from '../../../lib/events/nodeWritten.js';
-import { encryptWithSecret } from '../../../../platform/test/encryptMemoryWithSecret.js';
+import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { publishNodeWritten } from '../../../../modules/core/lib/events/nodeWritten.js';
+import { encryptWithSecret } from '../../../../modules/platform/test/encryptMemoryWithSecret.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../lib/events/nodeWritten.js', async (importOriginal) => ({
-  ...await importOriginal<typeof import('../../../lib/events/nodeWritten.js')>(),
+vi.mock('../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../../../modules/core/lib/events/nodeWritten.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../../../modules/core/lib/events/nodeWritten.js')>(),
   publishNodeWritten: vi.fn().mockResolvedValue(undefined),
 }));
 const Q = resolvers.Query as unknown as Record<string, (p: unknown, a: any, c: Context) => Promise<any>>;

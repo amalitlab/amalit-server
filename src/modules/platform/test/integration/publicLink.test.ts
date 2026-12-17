@@ -14,12 +14,12 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { requestActorStorage } from '../../../../shared/lib/requestActor.js';
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
-import { mountPublicAssetRoutes } from '../../api/assetPublic.js';
-import { setAssetPublicLink, canManageAssetPublicLink, PUBLIC_LINK_MEMORY_SELECT } from './publicLink.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../lib/workerSignature.js';
+import { mountPublicAssetRoutes } from '../../../core/api/assetPublic.js';
+import { setAssetPublicLink, canManageAssetPublicLink, PUBLIC_LINK_MEMORY_SELECT } from '../../../core/lib/asset/publicLink.js';
 
 const mintGetUrlMock = vi.hoisted(() => vi.fn());
-vi.mock('../../integrations/objectstore/index.js', () => ({ mintGetUrl: mintGetUrlMock }));
+vi.mock('../../../core/integrations/objectstore/index.js', () => ({ mintGetUrl: mintGetUrlMock }));
 
 const M = resolvers.Mutation as unknown as {
   setAssetPublicLink: (p: unknown, a: { assetRef: string; enabled: boolean }, c: Context) => Promise<{ id: string; publicLinkEnabled: boolean }>;

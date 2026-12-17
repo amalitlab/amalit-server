@@ -13,19 +13,19 @@
  * `server.sessionKeyPersonalRead3401.test.ts`.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAgentSubscription } from '../../../shared/test/helpers.js';
-import { generateId } from '../../../shared/lib/id.js';
-import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import { canReadMemory, canWriteToMemory, explainWriteRefusal, filterReadableMemoryIds } from './access-control.js';
-import { memoryAccessRules } from '../lib/auth/memoryAccessRules.js';
-import { drainNodeUsage } from '../../analytics/lib/usageRecorder.js';
-import { getAccessibleMemoryIds } from '../api/graphql/schema/resolvers.helpers.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import type { AuthContext } from '../../auth/middleware/auth.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb, createDbAgentSubscription } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
+import { canReadMemory, canWriteToMemory, explainWriteRefusal, filterReadableMemoryIds } from '../../../core/mcp/access-control.js';
+import { memoryAccessRules } from '../../../core/lib/auth/memoryAccessRules.js';
+import { drainNodeUsage } from '../../lib/usageRecorder.js';
+import { getAccessibleMemoryIds } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import type { AuthContext } from '../../../auth/middleware/auth.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 let org: { id: string; urn: string };
 let agentA: string;
