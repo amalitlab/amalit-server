@@ -11,9 +11,9 @@ import	src/modules/platform/api/graphql/schema/resolvers.grantManage.ts	2
 import	src/modules/platform/api/graphql/schema/resolvers.grantSigning.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.instruction.ts	2
 import	src/modules/platform/api/graphql/schema/resolvers.mutation.app.ts	3
-import	src/modules/platform/api/graphql/schema/resolvers.mutation.chat.ts	2
+import	src/modules/platform/api/graphql/schema/resolvers.mutation.chat.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.mutation.session.ts	8
-import	src/modules/platform/api/graphql/schema/resolvers.query.agent.ts	3
+import	src/modules/platform/api/graphql/schema/resolvers.query.agent.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.query.app.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.query.chat.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.query.globalSearch.ts	1
@@ -23,11 +23,10 @@ import	src/modules/platform/api/graphql/schema/resolvers.query.skill.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.questions.ts	2
 import	src/modules/platform/api/graphql/schema/resolvers.teamChat.ts	4
 import	src/modules/platform/api/graphql/schema/resolvers.worker.ts	13
-import	src/modules/platform/controller/operations/chatTurn.ts	2
+import	src/modules/platform/controller/operations/chatTurn.ts	1
 import	src/modules/platform/controller/operations/testAiServiceConfig.ts	3
 import	src/modules/platform/jobs/appRunDeps.ts	1
 import	src/modules/platform/jobs/appRuns.ts	3
-import	src/modules/platform/lib/agentSkeleton.ts	1
 import	src/modules/platform/lib/aiConfig.ts	1
 import	src/modules/platform/lib/auth/workerRead.ts	1
 import	src/modules/platform/lib/global-search/entities.ts	1
@@ -153,7 +152,6 @@ test-import	src/modules/platform/api/graphql/schema/resolvers.castReporting2028.
 test-import	src/modules/platform/api/graphql/schema/resolvers.changeWorkerAgentProvision2917.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.chatAudit915.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.chatPerPersonData910.test.ts	1
-test-import	src/modules/platform/api/graphql/schema/resolvers.chatToolChoice4042.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.closeSessionDefault2249.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.defectLink4280.test.ts	2
 test-import	src/modules/platform/api/graphql/schema/resolvers.holdingReadBoundary.test.ts	1
@@ -163,7 +161,6 @@ test-import	src/modules/platform/api/graphql/schema/resolvers.instructedCredenti
 test-import	src/modules/platform/api/graphql/schema/resolvers.longLivedStart4302.test.ts	2
 test-import	src/modules/platform/api/graphql/schema/resolvers.multiUserAgent.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.openSessionAgent2493.test.ts	1
-test-import	src/modules/platform/api/graphql/schema/resolvers.personalPlatformKey5025.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.prWithdraw4441.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.reassignRestamp4301.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.renderRunNode.test.ts	1
@@ -184,7 +181,6 @@ test-import	src/modules/platform/api/graphql/schema/resolvers.workerCheckStatus2
 test-import	src/modules/platform/api/graphql/schema/resolvers.workerTerminalReason4558.test.ts	1
 test-import	src/modules/platform/api/graphql/teamChatDelivery5606.http.test.ts	1
 test-import	src/modules/platform/controller/operations/testAiServiceConfig.billable5020.test.ts	1
-test-import	src/modules/platform/controller/operations/testAiServiceConfig.chatProbe4005.test.ts	1
 test-import	src/modules/platform/controller/operations/testAiServiceConfig.creditGate5023.test.ts	2
 test-import	src/modules/platform/jobs/appRun.personalOwner5077.test.ts	2
 test-import	src/modules/platform/jobs/appRunPersonalPlatformKey5025.test.ts	3

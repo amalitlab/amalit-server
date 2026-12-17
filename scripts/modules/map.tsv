@@ -737,7 +737,7 @@ src/modules/chatbot/api/graphql/schema/resolvers.chatbotAiConfig.ts	chatbot
 src/modules/chatbot/api/graphql/schema/resolvers.chatbotAiConfig3957.test.ts	chatbot
 src/modules/chatbot/api/graphql/schema/resolvers.chatbotAncestors5390.test.ts	chatbot
 src/modules/chatbot/api/graphql/schema/resolvers.chatbotAncestorsFollowup5435.test.ts	chatbot
-src/modules/chatbot/lib/chatbotAiConfig.ts	chatbot
+src/modules/platform/lib/chatbotAiConfig.ts	platform
 src/modules/chatbot/lib/chatbotAncestors.ts	chatbot
 src/modules/chatbot/lib/containerParents.ts	chatbot
 src/modules/chatbot/mcp/server.chatbotToolsRemoved.test.ts	chatbot

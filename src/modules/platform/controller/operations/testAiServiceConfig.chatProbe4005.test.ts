@@ -15,7 +15,7 @@ import { resolvers, type Context } from '../../../../composition/api/graphql/sch
 import { assertModelBuildable, generateText } from '../../lib/llm/index.js';
 import { chatToolChoiceFor, RESPOND_ONCE_INSTRUCTION, sdkToolChoiceFor } from '../../lib/llm/chatToolChoice.js';
 import { respondToolDefinition } from '../../api/graphql/schema/resolvers.helpers.chat.js';
-import { listChatAiConfigChoices } from '../../../chatbot/lib/chatbotAiConfig.js';
+import { listChatAiConfigChoices } from '../../lib/chatbotAiConfig.js';
 import { defaultQuotaLimit, recordQuotaUsage } from '../../jobs/appRuns.js';
 import {
   testAiServiceConfig,
