@@ -13,7 +13,7 @@
 
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { getAccessibleMemoryIds } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { collectRegisterRows } from '../resolveRegister.js';
+import { collectRegisterRows } from '../../../platform/lib/resolveRegister.js';
 import { mentionTokenOf } from '../../../platform/lib/mentionToken.js';
 import { reachEnvelopeOf, mentionReachSql } from '../../../platform/lib/mentionReach.js';
 import { renderBatch, type BatchMessage } from '../messaging/renderBatch.js';

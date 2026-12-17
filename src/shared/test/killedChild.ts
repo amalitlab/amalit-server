@@ -18,6 +18,25 @@ export interface ChildOutcome {
   ms: number;
   result?: unknown;
   stderr: string;
+  /** The child's exit code, when it exited on its own (a `crashed` outcome from the `close` event). */
+  exitCode?: number | null;
+  /** The signal that ended the child, when something outside killed it (writes nothing to stderr). */
+  signal?: NodeJS.Signals | null;
+}
+
+/**
+ * A failure message for an assertion on a child's outcome: shows the outcome, stderr, exit code and
+ * signal, so a red run tells a heap limit from an external kill or a startup failure
+ * (`expect(value, describeChildOutcome(r)).toEqual(...)`).
+ */
+export function describeChildOutcome(r: ChildOutcome): string {
+  return [
+    `child outcome: ${r.outcome} after ${r.ms} ms`,
+    `exit code: ${r.exitCode === undefined ? 'n/a (not seen)' : String(r.exitCode)}`,
+    `signal: ${r.signal ? r.signal : r.signal === null ? 'none' : 'n/a (not seen)'}`,
+    `result: ${JSON.stringify(r.result)}`,
+    `stderr: ${r.stderr.slice(0, 2000) || '(empty)'}`,
+  ].join('\n');
 }
 
 export function runKilledChild(
@@ -63,6 +82,6 @@ export function runKilledChild(
     });
     // A spawn failure emits 'error' (and may never emit 'close'): report it as a crash, never as an unhandled event.
     child.on('error', e => { stderr += String(e); finish({ outcome: 'crashed' }); });
-    child.on('close', () => finish({ outcome: 'crashed' }));
+    child.on('close', (code, signal) => finish({ outcome: 'crashed', exitCode: code, signal }));
   });
 }

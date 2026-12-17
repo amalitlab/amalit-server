@@ -44,6 +44,7 @@ import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorized
 import { isAgentInstalledAndLicensed } from '../../../lib/appAgent.js';
 import { type InputJsonValue } from '../../../../../generated/prisma/runtime/library.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
+import { openAppLinkHandle } from '../../../lib/appLinkHandle.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
@@ -308,6 +309,31 @@ export async function mintAppUserMemoryAddress(
 
 /** #5670 (cor:dmo:060:22, D-2026-12-01-R2): the classes whose detach an administrator of the memory's organization may do. */
 const ORG_ADMIN_DETACH_CLASSES = ['knowledge', 'group', 'app'] as const;
+
+/** The memory columns the memory-side authority judges. */
+type LinkAuthorityMemory = { organizationId: string | null; ownerUserId: string | null; userId: string | null; class: string };
+
+/**
+ * The memory side of a link's authority, shared by `detachMemoryFromApp` and (#5276) `Memory.appLinksPage`, so the two doors
+ * have one gate (cor:dmo:060:22): the memory's strict owner (`userId`, or the owning user `ownerUserId`).
+ */
+export function isLinkMemoryOwner(memory: LinkAuthorityMemory, userId: string): boolean {
+  return memory.userId === userId || memory.ownerUserId === userId;
+}
+
+/**
+ * #5670 (ruling D-2026-12-01-R2, cor:dmo:060:22): a live ADMIN or OWNER of the memory's organization, when the memory is one of
+ * its SHARED classes (`ORG_ADMIN_DETACH_CLASSES`: knowledge, group, app; never personal or private, even one anchored in that
+ * organization). Shared by detach and (#5276) the memory-side list. No platform-admin arm.
+ */
+export async function isLinkMemoryOrgAdmin(db: Context['db'], memory: LinkAuthorityMemory, userId: string): Promise<boolean> {
+  if (!memory.organizationId || !(ORG_ADMIN_DETACH_CLASSES as readonly string[]).includes(memory.class)) return false;
+  const admin = await db.orgMember.findFirst({
+    where: { organizationId: memory.organizationId, userId, ...LIVE_ORG_MEMBERSHIP, role: { in: ['ADMIN', 'OWNER'] } },
+    select: { userId: true },
+  });
+  return admin !== null;
+}
 
 export const appMemoryMutations = {
   /**
@@ -698,10 +724,16 @@ export const appMemoryMutations = {
    * unknown memory); an unknown or deleted App answers like that too (the memory is judged first, so the App side is no existence
    * oracle). No link to remove is success. The links of a soft-deleted memory cannot be detached (the anchor refuses it); they sit
    * inert until the memory is restored or hard-deleted.
+   *
+   * #5276 (cor:dmo:060:22, QKA = B; the handle is Proposed): the App is named by `appRef` OR by `linkHandle`, the opaque handle a
+   * row of `Memory.appLinksPage` carries (`src/modules/platform/lib/appLinkHandle.ts`), so an App the caller may not see can be
+   * detached without its id. Exactly one of the two, else BAD_USER_INPUT before anything is read. A handle that does not open
+   * for THIS memory (malformed, edited, forged, minted for another memory) names no App, and is answered as an unknown App is
+   * (the memory still judged first); one that opens to a hard-deleted App likewise. Authority is unchanged.
    */
   detachMemoryFromApp: async (
     _: unknown,
-    { memoryRef, appRef }: { memoryRef: string; appRef: string },
+    { memoryRef, appRef, linkHandle }: { memoryRef: string; appRef?: string | null; linkHandle?: string | null },
     ctx: Context,
   ) => {
     if (!ctx.userId) {
@@ -709,6 +741,9 @@ export const appMemoryMutations = {
     }
     if (ctx.appKeyId || ctx.sessionId || ctx.sessionBindingRefused || ctx.impersonation || isRunPrincipal(ctx)) {
       throw authorizationDenied();
+    }
+    if ((appRef == null) === (linkHandle == null)) {
+      throw new GraphQLError('Name the App with exactly one of appRef and linkHandle.', { extensions: { code: 'BAD_USER_INPUT' } });
     }
     // The memory first, as attach does: a caller who cannot read it gets the missing-memory answer whatever the App, so the
     // App-side answer is never an existence oracle for someone who has nothing to do with the memory.
@@ -718,15 +753,22 @@ export const appMemoryMutations = {
       throw new MemoryNotFoundError(memoryRef);
     };
     let appId: string;
-    try { ({ id: appId } = await resolveAppRef(ctx.db, appRef)); }
-    catch (error) {
-      if (isAppRefResolutionFailure(error)) return missingApp();
-      throw error;
+    if (linkHandle != null) {
+      const opened = openAppLinkHandle(memoryId, linkHandle);
+      if (opened === null) return missingApp();
+      appId = opened;
+    } else {
+      try { ({ id: appId } = await resolveAppRef(ctx.db, appRef!)); }
+      catch (error) {
+        if (isAppRefResolutionFailure(error)) return missingApp();
+        throw error;
+      }
     }
-    const app = await ctx.db.app.findUniqueOrThrow({
+    // findUnique: a handle may name an App that has since been hard-deleted (a ref never resolves to one).
+    const app = await ctx.db.app.findUnique({
       where: { id: appId }, select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true },
     });
-    if (app.deletedAt) return missingApp();
+    if (!app || app.deletedAt) return missingApp();
     const first = await ctx.db.memory.findUniqueOrThrow({
       where: { id: memoryId }, select: { organizationId: true, ownerUserId: true, userId: true },
     });
@@ -741,16 +783,10 @@ export const appMemoryMutations = {
       const memory = await c.db.memory.findUnique({ where: { id: memoryId }, select: { organizationId: true, ownerUserId: true, userId: true, deletedAt: true, class: true } });
       const currentApp = await c.db.app.findUnique({ where: { id: appId }, select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true } });
       if (!memory || memory.deletedAt || !currentApp || currentApp.deletedAt) return null;
-      if (memory.userId === ctx.userId || memory.ownerUserId === ctx.userId) return 'owner';
+      if (isLinkMemoryOwner(memory, ctx.userId!)) return 'owner';
       // c.roles: inside the transaction these are the transaction context's reloaded platform roles, never the request's.
       if (await managesApp({ db: c.db, userId: ctx.userId, roles: c.roles }, currentApp, 'manage')) return 'owner';
-      if (memory.organizationId && (ORG_ADMIN_DETACH_CLASSES as readonly string[]).includes(memory.class)) {
-        const admin = await c.db.orgMember.findFirst({
-          where: { organizationId: memory.organizationId, userId: ctx.userId!, ...LIVE_ORG_MEMBERSHIP, role: { in: ['ADMIN', 'OWNER'] } },
-          select: { userId: true },
-        });
-        if (admin) return 'owner';
-      }
+      if (await isLinkMemoryOrgAdmin(c.db, memory, ctx.userId!)) return 'owner';
       const own = await c.db.appMemoryLink.findUnique({
         where: { appId_memoryId_attachedBy: { appId, memoryId, attachedBy: ctx.userId! } }, select: { appId: true },
       });
