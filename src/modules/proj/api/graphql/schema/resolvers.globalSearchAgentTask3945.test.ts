@@ -12,7 +12,7 @@ import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { taskSearchLimits } from '../../../../platform/lib/global-search/entities.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { seedScheduledRun, setTeamSnapshotGrant } from '../../../test/teamReadRun.js';
+import { seedScheduledRun, setTeamSnapshotGrant } from '../../../../platform/test/teamReadRun.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
@@ -159,6 +159,16 @@ describe('agentTask global search (#3945)', () => {
       expect(r.hits).toEqual([]);
       expect(r.total).toBe(0);
     }
+    // cor:agt:050:23 S6 and S7 on the direct read the loop leans on. S6: with this run's grant revoked and ANOTHER
+    // automation of the same App granted, this run is refused. S7: that granted automation's run reads no task of
+    // another App.
+    await setTeamSnapshotGrant(db, run, false, orgAdminRef.id);
+    const other = await seedScheduledRun(db, { id: appX.id, organizationId: orgId });
+    await setTeamSnapshotGrant(db, other, true, orgAdminRef.id);
+    const otherCtx: Context = { db, appId: appX.id, organizationId: orgId, clientId: `run:${other.runId}`, roles: [] };
+    expect((await Q.agentTask({}, { ref: taskX.id }, runCtx))?.id ?? null, "S6: another automation's grant").toBeNull();
+    expect((await Q.agentTask({}, { ref: taskX.id }, otherCtx))?.id ?? null, 'S5: the granted automation reads').toBe(taskX.id);
+    expect((await Q.agentTask({}, { ref: taskY.id }, otherCtx))?.id ?? null, 'S7: another App').toBeNull();
   });
 
   it('unreadable Apps never enter the walk, so they cannot crowd out a readable hit however many match first (#3964 P2)', async () => {

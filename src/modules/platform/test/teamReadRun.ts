@@ -2,11 +2,12 @@
  * A RUNNING scheduled run of an App and its automation's team snapshot grant, for a test of the run arm of a team read
  * (hrn:node:hadronmemory.com:specs:cor:agt:050:23) that calls the real gate (`runMayReadTeam`) instead of replacing
  * it. The rows are the ones the gate reads: the run (RUNNING, of the App and its organization, with no user), its root
- * trigger (a live schedule of the same App) and the grant keyed on that trigger.
+ * trigger (a live schedule of the same App) and the grant keyed on that trigger. Every row is one of platform's tables
+ * (the two grant tables by ruling QPP, hadron-server#6988), so the helper lives in platform's test folder.
  */
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { testRunAgentId } from '../../platform/test/runAgent.js';
+import { testRunAgentId } from './runAgent.js';
 
 export interface ScheduledRun { runId: string; appId: string; scheduleId: string }
 
