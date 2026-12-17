@@ -10,7 +10,6 @@ import { lockMemoryConfigExclusive } from '../../../core/lib/governedRole.js';
 import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
 import { holdInTransaction } from '../../../../shared/test/lockHold.js';
 import { deadline, waitBlocked } from '../../../../shared/test/lockObserver.js';
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 // #3558: a spy on the REAL task reader every MCP writer's recovery context carries (server.ts recoveryCtx).
 const reader = vi.hoisted(() => ({ calls: 0, override: null as boolean | null }));
 vi.mock('../../mcp/taskReadGate.js', async (orig) => {

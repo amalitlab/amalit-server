@@ -35,7 +35,6 @@ import { formatGraphQLError } from '../../../../../composition/api/graphql/forma
 import type { AppRun } from '../../../../../generated/prisma/index.js';
 import { testRunAgentId } from '../../../../platform/test/runAgent.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn(async () => {}) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError, includeStacktraceInErrorResponses: false });

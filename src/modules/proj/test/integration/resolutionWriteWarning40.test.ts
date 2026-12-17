@@ -3,7 +3,7 @@
  * never refuses. The warning rides the existing write-advice carriers (GraphQL `extensions.warnings`, MCP text), judges
  * the written text only, and survives a field error inside the committed write's own response.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -14,8 +14,6 @@ import { taskWarningsPlugin } from '../../api/graphql/taskWarningsPlugin.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import { CONTENT_RESOLUTION_LIMIT_EXCEEDED, setResolutionLimits } from '../../../core/lib/includes/resolutionBudget.js';
 import { oversizeContentWarnings, renderIncludePinWarnings, safePlainPinWarnings } from '../../../core/lib/includes/plainPinWarnings.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const CODE = 'content.resolution.oversize';
 let userId: string;

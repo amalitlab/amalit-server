@@ -8,7 +8,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignat
  * real now.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -18,10 +18,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { taskStallTick } from '../../../jobs/taskStallEvaluator.js';
 import { registerHost } from '../../../../team/lib/agentTasks/hosts.js';
 import { rosterState } from '../../../lib/agentTasks/roster.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
