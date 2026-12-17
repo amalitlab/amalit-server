@@ -8,14 +8,15 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const entrypoint = fileURLToPath(new URL('../docker-start.sh', import.meta.url));
+const jemallocPath = '/usr/lib/libjemalloc.so.2';
 const serve = 'postgresql://hadron_app:serve-fixture-password@db/app';
 const owner = 'postgresql://hadron:migrate-fixture-password@db/app';
-function boot(t, { migrate = owner, fail = '', noise = false, serving = serve, shell = 'sh', failLine = '', failCode = 'P1001', helperOut = '', helperFailed = '' } = {}) {
+function boot(t, { migrate = owner, fail = '', noise = false, serving = serve, shell = 'sh', failLine = '', failCode = 'P1001', helperOut = '', helperFailed = '', jemalloc = false, allocator } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'docker-start-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const log = join(dir, 'calls');
   writeFileSync(join(dir, 'pnpm'), `#!/bin/sh
-printf '%s|%s|%s|%s\\n' "$*" "$DATABASE_URL" "\${MIGRATE_DATABASE_URL-unset}" "\${HADRON_MIGRATIONS_REFUSED-unset}" >> "$CALL_LOG"
+printf '%s|%s|%s|%s|%s\\n' "$*" "$DATABASE_URL" "\${MIGRATE_DATABASE_URL-unset}" "\${HADRON_MIGRATIONS_REFUSED-unset}" "\${LD_PRELOAD-unset}" >> "$CALL_LOG"
 if [ "$*" = "tsx scripts/db/resolve-refused-migrations.ts" ] && [ -n "$HELPER_OUT" ]; then
   printf 'Already up to date\\nDone in 215ms using pnpm v11.5.2\\n'  # pnpm's own stdout banner, as the real one prints it
   printf '%s\\n' "$HELPER_OUT" > "$REFUSED_MIGRATIONS_FILE"; exit 0
@@ -34,19 +35,28 @@ if [ "$NOISE" = yes ]; then printf '%s\\n' "$DATABASE_URL"; fi
   // graceful path; a pnpm or tsx-CLI wrapper dies at once and takes the drain with it. Recorded like the pnpm calls.
   writeFileSync(join(dir, 'node'), `#!/bin/sh
 if [ "$*" = "--import tsx src/composition/index.ts" ]; then
-  printf 'node %s|%s|%s|%s\\n' "$*" "$DATABASE_URL" "\${MIGRATE_DATABASE_URL-unset}" "\${HADRON_MIGRATIONS_REFUSED-unset}" >> "$CALL_LOG"; exit 0
+  printf 'node %s|%s|%s|%s|%s\\n' "$*" "$DATABASE_URL" "\${MIGRATE_DATABASE_URL-unset}" "\${HADRON_MIGRATIONS_REFUSED-unset}" "\${LD_PRELOAD-unset}" >> "$CALL_LOG"; exit 0
 fi
 exec ${process.execPath} "$@"
 `, { mode: 0o700 });
   const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, DATABASE_URL: serving,
     TMPDIR: dir, CALL_LOG: log, FAIL_STEP: fail, FAIL_LINE: failLine, FAIL_CODE: failCode, HELPER_OUT: helperOut, HELPER_FAILED: helperFailed, NOISE: noise ? 'yes' : 'no' };
   delete env.MIGRATE_DATABASE_URL;
+  delete env.LD_PRELOAD;
+  delete env.SERVER_ALLOCATOR;
+  if (allocator !== undefined) env.SERVER_ALLOCATOR = allocator;
+  // The library's path is the image's own, so the script is run as a copy that names a path inside this fixture instead.
+  const lib = join(dir, 'libjemalloc.so.2');
+  if (jemalloc) writeFileSync(lib, '');
+  const script = join(dir, 'docker-start.sh');
+  const source = readFileSync(entrypoint, 'utf8');
+  writeFileSync(script, source.replaceAll(jemallocPath, lib));
   if (serving === null) delete env.DATABASE_URL;
   if (migrate !== undefined && migrate !== null) env.MIGRATE_DATABASE_URL = migrate;
-  const run = spawnSync(shell, [entrypoint], { encoding: 'utf8', env });
+  const run = spawnSync(shell, [script], { encoding: 'utf8', env });
   assert(!readdirSync(dir).some(name => name.startsWith('hadron-start.') || name.startsWith('hadron-failed.') || name.startsWith('hadron-refused.')), 'private startup output was not cleaned up');
   const calls = (() => { try { return readFileSync(log, 'utf8').trim().split('\n').map(row => row.split('|')); } catch { return []; } })();
-  return { ...run, calls };
+  return { ...run, calls, lib };
 }
 function noSecrets(run) {
   for (const secret of [serve, owner, 'serve-fixture-password', 'migrate-fixture-password']) {
@@ -71,6 +81,40 @@ test('migrates/revokes/verifies as owner, then execs server as serve without mig
   assert.equal(run.calls[5][1], serve);
   assert.equal(run.calls[5][2], 'unset');
   noSecrets(run);
+});
+// Epic #7095: Alpine's allocator doubles the CPU of Prisma's engine threads, so the server (and only the server) runs on jemalloc.
+test('the image installs jemalloc and the entrypoint names the path it installs to', () => {
+  assert.match(readFileSync(new URL('../../Dockerfile', import.meta.url), 'utf8'), /^RUN apk add --no-cache jemalloc$/m);
+  assert(readFileSync(entrypoint, 'utf8').includes(jemallocPath));
+});
+test('the server runs on jemalloc and no boot step does', t => {
+  const run = boot(t, { jemalloc: true });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.calls.at(-1)[0], 'node --import tsx src/composition/index.ts');
+  assert.equal(run.calls.at(-1)[4], run.lib);
+  assert(run.calls.slice(0, -1).every(row => row[4] === 'unset'), 'a boot step was preloaded');
+  assert.match(run.stdout, /^server\.allocator=jemalloc$/m);
+});
+test('SERVER_ALLOCATOR=system turns jemalloc off without a rebuild', t => {
+  const run = boot(t, { jemalloc: true, allocator: 'system' });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.calls.at(-1)[4], 'unset');
+  assert.match(run.stdout, /^server\.allocator=system$/m);
+});
+test('a missing library is reported and the server still starts', t => {
+  const run = boot(t);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.calls.at(-1)[0], 'node --import tsx src/composition/index.ts');
+  assert.equal(run.calls.at(-1)[4], 'unset');
+  assert.match(run.stderr, /^server\.allocator\.jemalloc_missing/m);
+  assert.match(run.stdout, /^server\.allocator=system$/m);
+});
+test('an unknown SERVER_ALLOCATOR keeps the default and says so without echoing it', t => {
+  const run = boot(t, { jemalloc: true, allocator: 'sytem' });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.calls.at(-1)[4], run.lib);
+  assert.match(run.stderr, /^server\.allocator\.unknown_value/m);
+  assert(!run.stderr.includes('sytem'));
 });
 for (const migrate of [null, '']) test(`missing/empty migrator falls back loudly (${JSON.stringify(migrate)})`, t => {
   const run = boot(t, { migrate });
