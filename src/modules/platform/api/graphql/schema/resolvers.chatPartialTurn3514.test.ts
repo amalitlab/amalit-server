@@ -5,7 +5,7 @@
  * `extensions.partialTurn` report. Chip's five wire cases are the oracle (issue #3514); the gate's own semantics
  * (codes, untouched target, no revision) are pinned unchanged.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, chatNodeByLocOrThrow } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
@@ -15,9 +15,6 @@ import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { reportPartialTurn } from '../../../lib/chatPartialTurn.js';
 import { AuthoringAttestationError } from '../../../../core/lib/authoringAttestation.js';
 import { GraphQLError } from 'graphql';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 let alice: { id: string };
 let agent: { id: string };

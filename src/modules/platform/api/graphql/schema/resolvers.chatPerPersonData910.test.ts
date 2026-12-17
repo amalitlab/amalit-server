@@ -20,13 +20,6 @@ import { parseDataKey } from '../../../../../shared/lib/crypto.js';
 import { encryptNodeFieldsWithKey, isAuthenticatedDataEnvelope } from '../../../../core/lib/nodeCrypto.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
-
 let org: { id: string; urn: string };
 let alice: { id: string };
 let bob: { id: string };

@@ -20,7 +20,6 @@ import { storedAutomationPin } from '../../../lib/automation/pins.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 beforeEach(async () => { await cleanDb(db); });
 
 type Kind = 'SCHEDULE' | 'WEBHOOK' | 'MANUAL';

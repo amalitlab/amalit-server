@@ -10,7 +10,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const anchorRequests = vi.hoisted(() => [] as Array<{ anchors: unknown; mode: string }>);
 vi.mock('../../../../auth/lib/auth/authorityAnchors.js', async importOriginal => {
   const real = await importOriginal<typeof import('../../../../auth/lib/auth/authorityAnchors.js')>();
