@@ -1,8 +1,8 @@
 import { requestFirstEncryptionStorage, type FirstEncryptionEntry } from '../../core/lib/requestKeys.js';
 import { resolveMemoryRef } from '../../core/lib/entityRef/memoryRef.js';
 import { db } from '../../../shared/integrations/db/client.js';
-import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
-import type { Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import { memoryMutations } from '../../core/api/graphql/schema/resolvers.mutation.memory.js';
+import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { withTestOperationKey } from '../../../shared/test/operationKey.js';
 
 export type EncryptionSecret = { dataKey?: string | null; passphrase?: string | null };
@@ -55,6 +55,6 @@ export async function encryptWithSecret(
   const { memoryRef, dataKey, passphrase } = args;
   return withEncryptionSecret(memoryRef, { dataKey, passphrase }, ctx, () =>
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (resolvers.Mutation as { encryptMemory: (r: unknown, a: { memoryRef: string }, c: Context) => Promise<any> })
+    (memoryMutations as { encryptMemory: (r: unknown, a: { memoryRef: string }, c: Context) => Promise<any> })
       .encryptMemory(root, { memoryRef }, ctx));
 }

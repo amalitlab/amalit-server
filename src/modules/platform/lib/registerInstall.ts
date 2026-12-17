@@ -1,4 +1,4 @@
-import { listAppInstallations } from '../../platform/lib/appInstallations.js';
+import { listAppInstallations } from './appInstallations.js';
 /**
  * Spec 049 Phase 5 — the install-created register row (D-2026-09-13-007 D2,
  * plan §3.5 / §7.3).

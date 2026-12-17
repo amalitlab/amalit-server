@@ -1,9 +1,11 @@
 /**
  * #6870 (#6153, slice 06): team's and proj's MCP tools, and two of team's test fixtures, call their modules' own
- * resolver maps instead of the composed GraphQL map. That is only the same behaviour while the composed map serves
- * the very same functions, so this pins it: for every `*Queries` / `*Mutations` map one of those files imports, each
- * resolver in it is the function object the composition serves under that name. A later override in the composed
- * spread (a wrapper, a second map with the same name spread after it) fails here, naming the file and the field.
+ * resolver maps instead of the composed GraphQL map. #6877 (slice 13) does the same for platform: its run tools, three
+ * of its MCP tool files and two of its test helpers call platform's and core's maps. That is only the same behaviour
+ * while the composed map serves the very same functions, so this pins it: for every `*Queries` / `*Mutations` map one
+ * of those files imports, each resolver in it is the function object the composition serves under that name. A later
+ * override in the composed spread (a wrapper, a second map with the same name spread after it) fails here, naming the
+ * file and the field.
  *
  * The maps are read from the files' own import lines, so a map added to one of them later is pinned without an edit
  * here.
@@ -19,6 +21,14 @@ const FILES: Array<[file: string, maps: number]> = [
   ['src/modules/proj/mcp/agentTaskTools.ts', 5],
   ['src/modules/team/test/contextResetFixture.ts', 8],
   ['src/modules/team/test/tickRegister2733.ts', 2],
+  // #6877
+  ['src/modules/platform/jobs/appRunDeps.ts', 1],
+  ['src/modules/platform/lib/runner/tools/memorySearchTools.ts', 1],
+  ['src/modules/platform/mcp/agentDefinitionTools.ts', 3],
+  ['src/modules/platform/mcp/questionTools.ts', 2],
+  ['src/modules/platform/mcp/webPollTools.ts', 2],
+  ['src/modules/platform/test/encryptMemoryWithSecret.ts', 1],
+  ['src/modules/platform/test/startWorkerSessionGql.ts', 1],
 ];
 
 const ROOT = new URL('../../../', import.meta.url);
@@ -38,7 +48,7 @@ function importedMaps(file: string): Array<{ name: string; kind: 'Query' | 'Muta
   return found;
 }
 
-describe('#6870: the module maps these files call are what the composed GraphQL map serves', () => {
+describe('#6870, #6877: the module maps these files call are what the composed GraphQL map serves', () => {
   it.each(FILES)('%s', async (file, floor) => {
     const source = readFileSync(new URL(file, ROOT), 'utf8');
     expect(source, 'the file no longer reads the composed map').not.toMatch(/composition\/api\/graphql\/schema\/resolvers\.js/);

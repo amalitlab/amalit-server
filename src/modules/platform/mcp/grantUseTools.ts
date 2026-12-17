@@ -24,7 +24,7 @@ import { jsonObjectInput } from '../../../shared/lib/jsonObjectInput.js';
 export const SHAPE_RECORD_GRANT_USE = {
   grant: z.string().min(1).describe('The grant\'s id or URN (hrn:grant:…), as hadron grants / the grant query show it.'),
   values: jsonObjectInput().describe('EVERY parameter of the grant\'s action, each as one string, exactly as you are about to act (for prod.read: {"target":"logs","query-shape":"counts"}). Judged against the signed terms.'),
-  detail: z.string().min(1).max(2000).describe('Your own words about the act you are about to do, 1 to 500 characters (the door counts them). Never a secret.'),
+  detail: z.string().min(1).max(2000).describe('Your own words about the act you are about to do, 1 to 500 characters (the door counts them), no control, invisible or direction-changing character, except tab, line breaks, the zero-width joiner and non-joiner, and the text and emoji variation selectors. Never a secret.'),
   // Declared here, not added by the caller-session gate, so the handler receives it: the USE event records the session the call came from.
   session: z.string().optional().describe('Your open worker session id (hadron_whoami lists it). Only a worker session may record a grant use; with none, or one that is not yours, the answer is [grant_not_found] and nothing is written.'),
 };
