@@ -1350,8 +1350,9 @@ export const nodeQueries = {
       // #7093: a hit's edges, and the whole node at the far end of each, are loaded only for a selection that asks for that
       // edge list (`Node.outgoingEdges` and `Node.incomingEdges` answer from these rows). A list that selects neither, the
       // portal's task list for one, used to load both for every hit and drop them.
-      // The type stays the full one: a caller that reads the rows itself passes no selection and gets both lists, and
-      // nothing in this resolver reads them.
+      // The rows' type says so: each list is optional on them, so the compiler names every reader of one. Prisma cannot
+      // infer that from a conditional include (it types both lists as always present), so every read of this resolver goes
+      // through `findRows`, whose result is the full row with the two lists made optional: the one widening is here.
       const everyRelation = {
         memory: true,
         outgoingEdges: { include: { target: true }, orderBy: edgeDisplayOrder() },
@@ -1361,7 +1362,12 @@ export const nodeQueries = {
         memory: true,
         ...(selectsFieldBelow(resolveInfo, 'outgoingEdges') ? { outgoingEdges: everyRelation.outgoingEdges } : {}),
         ...(selectsFieldBelow(resolveInfo, 'incomingEdges') ? { incomingEdges: everyRelation.incomingEdges } : {}),
-      } as typeof everyRelation;
+      };
+      type RowRead = Omit<Prisma.NodeFindManyArgs, 'include' | 'select'>;
+      const readRows = (read: RowRead) => ctx.db.node.findMany({ ...read, include: nodeInclude as typeof everyRelation });
+      type FullRow = Awaited<ReturnType<typeof readRows>>[number];
+      type FoundRow = Omit<FullRow, 'outgoingEdges' | 'incomingEdges'> & Partial<Pick<FullRow, 'outgoingEdges' | 'incomingEdges'>>;
+      const findRows = async (read: RowRead): Promise<FoundRow[]> => readRows(read);
       // #2832: every path re-reads its candidates by id through the Prisma `structuredWhere`, which cannot express the
       // direct-children rule. Re-assert it on the rows read back, so a node that moved or was renamed between ranking
       // and hydration is never returned against the filter, and an id list from any ranker stays exact.
@@ -1431,12 +1437,11 @@ export const nodeQueries = {
         if (f.where != null || sortProperty != null || f.childrenOf != null) {
           const browseSort: BrowseSort | undefined =
             sort === 'seq' ? 'seq' : sort === 'updatedAt' ? 'updatedAt' : (sort == null || sort === 'relevance') && f.childrenOf != null ? 'seq' : undefined;
-          // #7093: one row past the page says whether more exist; it is never hydrated.
-          const { page: ids, hasMore } = pageOf(await provider.filterSearch({
+          const ids = await provider.filterSearch({
             db: ctx.db, memoryIds: scopeIds, filter: sqlFilter,
             includeDeleted: !!f.includeDeleted, sort: browseSort,
-            propertySort: sortProperty ?? undefined, offset: off, limit: finalLimit + 1,
-          }));
+            propertySort: sortProperty ?? undefined, offset: off, limit: finalLimit,
+          });
           // Re-assert the memory scope on hydration (defense-in-depth): the ids
           // are already scoped by filterSearch's `memory_id IN (scopeIds)`, but
           // re-scoping here means a concurrent cross-memory move (cf. #409) can
@@ -1445,28 +1450,27 @@ export const nodeQueries = {
           // #1345 review (@copilot): the structured filters too, not only scope,
           // so a node that stopped matching (e.g. its role changed) between the
           // SQL filter and this read is not returned against the filter.
-          const rows = childrenOnly(await ctx.db.node.findMany({
+          const rows = childrenOnly(await findRows({
             where: { id: { in: ids }, memoryId: { in: scopeIds }, ...structuredWhere },
-            include: nodeInclude,
           }));
           await decryptNodesBatch(ctx.db, rows);
           const byId = new Map(rows.map((n) => [n.id, n]));
           const ordered = ids.map((id) => byId.get(id)).filter((n): n is NonNullable<typeof n> => !!n);
           const browseHits = ordered.map((n) => ({ node: n, score: null, vector: null }));
           await recordSearchHits(browseHits);
-          return { hits: browseHits, passages: [], total, hasMore, reason: null, degraded: null };
+          // #7093: this form of the list does not say yet whether more rows exist (null): `hasMore` starts with the plain list.
+          return { hits: browseHits, passages: [], total, hasMore: null, reason: null, degraded: null };
         }
         const orderBy =
           sort === 'seq' ? { seq: 'asc' as const }
           : sort === 'updatedAt' ? { updatedAt: 'desc' as const }
           : { loc: 'asc' as const }; // relevance is meaningless without a query → deterministic browse order
         // #7093: one row past the page says whether more exist; it is dropped before anything reads it.
-        const { page: rows, hasMore } = pageOf(await ctx.db.node.findMany({
+        const { page: rows, hasMore } = pageOf(await findRows({
           where: { memoryId: { in: scopeIds }, ...structuredWhere },
           orderBy,
           skip: off,
           take: finalLimit + 1,
-          include: nodeInclude,
         }));
         await decryptNodesBatch(ctx.db, rows);
         const listHits = rows.map((n) => ({ node: n, score: null, vector: null }));
@@ -1570,9 +1574,8 @@ export const nodeQueries = {
         // #1345 review (@copilot): re-assert the memory scope at hydration. The
         // candidates were scoped when RANKED, in a separate query; a node moved
         // to another memory in between must not come back from outside scope.
-        const rows = childrenOnly(await ctx.db.node.findMany({
+        const rows = childrenOnly(await findRows({
           where: { id: { in: candidateIds }, memoryId: { in: scopeIds }, ...structuredWhere },
-          include: nodeInclude,
         }));
         await decryptNodesBatch(ctx.db, rows);
         // #719 — a property-path sort re-orders the ranked candidate WINDOW in
@@ -1622,9 +1625,8 @@ export const nodeQueries = {
             // #1608 — neighbours stay in the content scope too: a comment's
             // governed edge must not pull it into a content search, or its
             // target into a comments-only one (cor:dmo:110:08).
-            const nRows = await ctx.db.node.findMany({
+            const nRows = await findRows({
               where: { id: { in: neighbourIds }, memoryId: { in: wholeScopeIds }, deletedAt: null, ...((scopeWhere || threadWhere) ? { AND: [...(scopeWhere ? [scopeWhere] : []), ...(threadWhere ? [threadWhere] : [])] } : {}) },
-              include: nodeInclude,
             });
             await decryptNodesBatch(ctx.db, nRows);
             const nById = new Map(nRows.map((n) => [n.id, n]));
@@ -1635,7 +1637,7 @@ export const nodeQueries = {
           }
         }
         await recordSearchHits(hits);
-        return { hits, passages: [], total: null, reason, degraded };
+        return { hits, passages: [], total: null, hasMore: null, reason, degraded };
       };
 
       // `sqlFilter` (built above, incl. the JSONB `where`) is passed to the lexical
@@ -1654,19 +1656,14 @@ export const nodeQueries = {
         // The lexical provider already applied offset/limit in SQL, so the floor
         // trims sub-threshold hits from the returned page (it does not backfill
         // from deeper ranks — a floor returns fewer, never weaker, results).
-        // #7093: the lexical read asked for one row past the page. With a score floor the rows past the page are not
-        // judged against it, so whether more rows exist is not known (null), never guessed.
-        const lexicalPage = pageOf(ranked);
-        const hasMore = scoreFloor == null ? lexicalPage.hasMore : null;
-        ranked = applyFloor(lexicalPage.page);
+        ranked = applyFloor(ranked);
         const scoreById = new Map(ranked.map((r) => [r.nodeId, r.score]));
         // #1345 review (@copilot): the lexical/regex SQL applied scope and the
         // structured filters when RANKING; re-assert them at hydration, as
         // buildResult does, so a node whose role (or memory, or deletion) changed
         // in between is not returned against the filter it no longer meets.
-        const rows = childrenOnly(await ctx.db.node.findMany({
+        const rows = childrenOnly(await findRows({
           where: { id: { in: ranked.map((r) => r.nodeId) }, memoryId: { in: scopeIds }, ...structuredWhere },
-          include: nodeInclude,
         }));
         await decryptNodesBatch(ctx.db, rows);
         const byId = new Map(rows.map((n) => [n.id, n]));
@@ -1686,14 +1683,15 @@ export const nodeQueries = {
             ctx.db, pageRows.map((n) => n.id), expandDepth, { memoryIds: wholeScopeIds },
           )).filter((id) => !shown.has(id) && !inheritanceExcluded.has(id));
           if (neighbourIds.length > 0) {
-            const nRows = await ctx.db.node.findMany({ where: { id: { in: neighbourIds }, memoryId: { in: wholeScopeIds }, deletedAt: null, ...((scopeWhere || threadWhere) ? { AND: [...(scopeWhere ? [scopeWhere] : []), ...(threadWhere ? [threadWhere] : [])] } : {}) }, include: nodeInclude }); // #1608
+            const nRows = await findRows({ where: { id: { in: neighbourIds }, memoryId: { in: wholeScopeIds }, deletedAt: null, ...((scopeWhere || threadWhere) ? { AND: [...(scopeWhere ? [scopeWhere] : []), ...(threadWhere ? [threadWhere] : [])] } : {}) } }); // #1608
             await decryptNodesBatch(ctx.db, nRows);
             const nById = new Map(nRows.map((n) => [n.id, n]));
             for (const id of neighbourIds) { const n = nById.get(id); if (n) hits.push({ node: n, score: null, vector: null }); }
           }
         }
         await recordSearchHits(hits);
-        return { hits, passages: [], total: null, hasMore, reason, degraded };
+        // #7093: a keyword or regex search does not say yet whether more rows exist (null).
+        return { hits, passages: [], total: null, hasMore: null, reason, degraded };
       };
 
       // Literal fallback for malformed boolean syntax: run the literalized
@@ -1716,8 +1714,7 @@ export const nodeQueries = {
         const common = {
           db: ctx.db, memoryIds: scopeIds, fields: lexFields, weighting, filter: sqlFilter,
           includeDeleted: !!f.includeDeleted, sort: lexSort,
-          // #7093: one row past the page, which hydrateInOrder splits off before anything reads it.
-          propertySort: sortProperty ?? undefined, offset: off, limit: finalLimit + 1,
+          propertySort: sortProperty ?? undefined, offset: off, limit: finalLimit,
         };
         try {
           if (effectiveMode === 'regex') {
@@ -1810,13 +1807,13 @@ export const nodeQueries = {
         if (effectiveMode === 'hybrid') {
           return await buildResult(await runKeywordRanked({ relax: true }), null, null, mergeDegraded('no_vector_index'));
         }
-        return { hits: [], passages: [], total: 0, reason: 'no_vector_index', degraded: null };
+        return { hits: [], passages: [], total: 0, hasMore: null, reason: 'no_vector_index', degraded: null };
       }
       if (!isEmbeddingConfigured()) {
         if (effectiveMode === 'hybrid') {
           return await buildResult(await runKeywordRanked({ relax: true }), null, null, mergeDegraded('embedding_unavailable'));
         }
-        return { hits: [], passages: [], total: 0, reason: 'embedding_unavailable', degraded: null };
+        return { hits: [], passages: [], total: 0, hasMore: null, reason: 'embedding_unavailable', degraded: null };
       }
 
       let qvec: number[] | undefined;
@@ -1827,10 +1824,10 @@ export const nodeQueries = {
         if (effectiveMode === 'hybrid') {
           return await buildResult(await runKeywordRanked({ relax: true }), null, null, mergeDegraded('embedding_unavailable'));
         }
-        return { hits: [], passages: [], total: 0, reason: 'embedding_unavailable', degraded: null };
+        return { hits: [], passages: [], total: 0, hasMore: null, reason: 'embedding_unavailable', degraded: null };
       }
       if (!qvec) {
-        return { hits: [], passages: [], total: 0, reason: 'embedding_unavailable', degraded: null };
+        return { hits: [], passages: [], total: 0, hasMore: null, reason: 'embedding_unavailable', degraded: null };
       }
       // #4779 (BLIND P2-2, Bianca): ONE work budget for this request's vector work: the vector leg, a hybrid page's rank
       // lookups and the one re-ranking all spend what is left of it (provider `deadlineAt`), never a fresh budget each.
@@ -1934,7 +1931,7 @@ export const nodeQueries = {
             };
           });
         const chunkEnv = stoppedEnvelope(passages.length, null);
-        return { hits: [], passages, total: null, reason: chunkEnv.reason, degraded: chunkEnv.degraded };
+        return { hits: [], passages, total: null, hasMore: null, reason: chunkEnv.reason, degraded: chunkEnv.degraded };
       }
 
       const vectorOpts = { db: ctx.db, queryEmbedding: qvec, memoryIds: indexedIds, contentScope, hasOpenThreads: f.hasOpenThreads, syntheticCommentMemoryIds, filter: sqlFilter, includeDeleted: !!f.includeDeleted, excludeNodeIds: inheritance.excludeNodeIds, deadlineAt: vectorDeadlineAt };
@@ -2113,7 +2110,7 @@ export const nodeQueries = {
           requested = scopeRes.memoryIds.filter((id) => explicit.includes(id));
         }
         if (requested.length === 0) {
-          return { hits: [], passages: [], total: 0, reason: null, degraded: narrowed, scope: info };
+          return { hits: [], passages: [], total: 0, hasMore: false, reason: null, degraded: narrowed, scope: info };
         }
         innerFilter = { ...f, memoryRefs: requested };
       }

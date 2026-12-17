@@ -36,7 +36,8 @@ export function selectsField(info: GraphQLResolveInfo | undefined | null, name: 
  * outgoingEdges } }`, through any depth, inline fragment or named fragment)?
  *
  * It errs toward YES exactly as {@link selectsField} does: no `info` (an internal caller such as an MCP tool, which
- * reads the rows itself), a fragment spread it cannot resolve and a skipped field all count as selected, and the name is
+ * reads the rows itself), a field with no selection set, a fragment spread it cannot resolve and a skipped field (`@skip`
+ * and `@include` are not read) all count as selected, and the name is
  * matched on whatever type it sits (so a field of that name on another type below counts too). A caller uses a NO only
  * to leave out rows nobody will see.
  */
@@ -60,5 +61,6 @@ export function selectsFieldBelow(info: GraphQLResolveInfo | undefined | null, n
     }
     return false;
   };
-  return info.fieldNodes.some((f) => walk(f.selectionSet));
+  // A field with no selection set has nothing below it to judge: yes, as selectsField answers.
+  return info.fieldNodes.some((f) => (f.selectionSet ? walk(f.selectionSet) : true));
 }

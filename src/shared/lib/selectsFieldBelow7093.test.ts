@@ -41,6 +41,11 @@ describe('#7093 selectsFieldBelow', () => {
     expect(selectsFieldBelow(undefined, 'outgoingEdges')).toBe(true);
     expect(selectsFieldBelow(null, 'outgoingEdges')).toBe(true);
     expect(selectsFieldBelow({ fieldNodes: [] } as unknown as GraphQLResolveInfo, 'outgoingEdges')).toBe(true);
+    // A field with no selection set, as selectsField answers it.
+    expect(selectsFieldBelow(infoOf('{ serverTime }'), 'outgoingEdges')).toBe(true);
+    // A directive is not read: a field that @include or @skip leaves out of the answer still counts as selected.
+    expect(selectsFieldBelow(infoOf('{ findNodes { hits { node { id outgoingEdges @include(if: false) { id } } } } }'), 'outgoingEdges')).toBe(true);
+    expect(selectsFieldBelow(infoOf('{ findNodes { hits { node { id outgoingEdges @skip(if: true) { id } } } } }'), 'outgoingEdges')).toBe(true);
     const spread = '{ findNodes { hits { node { id ...Gone } } } } fragment Gone on Node { name }';
     expect(selectsFieldBelow(infoOf(spread), 'outgoingEdges')).toBe(false);
     expect(selectsFieldBelow(infoOf(spread, 'Gone'), 'outgoingEdges')).toBe(true);

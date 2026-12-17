@@ -23,22 +23,31 @@ const ORG = 'org7093';
 const USER = 'user7093';
 const MEMORY = '70930000000000000000000000000001';
 const OTHER = '70930000000000000000000000000002';
+/** 201 runnable nodes: one more than the largest page. */
+const MANY = '70930000000000000000000000000003';
+/** A person who reads no memory at all. */
+const NOBODY = 'nobody7093';
 
 const logged = new PrismaClient({ log: [{ emit: 'event', level: 'query' }] });
 let statements: string[] = [];
 logged.$on('query', (event) => { statements.push(event.query); });
-/** Query events arrive after the answer. */
-const settle = () => new Promise((resolve) => setTimeout(resolve, 250));
+/** Query events arrive after the answer: wait until none has come for 150 ms, however loaded the host is. */
+const settle = async () => {
+  for (let seen = -1, quiet = 0; quiet < 3;) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    if (statements.length === seen) quiet++; else { quiet = 0; seen = statements.length; }
+  }
+};
 const onEdges = () => statements.filter((sql) => /FROM "public"\."edges"/.test(sql));
 const byEnd = (end: 'source_id' | 'target_id') => onEdges().filter((sql) => sql.includes(`"edges"."${end}" IN`)).length;
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers, plugins: [requestReadCachesPlugin] });
-const context = () => ({ userId: USER, roles: ['READER'], credentialStatus: 'authenticated', db: logged }) as unknown as Context;
+const context = (userId = USER) => ({ userId, roles: ['READER'], credentialStatus: 'authenticated', db: logged }) as unknown as Context;
 
-async function ask(query: string, variables: Record<string, unknown> = {}) {
+async function ask(query: string, variables: Record<string, unknown> = {}, userId = USER) {
   await settle();
   statements = [];
-  const response = await server.executeOperation({ query, variables }, { contextValue: context() });
+  const response = await server.executeOperation({ query, variables }, { contextValue: context(userId) });
   if (response.body.kind !== 'single') throw new Error('incremental response');
   await settle();
   expect(response.body.singleResult.errors).toBeUndefined();
@@ -63,13 +72,14 @@ beforeAll(async () => {
   await db.user.create({ data: { id: USER, handle: 'reader7093', name: 'Reader', email: 'reader7093@test.invalid', roles: ['READER'] } });
   await db.organization.create({ data: { id: ORG, urn: 'org7093', name: 'Org 7093' } });
   await db.orgMember.create({ data: { organizationId: ORG, userId: USER, role: 'CONTRIBUTOR' } });
-  for (const [id, name] of [[MEMORY, 'tasks'], [OTHER, 'other']] as const) {
+  await db.user.create({ data: { id: NOBODY, handle: 'nobody7093', name: 'Nobody', email: 'nobody7093@test.invalid', roles: ['READER'] } });
+  for (const [id, name] of [[MEMORY, 'tasks'], [OTHER, 'other'], [MANY, 'many']] as const) {
     await db.memory.create({ data: { id, organizationId: ORG, urn: `org7093:${name}`, name, class: 'knowledge', visibility: 'ORGANIZATION' } });
   }
   // Five runnable nodes t1 to t5, in loc order, three of them about a zebra; one plain node; one runnable node elsewhere.
   for (let i = 1; i <= 5; i++) {
     await db.node.create({ data: {
-      id: `t${i}n7093`, memoryId: MEMORY, loc: `tasks:t${i}`, name: `Task ${i}`, isRunnable: true, role: 'task',
+      id: `t${i}n7093`, memoryId: MEMORY, loc: `tasks:t${i}`, name: `Task ${i}`, isRunnable: true, role: 'task', properties: { stage: `s${i}` },
       content: i <= 3 ? `How to feed the zebra, part ${i}.` : `Something else, part ${i}.`,
     } });
   }
@@ -78,6 +88,9 @@ beforeAll(async () => {
   // t1 -> t2, and plain -> t1: so t1 has one outgoing and one incoming edge.
   await db.edge.create({ data: { id: 'out7093', memoryId: MEMORY, loc: 'tasks:t1:next', sourceId: 't1n7093', targetId: 't2n7093', name: 'next' } });
   await db.edge.create({ data: { id: 'in7093', memoryId: MEMORY, loc: 'tasks:zz-plain:see', sourceId: 'plain7093', targetId: 't1n7093', name: 'see' } });
+  await db.node.createMany({ data: Array.from({ length: 201 }, (_, i) => ({
+    id: `m${String(i).padStart(3, '0')}n7093`, memoryId: MANY, loc: `many:n${String(i).padStart(3, '0')}`, name: `Many ${i}`, isRunnable: true, role: 'task', content: 'One of many.',
+  })) });
 }, SLOW_MS);
 
 afterAll(async () => {
@@ -143,6 +156,23 @@ describe('#7093 a findNodes page loads only the edge lists its selection asks fo
     expect(without.hits).toEqual(stripped);
   }, SLOW_MS);
 
+  it('a list that a directive leaves out of the answer is still loaded: the look-ahead does not read directives', async () => {
+    const page = await ask(runnable(`id outgoingEdges @include(if: false) { id }`), { limit: 1 });
+    expect(page.hits).toEqual([{ node: { id: 't1n7093' } }]);
+    expect([byEnd('source_id'), byEnd('target_id')]).toEqual([1, 0]);
+  }, SLOW_MS);
+
+  it('expand appends the same neighbours whether or not the selection names an edge list', async () => {
+    const expanded = (selection: string) =>
+      ask(`{ findNodes(query: "part 1", mode: keyword, sort: loc, expand: 1, filter: { memoryRefs: ["${MEMORY}"] }, limit: 1) { hits { score node { ${selection} } } } }`);
+    const without = await expanded('id loc');
+    // t1 is the hit; t2 (its outgoing edge) and the plain node (its incoming edge) are the neighbours expand appends.
+    expect(without.hits.map((h) => h.node.loc).sort()).toEqual(['tasks:t1', 'tasks:t2', 'tasks:zz-plain']);
+    const withEdges = await expanded(`id loc ${OUT} ${IN}`);
+    expect(withEdges.hits.map(({ node: { id, loc } }) => ({ id, loc }))).toEqual(without.hits.map((h) => h.node));
+    expect(withEdges.hits[0]!.node.outgoingEdges).toHaveLength(1);
+  }, SLOW_MS);
+
   it('a caller that passes no selection (an MCP tool reads the rows itself) still gets both lists', async () => {
     const result = await resolvers.Query.findNodes({}, { filter: { memoryRefs: [MEMORY], isRunnable: true }, limit: 1 }, context());
     const node = result.hits[0]!.node as unknown as { outgoingEdges: Array<{ id: string; target: { id: string } }>; incomingEdges: Array<{ id: string; source: { id: string } }> };
@@ -170,40 +200,78 @@ describe('#7093 a findNodes page says whether more rows exist', () => {
     expect([whole.hits.length, whole.hasMore]).toEqual([5, false]);
   }, SLOW_MS);
 
-  it('a list of direct children (the SQL form of the list)', async () => {
-    const children = (limit: number) => ask(`{ findNodes(filter: { memoryRefs: ["${MEMORY}"], childrenOf: "tasks" }, sort: loc, limit: ${limit}) { hasMore reason hits { node { loc } } } }`);
-    const five = await children(5);
-    expect([locs(five), five.hasMore]).toEqual([['tasks:t1', 'tasks:t2', 'tasks:t3', 'tasks:t4', 'tasks:t5'], true]);
-    const six = await children(6);
-    expect([locs(six).at(-1), six.hits.length, six.hasMore]).toEqual(['tasks:zz-plain', 6, false]);
+  it('the plain list in each of its orders, and at the largest page', async () => {
+    const sorted = (sort: string, limit: number) =>
+      ask(`{ findNodes(filter: { memoryRefs: ["${MEMORY}"], isRunnable: true }, sort: ${sort}, limit: ${limit}) { hasMore reason hits { node { loc } } } }`);
+    for (const sort of ['loc', 'seq', 'updatedAt']) {
+      expect([sort, (await sorted(sort, 4)).hasMore, (await sorted(sort, 5)).hasMore]).toEqual([sort, true, false]);
+    }
+    // 201 rows match. The largest page is 200 rows, and a larger limit is that page: the row past it is asked for and counted.
+    const many = (limit: number, offset = 0) =>
+      ask(`{ findNodes(filter: { memoryRefs: ["${MANY}"], isRunnable: true }, limit: ${limit}, offset: ${offset}) { hasMore reason hits { node { loc } } } }`);
+    const capped = await many(200);
+    expect([capped.hits.length, locs(capped).at(-1), capped.hasMore]).toEqual([200, 'many:n199', true]);
+    const over = await many(500);
+    expect([over.hits.length, locs(over).at(-1), over.hasMore]).toEqual([200, 'many:n199', true]);
+    const rest = await many(200, 1);
+    expect([rest.hits.length, locs(rest).at(-1), rest.hasMore]).toEqual([200, 'many:n200', false]);
+    const short = await many(199, 1);
+    expect([short.hits.length, short.hasMore]).toEqual([199, true]);
   }, SLOW_MS);
 
-  it('a keyword search and a regex search, each asking one row past the page', async () => {
-    const search = (mode: string, query: string, limit: number, extra = '') =>
-      ask(`{ findNodes(query: "${query}", mode: ${mode}, sort: loc, filter: { memoryRefs: ["${MEMORY}"] }, limit: ${limit}${extra}) { hasMore reason hits { node { loc } } } }`);
-    const two = await search('keyword', 'zebra', 2);
-    expect([locs(two), two.hasMore]).toEqual([['tasks:t1', 'tasks:t2'], true]);
-    const three = await search('keyword', 'zebra', 3);
-    expect([locs(three), three.hasMore]).toEqual([['tasks:t1', 'tasks:t2', 'tasks:t3'], false]);
-    const regexTwo = await search('regex', 'zeb.a', 2);
-    expect([locs(regexTwo), regexTwo.hasMore]).toEqual([['tasks:t1', 'tasks:t2'], true]);
-    const regexThree = await search('regex', 'zeb.a', 3);
-    expect([locs(regexThree), regexThree.hasMore]).toEqual([['tasks:t1', 'tasks:t2', 'tasks:t3'], false]);
-    // With a score floor the rows past the page are not judged against it: not known, so null, on a full and a short page.
-    const floored = await search('keyword', 'zebra', 2, ', minScore: 0');
-    expect([locs(floored), floored.hasMore]).toEqual([['tasks:t1', 'tasks:t2'], null]);
+  it('every other read does not say yet (null): hasMore starts with the plain list', async () => {
+    const read = async (args: string) =>
+      await ask(`{ findNodes(${args}) { hasMore reason degraded hits { node { loc } } } }`) as Awaited<ReturnType<typeof ask>> & { degraded: string | null };
+    const scope = `memoryRefs: ["${MEMORY}"]`;
+    // The filtered list: direct children, a where predicate, a property sort. A full page and a short one.
+    const children = await read(`filter: { ${scope}, childrenOf: "tasks" }, sort: loc, limit: 5`);
+    expect([locs(children), children.hasMore]).toEqual([['tasks:t1', 'tasks:t2', 'tasks:t3', 'tasks:t4', 'tasks:t5'], null]);
+    expect((await read(`filter: { ${scope}, childrenOf: "tasks" }, sort: loc, limit: 6`)).hasMore).toBeNull();
+    const where = await read(`filter: { ${scope}, isRunnable: true, where: { path: ["stage"], exists: true } }, limit: 2`);
+    expect([where.hits.length, where.hasMore]).toEqual([2, null]);
+    const byProperty = await read(`filter: { ${scope}, isRunnable: true }, sortProperty: { path: ["stage"] }, limit: 2`);
+    expect([byProperty.hits.length, byProperty.hasMore]).toEqual([2, null]);
+    // The searches: keyword, regex, the relaxed and the literal forms of a keyword query, an identifier, a score floor.
+    const two = await read(`query: "zebra", mode: keyword, sort: loc, filter: { ${scope} }, limit: 2`);
+    expect([locs(two), two.hasMore]).toEqual([['tasks:t1', 'tasks:t2'], null]);
+    expect((await read(`query: "zebra", mode: keyword, sort: loc, filter: { ${scope} }, limit: 3`)).hasMore).toBeNull();
+    const regex = await read(`query: "zeb.a", mode: regex, sort: loc, filter: { ${scope} }, limit: 2`);
+    expect([locs(regex), regex.hasMore]).toEqual([['tasks:t1', 'tasks:t2'], null]);
+    const relaxed = await read(`query: "zebra unicorn7093", mode: keyword, sort: loc, filter: { ${scope} }, limit: 2`);
+    expect([locs(relaxed), relaxed.degraded, relaxed.hasMore]).toEqual([['tasks:t1', 'tasks:t2'], 'and_relaxed_to_or', null]);
+    const literal = await read(`query: "(zebra", mode: keyword, sort: loc, filter: { ${scope} }, limit: 2`);
+    expect([locs(literal), literal.degraded, literal.hasMore]).toEqual([['tasks:t1', 'tasks:t2'], 'literal_fallback', null]);
+    const identifier = await read(`query: "hrn:node:org7093:tasks:tasks:t1", mode: keyword, limit: 1`);
+    expect([locs(identifier), identifier.hasMore]).toEqual([['tasks:t1'], null]);
+    expect((await read(`query: "zebra", mode: keyword, sort: loc, filter: { ${scope} }, limit: 2, minScore: 0`)).hasMore).toBeNull();
+    // Vector and hybrid.
+    expect((await read(`query: "zebra", mode: vector, filter: { ${scope} }, limit: 2`)).hasMore).toBeNull();
+    expect((await read(`query: "zebra", mode: hybrid, filter: { ${scope} }, limit: 2`)).hasMore).toBeNull();
+    // A vector search that cannot run (the memory is indexed, no embedding service answers here) says why, and not false.
+    await db.memory.update({ where: { id: MANY }, data: { vectorIndexEnabled: true } });
+    const unavailable = await read(`query: "many", mode: vector, filter: { memoryRefs: ["${MANY}"] }, limit: 2`);
+    expect([unavailable.hits, unavailable.reason, unavailable.hasMore]).toEqual([[], 'embedding_unavailable', null]);
   }, SLOW_MS);
 
-  it('a vector or hybrid search does not say (null), and an unreadable memory answers as a missing one', async () => {
-    const ranked = (mode: string) => ask(`{ findNodes(query: "zebra", mode: ${mode}, filter: { memoryRefs: ["${MEMORY}"] }, limit: 2) { hasMore reason hits { node { loc } } } }`);
-    expect((await ranked('vector')).hasMore).toBeNull();
-    expect((await ranked('hybrid')).hasMore).toBeNull();
+  it('a search with no memory to read answers false, the same for an unreadable memory as for a missing one', async () => {
+    const empty = { hasMore: false, reason: null, hits: [] };
+    // A person who reads no memory, with and without a query, and through the scope argument.
+    for (const args of ['limit: 2', 'query: "zebra", mode: keyword, limit: 2', 'query: "zebra", mode: hybrid, limit: 2', 'scope: "global", limit: 2']) {
+      expect([args, await ask(`{ findNodes(${args}) { hasMore reason hits { node { loc } } } }`, {}, NOBODY)]).toEqual([args, empty]);
+    }
     // The reader's organization does not reach this memory once it belongs to another one.
+    const named = (ref: string, extra = '') => ask(`{ findNodes(filter: { memoryRefs: ["${ref}"], isRunnable: true }, limit: 1${extra}) { hasMore reason hits { node { loc } } } }`);
+    expect((await named(OTHER)).hits).toHaveLength(1);
     await db.organization.create({ data: { id: 'elsewhere7093', urn: 'elsewhere7093', name: 'Elsewhere' } });
     await db.memory.update({ where: { id: OTHER }, data: { organizationId: 'elsewhere7093' } });
-    const named = (ref: string) => ask(`{ findNodes(filter: { memoryRefs: ["${ref}"], isRunnable: true }, limit: 1) { hasMore reason hits { node { loc } } } }`);
-    const unreadable = await named(OTHER);
-    expect(unreadable).toEqual({ hasMore: false, reason: null, hits: [] });
-    expect(await named('70930000000000000000000000000009')).toEqual(unreadable);
+    try {
+      for (const extra of ['', ', query: "memory", mode: keyword']) {
+        const unreadable = await named(OTHER, extra);
+        expect([extra, unreadable]).toEqual([extra, empty]);
+        expect([extra, await named('70930000000000000000000000000009', extra)]).toEqual([extra, unreadable]);
+      }
+    } finally {
+      await db.memory.update({ where: { id: OTHER }, data: { organizationId: ORG } });
+    }
   }, SLOW_MS);
 });
