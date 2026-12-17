@@ -5111,6 +5111,10 @@ model MemoryShare {
   granteeId String          @map("grantee_id")
   grantorId String          @map("grantor_id")
   role      MemoryShareRole
+  /// When the share ends (#6561, hrn:node:hadronmemory.com:specs:cor:dmo:060:08). NULL: it never ends. From this instant on
+  /// (the database clock, judged at read time on every door; no job removes the row) the grantee reads and writes nothing
+  /// through it. The row stays, so the owner still lists it, marked ended, and may renew or delete it.
+  endsAt    DateTime?       @map("ends_at")
   // Audit fields (no soft-delete). Revoke is a hard row delete (FR-022);
   // predicate lookups use `findUnique` on the composite PK.
   createdAt DateTime        @default(now()) @map("created_at")
@@ -6088,12 +6092,13 @@ model AppPiiAccessList {
 /// Relationships: joins App and User, one row per pair (the primary key), and is deleted with either.
 ///
 /// Behaviour:
-/// - Only a live member of the App's organization can be named (or, for a person-owned App, its owner), and the
-///   read asks the same question again: a row alone admits nobody who has left.
+/// - Only a live member of the App's organization can be named, or, for a person-owned App, its owner or a member of
+///   the App. The read asks the same question again: a row alone admits nobody who has left.
+/// - A reviewer reads nothing once the App is deleted or while it is uninstalled (PiiAccessAppOwner).
 /// - The whole set is replaced by one write, which also records a `REVIEWERS_CHANGE` row.
 /// - An account merge moves the row to the surviving account, as it moves the person's memberships.
 ///
-/// Background: #6321.
+/// Background: #6321, #6737.
 model AppSecurityReviewer {
   appId     String   @map("app_id")
   userId    String   @map("user_id")
@@ -6147,6 +6152,34 @@ model PiiAccessRecord {
   @@index([appId, seq], map: "pii_access_records_app_seq_idx")
   @@index([recordedAt], map: "pii_access_records_recorded_idx")
   @@map("pii_access_records")
+}
+
+/// Who owned a deleted App that has a personal-data access record, and its last name, so that the record can still be
+/// read: by a live ADMIN or OWNER of that organization, or by that person.
+///
+/// Relationships: none by foreign key. `appId`, `organizationId` and `ownerUserId` are plain values, because the row has
+/// to outlive the App: a new App under a deleted App's handle hard-deletes the old row.
+///
+/// Behaviour:
+/// - Written by a trigger when an App is first marked deleted and has rows in PiiAccessRecord
+///   (prisma/pii-access-app-owner-invariants.sql). Exactly one of `organizationId` and `ownerUserId` is set.
+/// - An account merge moves `ownerUserId` to the surviving account; erasing the account deletes the row.
+/// - The hourly sweep deletes it once the App has no PiiAccessRecord left.
+/// - An App deleted before this table existed has no row, and then nobody reads its record.
+///
+/// Background: #6737.
+model PiiAccessAppOwner {
+  appId          String   @id @map("app_id")
+  appName        String   @map("app_name")
+  organizationId String?  @map("organization_id")
+  ownerUserId    String?  @map("owner_user_id")
+  deletedAt      DateTime @map("deleted_at")
+  /// The order the Apps are listed in, and that list's page cursor.
+  seq            BigInt   @default(autoincrement())
+
+  @@index([organizationId])
+  @@index([ownerUserId])
+  @@map("pii_access_app_owners")
 }
 
 /// The recorded moment at which an App that had secret events was deleted. The one-year retention of that App's
@@ -8013,8 +8046,9 @@ model AgentTask {
   /// waitingReason is not null, only on a started task, always with its end time (chk_agent_tasks_waiting_mark). The reason
   /// (<= 2,000 characters; never put into an event) and the end are set, renewed and cleared by the assignee or whoever may
   /// assign the task. waitingEndedAt is when the latest wait ended: a clear, or the task leaving `started` or losing its
-  /// assignee (trg_agent_tasks_waiting_mark_end), never later than the end time. While set and not past its end,
-  /// stall.no-progress skips the task; afterwards its window counts from waitingEndedAt or the passed end time.
+  /// assignee, and never later than the end time (#6590). Only the fallback trigger for a writer that does not know these
+  /// columns (trg_agent_tasks_waiting_mark_end) stores its own instant, even after the end time. While set and not past its
+  /// end, stall.no-progress skips the task; afterwards its window counts from waitingEndedAt or the passed end time.
   waitingReason        String?   @map("waiting_reason")
   waitingUntil         DateTime? @map("waiting_until")
   waitingEndedAt       DateTime? @map("waiting_ended_at")

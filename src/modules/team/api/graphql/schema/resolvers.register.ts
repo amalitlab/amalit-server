@@ -39,11 +39,11 @@ import {
   resolveRegisterOwnerForWrite,
 } from '../../../lib/register.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { agentRegisterDefaults } from '../../../lib/registerInstall.js';
+import { agentRegisterDefaults } from '../../../../platform/lib/registerInstall.js';
 import { resolveAgentRef } from '../../../../platform/lib/entityRef/agentRef.js';
 import { resolveWorkerRef } from '../../../../platform/lib/entityRef/workerRef.js';
 import { isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
-import { collectRegisterRows, initializeNewRegisterHeads, resolveRegister, toGqlRegisterRows, type RegisterAttendee } from '../../../lib/resolveRegister.js';
+import { collectRegisterRows, initializeNewRegisterHeads, resolveRegister, toGqlRegisterRows, type RegisterAttendee } from '../../../../platform/lib/resolveRegister.js';
 import { advanceReadState, readStateIncarnations } from '../../../../platform/lib/channelReadState.js';
 import { OPEN_SESSION_SCAN_CAP, isSessionLive, loadLastEventBySession, recentlyTouchedFilter } from '../../../../platform/lib/sessionActivity.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';

@@ -19,7 +19,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { materializeConfig } from '../../core/api/graphql/schema/resolvers.memoryConfig.js';
 import { ensureAgentOrgGrant } from '../controller/operations/ensureAgentOrgGrant.js';
 import { ensureChannelWithRoot } from './channels.js';
-import { ensureInstallRegisterRows } from '../../team/lib/registerInstall.js';
+import { ensureInstallRegisterRows } from './registerInstall.js';
 import { renameOwnerNamespacedUrns } from './ownerUrnRename.js';
 import { propagateOrgUrnRename } from './org/propagateOrgUrnRename.js';
 

@@ -43,6 +43,7 @@ import type { StrictOwnerHoldBatch } from '../needs.js';
 import { isAppTenantRow } from '../lib/auth/appIdTenant.js';
 import { foreignIdentityScopedMemoryFilter } from '../lib/auth/memoryOwnership.js';
 import { agentDefinitionIds, isAgentDefinitionRow } from '../lib/auth/agentDefinitionRow.js';
+import { memoizedMemoryAccess } from '../lib/auth/memoryAccessMemo.js';
 
 export async function getMemoryAccess(
   db: PrismaClient,
@@ -502,6 +503,17 @@ type MemoryReadRow = Pick<
 
 interface MemoryReadRowOptions extends MemoryGateOptions {
   access?: Map<string, string>;
+  /**
+   * #6715 fix forward: the install memories the caller reads (`installedRow.readable`), loaded once for a batch. The set
+   * form of `installedRow.audience(...).read` (pinned equal in accessRulesPointSet6153.test.ts, "installedRow"); without
+   * it a batch asked one audience per install memory, so a platform admin's whole-set listing grew with the install count.
+   */
+  installedReadIds?: ReadonlySet<string>;
+  /**
+   * #6715 fix forward: among a platform admin's batch, the Agents' instructions the caller manages
+   * (`definitionManagers.managed`, pinned equal to the point `manages` in accessRulesPointSet6153.test.ts), loaded once.
+   */
+  managedDefinitionIds?: ReadonlySet<string>;
   workerMemoryIds?: ReadonlySet<string>;
   /** #6153: a batch's answers to the strict owner's hold (`strictOwnerHold.batch`), loaded once for the batch. */
   strictOwnerHold?: StrictOwnerHoldBatch;
@@ -545,7 +557,11 @@ async function canReadMemoryRow(
   opts: MemoryReadRowOptions = {},
 ): Promise<boolean> {
   // #2044: an install memory's content is its live App's participants alone.
-  if (isInstallMemoryRow(memory)) return (await memoryAccessRules().installedRow.audience({ db, caller: auth, row: memory })).read;
+  if (isInstallMemoryRow(memory)) {
+    return opts.installedReadIds
+      ? opts.installedReadIds.has(memory.id)
+      : (await memoryAccessRules().installedRow.audience({ db, caller: auth, row: memory })).read;
+  }
   // #5398: a pure App key reads its own App's shared app-class memory (the one predicate, READ only). Also above the
   // user-owned branch below, which would refuse a user-owned App's own memory first.
   if (memoryAccessRules().ownAppIdMemory.mayBe(auth, memory) &&
@@ -648,12 +664,26 @@ async function canReadMemoryRow(
   // install memory answered above). A platform ADMIN/OWNER, by that role, does not read them; a manager reads them
   // through the access map below, which carries `definitionManagers.managed` (orgReadableMemory.ts). A `system` row no
   // live Agent points at is nobody's instructions and keeps the shortcut.
-  if ((auth.roles?.includes('ADMIN') || auth.roles?.includes('OWNER')) &&
-    !await isAgentDefinitionRow(db, memory, opts.definitionIds)) return true;
+  let platformAdminOnDefinition = false;
+  if (auth.roles?.includes('ADMIN') || auth.roles?.includes('OWNER')) {
+    if (!await isAgentDefinitionRow(db, memory, opts.definitionIds)) return true;
+    // #6715 fix forward: an Agent's instructions, which the role does not open. The commonest way a platform admin
+    // still reads them is managing the Agent: ask that one question before the whole access map below, which carries
+    // the same answer (`definitionManagers.managed`, orgReadableMemory.ts) among everything else the caller reaches
+    // (an App the admin takes part in, for one).
+    if (opts.managedDefinitionIds?.has(memory.id)) return true;
+    if (!opts.access && !opts.managedDefinitionIds &&
+      await memoryAccessRules().definitionManagers.manages({ db, caller: auth, memoryId: memory.id })) return true;
+    platformAdminOnDefinition = true;
+  }
   // `opts.access` is a REQUEST-SCOPED memo of this same call for this same
   // auth, nothing more — a caller checking many memories at once would
   // otherwise rebuild the whole App fold per memory.
-  const access = opts.access ?? (await getMemoryAccess(db, auth));
+  // #6715 fix forward: for the case #6826 added (a platform admin on an Agent's instructions), one map per MCP tool call
+  // (memoryAccessMemo.ts), so a tool that reads several Agents' instructions builds it once.
+  const access = opts.access ?? (platformAdminOnDefinition
+    ? await memoizedMemoryAccess(db, auth, () => getMemoryAccess(db, auth))
+    : await getMemoryAccess(db, auth));
   if (access.has(memory.id)) return true;
   // #3306 / ruling 0104: PUBLIC knowledge is read-only for a principal with no user, whatever its items. A point
   // answer only: the access map above never carries it, so no listing enumerates it.
@@ -736,9 +766,24 @@ export async function filterReadableMemoryIds(
   const sessionBoundKey = Boolean(auth.appId && auth.sessionId && !auth.userId);
   // #6715: a platform admin's role shortcut skips an Agent's instructions, so the access map is needed for such a row.
   const definitionIds = isPlatformAdmin ? await agentDefinitionIds(db, memories) : undefined;
+  // #6715 fix forward: the install memories' read audience once for the batch, not once per row.
+  const installedReadIds = memories.some((memory) => isInstallMemoryRow(memory))
+    ? new Set(await memoryAccessRules().installedRow.readable({ db, caller: auth })) : undefined;
+  // #6715 fix forward: a platform admin's batch needs the access map only for an Agent's instructions the caller does not
+  // manage. `managed(userId)` is inside every map built for a caller with a user (getOrgReadableMemoryIds carries it), so a
+  // managed row is admitted here exactly as the map would admit it; the map, when needed, is the call's one map.
+  const managedDefinitionIds = !sessionBoundKey && !opts.access && isPlatformAdmin && definitionIds!.size > 0
+    ? new Set(auth.userId
+      ? await memoryAccessRules().definitionManagers.managed({ db, userId: auth.userId, onlyMemoryId: [...definitionIds!] })
+      : [])
+    : undefined;
   const access = sessionBoundKey
     ? await getMemoryAccess(db, auth)
-    : opts.access ?? (isPlatformAdmin && definitionIds!.size === 0 ? undefined : await getMemoryAccess(db, auth));
+    : opts.access ?? (!isPlatformAdmin
+      ? await getMemoryAccess(db, auth)
+      : [...definitionIds!].some((id) => !managedDefinitionIds!.has(id))
+        ? await memoizedMemoryAccess(db, auth, () => getMemoryAccess(db, auth))
+        : undefined);
   const publicKnowledgeIds = readsPublicKnowledgeWithoutUser(auth)
     ? await publicKnowledgeAmong(db, memories.map((memory) => memory.id)) : undefined;
   const workerMemoryIds = memories.some((memory) =>
@@ -770,6 +815,8 @@ export async function filterReadableMemoryIds(
         ownAppMemoryIds: ownAppIds,
         personalAppKeyIds,
         definitionIds,
+        installedReadIds,
+        managedDefinitionIds,
       })
     ) {
       readable.add(memory.id);

@@ -29,6 +29,7 @@ const REVIEWED_PAGED_FIELDS = [
   "AppKey.hostUsesPage", // #5061: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
   "Chat.servedPrompts",
   "CompiledBootPrompt.lintWarnings", // #2048: default 50, cap 100; shared pageLintWarnings.
+  "Memory.appLinksPage", // #5276: clampListTake, default 20, cap 200; the common omitted bound 100 is conservative.
   "Mutation.collectHostOperations",
   "Mutation.planNodeMove", // #3424: limit default100/cap1000; common omitted bound100 matches.
   "Node.lintWarnings",
@@ -76,6 +77,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.creditLedgerEntries",
   "Query.dashboardWidgetPresetsPage",
   "Query.dashboardWidgetsPage", // #2213 S3: pageArgs, default 20, cap 200; in PAGE_ARGS_FIELDS.
+  "Query.deletedAppsWithPiiAccessRecord", // #6737: limit default 20, cap 200 (clampListTake); below the common 100, so omission overestimates.
   "Query.deliveryBatches",
   "Query.driveFiles",
   "Query.dueWakes",

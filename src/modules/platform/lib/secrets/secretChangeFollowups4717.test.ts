@@ -14,6 +14,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { insertSoftPasskey, softPasskey } from '../../../auth/test/softPasskey.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { atRateBoundary, RATE_BOUNDARY_CROSS_MS, RATE_WINDOW_TEST_TIMEOUT_MS, withinOneRateWindow } from '../../../../shared/test/rateWindow.js';
 import { openSecretProof, proveSecretChange, completeSecretChange } from './changeCeremony.js';
 import { type ChangeRequest, MAX_OPEN_SECRET_CHANGES, MAX_OPEN_SECRET_CHANGES_PER_REQUESTER } from './changeRequests.js';
 import { upsertPlatformActions } from '../grants/actions.js';
@@ -165,15 +166,19 @@ describe('#4717 item 5: withdraw is rate-admitted', () => {
     expect((await row(id)).state).toBe('withdrawn');
     expect((await row(id)).staged_value_encrypted).toBeNull();
   });
-  it('a rate-refused withdraw leaves the request open with its staged value', async () => {
+  it.each([['ordinary', false], ['controlled boundary', true]] as const)('a rate-refused withdraw leaves the request open with its staged value (%s)', async (_label, forceBoundary) => {
     await db.secret.update({ where: { id: secretId }, data: { protected: true } });
-    const id = await staged(resolvers.Mutation.updateSecret({}, { ref: secretId, value: 'staged' }, ctx()));
+    const clock = forceBoundary ? await atRateBoundary(db, 60) : undefined;
+    await withinOneRateWindow(clock?.db ?? db, 'WRITES');
+    const on = (): Context => ({ ...ctx(), db: clock?.db ?? db });
+    const id = await staged(resolvers.Mutation.updateSecret({}, { ref: secretId, value: 'staged' }, on()));
+    if (clock) await new Promise((r) => setTimeout(r, RATE_BOUNDARY_CROSS_MS));
     await db.rateLimitPolicy.update({ where: { fieldClass: 'WRITES' }, data: { principalLimit: 1, enforcementMode: 'ENFORCING' } });
-    const e = await error(resolvers.Mutation.withdrawSecretChangeRequest({}, { id }, ctx()));
+    const e = await error(resolvers.Mutation.withdrawSecretChangeRequest({}, { id }, on()));
     expect(e.extensions?.code).toBe('RATE_LIMITED');
     expect((await row(id)).state).toBe('open');
     expect((await row(id)).staged_value_encrypted).toBeTruthy();
-  });
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
 
 describe('#4717 item 8: clearing protection on an unprotected secret is a no-op', () => {

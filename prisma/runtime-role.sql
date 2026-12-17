@@ -107,6 +107,14 @@ BEGIN
   IF to_regclass('public.actions') IS NOT NULL THEN
     EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public.actions FROM %I', serve);
   END IF;
+  -- #5212: a `user_merges` row is the proof several append-only triggers accept, so the serve role writes one only through
+  -- hadron_record_user_merge (granted above). It reads the table: those triggers look the row up as the caller. NOT expand-safe: an
+  -- image that still inserts the row itself fails every account merge with 42501. The boot step
+  -- (scripts/db/revoke-runtime-migrations.ts) does not repeat this revoke, so it takes effect only when this file is run; run the
+  -- file again if the table is created after it.
+  IF to_regclass('public.user_merges') IS NOT NULL THEN
+    EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public.user_merges FROM %I', serve);
+  END IF;
   -- #3997 (R25): `secret_events` is append-only. The serve role may INSERT, SELECT and DELETE (the one-year purge S8 builds runs as
   -- the serve role, and the guard trigger refuses every delete but that one); it may never UPDATE or TRUNCATE it. A table created later
   -- is revoked by scripts/db/revoke-runtime-migrations.ts after migrate.

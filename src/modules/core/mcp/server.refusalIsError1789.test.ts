@@ -50,7 +50,7 @@ describe('MCP refusals are failed calls (#1789)', () => {
     await call('hadron_create_node', { urn: 'hrn:node:refusal1789.example:mem:src', name: 'Src', content: 'c' });
     const result = await call('hadron_move_node', { urn: 'hrn:node:refusal1789.example:mem:src', targetUrn: 'hrn:node:refusal1789.example:mem:bad loc!' });
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toMatch(/Invalid loc/);
+    expect(result.content[0].text).toMatch(/toLoc is not a valid loc/);
     expect(result.content[0].text).not.toMatch(/Request id/i);
   });
 
@@ -60,4 +60,71 @@ describe('MCP refusals are failed calls (#1789)', () => {
     const read = await call('hadron_get_node', { urn: 'hrn:node:refusal1789.example:mem:fine' });
     expect(read.isError).toBeUndefined();
   });
+});
+
+describe('#4461 loc write refusals', () => {
+  const longLoc = Array.from({ length: 9 }, () => 'a'.repeat(60)).join(':');
+  const tools = ['hadron_create_parent_node', 'hadron_create_node', 'hadron_create_task', 'hadron_update_task', 'hadron_create_review', 'hadron_update_review', 'hadron_move_node', 'hadron_create_edge'] as const;
+  it('refuses an invalid derived loc without echo, but accepts a valid authored loc', async () => {
+    const memory = await db.memory.findUniqueOrThrow({ where: { urn: 'refusal1789.example:mem' } });
+    const source = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'private_marker$legacy', name: 'Source' } });
+    const target = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'target', name: 'Target' } });
+    const args = { sourceUrn: source.id, targetUrn: target.id, name: 'edge' };
+    const before = await db.edge.count();
+    const refused = await call('hadron_create_edge', args);
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toMatch(/derived from the endpoints.*not valid.*pass a loc/i);
+    expect(JSON.stringify(refused)).not.toContain('private_marker');
+    expect(await db.edge.count()).toBe(before);
+    const created = await call('hadron_create_edge', { ...args, loc: 'authored:valid' });
+    expect(created.isError, JSON.stringify(created)).toBeUndefined();
+    expect(await db.edge.findFirst({ where: { sourceId: source.id, targetId: target.id } })).toMatchObject({ loc: 'authored:valid', locAuthored: true });
+  });
+  it.each([undefined, ''])('derives an edge loc over 512 when optional loc is %s', async (loc) => {
+    const memory = await db.memory.findUniqueOrThrow({ where: { urn: 'refusal1789.example:mem' } });
+    const sourceLoc = Array.from({ length: 5 }, (_, i) => `s${i}` + 'x'.repeat(50)).join(':');
+    const targetLoc = Array.from({ length: 5 }, (_, i) => `t${i}` + 'x'.repeat(50)).join(':');
+    const source = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: sourceLoc, name: 'Source' } });
+    const target = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: targetLoc, name: 'Target' } });
+    const result = await call('hadron_create_edge', { sourceUrn: source.id, targetUrn: target.id, name: 'edge', ...(loc === undefined ? {} : { loc }) });
+    expect(result.isError, JSON.stringify(result)).toBeUndefined();
+    const edge = await db.edge.findFirstOrThrow({ where: { sourceId: source.id, targetId: target.id } });
+    expect(edge.loc.length).toBeGreaterThan(512);
+    expect(edge.locAuthored).toBe(false);
+  });
+  it.each(['urn:node:refusal1789.example::mem::', 'urn:node:refusal1789.example::app::agent::mem::'])(
+    'reports an empty loc for a legacy qualified memory address', async (urn) => {
+      const result = await call('hadron_create_node', { urn, name: 'Test' });
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toBe('loc is not a valid loc: it cannot be empty.');
+    },
+  );
+  it.each(tools.flatMap(tool => (tool === 'hadron_create_edge' ? ['too-long', 'invalid-charset'] : ['too-long', 'invalid-charset', 'empty']).map(reason => [tool, reason] as const)))(
+    '%s refuses %s without echo or writes', async (tool, reason) => {
+      const marker = `secret_${tool}_4461`;
+      const bad = reason === 'too-long' ? longLoc : reason === 'empty' ? '' : `${marker}$bad`;
+      const memory = await db.memory.findUniqueOrThrow({ where: { urn: 'refusal1789.example:mem' } });
+      const source = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'source', name: 'Source' } });
+      const target = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'target', name: 'Target' } });
+      const prefix = 'hrn:node:refusal1789.example:mem:';
+      const args: Record<string, unknown> = tool === 'hadron_move_node'
+        ? { urn: `${prefix}source`, targetUrn: `${prefix}${bad}` }
+        : tool === 'hadron_create_edge'
+          ? { sourceUrn: `${prefix}source`, targetUrn: `${prefix}target`, name: 'edge', loc: bad }
+          : { urn: `${prefix}${bad}`, name: 'Test', content: 'Test' };
+      const before = [await db.node.count(), await db.edge.count(), await db.pendingEdge.count()];
+      const beforeNodes = await db.node.findMany({ orderBy: { id: 'asc' } });
+      const result = await call(tool, args);
+      const text = JSON.stringify(result);
+      expect(result.isError).toBe(true);
+      expect(text).toContain(tool === 'hadron_move_node' ? 'toLoc' : 'loc');
+      expect(text).toMatch(reason === 'too-long' ? /512/ : reason === 'empty' ? /empty/i : /segments? must use/i);
+      if (bad) expect(text).not.toContain(bad);
+      expect(text).not.toContain(marker);
+      expect([await db.node.count(), await db.edge.count(), await db.pendingEdge.count()]).toEqual(before);
+      expect(await db.node.findMany({ orderBy: { id: 'asc' } })).toEqual(beforeNodes);
+      expect(await db.node.findUnique({ where: { id: source.id } })).not.toBeNull();
+      expect(await db.node.findUnique({ where: { id: target.id } })).not.toBeNull();
+    },
+  );
 });

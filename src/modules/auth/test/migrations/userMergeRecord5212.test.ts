@@ -1,9 +1,9 @@
 /**
  * #5212 (cor:api:010:02): `hadron_record_user_merge` is the one writer of `user_merges`. Red on main: the function does not exist.
  * A2 each refusal writes nothing; A4 a success records the row and retires the source itself; A5 the catalog (SECURITY DEFINER, owner,
- * pinned search_path, no PUBLIC execute); A6 a user's hard delete still cascades its rows; and the expand-safety pin: the previous
- * image's direct INSERT still works (grants are unchanged here; the contract step is separate). One SQL source, shared verbatim with
- * the migration.
+ * pinned search_path, no PUBLIC execute); A6 a user's hard delete still cascades its rows; and the owner can still insert directly
+ * (the contract step takes only the serve role's writes away: scripts/db/verify-runtime-role.test.ts). One SQL source, shared
+ * verbatim with the migration.
  */
 import { readFileSync } from 'node:fs';
 import { Client } from 'pg';
@@ -157,7 +157,7 @@ describe('#5212 A5: the catalog', () => {
   });
 });
 
-describe('#5212 A6 and expand-safety', () => {
+describe('#5212 A6 and the owner', () => {
   it('a hard delete of a user still cascades its user_merges rows', async () => {
     await inTx(async () => {
       await pg.query(`INSERT INTO user_merges (source_user_id, target_user_id) VALUES ($1, $2)`, [s, t]);
@@ -166,7 +166,7 @@ describe('#5212 A6 and expand-safety', () => {
     });
   });
 
-  it('the previous image\'s direct INSERT into user_merges still works (grants unchanged: this is the expand step)', async () => {
+  it('the owner can still insert into user_merges directly (a single-role install runs as the owner)', async () => {
     await inTx(async () => {
       await pg.query(`INSERT INTO user_merges (source_user_id, target_user_id) VALUES ($1, $2)`, [s, t]);
       expect((await pg.query('SELECT count(*)::int AS n FROM user_merges')).rows[0].n).toBe(1);
