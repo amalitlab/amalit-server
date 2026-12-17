@@ -13,8 +13,6 @@ import * as locValidation from '../lib/validateLoc.js';
 import * as urnValidation from '../../../shared/lib/urn.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
-
 let mcp: ReturnType<typeof createTestableMcpServer>;
 let server: Server;
 let baseUrl: string;
