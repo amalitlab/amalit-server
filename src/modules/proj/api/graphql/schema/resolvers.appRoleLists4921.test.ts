@@ -11,7 +11,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
-import { DISABLED_TEAM_TOOLS } from '../../../../../composition/mcp/disabledTools.js';
+import { DISABLED_TEAM_TOOLS } from '../../../../../shared/mcp/disabledTools.js';
 import { mcpRoleListArgs, registerAgentTaskTools } from '../../../mcp/agentTaskTools.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
@@ -188,9 +188,20 @@ describe('#4921 slice A: the App role lists, one per purpose, empty by default, 
   });
 
   it('registerRolePick does not read App role lists yet', async () => {
-    const { readFileSync } = await import('node:fs');
-    expect(readFileSync(new URL('../../../../team/api/graphql/schema/resolvers.registerRolePick.ts', import.meta.url), 'utf8'))
-      .not.toMatch(/defectLinkRoles|registerPickRoles|reviewWithdrawRoles|appRoleLists/);
+    // #6160 p24f3: driven, not a source-string check (a delegated read escaped it, a comment tripped it). A free,
+    // matchable worker holds the role the REGISTER_PICK list names, so a pick that consulted the list would
+    // return it; the answer must be the same before and after the list is set, and never that worker.
+    const w = await worker('triager');
+    const { loadWorkerWorkStates, matchable } = await import('../../../lib/agentTasks/matcher.js');
+    const states = await loadWorkerWorkStates(db as never, appId, new Date(), { bySession: true });
+    expect(states.some((s) => s.id === w && s.free && matchable(s)), 'the listed role has a pickable worker').toBe(true);
+    const pick = () => Q.registerRolePick({}, { appRef: appId, code: 'no.such.code' }, ctx(ownerId));
+    const before = await pick();
+    await setList('REGISTER_PICK', ['triager'], ctx(ownerId));
+    expect(await stored('REGISTER_PICK')).toEqual(['triager']);
+    const after = await pick();
+    expect(after).toEqual(before);
+    expect(after.entries).not.toContainEqual({ kind: 'WORKER', id: w });
   });
 });
 

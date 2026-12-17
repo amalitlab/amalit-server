@@ -11,9 +11,9 @@ import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 
 /**
- * The closed list. `host:operate` (#1709) is bound to one host: src/lib/hostOperations/hostKey.ts. `grant:read` (#5321,
+ * The closed list. `host:operate` (#1709) is bound to one host: src/modules/team/lib/hostOperations/hostKey.ts. `grant:read` (#5321,
  * hrn:node:hadronmemory.com:specs:cor:acl:140:02, Holger 2026-11-27 "Only keys whose scopes say so") lets a pure key read
- * through the `memory.read` grants its App holds: src/lib/grants/readGrant.ts.
+ * through the `memory.read` grants its App holds: src/modules/platform/lib/grants/readGrant.ts.
  */
 export const APP_KEY_SCOPES = ['attention:deliver', 'host:operate', 'grant:read'] as const;
 export type AppKeyScopeName = (typeof APP_KEY_SCOPES)[number];
@@ -33,10 +33,8 @@ export const isAppKeyScope = (v: unknown): v is AppKeyScopeName =>
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
-/** The calling App key, or null for anyone else. Pure: a person's active-App selection sets `appId` too, so `appKeyId` decides. */
-export function appKeyCaller(ctx: { appKeyId?: string; appId?: string; userId?: string }): { appKeyId: string; appId: string } | null {
-  return ctx.appKeyId && ctx.appId && !ctx.userId ? { appKeyId: ctx.appKeyId, appId: ctx.appId } : null;
-}
+/** The calling App key, or null for anyone else (#6153: defined in `auth`, re-exported here for the callers above it). */
+export { appKeyCaller } from '../../../auth/lib/auth/appKeyCaller.js';
 
 const refuse = (code: string, message: string): never => {
   throw new GraphQLError(message, { extensions: { code } });

@@ -37,12 +37,12 @@ import { hadronRecordContentValidation } from '../lib/runner/tools/contentValida
 import { hadronSendSms } from '../lib/runner/tools/smsTools.js';
 import { hadronSendEmail } from '../lib/runner/tools/emailTools.js';
 import { webPollStart, webPollCancel, webPollList } from '../lib/runner/tools/webPollTools.js';
-import { githubIssueSnapshot } from '../../../tools/gh/lib/runner/tools/githubTools.js';
+import { githubIssueSnapshot } from '../../../composition/lib/runner/tools/githubTools.js';
 import { hadronTeamSnapshot } from '../../proj/lib/runner/tools/teamSnapshotTools.js';
 import { billableAccountOfRun } from '../../billing/lib/metering/billableAccount.js';
 import { hasAppRelationship } from '../lib/auth/appRelationship.js';
 import { composeAppRunUrn } from '../lib/entityRef/appRunRef.js';
-import { mergeUsers } from '../../../shared/test/mergeConsent.js';
+import { mergeUsers } from '../../auth/test/mergeConsent.js';
 import { deleteUserAccount } from '../../auth/controller/operations/deleteUser.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';

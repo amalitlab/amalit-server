@@ -1,4 +1,7 @@
-/** Platform-owned owner-root hooks (#6161), run after the core memory handler in the same transaction. */
+/**
+ * The handlers `platform` registers for `auth`'s owner-root hooks (#6161): the Agents, the Apps, and the node URNs that
+ * schedules, webhooks and poll bindings store. `core`'s handlers move the memories first, in the same transaction.
+ */
 import type { Prisma } from '../../../generated/prisma/index.js';
 import { isOrganizationRootRenamed, type OwnerRootRenamed, type UsersMerged } from '../../auth/lib/hooks/ownerRoot.js';
 import { mergePlatformOwnerUrns } from './mergeOwnerNamespacedUrns.js';

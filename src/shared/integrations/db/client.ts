@@ -1,9 +1,10 @@
 import { poolDatasourceUrl } from './poolUrl.js';
-import { workerReferenceError } from '../../../modules/platform/lib/workerReferenceError.js';
+import { dbClientNeeds } from './needs.js';
 import { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { generateId } from '../../lib/id.js';
+import { faultRequestId, logInternalFault } from '../../lib/internalFault.js';
 import { currentActor } from '../../lib/requestActor.js';
-import { ATTRIBUTED_NODE_FIELDS } from '../../../modules/core/lib/nodeRevisionSnapshot.js';
+import { currentTaskUsed } from '../../lib/taskUsedScope.js';
 
 /**
  * #455: the models the id hooks below must leave alone, because they have no
@@ -51,7 +52,8 @@ type NodeData = Record<string, unknown>;
  *
  *   - A create records its creator. A request with no actor leaves the
  *     columns at their null default.
- *   - An update that touches an authored field (ATTRIBUTED_NODE_FIELDS)
+ *   - An update that touches an authored field (`core` says which, through
+ *     the slot `authoredNodeFields` of `needs.ts`)
  *     records its editor, and CLEARS a previous one when no actor is behind
  *     it, so `updatedBy*` always describes the LAST AUTHORED edit. (Not the
  *     `updatedAt` clock, which operational writes also advance.)
@@ -62,6 +64,8 @@ function stampNodeCreate(data: NodeData): void {
   const actor = currentActor();
   if (!('createdByWorkerId' in data)) data.createdByWorkerId = actor.workerId;
   if (!('createdByAgentId' in data)) data.createdByAgentId = actor.agentId;
+  // #6360: a new node, a copy included, starts with this write's own claim.
+  stampTaskUsed(data);
 }
 
 function stampNodeUpdate(data: NodeData): void {
@@ -69,12 +73,22 @@ function stampNodeUpdate(data: NodeData): void {
   if (data.deletedAt != null && !(typeof data.deletedAt === 'object' && 'set' in data.deletedAt && data.deletedAt.set == null)) {
     data.embeddingTruncatedChunks = null;
   }
-  if (!Object.keys(data).some((key) => ATTRIBUTED_NODE_FIELDS.has(key))) return;
+  const authored = dbClientNeeds.use('authoredNodeFields')();
+  if (!Object.keys(data).some((key) => authored.has(key))) return;
   const actor = currentActor();
   if (!('updatedByWorkerId' in data)) data.updatedByWorkerId = actor.workerId;
   if (!('updatedByAgentId' in data)) data.updatedByAgentId = actor.agentId;
   // #2176: the User behind the edit, stamped with the Worker / Agent so a clear is a clear for all three.
   if (!('updatedByUserId' in data)) data.updatedByUserId = actor.userId ?? null;
+  // #6360: the claim is per write and never carried, so an authored write with none clears it.
+  stampTaskUsed(data);
+}
+
+function stampTaskUsed(data: NodeData): void {
+  const claim = currentTaskUsed();
+  if (!('updatedUsing' in data)) data.updatedUsing = claim.updatedUsing;
+  if (!('updatedUsingRevision' in data)) data.updatedUsingRevision = claim.updatedUsingRevision;
+  if (!('updatedUsingReason' in data)) data.updatedUsingReason = claim.updatedUsingReason;
 }
 
 /**
@@ -122,6 +136,28 @@ const eachData = (data: unknown, stamp: (d: NodeData) => void): void => {
   if (Array.isArray(data)) for (const row of data) stamp(row as NodeData);
   else if (data && typeof data === 'object') stamp(data as NodeData);
 };
+
+/**
+ * Refuses a process that did not load the composition, at the statement it is about to run. Both slots of the client's
+ * register are required, so reading one of them is the whole check; the value is not needed here.
+ */
+function assertDbClientComposed(): void {
+  dbClientNeeds.use('authoredNodeFields');
+}
+
+/**
+ * #6364 (cor:api:260:01): the refusal the filler names for a database error, or null. A filler that throws answers
+ * null, so the database's own error passes unchanged and a typed mapping further up still applies; the filler's fault
+ * goes to the server log only.
+ */
+function refusalFor(refusalOf: (error: unknown) => Error | null, error: unknown): Error | null {
+  try {
+    return refusalOf(error);
+  } catch (fault) {
+    logInternalFault('db', 'refusalOfDatabaseError', faultRequestId(), fault);
+    return null;
+  }
+}
 
 /**
  * Extended Prisma client that auto-generates UUIDv7 IDs (no dashes) for every
@@ -195,10 +231,14 @@ export const db = basePrisma.$extends({
   },
 }).$extends({
   query: {
-    // Model and raw-query writes share the same typed trigger-error boundary.
+    // Model and raw-query writes share the same typed trigger-error boundary. Both slots are read BEFORE the
+    // statement runs (`needs.ts`): a process that did not load the composition is refused here, at its first
+    // statement, and never later, where the refusal would stand in for the database's own error.
     async $allOperations({ args, query }) {
+      assertDbClientComposed();
+      const refusalOf = dbClientNeeds.use('refusalOfDatabaseError');
       try { return await query(args); }
-      catch (error) { throw workerReferenceError(error) ?? error; }
+      catch (error) { throw refusalFor(refusalOf, error) ?? error; }
     },
   },
 }) as unknown as PrismaClient;

@@ -4,16 +4,17 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runContext } from '../../../jobs/appRunDeps.js';
-import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { nodeQueries } from '../../../../core/api/graphql/schema/resolvers.query.node.js';
 import { getAccessibleMemoryIds } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { emitNodeUrnV2 } from '../../../../core/lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { hadronFindNodes } from './memorySearchTools.js';
 import { hadronReadNode } from './nodeTools.js';
 import type { RunToolContext } from './types.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-const Q = resolvers.Query as unknown as { findNodes: (...args: any[]) => Promise<any> };
+// The map the tool calls (core's own, #6877): a stand-in for the engine goes on it, not on the composed map.
+const Q = nodeQueries as unknown as { findNodes: (...args: any[]) => Promise<any> };
 let orgId: string, otherOrgId: string, userId: string, otherUserId: string, appId: string, agentId: string;
 let memories: Record<string, { id: string; urn: string }>;
 const queryText = 'orchard';
@@ -89,7 +90,8 @@ describe('#632 real principal access matrix', () => {
       expect(actual.hits.map(h => h.urn)).toContain(emitNodeUrnV2(memories.mine.urn, 'mine'));
       const broad = await Q.findNodes({}, { query: queryText, mode: 'keyword', limit: 30 }, c.principal);
       expect(broad.hits.some((h: any) => h.node.memoryId === memories.subscribed.id)).toBe(true);
-      expect(broad.hits.some((h: any) => h.node.memoryId === memories['foreign-public'].id)).toBe(true);
+      // #470: a broad search leaves out a PUBLIC memory the caller has no tie to (a subscription is a tie).
+      expect(broad.hits.some((h: any) => h.node.memoryId === memories['foreign-public'].id)).toBe(false);
     } else {
       expect(actual.hits.map(h => h.urn)).not.toContain(emitNodeUrnV2(memories['org-only'].urn, 'org-only'));
       expect(actual.hits.map(h => h.urn)).not.toContain(emitNodeUrnV2(memories.attached.urn, 'attached')); // an item is a limit, never a grant (#1376)

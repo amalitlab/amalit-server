@@ -15,9 +15,9 @@
 import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import { roleIsOrDescendsFrom } from '../../../core/lib/governedRole.js';
-import { QUESTION_ROLE, QUESTION_FAMILY_WHERE, memoryHoldsQuestions, questionContainedError } from '../../../core/lib/questionContainment.js';
-export { QUESTION_ROLE, QUESTION_FAMILY_WHERE, memoryHoldsQuestions, questionContainedError } from '../../../core/lib/questionContainment.js';
 
+/** Role of a question node. */
+export const QUESTION_ROLE = 'question';
 /** Role of a question log node (the only sub-role in v1, Q4). */
 export const QUESTION_LOG_ROLE = 'question.log';
 
@@ -64,7 +64,26 @@ export function questionError(
   return new GraphQLError(message, { extensions: { ...extensions, code } });
 }
 
+/**
+ * §3.2 — the refusal for an operation on an ordinary node or a memory that
+ * CONTAINS a question or a log: deleting, moving or merging it would erase
+ * question history or change a citation. `what` names the operation.
+ */
+export function questionContainedError(what: string, codes: string[] = []): GraphQLError {
+  return questionError(
+    'QUESTION_CONTAINED',
+    `${what} is refused: it would delete, move or merge a question or a question log. ` +
+      'Questions are never deleted or moved; a question is withdrawn through its own operation.',
+    codes.length > 0 ? { questionLocs: codes.slice(0, 50) } : {},
+  );
+}
+
 type Db = Pick<Prisma.TransactionClient, 'node'>;
+
+/** Prisma predicate for a node in the question family (question or log). */
+export const QUESTION_FAMILY_WHERE: Prisma.NodeWhereInput = {
+  OR: [{ role: QUESTION_ROLE }, { role: { startsWith: `${QUESTION_ROLE}.` } }],
+};
 
 /**
  * Prisma predicate for every node OUTSIDE the question family. Not a bare
@@ -104,6 +123,12 @@ export async function questionFamilyUnder(
     select: { id: true, loc: true },
     take: 50,
   });
+}
+
+/** Whether `memoryId` holds any question-family node (live or not). */
+export async function memoryHoldsQuestions(db: Db, memoryId: string): Promise<boolean> {
+  const row = await db.node.findFirst({ where: { memoryId, ...QUESTION_FAMILY_WHERE }, select: { id: true } });
+  return row != null;
 }
 
 /** Whether `memoryId` holds a question LOG (the §3.2 / §5.4 container checks). */

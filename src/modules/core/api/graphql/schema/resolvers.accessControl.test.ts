@@ -5,10 +5,10 @@ import {
   cleanDb,
   createDbOrgAndGraph,
   createDbNode,
-  createDbAppWithKey,
   createDbAppAgent,
   createDbAppMember,
 } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { buildSchema } from 'graphql';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
@@ -175,9 +175,10 @@ describe('findNodes access control', () => {
     expect(nodes).toHaveLength(0);
   });
 
-  it('unauthenticated sees only public memory nodes', async () => {
+  it('unauthenticated sees public memory nodes only when the search names the memory (#470)', async () => {
     await db.memory.update({ where: { id: graphB.id }, data: { visibility: 'PUBLIC' } });
-    const nodes = await listNodes({}, ctx());
+    expect(await listNodes({}, ctx())).toHaveLength(0); // an unscoped search leaves out unrelated public memories
+    const nodes = await listNodes({ filter: { memoryRefs: [graphB.id] } }, ctx());
     expect(nodes).toHaveLength(1);
     expect(nodes[0].loc).toBe('org-b.repo.nodeB');
   });

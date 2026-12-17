@@ -67,7 +67,7 @@ describe('Query.memory(id:) — PUBLIC visibility (issue #362)', () => {
 
   it('lockstep check: the same outsider can also read the PUBLIC memory\'s nodes', async () => {
     await db.node.create({ data: { id: generateId(), memoryId: publicMem.id, loc: 'pub-node', name: 'Pub' } });
-    const nodes = await listNodes({ filter: { memoryIds: [publicMem.id] } }, asOutsider());
+    const nodes = await listNodes({ filter: { memoryRefs: [publicMem.id] } }, asOutsider()); // #470: a search that names the memory still searches it
     expect(nodes.map((n: any) => n.loc)).toContain('pub-node');
   });
 

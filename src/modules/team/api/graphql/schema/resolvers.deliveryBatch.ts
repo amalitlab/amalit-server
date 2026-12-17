@@ -7,7 +7,7 @@
 // host read writes a host-key use row (action 'deliver') in that same transaction. R57 self calls use the validated
 // session's own worker, recheck ownership/liveness in the transaction, and record reads in app_log instead.
 //
-// The batch is DERIVED (src/lib/tickers/deliveryBatch.ts); its id is a signed proof (src/lib/tickers/batchProof.ts).
+// The batch is DERIVED (src/modules/team/lib/tickers/deliveryBatch.ts); its id is a signed proof (src/modules/team/lib/tickers/wakeProof.ts).
 
 import { recordHostDeliveryAck } from '../../../lib/agentTasks/hostDelivery.js';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
@@ -19,13 +19,13 @@ import { isSessionLive, loadLastEventBySession } from '../../../../platform/lib/
 import { loadApp, taskError, type TaskApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
-import { isAppRefResolutionFailure } from '../../../../platform/lib/auth/workerRead.js';
+import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { resolveWorkerRef } from '../../../../platform/lib/entityRef/workerRef.js';
 import { appKeyCaller, refuseSessionBound, requireKeyScope } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { recordNoTeamChannelMiss, stampTeamChannelChecks } from '../../../../platform/lib/channelReadState.js';
 import { keyHostId, recordHostKeyUse, recordHostKeyUseApart, type HostKey } from '../../../lib/hostOperations/hostKey.js';
-import { liveCaller } from '../../../lib/tickers/liveCaller.js';
+import { liveCaller } from '../../../../auth/lib/auth/liveCaller.js';
 import { batchProofPayload, loadDeliveryBatches, loadDeliveryChannelPolicy } from '../../../lib/tickers/deliveryBatch.js';
 import { signBatchProof, type BatchProof } from '../../../lib/tickers/wakeProof.js';
 import { acknowledgeBatchProofs, type BatchAck, type BatchThrough } from '../../../lib/tickers/acknowledge.js';

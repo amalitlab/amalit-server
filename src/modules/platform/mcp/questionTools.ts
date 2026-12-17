@@ -16,11 +16,12 @@
  */
 import { z } from 'zod';
 import { GraphQLError } from 'graphql';
-import type { HadronMcpServer as McpServer } from '../../../composition/mcp/hadronMcpServer.js';
+import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
 import { mcpDelegatedPrincipal } from '../../auth/mcp/requestSession.js';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { questionFieldResolvers, type QuestionView, type QuestionLogView } from '../api/graphql/schema/resolvers.questions.js';
+import { resolverView } from '../../../shared/mcp/resolverView.js';
+import { type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import { questionFieldResolvers, questionMutations, questionQueries, type QuestionView, type QuestionLogView } from '../api/graphql/schema/resolvers.questions.js';
 import { isTrustedRefusal } from '../../../composition/api/graphql/formatError.js';
 import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import { AmbiguousLegacyUrnError } from '../../../shared/lib/entityRef/errors.js';
@@ -31,18 +32,20 @@ import { refusalText } from '../../../shared/lib/refEcho.js';
 
 type Resolver<A, R> = (parent: unknown, args: A, ctx: Context) => Promise<R>;
 type Input = Record<string, unknown>;
-const Q = resolvers.Query as unknown as {
+// Platform's own resolver maps: the same functions the composed GraphQL map serves (#6153, pinned in
+// src/composition/test/mcpToolsOwnResolvers6870.test.ts).
+const Q = resolverView<{
   questionLogs: Resolver<{ appRef?: string | null; memoryRef?: string | null }, QuestionLogView[]>;
   question: Resolver<{ ref?: string | null; code?: string | null; logRef?: string | null }, QuestionView | null>;
   questions: Resolver<Input, { items: QuestionView[]; total: number }>;
-};
-const M = resolvers.Mutation as unknown as {
+}>()(questionQueries);
+const M = resolverView<{
   askQuestion: Resolver<{ logRef: string; input: Input }, QuestionView>;
   amendQuestion: Resolver<{ ref: string; input: Input; expectedRevision: number; reason: string }, QuestionView>;
   withdrawQuestion: Resolver<{ ref: string; reason: string; expectedRevision: number }, QuestionView>;
   answerQuestion: Resolver<{ ref: string; input: Input; expectedRevision: number }, QuestionView>;
   retractQuestionAnswer: Resolver<{ ref: string; expectedRevision: number; reason?: string | null; via?: string | null }, QuestionView>;
-};
+}>()(questionMutations);
 const F = questionFieldResolvers.Question as unknown as Record<string, (v: QuestionView, a: unknown, ctx: Context) => unknown>;
 const L = questionFieldResolvers.QuestionLog as unknown as Record<string, (v: QuestionLogView, a: unknown, ctx: Context) => unknown>;
 

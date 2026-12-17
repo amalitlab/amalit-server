@@ -36,9 +36,8 @@
 import { Prisma } from '../../../generated/prisma/index.js';
 import { mintLocalSlug } from '../../core/lib/mintLocalSlug.js';
 import { recordUrnRename } from '../../core/lib/urnAlias.js';
+import { mergeMemoryOwnerUrns, rerootDeadRow, slugOf } from '../../core/lib/mergeMemoryOwnerUrns.js';
 import { aliasedAmong } from './derivedSlugProbes.js';
-import { isSerializationFailure } from '../../../shared/lib/agentTasks/serializationFailure.js';
-import { mergeMemoryOwnerUrns } from '../../core/lib/mergeMemoryOwnerUrns6161.js';
 
 export interface MergeOwnerUrnsArgs {
   sourceUserId: string;
@@ -54,29 +53,28 @@ export interface MergeOwnerUrnsArgs {
   sourceHandle: string | null;
 }
 
-/**
- * #709: the Prisma codes a dead row's re-root may be refused with, leaving that row un-rooted: a unique violation
- * (P2002) or a failed constraint (P2004). Every other error aborts the merge.
- */
-const REFUSABLE_CODES = new Set(['P2002', 'P2004']);
-
-function slugOf(urn: string): string {
-  const colon = urn.indexOf(':');
-  return colon >= 0 ? urn.slice(colon + 1) : urn;
-}
-
 /** Escape POSIX-regex metacharacters in a dynamic URN atom (a slug may legally
  *  contain `.`), keeping the `^`-anchored entry_node_urn rewrite precise. */
 function reEscape(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** Platform half (#6161); `memRemap` is the core handler's transaction-local result. */
-export async function mergePlatformOwnerUrns(tx: Prisma.TransactionClient, { sourceUserId, targetUserId, targetHandle, sourceHandle }: MergeOwnerUrnsArgs, memRemap: ReadonlyArray<readonly [string, string]>): Promise<void> {
+/**
+ * The Agent, App and durable node-reference half (#6161). `core`'s `mergeMemoryOwnerUrns` runs first; `memRemap` is what
+ * it returned.
+ */
+export async function mergePlatformOwnerUrns(
+  tx: Prisma.TransactionClient,
+  { sourceUserId, targetUserId, targetHandle, sourceHandle }: MergeOwnerUrnsArgs,
+  memRemap: ReadonlyArray<readonly [string, string]>,
+): Promise<void> {
   const newRoot = targetHandle;
   const authorRoot = sourceHandle ?? newRoot;
-  const forwarded = (entityType: 'AGENT' | 'APP') => async (u: string) => (await aliasedAmong(tx, entityType, [u])).length > 0;
+  // #5667: every target address is derived, so it skips an address an alias still forwards (cor:urn:030:01 rule 2).
+  const forwarded = (entityType: 'AGENT' | 'APP') => async (u: string) =>
+    (await aliasedAmong(tx, entityType, [u])).length > 0;
   const forwardedAgent = forwarded('AGENT'), forwardedApp = forwarded('APP');
+
   // ── Agents ───────────────────────────────────────────────────────────────
   const agents = await tx.agent.findMany({
     where: { ownerUserId: sourceUserId, deletedAt: null },
@@ -148,35 +146,19 @@ export async function mergePlatformOwnerUrns(tx: Prisma.TransactionClient, { sou
       newUrn,
     });
   }
-  const rerootDead = async (
-    entityType: 'MEMORY' | 'AGENT' | 'APP',
-    row: { id: string; urn: string },
-    isTaken: (urn: string) => Promise<boolean>,
-    write: (newUrn: string) => Promise<unknown>,
-  ): Promise<string | null> => {
-    const { urn: newUrn } = await mintLocalSlug({ root: newRoot, desiredSlug: slugOf(row.urn), authorRoot, isTaken });
-    await tx.$executeRawUnsafe('SAVEPOINT merge_dead_reroot');
-    try {
-      await write(newUrn);
-      await recordUrnRename(tx, { entityType, entityId: row.id, oldUrn: row.urn, newUrn });
-      await tx.$executeRawUnsafe('RELEASE SAVEPOINT merge_dead_reroot');
-      return newUrn;
-    } catch (e) {
-      if (!(e instanceof Prisma.PrismaClientKnownRequestError) || isSerializationFailure(e) || !REFUSABLE_CODES.has(e.code)) throw e;
-      await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT merge_dead_reroot');
-      console.warn(JSON.stringify({ event: 'merge.dead_reroot_refused', entityType, entityId: row.id, code: e.code }));
-      return null;
-    }
-  };
+
+  // ── Dead Agents and Apps (#709) ─────────────────────────────────────────
+  // The rules for dead rows are stated on `core`'s dead-memory pass. AFTER the live loops; minted around EVERY holder.
   const anyAgentAt = async (u: string) => Boolean(await tx.agent.findFirst({ where: { urn: u }, select: { id: true } })) || forwardedAgent(u);
   const anyAppAt = async (u: string) => Boolean(await tx.app.findFirst({ where: { urn: u }, select: { id: true } })) || forwardedApp(u);
+
   // A dead agent with install memories is re-rooted like any other: an install memory pairs with its agent by id
   // (`installOfAgentId`), and its own address was minted once, independent of the agent's URN (cor:agt:040:06).
   const deadAgents = await tx.agent.findMany({
     where: { ownerUserId: sourceUserId, deletedAt: { not: null } }, select: { id: true, urn: true }, orderBy: { id: 'asc' },
   });
   for (const a of deadAgents) {
-    await rerootDead('AGENT', a, anyAgentAt, (urn) =>
+    await rerootDeadRow(tx, { newRoot, authorRoot }, 'AGENT', a, anyAgentAt, (urn) =>
       tx.agent.update({ where: { id: a.id }, data: { urn, ownerUserId: targetUserId, legacyUrn: a.urn } }));
   }
   const deadApps = await tx.app.findMany({
@@ -184,9 +166,10 @@ export async function mergePlatformOwnerUrns(tx: Prisma.TransactionClient, { sou
     select: { id: true, urn: true }, orderBy: { id: 'asc' },
   });
   for (const app of deadApps) {
-    await rerootDead('APP', app, anyAppAt, (urn) =>
+    await rerootDeadRow(tx, { newRoot, authorRoot }, 'APP', app, anyAppAt, (urn) =>
       tx.app.update({ where: { id: app.id }, data: { urn, ownerUserId: targetUserId, legacyUrn: app.urn } }));
   }
+
   await tx.agent.updateMany({ where: { ownerUserId: sourceUserId }, data: { ownerUserId: targetUserId } });
   await tx.app.updateMany({ where: { ownerUserId: sourceUserId }, data: { ownerUserId: targetUserId } });
 
@@ -214,11 +197,17 @@ export async function mergePlatformOwnerUrns(tx: Prisma.TransactionClient, { sou
       UPDATE webfetch_poll_bindings SET entry_node_urn = regexp_replace(entry_node_urn, ${pattern}, ${replacement})
       WHERE entry_node_urn ~ ${pattern}`;
   }
-
 }
 
-/** Compatibility for direct callers: run both halves in the same transaction. */
-export async function mergeOwnerNamespacedUrns(tx: Prisma.TransactionClient, args: MergeOwnerUrnsArgs): Promise<void> {
-  const remap = await mergeMemoryOwnerUrns(tx, args);
-  await mergePlatformOwnerUrns(tx, args, remap);
+/**
+ * Re-own and re-root the source user's owner-namespaced App / Agent / Memory
+ * rows onto the target's handle, re-minting any slug that would collide with a
+ * live target resource, and rewrite durable node-URN references accordingly.
+ */
+export async function mergeOwnerNamespacedUrns(
+  tx: Prisma.TransactionClient,
+  args: MergeOwnerUrnsArgs,
+): Promise<void> {
+  const memRemap = await mergeMemoryOwnerUrns(tx, args);
+  await mergePlatformOwnerUrns(tx, args, memRemap);
 }

@@ -14,8 +14,8 @@ import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { db } from '../../shared/integrations/db/client.js';
 import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../modules/auth/middleware/auth.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../shared/test/startServerFixture.js';
-import { approvedMergeProof } from '../../shared/test/mergeConsent.js';
+import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixture.js';
+import { approvedMergeProof } from '../../modules/auth/test/mergeConsent.js';
 import { mergeUsers } from '../../modules/auth/controller/operations/mergeUsers.js';
 
 vi.mock('../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));

@@ -20,12 +20,16 @@
  * location instead of rewriting them.
  */
 
-/** One loc atom (validateLoc's spec 021 charset and 64-character cap). */
-const ATOM = '[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9])?';
+import { URN_ATOM as ATOM, URN_SEP as SEP } from '../../core/lib/nodeUrnTokens.js';
+import MarkdownIt from 'markdown-it';
+
+const wikilinkMarkdown = new MarkdownIt();
+
+// The mint's own scan of node URNs is `core`'s (#6153: minting is a feature of `core`); re-exported for the scans here.
+export { SCANNED_FIELDS, findNodeUrnTokens, foreignNodeUrn, type ScannedField } from '../../core/lib/nodeUrnTokens.js';
+
 /** A loc: atoms joined by single colons. */
 const LOC = `${ATOM}(?::${ATOM})*`;
-/** Separator between URN parts: canonical `::` or legacy `:`. */
-const SEP = '(?:::|:)';
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -188,25 +192,95 @@ export function findTextCitations(
   return out;
 }
 
-/** The text fields a corpus scan reads. `data`/`properties` (JSON) are not text. */
-export const SCANNED_FIELDS = ['name', 'description', 'abstract', 'content'] as const;
-export type ScannedField = (typeof SCANNED_FIELDS)[number];
+/** A wikilink as written, with its target and offsets in the source field. */
+export interface WikilinkMatch { start: number; end: number; text: string; target: string }
 
 /**
- * #1594 — every explicitly prefixed node URN (`hrn:node:` / `urn:node:`, any
- * case) `text` contains, as written, deduplicated, in order. Unlike
- * `corpusReferencePattern` this is not anchored on a known memory: it finds
- * candidates for a CALLER-GATED resolver (`resolveNodeRefForCaller`) that owns
- * the org/memory/loc split, which the grammar cannot make without the
- * database. A bare `org:memory:loc` has no prefix and is deliberately not
- * matched: it cannot be told apart from hostnames, ratios and other prose.
- * Atoms end in an alphanumeric, so trailing `.`, `)` or `,` are never taken.
+ * Wikilinks outside fenced blocks and paired inline-code spans. Offsets are
+ * retained so the read-side scan can suppress a duplicate URN in a link target.
+ * This finder is deliberately separate from findCorpusReferences: renumber's
+ * rewrite and bare-text report must keep their existing behavior in slice 1.
  */
-const NODE_URN_TOKEN = new RegExp(
-  `(?<![A-Za-z0-9._:-])(?:[Hh][Rr][Nn]|[Uu][Rr][Nn]):[Nn][Oo][Dd][Ee]:${ATOM}(?:${SEP}${ATOM})+(?![A-Za-z0-9_-]|:[A-Za-z0-9])`,
-  'g',
-);
-export function findNodeUrnTokens(text: string | null | undefined): string[] {
-  if (!text) return [];
-  return [...new Set(text.match(NODE_URN_TOKEN) ?? [])];
+export function findWikilinks(text: string | null | undefined): WikilinkMatch[] {
+  if (!text || !text.includes('[[')) return [];
+  const masked = text.split('');
+  const segments: Array<[number, number]> = [];
+  // Token line maps are computed after Markdown normalizes CRLF and CR to LF.
+  // Keep the original offsets while using the same logical line boundaries.
+  const lines = [...text.matchAll(/[^\r\n]*(?:\r\n|\r|\n|$)/g)]
+    .filter((match) => match[0].length > 0);
+  const fencedLines = new Set<number>();
+  const boundaries = new Set<number>([0, lines.length]);
+  const tableLines = new Set<number>();
+  for (const token of wikilinkMarkdown.parse(text, {})) {
+    if (!token.map) continue;
+    if (token.type === 'fence') {
+      for (let line = token.map[0]; line < token.map[1]; line++) fencedLines.add(line);
+    }
+    if (token.type === 'inline' || token.type === 'tr_open') {
+      boundaries.add(token.map[0]);
+      boundaries.add(token.map[1]);
+    }
+    if (token.type === 'tr_open') {
+      for (let line = token.map[0]; line < token.map[1]; line++) tableLines.add(line);
+    }
+  }
+  let start = 0;
+  for (let lineNumber = 0; lineNumber < lines.length; lineNumber++) {
+    const line = lines[lineNumber];
+    const offset = line.index!;
+    const end = offset + line[0].length;
+    if (boundaries.has(lineNumber) && start < offset) {
+      segments.push([start, offset]);
+      start = offset;
+    }
+    if (fencedLines.has(lineNumber)) {
+      if (start < offset) segments.push([start, offset]);
+      for (let i = offset; i < end; i++) if (masked[i] !== '\n' && masked[i] !== '\r') masked[i] = ' ';
+      start = end;
+    } else if (tableLines.has(lineNumber)) {
+      // Each table cell is its own inline block. An unescaped pipe is a
+      // delimiter even when it occurs between backticks in a table cell.
+      for (let i = offset; i < end; i++) if (text[i] === '|') {
+        let slashes = 0;
+        for (let j = i - 1; j >= offset && text[j] === '\\'; j--) slashes++;
+        if (slashes % 2 === 0) {
+          if (start < i) segments.push([start, i]);
+          start = i + 1;
+        }
+      }
+    }
+  }
+  if (start < text.length) segments.push([start, text.length]);
+  // Code spans may cross a line but never an inline block boundary. Pair
+  // complete backtick runs of equal length; an unmatched run is literal.
+  for (const [from, to] of segments) {
+    const ticks = [...text.slice(from, to).matchAll(/`+/g)];
+    const next = new Array<number>(ticks.length).fill(-1);
+    const nextByLength = new Map<number, number>();
+    for (let i = ticks.length - 1; i >= 0; i--) {
+      const length = ticks[i][0].length;
+      next[i] = nextByLength.get(length) ?? -1;
+      nextByLength.set(length, i);
+    }
+    for (let i = 0; i < ticks.length; i++) {
+      // A backslash escapes an opening delimiter in Markdown; inside a code
+      // span, however, backslashes are literal and do not escape its closer.
+      let backslashes = 0;
+      for (let k = ticks[i].index! - 1; k >= 0 && text[from + k] === '\\'; k--) backslashes++;
+      if (backslashes % 2) continue;
+      const close = next[i];
+      if (close < 0) continue;
+      const end = from + ticks[close].index! + ticks[close][0].length;
+      for (let k = from + ticks[i].index!; k < end; k++) if (masked[k] !== '\n') masked[k] = ' ';
+      i = close;
+    }
+  }
+  const result: WikilinkMatch[] = [];
+  const pattern = /\[\[([^\[\]|\n]+?)(?:\|([^\[\]\n]*))?\]\]/g;
+  for (const match of masked.join('').matchAll(pattern)) {
+    const start = match.index!;
+    result.push({ start, end: start + match[0].length, text: text.slice(start, start + match[0].length), target: match[1].trim() });
+  }
+  return result;
 }

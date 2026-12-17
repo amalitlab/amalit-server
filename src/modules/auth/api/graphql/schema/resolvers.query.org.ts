@@ -1,6 +1,11 @@
+import { authNeeds } from '../../../needs.js';
+import { requireRole } from '../../../lib/auth/platformRole.js';
+import { readApprovedUserMergeConsent, mergeConsentRequired } from '../../../lib/userMergeConsent.js';
+import { planUserMerge } from '../../../controller/operations/mergeUsersPlan.js';
+import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 // orgQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
 // Spec 049 Phase 3 — the search ladder's GraphQL entry + disclosure envelope.
-import { resolveOrgRef } from '../../../lib/entityRef/orgRef.js';
+import { isOrgRefResolutionFailure, resolveOrgRef } from '../../../lib/entityRef/orgRef.js';
 import { resolveUserRef } from '../../../lib/entityRef/userRef.js';
 import { UserNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { getMemberOrgIds } from '../../../lib/auth/memberOrgIds.js';
@@ -8,22 +13,70 @@ import { discoverableOrgWhere, publicReadableMemoryWhere } from '../../../lib/or
 import { orgRowToRef, agentRowToRef, memoryRowToRef } from './publicRefs.js';
 import { GraphQLError } from 'graphql';
 import { searchContains } from '../../../../../shared/integrations/db/provider.js';
-import {
-  type Context,
-  resolveOrgScope,
-  ORG_INCLUDE,
-} from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
+import type { AuthRequest } from '../../../lib/auth/authRequest.js';
+import { resolveOrgScope } from '../../../lib/auth/orgScope.js';
+import { ORG_OWN_INCLUDE } from './orgInclude.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 
 export const orgQueries = {
+    mergeUsersPreview: async (_: unknown, { input }: { input: { source: string; target: string; consentProof?: string | null } }, ctx: AuthRequest) => {
+      requireRole(ctx, 'ADMIN');
+      if (!ctx.userId || ctx.apiKeyId || ctx.appKeyId || ctx.sessionId || ctx.impersonation || ctx.appId)
+        throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
+      const consent = await readApprovedUserMergeConsent(ctx.db, input.consentProof, ctx.userId);
+      const actor = await ctx.db.user.findUnique({ where: { id: ctx.userId } });
+      if (!actor || actor.deletedAt || !actor.roles.some(r => r === 'ADMIN' || r === 'OWNER'))
+        throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
+      let sourceId: string, targetId: string;
+      try {
+        [sourceId, targetId] = (await Promise.all([
+          resolveUserRef(ctx.db, input.source), resolveUserRef(ctx.db, input.target),
+        ])).map(u => u.id);
+      } catch (e) {
+        if (e instanceof UserNotFoundError || e instanceof UrnNotQualifiedError) throw mergeConsentRequired();
+        throw e;
+      }
+      if (sourceId !== consent.sourceUserId || targetId !== consent.targetUserId || sourceId === targetId) throw mergeConsentRequired();
+      const [source, target] = await Promise.all([
+        ctx.db.user.findUnique({ where: { id: sourceId } }), ctx.db.user.findUnique({ where: { id: targetId } }),
+      ]);
+      if (!source || source.deletedAt || !target || target.deletedAt) throw mergeConsentRequired();
+      const plan = planUserMerge(source, target);
+      const [passkeys, alarmCount, platformCollisions, orgCollisions, credentialCounts] = await Promise.all([
+        ctx.db.passkeyCredential.count({ where: { ownerId: sourceId, revokedAt: null } }),
+        authNeeds.use('userMergeOpenAlarmCount')(ctx.db, sourceId, targetId),
+        authNeeds.use('userMergeCollisions')(ctx, sourceId, targetId),
+        ctx.db.$queryRaw<{ kind: string; resourceId: string; rule: string }[]>`
+          SELECT 'organization' AS kind, s.organization_id AS "resourceId", 'strongest-live-role-and-invite' AS rule
+            FROM org_members s JOIN org_members t ON t.organization_id = s.organization_id
+            JOIN organizations o ON o.id = s.organization_id AND o.deleted_at IS NULL
+            WHERE s.user_id = ${sourceId} AND t.user_id = ${targetId}`,
+        ctx.db.$queryRaw<{ signIns: number; apiKeys: number; authCodes: number; handoffCodes: number }[]>`
+          SELECT (SELECT count(*)::int FROM sign_ins WHERE user_id = ${sourceId} AND ended_at IS NULL) AS "signIns",
+                 (SELECT count(*)::int FROM user_api_keys WHERE user_id = ${sourceId} AND revoked_at IS NULL) AS "apiKeys",
+                 (SELECT count(*)::int FROM auth_codes WHERE user_id = ${sourceId} AND (sign_in_id IS NOT NULL OR redeemed_at IS NULL)) AS "authCodes",
+                 (SELECT count(*)::int FROM auth_handoff_codes WHERE user_id = ${sourceId} AND (sign_in_id IS NOT NULL OR redeemed_at IS NULL)) AS "handoffCodes"`,
+      ]);
+      const blockers = [
+        ...(passkeys ? [{ code: 'MERGE_SOURCE_HAS_PASSKEYS', count: passkeys }] : []),
+        ...(alarmCount ? [{ code: 'MERGE_USER_IN_OPEN_ALARMS', count: alarmCount }] : []),
+      ];
+      await readApprovedUserMergeConsent(ctx.db, input.consentProof, ctx.userId);
+      return { source, target, fields: plan.fields, credentialsLost: [...plan.credentialsLost,
+          ...(credentialCounts[0].signIns ? ['signIns'] : []), ...(credentialCounts[0].apiKeys ? ['apiKeys'] : []),
+          ...(credentialCounts[0].authCodes ? ['authCodes'] : []), ...(credentialCounts[0].handoffCodes ? ['handoffCodes'] : [])],
+        credentialsGained: plan.credentialsGained, entitlements: [...orgCollisions, ...platformCollisions], blockers, targetRoles: target.roles,
+        credentialEffects: credentialCounts[0] };
+    },
     // #473 — the uniform single-user read. ref = PK or hrn:user:<handle>.
     // Gate mirrors resolveUrn's user branch: self, platform ADMIN/OWNER, or a
     // caller sharing ≥1 org with the target; everyone else gets null — denied
     // and missing indistinguishable, preserving #384's anti-enumeration
     // posture. PII fields stay gated by the User field resolvers.
-    user: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
+    user: async (_: unknown, { ref }: { ref: string }, ctx: AuthRequest) => {
       let id: string;
       try {
         ({ id } = await resolveUserRef(ctx.db, ref));
@@ -74,7 +127,7 @@ export const orgQueries = {
         limit?: number | null;
         offset?: number | null;
       },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       const take = clampListTake(limit);
       const skip = Math.max(0, offset ?? 0);
@@ -103,14 +156,20 @@ export const orgQueries = {
       // the enumeration path #384 closes — return an empty page instead.
       if (q === '') return { items: [], total: 0 };
 
+      // Prisma's `contains` and `insensitive` equality compile to ILIKE without escaping, so the
+      // query is escaped here: every arm matches the text as written (a substring of a public
+      // identifier, the whole email, a visible name) and a `%`, `_` or `\` in it is a character, not
+      // a pattern (hadron-internal#116; cor:acl:070:02, cor:acl:070:01). The `total` count reads the
+      // same `where`. The shared `searchContains` is left as it is: it is called elsewhere.
+      const literal = escapePrismaLikePattern(q);
       const viewerOrgIds = isPlatformAdmin
         ? []
         : await getMemberOrgIds(ctx.db, ctx.userId!, ctx.impersonation?.orgId);
       const nameMatch = isPlatformAdmin
-        ? searchContains('name', q)
+        ? searchContains('name', literal)
         : {
             AND: [
-              searchContains('name', q),
+              searchContains('name', literal),
               // target shares an org with the viewer (so the viewer may see the name)
               { memberships: { some: { organizationId: { in: viewerOrgIds }, deletedAt: null } } },
             ],
@@ -118,15 +177,15 @@ export const orgQueries = {
       return page({
         deletedAt: null,
         OR: [
-          searchContains('handle', q),
-          searchContains('githubUsername', q),
-          { email: { equals: q, mode: 'insensitive' } },
+          searchContains('handle', literal),
+          searchContains('githubUsername', literal),
+          { email: { equals: literal, mode: 'insensitive' } },
           nameMatch,
         ],
       });
     },
 
-    me: async (_: unknown, __: unknown, ctx: Context) => {
+    me: async (_: unknown, __: unknown, ctx: AuthRequest) => {
       if (!ctx.userId) return null;
       return ctx.db.user.findUnique({ where: { id: ctx.userId } });
     },
@@ -140,7 +199,7 @@ export const orgQueries = {
     // `credentialStatus`; MCP calls resolver functions directly and never executes this field, so a context without
     // a status can only be a plumbing fault, which this field answers as the internal error rather than guess (#3537
     // BLIND P2-3, decided).
-    authenticationStatus: async (_: unknown, __: unknown, ctx: Context) => {
+    authenticationStatus: async (_: unknown, __: unknown, ctx: AuthRequest) => {
       switch (ctx.credentialStatus) {
         case 'authenticated': return 'AUTHENTICATED';
         case 'refused': return 'REFUSED';
@@ -156,7 +215,7 @@ export const orgQueries = {
     // userId unset; we return null identically for revoked / never-existed /
     // malformed (no reason-leak). The `user` and `apiKey` fields resolve lazily
     // on the AuthContext type (resolvers.types.ts) from the ids threaded here.
-    authContext: async (_: unknown, __: unknown, ctx: Context) => {
+    authContext: async (_: unknown, __: unknown, ctx: AuthRequest) => {
       const principalType = ctx.appId ? 'APP' : ctx.userId ? 'USER' : null;
       if (!principalType) return null;
       return {
@@ -198,7 +257,7 @@ export const orgQueries = {
         limit?: number | null;
         offset?: number | null;
       },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       const take = clampListTake(limit);
       const skip = Math.max(0, offset ?? 0);
@@ -231,13 +290,13 @@ export const orgQueries = {
               orderBy: [{ name: 'asc' }, { id: 'asc' }],
               skip,
               take,
-              include: ORG_INCLUDE,
+              include: ORG_OWN_INCLUDE,
             }),
       ]);
       return { items, total };
     },
 
-    organization: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
+    organization: async (_: unknown, { ref }: { ref: string }, ctx: AuthRequest) => {
       // 007-entity-id-or-urn: ref may be ID, bare URN, or prefixed URN.
       const { id: resolvedId } = await resolveOrgRef(ctx.db, ref);
       const isAdmin = !!ctx.roles?.includes('ADMIN') || !!ctx.roles?.includes('OWNER');
@@ -263,7 +322,7 @@ export const orgQueries = {
           throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
         }
       }
-      return ctx.db.organization.findUnique({ where: { id: resolvedId }, include: ORG_INCLUDE });
+      return ctx.db.organization.findUnique({ where: { id: resolvedId }, include: ORG_OWN_INCLUDE });
     },
 
     // cor:acl:080:02 — the sanitized PUBLIC view for the non-member discovery
@@ -272,11 +331,13 @@ export const orgQueries = {
     // collapses to null (denied ≡ not-found, anti-enumeration). Selects only the
     // safe scalar fields; the PublicOrganization field resolvers expose just the
     // org's public memories/agents, never the leaky full-Organization surface.
-    publicOrganization: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
+    publicOrganization: async (_: unknown, { ref }: { ref: string }, ctx: AuthRequest) => {
       let resolvedId: string;
       try {
         ({ id: resolvedId } = await resolveOrgRef(ctx.db, ref));
-      } catch {
+      } catch (e) {
+        // #6213: only a reference that names nothing reads as undiscoverable; a fault propagates.
+        if (!isOrgRefResolutionFailure(e)) throw e;
         return null;
       }
       return ctx.db.organization.findFirst({
@@ -293,7 +354,7 @@ export const orgQueries = {
     marketplaceOrganizations: async (
       _: unknown,
       { limit, offset }: { limit?: number | null; offset?: number | null },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       const take = clampListTake(limit);
       const skip = Math.max(0, offset ?? 0);
@@ -315,7 +376,7 @@ export const orgQueries = {
     marketplaceAgents: async (
       _: unknown,
       { limit, offset }: { limit?: number | null; offset?: number | null },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       const take = clampListTake(limit);
       const skip = Math.max(0, offset ?? 0);
@@ -337,7 +398,7 @@ export const orgQueries = {
     marketplaceMemories: async (
       _: unknown,
       { limit, offset }: { limit?: number | null; offset?: number | null },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       const take = clampListTake(limit);
       const skip = Math.max(0, offset ?? 0);
@@ -357,7 +418,7 @@ export const orgQueries = {
       return { items: rows.map(memoryRowToRef), total };
     },
 
-    invitation: async (_: unknown, { slug }: { slug: string }, ctx: Context) => {
+    invitation: async (_: unknown, { slug }: { slug: string }, ctx: AuthRequest) => {
       const invite = await ctx.db.userInvitation.findUnique({
         where: { slug },
         select: {

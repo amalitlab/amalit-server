@@ -73,7 +73,7 @@ beforeEach(async () => {
 // ─────────────────────────────────────────────────────────────────────────
 
 describe('US1 Step (a): Bea creates Mealplan agent (FR-001 / FR-008 / FR-009)', () => {
-  it('persists memoryProvisioning and installationPolicy with the requested values', async () => {
+  it('persists installationPolicy with the requested values', async () => {
     const agent = await resolvers.Mutation.createAgent(
       {},
       {
@@ -84,9 +84,7 @@ describe('US1 Step (a): Bea creates Mealplan agent (FR-001 / FR-008 / FR-009)', 
       },
       adminCtx(bea.id),
     );
-    // Default knobs: memoryProvisioning from the column default; #2171 (R211)
-    // a new Agent offers owner and member.
-    expect(agent.memoryProvisioning).toEqual({ appMemory: 'shared' });
+    // Default knob: #2171 (R211) a new Agent offers owner and member.
     expect(agent.installationPolicy).toEqual({
       maxMembers: 'unlimited',
       memberRoles: ['owner', 'member'],
@@ -99,7 +97,6 @@ describe('US1 Step (a): Bea creates Mealplan agent (FR-001 / FR-008 / FR-009)', 
     await db.agent.update({
       where: { id: agent.id },
       data: {
-        memoryProvisioning: { appMemory: 'shared' },
         installationPolicy: {
           maxMembers: 'unlimited',
           memberRoles: ['owner', 'cook', 'eater'],
@@ -221,10 +218,12 @@ describe('US1 Step (d): App.aiProvider overrides Agent default for that App\'s s
       adminCtx(bea.id),
     );
     // Bea sets a default AI config on the Agent (the platform-recommended one).
-    await resolvers.Mutation.updateAgentAIConfig(
+    await resolvers.Mutation.createAiServiceConfig(
       {},
       {
-        agentRef: mealplan.id,
+        ownerType: 'AGENT',
+        ownerRef: mealplan.id,
+        name: 'default',
         provider: 'openai',
         model: 'gpt-4o',
         apiKey: 'sk-default',
@@ -331,7 +330,7 @@ describe('US1 Step (e): installationPolicy.maxMembers=2 rejects the third member
 
 describe('US1 Step (f): system memory is universally read-only from an App context', () => {
   it('Agent.systemMemory is read-only via getAppMemoryAccess for the installing App', async () => {
-    const { getAppMemoryAccess } = await import('../../../core/mcp/access-control.js');
+    const { getAppMemoryAccess } = await import('../../lib/auth/appIdFold.js');
 
     // Build an Agent with a system memory + attach it.
     const sysMem = await db.memory.create({

@@ -4,7 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { resolveUserRef } from './entityRef/userRef.js';
-import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import type { AuthRequest } from './auth/authRequest.js';
 
 export const MERGE_CONSENT_TTL_MS = 15 * 60 * 1000;
 /** Live (unexpired, unconsumed) proofs one requester may hold (cor:api:010:02, #1770 ruling). */
@@ -48,7 +48,7 @@ export async function beginUserMergeConsent(db: PrismaClient, sourceUserId: stri
 }
 
 /** A signed login callback claim, not JWT issuance/refresh, proves re-authentication. */
-export async function approveUserMergeConsent(ctx: Context, proof: string, sourceRef: string, targetRef: string): Promise<boolean> {
+export async function approveUserMergeConsent(ctx: AuthRequest, proof: string, sourceRef: string, targetRef: string): Promise<boolean> {
   const login = ctx.login;
   if (!ctx.userId || ctx.apiKeyId || ctx.appId || ctx.impersonation || ctx.sessionId ||
     !login || !Number.isSafeInteger(login.at) || !['github', 'google', 'apple', 'email'].includes(login.method)) throw denied();
@@ -140,3 +140,21 @@ export async function sweepRetiredMergeConsents(db: PrismaClient,
   const { count } = await db.userMergeConsent.deleteMany({ where: { ...eligible, id: { in: batch.map(r => r.id) } } });
   return count;
 }
+
+/** Read an approved proof without spending or extending it, before resolving any account references. */
+export async function readApprovedUserMergeConsent(db: PrismaClient, proof: string | null | undefined, requestedBy: string) {
+  if (!proof) throw denied();
+  const proofHash = digest(proof);
+  const rows = await db.$queryRaw<{ sourceUserId: string; targetUserId: string }[]>`
+    SELECT source_user_id AS "sourceUserId", target_user_id AS "targetUserId"
+    FROM user_merge_consents
+    WHERE proof_hash = ${proofHash} AND requested_by = ${requestedBy} AND scope = ${SCOPE}
+      AND consumed_at IS NULL AND expires_at > (clock_timestamp() AT TIME ZONE 'UTC')
+      AND source_login_at >= created_at AND target_login_at >= created_at
+      AND source_login_method IS NOT NULL AND target_login_method IS NOT NULL`;
+  if (rows.length !== 1) throw denied();
+  return rows[0];
+}
+
+/** One non-enumerating refusal for all invalid preview proof and account combinations. */
+export const mergeConsentRequired = denied;

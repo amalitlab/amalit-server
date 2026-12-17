@@ -2,17 +2,18 @@
  * #2206 — writes to an Agent's own system memory follow whoever manages the Agent (cor:dmo:050:13), on GraphQL and MCP,
  * with or without a selected App:
  *  - case 1: an org-owned Agent's org ADMIN/OWNER (MCP refused them; GraphQL with an App selected too);
- *  - case 2: a platform admin on a USER-owned Agent's system memory (both refused). Until #1734 builds that admin's
- *    content read, the write is not a read: its response carries only what the admin supplied plus identity, and the
- *    carriers that move or reveal content (move, merge, search-replace) refuse as for an unreadable memory.
+ *  - case 2: a platform admin on a USER-owned Agent's system memory, turned round by #6715 (QMT A, QMX A): a platform
+ *    admin, by that role, neither reads nor writes any Agent's instructions, so every write here is refused and nothing
+ *    is written; the carriers that move or reveal content (move, merge, search-replace) still answer NOT_FOUND.
  * App participation, runs, App keys and impersonation never gain the write; install memories keep their own audience.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppAgent, createDbAppMember, createDbAppWithKey } from '../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../platform/test/appWithKey.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { safeNodeUrnV2 } from '../lib/urnEmit.js';
+import { safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { canReadMemory, canWriteToMemory } from './access-control.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
@@ -97,7 +98,7 @@ describe('#2206 case 1: an org-owned Agent\'s system memory is written by its or
       expect(await canWriteToMemory(db, authOf(u[who]), m), `${who} unselected`).toBe(true);
       expect(await canWriteToMemory(db, authOf(u[who], { appId: app.id }), m), `${who} selected`).toBe(true);
     }
-    expect(await canWriteToMemory(db, authOf(u.platform), m)).toBe(true); // unchanged: platform admins manage every Agent
+    expect(await canWriteToMemory(db, authOf(u.platform), m)).toBe(false); // #6715 (QMX A): the platform role is no arm
     for (const who of ['contributor', 'reader', 'foreignAdmin', 'nonmember', 'revoked', 'member'] as const) {
       expect(await canWriteToMemory(db, authOf(u[who]), m), `${who} unselected`).toBe(false);
       expect(await canWriteToMemory(db, authOf(u[who], { appId: app.id }), m), `${who} selected`).toBe(false);
@@ -141,13 +142,13 @@ describe('#2206 case 1: an org-owned Agent\'s system memory is written by its or
   });
 });
 
-describe('#2206 case 2: a platform admin writes a user-owned Agent\'s system memory, and the write is never a read', () => {
-  it('the shared gate: the platform admin and the owner; nobody else; no other user-owned row', async () => {
+describe('#2206 case 2, turned round by #6715 (QMT A): a platform admin no longer writes a user-owned Agent\'s system memory', () => {
+  it('the shared gate: the owner only; never the platform admin; no other user-owned row', async () => {
     const m = userAgent.systemMemoryId;
-    expect(await canWriteToMemory(db, authOf(u.platform), m)).toBe(true);
-    expect(await canWriteToMemory(db, authOf(u.platform, { appId: app.id }), m)).toBe(true);
-    await expect(requireMemoryWriteAccess(ctxOf(u.platform), m)).resolves.toBeUndefined();
-    await expect(requireMemoryWriteAccess(ctxOf(u.platform, { appId: app.id }), m)).resolves.toBeUndefined();
+    expect(await canWriteToMemory(db, authOf(u.platform), m)).toBe(false);
+    expect(await canWriteToMemory(db, authOf(u.platform, { appId: app.id }), m)).toBe(false);
+    await expect(requireMemoryWriteAccess(ctxOf(u.platform), m)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    await expect(requireMemoryWriteAccess(ctxOf(u.platform, { appId: app.id }), m)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
     expect(await canWriteToMemory(db, authOf(u.agentOwner), m)).toBe(true);
     for (const who of ['orgAdmin', 'foreignAdmin', 'nonmember', 'member'] as const) {
       expect(await canWriteToMemory(db, authOf(u[who]), m), who).toBe(false);
@@ -175,29 +176,28 @@ describe('#2206 case 2: a platform admin writes a user-owned Agent\'s system mem
   }
   const NODE_FIELDS = 'id loc name content abstract data tags outgoingEdges { id } incomingEdges { id } memory { id } commentSummary { comments }';
 
-  it.each([false, true])('GraphQL updateNode, a partial write (selected App: %s): lands; the response discloses nothing it did not supply', async (selected) => {
+  it.each([false, true])('GraphQL updateNode (selected App: %s): refused, nothing written, the refusal discloses nothing', async (selected) => {
     const node = await secretNode(userAgent.systemMemoryId);
     const res = await gql(ctxOf(u.platform, selected ? { appId: app.id } : {}),
       `mutation($input: UpdateNodeInput!) { updateNode(input: $input) { ${NODE_FIELDS} } }`, { input: { ref: node.id, name: 'Admin Title' } });
-    expect(res.errors).toBeUndefined();
-    const out = (res.data as any).updateNode;
-    expect(JSON.stringify(out)).not.toMatch(/SECRET|secret-tag|Secret Title/);
-    expect(out).toMatchObject({ id: node.id, loc: 'def', content: null, abstract: null, tags: [], outgoingEdges: [], incomingEdges: [], memory: null });
-    expect(await db.node.findUniqueOrThrow({ where: { id: node.id } })).toMatchObject({ name: 'Admin Title', content: SECRET.content, abstract: SECRET.abstract });
+    // The node is hidden from the platform admin, so the write answers as for a node that is not there.
+    expect(res.errors?.map((e) => e.extensions?.code)).toEqual(['NODE_NOT_FOUND']);
+    expect(JSON.stringify(res)).not.toMatch(/SECRET|secret-tag|Secret Title/);
+    expect(await db.node.findUniqueOrThrow({ where: { id: node.id } })).toMatchObject({ name: 'Secret Title', content: SECRET.content, abstract: SECRET.abstract });
     // The owner's identical write returns the full projection (positive control).
     const own = await gql(ctxOf(u.agentOwner), `mutation($input: UpdateNodeInput!) { updateNode(input: $input) { ${NODE_FIELDS} } }`, { input: { ref: node.id, name: 'Owner Title' } });
     expect((own.data as any).updateNode).toMatchObject({ name: 'Owner Title', content: SECRET.content, tags: SECRET.tags });
   });
 
-  it('GraphQL createNode by the platform admin: lands; the response holds what was supplied, never more', async () => {
+  it('GraphQL createNode by the platform admin: refused; nothing written', async () => {
     const res = await gql(ctxOf(u.platform), `mutation($input: CreateNodeInput!) { createNode(input: $input) { ${NODE_FIELDS} } }`,
       { input: { memoryRef: userAgent.systemMemoryId, loc: 'admin-made', name: 'Admin Made', content: 'admin body' } });
-    expect(res.errors).toBeUndefined();
-    expect((res.data as any).createNode).toMatchObject({ loc: 'admin-made', memory: null });
-    expect(await db.node.count({ where: { memoryId: userAgent.systemMemoryId, loc: 'admin-made', content: 'admin body' } })).toBe(1);
+    // The memory is named by the caller, so its refusal is the write gate's.
+    expect(res.errors?.map((e) => e.extensions?.code)).toEqual(['FORBIDDEN']);
+    expect(await db.node.count({ where: { memoryId: userAgent.systemMemoryId, loc: 'admin-made' } })).toBe(0);
   });
 
-  it('MCP hadron_update_node / hadron_update_node_data / hadron_create_node: they land and render identity only', async () => {
+  it('MCP hadron_update_node / hadron_update_node_data / hadron_create_node: refused, nothing written, nothing disclosed', async () => {
     const node = await secretNode(userAgent.systemMemoryId);
     const urn = await nodeUrn(userAgent.systemMemoryId, 'def');
     const s = mcp(authOf(u.platform));
@@ -206,14 +206,13 @@ describe('#2206 case 2: a platform admin writes a user-owned Agent\'s system mem
       text(await s.callTool('hadron_update_node_data', { nodeUrn: urn, data: { extra: 1 } })),
       text(await s.callTool('hadron_create_node', { urn: await nodeUrn(userAgent.systemMemoryId, 'mcp-admin'), name: 'Mcp Admin', content: 'x' })),
     ];
-    for (const out of outs) {
-      expect(out).not.toMatch(/SECRET|secret-tag|Secret Title|refused|forbidden|not found/i);
-      expect(out).toContain('hrn:node:');
-    }
-    expect(await db.node.findUniqueOrThrow({ where: { id: node.id } })).toMatchObject({ name: 'Mcp Title', content: SECRET.content });
+    expect(outs).toEqual(['Memory not found.', 'Error: Node not found', 'Memory not found.']);
+    for (const out of outs) expect(out).not.toMatch(/SECRET|secret-tag|Secret Title/);
+    expect(await db.node.findUniqueOrThrow({ where: { id: node.id } })).toMatchObject({ name: 'Secret Title', content: SECRET.content, data: SECRET.data });
+    expect(await db.node.count({ where: { memoryId: userAgent.systemMemoryId, loc: 'mcp-admin' } })).toBe(0);
   });
 
-  it('move, merge and search-replace (dryRun too) refuse the write-only admin as for a memory it cannot see; the owner succeeds', async () => {
+  it('move, merge and search-replace (dryRun too) refuse the platform admin as for a memory it cannot see; the owner succeeds', async () => {
     const node = await secretNode(userAgent.systemMemoryId);
     const urn = await nodeUrn(userAgent.systemMemoryId, 'def');
     const before = await db.node.findUniqueOrThrow({ where: { id: node.id } });
@@ -241,7 +240,7 @@ describe('#2206 case 2: a platform admin writes a user-owned Agent\'s system mem
     expect(await db.node.findUniqueOrThrow({ where: { id: node.id } })).toMatchObject({ memoryId: before.memoryId, loc: before.loc, content: SECRET.content, deletedAt: null });
     expect(await db.node.count({ where: { memoryId: scratch.id, loc: { in: ['def', 'stolen'] } } })).toBe(0);
     // Already read-gated carriers stay refused.
-    expect(await errOf(M.createEdge(null, { sourceRef: node.id, targetRef: (await db.node.findFirstOrThrow({ where: { memoryId: userAgent.systemMemoryId, loc: 'def-peer' } })).id, name: 'x' }, ctxOf(u.platform)))).not.toBe('NO_ERROR');
+    expect(await errOf(M.createEdge(null, { sourceRef: node.id, targetRef: (await db.node.findFirstOrThrow({ where: { memoryId: userAgent.systemMemoryId, loc: 'def-peer' } })).id, name: 'x' }, ctxOf(u.platform)))).toBe('NODE_NOT_FOUND: Source node not found');
     // The owner may search their own memory.
     const own = await M.searchReplaceInNodes(null, { input: { oldText: 'SECRET', newText: 'SECRET', memoryRefs: [userAgent.systemMemoryId], fields: ['content'], dryRun: true } }, ctxOf(u.agentOwner));
     expect(JSON.stringify(own)).toMatch(/def/);
@@ -250,15 +249,16 @@ describe('#2206 case 2: a platform admin writes a user-owned Agent\'s system mem
   it('a refused admin write rolls back and its refusal carries no existing content', async () => {
     const node = await secretNode(userAgent.systemMemoryId);
     const res = await M.updateNode(null, { input: { ref: node.id, name: 'Late', expectedRevision: 99 } }, ctxOf(u.platform)).then(() => null, (e: any) => e);
-    expect(res).not.toBeNull();
+    expect(res?.extensions?.code ?? res?.code ?? res?.name).toBe('NODE_NOT_FOUND');
     expect(String(res?.message)).not.toMatch(/SECRET|Secret Title/);
     expect(await db.node.findUniqueOrThrow({ where: { id: node.id } })).toMatchObject({ name: 'Secret Title', content: SECRET.content });
   });
 });
 
-describe('#2233 BLIND P2 (Gene): the platform arm is decided on live authority, inside the write\'s own transaction', () => {
-  it('stale request roles grant nothing: a demoted or deleted actor is refused though its request still says ADMIN', async () => {
+describe('#2233 BLIND P2 (Gene), after #6715: the write is decided on live authority, inside its own transaction', () => {
+  it('a platform role grants nothing, stale or live: a demoted or deleted actor is refused, and so is a live one', async () => {
     const m = userAgent.systemMemoryId;
+    expect(await canWriteToMemory(db, authOf(u.platform), m)).toBe(false);
     await db.user.update({ where: { id: u.platform.id }, data: { roles: ['READER'] } });
     expect(await canWriteToMemory(db, authOf(u.platform), m)).toBe(false);
     await expect(requireMemoryWriteAccess(ctxOf(u.platform), m)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
@@ -266,34 +266,31 @@ describe('#2233 BLIND P2 (Gene): the platform arm is decided on live authority, 
     expect(await canWriteToMemory(db, authOf(u.platform), m)).toBe(false);
   });
 
-  it('a demotion racing the write wins: the write waits on the actor anchor, then is refused on the live role; nothing written', async () => {
-    const node = await secretNode(userAgent.systemMemoryId);
+  // The control holds the same lock and revokes nothing: the waiting write then lands, so the refusal above is the revocation's.
+  it.each([true, false])('GraphQL, an org-owned Agent: an org ADMIN\'s membership revoked racing the write wins, nothing written (revoked: %s; false is the control)', async (revoke) => {
+    const node = await secretNode(orgAgent.systemMemoryId);
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
     let held!: () => void;
     const isHeld = new Promise<void>((r) => { held = r; });
-    // updateUserRoles' shape: the actor's user anchor exclusive, then the role change, committed after the writer queued.
-    const demotion = db.$transaction(async (tx) => {
-      await lockAuthorityAnchors(tx, [{ kind: 'user', id: u.platform.id }], 'exclusive');
-      await tx.user.update({ where: { id: u.platform.id }, data: { roles: ['READER'] } });
+    const revocation = db.$transaction(async (tx) => {
+      await lockAuthorityAnchors(tx, [{ kind: 'org', id: org.id }], 'exclusive');
+      if (revoke) await tx.orgMember.updateMany({ where: { organizationId: org.id, userId: u.orgAdmin.id }, data: { deletedAt: new Date() } });
       held();
       await gate;
     }, { timeout: 20_000 });
     await isHeld;
-    // The pre-transaction gate saw ADMIN (the demotion is uncommitted); the deciding one runs after it commits.
-    const writing = M.updateNode(null, { input: { ref: node.id, name: 'Raced' } }, ctxOf(u.platform)).then(() => 'wrote', (e: any) => e);
+    const writing = M.updateNode(null, { input: { ref: node.id, name: 'Raced' } }, ctxOf(u.orgAdmin)).then(() => 'wrote', (e: any) => e);
     try {
       await waitForLockWaitersOfType(db, 'advisory', 1);
     } finally {
       release();
-      await demotion;
+      await revocation;
     }
-    const out = await writing;
-    expect(out).not.toBe('wrote');
-    expect(await db.node.findUniqueOrThrow({ where: { id: node.id } })).toMatchObject({ name: 'Secret Title' });
-    // Control: the owner's write is unaffected by the platform actor's demotion.
-    await M.updateNode(null, { input: { ref: node.id, name: 'Owner Raced' } }, ctxOf(u.agentOwner));
-    expect((await db.node.findUniqueOrThrow({ where: { id: node.id } })).name).toBe('Owner Raced');
+    const outcome = await writing;
+    // Revoked, the org ADMIN no longer sees R's memory: the write answers as for a node that is not there.
+    expect(outcome === 'wrote' ? 'wrote' : outcome?.extensions?.code ?? outcome?.name).toBe(revoke ? 'NODE_NOT_FOUND' : 'wrote');
+    expect(await db.node.findUniqueOrThrow({ where: { id: node.id } })).toMatchObject({ name: revoke ? 'Secret Title' : 'Raced' });
   });
 });
 
@@ -319,7 +316,7 @@ describe('#2233 §10 P3s (Ralion): the tenant match and the orphan narrowing are
 
 describe('#2233 parity (Xan): MCP\'s deciding write is fenced and rechecked on live authority too', () => {
   /** Hold `anchor` exclusively while `revoke` runs uncommitted, start `write`, prove it queued, then commit the revocation. */
-  async function raced(anchor: { kind: 'user' | 'org'; id: string }, revoke: (tx: any) => Promise<unknown>, write: () => Promise<string>) {
+  async function raced(anchor: { kind: 'user' | 'org' | 'agent'; id: string }, revoke: (tx: any) => Promise<unknown>, write: () => Promise<string>) {
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
     let held!: () => void;
@@ -340,18 +337,6 @@ describe('#2233 parity (Xan): MCP\'s deciding write is fenced and rechecked on l
     }
     return writing;
   }
-
-  it.each(['hadron_update_node', 'hadron_create_node'] as const)('%s: a platform demotion racing the write wins; nothing written', async (tool) => {
-    await secretNode(userAgent.systemMemoryId);
-    const urn = await nodeUrn(userAgent.systemMemoryId, tool === 'hadron_update_node' ? 'def' : 'mcp-raced');
-    const out = await raced({ kind: 'user', id: u.platform.id },
-      (tx) => tx.user.update({ where: { id: u.platform.id }, data: { roles: ['READER'] } }),
-      async () => text(await mcp(authOf(u.platform)).callTool(tool, { urn, name: 'Raced', ...(tool === 'hadron_create_node' ? { content: 'x' } : {}) })));
-    expect(out).not.toMatch(/Node saved|updated:/i);
-    expect(out).not.toMatch(/SECRET/);
-    expect(await db.node.findFirstOrThrow({ where: { memoryId: userAgent.systemMemoryId, loc: 'def' } })).toMatchObject({ name: 'Secret Title' });
-    expect(await db.node.count({ where: { memoryId: userAgent.systemMemoryId, loc: 'mcp-raced' } })).toBe(0);
-  });
 
   it('hadron_create_node: an org ADMIN\'s membership revoked racing the write wins; nothing written', async () => {
     const urn = await nodeUrn(orgAgent.systemMemoryId, 'mcp-org-raced');

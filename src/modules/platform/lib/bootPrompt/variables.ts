@@ -16,6 +16,7 @@ export function agentPlatformValues(agent: { name: string; urn: string; personaR
     'worker.signature': '',
     'worker.trailer': '',
     'worker.url': portalUrlForUrn(agent.urn) ?? '',
+    'worker.memory': '',
     'session.llmModel': '',
   };
 }

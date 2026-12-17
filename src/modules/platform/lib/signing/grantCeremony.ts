@@ -35,12 +35,12 @@ import { GraphQLError } from 'graphql';
 import * as issuers from '../grants/issuers.js';
 import { GrantSummaryError, renderGrantSummary } from '../grants/summary.js';
 import { GrantTermsError, grantTermsFromRow, grantTermsHash } from '../grants/terms.js';
-import { emitEntityUrnV2, safeNodeUrnV2 } from '../../../core/lib/urnEmit.js';
+import { emitEntityUrnV2, safeNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
 import { composeWorkerUrnV2 } from '../../../../shared/lib/urn.js';
 import type { AssertionParts } from '../../../auth/lib/signing/verify.js';
 import { verifySigningAssertion } from '../../../auth/lib/signing/verify.js';
 import { grantSignaturePayloadBytes } from './grantPayload.js';
-import { signatureChallenge } from '../../../core/lib/signing/payload.js';
+import { signatureChallenge } from '../../../auth/lib/signing/challenge.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { passkeyRpId, signingCeremonyOrigins, SigningNotConfiguredError } from '../../../auth/lib/signing/config.js';
 import { effectiveRequestState } from '../../../core/lib/signing/requests.js';
@@ -495,9 +495,6 @@ async function lockAndJudge(tx: Prisma.TransactionClient, txCtx: Context, loc: L
    if(pre?.action!=='secret.reveal' || g.worker_id!==pre.worker_id || typeof secretId!=='string' || secretId!==(pre.action_values as Record<string,unknown>).secret) throw new CeremonyRefused();
    await requireProtectedSecretHolder(tx,secretId,loc.signerId,g.worker_id === null ? g.user_id : null);
   }
-  // #4001/#4594: historical pending rows must also obey the finite deletion rule at activation.
-  const limit = autoDeleteLimitRefusal(['secret.reveal', 'secret.use'].includes(g.action) && (g.action_values as Record<string, unknown>)?.['auto-delete'] === 'delete', g.expires_at, g.max_uses);
-  if (limit) throw new GrantSigningRefusal('SECRET_AUTO_DELETE_NEEDS_LIMIT', limit.message);
   const [request] = await tx.$queryRaw<Array<{ id: string; grant_id: string; version: number; terms_hash: string; payload_version: string; state: string; expires_at: Date }>>`
     SELECT id, grant_id, version, terms_hash, payload_version, state, expires_at FROM grant_signing_requests WHERE id = ${a.requestId} FOR UPDATE`;
   if (!request || request.grant_id !== g.id) throw new CeremonyRefused();
@@ -522,6 +519,11 @@ async function lockAndJudge(tx: Prisma.TransactionClient, txCtx: Context, loc: L
   if (ended) throw new GrantSigningRefusal('SIGNING_REQUEST_ENDED', 'This grant can no longer be signed.', { state: ended });
   // The signer must still be able to ISSUE the grant (cor:acl:140:04), judged under the locks on the transaction's context.
   if (!(await mayIssue(txCtx, g.action, g.app_id, g.id))) throw new GrantSigningRefusal('SIGNER_NOT_ELIGIBLE', 'You can no longer issue this grant.');
+  // #4001/#4594: historical pending rows must also obey the finite deletion rule at activation. Judged only here, after the ceremony's
+  // binding to this request, the request state and the issuer check: the typed answer (#4635) must not tell a caller who is not the proven
+  // issuer of this grant one of its terms.
+  const limit = autoDeleteLimitRefusal(['secret.reveal', 'secret.use'].includes(g.action) && (g.action_values as Record<string, unknown>)?.['auto-delete'] === 'delete', g.expires_at, g.max_uses);
+  if (limit) throw new GrantSigningRefusal('SECRET_AUTO_DELETE_NEEDS_LIMIT', limit.message);
   // The credential: the signer's own, unrevoked, enrolled under this RP ID.
   const rpId = passkeyRpId();
   if (!credential || credential.revoked_at !== null || credential.enrollment_rp_id !== rpId) {

@@ -1,7 +1,8 @@
 /** #1551 source ratchet: every named authority writer enters the anchor helper. */
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
-import { dirsOf } from '../../../../shared/test/layout.js';
+import { REPO_ROOT, dirsOf } from '../../../../shared/test/layout.js';
+import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import * as ts from 'typescript';
 
@@ -25,8 +26,8 @@ const DIRECT = [
   ['resolvers.appRun.ts', 'createAgentWebhook'],
   ['resolvers.appRun.ts', 'rotateAgentWebhook'],
   ['resolvers.appRun.ts', 'updateAgentSchedule'], // #1643: persisted run-as identity edits are authority writes.
-  ['resolvers.mutation.memory.ts', 'addMemoryToAgent'],
-  ['resolvers.mutation.memory.ts', 'updateAgentMemoryRole'],
+  ['resolvers.mutation.agentMemory.ts', 'addMemoryToAgent'],
+  ['resolvers.mutation.agentMemory.ts', 'updateAgentMemoryRole'],
   ['resolvers.mutation.memory.ts', 'createMemorySubscription'],
   ['resolvers.mutation.memoryTransfer.ts', 'transferMemoryOwnership'],
   ['resolvers.impersonation.ts', 'startImpersonation'],
@@ -59,8 +60,19 @@ const APP_MEMORY_DELEGATED = ['createMemoryInApp'] as const;
 // #5185: the link doors take their own anchors (App, its owner, the memory and its owners) straight through withAuthorizedTx.
 const APP_MEMORY_LINK_DOORS = ['attachMemoryToApp', 'detachMemoryFromApp'] as const;
 
+/**
+ * #6160 p20f2: the ONE schema file of this name, as an absolute path. It used to take the first directory holding
+ * the name (so directory order could pick which of two copies was checked) and fall back to a pre-move path when none
+ * did; now none or several is an error that names every candidate.
+ */
+function schemaFile(file: string, dirs: string[] = dirsOf('api/graphql/schema')): string {
+  const found = dirs.map((dir) => `${dir}/${file}`).filter((rel) => existsSync(join(REPO_ROOT, rel)));
+  if (found.length !== 1) throw new Error(`schema file ${file}: expected exactly one, found ${found.length} (${found.join(', ') || 'none'})`);
+  return join(REPO_ROOT, found[0]);
+}
+
 function mutationBody(file: string, name: string): ts.Node {
-  const path = dirsOf('api/graphql/schema').map((dir) => `${dir}/${file}`).find((candidate) => existsSync(candidate)) ?? `src/api/graphql/schema/${file}`;
+  const path = schemaFile(file);
   const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true);
   let found: ts.Node | undefined;
   function visit(node: ts.Node): void {
@@ -141,5 +153,15 @@ describe('#1551 authority writer ratchet', () => {
       if (count) actual.set(file.slice(file.lastIndexOf('/') + 1), count);
     }
     expect([...actual].sort()).toEqual([...expectedByFile].sort());
+  });
+});
+
+describe('#6160 p20f2: a mutation body is read from exactly one schema file', () => {
+  it('a name in two schema directories, or in none, is refused naming the candidates', () => {
+    // resolvers.mutation.app.ts is a real file; listing its directory twice stands in for a second copy.
+    const dir = dirsOf('api/graphql/schema').find((d) => existsSync(join(REPO_ROOT, d, 'resolvers.mutation.app.ts')))!;
+    expect(schemaFile('resolvers.mutation.app.ts', [dir])).toBe(join(REPO_ROOT, dir, 'resolvers.mutation.app.ts'));
+    expect(() => schemaFile('resolvers.mutation.app.ts', [dir, dir])).toThrow(/expected exactly one, found 2/);
+    expect(() => schemaFile('resolvers.noSuchFile.ts')).toThrow(/expected exactly one, found 0 \(none\)/);
   });
 });

@@ -15,7 +15,8 @@ import { randomUUID } from 'node:crypto';
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import type { EmbeddingClient } from '../../../lib/embedding/index.js';
 import { resetEmbeddingClientForTests, setEmbeddingClientForTests } from '../../../lib/embedding/index.js';
@@ -61,7 +62,7 @@ async function mk(loc: string, nodeType: string, extra: Record<string, unknown> 
 
 beforeEach(async () => {
   await cleanDb(db);
-  const { org, graph } = await createDbOrgAndGraph(db, { orgName: 'nt-org', graphName: 'nt/graph' });
+  const { org, graph } = await createDbOrgAndGraph(db, { orgName: 'nt-org', graphName: 'nt/graph', visibility: 'ORGANIZATION' });
   orgId = org.id;
   memoryId = graph.id;
   await mk('n.info', 'info');

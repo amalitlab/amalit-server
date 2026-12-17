@@ -20,7 +20,7 @@ import { SECRET_TOOLS } from '../../../../modules/platform/lib/runner/tools/secr
 import { DRIVE_TOOLS } from '../../../../modules/platform/lib/runner/tools/driveTools.js';
 import { TASK_TOOLS } from '../../../../modules/proj/lib/runner/tools/taskTools.js';
 import { TEAM_CHAT_TOOLS } from '../../../../modules/platform/lib/runner/tools/teamChatTools.js';
-import { GITHUB_TOOLS } from '../../../../tools/gh/lib/runner/tools/githubTools.js';
+import { GITHUB_TOOLS } from './githubTools.js';
 import { CONTENT_VALIDATION_TOOLS } from '../../../../modules/platform/lib/runner/tools/contentValidationTools.js';
 import { GRANT_TOOLS } from '../../../../modules/platform/lib/runner/tools/grantTools.js';
 import { signingSurfacePolicy } from '../../../../modules/auth/lib/signing/surface.js';
@@ -40,7 +40,7 @@ export { driveSearch, driveGetFile, driveExportFile } from '../../../../modules/
 export { hadronTaskCreate } from '../../../../modules/proj/lib/runner/tools/taskTools.js';
 export { teamChatRead } from '../../../../modules/platform/lib/runner/tools/teamChatTools.js';
 export { hadronTeamSnapshot } from '../../../../modules/proj/lib/runner/tools/teamSnapshotTools.js';
-export { githubIssueSnapshot } from '../../../../tools/gh/lib/runner/tools/githubTools.js';
+export { githubIssueSnapshot } from './githubTools.js';
 export { hadronRecordContentValidation } from '../../../../modules/platform/lib/runner/tools/contentValidationTools.js';
 export { hadronListGrants, hadronCreateGrant, hadronWithdrawGrant } from '../../../../modules/platform/lib/runner/tools/grantTools.js';
 export type { RunToolDef, RunToolContext };

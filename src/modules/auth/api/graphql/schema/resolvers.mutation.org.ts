@@ -20,8 +20,8 @@ import {
   SoleOrgOwnerError,
 } from '../../../controller/operations/deleteUser.js';
 import { logOwnerLimitChanges, type OwnerLimitChange } from '../../../lib/ownerLimits/changes.js';
+import { runAfterCommit } from '../../../lib/runAfterCommit.js';
 import { softDeleteOrganizationCore } from '../../../controller/operations/softDeleteOrganization.js';
-import { dispatchChatToolTeardown } from '../../../../platform/lib/chatToolTeardown.js';
 import { validateOrgRoot } from '../../../lib/org/orgRoot.js';
 import { retryOnSerializationFailure } from '../../../../../shared/lib/serializableRetry.js';
 import {
@@ -35,15 +35,12 @@ import {
   Prisma,
   type Role,
 } from '../../../../../generated/prisma/index.js';
-import {
-  type Context,
-  isPlatformAdmin,
-  requireRole,
-  requireOrgRole,
-  resolveRequiredOrgRef,
-  resolveRequiredUserRef,
-  ORG_INCLUDE,
-} from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { AuthRequest } from '../../../lib/auth/authRequest.js';
+import { isPlatformAdmin, requireRole } from '../../../lib/auth/platformRole.js';
+import { orgRoleAtLeast } from '../../../lib/auth/orgRole.js';
+import { requireOrgRole } from '../../../lib/auth/requireOrgRole.js';
+import { resolveRequiredOrgRef, resolveRequiredUserRef } from './refArgs.js';
+import { ORG_OWN_INCLUDE } from './orgInclude.js';
 import { isUniqueViolationOn, HANDLE_TARGETS } from '../../../auth/userProvision.js';
 import { withAuthorizedTx } from './authorizedTx.js';
 import { AuthoritySnapshotStale } from '../../../lib/auth/authorityAnchors.js';
@@ -53,7 +50,18 @@ import { logUserRolesChanged } from '../../../lib/auth/userRolesChanged.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 import { assertInviteLimits, inviteExpiresAt, inviteMaxActivations } from '../../../lib/invitationLimits.js';
-import { endHeldGrants } from '../../../../platform/lib/grants/departure.js';
+import { authNeeds } from '../../../needs.js';
+
+/**
+ * #2822 (QIG = A): the `organizations.urn` unique is a second holder of an org root besides the principal pool: an org
+ * that never got a principal still holds its root here. Its violation is the same fact as the pool's, "that name is
+ * held", so it maps to the same `RootNameTakenError` and so the same `CONFLICT`, byte for byte, whoever holds it.
+ */
+const ORG_URN_TARGETS = ['urn', 'organizations_urn_key'] as const;
+function rethrowOrgUrnTaken(err: unknown, urn: string): never {
+  if (isUniqueViolationOn(err, ORG_URN_TARGETS)) throw new RootNameTakenError(urn);
+  throw err;
+}
 
 /** #2871: expected org-member refusals are typed so the boundary does not mask them. */
 const orgMemberRefusal = (code: 'CONFLICT' | 'NOT_FOUND', message: string) =>
@@ -69,7 +77,7 @@ export const orgMutations = {
     updateMyProfile: async (
       _: unknown,
       { name, handle, email }: { name?: string; handle?: string | null; email?: string | null },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       if (!ctx.userId) throw unauthenticatedError();
       // A handle is the hrn:user:<handle> slug — normalize to lowercase-canonical
@@ -156,7 +164,7 @@ export const orgMutations = {
     updateUserRoles: async (
       _: unknown,
       { userId, roles }: { userId: string; roles: Role[] },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       requireRole(ctx, 'ADMIN');
       const { user, before } = await withAuthorizedTx(
@@ -171,10 +179,14 @@ export const orgMutations = {
           // Read under the FOR UPDATE afterLock took, so `before` is the row this write replaces.
           const prior = await tx.user.findUnique({ where: { id: userId }, select: { roles: true } });
           const updated = await tx.user.update({ where: { id: userId }, data: { roles: unique } });
+          // #1880 S2b: a platform role taken away can end what the person held through it, in any organization. No outside
+          // client: this transaction is READ COMMITTED (set below), so it has no snapshot to compare and needs no second connection.
+          if (prior?.roles.some((role) => !unique.includes(role))) await authNeeds.use('personAccessReduced')(tx, null, userId, null);
           return { user: updated, before: prior?.roles ?? [] };
         },
         {
           lockMode: 'exclusive',
+          isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
           afterLock: async (tx) => {
             // The actor's role was already read under FOR SHARE. Upgrade only
             // the target row: upgrading a shared actor row in two unrelated
@@ -188,20 +200,20 @@ export const orgMutations = {
       return user;
     },
 
-    beginMergeUsersConsent: async (_: unknown, { source, target }: { source: string; target: string }, ctx: Context) => {
+    beginMergeUsersConsent: async (_: unknown, { source, target }: { source: string; target: string }, ctx: AuthRequest) => {
       requireRole(ctx, 'ADMIN');
       if (!ctx.userId || ctx.apiKeyId || ctx.sessionId || ctx.impersonation || ctx.appId) throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
       const [s, t] = await Promise.all([resolveUserRef(ctx.db, source), resolveUserRef(ctx.db, target)]);
       return beginUserMergeConsent(ctx.db, s.id, t.id, ctx.userId, ctx.limiterIdentity ?? transportRateIdentity(ctx));
     },
 
-    approveMergeUsersConsent: async (_: unknown, { proof, source, target }: { proof: string; source: string; target: string }, ctx: Context) =>
+    approveMergeUsersConsent: async (_: unknown, { proof, source, target }: { proof: string; source: string; target: string }, ctx: AuthRequest) =>
       approveUserMergeConsent(ctx, proof, source, target),
 
     mergeUsers: async (
       _: unknown,
       { input }: { input: { source: string; target: string; consentProof?: string } },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       // #1642: platform administration plus both accounts' fresh-login consent.
       // Gate before resolving either account so denied callers learn no refs.
@@ -235,7 +247,7 @@ export const orgMutations = {
     deleteUser: async (
       _: unknown,
       { userRef, reason }: { userRef?: string | null; reason?: string | null },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       // A user credential is REQUIRED — an App key has no "me" and no
       // platform role axis, so it cannot delete accounts.
@@ -314,7 +326,7 @@ export const orgMutations = {
     createOrganization: async (
       _: unknown,
       { name, urn }: { name: string; urn: string },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       requireRole(ctx, 'READER');
       // #376: store only a bare org slug — a scheme-prefixed / colon-bearing
@@ -326,14 +338,16 @@ export const orgMutations = {
       const org = await ctx.db
         .$transaction(async (tx) => {
           const principal = await mintPrincipal(tx, { kind: 'org', name: urn });
-          const created = await tx.organization.create({
-            data: {
-              name,
-              urn,
-              principalId: principal.id,
-              createdBy: ctx.userId ?? ctx.clientId ?? null,
-            },
-          });
+          const created = await tx.organization
+            .create({
+              data: {
+                name,
+                urn,
+                principalId: principal.id,
+                createdBy: ctx.userId ?? ctx.clientId ?? null,
+              },
+            })
+            .catch((err: unknown) => rethrowOrgUrnTaken(err, urn));
           if (ctx.userId) {
             await tx.orgMember.create({
               data: { organizationId: created.id, userId: ctx.userId, role: 'OWNER', canInvite: true, createdBy: ctx.userId },
@@ -342,7 +356,7 @@ export const orgMutations = {
           return created;
         })
         .catch(rethrowRootNameErrors);
-      return ctx.db.organization.findUniqueOrThrow({ where: { id: org.id }, include: ORG_INCLUDE });
+      return ctx.db.organization.findUniqueOrThrow({ where: { id: org.id }, include: ORG_OWN_INCLUDE });
     },
 
     updateOrganization: async (
@@ -354,7 +368,7 @@ export const orgMutations = {
         listedOnMarketplace,
         policy,
       }: { ref: string; name?: string; urn?: string; listedOnMarketplace?: boolean; policy?: unknown },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       // 007-entity-id-or-urn: id may be ID, bare URN, or prefixed URN.
       const { id: resolvedId } = await resolveOrgRef(ctx.db, id);
@@ -395,7 +409,7 @@ export const orgMutations = {
           .update({
             where: { id: resolvedId },
             data,
-            include: ORG_INCLUDE,
+            include: ORG_OWN_INCLUDE,
           });
       }
 
@@ -422,11 +436,13 @@ export const orgMutations = {
             if (locked?.principal_id) await releasePrincipal(tx, locked.principal_id);
             updateData = { ...data, principalId: principal.id };
           }
-          const updated = await tx.organization.update({
-            where: { id: resolvedId },
-            data: updateData,
-            include: ORG_INCLUDE,
-          });
+          const updated = await tx.organization
+            .update({
+              where: { id: resolvedId },
+              data: updateData,
+              include: ORG_OWN_INCLUDE,
+            })
+            .catch((err: unknown) => (renaming ? rethrowOrgUrnTaken(err, urn) : Promise.reject(err)));
           if (renaming) {
             // The organization's own alias (#1079) and the cascade over its memories, Agents and Apps are recorded by
             // the hook's handlers, in this transaction; with none registered the hook refuses and the rename rolls back.
@@ -442,7 +458,7 @@ export const orgMutations = {
         .catch(rethrowRootNameErrors);
     },
 
-    deleteOrganization: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
+    deleteOrganization: async (_: unknown, { ref }: { ref: string }, ctx: AuthRequest) => {
       requireRole(ctx, 'ADMIN');
       // 007-entity-id-or-urn: ref may be ID, bare URN, or prefixed URN.
       const { id: resolvedId } = await resolveOrgRef(ctx.db, ref);
@@ -450,19 +466,19 @@ export const orgMutations = {
       // (#677) — the ONE org soft-delete cascade, shared with deleteUser's
       // sole-member-org branch (see softDeleteOrganizationCore for the
       // idempotency + secret-sweep rationale).
-      const { teardowns, limitChanges } = await withAuthorizedTx(
+      const { afterCommit, limitChanges } = await withAuthorizedTx(
         ctx,
         [{ kind: 'org', id: resolvedId }],
         async (txCtx) => { requireRole(txCtx, 'ADMIN'); },
         async (tx) => {
           const limitChanges: OwnerLimitChange[] = [];
-          const teardowns = await softDeleteOrganizationCore(tx, resolvedId, undefined, ctx.userId ?? ctx.clientId ?? null, limitChanges);
-          return { teardowns, limitChanges };
+          const afterCommit = await softDeleteOrganizationCore(tx, resolvedId, undefined, ctx.userId ?? ctx.clientId ?? null, limitChanges);
+          return { afterCommit, limitChanges };
         },
         { lockMode: 'exclusive', allowDeletedOrg: true },
       );
       // #4828: after the commit, once authorization has been judged, ask the Telegram and Slack tools to drop their side.
-      dispatchChatToolTeardown(teardowns);
+      runAfterCommit(`deleteOrganization org=${resolvedId}`, [{ name: 'chat tools', run: afterCommit }]);
       logOwnerLimitChanges(ctx.userId ?? ctx.clientId ?? null, limitChanges);
       return true;
     },
@@ -470,7 +486,7 @@ export const orgMutations = {
     linkGithubApp: async (
       _: unknown,
       { orgRef, installationId }: { orgRef: string; installationId: number },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       // 007-entity-id-or-urn: orgRef may be ID, bare URN, or prefixed URN.
       const { id: resolvedOrgId } = await resolveOrgRef(ctx.db, orgRef);
@@ -478,14 +494,14 @@ export const orgMutations = {
       return ctx.db.organization.update({
         where: { id: resolvedOrgId },
         data: { githubInstallationId: installationId },
-        include: ORG_INCLUDE,
+        include: ORG_OWN_INCLUDE,
       });
     },
 
     updateOrgGithubApp: async (
       _: unknown,
       { orgRef, appId, privateKey }: { orgRef: string; appId: string; privateKey: string },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       // 007-entity-id-or-urn: orgRef may be ID, bare URN, or prefixed URN.
       const { id: resolvedOrgId } = await resolveOrgRef(ctx.db, orgRef);
@@ -494,14 +510,14 @@ export const orgMutations = {
       return ctx.db.organization.update({
         where: { id: resolvedOrgId },
         data: { githubAppId: appId, githubAppPrivateKeyEncrypted: encrypted },
-        include: ORG_INCLUDE,
+        include: ORG_OWN_INCLUDE,
       });
     },
 
     unlinkGithubApp: async (
       _: unknown,
       { orgRef }: { orgRef: string },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       // 007-entity-id-or-urn: orgRef may be ID, bare URN, or prefixed URN.
       const { id: resolvedOrgId } = await resolveOrgRef(ctx.db, orgRef);
@@ -513,7 +529,7 @@ export const orgMutations = {
           githubAppId: null,
           githubAppPrivateKeyEncrypted: null,
         },
-        include: ORG_INCLUDE,
+        include: ORG_OWN_INCLUDE,
       });
     },
 
@@ -534,7 +550,7 @@ export const orgMutations = {
         name?: string; email?: string; githubUsername?: string;
         maxActivations?: number; expiresInDays?: number;
       },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       // 007-entity-id-or-urn: orgRef may be ID, bare URN, or prefixed URN.
       const { id: resolvedOrgId } = await resolveOrgRef(ctx.db, orgRef);
@@ -543,7 +559,10 @@ export const orgMutations = {
         ctx,
         [{ kind: 'org', id: resolvedOrgId }],
         (txCtx) => requireOrgRole(txCtx, resolvedOrgId, 'ADMIN'),
-        (tx) => {
+        async (tx, txCtx) => {
+          // cor:dmo:040:03: only an owner (or a platform admin) offers the owner role. Judged first, in the transaction,
+          // so a refused caller gets the same answer whatever the other values are.
+          if (memberRole === 'OWNER') await requireOrgRole(txCtx, resolvedOrgId, 'OWNER');
           // #2984: judged after the role gate, so a refused caller gets the same answer whatever the values.
           assertInviteLimits({ expiresInDays, maxActivations });
           // #5012: BILLING is a platform role, never an invitation's (judged after the gate, before the write).
@@ -575,7 +594,7 @@ export const orgMutations = {
         name?: string; email?: string; githubUsername?: string;
         maxActivations?: number; expiresInDays?: number;
       },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       if (!ctx.userId) throw unauthenticatedError();
       assertInviteLimits({ expiresInDays, maxActivations }); // #2984
@@ -602,7 +621,7 @@ export const orgMutations = {
     acceptInvitation: async (
       _: unknown,
       { slug }: { slug: string },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       if (!ctx.userId) {
         throw new GraphQLError('You must be signed in to accept an invitation', {
@@ -652,7 +671,8 @@ export const orgMutations = {
                 ...txCtx, userId: invite.senderUserId, roles: issuer.roles,
                 apiKeyId: undefined, appId: undefined, clientId: undefined,
                 impersonation: undefined,
-              }, invite.organizationId, 'ADMIN');
+                // cor:dmo:040:03: an OWNER offer stands only while its issuer is still an owner (or a platform admin).
+              }, invite.organizationId, invite.memberRole === 'OWNER' ? 'OWNER' : 'ADMIN');
             } catch (error) {
               if (error instanceof GraphQLError && error.extensions.code === 'FORBIDDEN') {
                 throw invitationRevoked();
@@ -717,7 +737,7 @@ export const orgMutations = {
         userRef: string;
         role: string;
       },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       // #764 (was 007-entity-id-or-urn): orgRef/userRef accept id / URN / (org)
       // handle / (user) email. Resolve the org + admin-gate FIRST, then resolve
@@ -729,7 +749,9 @@ export const orgMutations = {
         ctx,
         [{ kind: 'org', id: resolvedOrgId }, { kind: 'user', id: resolvedUserId }],
         (txCtx) => requireOrgRole(txCtx, resolvedOrgId, 'ADMIN'),
-        async (tx) => {
+        async (tx, txCtx) => {
+          // cor:dmo:040:03: only an owner (or a platform admin) gives the owner role.
+          if (role === 'OWNER') await requireOrgRole(txCtx, resolvedOrgId, 'OWNER');
           // #5012: BILLING is a platform role, never a member's (judged after the gate, before the write).
           refuseBillingMemberRole(role);
           // Membership revocation is a soft delete, so the composite (org,
@@ -777,7 +799,7 @@ export const orgMutations = {
         userRef: string;
         role: string;
       },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       // #764: orgRef/userRef accept id / URN / (org) handle / (user) email.
       const resolvedOrgId = await resolveRequiredOrgRef(ctx.db, orgRef);
@@ -795,7 +817,10 @@ export const orgMutations = {
         ctx,
         [{ kind: 'org', id: resolvedOrgId }, { kind: 'user', id: resolvedUserId }],
         (txCtx) => requireOrgRole(txCtx, resolvedOrgId, 'ADMIN'),
-        async (tx) => {
+        async (tx, txCtx) => {
+        // cor:dmo:040:03: giving the owner role, or changing an owner's, takes an owner (or a platform admin). Judged on the
+        // caller's live role, before the typed miss and the last-owner guard, so the refusal does not depend on the target.
+        if (role === 'OWNER' || existingRole === 'OWNER') await requireOrgRole(txCtx, resolvedOrgId, 'OWNER');
         // #5012: BILLING is a platform role, never a member's (judged after the gate, before any write).
         refuseBillingMemberRole(role);
         // The typed miss comes only after the in-transaction authorize that
@@ -820,11 +845,14 @@ export const orgMutations = {
             tx, resolvedOrgId, resolvedUserId, ctx.userId ?? ctx.clientId ?? null,
           );
         }
-        return tx.orgMember.update({
+        const updated = await tx.orgMember.update({
           where: { organizationId_userId: { organizationId: resolvedOrgId, userId: resolvedUserId } },
           data: { role: role as Role },
           include: { user: true },
         });
+        // #1880 S2b: asked unless the new role covers the old one. BILLING has no rank to compare with, so it is asked.
+        if (existingRole === 'BILLING' || !orgRoleAtLeast(role, existingRole)) await authNeeds.use('personAccessReduced')(tx, ctx.db, resolvedUserId, resolvedOrgId);
+        return updated;
         },
         {
           afterLock: async (tx) => {
@@ -863,7 +891,7 @@ export const orgMutations = {
         orgRef: string;
         userRef: string;
       },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       // #764: orgRef/userRef accept id / URN / (org) handle / (user) email.
       const resolvedOrgId = await resolveRequiredOrgRef(ctx.db, orgRef);
@@ -875,10 +903,12 @@ export const orgMutations = {
         ctx,
         [{ kind: 'org', id: resolvedOrgId }, { kind: 'user', id: resolvedUserId }],
         (txCtx) => requireOrgRole(txCtx, resolvedOrgId, 'ADMIN'),
-        async (tx) => {
+        async (tx, txCtx) => {
         const member = await tx.orgMember.findUnique({
           where: { organizationId_userId: { organizationId: resolvedOrgId, userId: resolvedUserId } },
         });
+        // cor:dmo:040:03: removing an owner takes an owner (or a platform admin); a revoked ex-owner row reads the same.
+        if (member?.role === 'OWNER') await requireOrgRole(txCtx, resolvedOrgId, 'OWNER');
         // A user who never held a row is not a member (#2871); a revoked row is
         // the idempotent case below.
         if (!member) throw orgMemberRefusal('NOT_FOUND', 'User is not a member of this organization');
@@ -910,14 +940,17 @@ export const orgMutations = {
         await revokeOrgInvitationsByIssuer(
           tx, resolvedOrgId, resolvedUserId, ctx.userId ?? ctx.clientId ?? null,
         );
+        // #1880 S2b: before the grants, whose row locks are this transaction's last.
+        await authNeeds.use('personAccessReduced')(tx, ctx.db, resolvedUserId, resolvedOrgId);
         // #4171 (Holger ruling A, epic #1975): leaving the organization ends the person's grants in this organization's Apps, in
         // this transaction, AFTER the membership soft delete (the SQL guard admits the stamp only on proof the person is no longer
         // a live member). Not in the already-removed early return above; a rejoin revives nothing.
         // #4180: the cause tells leaving (the person removed themselves) from being removed by an administrator. This door is
-        // ADMIN-gated, so ORG_LEFT here means an administrator removing their own membership (a non-admin has no leave door
-        // yet). The comparison is on ctx.userId, the acting person: a worker session acts as its holder, so a holder removing
-        // themselves through their worker is ORG_LEFT; an App-key caller has no userId and is always ORG_REMOVED.
-        await endHeldGrants(tx, 'user', resolvedUserId, ctx.userId === resolvedUserId ? 'ORG_LEFT' : 'ORG_REMOVED', { organizationId: resolvedOrgId });
+        // ADMIN-gated, so `left` (recorded ORG_LEFT) here means an administrator removing their own membership (a non-admin has
+        // no leave door yet). The comparison is on ctx.userId, the acting person: a worker session acts as its holder, so a
+        // holder removing themselves through their worker is `left`; an App-key caller has no userId and is always `removed`
+        // (recorded ORG_REMOVED). #6153: the grants are `platform`'s, so the door asks through `auth`'s register (`needs.ts`).
+        await authNeeds.use('endDepartedMemberGrants')(tx, resolvedOrgId, resolvedUserId, ctx.userId === resolvedUserId ? 'left' : 'removed');
         },
         {
           lockMode: 'exclusive',
@@ -947,7 +980,7 @@ export const orgMutations = {
     joinWaitingList: async (
       _: unknown,
       { email, requestedFeatures }: { email: string; requestedFeatures?: string },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       await ctx.db.waitingListItem.create({
         data: { email: email.trim().toLowerCase(), requestedFeatures: requestedFeatures ?? null },
@@ -984,7 +1017,7 @@ export const orgMutations = {
     createAppUser: async (
       _: unknown,
       { externalId, handle, name, email }: { externalId: string; handle?: string; name?: string; email?: string },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       if (!ctx.appId) throw forbiddenError('Forbidden: App Key required');
       const app = await ctx.db.app.findUniqueOrThrow({ where: { id: ctx.appId } });

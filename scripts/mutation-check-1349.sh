@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # Reproducible mutation check for the #1349 attach gate (PR #1357).
 #
+# Retired numbers (#6330), never reused: 15, 46 and 48 mutated `updateMemory`'s
+# handling of an organization transfer, which it no longer does (#1481;
+# `transferMemoryOwnership` refuses a memory with Agent grants). 47 judged the
+# in-transaction narrowing check against the pre-update row: under the row lock
+# `updateMemory` now refuses a changed owner or class, so it is all but equivalent.
+#
 # Each entry flips ONE guard to its unsafe form, runs the #1349 matrix, and
 # reports killed (the suite reds) or SURVIVED (the suite stays green). Requires
 # a clean worktree: it reverts each mutation with `git checkout --`, so an
@@ -21,7 +27,9 @@ H=src/modules/core/api/graphql/schema/resolvers.helpers.ts
 M=src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts
 A=src/modules/platform/lib/agentPublicCongruence.ts
 AG=src/modules/platform/api/graphql/schema/resolvers.mutation.agent.ts
+AM=src/modules/platform/api/graphql/schema/resolvers.mutation.agentMemory.ts
 AT=src/composition/api/graphql/schema/resolvers.types.ts
+I=src/modules/platform/lib/appInstallations.ts
 SPEC=src/modules/platform/test/integration/agent-memory-attach-1349.test.ts
 
 STALE=0
@@ -43,13 +51,18 @@ if [ "$base_status" -ne 0 ] || [ -z "$BASELINE" ] || echo "$base_raw" | grep -qE
 fi
 echo "baseline: $BASELINE tests, all passing"
 
-run() { # name file old new
-  python3 - "$2" "$3" "$4" <<'PY' || { echo "STALE     $1 — pattern no longer matches the implementation"; STALE=$((STALE+1)); return; }
+# `occurrence` picks the site when the pattern appears more than once (the attach
+# and re-role doors are written identically); it defaults to the first.
+run() { # name file old new [occurrence]
+  python3 - "$2" "$3" "$4" "${5:-1}" <<'PY' || { echo "STALE     $1 — pattern no longer matches the implementation"; STALE=$((STALE+1)); return; }
 import sys
-p, old, new = sys.argv[1:4]
+p, old, new, nth = sys.argv[1:5]
 s = open(p).read()
-assert old in s
-open(p, 'w').write(s.replace(old, new, 1))
+at = -1
+for _ in range(int(nth)):
+    at = s.find(old, at + 1)
+    assert at >= 0
+open(p, 'w').write(s[:at] + new + s[at + len(old):])
 PY
   raw=$(TEST_DATABASE_URL="$TEST_DATABASE_URL" pnpm vitest run "$SPEC" 2>&1 | sed 's/\x1b\[[0-9;]*m//g')
   status=$?
@@ -87,44 +100,39 @@ PY
 # The gate now also PARSES the role and returns it (@copilot, PR #1357), so
 # removing it must still define grantedRole — without a helper this file no
 # longer imports, or the run dies on a ReferenceError and "kills" falsely.
-run "1 attach gate removed" "$M" \
-  "      const grantedRole = await requireAgentMemoryGrant(txCtx, lockedAgent, memory, role, memoryRef);" \
-  "      const grantedRole = (role ?? 'read') as never;"
-run "2 re-role gate removed" "$M" \
-  "      const grantedRole = await requireAgentMemoryGrant(
-        { ...ctx, db: tx } as Context,
-        lockedAgent,
-        memory,
-        role,
-        memoryRef,
-      );" "      const grantedRole = (role ?? 'read') as never;"
+run "1 attach gate removed" "$AM" \
+  "          grantedRole = await requireAgentMemoryGrant(txCtx, lockedPair.agent, lockedPair.memory, role, memoryRef);" \
+  "          grantedRole = (role ?? 'read') as never;"
+run "2 re-role gate removed" "$AM" \
+  "          grantedRole = await requireAgentMemoryGrant(txCtx, lockedPair.agent, lockedPair.memory, role, memoryRef);" \
+  "          grantedRole = (role ?? 'read') as never;" 2
 run "3 role validation disabled" "$H" \
   "  if (!(AGENT_MEMORY_ROLES as readonly string[]).includes(value)) {" "  if (false) {"
-run "4 content gate -> record gate" "$H" \
+run "4 content gate -> record gate" "$AM" \
   "  const independentlyReadable = await holdsContentReadIndependently(ctx, memory.id);" \
-  "  const independentlyReadable = await canReadMemoryRecord(userPrincipalOnly(ctx), memory);"
-run "5 tenancy check dropped" "$H" \
-  "  if (!sameTenant && !publicRead) {" "  if (false) {"
-run "6 PUBLIC allowed read-write cross-tenant" "$H" \
+  "  const independentlyReadable = await (await import('../../../../core/api/graphql/schema/resolvers.helpers.js')).canReadMemoryRecord(userPrincipalOnly(ctx), memory);"
+run "5 tenancy check dropped" "$AM" \
+  "  if (!sameTenant && !publicRead && !(role === 'read' && sameAppRead) && !subscribed) {" "  if (false) {"
+run "6 PUBLIC allowed read-write cross-tenant" "$AM" \
   "  const publicRead = role === 'read' && genuinelyPublic;" "  const publicRead = genuinelyPublic;"
-run "7 write-capability check dropped (expected survivor)" "$H" \
+run "7 write-capability check dropped (expected survivor)" "$AM" \
   "    try {
       await requireMemoryWriteAccess(self, memory.id);" "    try {
       await Promise.resolve();"
-run "8 user-principal narrowing removed (expected survivor)" "$H" \
+run "8 user-principal narrowing removed (expected survivor)" "$AM" \
   "  const self = userPrincipalOnly(ctx);" "  const self = ctx;"
-run "9 concealment -> plain FORBIDDEN" "$H" \
+run "9 concealment -> plain FORBIDDEN" "$AM" \
   "  if (!canRead) throw new MemoryNotFoundError(ref);" \
   "  if (!canRead) throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });"
-run "10 PUBLIC-agent read-write guard removed" "$H" \
+run "10 PUBLIC-agent read-write guard removed" "$AM" \
   "    if (agent.visibility === 'PUBLIC' && !isExcludedFromCoveredSet(memory)) {" "    if (false) {"
 run "11 agent-becomes-PUBLIC guard removed" "$A" \
   "  if (writable.length > 0) {" "  if (false) {"
 run "12 foreign-link revocation disabled" "$A" \
   "  if (invalid.length === 0) return 0;" "  if (true) return 0;"
 run "13 revocation also drops same-tenant links" "$A" \
-  "    return !sameTenant || publicAgentWriter;" "    return true;"
-run "14 re-role actor stamp dropped" "$M" \
+  "    return appTenantMismatch ||" "    return true ||"
+run "14 re-role actor stamp dropped" "$AM" \
   "        data: { role: grantedRole, updatedBy: ctx.userId ?? ctx.clientId ?? null }," \
   "        data: { role: grantedRole },"
 
@@ -132,17 +140,12 @@ run "14 re-role actor stamp dropped" "$M" \
 # Anchored on the revocation call: the congruence check now opens with an
 # identical line, and a first-occurrence match silently mutated IT instead
 # (found when this mutant started "surviving" in round 4).
-run "15 revocation skips org transfer" "$M" \
-  "        if (visibility !== undefined || newOrgId !== undefined) {
-          await revokeLinksForeignToTenant(" \
-  "        if (visibility !== undefined) {
-          await revokeLinksForeignToTenant("
 run "16 revocation classifies from the PRE-update row" "$M" \
-  "          await revokeLinksForeignToTenant(tx, row, ctx.userId ?? ctx.clientId ?? null);" \
-  "          await revokeLinksForeignToTenant(tx, { ...memory, visibility: visibility ?? memory.visibility }, ctx.userId ?? ctx.clientId ?? null);"
-run "17 attach lock dropped (memory row)" "$M" \
+  "          await visibilityChangedInTransaction(tx, row, visibility, ctx.userId ?? ctx.clientId ?? null);" \
+  "          await visibilityChangedInTransaction(tx, { ...memory, visibility: (visibility ?? memory.visibility) as typeof row.visibility }, visibility, ctx.userId ?? ctx.clientId ?? null);"
+run "17 attach lock dropped (memory row)" "$AM" \
   "  await tx.\$queryRaw\`SELECT id FROM memories WHERE id = \${memoryId} FOR UPDATE\`;" "  "
-run "18 attach lock dropped (agent row)" "$M" \
+run "18 attach lock dropped (agent row)" "$AM" \
   "  await tx.\$queryRaw\`SELECT id FROM agents WHERE id = \${agentId} FOR UPDATE\`;" "  "
 run "19 publication check back outside the lock" "$AG" \
   "        if (visibility === 'PUBLIC') {
@@ -165,8 +168,8 @@ run "23 publication does not lock linked memories" "$AG" \
 # 24/25/28 were once expected survivors; later tests pin them (verified by hand,
 # PR #1357 round 2): each is killed by the concurrency test written for it, so
 # they are no longer allow-listed (@codex) — a regression must fail this script.
-run "24 narrowing check not re-run under the lock" "$M" \
-  "          await assertMemoryVisibilityChangeAllowed(tx, row, visibility ?? row.visibility);" ""
+run "24 narrowing check not re-run under the lock" "$A" \
+  "  await assertMemoryVisibilityChangeAllowed(tx, change.memory, change.nextVisibility);" ""
 
 # 26 SURVIVES by design — see the UNPROVEN BY TEST note at that line.
 run "25 promotion back outside the deciding transaction" "$AG" \
@@ -192,9 +195,9 @@ run "28 promotion target left out of the ordered lock set" "$AG" \
 
 # --- P1 round 6 (@codex on da0715e6): the five findings ---
 run "29 App-derived reach not excluded (laundering)" "$H" \
-  "  return getAccessibleMemoryIds(self, memoryId, { excludeAppDerived: true }).then(" \
-  "  return getAccessibleMemoryIds(self, memoryId).then("
-run "30 PUBLIC column treated as a public audience" "$H" \
+  "  return getAccessibleMemoryIds(userPrincipalOnly(ctx), onlyMemoryId, { excludeAppDerived: true });" \
+  "  return getAccessibleMemoryIds(userPrincipalOnly(ctx), onlyMemoryId);"
+run "30 PUBLIC column treated as a public audience" "$AM" \
   "    memory.visibility === 'PUBLIC' &&
     !isExcludedFromCoveredSet(memory) &&
     memory.ownerUserId == null;" "    memory.visibility === 'PUBLIC';"
@@ -206,99 +209,95 @@ run "32 locked systemMemoryId re-check removed" "$AG" \
   "          if (false) {"
 run "33 locked other-claimant re-check removed" "$AG" \
   "          if (claimedElsewhere) {
-            throw new GraphQLError('This memory is already the system memory of another agent', {
-              extensions: { code: 'BAD_USER_INPUT' },
-            });
+            throw systemMemoryClaimedError();
           }" "          void claimedElsewhere;"
 
 # ── #1357 same-App attach (Holger's ruling, 2026-09-26) ──────────────────
-run "34 same-App branch removed" "$H" \
+run "34 same-App branch removed" "$AM" \
   "  const sameAppRead = asked === 'read' && (await sameAppAttachAdmitted(ctx, agent, memory));" \
   "  const sameAppRead = false;"
-run "35 same-App branch admits read-write" "$H" \
+run "35 same-App branch admits read-write" "$AM" \
   "  const sameAppRead = asked === 'read' && (await sameAppAttachAdmitted(ctx, agent, memory));" \
   "  const sameAppRead = await sameAppAttachAdmitted(ctx, agent, memory);"
-run "36 same-App install check removed (cross-App shortcut)" "$H" \
-  "  if (installed.length === 0) return false;" ""
-run "37 same-App App gate removed (expected survivor)" "$H" \
-  "  try {
-    await requireOwnerOrOrgRole(ctx, app, 'ADMIN');
-  } catch (error) {
-    if (!isAuthorizationDenial(error)) throw error;
-    return false;
-  }
-  return true;" "  return true;"
-run "38 same-App class restriction removed" "$H" \
+run "36 same-App install check removed (cross-App shortcut)" "$AM" \
+  "  if (!installed) return false;" ""
+run "37 same-App App gate removed (expected survivor)" "$AM" \
+  "  return managesApp(ctx, app, 'content');" "  return true;"
+run "38 same-App class restriction removed" "$AM" \
   "  if (memory.class !== 'knowledge' && memory.class !== 'group') return false;" ""
-run "39 same-App admits an uninstalled App" "$H" \
+run "39 same-App admits an uninstalled App" "$AM" \
   "AND uninstalled_at IS NULL FOR SHARE" "FOR SHARE"
-run "40 same-App admits a deleted App" "$H" \
+run "40 same-App admits a deleted App" "$AM" \
   "AND deleted_at IS NULL AND uninstalled_at IS NULL FOR SHARE" \
   "AND uninstalled_at IS NULL FOR SHARE"
-run "41 same-App admits an App in a soft-deleted org" "$H" \
+run "41 same-App admits an App in a soft-deleted org" "$AM" \
   "AND deleted_at IS NULL FOR SHARE" "FOR SHARE"
-run "45 role parsed before concealment" "$H" \
+run "45 role parsed before concealment" "$AM" \
   "  const asked = rawRole ?? 'read';" "  const asked = parseAgentMemoryRole(rawRole);"
-run "46 narrowing judged against the pre-transfer tenant (fail-fast)" "$M" \
-  "          { ...memory, organizationId: newOrgId ?? memory.organizationId }," "          memory,"
-run "47 narrowing judged against the pre-update row (in-transaction)" "$M" \
-  "          await assertMemoryVisibilityChangeAllowed(tx, row, visibility ?? row.visibility);" "          await assertMemoryVisibilityChangeAllowed(tx, memory, visibility ?? memory.visibility);"
-run "48 a transfer alone skips the congruence check" "$M" \
-  "        if (visibility !== undefined || newOrgId !== undefined) {
-          // The POST-update row" "        if (visibility !== undefined) {
-          // The POST-update row"
-run "49 agent gate not re-run on the locked agent (attach)" "$M" \
-  "      await requireOwnerOrOrgRole(txCtx, lockedAgent, 'ADMIN');" ""
-run "50 agent gate not re-run on the locked agent (re-role)" "$M" \
-  "      await requireOwnerOrOrgRole({ ...ctx, db: tx } as Context, lockedAgent, 'ADMIN');" ""
+run "49 agent gate not re-run on the locked agent (attach)" "$AM" \
+  "          await requireAgentAccess(txCtx, lockedPair.agent, 'ADMIN');" ""
+run "50 agent gate not re-run on the locked agent (re-role)" "$AM" \
+  "          await requireAgentAccess(txCtx, lockedPair.agent, 'ADMIN');" "" 2
 run "51 rename sync keyed on the stale pre-transaction URN" "$AG" \
   "          oldAgentUrn: replacedUrn," "          oldAgentUrn: agent.urn,"
-run "52 PUBLIC-agent read-write guard ignores the covered set" "$H" \
+run "52 PUBLIC-agent read-write guard ignores the covered set" "$AM" \
   "    if (agent.visibility === 'PUBLIC' && !isExcludedFromCoveredSet(memory)) {" "    if (agent.visibility === 'PUBLIC') {"
-run "53 an APP-class memory is attachable again" "$H" \
+run "53 an APP-class memory is attachable again" "$AM" \
   "  if (memory.class === 'app') {" "  if (false) {"
-run "54 locked agent liveness not checked" "$M" \
+run "54 locked agent liveness not checked" "$AM" \
   "  if (agent.deletedAt) throw new AgentNotFoundError(refs.agentRef);" ""
-run "55 locked memory liveness not checked" "$M" \
+run "55 locked memory liveness not checked" "$AM" \
   "  if (memory.deletedAt) throw new MemoryNotFoundError(refs.memoryRef);" ""
 run "56 promotion names the memory from the pre-transaction snapshot" "$AG" \
   "              name: \`\${name ?? lockedAgent.name} System\`," "              name: \`\${name ?? agent.name} System\`,"
 run "57 syncs gated on the pre-read systemMemoryId" "$AG" \
   "      const committedSystemMemoryId = published?.systemMemoryId ?? agent.systemMemoryId;" "      const committedSystemMemoryId = agent.systemMemoryId;"
-run "58 same-App install check read without the lock" "$H" \
-  "    SELECT app_id FROM app_agents WHERE app_id = \${app.id} AND agent_id = \${agent.id} FOR KEY SHARE" "    SELECT app_id FROM app_agents WHERE app_id = \${app.id} AND agent_id = \${agent.id}"
+run "58 same-App install check read without the lock" "$I" \
+  "    ORDER BY aa.agent_id FOR SHARE OF aa\`;" "    ORDER BY aa.agent_id\`;"
 # #1357 round 10 (@codex): user-owned PUBLIC is not a public Agent.memoryItems
 # audience, even when the legacy link is excluded from congruence checks.
 run "59 Agent.memoryItems bypasses the owner record gate" "$AT" \
   "if (mem.visibility === 'PUBLIC' && mem.appId == null && mem.ownerUserId == null && mem.userMemoryOfAgentId == null) {" \
   "if (mem.visibility === 'PUBLIC' && mem.appId == null && mem.userMemoryOfAgentId == null) {"
 # #1357 round 11 (@copilot): legacy re-role must share the PUBLIC link gate.
-run "60 re-role bypasses PUBLIC knowledge congruence" "$H" \
+run "60 re-role bypasses PUBLIC knowledge congruence" "$AM" \
   "  await assertLinkAllowedForPublicAgent(agent.visibility, memory);" ""
 # #1357 round 12 (@copilot): a destination PUBLIC agent's legacy writer
-# becomes same-tenant on transfer and must still be revoked.
-run "61 transfer retains a destination PUBLIC-agent writer" "$A" \
-  "    return !sameTenant || publicAgentWriter;" "    return !sameTenant;"
+# becomes same-tenant on transfer and must still be revoked. The sweep is no
+# longer reached by a transfer (#1481); it still runs on every visibility
+# change, where the same line revokes such a writer of the memory's own tenant.
+run "61 a PUBLIC Agent's legacy writable link survives the sweep" "$A" \
+  "licensedAppReaders.has(l.agentId))) || publicAgentWriter;" "licensedAppReaders.has(l.agentId)));"
 # #1357 round 13 (@copilot): platform ADMIN's independent read must not bypass
 # the same-App live-install/read-only constraint on App-scoped grants.
-run "62 platform ADMIN bypasses App-scoped grant rule" "$H" \
+run "62 platform ADMIN bypasses App-scoped grant rule" "$AM" \
   "      (memory.class === 'knowledge' || memory.class === 'group') && !sameAppRead) {" \
   "      (memory.class === 'knowledge' || memory.class === 'group') && false) {"
+# 63 survives by design: assertPromotableSystemMemory also refuses a target that is not in
+# getAccessibleMemoryIds (a deleted memory is not accessible). 63b removes BOTH layers (#6620).
 # #1357 round 15: the locked target must remain live, and the App/org lifecycle
 # rows must stay locked until the App-scoped grant commits.
-run "63 locked system-memory target liveness removed" "$AG" \
-  "          if (lockedTarget.deletedAt) {" "          if (false) {"
-run "64 App lifecycle row lock removed" "$H" \
+run "63 locked system-memory target liveness removed (expected survivor)" "$AG" \
+  "            lockedFound,
+            systemMemoryRef!," \
+  "            lockedFound && { ...lockedFound, deletedAt: null },
+            systemMemoryRef!,"
+run "63b promotion target liveness removed in both layers" "$AG" \
+  "  if (!target || target.deletedAt) throw notFound();
+  const readable = await getAccessibleMemoryIds(ctx, target.id);
+  if (!readable.includes(target.id)) throw notFound();" \
+  "  if (!target) throw notFound();"
+run "64 App lifecycle row lock removed" "$AM" \
   "AND uninstalled_at IS NULL FOR SHARE" "AND uninstalled_at IS NULL"
-run "65 org lifecycle row lock removed" "$H" \
+run "65 org lifecycle row lock removed" "$AM" \
   "AND deleted_at IS NULL FOR SHARE" "AND deleted_at IS NULL"
 run "42 a foreign PUBLIC agent vetoes the narrowing again" "$A" \
   "      OR: sameTenant," ""
 run "43 sweep keys on the raw PUBLIC column" "$A" \
   "    memory.visibility === 'PUBLIC' && !isExcludedFromCoveredSet(memory) && memory.ownerUserId == null;" "    memory.visibility === 'PUBLIC';"
-run "44 same-App admits a user-owned row" "$H" \
+run "44 same-App admits a user-owned row" "$AM" \
   "  if (memory.ownerUserId != null) return false;" ""
-run "66 same-App admits a creator-scoped holding" "$H" \
+run "66 same-App admits a creator-scoped holding" "$AM" \
   "  if (memory.userMemoryOfAgentId != null) return false;" ""
 
 # A stale pattern is a FAILED run, not a skipped line. Counting only

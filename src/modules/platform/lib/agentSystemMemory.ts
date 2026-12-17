@@ -27,7 +27,8 @@
 import { GraphQLError } from 'graphql';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { recordUrnRename } from '../../core/lib/urnAlias.js';
-import { reclaimTombstonedMemory } from '../../specs/lib/mintedSpecPermanence.js';
+import { reclaimTombstonedMemory } from '../../core/lib/memoryRemoval.js';
+import { PendingEdgeCountRepairs } from '../../core/lib/pendingEdgePromotion.js';
 
 /** The owner columns every tenanted row carries (exactly one is non-null). */
 export interface OwnerColumns {
@@ -260,7 +261,9 @@ export async function repairAgentSystemMemoryOwner(
 
   const derivedUrn = `${agent.urn}-system`;
   const actor = opts.actorId ?? null;
-  return db.$transaction(async (tx) => {
+  // #6474: a reclaimed tombstone at the derived URN takes the pending rows aimed at its nodes; reconciled after commit.
+  const pendingEdgeRepairs = new PendingEdgeCountRepairs();
+  const repaired = await db.$transaction(async (tx) => {
     let urn = memory.urn;
     let urnNote: string | undefined;
     if (memory.urn !== derivedUrn) {
@@ -268,10 +271,9 @@ export async function repairAgentSystemMemoryOwner(
         where: { urn: derivedUrn },
         select: { id: true, deletedAt: true },
       });
-      // #1468 — reclaim through the shared guard: a deleted mint-stamped
-      // corpus holding a protected spec refuses. A holder revived since the
+      // Reclaim refuses a question-bearing memory. A holder revived since the
       // read above stays, and is reported like any live holder.
-      const reclaimed = !!holder?.deletedAt && await reclaimTombstonedMemory(tx, holder.id, [actor]);
+      const reclaimed = !!holder?.deletedAt && await reclaimTombstonedMemory(tx, holder.id, [actor], pendingEdgeRepairs);
       if (holder && !reclaimed) {
         urnNote = `URN left as "${memory.urn}" — "${derivedUrn}" is held by memory ${holder.id}.`;
       } else {
@@ -311,4 +313,6 @@ export async function repairAgentSystemMemoryOwner(
       ...(urnNote ? { urnNote } : {}),
     };
   });
+  await pendingEdgeRepairs.run(db);
+  return repaired;
 }

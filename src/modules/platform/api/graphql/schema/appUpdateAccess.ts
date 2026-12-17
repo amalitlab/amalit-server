@@ -3,16 +3,17 @@ import { GraphQLError } from 'graphql';
 import { AppNotFoundError, AmbiguousLegacyUrnError } from '../../../../../shared/lib/entityRef/errors.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
+import { requireAppManageAccess } from './appManageAccess.js';
 import { locateForDelete, type DeleteTarget } from './appInstallState.js';
 import { mayReadAppTasks } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
-import { requireOwnerOrOrgRole, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 
 type App = Extract<DeleteTarget, { kind: 'app' }>['app'];
 
 /** Return management admission, catching only the shared gate's typed denial; infrastructure faults propagate. */
 async function mayManage(ctx: Context, app: App): Promise<boolean> {
   try {
-    await requireOwnerOrOrgRole(ctx, app, 'ADMIN');
+    await requireAppManageAccess(ctx, app, 'ADMIN');
     return true;
   } catch (e) {
     if (e instanceof GraphQLError && e.extensions.code === 'FORBIDDEN' && e.message === 'Forbidden') return false;

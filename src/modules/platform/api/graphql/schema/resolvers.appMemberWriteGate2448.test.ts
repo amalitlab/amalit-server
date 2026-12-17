@@ -7,7 +7,8 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbWorkerAttribution } from '../../../../../shared/test/helpers.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { createDbWorkerAttribution } from '../../../test/workerAttribution.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { publishAmbiguousActor, runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
@@ -15,6 +16,16 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
 }));
+
+
+async function grantStaffAction(appId: string, workerId: string, userId: string, action: string) {
+  const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+  await ensureTestAction(action);
+  await insertGrantUnguarded({ appId, userId } as never, {
+    user_id: null, worker_id: workerId, action, action_values: {}, max_uses: null,
+    activated_at: raw(DB_NOW), verification_kind: 'passkey', verified_by: userId, issuer_user_id: userId,
+  });
+}
 
 const M = resolvers.Mutation as any;
 
@@ -121,11 +132,13 @@ describe('#2448: the role arms still succeed', () => {
     }
   });
 
-  it('a platform admin is still refused on a user-owned App', async () => {
+  it('#1734: a platform admin adds another person to a user-owned App, never themselves', async () => {
     const platformAdmin = await mkUser(['ADMIN']);
-    await expect(M.ensureAppMember(null, { appRef: userApp.id, userRef: target.id, role: 'member' }, ctxFor(platformAdmin.id, ['ADMIN'])))
-      .rejects.toThrow(/Forbidden/);
-    expect(await member(userApp.id, target.id)).toBeNull();
+    const add = (userRef: string) => M.ensureAppMember(null, { appRef: userApp.id, userRef, role: 'member' }, ctxFor(platformAdmin.id, ['ADMIN']));
+    await expect(add(platformAdmin.id)).rejects.toThrow(/Forbidden/);
+    expect(await member(userApp.id, platformAdmin.id)).toBeNull();
+    await add(target.id);
+    expect(await member(userApp.id, target.id)).not.toBeNull();
   });
 
   it('a plain member may still remove themselves (the self-leave arm is untouched)', async () => {
@@ -146,7 +159,7 @@ describe('#2448: holder role checks remain after #3308 worker grant admission', 
   it('a worker session with its own grant whose holder manages the App is admitted on both doors', async () => {
     await db.worker.update({ where: { id: workerId }, data: { appId: orgApp.id, heldByUserId: orgAdmin.id } });
     const session = await db.session.create({ data: { id: generateId(), appId: orgApp.id, workerId, userId: orgAdmin.id, tool: 'vitest' } });
-    await M.grantApp({}, { appRef: orgApp.id, workerRef: workerId, name: 'APP_MEMBERS' }, ctxFor(orgAdmin.id));
+    await grantStaffAction(orgApp.id, workerId, orgAdmin.id, 'app.members');
     const bound = ctxFor(orgAdmin.id, ['READER'], { sessionId: session.id });
     const added: any = await asWorker(() => M.ensureAppMember(null, { appRef: orgApp.id, userRef: target.id, role: 'member' }, bound));
     expect(added.role).toBe('member');

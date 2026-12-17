@@ -28,13 +28,8 @@ import {
   createDbAppMember,
 } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import {
-  EXPLICIT_REF,
-  canReadMemory,
-  canWriteToMemory,
-  getAppMemoryAccess,
-  getAccessibleMemoryIds,
-} from '../../../core/mcp/access-control.js';
+import { EXPLICIT_REF, canReadMemory, canWriteToMemory, getAccessibleMemoryIds } from '../../../core/mcp/access-control.js';
+import { getAppMemoryAccess } from '../../lib/auth/appIdFold.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -120,9 +115,6 @@ async function buildFixture(): Promise<MultiInstallFixture> {
       name: 'Juno',
       visibility: 'PUBLIC',
       systemMemoryId: sysMem.id,
-      // appMemory='user' is Juno's spec-008 case; not load-bearing for the
-      // personal-memory isolation test, but matches the narrative.
-      memoryProvisioning: { appMemory: 'user' },
       installationPolicy: { maxMembers: 2, memberRoles: ['principal', 'guide'] },
     },
   });

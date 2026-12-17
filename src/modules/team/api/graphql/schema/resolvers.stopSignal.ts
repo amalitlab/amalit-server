@@ -34,7 +34,7 @@ import {
 import { hostKeyEntry, recordingRefusal } from './resolvers.hostOperation.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import { eventActor } from '../../../../proj/lib/agentTasks/events.js';
-import type { ActInstruction } from '../../../../platform/lib/auth/instructedAct.js';
+import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { matchAfterChange } from '../../../../proj/lib/agentTasks/matcher.js';
 import { keyHostId, recordHostKeyUse } from '../../../lib/hostOperations/hostKey.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
@@ -266,7 +266,7 @@ async function setSignal(input: SetTeamStopSignalInput, ctx: Context, instructio
   }
   const { app, actor } = await managerEntry(ctx, input.appRef, instruction);
   const view = await inTaskWriteTx(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.'), async (tx, txCtx, fresh) => {
-    if (!(await actorManagesApp(txCtx, fresh, actor, actor.instructed))) throw managerRequired();
+    if (!(await actorManagesApp(txCtx, fresh, actor, 'manage', actor.instructed))) throw managerRequired();
     const now = new Date();
     const until = parseUntil(input.until, now);
     const targetWorkerId = scope === 'host' || scope === 'app' ? null : await targetWorker(txCtx, fresh.id, workerRef as string);
@@ -310,7 +310,7 @@ async function liftSignal(appRef: string, id: string, ctx: Context, instruction?
   const out = await inTaskWriteTx(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.'), async (tx, txCtx, fresh) => {
     // A worker is judged before the lookup: it can't read another worker's signal (090:07), so a refusal after it would
     // say the signal exists. A person reads them all, and keeps the not-found answer for a missing one.
-    const manages = await actorManagesApp(txCtx, fresh, actor, actor.instructed);
+    const manages = await actorManagesApp(txCtx, fresh, actor, 'manage', actor.instructed);
     if (!manages && actor.kind === 'worker') throw managerRequired();
     const s = await signalInApp(tx, fresh.id, id);
     if (!s) throw notFound();

@@ -63,6 +63,8 @@ AppLogEntry	app_log	platform	follows
 AppAgentCustomization	app_agent_customizations	platform	listed	
 AppAgent	app_agents	platform	listed	
 Worker	workers	platform	listed	
+WorkerName	worker_names	platform	follows	written by the triggers on workers (platform); read by the cast, its preview and the rename
+WorkerSessionCredential	worker_session_credentials	platform	follows	written by the session bind (platform); read by the credential check
 AppMemoryLink	app_memory_links	platform	follows	
 MemoryShare	memory_shares	core	listed	
 MemoryMember	memory_members	core	listed	
@@ -84,6 +86,10 @@ SecretAppKey	secret_app_keys	platform	listed
 SecretRootCheck	secret_root_check	platform	listed	
 SecretVersion	secret_versions	platform	listed	
 SecretEvent	secret_events	platform	listed	
+AppPiiAccessList	app_pii_access_lists	platform	listed	
+AppSecurityReviewer	app_security_reviewers	platform	listed	
+PiiAccessAppOwner	pii_access_app_owners	platform	follows	
+PiiAccessRecord	pii_access_records	platform	listed	
 SecretOwnerTombstone	secret_owner_tombstones	platform	listed	
 StampSigningKey	stamp_signing_keys	auth	ruled	the key that stamps a node signature. "Signing mechanics" are auth, "node signatures" core; only core code writes it today
 AuthHandoffCode	auth_handoff_codes	auth	listed	
@@ -104,7 +110,7 @@ UrnAlias	urn_aliases	core	ruled	old URNs of organizations, memories, Agents, App
 Scope	scopes	core	follows	
 ScopeMemory	scope_memories	core	follows	
 Channel	channels	platform	listed	
-RegisterEntry	register_entries	platform	ruled	who attends which Channel. Channels are platform by the list; only team code writes it today
+RegisterEntry	register_entries	platform	ruled	who attends which Channel. Channels are platform by the list; platform's install code and team's register resolvers write it today
 ChannelReadState	channel_read_states	platform	listed	
 MemoryConfig	memory_configs	core	follows	
 NodeRoleRule	node_role_rules	core	follows	
@@ -132,6 +138,7 @@ HostSweepEpisode	host_sweep_episodes	team	listed
 SaturationEpisode	saturation_episodes	proj	follows	
 TeamDarkEpisode	team_dark_episodes	team	follows	
 HostDeliveryEpisode	host_delivery_episodes	team	listed	
+WakeCeilingEpisode	wake_ceiling_episodes	team	follows	
 HostDeliveryAck	host_delivery_acks	team	listed	
 WorkerAvailability	worker_availability	proj	ruled	whether a worker may be given a task; the matcher reads it. proj and team both write it
 ModelGroup	model_groups	proj	follows	
@@ -172,8 +179,11 @@ UserDeletionAudit	user_deletion_audits	auth	follows
 UserDeletionNotice	user_deletion_notices	auth	follows	
 WorkerReferenceFence	worker_reference_fences	platform	listed	
 ServedPrompt	served_prompts	platform	listed	
+AgentPurgeAudit	agent_purge_audits	platform	listed	
 AgentCloneAudit	agent_clone_audits	platform	listed	
 NodeEdgeRemoval	node_edge_removals	core	follows	
+NodeEdgeMark	node_edge_marks	core	follows	kept by triggers on edges (#6049)
+NodeEdgeMarkPending	node_edge_mark_pending	core	follows	kept by triggers on edges (#6049)
 AssetPublicLinkAudit	asset_public_link_audits	core	follows	
 IncludeReference	include_references	core	follows	
 IncludeSourceCoverage	include_source_coverage	core	follows	
@@ -196,3 +206,4 @@ GrantEvent	grant_events	platform	listed
 Action	actions	platform	listed	
 SecretChangeRequest	secret_change_requests	platform	listed	
 ChatTurn	chat_turns	platform	listed	
+AccountLogin	account_logins	team	listed	

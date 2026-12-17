@@ -1,14 +1,9 @@
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { COMMENT_NODE_TYPE } from './comments/index.js';
-import { QUESTION_LOG_ROLE, isQuestionFamilyRole } from '../../platform/lib/questions/index.js';
 import { computeApprovalHash, type ApprovalHashFields } from './approvalHash.js';
 import type { EncryptionKey } from '../../../shared/lib/crypto.js';
 import { decryptNodeFieldsWithKey } from './nodeCrypto.js';
 import { ensureCurrentNodeRevisionInTransaction, RECONCILE_EDITOR_INFO, type SnapshotEditor } from './nodeRevisionSnapshot.js';
-import { isBootPromptRole, isCompiledBootPromptRole } from '../../platform/lib/bootPrompt.js';
-import { boundWorkerId } from '../../../shared/lib/boundWorker.js';
-import { findBatchGrant } from '../../platform/lib/grants/bootPromptGrant.js';
-import { BOOT_PROMPT_APPROVAL_MESSAGES, type BootPromptApprovalGate, type BootPromptApprovalRefusalCode } from '../../platform/lib/bootPromptApproval.js';
 
 /**
  * #1591 — node approvals: approving a node's CURRENT revision, and the state
@@ -125,7 +120,10 @@ export function approvalFieldsOf(
   return { title: node.name, abstract: plain.abstract ?? null, content: plain.content ?? null };
 }
 
-/** Why an approval was refused. The resolver maps each to its GraphQL code. */
+/**
+ * Why an approval was refused. The resolver maps each to its GraphQL code. Core's own refusals are named; a
+ * {@link NodeApprovalJudges judge} the caller supplies may refuse with a code of its own (the `string` arm).
+ */
 export class NodeApprovalRefusal extends Error {
   constructor(
     readonly code:
@@ -133,14 +131,26 @@ export class NodeApprovalRefusal extends Error {
       | 'NODE_IS_PLACEHOLDER'
       | 'REVISION_MISMATCH'
       | 'COMMENT_NOT_APPROVABLE'
-      | 'QUESTION_NOT_APPROVABLE'
-      | 'QUESTION_LOG_NOT_APPROVABLE'
-      | BootPromptApprovalRefusalCode,
+      | (string & {}),
     message: string,
     readonly details: Record<string, unknown> = {},
   ) {
     super(message);
   }
+}
+
+/** Rules the caller adds to who may approve a node; core asks them at two fixed points of every approval. */
+export interface NodeApprovalJudges {
+  /**
+   * Asked before the revision is reconciled, so a refusal writes nothing. Takes any lock it needs itself. Throws its refusal
+   * (a {@link NodeApprovalRefusal}) or returns the editor to record as the approver (undefined: the approver given).
+   */
+  beforeReconcile(tx: Prisma.TransactionClient, node: { id: string; memoryId: string }): Promise<SnapshotEditor | undefined>;
+  /**
+   * Asked on the live row re-read under the lock, before core's own refusals (comment, revision, placeholder) and before
+   * "the approval still holds". Throws its refusal or returns.
+   */
+  onLockedRow(tx: Prisma.TransactionClient, row: { id: string; memoryId: string; role: string | null }): Promise<void>;
 }
 
 /**
@@ -155,7 +165,7 @@ export class NodeApprovalRefusal extends Error {
  *
  * @returns the node row after approval and whether this call recorded it.
  * @throws NodeApprovalRefusal for a node that moved out of `memoryId`, a
- *   placeholder, or a revision mismatch.
+ *   placeholder, or a revision mismatch, and whatever refusal the caller's judges throw.
  */
 export async function approveNodeInTransaction(
   tx: Prisma.TransactionClient,
@@ -166,40 +176,14 @@ export async function approveNodeInTransaction(
     key: EncryptionKey | null;
     expectedRevision?: number | null;
     now?: Date;
-    /** #2043 — the caller's boot-prompt approval decision for this memory (bootPromptApprovalGate). Required: no caller skips it. */
-    bootPromptGate: BootPromptApprovalGate;
-    /**
-     * #3823 (Andi P2): whether the session behind this call has the standing a batch grant presupposes: a person's user behind it
-     * and no App key, the same shape the batch COMPILE requires. Absent means false, so a caller that does not say never lifts.
-     */
-    workerSessionMayUseBatch?: boolean;
-    /**
-     * #1641 S5 (#4429) — approving a question: the caller's decider check, run on the locked row. Absent (bulk approval, any
-     * caller that does not say): a question is refused. The gate sits before the revision check and before the "approval still
-     * holds" early return, so an already approved revision still asks who is calling. It throws its own typed errors.
-     */
-    questionGate?: (tx: Prisma.TransactionClient, node: { id: string; memoryId: string }) => Promise<void>;
+    /** The caller's rules on who may approve, asked at their two fixed points below. Required: no caller skips them. */
+    judges: NodeApprovalJudges;
   },
 ): Promise<{ node: NodeApprovalRow; approvedNow: boolean }> {
-  // #2043 (R30, cor:agt:040:18) — judged on the LOCKED row, before the revision
-  // reconcile below can write anything: a refusal changes nothing.
-  const gate = opts.bootPromptGate;
+  // Judged before the revision reconcile below can write anything: a refusal changes nothing.
   let approver = opts.approver;
-  if (gate.placed && gate.refusal) {
-    const [row] = await tx.$queryRaw<Array<{ id: string; memory_id: string; loc: string; role: string | null; node_type: string | null }>>`
-      SELECT id, memory_id, loc, role, node_type FROM nodes WHERE id = ${nodeId} AND memory_id = ${opts.memoryId} AND deleted_at IS NULL FOR UPDATE`;
-    if (row && isBootPromptRole(row.role)) {
-      // #3823 (ruling 0267, cor:agt:040:18 r9, R30's one exception): a worker session approves a COMPILED prompt only under a live
-      // batch grant that names it. The approval is recorded as the worker's, never as its holder's, and it never signs.
-      const workerId = boundWorkerId();
-      const batchGrantId = gate.refusal === 'BOOT_PROMPT_WORKER_SESSION_REFUSED' && workerId && opts.workerSessionMayUseBatch === true && isCompiledBootPromptRole(row.role)
-        ? await findBatchGrant(tx, workerId, { id: row.id, memoryId: row.memory_id, loc: row.loc }, true)
-        : null;
-      if (!batchGrantId) throw new NodeApprovalRefusal(gate.refusal, BOOT_PROMPT_APPROVAL_MESSAGES[gate.refusal], { op: 'approve' });
-      // The record names the grant that admitted it (no USE event: a batch grant has no use count).
-      approver = { userId: null, info: `worker:${workerId} (batch grant ${batchGrantId})` } as typeof opts.approver;
-    }
-  }
+  const judgedApprover = await opts.judges.beforeReconcile(tx, { id: nodeId, memoryId: opts.memoryId });
+  if (judgedApprover !== undefined) approver = judgedApprover;
   const revision = await ensureCurrentNodeRevisionInTransaction(tx, nodeId, { expectedMemoryId: opts.memoryId });
   if (revision == null) throw new NodeApprovalRefusal('NODE_NOT_FOUND', 'Node not found');
   // Re-read under the lock, pinned to the authorized memory and to a LIVE row:
@@ -211,18 +195,9 @@ export async function approveNodeInTransaction(
   });
   if (!locked) throw new NodeApprovalRefusal('NODE_NOT_FOUND', 'Node not found');
   const { updatedAt, nodeType, role, ...node } = locked;
-  // #1641 §6.1a — a log holds settings, not a question, and is never approved (Baloo P3-4). A question is approved one at a
-  // time, by one of its deciders, through the gate the caller passes (#4429): with no gate (bulk approval) it is refused, so a
-  // memory writer cannot pre-stamp a question.
-  if (role === QUESTION_LOG_ROLE) {
-    throw new NodeApprovalRefusal('QUESTION_LOG_NOT_APPROVABLE', 'A question log holds settings, not a question; it is never approved.');
-  }
-  if (isQuestionFamilyRole(role)) {
-    if (!opts.questionGate) {
-      throw new NodeApprovalRefusal('QUESTION_NOT_APPROVABLE', 'A question is approved one at a time, by one of its deciders.');
-    }
-    await opts.questionGate(tx, { id: nodeId, memoryId: opts.memoryId });
-  }
+  // The caller's rules on the live row, before core's own refusals and before the "approval still holds" return below, so an
+  // already approved revision still asks them.
+  await opts.judges.onLockedRow(tx, { id: nodeId, memoryId: opts.memoryId, role });
   // #1607 (cor:dmo:110:06) — a comment is never approved. Refused before the
   // revision check, so the answer does not depend on which revision was named.
   if (nodeType === COMMENT_NODE_TYPE) {
@@ -375,20 +350,6 @@ export function approvalStateSql(state: NodeApprovalState | null | undefined): s
   return `(NOT ${encrypted} AND ${predicate})`;
 }
 
-/** Mint status is inapplicable in encrypted memories, regardless of retained columns. */
-export function mintedPrismaWhere(minted: boolean | null | undefined): Prisma.NodeWhereInput {
-  if (minted == null) return {};
-  return minted
-    ? { memory: { isEncrypted: false }, mintedAt: { not: null } }
-    : { OR: [{ memory: { isEncrypted: true } }, { mintedAt: null }] };
-}
-
-export function mintedSql(minted: boolean | null | undefined): string | null {
-  if (minted == null) return null;
-  const encrypted = 'EXISTS (SELECT 1 FROM memories mint_memory WHERE mint_memory.id = nodes.memory_id AND mint_memory.is_encrypted)';
-  return minted ? `(NOT ${encrypted} AND minted_at IS NOT NULL)` : `(${encrypted} OR minted_at IS NULL)`;
-}
-
 /** Whether a revision is approved, and by which recorded approval (#1838, #5481). */
 export interface RevisionApproval {
   /** NOT_APPLICABLE inside an encrypted memory (cor:dmo:120:00): nothing is read. */
@@ -403,6 +364,8 @@ export interface RevisionApproval {
    * THIS text, so what is served is what qualified; it never re-reads the revision after the verdict (#2041).
    */
   served?: { content: string | null; memoryId: string };
+  /** #6235: set when no row holds the revision and it is not the live one (pruned, deleted or never made). */
+  absent?: true;
 }
 
 const NOT_APPROVED_REVISION: RevisionApproval = { state: 'NOT_APPROVED', record: null };
@@ -464,7 +427,7 @@ export async function revisionApprovalOf(
     },
   });
   const isLive = !target && revNo === live.revSeq;
-  if (!target && !isLive) return NOT_APPROVED_REVISION;
+  if (!target && !isLive) return { ...NOT_APPROVED_REVISION, absent: true };
   const captureMemoryId = target ? (target.memoryId ?? live.memoryId) : live.memoryId;
   if (servableFrom !== undefined && captureMemoryId !== servableFrom) return NOT_APPROVED_REVISION;
   if (target) chargeTexts(meter, target);
@@ -485,12 +448,54 @@ export async function revisionApprovalOf(
 }
 
 /**
+ * #6235 (QEP B; hrn:node:hadronmemory.com:specs:cor:dmo:150:07, S11) — the revision that serves a pin on an approved
+ * revision automatic pruning removed under D3: the NEWEST revision that still carries the very approval recorded at
+ * `pinned` (`revisionApprovalOf` reads it APPROVED with `record.revision === pinned`). D3 prunes an approved revision
+ * only when a newer one carries that same record (`revisionsExemptFromPruning`), and an approval ends when the text
+ * changes, so every such revision has the pinned revision's title, abstract and content: the reader gets the text that
+ * was pinned. Null (the caller shows the notice) when a row still holds `pinned` (whatever it is, it is the pin's own
+ * answer), when `pinned` was never a past revision, or when nothing carries its approval: a plain revision, or one
+ * whose every carrier is gone.
+ *
+ * The record at `pinned` is found through the rows that carry it forward (`approvedRevNo = pinned`) and the live row's
+ * standing approval, so it needs nothing of the pruned row. Pure read; `db` may be a transaction client; every query
+ * is charged to `meter` before it runs, and each verdict charges its own.
+ */
+export async function revisionCarryingPrunedApproval(
+  db: Pick<PrismaClient, 'node' | 'nodeRevision' | 'memory'> | Prisma.TransactionClient,
+  nodeId: string,
+  pinned: number,
+  meter?: ApprovalReadMeter,
+  servableFrom?: string,
+): Promise<{ revNo: number; verdict: RevisionApproval } | null> {
+  meter?.chargeLookup(2);
+  const [own, live] = await Promise.all([
+    db.nodeRevision.findFirst({ where: { nodeId, revNo: pinned }, select: { id: true } }),
+    db.node.findUnique({ where: { id: nodeId }, select: { revSeq: true, approvedRevNo: true } }),
+  ]);
+  if (own || !live || pinned >= live.revSeq) return null;
+  meter?.chargeLookup();
+  const carriers = await db.nodeRevision.findMany({
+    where: { nodeId, approvedRevNo: pinned, revNo: { gt: pinned } },
+    select: { revNo: true },
+  });
+  const numbers = new Set<number>();
+  for (const c of carriers) if (c.revNo != null) numbers.add(c.revNo);
+  if (live.approvedRevNo === pinned) numbers.add(live.revSeq);
+  for (const revNo of [...numbers].sort((a, b) => b - a)) {
+    const verdict = await revisionApprovalOf(db, nodeId, revNo, meter, servableFrom);
+    if (verdict.state === 'APPROVED' && verdict.record?.revision === pinned) return { revNo, verdict };
+  }
+  return null;
+}
+
+/**
  * #5481 — the approval a history row carries, as a record naming the revision it was recorded at: the row's own
  * revision, or the earlier one it carries forward (`approvedRevNo`). Null for a row that carries none, a hashless one
  * (ended on encrypted entry), a legacy row with no `revNo`, and a row that names a revision ABOVE its own (no
  * approval is recorded before its revision exists). The caller still checks the row's text against the hash.
  */
-function carriedRecordOf(row: {
+export function carriedRecordOf(row: {
   revNo: number | null; approvedRevNo: number | null; approvedBy: string | null; approvedByInfo: string | null;
   approvedAt: Date | null; approvalHash: string | null;
 }): NodeApprovalRecord | null {

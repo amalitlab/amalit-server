@@ -51,8 +51,8 @@
 
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
-import type { Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { isAppParticipant } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant } from './auth/appParticipantRead.js';
 import { canReadMemory } from '../../core/mcp/access-control.js';
 import { getMemberOrgIds } from '../../auth/lib/auth/memberOrgIds.js';
 import { canReadScope } from '../../core/lib/scopes.js';

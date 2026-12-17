@@ -1,11 +1,11 @@
 // sessionQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
-import { countListOrOne } from '../../../../team/lib/hostOperations/hostKey.js';
+import { countListOrOne } from '../../../../core/lib/keyCallUse.js';
 import {
   assertFullyQualifiedUrn,
   hasSchemePrefix,
 } from '../../../../../shared/lib/urn.js';
 import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
-import { MemoryNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
+import { MemoryNotFoundError } from '../../../../core/lib/asset/gate.js';
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
 import { isAppKeyPrincipal, projectUsageRowsFor } from '../../../../analytics/api/graphql/schema/resolvers.usageProjection.js';
 import { isAppKeyManager } from './appKeyManagement.js';
@@ -34,10 +34,8 @@ import {
   pageEnvelope,
   getAccessibleMemoryIds,
   recordedKeyRead,
-  mapToolDriveFile,
-  runOwnedEmailOperation,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { listOrgExchangeConnections, orgExchangeConnectionScope, mapToolCalendarEvent } from './resolvers.helpers.connection.js';
+import { listOrgExchangeConnections, orgExchangeConnectionScope, mapToolCalendarEvent, mapToolDriveFile, runOwnedEmailOperation } from './resolvers.helpers.connection.js';
 import { sessionScopeFilter, SESSION_INCLUDE } from './resolvers.helpers.session.js';
 import { resolveWorkerRef } from '../../../lib/entityRef/workerRef.js';
 
@@ -122,7 +120,7 @@ async function admitUsageKeyFilter(ctx: Context, ref: string): Promise<{ id: str
     if (ctx.appKeyId === key.id) return { id: key.id, self: true };
     throw unknownKey();
   }
-  if (!(await isAppKeyManager(ctx, key.app))) throw unknownKey();
+  if (!(await isAppKeyManager(ctx, key.app, 'manage'))) throw unknownKey();
   return { id: key.id, self: false };
 }
 

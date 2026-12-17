@@ -1,10 +1,64 @@
-/** Platform-owned handle cascade (#6161). Direct-call wrapper preserves existing integration callers. */
-import type { Prisma } from '../../../generated/prisma/index.js';
-import { recordUrnRenameBulk, renameUserMemories } from '../../core/lib/ownerRootRename6161.js';
+/**
+ * spec 047 — re-namespace a user's owner-owned entity URNs after a handle
+ * change. The user-facing analogue of {@link propagateOrgUrnRename} (issue
+ * #337); it deliberately mirrors that helper's shape and rationale.
+ *
+ * A user-owned App / Agent / Memory stores a URN rooted on the owner's BARE
+ * handle: `<handle>:<slug>` (#697 v2 — no `@` sigil; the principal pool makes
+ * handle/org names disjoint). When the owner renames their handle, every such
+ * URN must move in lockstep `<old>:<slug>` → `<new>:<slug>` — including a
+ * user-owned agent's `<old>:<agent>-system` memory. Node/Edge URNs are COMPOSED
+ * on read from the memory URN + loc (no stored `Node.urn`), so they self-heal
+ * once the parent memory URN is fixed.
+ *
+ * **Durable node-URN references** (spec 040 triggers — AgentSchedule /
+ * AgentWebhook / WebFetchPollBinding) store a fully-qualified `entry_node_urn`
+ * in the v2 flat form (`hrn:node:<handle>:<mem>:<loc>`) when it points at a
+ * user-owned memory's node. Those are rewritten too, or an active schedule /
+ * webhook / poll would fail to resolve its target after a rename (#686 review).
+ *
+ * **Scope by FK (`owner_user_id`), not by matching the old prefix.** The three
+ * URN tables are selected purely by owner, and the prefix stripped is
+ * "everything up to the first colon" — so a row whose prefix drifted from the
+ * owner's live handle (a rename that predated this cascade, a direct DB edit) is
+ * HEALED, not stranded. A handle is a URN atom and never contains a colon
+ * (`validateUserSlug`), so the first colon is an unambiguous handle→slug
+ * boundary. The `entry_node_urn` tables have no `owner_user_id`, so they are
+ * scoped by the handle substring itself — which uniquely identifies the owner's
+ * namespace (handles are unique).
+ *
+ * One bulk statement per table inside the caller's transaction, so the handle
+ * change and every URN rewrite commit (or roll back) together. Agent/Memory
+ * `urn` is GLOBALLY unique, so a holder already sitting in the TARGET `@<new>:`
+ * namespace can exist — e.g. the SAME user's own rows from a rename that
+ * predated this propagation. Live rows already at the target are skipped by the
+ * `NOT starts_with(urn, newColon)` guard (idempotent); a SOFT-DELETED holder is
+ * reclaimed first (hard-delete before the rewrite), mirroring the create paths,
+ * so the unique index can't abort the rewrite. A collision with a still-LIVE
+ * row that ISN'T already correct is a genuine conflict and rightly aborts the
+ * whole rename (fail-closed, never a partial rename).
+ */
 
-export async function renamePlatformOwnerUrns(tx: Prisma.TransactionClient, userId: string, oldHandle: string | null, newHandle: string): Promise<void> {
+import type { Prisma } from '../../../generated/prisma/index.js';
+import { recordUrnRenameBulk } from '../../core/lib/urnAlias.js';
+import { renameUserMemories } from '../../core/lib/ownerRootRename.js';
+
+/**
+ * The Agent, App and durable node-reference half (#6161). `core`'s `renameUserMemories` runs first. The moving rows are
+ * locked before they are aliased, so the alias insert and the update name the same rows.
+ */
+export async function renamePlatformOwnerUrns(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  oldHandle: string | null,
+  newHandle: string,
+): Promise<void> {
   const newPrefix = newHandle;
   const newColon = `${newPrefix}:`;
+
+  // Reclaim any SOFT-DELETED holder already parked in the target namespace so
+  // the globally-unique `urn` index can't abort the rewrite. App.urn is only
+  // partial-unique (active rows), so apps need no reclaim.
   await tx.$executeRaw`
     DELETE FROM agents
     WHERE deleted_at IS NOT NULL AND starts_with(urn, ${newColon})
@@ -15,21 +69,20 @@ export async function renamePlatformOwnerUrns(tx: Prisma.TransactionClient, user
   const apps = await tx.$queryRaw<Array<{ id: string; urn: string }>>`
     SELECT id, urn FROM apps WHERE owner_user_id = ${userId} AND strpos(urn, ':') > 0
       AND NOT starts_with(urn, ${newColon}) ORDER BY id FOR UPDATE`;
-  const movingAgentIds = agents.map(row => row.id);
-  const movingAppIds = apps.map(row => row.id);
+  const reRooted = (urn: string) => newPrefix + urn.slice(urn.indexOf(':'));
   await recordUrnRenameBulk(tx, [
-    ...agents.map(row => ({ urn: row.urn, entityType: 'AGENT' as const, entityId: row.id, replacedByUrn: newPrefix + row.urn.slice(row.urn.indexOf(':')) })),
-    ...apps.map(row => ({ urn: row.urn, entityType: 'APP' as const, entityId: row.id, replacedByUrn: newPrefix + row.urn.slice(row.urn.indexOf(':')) })),
+    ...agents.map((row) => ({ urn: row.urn, entityType: 'AGENT' as const, entityId: row.id, replacedByUrn: reRooted(row.urn) })),
+    ...apps.map((row) => ({ urn: row.urn, entityType: 'APP' as const, entityId: row.id, replacedByUrn: reRooted(row.urn) })),
   ], 'RENAME', null);
   await tx.$executeRaw`
     UPDATE agents
     SET urn = ${newPrefix} || substr(urn, strpos(urn, ':'))
-    WHERE id = ANY(${movingAgentIds}::text[])
+    WHERE id = ANY(${agents.map((row) => row.id)}::text[])
   `;
   await tx.$executeRaw`
     UPDATE apps
     SET urn = ${newPrefix} || substr(urn, strpos(urn, ':'))
-    WHERE id = ANY(${movingAppIds}::text[])
+    WHERE id = ANY(${apps.map((row) => row.id)}::text[])
   `;
 
   // Durable node-URN references (spec 040). `entry_node_urn` is stored VERBATIM
@@ -57,16 +110,28 @@ export async function renamePlatformOwnerUrns(tx: Prisma.TransactionClient, user
       UPDATE webfetch_poll_bindings SET entry_node_urn = regexp_replace(entry_node_urn, ${pattern}, ${replacement})
       WHERE entry_node_urn ~ ${pattern}`;
   }
-
-}
-
-export async function renameOwnerNamespacedUrns(tx: Prisma.TransactionClient, userId: string, oldHandle: string | null, newHandle: string): Promise<void> {
-  await renameUserMemories(tx, userId, oldHandle, newHandle);
-  await renamePlatformOwnerUrns(tx, userId, oldHandle, newHandle);
 }
 
 /** Escape POSIX-regex metacharacters in a dynamic root/URN atom (a slug may
  *  legally contain `.`). Keeps the `^`-anchored rewrites from mis-matching. */
 function reEscape(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Rewrite the caller's owner-owned URNs onto the `@<newHandle>` namespace.
+ * `oldHandle` / `newHandle` must be normalized (lowercase, URN-legal); a null
+ * `oldHandle` (legacy row with no URN-legal handle) skips the handle-substring-
+ * scoped `entry_node_urn` rewrites — nothing was ever namespaced under it — but
+ * still runs the FK-scoped `urn` rewrites (which heal drift). Idempotent, and
+ * must run inside the same transaction as the `User.handle` update.
+ */
+export async function renameOwnerNamespacedUrns(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  oldHandle: string | null,
+  newHandle: string,
+): Promise<void> {
+  await renameUserMemories(tx, userId, oldHandle, newHandle);
+  await renamePlatformOwnerUrns(tx, userId, oldHandle, newHandle);
 }

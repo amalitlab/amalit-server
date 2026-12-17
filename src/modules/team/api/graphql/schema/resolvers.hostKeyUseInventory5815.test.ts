@@ -21,6 +21,8 @@ import { dropTestActions, insertGrant, seedWorld, type World } from '../../../..
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { deploymentSchema } from '../../../../../composition/api/graphql/schema/deploymentSchema.js';
 import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { settleSigningFieldUse, signingFieldReadCall } from '../../../../core/api/graphql/schema/signingKeyUse5815.js';
+import { signingFieldUsePlugin } from '../../../../core/api/graphql/signingFieldUsePlugin.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -36,7 +38,7 @@ let direct: ApolloServer<Context>;
 beforeAll(async () => {
   vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true');
   const schema = deploymentSchema();
-  direct = new ApolloServer<Context>({ typeDefs: schema.typeDefs, resolvers: schema.resolvers, formatError: formatGraphQLError, includeStacktraceInErrorResponses: false });
+  direct = new ApolloServer<Context>({ typeDefs: schema.typeDefs, resolvers: schema.resolvers, formatError: formatGraphQLError, includeStacktraceInErrorResponses: false, plugins: [signingFieldUsePlugin] });
   await direct.start();
 });
 
@@ -134,7 +136,9 @@ describe('#5815 a host key calling a signing door leaves exactly one HostKeyUse 
       if (d.name.includes('its App opened')) {
         ownReqId = await openOwnRequest();
       }
-      const outcome = await outcomeOf(d.call(keyCtx(hostKey)));
+      const ctx = keyCtx(hostKey);
+      const outcome = await outcomeOf(d.call(ctx));
+      await settleSigningFieldUse(ctx); // the operation's end (the plugin's job in production)
       // What the door does with a host key is evidence for the specs engineer (the stop condition), pinned so a change is seen.
       expect(outcome).toBe(d.expect.outcome);
       const rows = await uses(hostKey.id);
@@ -203,5 +207,88 @@ describe('#5815 a whole operation leaves one row, not one per parent per field (
   it('a key that never held host:operate records nothing for the same operations', async () => {
     await run('query($n:ID!){node(ref:$n){signatureStatus{state} signingRequests{id nodeUrn}}}', { n: nodeId }, keyCtx(plainKey));
     expect(await uses(plainKey.id)).toEqual([]);
+  });
+});
+
+/**
+ * #6147 F1: the signing-read dedup must not depend on resolver order. QA's table (Cedric, on 9b7c1972): one shared context,
+ * a signing FIELD before a signing door left two rows on main (a null-count field `read` plus the door's row); the other
+ * order left one. Reachability through real GraphQL was NOT shown (a Query's doors normally enter first); these are
+ * resolver-level pins of the order-independence the module promises.
+ */
+describe('#6147 one operation, one row, whichever of a signing field and a signing door runs first', () => {
+  const ops = async (steps: Array<(c: Context) => Promise<unknown>>) => {
+    const c = keyCtx(hostKey);
+    for (const f of steps) await outcomeOf(f(c));
+    await settleSigningFieldUse(c);
+    return (await uses(hostKey.id)).map((r) => [r.action, r.count, r.refusedCode]);
+  };
+  const field = (c: Context) => NodeR.signatureStatus({ id: nodeId }, {}, c);
+  const readDoor = (c: Context) => Q.signingRequest(null, { id: signingReqId }, c);
+  const writeDoor = (c: Context) => M.requestNodeSignature(null, { nodeRef: nodeId }, c);
+
+  it('field then read door: the door row only', async () => { expect(await ops([field, readDoor])).toEqual([['read', 1, null]]); });
+  it('read door then field: the door row only', async () => { expect(await ops([readDoor, field])).toEqual([['read', 1, null]]); });
+  it('field then write door: the signing row only', async () => { expect(await ops([field, writeDoor])).toEqual([['signing', null, null]]); });
+  it('write door then field: the signing row only', async () => { expect(await ops([writeDoor, field])).toEqual([['signing', null, null]]); });
+  it('a field alone is one null-count read row, written at the operation end and not before', async () => {
+    const c = keyCtx(hostKey);
+    await field(c);
+    expect(await uses(hostKey.id)).toEqual([]);
+    await settleSigningFieldUse(c);
+    await settleSigningFieldUse(c);
+    expect((await uses(hostKey.id)).map((r) => [r.action, r.count, r.refusedCode])).toEqual([['read', null, null]]);
+  });
+  const refusedField = (c: Context) => signingFieldReadCall(c, async () => { throw Object.assign(new Error('x'), { extensions: { code: 'FORBIDDEN' } }); });
+  it('a refused field alone keeps its refusal code, written at the end', async () => { expect(await ops([refusedField])).toEqual([['read', null, 'FORBIDDEN']]); });
+  it('#6636: a failed record write is logged once, by the record helper, not again by the settlement', async () => {
+    const c = keyCtx(hostKey);
+    await field(c);
+    const create = vi.spyOn(db.hostKeyUse, 'create').mockRejectedValueOnce(new Error('write failed'));
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await settleSigningFieldUse(c);
+    expect(logged.mock.calls.map((call) => call[0])).toEqual(['[host-key] recording a use failed:']);
+    create.mockRestore();
+    logged.mockRestore();
+  });
+  it('a refused field then a door: the door row only', async () => { expect(await ops([refusedField, readDoor])).toEqual([['read', 1, null]]); });
+  it('two fields of one operation are one row: the first field\'s outcome stands', async () => { expect(await ops([field, refusedField])).toEqual([['read', null, null]]); });
+  it('a door then a refused field: the door row only', async () => { expect(await ops([readDoor, refusedField])).toEqual([['read', 1, null]]); });
+  it('a key that never held host:operate records nothing in any order', async () => {
+    const c = keyCtx(plainKey);
+    await outcomeOf(field(c)); await outcomeOf(readDoor(c)); await settleSigningFieldUse(c);
+    expect(await uses(plainKey.id)).toEqual([]);
+  });
+  it('real GraphQL, field FIRST (asserted): the door waits until Node.signatureStatus has entered its wrapper, and the plugin leaves ONE row', async () => {
+    // Two root fields of a query start together, so the order is made deterministic here: the door's resolver waits for a gate that
+    // opens only after the signing FIELD ran. The old per-field recording wrote a field row AND the door's row in this order.
+    const schema = deploymentSchema();
+    const order: string[] = [];
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => { open = resolve; });
+    const rs = schema.resolvers as any;
+    const server = new ApolloServer<Context>({
+      typeDefs: schema.typeDefs,
+      formatError: formatGraphQLError,
+      includeStacktraceInErrorResponses: false,
+      plugins: [signingFieldUsePlugin],
+      resolvers: {
+        ...rs,
+        Node: { ...rs.Node, signatureStatus: async (n: any, a: unknown, c: Context) => { const out = await rs.Node.signatureStatus(n, a, c); order.push('field'); open(); return out; } },
+        Query: { ...rs.Query, signingRequest: async (p: unknown, a: any, c: Context) => { await gate; order.push('door'); return rs.Query.signingRequest(p, a, c); } },
+      },
+    });
+    await server.start();
+    try {
+      const r = await server.executeOperation({ query: 'query($n:ID!,$id:ID!){node(ref:$n){signatureStatus{state}} signingRequest(id:$id){id}}', variables: { n: nodeId, id: signingReqId } }, { contextValue: keyCtx(hostKey) });
+      expect(r.body.kind === 'single' && r.body.singleResult.errors).toBeUndefined();
+      expect(order).toEqual(['field', 'door']);
+      expect((await uses(hostKey.id)).map((x) => [x.action, x.count, x.refusedCode])).toEqual([['read', 1, null]]);
+    } finally { await server.stop(); }
+  });
+  it('real GraphQL: a node field selected before a signing door in one query is ONE row', async () => {
+    const r = await direct.executeOperation({ query: 'query($n:ID!,$id:ID!){node(ref:$n){signatureStatus{state}} signingRequest(id:$id){id}}', variables: { n: nodeId, id: signingReqId } }, { contextValue: keyCtx(hostKey) });
+    expect(r.body.kind === 'single' && r.body.singleResult.errors).toBeUndefined();
+    expect((await uses(hostKey.id)).map((x) => [x.action, x.count])).toEqual([['read', 1]]);
   });
 });

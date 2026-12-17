@@ -12,7 +12,7 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import { resolveMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
 import { NodeNotFoundError, NodeAbstractTooLongError } from '../../../../../shared/lib/entityRef/errors.js';
 import { governedKindsOf } from '../../../../core/lib/governedRole.js';
-import { lockMemoryForChannelChange } from '../../../../platform/lib/channels.js';
+import { lockMemoryStructure } from '../../../../core/lib/memoryStructureLock.js';
 import { protectedLocsIn, protectedLocCovers } from '../../../../core/lib/protectedLoc.js';
 import {
   buildReplacer,
@@ -30,9 +30,10 @@ import { decryptNodeFields, encryptNodeFieldsWithKey } from '../../../../core/li
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { assertNodeContentSize, resultingNodeContent, type NodeContentFields } from '../../../../core/lib/nodeContentLimit.js';
 import { computeContentHash } from '../../../../core/lib/contentHash.js';
-import { assertAuthoring, authoringFromRequest, type AuthoredWith } from '../../../../core/lib/authoringAttestation.js';
+import { assertAuthoring, authoringFromRequest } from '../../../../core/lib/authoringAttestation.js';
+import { claimingDoor, type AuthoredWithInput } from '../../../../core/lib/taskUsed.js';
 import { authoredContentChanged, clearNodeAuthorship } from '../../../../core/lib/nodeAuthorship.js';
-import { recordNodeUsage, toUsageNodeRefs } from '../../../../analytics/lib/usageRecorder.js';
+import { nodesUsed, toNodeRefs } from '../../../../core/lib/nodeUse.js';
 import { enqueueNodeEmbedding } from '../../../../core/services/embedding/enqueue.js';
 import { publishNodeWritten } from '../../../../core/lib/events/nodeWritten.js';
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
@@ -40,6 +41,7 @@ import {
   requireCallerIdentity,
   type Context,
   requireMemoryWriteAccess,
+  isMemoryWriteRefusal,
   concealUnreadableDenial,
   getAccessibleMemoryIds,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
@@ -48,7 +50,7 @@ import { assertIncludesWritable, syncDerivedIncludesEdges } from '../../../../co
 
 export interface SpecSearchReplaceInput {
   /** #1328 — one claim for every changed spec. */
-  authoredWith?: AuthoredWith | null;
+  authoredWith?: AuthoredWithInput | null;
   memoryRef: string;
   nodeRefs: string[];
   oldText: string;
@@ -210,25 +212,13 @@ export async function searchReplaceInSpecNodes(
       orderBy: { id: 'asc' },
       select: {
         id: true, memoryId: true, deletedAt: true, loc: true,
-        role: true, isRunnable: true, revSeq: true, revisionContentHash: true, mintedAt: true,
+        role: true, isRunnable: true, revSeq: true, revisionContentHash: true,
       },
     });
     if (meta.length !== selectedIds.length ||
         meta.some((row) => row.deletedAt || row.memoryId !== memoryId)) {
       throw applying ? stale() : error('Selected nodes changed or left the chosen memory.', 'SEARCH_REPLACE_MIXED_CORPUS');
     }
-    // #1591: bulk replacement is a draft right, so every target must be
-    // unminted. Read under the snapshot's own transaction, so a mint that
-    // commits after the dry run makes the apply stale rather than rewrite it.
-    const minted = meta.filter((row) => row.mintedAt !== null).map((row) => row.loc).sort();
-    if (minted.length > 0) {
-      throw applying ? stale() : error(
-        `Spec bulk replacement applies only to unminted nodes; minted: ${minted.slice(0, 10).join(', ')}` +
-          `${minted.length > 10 ? ` (and ${minted.length - 10} more)` : ''}.`,
-        'SEARCH_REPLACE_NOT_DRAFT',
-      );
-    }
-
     const protectedLocs = await protectedLocsIn(tx, memoryId);
     const skips: Snapshot['result']['skips'] = [];
     const changed: ChangedNode[] = [];
@@ -391,13 +381,21 @@ export async function searchReplaceInSpecNodes(
     // Channel creation takes this memory key. Lock every selected Node before
     // the Memory row: ordinary node writers take Node then Memory FOR SHARE.
     // Minting and memory deletion update the Memory row after these locks.
-    await lockMemoryForChannelChange(tx, memoryId);
+    await lockMemoryStructure(tx, memoryId);
     await tx.$queryRaw`SELECT id FROM nodes WHERE id = ANY(${selectedIds}::text[]) ORDER BY id FOR UPDATE`;
     await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR NO KEY UPDATE`;
 
     // Repeat authorization under the row/memory locks. Snapshot then refuses
     // any row that moved out of this memory before it reads plaintext.
-    await requireMemoryWriteAccess(ctx, memoryId);
+    try {
+      await requireMemoryWriteAccess(ctx, memoryId);
+    } catch (err) {
+      // #6383: the gate now refuses a soft-deleted memory to everyone. A corpus deleted after this apply resolved its
+      // reference keeps this door's own answer (a reference door's answer does not change, acceptance 4): the plan is stale.
+      if (isMemoryWriteRefusal(err) &&
+          (await tx.memory.findUnique({ where: { id: memoryId }, select: { deletedAt: true } }))?.deletedAt) throw stale();
+      throw err;
+    }
 
     const current = await snapshot(tx, true);
     if (current.result.plan !== input.expectedPlan) throw stale();
@@ -463,7 +461,7 @@ export async function searchReplaceInSpecNodes(
   }, { timeout: 120_000 });
 
   if (applied.changed.length > 0) {
-    recordNodeUsage(ctx.db, 'write', toUsageNodeRefs(applied.changed.map((node) => node.raw)), ctx);
+    nodesUsed(ctx.db, 'write', toNodeRefs(applied.changed.map((node) => node.raw)), ctx);
   }
   for (const node of applied.changed) {
     if (node.contentChanged || node.abstractChanged) {
@@ -487,3 +485,12 @@ export async function searchReplaceInSpecNodes(
   }
   return applied.result;
 }
+
+/**
+ * #6153: the map the composed `Mutation` map spreads. The field was listed in `core`'s `nodeMutations`, which made
+ * `core` import `specs`, a module above it; the field, its gates and its answers are unchanged.
+ */
+export const searchReplaceSpecMutations = {
+  // #6360 — the claim of the apply; a dry run reaches no authoring seam, so it records and warns nothing.
+  searchReplaceInSpecNodes: claimingDoor(({ input }: { input: SpecSearchReplaceInput }) => input.authoredWith, searchReplaceInSpecNodes),
+};

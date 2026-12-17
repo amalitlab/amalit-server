@@ -24,6 +24,7 @@ const calls: Record<string,(instruction?: unknown,c?:Context)=>Promise<any>> = {
  signature: (instruction=live,c=bound()) => M.updateWorker({}, {workerRef:f.target.id,signature:'Signed by {{worker.name}}',instruction},c),
  trailer: (instruction=live,c=bound()) => M.updateWorker({}, {workerRef:f.target.id,trailer:'Worker: {{worker.name}}',instruction},c),
  agent: (instruction=live,c=bound()) => M.changeWorkerAgent({}, {workerRef:f.target.id,agentRef:f.next.id,instruction},c),
+ rename: (instruction=live,c=bound()) => M.renameWorker({}, {workerRef:f.target.id,name:'Renamed',instruction},c),
 };
 beforeEach(async()=>{
  await cleanDb(db);
@@ -137,7 +138,7 @@ it('#3307 no instruction event is attempted before a casting refusal',async()=>{
 });
 
 /** Real transaction wrapper: an uncommitted hold change must be judged on tx, never pooled db. */
-for(const door of ['signature','agent']) it('#3307 '+door+' reads its instruction authority from the transaction',async()=>{
+for(const door of ['signature','agent','rename']) it('#3307 '+door+' reads its instruction authority from the transaction',async()=>{
  const client=new Proxy(db,{get(target,key){
   if(key==='$transaction')return (callback:any,options:any)=>db.$transaction(async tx=>{
    await tx.worker.update({where:{id:f.worker.id},data:{heldByUserId:f.other.id}});
@@ -148,7 +149,7 @@ for(const door of ['signature','agent']) it('#3307 '+door+' reads its instructio
  const before=await snapshot();expect((await answer(calls[door](live,bound({db:client})))).code).toBe('FORBIDDEN');expect(await snapshot()).toEqual(before);
 });
 
-for(const door of ['signature','agent']) for(const moving of ['holder','launch']) it('#3307 '+door+' rechecks '+moving+' after the first admission',async()=>{
+for(const door of ['signature','agent','rename']) for(const moving of ['holder','launch']) it('#3307 '+door+' rechecks '+moving+' after the first admission',async()=>{
  let moved=false;
  const client=new Proxy(db,{get(target,key){
   if(key==='$transaction')return (callback:any,options:any)=>db.$transaction(async tx=>callback(new Proxy(tx,{get(t,k){
@@ -182,9 +183,9 @@ it('#3307 SDL accepts one typed instruction per call',async()=>{
  }finally{await apollo.stop();}
 });
 
-it('#3307 instruction input exists only on the two widened doors',()=>{
+it('#3307 instruction input exists only on the widened doors',()=>{
  const fields=buildSchema(typeDefs).getMutationType()!.getFields();
- for(const name of ['updateWorker','changeWorkerAgent'])expect(fields[name].args.map(a=>a.name)).toContain('instruction');
+ for(const name of ['updateWorker','changeWorkerAgent','renameWorker'])expect(fields[name].args.map(a=>a.name)).toContain('instruction');
  for(const name of ['createAppKey','regenerateAppKey','grantAppKeyScope','grantApp','startImpersonation'])expect(fields[name].args.map(a=>a.name)).not.toContain('instruction');
 });
 
@@ -423,7 +424,7 @@ it('#3307 task instructions reuse the caller task-read gate even at the right Ap
  expect(await readActInstruction(ctx({userId:outsider.id}),f.app.id,claim)).toBe(false);
 });
 
-for(const initial of ['worker','person','agent']) for(const door of ['signature','agent']) it('#3307 '+door+' refuses '+initial+' session principal drift before the final lock',async()=>{
+for(const initial of ['worker','person','agent']) for(const door of ['signature','agent','rename']) it('#3307 '+door+' refuses '+initial+' session principal drift before the final lock',async()=>{
  const replacement=await db.worker.create({data:{...WORKER_SIGNATURE_DEFAULTS,appId:f.app.id,agentId:f.agent.id,name:'Replacement',slug:'replacement',heldByUserId:f.holder.id}});
  if(initial==='person')await db.session.update({where:{id:f.session.id},data:{workerId:null}});
  let moved=false;

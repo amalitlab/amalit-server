@@ -1,13 +1,15 @@
-/** #6161: auth+core alone must rename and alias owner-rooted memories, and platform alone must refuse. */
+/**
+ * #6161: core's handlers alone rename and alias owner-rooted memories, and platform's alone are refused. The slot
+ * `beforeMemoryRemoved` stays filled by the composition: it is required, and is not part of these hooks.
+ */
 import { beforeEach, afterAll, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
-import { approvedMergeProof } from '../../shared/test/mergeConsent.js';
+import { approvedMergeProof } from '../../modules/auth/test/mergeConsent.js';
 import { orgMutations } from '../../modules/auth/api/graphql/schema/resolvers.mutation.org.js';
 import { mergeUsers } from '../../modules/auth/controller/operations/mergeUsers.js';
 import { clearOwnerRootHandlers, OwnerRootHookUnregisteredError, registerOwnerRootRenamedHandler, registerUsersMergedHandler, runUsersMerged } from '../../modules/auth/lib/hooks/ownerRoot.js';
-import { renameUserMemories } from '../../modules/core/lib/ownerRootRename6161.js';
-import { clearOwnerRootSafety } from '../../modules/core/lib/ownerRootSafety6161.js';
+import { renameUserMemories } from '../../modules/core/lib/ownerRootRename.js';
 import { coreOwnerRootRenamed, coreUsersMerged } from '../../modules/core/lib/ownerRootHandlers.js';
 import { registerOwnerRootHooks } from '../hooks.js';
 
@@ -25,7 +27,7 @@ async function userMemory(handle: string) {
 async function assertAlias(oldUrn: string, id: string, newUrn: string) {
   expect(await db.urnAlias.findFirst({ where: { urn: oldUrn, entityType: 'MEMORY', entityId: id }, select: { replacedByUrn: true } })).toEqual({ replacedByUrn: newUrn });
 }
-beforeEach(async () => { await cleanDb(db); clearOwnerRootHandlers(); clearOwnerRootSafety(); });
+beforeEach(async () => { await cleanDb(db); clearOwnerRootHandlers(); });
 afterAll(() => { clearOwnerRootHandlers(); registerOwnerRootHooks(); });
 
 describe('#6161 core-only owner-root hooks', () => {
@@ -57,7 +59,7 @@ describe('#6161 core-only owner-root hooks', () => {
     expect(moved.ownerUserId).toBe(target.id); expect(moved.urn).not.toBe('target6161:notes');
     await assertAlias('source6161:notes', memory.id, moved.urn);
   });
-  it('reclaims an unprotected target tombstone without a specs handler', async () => {
+  it('reclaims an unprotected target tombstone with only the core handlers', async () => {
     coreOnly(); const { user, memory } = await userMemory('before6161');
     const dead = await db.memory.create({ data: { urn: 'after6161:occupied', name: 'dead', class: 'knowledge', ownerUserId: user.id, deletedAt: new Date() } });
     await M.updateMyProfile({}, { handle: 'after6161' } as never, ctx(user.id));

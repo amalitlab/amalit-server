@@ -63,9 +63,8 @@
 import type { PrismaClient } from '../../../../../generated/prisma/index.js';
 import { getAccessibleMemoryIds, type Context } from './resolvers.helpers.js';
 import { refViewOnce, type RuleRefRow } from './resolvers.memoryConfig.js';
-import { grantLiveSql } from '../../../../platform/lib/grants/live.js';
-import { MEMORY_READ_ACTION } from '../../../../platform/lib/grants/readGrant.js';
-import { MEMORY_WRITE_ACTION, grantNamesMemorySql } from '../../../../platform/lib/grants/writeGrant.js';
+import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
+import { liveShareWhere } from '../../../lib/memoryShareEnd.js';
 
 export const TASK_LESS_VISIBLE = 'TASK_LESS_VISIBLE';
 
@@ -189,18 +188,6 @@ async function everyUserReads(db: PrismaClient, scope: WarningScope, userIds: re
   return true;
 }
 
-/** True when a live `memory.read` or `memory.write` grant names `memoryId`, or a live `memory.read` names `organizationId`. */
-async function grantReachesTarget(db: PrismaClient, memoryId: string, organizationId: string | null): Promise<boolean> {
-  const rows = await db.$queryRaw<Array<{ id: string }>>`
-    SELECT g.id FROM grants g
-    WHERE g.action IN (${MEMORY_READ_ACTION}, ${MEMORY_WRITE_ACTION}) AND ${grantLiveSql('g')}
-      AND (${grantNamesMemorySql('g', memoryId)}
-        OR (g.action = ${MEMORY_READ_ACTION} AND ${organizationId}::text IS NOT NULL
-            AND g.action_values -> 'memory' = to_jsonb(${organizationId}::text)))
-    LIMIT 1`;
-  return rows.length > 0;
-}
-
 const MEMORY_SHAPE = {
   id: true, class: true, userId: true, ownerUserId: true, organizationId: true, appId: true,
   userMemoryOfAgentId: true, visibility: true, isInstallMemory: true,
@@ -238,12 +225,12 @@ export async function taskMemoryCoversTargetReaders(
   // organization), a reach that does not pass through the shared read gate and is not enumerable here. Any live grant makes
   // containment unproven. Liveness is the one definition (`grantLiveSql`); the giver and target re-checks are left out, so this
   // can only overcount (a false warning, never a false silence).
-  if (await grantReachesTarget(db, target.id, target.organizationId)) return false;
+  if (await memoryAccessRules().readGrantReach.reachesAnyone({ db, memoryId: target.id, organizationId: target.organizationId })) return false;
 
   if (target.class === 'personal' || target.class === 'private') {
     if (!target.userId) return false;
     // Shares are read for BOTH classes: a private memory that carries a share must not be judged by its owner alone.
-    const grantees = await db.memoryShare.findMany({ where: { memoryId: target.id }, select: { granteeId: true }, take: MAX_POINT_CHECKED_PRINCIPALS + 1 });
+    const grantees = await db.memoryShare.findMany({ where: { memoryId: target.id, ...(await liveShareWhere(db)) }, select: { granteeId: true }, take: MAX_POINT_CHECKED_PRINCIPALS + 1 });
     if (grantees.length > MAX_POINT_CHECKED_PRINCIPALS) return false;
     return everyUserReads(db, scope, [target.userId, ...grantees.map((g) => g.granteeId)], task.id);
   }

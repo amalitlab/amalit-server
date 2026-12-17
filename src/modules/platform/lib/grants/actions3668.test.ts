@@ -27,11 +27,11 @@ beforeEach(async () => { await cleanDb(db); await dropTestActions(); });
 afterAll(async () => { await dropTestActions(); });
 
 describe('the platform list', () => {
-  it('#3707 (S1b): the shipped list is exactly the nine seeded actions (#5321 added memory.read, #5404 memory.write), and a repeat of the upsert changes nothing (terms: seed3707.test.ts)', async () => {
-    expect(PLATFORM_ACTIONS.map((a) => a.name).sort()).toEqual(['bootprompt.compile.approve', 'bootprompt.source.edit', 'memory.read', 'memory.write', 'schedule.create', 'secret.reveal', 'secret.use', 'webhook.create', 'worker.session.restart']);
+  it('#3707 (S1b): the shipped list is exactly the twelve seeded actions (#5321 added memory.read, #5404 memory.write, #6405 prod.read), and a repeat of the upsert changes nothing (terms: seed3707.test.ts)', async () => {
+    expect(PLATFORM_ACTIONS.map((a) => a.name).sort()).toEqual(['app.members', 'bootprompt.compile.approve', 'bootprompt.source.edit', 'memory.read', 'memory.write', 'prod.read', 'schedule.create', 'secret.reveal', 'secret.use', 'webhook.create', 'worker.session.restart', 'workers.staff']);
     await upsertPlatformActions(db);
     const before = await db.$queryRawUnsafe<Array<{ n: number }>>(`SELECT count(*)::int AS n FROM actions`);
-    expect(await upsertPlatformActions(db)).toEqual({ inserted: 0, updated: 0, unchanged: 9 });
+    expect(await upsertPlatformActions(db)).toEqual({ inserted: 0, updated: 0, unchanged: 12 });
     expect(await db.$queryRawUnsafe(`SELECT count(*)::int AS n FROM actions`)).toEqual(before);
   });
 });
@@ -93,7 +93,7 @@ describe('the table itself', () => {
   });
 });
 
-describe('no surface writes an action, or a grant (S1a has no writer)', () => {
+describe('action-register and grant GraphQL surface inventory', () => {
   const server = new ApolloServer<Context>({ typeDefs, resolvers });
   beforeAll(() => server.start());
   afterAll(() => server.stop());
@@ -104,7 +104,7 @@ describe('no surface writes an action, or a grant (S1a has no writer)', () => {
     return r.body.singleResult;
   };
 
-  it('answers the unknown-field error for every plausible write over real GraphQL operations', async () => {
+  it('answers unknown-field errors for unimplemented action and grant operations', async () => {
     for (const field of ['createAction', 'upsertAction', 'setAction', 'updateAction', 'deleteAction', 'registerAction', 'activateGrant', 'updateGrant', 'deleteGrant']) {
       const out = await run(`mutation { ${field}(input: {}) { id } }`);
       expect(out.errors?.[0]?.message, field).toContain(`Cannot query field "${field}" on type "Mutation"`);
@@ -115,7 +115,7 @@ describe('no surface writes an action, or a grant (S1a has no writer)', () => {
     }
   });
 
-  it('adds no Grant/Action type, query or mutation: the action- and grant-named surface is exactly today\'s (the six old tables and the register)', () => {
+  it('pins the current action- and grant-named GraphQL inventory', () => {
     const doc = parse(typeDefs as unknown as string);
     const found: string[] = [];
     for (const d of doc.definitions as unknown as Array<{ kind: string; name?: { value: string }; fields?: Array<{ name: { value: string } }> }>) {
@@ -145,22 +145,22 @@ describe('no surface writes an action, or a grant (S1a has no writer)', () => {
   });
 });
 
-// The grant- and action-named GraphQL surface at the S1a branch point (main e3c514d1): the six existing grant tables and
-// the action-register vocabulary, which stays untouched until #3669. A new entry here is a new surface: it needs its own gate.
+// Current inventory of the grant- and action-named GraphQL surface. A new entry here is a new surface and needs its own gate.
 // #3711 (S2b) adds Query.appGrants and Mutation.revokeGrant / withdrawGrant (the manager's list, revoke and the requester's withdrawal); revokeGrant is
-// therefore no longer an unknown field and leaves the plausible-write loop below. Still no surface activates a grant.
-// #3708 (S1c) added the read-only Query.grantActions / Query.action and GrantAction, GrantActionParameter, GrantActionsPage. Still no writer.
-// #3789 (S2a-read, gated T3 Hardened) added the read-only Query.grant/grants (#3800 adds Query.myGrants) and their types. Still no writer.
+// therefore no longer an unknown field and leaves the plausible-write loop below. At that stage no surface activated a grant.
+// #3708 (S1c) added read-only Query.grantActions / Query.action and their types; later slices added grant writers.
+// #3789 (S2a-read, gated T3 Hardened) added the read-only Query.grant/grants (#3800 adds Query.myGrants) and their types.
 // #3649 slice B added grant signing requests: requestGrantSignature / withdrawGrantSigningRequest write a REQUEST row,
-// never a grant or an action, and grantSigningRequest reads one. Still no grant writer.
+// never a grant or an action, and grantSigningRequest reads one.
 // #5001 added the selection calls (requestGrantSelectionSignature / withdrawGrantSigningSelection write a selection REQUEST and its item
-// request rows, never a grant or an action; grantSigningSelection reads one) and GrantSigningSelection(State). Still no grant writer.
+// request rows, never a grant or an action; grantSigningSelection reads one) and GrantSigningSelection(State).
 // #3649 slice D added the READ projection of a grant's signatures: GrantSignature, GrantSignatureState, GrantSignatureStatus
-// (Grant.signatureStatus). Types only, no query or mutation; still no grant writer.
+// (Grant.signatureStatus). Types only, no query or mutation.
+// #3690 added createGrant; #4175 and #5525 add install-derived writes and report successors.
 const BASELINE = [
   'Mutation.addAgentToAppWithGrantReport', 'Mutation.cloneAgentWithGrantReport', 'Mutation.createAgentOrgGrant', 'Mutation.createAgentOrgGrantWithGrantReport', 'Mutation.createAppWithGrantReport',
   'Mutation.createConnectionGrant', 'Mutation.createGrant', 'Mutation.createPrincipalGrant', 'Mutation.grantApp', 'Mutation.grantAppKeyScope',
-  'Mutation.grantCredits', 'Mutation.mintActionTickets', 'Mutation.publishAgentImportWithGrantReport', 'Mutation.recordAppAction', 'Mutation.requestGrantSelectionSignature',
+  'Mutation.grantCredits', 'Mutation.mintActionTickets', 'Mutation.publishAgentImportWithGrantReport', 'Mutation.recordAppAction', 'Mutation.recordGrantUse', 'Mutation.reinstallAppWithGrantReport', 'Mutation.requestGrantSelectionSignature',
   'Mutation.requestGrantSignature', 'Mutation.revokeAgentOrgGrant', 'Mutation.revokeAppGrant', 'Mutation.revokeAutomationTeamSnapshotGrant', 'Mutation.revokeConnectionGrant',
   'Mutation.revokeGrant', 'Mutation.revokePrincipalGrant', 'Mutation.setAutomationTeamSnapshotGrant', 'Mutation.withdrawGrant', 'Mutation.withdrawGrantSigningRequest',
   'Mutation.withdrawGrantSigningSelection', 'Query.action', 'Query.actionRegisterIndex', 'Query.actionTickets', 'Query.appGrants',
@@ -173,8 +173,8 @@ const BASELINE = [
   'TYPE CreateGrantInput', 'TYPE EffectiveActionPolicy', 'TYPE Grant', 'TYPE GrantAction', 'TYPE GrantActionParameter',
   'TYPE GrantActionsPage', 'TYPE GrantAnnouncement', 'TYPE GrantCreditsInput', 'TYPE GrantHolderDepartureReason', 'TYPE GrantHolderKind',
   'TYPE GrantSignature', 'TYPE GrantSignatureState', 'TYPE GrantSignatureStatus', 'TYPE GrantSigningRequest', 'TYPE GrantSigningRequestState',
-  'TYPE GrantSigningSelection', 'TYPE GrantSigningSelectionState', 'TYPE GrantState', 'TYPE GrantsPage', 'TYPE InstallGrantRequestsReport',
+  'TYPE GrantSigningSelection', 'TYPE GrantSigningSelectionState', 'TYPE GrantState', 'TYPE GrantUseReceipt', 'TYPE GrantsPage', 'TYPE InstallGrantRequestsReport',
   'TYPE InstallGrantSkipReason', 'TYPE InstallGrantSkipped', 'TYPE InstallGrantWritten', 'TYPE MintActionTicketsInput', 'TYPE PrProtocolAction',
-  'TYPE PrincipalGrant', 'TYPE PrincipalGrantsPage', 'TYPE PublishAgentImportWithGrantReportPayload', 'TYPE RecordAppActionResult', 'TYPE SkillExportAction',
+  'TYPE PrincipalGrant', 'TYPE PrincipalGrantsPage', 'TYPE PublishAgentImportWithGrantReportPayload', 'TYPE RecordAppActionResult', 'TYPE ReinstallAppWithGrantReportPayload', 'TYPE SkillExportAction',
   'TYPE TickAction', 'TYPE TickActionState',
 ];

@@ -8,7 +8,7 @@
  * never gets that exemption. Redaction: a subject is named only when `audience.ctx` may read it;
  * otherwise only its position and the count are given.
  */
-import type { Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { canReadMemoryRecord, requireAgentAccess, requireReadableAgent } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { classifyOrgAgentLicense } from '../auth/orgAgentInstallLicense.js';
@@ -61,7 +61,7 @@ async function usable(db: Db, audience: CloneAudience, agentId: string): Promise
 }
 
 /** The Agent read gate as a boolean, for naming a subject only to a caller who may read it. */
-async function mayReadAgent(ctx: Context, agentId: string): Promise<{ name: string } | null> {
+export async function mayReadAgent(ctx: Context, agentId: string): Promise<{ name: string } | null> {
   const agent = await ctx.db.agent.findUnique({ where: { id: agentId } });
   try {
     await requireReadableAgent(ctx, agent, agentId);

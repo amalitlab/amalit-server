@@ -38,7 +38,7 @@ import { requireWorkerReadAccess } from '../../../lib/auth/workerRead.js';
 //   mentions       — lowercased mention tokens extracted server-side at write
 //   replyToSeq     — the seq this message replies to (also a `replies-to` edge)
 import { GraphQLError, type GraphQLResolveInfo } from 'graphql';
-import { selectsField } from '../../../../../composition/api/graphql/selectsField.js';
+import { selectsField } from '../../../../../shared/lib/selectsField.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import type { InputJsonValue } from '../../../../../generated/prisma/runtime/library.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -57,7 +57,8 @@ import {
   encryptNodeFields,
   type MemoryEncryptionInfo,
 } from '../../../../core/lib/nodeCrypto.js';
-import { type Context, isAppParticipant, requireMemoryWriteAccess, getAccessibleMemoryIds } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, requireMemoryWriteAccess, getAccessibleMemoryIds } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { requireSessionWriteAccess } from './resolvers.helpers.session.js';
 import { isSessionLive, loadLastEventBySession, touchLiveSession } from '../../../lib/sessionActivity.js';
@@ -70,13 +71,14 @@ import { recordCheckMiss } from '../../../lib/channelReadState.js';
 import {
   TEAM_CHAT_SEARCH_SCAN_CAP, assertSearchQuery, decodeSearchCursor, encodeSearchCursor, searchBinding, searchCallerKey, searchPageSize,
 } from '../../../lib/teamChatSearch.js';
-import { appTenantRowFilter, isTeamSpaceRow, teamSpaceAudienceFilter, teamSpaceOwnerFilter } from '../../../lib/auth/teamSpace.js';
+import { isTeamSpaceRow, teamSpaceAudienceFilter, teamSpaceOwnerFilter } from '../../../lib/auth/teamSpace.js';
+import { appTenantRowFilter } from '../../../../core/lib/auth/appIdTenant.js';
 // Spec 049 Phase 4 — the Channel row the team chat became.
 import { DEFAULT_CHANNEL_NAME, ensureChannelWithRoot } from '../../../lib/channels.js';
 import { locateTeamAgent, appNotFound, resolveAppRefConcealed, isAppGateRefusal } from '../../../lib/auth/workerRead.js';
 import { attributedRequestActivity, recordNodeWrite } from '../../../../analytics/lib/usageRecorder.js';
 import { escapePrismaLikePattern } from '../../../../core/lib/literalLocPrefix.js';
-import { nodeUrnRoundTrips, safeNodeUrnV2 } from '../../../../core/lib/urnEmit.js';
+import { nodeUrnRoundTrips, safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { mapChatSeqConflict } from '../../../../../shared/lib/prismaErrors.js';
 import { assertStorableText } from '../../../../../shared/lib/unstorableTextInput.js';
 import { recordMentionsWorker } from '../../../lib/mentionsReadResolution.js';
@@ -300,7 +302,7 @@ async function bootstrapTeamChat(
 ): Promise<{ root: ChatRootRow; incarnation: ChannelIncarnation }> {
   let teamAgent: { id: string; name: string; urn: string };
   try {
-    teamAgent = await locateTeamAgent(ctx, app.id, null);
+    teamAgent = await locateTeamAgent(ctx, app.id, null, { doorTakesNoTeamAgentRef: true });
   } catch (e) {
     if (!(e instanceof GraphQLError) || e.extensions?.code !== 'TEAM_AGENT_NOT_FOUND') throw e;
     const installed = await listAppInstallations(ctx.db, app.id);
@@ -972,7 +974,7 @@ async function postToChannelRoot(
   incarnation: ChannelIncarnation,
   args: { body: string; replyToSeq: number | null; sessionRef: string | null },
   /** #1791: the platform's own post. No principal authors it, no mention in it expands, and no one is credited. */
-  opts: { system?: boolean; claim?: (tx: Prisma.TransactionClient) => Promise<boolean>; systemMentions?: readonly string[] } = {},
+  opts: { system?: boolean; claim?: (tx: Prisma.TransactionClient) => Promise<boolean>; mentionRefs?: SystemNoticeMentionRefs } = {},
 ): Promise<TeamChatMessageOut> {
   const { body, replyToSeq, sessionRef } = args;
   let envelope: Record<string, unknown>;
@@ -1005,15 +1007,15 @@ async function postToChannelRoot(
     envelope = { authorUserId: ctx.userId, authorName: user.handle };
   }
 
-  // A system post carries NO mentions, whatever its text says: the platform never pages anyone through a notice.
+  // A system post carries NO mentions FROM ITS TEXT, whatever the text says (the body tokens are never read). The one way a
+  // system post mentions anyone is `opts.mentionRefs` (#6309): resolved worker and user ids a caller passes on purpose,
+  // re-checked against this App inside the append transaction below.
   // #1842: the body tokens are only HALF the notified set — inside the append
   // transaction the reply target's author joins it (cor:agt:020:04 rev17), so
   // `mentions` is finalized there, before authority, stamps and sealing.
   const useTeamTags = teamTagsEnabled();
   const metadataVisible = await canReadTeamMetadata(ctx, app?.id ?? null);
-  // #4041 (V83): the one exception is a token list the SERVER fills (never the body: its `@` stays neutralised), so no
-  // caller text adds a recipient.
-  const bodyMentions = opts.system ? [...new Set(opts.systemMentions ?? [])].filter((t) => !(BROADCAST_MENTION_TOKENS as readonly string[]).includes(t) && !t.startsWith('team.')) : extractMentions(body);
+  const bodyMentions = opts.system ? [] : extractMentions(body);
   let mentions = bodyMentions;
   if (replyToSeq != null) envelope.replyToSeq = replyToSeq;
 
@@ -1159,6 +1161,9 @@ async function postToChannelRoot(
         }
       }
     }
+    if (opts.system && opts.mentionRefs && app) {
+      mentions = await resolveSystemMentionTokens(tx, app, opts.mentionRefs);
+    }
     if (mentions.length > 0) {
       envelope.mentions = mentions;
     }
@@ -1284,13 +1289,34 @@ async function postToChannelRoot(
   };
 }
 
+/** #6309: the people a platform notice may mention, as ids. The text of a notice never mentions anyone. */
+export type SystemNoticeMentionRefs = { workerIds?: readonly string[]; userIds?: readonly string[] };
+
 /**
- * Post into an App's team chat AS THE PLATFORM (#1791, cor:agt:080:15). A system author that is neither a user nor a
- * worker: no principal is credited or checked, because none is acting — which is why this is a server-internal door,
- * never a resolver, and takes the database and an App id, not a request context. The text is plain: the post carries no
- * mentions, and any `@` in it is shown as a plain full-width sign. Returns false (posting nothing) when the App has no
- * team chat to post into or is gone; it never creates one.
+ * #6309: the stored mention tokens of a platform notice, from ids resolved by the caller and re-checked here, in the
+ * append's own transaction, against the App the notice is posted into: a live worker of this App, or a user who
+ * participates in it (`isAppParticipant`). Anything else is dropped without a trace, so a stale owner never reaches
+ * another team. A token that is a broadcast word is never stored.
  */
+async function resolveSystemMentionTokens(tx: Prisma.TransactionClient, app: AppRow, refs: SystemNoticeMentionRefs): Promise<string[]> {
+  const tokens: string[] = [];
+  const add = (name: string | null | undefined) => {
+    const token = name ? mentionTokenOf(name) : null;
+    if (token && !(BROADCAST_MENTION_TOKENS as readonly string[]).includes(token) && !tokens.includes(token)) tokens.push(token);
+  };
+  const workerIds = [...new Set(refs.workerIds ?? [])];
+  if (workerIds.length > 0) {
+    const workers = await tx.worker.findMany({ where: { id: { in: workerIds }, appId: app.id, retiredAt: null }, select: { name: true }, orderBy: { id: 'asc' } });
+    for (const w of workers) add(w.name);
+  }
+  for (const userId of [...new Set(refs.userIds ?? [])].sort()) {
+    if (!(await isAppParticipant({ db: tx, userId } as Context, app))) continue;
+    const user = await tx.user.findUnique({ where: { id: userId }, select: { handle: true } });
+    add(user?.handle);
+  }
+  return tokens;
+}
+
 class NoticeNotClaimed extends Error {}
 
 /** #2014: a worker's post refused by the rate limit; carries what the typed error and the alarm need. */
@@ -1322,7 +1348,8 @@ async function systemNoticeTarget(db: Context['db'], appId: string) {
  * Post into an App's team chat AS THE PLATFORM (#1791, cor:agt:080:15). A system author that is neither a user nor a
  * worker: no principal is credited or checked, because none is acting — which is why this is a server-internal door,
  * never a resolver, and takes the database and an App id, not a request context. The text is plain: the post carries no
- * mentions, and any `@` in it is shown as a plain full-width sign. It posts only into the LIVE Channel that exists now,
+ * mentions FROM ITS TEXT, and any `@` in it is shown as a plain full-width sign. The one way it mentions anyone is the
+ * optional `mentionRefs` (#6309): resolved ids, re-checked against this App in the append's transaction. It posts only into the LIVE Channel that exists now,
  * and the append re-checks that under the Channel's lock, so it never creates, restores or revives a chat: a deleted one
  * stays deleted. Returns false (posting nothing) when there is no such chat, or when `claim` (run in the append's own
  * transaction) refuses.
@@ -1332,8 +1359,12 @@ export async function postSystemNotice(
   appId: string,
   body: string,
   claim?: (tx: Prisma.TransactionClient) => Promise<boolean>,
-  /** #4041 (V83): mention tokens the platform itself resolved (a dark worker's chain). Default none: a notice pages nobody. */
-  systemMentions?: readonly string[],
+  /**
+   * #6309: who the notice mentions, as resolved ids and never as text. Without it the post mentions nobody (the two
+   * older callers pass none). Each id is checked against THIS App inside the append transaction: a worker of another
+   * App, a retired worker, or a user who is not a participant of the App is dropped, never mentioned.
+   */
+  mentionRefs?: SystemNoticeMentionRefs,
 ): Promise<boolean> {
   const target = await systemNoticeTarget(db, appId);
   if (!target) return false;
@@ -1344,7 +1375,7 @@ export async function postSystemNotice(
       target.root,
       target.incarnation,
       { body: body.replace(/@/g, '\uFF20'), replyToSeq: null, sessionRef: null },
-      { system: true, claim, systemMentions },
+      { system: true, claim, mentionRefs },
     );
   } catch (e) {
     // The chat was deleted after we looked, or the claim was lost: nothing was written.

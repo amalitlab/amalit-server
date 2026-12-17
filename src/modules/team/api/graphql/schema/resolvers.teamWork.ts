@@ -56,13 +56,14 @@ import {
   parseWorkRef,
   WorkRefInvalidError,
 } from '../../../lib/workRef.js';
-import { type Context, isAppParticipant, requireOwnerOrOrgRole, requireMemoryManageAccess } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, requireOwnerOrOrgRole, requireMemoryManageAccess } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { requireSessionWriteAccess } from '../../../../platform/api/graphql/schema/resolvers.helpers.session.js';
 import { resolveAppTeamSpaceMemoryIds } from '../../../../platform/api/graphql/schema/resolvers.helpers.app.js';
 import { findOrCreateAppClassMemory } from '../../../../platform/api/graphql/schema/chat-scope.js';
 import { locateTeamAgent } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
-import { recordNodeUsage, recordNodeWrite } from '../../../../analytics/lib/usageRecorder.js';
+import { nodesUsed } from '../../../../core/lib/nodeUse.js';
 import { preserveHeartbeatIfLapsed, touchSessionIfLive } from '../../../../platform/lib/sessionActivity.js';
 
 /** Canonical loc of the worklog collection root in a team App's shared memory. */
@@ -309,7 +310,7 @@ async function ensureWorklogSchema(ctx: Context, memoryId: string): Promise<void
 async function bootstrapWorklog(ctx: Context, app: AppRow): Promise<WorklogRootRow> {
   let teamAgent: { id: string; name: string; urn: string };
   try {
-    teamAgent = await locateTeamAgent(ctx, app.id, null);
+    teamAgent = await locateTeamAgent(ctx, app.id, null, { doorTakesNoTeamAgentRef: true });
   } catch (e) {
     if (!(e instanceof GraphQLError) || e.extensions?.code !== 'TEAM_AGENT_NOT_FOUND') throw e;
     const installed = await listAppInstallations(ctx.db, app.id);
@@ -847,7 +848,7 @@ export const teamWorkMutations = {
 
     // #1061 — a worklog record IS a node, so appending one is a write. Like
     // team-chat posts, this was a high-volume creator that counted for nothing.
-    recordNodeWrite(ctx.db, { id: recordId, loc, memoryId: root.memoryId }, ctx);
+    nodesUsed(ctx.db, 'write', { id: recordId, loc, memoryId: root.memoryId }, ctx);
 
     // #3078 (cor:agt:020:11 r1, cor:api:240): an accepted record of ANY kind is the worker driving its session, as MCP
     // hadron_record_work's heartbeatSession already counts it. Only AFTER the record committed, so every refusal above
@@ -1086,7 +1087,7 @@ export const teamWorkQueries = {
           ${scoped} ORDER BY n.created_at DESC, n.id DESC
           OFFSET ${skip}::bigint LIMIT ${take}::int`,
       );
-      recordNodeUsage(
+      nodesUsed(
         ctx.db,
         'read',
         rows.map((r) => ({ id: r.id, loc: r.loc, memoryId: root.memoryId })),
@@ -1124,7 +1125,7 @@ export const teamWorkQueries = {
     });
     // #1061 — each worklog record returned carries its stored properties, so
     // it is a read. The `take: 0` count probe above returns before this point.
-    recordNodeUsage(
+    nodesUsed(
       ctx.db,
       'read',
       rows.map((r) => ({ id: r.id, loc: r.loc, memoryId: root.memoryId })),

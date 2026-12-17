@@ -1,19 +1,19 @@
 // S1 (#2017, cor:agt:080:22–:26) — the ready-to-deliver batches for the workers of ONE host.
 //
-// Loading and eligibility only. The text is src/lib/messaging/renderBatch.ts's (the only renderer); the signed id and the
-// acknowledgement are src/lib/tickers/wakeProof.ts and acknowledge.ts (slice b); the host-key gate is the resolver's.
+// Loading and eligibility only. The text is src/modules/team/lib/messaging/renderBatch.ts's (the only renderer); the signed id and the
+// acknowledgement are src/modules/team/lib/tickers/wakeProof.ts and acknowledge.ts (slice b); the host-key gate is the resolver's.
 // Nothing here writes, and nothing here is a proof: a batch is DERIVED from the marks and the stored messages every time
 // it is read (D-2026-10-16-001), so a crash before the acknowledgement re-derives the same ranges and text.
 //
 // WHO SEES WHAT (cor:agt:080:23): a worker is included only when it is registered, live, on this host's registration; a
 // channel only when BOTH the worker's holder and the caller may read its memory; a channel of an ENCRYPTED memory is
 // omitted entirely (Holger's ruling, decisions:2026-10-18-holger-rulings-to-vera): its text is never carried here. A
-// message is eligible when it REACHES the worker (src/lib/mentionReach.ts, the one S4 predicate) and lies above both the
+// message is eligible when it REACHES the worker (src/modules/platform/lib/mentionReach.ts, the one S4 predicate) and lies above both the
 // read position and the delivered-through mark of the channel's current incarnation.
 
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { getAccessibleMemoryIds } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { collectRegisterRows } from '../resolveRegister.js';
+import { collectRegisterRows } from '../../../platform/lib/resolveRegister.js';
 import { mentionTokenOf } from '../../../platform/lib/mentionToken.js';
 import { reachEnvelopeOf, mentionReachSql } from '../../../platform/lib/mentionReach.js';
 import { renderBatch, type BatchMessage } from '../messaging/renderBatch.js';

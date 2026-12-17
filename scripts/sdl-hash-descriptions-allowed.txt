@@ -31,8 +31,6 @@ Mutation.joinWaitingList — "Public mutations (no auth required)", labels the p
 # converted them. The tell is that the note is plural where the symbol is
 # singular ("knobs", "edges and installations", "fields"): it is describing the
 # group, and the declaration underneath it is just the one that came first.
-AppMemoryKind — "the Agent declarative knobs", labels the MemoryProvisioning / InstallationPolicy pair below it
-Agent.memoryProvisioning — "declarative knobs" (plural), labels memoryProvisioning + installationPolicy
 Agent.imports — "dependency edges and installations", labels imports / importedBy / apps
 UsageEvent.userId — "billing attribution + cost snapshot", labels the whole 046-metering run of fields
 Memory.vectorIndexEnabled — "per-memory vector-index config", labels vectorIndexEnabled + embeddingSource
@@ -46,7 +44,7 @@ MemoryClass — describes AgentSubscription (the user-side license), not this en
 # MemoriesPage and leaves its siblings empty while appearing to be deliberate.
 MemoriesPage — the { items, total } envelope contract, which is about every *Page type, not this one
 # Round 4 (@codex): two more group headings, both over a RUN of mutations.
-Mutation.beginAssetUpload — "Asset upload — v1 (spec 004)", heads the five v1 asset mutations
+Mutation.completeAssetUpload — "Asset upload (spec 004)", heads the asset mutations (was Mutation.beginAssetUpload until #6153 removed it)
 Mutation.deleteExchangeConnection — "Exchange integration", heads delete + test and says nothing about deleting
 # Found by running the plural-over-singular tell as a SCRIPT over the sweep's
 # own output, rather than waiting for a fifth review round. Both say "the N AI

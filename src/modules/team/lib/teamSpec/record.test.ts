@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createHmac } from 'node:crypto';
-import { canonicalizeTeamJson } from './canonicalize.js';
+import { canonicalizeTeamJson } from '../../../../shared/lib/canonicalizeTeamJson.js';
 import { readTeamRecordKeys, sealTeamRecord, teamRecordStateText, teamValueToken, verifyTeamRecord, TEAM_RECORD_CODEC } from './record.js';
-import { createServerOnCleanDb } from '../../../../shared/test/startServerFixture.js';
+import { createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 
 const k1 = '1'.repeat(64), k2 = '2'.repeat(64);
 const ring = () => readTeamRecordKeys(JSON.stringify({ current: 'k1', keys: { k1 } }))!;

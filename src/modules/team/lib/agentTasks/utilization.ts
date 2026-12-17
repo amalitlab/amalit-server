@@ -7,7 +7,7 @@
  */
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { loadWorkerWorkStates } from '../../../proj/lib/agentTasks/matcher.js';
-import { tierOf, type ModelTier } from '../../../proj/lib/agentTasks/family.js';
+import { tierOf, type ModelTier } from '../../../platform/lib/family.js';
 import { latestMatchOutcomes, type LatestMatchOutcome } from '../../../proj/lib/agentTasks/matchOutcomes.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
@@ -38,7 +38,7 @@ function workerParty(value: Prisma.JsonValue | undefined): string | null {
 /**
  * V2: held pending/started work at any instant in the window, or finished in it. Current rows cover old assignments
  * still held and end-state holders; the append-only windowed events retain reassigned-away and handed-back holders.
- * A hand-back's last assignment identifies its former holder; event actors are attribution, not task ownership.
+ * A hand-back or rejection's last assignment identifies its former holder; event actors are attribution, not task ownership.
  */
 async function busyWorkersInWindow(db: Db, appId: string, since: Date, now: Date): Promise<Set<string>> {
   const [tasks, events, handedBack] = await Promise.all([
@@ -64,7 +64,7 @@ async function busyWorkersInWindow(db: Db, appId: string, since: Date, now: Date
           AND (a.created_at, a.id) < (h.created_at, h.id)
         ORDER BY a.created_at DESC, a.id DESC LIMIT 1
       ) previous ON true
-      WHERE h.app_id = ${appId} AND h.type = 'task.handed-back'
+      WHERE h.app_id = ${appId} AND h.type IN ('task.handed-back', 'task.rejected')
         AND h.created_at >= ${since} AND h.created_at <= ${now}`,
   ]);
   const busy = new Set(tasks.flatMap(t => t.assigneeWorkerId ? [t.assigneeWorkerId] : []));

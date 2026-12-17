@@ -2,7 +2,7 @@
  * Foundational schema validation for spec 008-agent-installation.
  *
  * Verifies that the two-layer Agent + App model is in place after the
- * migration: Agent gains memoryProvisioning + installationPolicy; App gains
+ * migration: Agent gains installationPolicy (and, until #6388, memoryProvisioning); App gains
  * agentId + trainingMode + surfaces; Memory gains appId; the new
  * AppMember / AgentImport / AgentOrgGrant joins exist; AppAgent is gone;
  * and chk_memory_class_app_id is enforced.
@@ -149,16 +149,6 @@ describe('008 schema — new entities + dropped AppAgent', () => {
 // ---------------------------------------------------------------------------
 
 describe('008 schema — Agent declarative fields', () => {
-  it('Agent.memoryProvisioning defaults to { appMemory: shared }', async () => {
-    const org = await db.organization.create({
-      data: { id: generateId(), name: 'ag-org', urn: 'ag-org' },
-    });
-    const agent = await db.agent.create({
-      data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:a`, name: 'a' },
-    });
-    expect(agent.memoryProvisioning).toEqual({ appMemory: 'shared' });
-  });
-
   it('Agent.installationPolicy defaults to maxMembers=unlimited / memberRoles=[owner]', async () => {
     const org = await db.organization.create({
       data: { id: generateId(), name: 'ag-org-2', urn: 'ag-org-2' },

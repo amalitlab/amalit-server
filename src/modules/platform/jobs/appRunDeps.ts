@@ -22,7 +22,8 @@ import { verifyAutomationPin, checkAutomationRevisions, assertPinnedAiIdentity, 
  */
 
 import type { PrismaClient, AppRun } from '../../../generated/prisma/index.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import { type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import { sessionMutations } from '../api/graphql/schema/resolvers.mutation.session.js';
 import { writeNodeCore } from '../../core/api/graphql/schema/resolvers.mutation.node.js';
 import { runAuthoring } from '../lib/runner/runAuthoring.js';
 import type { ResolvedAiConfig } from '../lib/aiConfig.js';
@@ -75,7 +76,7 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
       await checkAutomationRevisions(db, run, proof);
     },
     assemble: async (run, nodeUrn, view) => {
-      return resolvers.Mutation.runTask(
+      return sessionMutations.runTask(
         {},
         { nodeRef: nodeUrn, args: Object.keys(view).length > 0 ? view : undefined },
         runContext(db, run),

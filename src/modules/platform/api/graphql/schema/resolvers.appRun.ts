@@ -32,7 +32,7 @@ import {
   legacyMemoryUrnToCanonical,
 } from '../../../../../shared/lib/urn.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
-import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
+import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { resolveAppRunRef, composeAppRunUrn } from '../../../lib/entityRef/appRunRef.js';
 import { AppRunNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
@@ -241,7 +241,7 @@ async function resolveQuotaScopes(
   // A person's App: never an App key, an impersonated session or a run.
   if (isRefusedPrincipal(ctx)) throw notFound();
   const admin = isPlatformAdmin(ctx);
-  if (!admin && !(await managesApp(ctx, app))) throw notFound();
+  if (!admin && !(await managesApp(ctx, app, 'manage'))) throw notFound();
   // The owner's own account counters are the owner's (or a platform admin's), not the App manager's.
   const ownerRows = admin || ctx.userId === app.ownerUserId;
   return {
@@ -426,7 +426,7 @@ export async function managesPersonalAppOf(ctx: Context, appId: string): Promise
   if (isRefusedPrincipal(ctx)) return false;
   const app = await ctx.db.app.findFirst({ where: { id: appId, deletedAt: null }, select: { id: true, organizationId: true, ownerUserId: true } });
   if (!app || app.organizationId !== null || app.ownerUserId === null) return false;
-  return managesApp(ctx, app);
+  return managesApp(ctx, app, 'run-read');
 }
 
 /**
@@ -503,7 +503,7 @@ async function requireManualRunAccess(ctx: Context, appRef: string) {
   // switch off, the gate below runs as on main and ends in main's refusal.
   if (app.organizationId === null && app.ownerUserId !== null && personalAppRunsEnabled()) {
     const pureAppKey = !ctx.userId && !!ctx.appId && ctx.appId === app.id;
-    if (!pureAppKey && (isRefusedPrincipal(ctx) || !(await managesApp(ctx, app)))) throw authorizationDenied();
+    if (!pureAppKey && (isRefusedPrincipal(ctx) || !(await managesApp(ctx, app, 'run-launch')))) throw authorizationDenied();
     return { id: app.id, owner: { userId: app.ownerUserId } as OwnerRef };
   }
   // Platform admin, or the App triggering under its own key.
@@ -793,35 +793,36 @@ export const appRunMutations = {
       },
     });
     // #3483 (cor:agt:010:01 rev 46): a worker-bound caller needs a live, signed `schedule.create` grant for this entry node,
-    // spent in the same transaction as the create. Off (the default), or for a person, this is main's single write.
+    // spent in the same transaction as the create. Off (the default), or for a person, nothing is spent.
     // The caller's own authority is re-judged inside the spend's transaction behind the shared authority anchors (gate
     // 6756824828 item 5, as the webhook door does), so an ADMIN membership revoked before the spend commits refuses and spends
     // nothing; then the consent is captured, the grant admitted and spent (the last lock), and the row written.
-    if (workerTriggerGrantEnforced() && await workerBoundActor(ctx)) {
-      return withAuthorizedTx(
-        ctx,
-        [{ kind: 'org', id: app.organizationId }, { kind: 'app', id: app.id },
-          { kind: 'agent' as const, id: agentId }],
-        async (txCtx) => {
-          const currentApp = await requireScheduleAdmin(txCtx, input.appRef);
-          if (currentApp.id !== app.id || currentApp.organizationId !== app.organizationId) {
-            throw new Error('App scope changed; retry schedule creation');
-          }
-          if (await resolveTriggerAgent(txCtx, app.id, input.agentRef) !== agentId) {
-            throw new Error('Agent changed; retry schedule creation');
-          }
-          if (input.scopeRef?.trim()) await resolveScopeForTrigger(txCtx, app.id, input.scopeRef);
-        },
-        async (tx, txCtx) => {
-          const automationPin = await captureSetupConsent(tx as never, app.id, resolveRunAsSelf(ctx, input.runAsSelf), input.entryNodeUrn, { organizationId: app.organizationId }, txCtx, configSelection({ ...input, agentId }));
-          const entryNodeId = entryIdOf(automationPin);
-          await admitWorkerTrigger(tx, txCtx, { appId: app.id, action: 'schedule.create', entryNodeId });
-          return create(tx, automationPin, entryNodeId);
-        },
-      );
-    }
-    const automationPin = await captureSetupConsent(ctx.db, app.id, resolveRunAsSelf(ctx, input.runAsSelf), input.entryNodeUrn, { organizationId: app.organizationId }, ctx, configSelection({ ...input, agentId }));
-    return create(ctx.db, automationPin, entryIdOf(automationPin));
+    // #5839 (the purge's blind seat, F2): both paths write inside the authorized transaction, as the webhook door does.
+    // Its agent anchor takes the Agent's row FOR SHARE and the gate re-resolves the installed Agent on the transaction, so
+    // a purge (which holds the row FOR UPDATE and refuses an installed Agent) and this create serialize: whichever
+    // commits second sees the first. Unlocked, a schedule could name an Agent uninstalled, deleted and purged meanwhile.
+    const spendsGrant = workerTriggerGrantEnforced() && await workerBoundActor(ctx);
+    return withAuthorizedTx(
+      ctx,
+      [{ kind: 'org', id: app.organizationId }, { kind: 'app', id: app.id },
+        { kind: 'agent' as const, id: agentId }],
+      async (txCtx) => {
+        const currentApp = await requireScheduleAdmin(txCtx, input.appRef);
+        if (currentApp.id !== app.id || currentApp.organizationId !== app.organizationId) {
+          throw new Error('App scope changed; retry schedule creation');
+        }
+        if (await resolveTriggerAgent(txCtx, app.id, input.agentRef) !== agentId) {
+          throw new Error('Agent changed; retry schedule creation');
+        }
+        if (input.scopeRef?.trim()) await resolveScopeForTrigger(txCtx, app.id, input.scopeRef);
+      },
+      async (tx, txCtx) => {
+        const automationPin = await captureSetupConsent(tx as never, app.id, resolveRunAsSelf(ctx, input.runAsSelf), input.entryNodeUrn, { organizationId: app.organizationId }, txCtx, configSelection({ ...input, agentId }));
+        const entryNodeId = entryIdOf(automationPin);
+        if (spendsGrant) await admitWorkerTrigger(tx, txCtx, { appId: app.id, action: 'schedule.create', entryNodeId });
+        return create(tx, automationPin, entryNodeId);
+      },
+    );
   },
 
   /** Org-ADMIN update; stored run-as authority requires its owner except for an exact stop-only edit (#1643). */

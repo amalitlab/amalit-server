@@ -26,6 +26,7 @@ import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { AGENT_BASE_CHAIN_CAP } from './agentBase.js';
 import { COMMENT_NODE_TYPE } from '../../core/lib/comments/index.js';
 import { BOOT_PROMPT_ROLE, BOOT_PROMPT_RULE_ROLE, LEGACY_BOOT_PROMPT_ROLE, LEGACY_BOOT_PROMPT_RULE_ROLE, isBootPromptItselfRole } from './bootPrompt.js';
+import type { EffectiveScope, InheritedFrom } from '../../core/lib/inheritedFrom.js';
 
 type Db = (Pick<PrismaClient, '$queryRaw'> & InstallationDb) | Prisma.TransactionClient;
 
@@ -140,41 +141,12 @@ export async function descendantMemoriesInheriting(
   return rows.map((r) => r.memory_id);
 }
 
-/** The base Agent an inherited node comes from (cor:dmo:050:14, #10929's marking). */
-export type InheritedFrom = {
-  agentId: string;
-  agentUrn: string;
-  /**
-   * The child system memory a single read came through, so the row it
-   * finally serves can be re-checked against that child (never served).
-   * Unset on listing stamps, which re-check against their whole scope.
-   */
-  via?: string;
-};
-
 /**
- * A memory scope widened by inheritance, for a listing scoped to memories.
- *
- * - `memoryIds`: the requested memories plus every base system memory one of
- *   them inherits from. A base the scope already names stays as it was.
- * - `excludeNodeIds`: the nodes of those ADDED base memories that no memory in
- *   the scope inherits (boot prompts, comments, and nodes every inheriting
- *   memory in the scope overrides). A listing applies `id NOT IN excludeNodeIds` with the
- *   widened `memoryIds`, so a reader sees a base's node only when it is part
- *   of the effective memory they asked for, and never a base's other content.
- * - `inheritedFrom`: for each added base memory, its Agent: a node read from
- *   one of them is inherited, and names it.
- *
- * The caller must already have gated the requested memories: this widens
- * them by exactly what reading them through their bases shows, nothing more.
+ * A memory scope widened by inheritance, for a listing scoped to memories. The type is `core`'s since #6153 (its
+ * listings read through it); its members are described there. The caller must already have gated the requested
+ * memories: {@link effectiveScope} widens them by exactly what reading them through their bases shows, nothing more.
  */
-export type EffectiveScope = {
-  memoryIds: string[];
-  excludeNodeIds: string[];
-  inheritedFrom: Map<string, InheritedFrom>;
-  /** The requested memories that widened the scope, for {@link retainEffective}. */
-  roots: string[];
-};
+export type { EffectiveScope } from '../../core/lib/inheritedFrom.js';
 
 export async function effectiveScope(db: Db, memoryIds: string[]): Promise<EffectiveScope> {
   const requested = new Set(memoryIds);
@@ -305,23 +277,8 @@ export async function findEffectiveNodeIdsByLoc(
   return out;
 }
 
-/**
- * Stamp `inheritedFrom` on rows read through {@link effectiveScope}: a row
- * from one of its added base memories is inherited and names that base. Rows
- * already stamped, and rows from the requested memories, are left alone.
- */
-export function markInherited<T extends { memoryId: string }>(
-  rows: readonly T[],
-  inheritedFrom: ReadonlyMap<string, InheritedFrom>,
-): void {
-  if (inheritedFrom.size === 0) return;
-  for (const row of rows) {
-    const from = inheritedFrom.get(row.memoryId);
-    if (from && !(row as { inheritedFrom?: InheritedFrom }).inheritedFrom) {
-      (row as T & { inheritedFrom?: InheritedFrom }).inheritedFrom = from;
-    }
-  }
-}
+/** Stamps `inheritedFrom` on rows read through {@link effectiveScope}. `core`'s own since #6153 (it asks nobody); kept under this name for this module's importers. */
+export { markInherited } from '../../core/lib/memoryInheritance.js';
 
 const isNotInheritedRole = (role: string | null | undefined): boolean =>
   isBootPromptItselfRole(role);
@@ -421,6 +378,12 @@ type InheritedEdgeArgs = {
   endpointMetadataOnly?: boolean;
   /** Called when admitted results exceed the shared edge budget. */
   onLimit?: () => never;
+  /**
+   * #2854 opt-in: judge the concealment the read projection applies (cor:api:140:03) BEFORE an edge counts toward
+   * `maxResults`: an edge is kept only when its holding memory and its resolved end's memory are `nodeMemoryId` or
+   * readable (`canReadMemory`). Without it the walk counts every edge its own gates admit, and the caller conceals afterwards.
+   */
+  concealFrom?: { nodeMemoryId: string };
 } & (
   // Only the bounded hydration path selects identity-only endpoint rows;
   // maxResults bounds retained authorized results and pages raw edge metadata.
@@ -477,6 +440,16 @@ export async function resolveInheritedEdges(db: InheritedEdgeDb, args: Inherited
       ? db.node.findUnique({ where: { id }, select: endpointMetadata })
       : db.node.findUnique({ where: { id } });
   const out: Array<ResolvedInheritedEdge<EdgeRow, EndpointRow>> = [];
+  const nodeMemoryId = args.concealFrom?.nodeMemoryId;
+  const readable = new Map<string, Promise<boolean>>();
+  const concealOk = async (memoryId: string): Promise<boolean> => {
+    if (memoryId === nodeMemoryId) return true;
+    let known = readable.get(memoryId);
+    if (!known) { known = args.canReadMemory(memoryId); readable.set(memoryId, known); }
+    return known;
+  };
+  const shown = async (edge: { memoryId: string }, endpoint: { memoryId: string }) =>
+    nodeMemoryId === undefined || ((await concealOk(edge.memoryId)) && (await concealOk(endpoint.memoryId)));
   const checkLimit = () => {
     if (args.maxResults === undefined || out.length <= args.maxResults) return;
     if (args.onLimit) args.onLimit();
@@ -493,7 +466,7 @@ export async function resolveInheritedEdges(db: InheritedEdgeDb, args: Inherited
       if (!inChain.has(endpoint.memoryId)) {
         if (await args.canReadMemory(endpoint.memoryId)) {
           const row = bounded ? await readEndpoint(endpoint.id) : endpoint;
-          if (row && row.memoryId === endpoint.memoryId && row.loc === endpoint.loc && !row.deletedAt) out.push({ edge, endpoint: row });
+          if (row && row.memoryId === endpoint.memoryId && row.loc === endpoint.loc && !row.deletedAt && await shown(edge, row)) out.push({ edge, endpoint: row });
         }
         checkLimit();
         continue;
@@ -502,6 +475,7 @@ export async function resolveInheritedEdges(db: InheritedEdgeDb, args: Inherited
       if (!effective) continue;
       const row = effective.id === endpoint.id && !bounded ? endpoint : await readEndpoint(effective.id);
       if (!row || !(await servedEndpointInEffect(db as Db, args.via, endpoint.loc, effective, row))) continue;
+      if (!(await shown(edge, row))) continue;
       out.push({ edge, endpoint: effective.inheritedFrom ? { ...row, inheritedFrom: effective.inheritedFrom } : row });
       checkLimit();
     }

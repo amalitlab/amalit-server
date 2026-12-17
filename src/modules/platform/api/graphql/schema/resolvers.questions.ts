@@ -45,7 +45,7 @@ import {
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
-import { resolveNodeUrnField } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
+import { resolveNodeUrnField } from '../../../../core/api/graphql/schema/resolvers.typeFields.js';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { identitiesOf, mergeLinksFrom, survivorOf, survivorsOf } from '../../../../auth/lib/userMerges.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -59,7 +59,7 @@ import { isId as isIdShape } from '../../../../../shared/lib/entityRef/shape.js'
 import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { parseUrnV2, UrnNotQualifiedError, UrnParseError } from '../../../../../shared/lib/urn.js';
 import { resolveReadableWorkerRef } from './resolvers.worker.js';
-import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
+import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { EntityNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { portalUrlForUrn } from '../../../../../shared/lib/portalUrl.js';
 import { currentActor, currentActorAmbiguity } from '../../../../../shared/lib/requestActor.js';
@@ -69,6 +69,7 @@ import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { validateLocOrThrow } from '../../../../core/lib/validateLocOrThrow.js';
 import { acquireLockSet, ancestorLocs } from '../../../../core/lib/nodeSubtreeLock.js';
 import { lockEdgeEndpointMemories } from '../../../../core/lib/edgeEndpointLock.js';
+import { mapDeadlockToWriteConflict } from '../../../../core/lib/memoryLockConflict.js';
 import { deletePendingEdgesTargetingNodes } from '../../../../core/lib/pendingEdgePromotion.js';
 import { hardDeleteThreadsOfTargets } from '../../../../core/lib/comments/lifecycle.js';
 import { NODE_APPROVAL_ROW_SELECT, approvalRecordOf, loadApprovedSnapshots } from '../../../../core/lib/nodeApproval.js';
@@ -124,11 +125,63 @@ export const QUESTION_LIST_EVALUATION_CAP = 5_000;
 /** #4428 — `questionLogs` answers at most this many logs and refuses beyond it rather than truncating. */
 export const QUESTION_LOGS_LIST_CAP = 200;
 
+/**
+ * #6390 — the longest `questions(search:)` term, in Unicode code points after trimming (an emoji is one, not two
+ * UTF-16 units). A longer one is BAD_USER_INPUT. No spec names the bound (Vera's FIT on #6390: tunable).
+ */
+export const QUESTION_SEARCH_MAX_LENGTH = 200;
+
+/**
+ * #6390 — fold text for a case-insensitive match: each code point on its own, lower-, upper- then lower-cased.
+ * - Per code point, so no context rule applies (Greek final sigma: `ΟΣ` folds to `οσ`, as `Σ` and `ς` fold to `σ`).
+ * - Through upper case, so a letter whose upper case expands matches its expansion (`ß` folds to `ss`).
+ * - Lower case first, so a capital whose lower case expands on the way up lands on the same text (`ẞ` → `ß` → `ss`).
+ * For every code point c, fold(c) = fold(upper(c)) = fold(lower(c)) and fold is idempotent (pinned over all of Unicode).
+ * This is "equal up to case", not Unicode's CaseFolding table: it also joins letters that table keeps apart, such as
+ * dotless `ı` with `i` (both upper-case to `I`). That only widens a match, over candidates the caller may already read.
+ */
+export const foldQuestionSearch = (text: string): string =>
+  Array.from(text, (c) => c.toLowerCase().toUpperCase().toLowerCase()).join('');
+
+/** True when `text` holds more than `max` code points; stops at the first one past the bound. */
+function longerThanCodePoints(text: string, max: number): boolean {
+  let n = 0;
+  for (const _ of text) if (++n > max) return true;
+  return false;
+}
+
+/**
+ * #6390 — the `questions(search:)` term: trimmed at both ends and folded (`foldQuestionSearch`).
+ * Null (no search) when absent, empty or whitespace only; over QUESTION_SEARCH_MAX_LENGTH code points is refused.
+ */
+function questionSearchTerm(search: string | null | undefined): string | null {
+  const term = search?.trim() ?? '';
+  if (term === '') return null;
+  if (longerThanCodePoints(term, QUESTION_SEARCH_MAX_LENGTH)) {
+    throw new GraphQLError(`search is longer than ${QUESTION_SEARCH_MAX_LENGTH} characters.`, { extensions: { code: 'BAD_USER_INPUT' } });
+  }
+  return foldQuestionSearch(term);
+}
+
+/** The code and title a Question returns (its `code` and `title` field resolvers read these). */
+const questionCodeOf = (v: QuestionView): string => v.shown?.code ?? v.row.loc.slice(v.row.loc.lastIndexOf(':') + 1);
+const questionTitleOf = (v: QuestionView): string => v.shown?.title ?? v.row.name;
+
 /** The cap a list reads, behind one property so a test can lower it (#4428 acceptance 10). */
 export const questionListBounds = { cap: (): number => QUESTION_LIST_EVALUATION_CAP, logCap: (): number => QUESTION_LOGS_LIST_CAP };
 
 /** Reasons ride in `NodeRevision.revLabel`, so they share its cap. */
 const REASON_MAX = 500;
+
+/**
+ * #4569 — a revision label cut to at most `max` UTF-16 units, never inside a surrogate pair: a lone half cannot be
+ * stored, so a cut through an emoji refused a valid reason as "an unpaired UTF-16 surrogate".
+ */
+function clipLabel(label: string, max = REASON_MAX): string {
+  if (label.length <= max) return label;
+  const cut = label.slice(0, max);
+  return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
+}
 
 // ─── Rows ────────────────────────────────────────────────────────────────────
 
@@ -204,44 +257,127 @@ async function isDecider(ctx: Context, d: Pick<QuestionData, 'deciders'>): Promi
   return d.deciders.some((id) => ids.has(id));
 }
 
-/** The outcome of {@link actingDecider}: either the caller may act as a decider, or the typed refusal to throw. */
-type DeciderCheck = { ok: true } | { ok: false; code: 'QUESTION_NOT_DECIDER' | 'QUESTION_IMPERSONATION_REFUSED'; message: string };
+/**
+ * The outcome of {@link checkActingDecider}: either the caller may act as a decider, or the typed refusal to throw.
+ * `cause` lets a door that words its own refusal say why (#4569); the code is the same for every cause but impersonation.
+ */
+type DeciderCheck =
+  | { ok: true }
+  | { ok: false; code: 'QUESTION_NOT_DECIDER' | 'QUESTION_IMPERSONATION_REFUSED'; cause: 'impersonation' | 'not-a-person' | 'not-a-decider'; message: string };
 
 /** One fixed message for the three checks that read the question, the log and the caller's access, so the refusal names none of them. */
 const NOT_A_DECIDER_NOW = 'Only one of this question\'s deciders, acting as themselves, can do that.';
-const NOT_A_PERSON = 'A worker or agent session cannot answer a question; answer as yourself, in a session bound to no worker.';
+/** #4569: served for every decider act (answer, take back, amend, withdraw, approve) and every caller that is not a person acting as themselves. */
+const NOT_A_PERSON = 'Only a person acting as themselves can act as a decider: not a worker or agent session, an App key or a run. Sign in as yourself, in a session bound to no worker.';
+
+/**
+ * The reads {@link checkActingDecider} makes about the log and the memory, behind one seam so the read side can share
+ * them across the rows of a page (#4569, {@link viewerLogReadsOf}) while every door reads them live in its transaction.
+ */
+interface DeciderReads {
+  /** The account `id` now is, through the merge-aware survivors. */
+  survivorOf(id: string): Promise<string>;
+  /** The log's default and eligible deciders, as the accounts they now are. */
+  logDeciders(): Promise<ReadonlySet<string>>;
+  /** Whether the caller can write the log's memory as themselves, with no platform-role bypass. */
+  mayWriteAsSelf(): Promise<boolean>;
+}
+
+/** The reads on `ctx.db` (a door's `txCtx`, so the transaction's client), none of them kept. */
+function directDeciderReads(ctx: Context, log: Pick<QuestionLogData, 'defaultDeciders' | 'eligibleDeciders'>, memoryId: string): DeciderReads {
+  return {
+    survivorOf: async (id) => (await survivors(ctx.db, [id]))[0],
+    logDeciders: async () => new Set(await survivors(ctx.db, [...log.defaultDeciders, ...log.eligibleDeciders])),
+    // The same predicate assertDecidersEligible applies, as that user.
+    mayWriteAsSelf: () => canWriteToMemory(ctx.db, { userId: ctx.userId as string, roles: [] }, memoryId),
+  };
+}
 
 /**
  * #4427 (cor:dmo:140:05) — whether the caller may act as a decider of `question` right now: the ONE gate
- * for every act reserved for a decider (answer, take an answer back, and the decider arms of amend and
- * withdraw). Never a worker, an Agent, an App key or a run; never under impersonation; and the person
+ * for every act reserved for a decider (answer, take an answer back, approve, and the decider arms of amend
+ * and withdraw). Never a worker, an Agent, an App key or a run; never under impersonation; and the person
  * must still be named by the question, still be among the log's default or eligible deciders (through
  * the merge-aware survivors), and be able to write the log's memory NOW as themselves with no role bypass.
- * Read-only: `db` is the transaction's client for a write, `ctx.db` for the read side.
+ * Read-only. A door passes {@link directDeciderReads} on its `txCtx`; `viewerMayAnswer` passes its page's shared reads.
  */
-async function actingDecider(
-  ctx: Context,
-  db: Tx | Context['db'],
-  question: Pick<QuestionData, 'deciders'>,
-  log: Pick<QuestionLogData, 'defaultDeciders' | 'eligibleDeciders'>,
-  memoryId: string,
-): Promise<DeciderCheck> {
-  const refuse = (message: string): DeciderCheck => ({ ok: false, code: 'QUESTION_NOT_DECIDER', message });
-  if (ctx.impersonation) return { ok: false, code: 'QUESTION_IMPERSONATION_REFUSED', message: 'Questions cannot be written under impersonation.' };
+async function checkActingDecider(ctx: Context, question: Pick<QuestionData, 'deciders'>, reads: DeciderReads): Promise<DeciderCheck> {
+  const refuse = (cause: 'not-a-person' | 'not-a-decider', message: string): DeciderCheck => ({ ok: false, code: 'QUESTION_NOT_DECIDER', cause, message });
+  if (ctx.impersonation) return { ok: false, code: 'QUESTION_IMPERSONATION_REFUSED', cause: 'impersonation', message: 'Questions cannot be written under impersonation.' };
   // A person is behind the request, and no App key or headless run stands in for them. `appKeyId`, not
   // `appId`, decides: a person's own active-App selection sets `appId` too (appKeyCaller).
-  if (!ctx.userId || ctx.appKeyId || isRunPrincipal(ctx)) return refuse(NOT_A_PERSON);
+  if (!ctx.userId || ctx.appKeyId || isRunPrincipal(ctx)) return refuse('not-a-person', NOT_A_PERSON);
   const actor = currentActor();
-  if (actor.workerId != null || actor.agentId != null || currentActorAmbiguity() != null) return refuse(NOT_A_PERSON);
+  if (actor.workerId != null || actor.agentId != null || currentActorAmbiguity() != null) return refuse('not-a-person', NOT_A_PERSON);
   const ids = await callerIdentities(ctx);
   const named = question.deciders.find((id) => ids.has(id));
-  if (!named) return refuse(NOT_A_DECIDER_NOW);
-  const [now] = await survivors(db, [named]);
-  const onLog = new Set(await survivors(db, [...log.defaultDeciders, ...log.eligibleDeciders]));
-  if (!onLog.has(now)) return refuse(NOT_A_DECIDER_NOW);
-  // As that user, no platform-role bypass: the same predicate assertDecidersEligible applies.
-  if (!(await canWriteToMemory(db as unknown as Context['db'], { userId: ctx.userId, roles: [] }, memoryId))) return refuse(NOT_A_DECIDER_NOW);
+  if (!named) return refuse('not-a-decider', NOT_A_DECIDER_NOW);
+  const now = await reads.survivorOf(named);
+  if (!(await reads.logDeciders()).has(now)) return refuse('not-a-decider', NOT_A_DECIDER_NOW);
+  if (!(await reads.mayWriteAsSelf())) return refuse('not-a-decider', NOT_A_DECIDER_NOW);
   return { ok: true };
+}
+
+/**
+ * #4569 (cor:dmo:140:09) — the refusal of amend or withdraw on an answered question, which only a decider may do: it says
+ * whether the caller is not acting as a person or is not one of its deciders. The code stays QUESTION_NOT_DECIDER.
+ */
+function answeredActRefusal(code: string, act: 'amend' | 'withdraw', check: DeciderCheck): string {
+  const refusal = `${code} has an answer, so only one of its deciders may ${act} it`;
+  return !check.ok && check.cause === 'not-a-person'
+    ? `${refusal}, acting as themselves: not a worker or agent session, an App key or a run.`
+    : `${refusal}.`;
+}
+
+/** The parent loc a question sits under: its log's loc (the question's loc minus its last segment). */
+function parentLocOf(loc: string): string {
+  return loc.slice(0, loc.lastIndexOf(':'));
+}
+
+/** `inner`, with each read started at most once and shared as a promise (a rejection is shared too). */
+function sharedDeciderReads(inner: DeciderReads): DeciderReads {
+  const survivorsById = new Map<string, Promise<string>>();
+  let deciders: Promise<ReadonlySet<string>> | undefined;
+  let mayWrite: Promise<boolean> | undefined;
+  return {
+    survivorOf: (id) => {
+      let found = survivorsById.get(id);
+      if (!found) survivorsById.set(id, (found = inner.survivorOf(id)));
+      return found;
+    },
+    logDeciders: () => (deciders ??= inner.logDeciders()),
+    mayWriteAsSelf: () => (mayWrite ??= inner.mayWriteAsSelf()),
+  };
+}
+
+const viewerLogReadTicks = new WeakMap<Context, Map<string, Promise<DeciderReads | null>>>();
+
+/**
+ * #4569 — `viewerMayAnswer` read the log, its deciders' survivors and the caller's write access once per QUESTION, so a
+ * list page paid one set per row. Here the calls for one log share one set: keyed by the Context OBJECT and the log's
+ * place (memory id and parent loc), each read started at most once and shared as a promise. The sharing lasts only
+ * until the next microtask checkpoint: the map is dropped there, so it covers the calls made synchronously together,
+ * which is how graphql-js starts the field resolvers of a list's rows, and a later read in the same request (after a
+ * mutation, say) reads again. Resolves to null when the log is gone or its payload does not parse ("no", not a null in
+ * the non-null field); a database error rejects every call that shares the read.
+ */
+function viewerLogReadsOf(ctx: Context, question: { memoryId: string; loc: string }): Promise<DeciderReads | null> {
+  let tick = viewerLogReadTicks.get(ctx);
+  if (!tick) {
+    const fresh = new Map<string, Promise<DeciderReads | null>>();
+    tick = fresh;
+    viewerLogReadTicks.set(ctx, fresh);
+    queueMicrotask(() => { if (viewerLogReadTicks.get(ctx) === fresh) viewerLogReadTicks.delete(ctx); });
+  }
+  const key = `${question.memoryId}\u0000${parentLocOf(question.loc)}`;
+  const shared = tick.get(key);
+  if (shared) return shared;
+  const reads = logOfQuestion(ctx.db, question).then((found) => {
+    const parsed = found ? questionLogDataSchema.safeParse(found.data) : null;
+    return parsed?.success ? sharedDeciderReads(directDeciderReads(ctx, parsed.data, question.memoryId)) : null;
+  });
+  tick.set(key, reads);
+  return reads;
 }
 
 /**
@@ -321,6 +457,105 @@ function holdAppOwnerRow(ctx: Context, memoryId: string) {
   };
 }
 
+// ─── The outer entry protocol (#1777, D1777-entry) ───────────────────────────
+
+/**
+ * Attempts an owner makes before it answers `NODE_WRITE_CONFLICT`: the entry protocol's own finite bound, chosen here and
+ * not spec law (cor:dmo:140:02 forbids only a code issued twice or reused, which no attempt can do: a drifted attempt rolls
+ * back whole). It is NOT the wrapper's three-attempt ownership-drift loop, which retries `AuthorityScopeChanged` only.
+ */
+const QUESTION_ENTRY_MAX_ATTEMPTS = 4;
+
+/** What an owner declares before its transaction starts: the address keys P of its writes, and (ask only) the candidate loc they were planned for. */
+interface EntryPlan {
+  /** The locs whose `(memoryId, loc)` advisory keys the owner's writes take; empty when the target is already gone and the locked read will refuse. */
+  keys: readonly string[];
+  /** askQuestion: the loc of the question the plan was made for; the locked allocation must still name it. */
+  candidate?: string;
+}
+
+/** Thrown by an owner's body, after its rows are locked and before its first write, when the locked rows are no longer what its plan declared. */
+class QuestionEntryDrift extends Error {}
+
+function entryDrift(): never {
+  throw new QuestionEntryDrift('question entry plan drifted');
+}
+
+/**
+ * Every Question owner enters through here. Its COMPLETE advisory plan is taken in `afterAnchors`, which runs after the
+ * authority anchors and before ANY row lock: the channel-host key C, then the address keys P of the writes it will make, in the
+ * one resolved-key order (`acquireLockSet`). Only then do the wrapper's owner/actor/memory rows and the owner's own log and
+ * question rows follow, so no outer owner ever takes C or P beneath M or N (findings:authorized-tx-advisory-keys-before-rows).
+ * C is an advisory key, not a row fence: the rows are still locked and every post-wait check still runs.
+ *
+ * `plan` reads the world WITHOUT reserving anything. The body proves, under its row locks and before its first write, that the
+ * locked rows are the planned ones, or throws {@link entryDrift}: the whole attempt (counter, code, revision, event, deferred
+ * effect) rolls back and the next one plans afresh in a new transaction, up to {@link QUESTION_ENTRY_MAX_ATTEMPTS}. Exhaustion
+ * is the existing retryable `NODE_WRITE_CONFLICT` (the stale-revision refusal's code), never a new one. A deadlock victim is the
+ * existing `MEMORY_WRITE_CONFLICT` (#1753). Only drift is retried: a missing, forbidden or invalid state is refused at once.
+ */
+async function withQuestionEntry<T>(
+  ctx: Context,
+  memoryId: string,
+  plan: () => Promise<EntryPlan>,
+  authorize: (txCtx: Context) => Promise<void>,
+  write: (tx: Tx, txCtx: Context, planned: EntryPlan) => Promise<T>,
+  options: { afterLock?: (tx: Tx) => Promise<void>; timeout?: number } = {},
+): Promise<T> {
+  return mapDeadlockToWriteConflict(memoryId, async () => {
+    for (let attempt = 0; attempt < QUESTION_ENTRY_MAX_ATTEMPTS; attempt++) {
+      const planned = await plan();
+      try {
+        return await withAuthorizedMemoryTx(ctx, memoryId, [], authorize, (tx, txCtx) => write(tx, txCtx, planned), {
+          ...options,
+          afterAnchors: async (tx) => {
+            await lockEdgeEndpointMemories(tx, [memoryId]);
+            await acquireLockSet(tx, planned.keys.map((loc) => ({ memoryId, loc })));
+          },
+        });
+      } catch (error) {
+        if (error instanceof QuestionEntryDrift) continue;
+        throw error;
+      }
+    }
+    throw new GraphQLError(
+      'NODE_WRITE_CONFLICT: the question log kept changing while this waited. Reload and retry.',
+      { extensions: { code: 'NODE_WRITE_CONFLICT' } },
+    );
+  });
+}
+
+/**
+ * {@link lockLogShared} at the planned loc, for a door whose plan holds only the QUESTION's own key. A move of the whole log takes the
+ * log's key and its ancestors', never a descendant's, so it can land after {@link requirePlannedQuestionLoc}'s read and before the log's
+ * row lock; the log then refuses as missing at the planned loc. That refusal is judged again here: if the question's loc changed, it is
+ * drift (plan again); a log that is really missing is still refused.
+ */
+async function lockPlannedLogShared(tx: Tx, target: { id: string; memoryId: string }, planned: EntryPlan, ref: string): ReturnType<typeof lockLogShared> {
+  try {
+    return await lockLogShared(tx, { memoryId: target.memoryId, loc: planned.keys[0] }, ref);
+  } catch (error) {
+    if (error instanceof GraphQLError && error.extensions?.code === 'QUESTION_LOG_NOT_FOUND') await requirePlannedQuestionLoc(tx, target, planned);
+    throw error;
+  }
+}
+
+/**
+ * Before the log is locked by the PLANNED loc: a log that moved took its questions' locs with it, so the planned loc may hold no
+ * log at all and the locked read would refuse as a missing log instead of retrying. Read the question's loc now; a changed loc is
+ * drift (plan again), a node that is gone is left to the locked read's own refusal.
+ */
+async function requirePlannedQuestionLoc(tx: Tx, target: { id: string }, planned: EntryPlan): Promise<void> {
+  const now = await tx.node.findUnique({ where: { id: target.id }, select: { loc: true } });
+  if (now && now.loc !== planned.keys[0]) entryDrift();
+}
+
+/** The live loc of a node the owner resolved earlier, read without a lock for the plan; a node that is gone keeps its resolved loc and is refused under the lock. */
+async function plannedLoc(ctx: Context, target: { id: string; loc: string }): Promise<string> {
+  const row = await ctx.db.node.findUnique({ where: { id: target.id }, select: { loc: true } });
+  return row?.loc ?? target.loc;
+}
+
 /**
  * The log gate, typed (§6.1): memory MANAGE, which admits platform admins, or
  * an `owner`-role member of the App the memory belongs to. The second arm is
@@ -335,7 +570,7 @@ function holdAppOwnerRow(ctx: Context, memoryId: string) {
 async function requireLogManage(ctx: Context, memoryId: string, concealRef?: string): Promise<void> {
   const memory = await ctx.db.memory.findUniqueOrThrow({
     where: { id: memoryId },
-    select: { class: true, userId: true, organizationId: true, ownerUserId: true, appId: true, userMemoryOfAgentId: true, createdBy: true },
+    select: { id: true, class: true, userId: true, organizationId: true, ownerUserId: true, appId: true, userMemoryOfAgentId: true, createdBy: true },
   });
   const gate = async () => {
     // hadron-internal#88: a chat holding's log is its creator's alone; no App-owner arm reaches it first.
@@ -380,13 +615,13 @@ async function resolveGovernedNode(
 /**
  * #3161 / cor:dmo:130:09: each named decider is a live user who can write the log's memory
  * now. Reuse the canonical write gate as that user, with no platform-admin role bypass,
- * on the current transaction client (never the pooled client or a request's cached read map).
+ * on the door's `txCtx`, whose `db` is the transaction's client (never the pooled client or a request's cached read map).
  */
-async function assertDecidersEligible(tx: Tx, memoryId: string, userIds: readonly string[]): Promise<void> {
+async function assertDecidersEligible(txCtx: Context, memoryId: string, userIds: readonly string[]): Promise<void> {
   for (const userId of userIds) {
-    const user = await tx.user.findUnique({ where: { id: userId }, select: { deletedAt: true } });
+    const user = await txCtx.db.user.findUnique({ where: { id: userId }, select: { deletedAt: true } });
     const writable = user && !user.deletedAt &&
-      await canWriteToMemory(tx as unknown as Context['db'], { userId, roles: [] }, memoryId);
+      await canWriteToMemory(txCtx.db, { userId, roles: [] }, memoryId);
     if (!writable) {
       throw questionError(
         'QUESTION_DECIDER_NOT_ELIGIBLE',
@@ -463,7 +698,7 @@ async function lockLogShared(tx: Tx, target: { memoryId: string; loc: string }, 
   const row = await tx.node.findUnique({ where: { id: found.id }, select: LOG_ROW_SELECT });
   // The parent was found by loc BEFORE the lock; a log moved or replaced in between must not pass on its id alone,
   // so the row is checked at the loc the question's own loc names, under the lock.
-  if (!row || row.deletedAt || row.memoryId !== target.memoryId || row.role !== QUESTION_LOG_ROLE || row.loc !== target.loc.slice(0, target.loc.lastIndexOf(':'))) throw logMissing(ref);
+  if (!row || row.deletedAt || row.memoryId !== target.memoryId || row.role !== QUESTION_LOG_ROLE || row.loc !== parentLocOf(target.loc)) throw logMissing(ref);
   return { row, data: parseLogData(row) };
 }
 
@@ -473,7 +708,7 @@ async function lockLogShared(tx: Tx, target: { memoryId: string; loc: string }, 
  * judges a decider against the log (answer, take back, amend, withdraw).
  */
 function requireInLog(question: { loc: string }, log: { row: { loc: string } }, ref: string): void {
-  if (question.loc.slice(0, question.loc.lastIndexOf(':')) !== log.row.loc) throw logMissing(ref);
+  if (parentLocOf(question.loc) !== log.row.loc) throw logMissing(ref);
 }
 
 function logContentOf(name: string, data: QuestionLogData) {
@@ -555,7 +790,7 @@ function requireWritable(view: QuestionView): QuestionData {
 
 /**
  * #4429 (S5) — the gate `approveNode` runs inside the approval transaction on a question, on the already locked row.
- * A question is approved by one of its deciders only: the same {@link actingDecider} the answer doors use, on a question
+ * A question is approved by one of its deciders only: the same {@link checkActingDecider} the answer doors use, on a question
  * that has an answer to approve. Refusals are typed (`QUESTION_WITHDRAWN`, `QUESTION_INVALID` for a state no door writes to,
  * `QUESTION_NOT_DECIDER`, `QUESTION_IMPERSONATION_REFUSED`, `QUESTION_NOT_ANSWERED`) and nothing is stamped. Any tier may be
  * approved (spec cor:dmo:140:05); the evaluation decides what the approval counts for (cor:dmo:140:08).
@@ -570,7 +805,7 @@ export function questionApprovalGate(txCtx: Context): (tx: Tx, node: { id: strin
     const current = requireWritable(view);
     const log = await logOfQuestion(tx, row);
     if (!log) throw logMissing(node.id);
-    const check = await actingDecider(txCtx, tx, current, parseLogData(log), node.memoryId);
+    const check = await checkActingDecider(txCtx, current, directDeciderReads(txCtx, parseLogData(log), node.memoryId));
     if (!check.ok) throw questionError(check.code, check.message, { questionCode: current.code });
     if (view.evaluation.state === 'OPEN') {
       throw questionError('QUESTION_NOT_ANSWERED', `${current.code} has no standing answer to approve.`, { questionCode: current.code });
@@ -617,7 +852,7 @@ async function finalize(tx: Tx, d: QuestionData): Promise<QuestionData> {
 }
 
 /** Highest question number ever issued under the log: the counter, or a question child above it. */
-async function highWaterN(tx: Tx, log: LogRow, data: QuestionLogData): Promise<number> {
+async function highWaterN(tx: Pick<Tx, 'node'>, log: LogRow, data: QuestionLogData): Promise<number> {
   const top = await tx.node.findFirst({
     where: { memoryId: log.memoryId, loc: { startsWith: `${log.loc}:` }, role: QUESTION_ROLE },
     orderBy: { seq: 'desc' },
@@ -732,7 +967,7 @@ export const questionMutations = {
     await requireLogManage(ctx, memoryId, args.memoryRef);
 
     const effects: Array<() => void> = [];
-    const view = await withAuthorizedMemoryTx(ctx, memoryId, [], (txCtx) => requireLogManage(txCtx, memoryId), async (tx, txCtx) => {
+    const view = await withQuestionEntry(ctx, memoryId, async () => ({ keys: [...ancestorLocs(args.loc), args.loc] }), (txCtx) => requireLogManage(txCtx, memoryId), async (tx, txCtx) => {
       // Under the memory's FOR SHARE anchor, which a mirror attach and an
       // encryption (each FOR UPDATE on this row) wait on, so neither can land
       // between this read and the commit (§3.2, §5.4).
@@ -750,8 +985,7 @@ export const questionMutations = {
       if (memory.userMemoryOfAgentId && !memory.userId) throw questionError('QUESTION_LOG_ANONYMOUS_MEMORY', 'A question log cannot live in an anonymous memory (its promotion may encrypt every node).', { memoryId });
       if (memory.isEncrypted) throw questionError('QUESTION_LOG_ENCRYPTED', 'A question log cannot live in an encrypted memory (a question is verified by re-rendering its plaintext).', { memoryId });
       if (memory.source) throw questionError('QUESTION_LOG_MIRRORED', 'A question log cannot live in a git-mirrored memory (a mirror could forge questions).', { memoryId });
-      await lockEdgeEndpointMemories(tx, [memoryId]);
-      await acquireLockSet(tx, [...ancestorLocs(args.loc).map((loc) => ({ memoryId, loc })), { memoryId, loc: args.loc }]);
+      // C and the address keys (the ancestors and the loc itself) were taken at entry, before the first row lock (#1777).
       const occupied = await tx.node.findFirst({
         where: { memoryId, OR: [{ loc: args.loc }, { loc: { startsWith: `${args.loc}:` } }] },
         select: { loc: true },
@@ -767,7 +1001,7 @@ export const questionMutations = {
       // #1715: name who each decider is now, never a merged-away account.
       const nowDefaults = await survivors(tx, defaults);
       const nowEligible = (await survivors(tx, eligible)).filter((u) => !nowDefaults.includes(u));
-      await assertDecidersEligible(tx, memoryId, [...nowDefaults, ...nowEligible]);
+      await assertDecidersEligible(txCtx, memoryId, [...nowDefaults, ...nowEligible]);
 
       const data: QuestionLogData = questionLogDataSchema.parse({
         codec: QUESTION_LOG_CODEC, kind: 'question.log', prefix, lastCode: 0,
@@ -809,15 +1043,16 @@ export const questionMutations = {
     const log = await resolveGovernedNode(ctx, args.logRef, QUESTION_LOG_ROLE, logMissing);
     await requireLogManage(ctx, log.memoryId);
     const effects: Array<() => void> = [];
-    const view = await withAuthorizedMemoryTx(ctx, log.memoryId, [], (txCtx) => requireLogManage(txCtx, log.memoryId), async (tx, txCtx) => {
+    const view = await withQuestionEntry(ctx, log.memoryId, async () => ({ keys: [await plannedLoc(ctx, log)] }), (txCtx) => requireLogManage(txCtx, log.memoryId), async (tx, txCtx, planned) => {
       const { row, data: prior } = await lockLog(tx, log.id, log.memoryId, args.logRef, args.expectedRevision);
+      if (planned.keys[0] !== row.loc) entryDrift(); // the log moved after the plan: its address key was not taken
       const keepEligible = args.eligibleDeciders == null ? prior.eligibleDeciders : args.eligibleDeciders;
       const listed = uniqueIds(keepEligible.filter((u) => !defaults.includes(u)), '/eligibleDeciders');
       // #1715: a new revision names who each decider is now (a kept set may
       // still name a merged-away account).
       const nowDefaults = await survivors(tx, defaults);
       const eligible = (await survivors(tx, listed)).filter((u) => !nowDefaults.includes(u));
-      await assertDecidersEligible(tx, log.memoryId, [...nowDefaults, ...eligible]);
+      await assertDecidersEligible(txCtx, log.memoryId, [...nowDefaults, ...eligible]);
       const data: QuestionLogData = questionLogDataSchema.parse({
         ...prior,
         defaultDeciders: nowDefaults,
@@ -864,7 +1099,15 @@ export const questionMutations = {
     const options = optionsOf(input, '/options') ?? [];
 
     const effects: Array<() => void> = [];
-    const id = await withAuthorizedMemoryTx(ctx, log.memoryId, [], (txCtx) => requireQuestionWrite(txCtx, log.memoryId), async (tx, txCtx) => {
+    const id = await withQuestionEntry(ctx, log.memoryId, async () => {
+      // The candidate, read without reserving it: the next number and the address keys its create will take. The locked
+      // allocation below must still name this candidate, or the whole attempt rolls back and plans again.
+      const seen = await ctx.db.node.findUnique({ where: { id: log.id }, select: LOG_ROW_SELECT });
+      if (!seen || seen.deletedAt || seen.memoryId !== log.memoryId || seen.role !== QUESTION_LOG_ROLE) return { keys: [] };
+      const seenData = parseLogData(seen);
+      const candidate = questionLoc(seen.loc, questionCode(seenData.prefix, (await highWaterN(ctx.db, seen, seenData)) + 1));
+      return { keys: ancestorLocs(candidate), candidate };
+    }, (txCtx) => requireQuestionWrite(txCtx, log.memoryId), async (tx, txCtx, planned) => {
       const { row: logRow, data: logData } = await lockLog(tx, log.id, log.memoryId, args.logRef);
       const taskId = taskRef == null ? null : await linkedTaskId(txCtx, tx, log.memoryId, taskRef);
       // #1715: the log's sets may name merged-away accounts; compare, and
@@ -875,12 +1118,18 @@ export const questionMutations = {
       if (outside.length > 0) {
         throw questionError('QUESTION_DECIDER_NOT_ELIGIBLE', `Deciders can be narrowed from the log's set, never widened: ${outside.join(', ')} ${outside.length === 1 ? 'is' : 'are'} not eligible in this log.`, { userIds: outside });
       }
-      await assertDecidersEligible(tx, log.memoryId, deciders);
+      await assertDecidersEligible(txCtx, log.memoryId, deciders);
 
       const assignee = input.assignee == null ? null : (await survivors(tx, [await assigneeWriteId(tx, input.assignee)]))[0];
       const n = (await highWaterN(tx, logRow, logData)) + 1;
       const code = questionCode(logData.prefix, n);
       const loc = questionLoc(logRow.loc, code);
+      // The plan declared the address keys of its candidate. Another asker moving the counter changes the code, not those keys (a
+      // question's create takes its strict ancestors, which are the log's), so an allocation whose keys EQUAL the held keys (not a subset: a moved log must restart, Bill's ruling on #6611) goes
+      // on under them: retrying it would make every asker queued on one log retry once per winner ahead of it. A log that moved
+      // changes the keys: that attempt rolls back whole and plans again.
+      const lockedKeys = ancestorLocs(loc);
+      if (loc !== planned.candidate && !(lockedKeys.length === planned.keys.length && lockedKeys.every((key) => planned.keys.includes(key)))) entryDrift();
       const squatter = await tx.node.findUnique({ where: { loc_memoryId: { loc, memoryId: log.memoryId } }, select: { id: true } });
       if (squatter) {
         // Unreachable through the guarded paths (a log's code space is closed
@@ -953,16 +1202,19 @@ export const questionMutations = {
     await requireQuestionWrite(ctx, target.memoryId);
     const actor = actorOf(ctx);
     const effects: Array<() => void> = [];
-    await withAuthorizedMemoryTx(ctx, target.memoryId, [], (txCtx) => requireQuestionWrite(txCtx, target.memoryId), async (tx, txCtx) => {
-      const log = await lockLogShared(tx, target, args.ref);
+    await withQuestionEntry(ctx, target.memoryId, async () => ({ keys: [await plannedLoc(ctx, target)] }), (txCtx) => requireQuestionWrite(txCtx, target.memoryId), async (tx, txCtx, planned) => {
+      await requirePlannedQuestionLoc(tx, target, planned);
+      const log = await lockPlannedLogShared(tx, target, planned, args.ref);
       const row = await lockQuestion(tx, target.id, target.memoryId, args.ref, args.expectedRevision);
+      if (row.loc !== planned.keys[0]) entryDrift(); // the question moved after the plan: its address key was not taken
       requireInLog(row, log, args.ref);
       const [view] = await evaluateRows(tx, [row]);
       const current = requireWritable(view);
-      const decider = (await actingDecider(txCtx, tx, current, log.data, target.memoryId)).ok;
+      const check = await checkActingDecider(txCtx, current, directDeciderReads(txCtx, log.data, target.memoryId));
+      const decider = check.ok;
       const answered = everAnswered(current);
       if (answered && !decider) {
-        throw questionError('QUESTION_NOT_DECIDER', `${current.code} has an answer, so only one of its deciders may amend it.`, { questionCode: current.code });
+        throw questionError('QUESTION_NOT_DECIDER', answeredActRefusal(current.code, 'amend', check), { questionCode: current.code });
       }
       const next: QuestionData = structuredClone(current);
       if (patch.title != null) next.title = patch.title;
@@ -1044,18 +1296,21 @@ export const questionMutations = {
     const target = await resolveGovernedNode(ctx, args.ref, QUESTION_ROLE, questionMissing);
     await requireQuestionWrite(ctx, target.memoryId);
     const effects: Array<() => void> = [];
-    await withAuthorizedMemoryTx(ctx, target.memoryId, [], (txCtx) => requireQuestionWrite(txCtx, target.memoryId), async (tx, txCtx) => {
-      const log = await lockLogShared(tx, target, args.ref);
+    await withQuestionEntry(ctx, target.memoryId, async () => ({ keys: [await plannedLoc(ctx, target)] }), (txCtx) => requireQuestionWrite(txCtx, target.memoryId), async (tx, txCtx, planned) => {
+      await requirePlannedQuestionLoc(tx, target, planned);
+      const log = await lockPlannedLogShared(tx, target, planned, args.ref);
       const row = await lockQuestion(tx, target.id, target.memoryId, args.ref, args.expectedRevision);
+      if (row.loc !== planned.keys[0]) entryDrift(); // the question moved after the plan: its address key was not taken
       requireInLog(row, log, args.ref);
       const [view] = await evaluateRows(tx, [row]);
       const current = requireWritable(view);
-      const decider = (await actingDecider(txCtx, tx, current, log.data, target.memoryId)).ok;
+      const check = await checkActingDecider(txCtx, current, directDeciderReads(txCtx, log.data, target.memoryId));
+      const decider = check.ok;
       if (everAnswered(current) ? !decider : !(decider || (await isAsker(txCtx, current)))) {
         throw questionError(
           everAnswered(current) ? 'QUESTION_NOT_DECIDER' : 'QUESTION_NOT_ASKER',
           everAnswered(current)
-            ? `${current.code} has an answer, so only one of its deciders may withdraw it.`
+            ? answeredActRefusal(current.code, 'withdraw', check)
             : `Only the asker of ${current.code} or one of its deciders may withdraw it.`,
           { questionCode: current.code },
         );
@@ -1077,10 +1332,12 @@ export const questionMutations = {
 
   /**
    * #4427 (cor:dmo:140:05, :09) — answer a question, or answer it again. One of its deciders, acting as
-   * themselves (see {@link actingDecider}); appends an answer entry, earlier entries stay, and a question that
-   * is already answered, approved or signed can always be answered again on the same node. The answer covers
+   * themselves (see {@link checkActingDecider}); appends an answer entry, earlier entries stay, and a question that
+   * is already answered, approved or signed can be answered again on the same node while the entry limit allows
+   * (cor:dmo:140:03, MAX_ANSWERS). The answer covers
    * exactly the revision the decider saw (`expectedRevision`, required). The identical answer again with no
-   * reason writes nothing; the revision label never carries the free text.
+   * reason writes nothing (text and reason are trimmed at input, so surrounding whitespace is no difference); the
+   * revision label never carries the free text.
    */
   answerQuestion: async (
     _: unknown,
@@ -1095,9 +1352,11 @@ export const questionMutations = {
         throw questionError('QUESTION_UNKNOWN_OPTION', `${current.code} has no option "${given.optionKey}".`, { optionKey: given.optionKey, questionCode: current.code });
       }
       const standing = currentAnswer(current);
-      if (standing && standing.key === given.optionKey && standing.text === given.text && given.reason == null) return null;
+      // #4569: an entry stored before input was trimmed may still carry the whitespace, so it is compared trimmed too.
+      const standingText = standing?.text?.trim() || null;
+      if (standing && standing.key === given.optionKey && standingText === given.text && given.reason == null) return null;
       const entry: AnswerEntry = { kind: 'answer', key: given.optionKey, text: given.text, reason: given.reason, by, at: new Date().toISOString(), via: given.via };
-      const label = `answer ${given.optionKey ?? '(text)'}${given.reason ? `: ${given.reason}` : ''}`.slice(0, REASON_MAX);
+      const label = clipLabel(`answer ${given.optionKey ?? '(text)'}${given.reason ? `: ${given.reason}` : ''}`);
       return { entry, label };
     });
   },
@@ -1120,7 +1379,7 @@ export const questionMutations = {
         throw questionError('QUESTION_NOT_ANSWERED', `${current.code} has no standing answer to take back.`, { questionCode: current.code });
       }
       const entry: AnswerEntry = { kind: 'retraction', key: null, text: null, reason, by, at: new Date().toISOString(), via };
-      return { entry, label: `take back answer${reason ? `: ${reason}` : ''}`.slice(0, REASON_MAX) };
+      return { entry, label: clipLabel(`take back answer${reason ? `: ${reason}` : ''}`) };
     });
   },
 
@@ -1139,10 +1398,17 @@ export const questionMutations = {
     };
     await requireAdmin(ctx);
     const effects: Array<() => void> = [];
-    await withAuthorizedMemoryTx(ctx, target.memoryId, [], requireAdmin, async (tx, txCtx) => {
-      const logRow = await logOfQuestion(tx, target);
+    await withQuestionEntry(ctx, target.memoryId, async () => {
+      // The purge rewrites the LOG (its purge record), so the log's address is the one key it takes.
+      const at = { memoryId: target.memoryId, loc: await plannedLoc(ctx, target) };
+      const logSeen = await logOfQuestion(ctx.db, at);
+      return { keys: logSeen ? [logSeen.loc] : [] };
+    }, requireAdmin, async (tx, txCtx, planned) => {
+      const nowLoc = (await tx.node.findUnique({ where: { id: target.id }, select: { loc: true } }))?.loc ?? target.loc;
+      const logRow = await logOfQuestion(tx, { memoryId: target.memoryId, loc: nowLoc });
       if (!logRow) throw new Error(`question ${target.id} has no log`);
       const { row: lockedLog, data: logData } = await lockLog(tx, logRow.id, target.memoryId, args.ref);
+      if (planned.keys[0] !== lockedLog.loc) entryDrift(); // the log moved after the plan: its address key was not taken
       const row = await lockQuestion(tx, target.id, target.memoryId, args.ref);
       const [view] = await evaluateRows(tx, [row]);
       const d = view.evaluation.question;
@@ -1174,7 +1440,7 @@ export const questionMutations = {
         lastAction: { op: 'purge', by: actorOf(ctx), at: new Date().toISOString(), reason },
       });
       await writeNodeCore(
-        { memoryId: target.memoryId, loc: lockedLog.loc, ...logContentOf(lockedLog.name, data), reason: `purge ${purgedCode}: ${reason}`.slice(0, REASON_MAX) },
+        { memoryId: target.memoryId, loc: lockedLog.loc, ...logContentOf(lockedLog.name, data), reason: clipLabel(`purge ${purgedCode}: ${reason}`) },
         txCtx,
         'update',
         { ownerLimit: 'count-only', sizeCeiling: 'skip', authoring: { kind: 'platform', record: 'question' },
@@ -1430,7 +1696,7 @@ export const questionQueries = {
       state?: QuestionState[] | null; tier?: string | null; priority?: string[] | null; authorizes?: boolean | null;
       answered?: boolean | null; assigneeRef?: string | null; unassigned?: boolean | null;
       askedByMe?: boolean | null; askedByWorkerRef?: string | null; askedByAppRef?: string | null; answeredSince?: Date | string | null;
-      sort?: QuestionSortName | null; limit?: number | null; offset?: number | null;
+      search?: string | null; sort?: QuestionSortName | null; limit?: number | null; offset?: number | null;
     },
     ctx: Context,
   ): Promise<{ items: QuestionView[]; total: number }> => {
@@ -1448,6 +1714,7 @@ export const questionQueries = {
       if (Number.isNaN(at.getTime())) throw new GraphQLError('answeredSince is not a time.', { extensions: { code: 'BAD_USER_INPUT' } });
       answeredSince = at.toISOString();
     }
+    const search = questionSearchTerm(args.search);
     // #5280: each filter ref resolves (PK or URN) before anything is read. A malformed ref keeps its typed refusal; a ref
     // that names nothing and one naming what the caller may not read both become NOTHING, which matches no question.
     const assigneeUserId = args.assigneeRef ? await assigneeFilterId(ctx, args.assigneeRef) : undefined;
@@ -1522,6 +1789,9 @@ export const questionQueries = {
         const at = answeredAtOf(v);
         if (at === null || new Date(at).getTime() < new Date(answeredSince).getTime()) return false;
       }
+      // #6390: a literal, case-insensitive substring of the code or title this list returns for the question. It filters the
+      // bounded, evaluated candidates like every other filter, so the cap above counts the scope, not the matches.
+      if (search !== null && !foldQuestionSearch(questionCodeOf(v)).includes(search) && !foldQuestionSearch(questionTitleOf(v)).includes(search)) return false;
       return true;
     });
     // #4604 F5: the asker pull is judged LAST, on the rows every other filter kept. The caller's identities are resolved LAZILY, once for the
@@ -1608,13 +1878,18 @@ function answerVia(via: unknown, pointer = '/via'): AnswerEntry['via'] {
   return v as AnswerEntry['via'];
 }
 
-/** A reason: at most {@link SHORT_TEXT_MAX} characters, line endings normalised; blank counts as not given. */
+/**
+ * A reason: at most {@link SHORT_TEXT_MAX} characters, line endings normalised; blank counts as not given. Trimmed once
+ * here (#4569), and the trimmed value is what is stored and compared. The limit is judged on the text as sent (line
+ * endings normalised), before the trim, so surrounding whitespace counts toward it, as it did before the trim.
+ */
 function shortOrNull(value: unknown, pointer: string): string | null {
   const raw = stringOrAbsent(value, pointer);
   if (raw == null) return null;
   const v = raw.replace(/\r\n?/g, '\n');
   if (v.length > SHORT_TEXT_MAX) invalidQuestion([{ pointer, message: `at most ${SHORT_TEXT_MAX} characters` }]);
-  return v.trim().length === 0 ? null : v;
+  const trimmed = v.trim();
+  return trimmed.length === 0 ? null : trimmed;
 }
 
 function parseAnswerInput(raw: unknown): {
@@ -1634,7 +1909,9 @@ function parseAnswerInput(raw: unknown): {
   if (rawText != null) {
     const v = rawText.replace(/\r\n?/g, '\n');
     if (v.length > LONG_TEXT_MAX) invalidQuestion([{ pointer: '/input/text', message: `at most ${LONG_TEXT_MAX} characters` }]);
-    text = v.trim().length === 0 ? null : v;
+    // #4569: trimmed once, here; the trimmed text is stored and is what the identical-answer no-op compares.
+    const trimmed = v.trim();
+    text = trimmed.length === 0 ? null : trimmed;
   }
   if (optionKey == null && text == null) invalidQuestion([{ pointer: '/input', message: 'an answer names an option or gives text' }]);
   return { optionKey, text, reason: shortOrNull(input.reason, '/input/reason'), via: answerVia(input.via, '/input/via') };
@@ -1656,17 +1933,20 @@ async function answerAct(
   const target = await resolveGovernedNode(ctx, ref, QUESTION_ROLE, questionMissing);
   await requireQuestionWrite(ctx, target.memoryId);
   const effects: Array<() => void> = [];
-  await withAuthorizedMemoryTx(ctx, target.memoryId, [], (txCtx) => requireQuestionWrite(txCtx, target.memoryId), async (tx, txCtx) => {
-    const log = await lockLogShared(tx, target, ref);
+  await withQuestionEntry(ctx, target.memoryId, async () => ({ keys: [await plannedLoc(ctx, target)] }), (txCtx) => requireQuestionWrite(txCtx, target.memoryId), async (tx, txCtx, planned) => {
+    await requirePlannedQuestionLoc(tx, target, planned);
+    const log = await lockPlannedLogShared(tx, target, planned, ref);
     const row = await lockQuestion(tx, target.id, target.memoryId, ref, expectedRevision);
+    if (row.loc !== planned.keys[0]) entryDrift(); // the question moved after the plan: its address key was not taken
     requireInLog(row, log, ref);
     const [view] = await evaluateRows(tx, [row]);
     const current = requireWritable(view);
-    const check = await actingDecider(txCtx, tx, current, log.data, target.memoryId);
+    const check = await checkActingDecider(txCtx, current, directDeciderReads(txCtx, log.data, target.memoryId));
     if (!check.ok) throw questionError(check.code, check.message, { questionCode: current.code });
     const act = decide(current, txCtx.userId as string);
     if (!act) return;
-    // The last slot is kept for the take-back: an answer may not fill the history, so a standing answer can always be retracted.
+    // The last slot is kept for the take-back: an answer may not fill the history. A take-back is refused only once the
+    // history is full (MAX_ANSWERS entries), which an answer alone can no longer reach.
     const limit = act.entry.kind === 'retraction' ? MAX_ANSWERS : MAX_ANSWERS - 1;
     if (current.answers.length >= limit) {
       invalidQuestion([{ pointer: act.entry.kind === 'retraction' ? '/expectedRevision' : '/input', message: act.entry.kind === 'answer' ? `this question has reached its limit of ${MAX_ANSWERS} answer entries (the last is kept for taking an answer back)` : `this question's answer history is full (${MAX_ANSWERS} entries), so its standing answer cannot be taken back` }]);
@@ -1771,10 +2051,10 @@ export const questionFieldResolvers = {
     id: (v: QuestionView) => v.row.id,
     urn: (v: QuestionView, _: unknown, ctx: Context) => resolveNodeUrnField(v.row, ctx),
     portalUrl: async (v: QuestionView, _: unknown, ctx: Context) => portalUrlForUrn(await resolveNodeUrnField(v.row, ctx)),
-    code: (v: QuestionView) => v.shown?.code ?? v.row.loc.slice(v.row.loc.lastIndexOf(':') + 1),
+    code: questionCodeOf,
     n: (v: QuestionView) => v.shown?.n ?? v.row.seq ?? 0,
     logId: (v: QuestionView) => v.shown?.logId ?? null,
-    title: (v: QuestionView) => v.shown?.title ?? v.row.name,
+    title: questionTitleOf,
     priority: (v: QuestionView) => ENUM(v.shown?.priority ?? 'normal'),
     tier: (v: QuestionView) => ENUM(v.shown?.tier ?? 'signed'),
     authorizes: (v: QuestionView) => v.shown?.authorizes ?? false,
@@ -1814,12 +2094,10 @@ export const questionFieldResolvers = {
       // At MAX_ANSWERS - 1 entries answerAct refuses a new answer (the last slot is kept for a take-back), so no one may
       // answer; a retraction is refused only at MAX_ANSWERS, so this field says nothing about whether one can still be made.
       if (v.shown.answers.length >= MAX_ANSWERS - 1) return false;
-      const found = await logOfQuestion(ctx.db, v.row);
-      if (!found) return false;
-      // A corrupt or unsupported log payload is "no", not a null in the non-null field; a database error still surfaces.
-      const parsed = questionLogDataSchema.safeParse(found.data);
-      if (!parsed.success) return false;
-      return (await actingDecider(ctx, ctx.db, v.shown, parsed.data, v.row.memoryId)).ok;
+      // #4569: the rows of a page share their log's reads; the answer per question is the same as reading them alone.
+      const reads = await viewerLogReadsOf(ctx, v.row);
+      if (!reads) return false;
+      return (await checkActingDecider(ctx, v.shown, reads)).ok;
     },
     identityMerges: (v: QuestionView, _: unknown, ctx: Context) => identityMergesOf(ctx, v.shown),
     askedBy: (v: QuestionView, _: unknown, ctx: Context) => actorOut(ctx, v.shown?.askedBy ?? { userId: null, workerId: null, appId: null }),

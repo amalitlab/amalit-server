@@ -4,8 +4,8 @@ import { PARALLEL_DBS, testMaxWorkers } from './src/shared/test/dbWorkers.js';
 import { commandNamesFiles } from './src/shared/test/slowTestCommand.js';
 import { SLOW_TEST_ENV, SLOW_TEST_MODE_ENV, resolveSlowTestMode, slowTestFiles } from './src/shared/test/slowTests.js';
 
-// The slow-test switch (src/test/slowTests.ts): a whole-suite run leaves out the tests listed in
-// src/test/slowTestList.ts. A run that names files, HADRON_TEST_SLOW=1 (CI) and `pnpm test:slow` run them.
+// The slow-test switch (src/shared/test/slowTests.ts): a whole-suite run leaves out the tests listed in
+// src/shared/test/slowTestList.ts. A run that names files, HADRON_TEST_SLOW=1 (CI) and `pnpm test:slow` run them.
 // Resolved once here, in the main process, and handed to each worker through `env` below.
 const SLOW_TEST_MODE = resolveSlowTestMode(process.env[SLOW_TEST_ENV], commandNamesFiles(process.argv));
 
@@ -54,7 +54,7 @@ export default defineConfig({
       // 64 hex chars = 32 bytes = AES-256 key. Fixed for test reproducibility.
       HADRON_ENCRYPTION_KEY: '0'.repeat(64),
       // GRAPHS_PATH is NOT pinned here: it is per run (#1951), set by
-      // src/test/graphRootSetup.ts from the run id globalSetup stamps.
+      // src/shared/test/graphRootSetup.ts from the run id globalSetup stamps.
       // Prisma auto-loads .env into every worker, so a dev machine's real
       // endpoints leak into tests that CI (no .env) never sees — e.g. the
       // llama.cpp EMBEDDING_API_URL caused knowledge-class fixtures (vector-
@@ -66,6 +66,8 @@ export default defineConfig({
       // portal URL), so a dev machine's .env would make projections differ from
       // CI's. Pinned off; tests that assert the link set it explicitly.
       FRONTEND_URL: '',
+      // #5431 — empty is the built-in revision cap, so a dev machine's .env cannot change what the suite keeps.
+      PLATFORM_MAX_REV_COUNT: '',
       // #2990 — the graph-view queries are OFF by default in production; the suite runs them ON (flag lifted) so the
       // existing graph tests keep reading rows. The #2990 pins set the variable explicitly, so the default is still pinned.
       GRAPH_VIEW_DISABLED: 'false',

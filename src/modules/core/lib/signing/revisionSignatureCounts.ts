@@ -1,7 +1,7 @@
 /**
  * #2973 PR1 (cor:dmo:130:09, cor:agt:040:10 R35; Q-E per cor:dmo:130:09 r8) — does revision `revision` of node
- * `nodeId` carry a signature that COUNTS? The per-revision predicate the signed serve selection walks, and (PR3) the
- * include `signed` setting will share.
+ * `nodeId` carry a signature that COUNTS? The per-revision predicate the signed serve selection walks and the include
+ * `signed` setting asks.
  *
  * Four legs, all of which must hold for SOME one `NodeSignature` row on the node:
  *
@@ -23,27 +23,31 @@
  * - **Signer eligibility (C1, Q-E): the ceremony stamp** — judged WHEN THE SIGNATURE WAS MADE, never re-checked now.
  *   The completed request (pins node/revision/hash) is necessary but not sufficient: a seeded row copies any static
  *   column, so the durable verdict is the `ceremony_stamp` HMAC under a retained registry key
- *   (`src/modules/core/lib/signing/stampKeys.ts`), written only by the real completion after its locked authority checks. A stamp
- *   absent (the pre-watermark rows) or unverified — unknown key id, tampered columns — fails closed and never counts.
- *   A signer who has since left still counts (their stamp still verifies): Q-E keeps eligibility an at-signing fact.
- * - **Requirement + memory binding (the #92963 fence)**: for `compiled-boot-prompt` the stamp must carry the MANAGER
- *   grade — the completion judged the signer to manage an Agent or App, and the one it names must be the node's
- *   CURRENT memory's owner (cor:agt:040:18 via the shared `bootPromptOwnerOfMemory`) — and the memory at signing
- *   (the stamp's `stampMemoryId`, the durable capture-memory record: unprunable, HMAC-bound, impossible to seed) must
- *   be the node's current memory. A cross-memory move ends the old signature's counting (Rico §10 P2-1: the ceremony
- *   judged the OLD memory's managers; the requirement asks about the current one) and a move BACK restores it —
- *   EXACT counting parity (Xylon 6750288978): a snapshot captured in another memory is not itself a content change,
- *   so a metadata-only revision made elsewhere never blocks the restored count — no extra NOT_SIGNED refusal beyond
- *   the law (Vera 6750258496's named deviation is deliberately NOT built). The writer grade alone (a lawful writer
- *   who is not a manager) does not count for this requirement; PR3's include `signed` setting will ask for exactly
- *   that grade of the same stamp.
+ *   (`src/modules/core/lib/signing/stampKeys.ts`), written only by the real completion after its locked check that the
+ *   signer may write the node's memory. A stamp absent (the pre-watermark rows) or unverified — unknown key id, tampered
+ *   columns — fails closed and never counts. A signer who has since left still counts (their stamp still verifies):
+ *   Q-E keeps eligibility an at-signing fact.
+ * - **Memory binding (the #92963 fence)**: the memory at signing (the stamp's `stampMemoryId`, the durable
+ *   capture-memory record: unprunable, HMAC-bound, impossible to seed) must be the node's current memory. A
+ *   cross-memory move ends the old signature's counting (the ceremony judged the OLD memory's writers) and a move BACK
+ *   restores it — EXACT counting parity (Xylon 6750288978): a snapshot captured in another memory is not itself a
+ *   content change, so a metadata-only revision made elsewhere never blocks the restored count.
+ *
+ * **One rule for every node (#6153, the owner's ruling).** A signature means one thing wherever it is read: a person who
+ * may write the node's memory signed this version of it. The predicate therefore takes no requirement: the signed
+ * boot-prompt serve and an include's `signed` setting ask the same question and get the same answer. Until #6153 a
+ * `compiled-boot-prompt` ask also demanded the stamp's MANAGER grade naming the memory's current Agent or App; in the
+ * two memories that hold boot prompts (an Agent's system memory, an App's install memory) the write gate the ceremony
+ * judges admits only whoever manages that Agent or App, so the grade repeated the gate, and it was removed (proof:
+ * `src/composition/test/signerGateImpliesManager6153.test.ts`). Rows that carry a manager grade still verify (the stamp
+ * tag covers the owner columns as written) and count like every other row.
  *
  * **The interval law (why a WALK must not re-judge every candidate from scratch).** Of the four legs only COVERAGE
  * mentions the asked revision N, and coverage is an interval: per signature, the revisions it covers are exactly
- * [its own revision, `coveredThrough`] — every leg below coverage (request eligibility, stamp, fence) and the state
+ * [its own revision, `coveredThrough`] — every leg below coverage (request eligibility, stamp, memory binding) and the state
  * verdict are facts about the signature row and the node, the same for every N. So the whole predicate for every
  * revision of one node is ONE bounded set of reads (node, signatures, their requests, the span snapshots from the
- * lowest signed revision up, the owner, the clock, the stamp keys), after which each candidate costs an in-memory
+ * lowest signed revision up, the clock, the stamp keys), after which each candidate costs an in-memory
  * interval test. Judging candidates one at a time instead — the shape this module had before #3801's serve adoption
  * made it a walk input — re-ran that whole set (the span read growing with the candidate's number) per candidate:
  * a node pushed past the serve's scan ceiling, a thousand approved-but-unsigned candidates over one pre-watermark
@@ -63,18 +67,14 @@
  */
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { computeApprovalHash } from '../approvalHash.js';
-import { bootPromptOwnerOfMemory } from '../../../platform/lib/bootPromptApproval.js';
 import { deriveSignatureState } from './state.js';
-import { signatureRecordVerifies } from '../../../auth/lib/signing/verify.js';
+import { signatureRecordVerifies } from './recordVerify.js';
 import { stampTagMatches, stampVerificationKey } from './stampKeys.js';
 import type { ApprovalReadMeter } from '../nodeApproval.js';
 
 /** The read-only database surface needed by signature qualification, including transaction clients. */
-export type SignatureDb = Pick<PrismaClient, 'node' | 'memory' | 'nodeRevision' | 'nodeSignature' | 'signingRequest' | 'stampSigningKey' | 'agent' | 'app' | '$queryRaw'>;
+export type SignatureDb = Pick<PrismaClient, 'node' | 'memory' | 'nodeRevision' | 'nodeSignature' | 'signingRequest' | 'stampSigningKey' | '$queryRaw'>;
 type Db = SignatureDb;
-
-/** A compiled prompt needs the manager grade; an include needs the ceremony's writer grade. */
-export type SignatureRequirement = 'compiled-boot-prompt' | 'include';
 
 interface SignatureReadOptions {
   /** Bind the verdict to the exact text the selector will return, rather than a later revision read. */
@@ -82,21 +82,71 @@ interface SignatureReadOptions {
   meter?: ApprovalReadMeter;
 }
 
-interface WitnessFields {
+/** One revision's text, with the content boundary its row recorded at capture (#6235; null before the column). */
+export interface CoverageWitness {
   name: string;
   abstract: string | null;
   content: string | null;
+  contentRevSeq: number | null;
 }
 
-/** One counting signature's reach: it counts at exactly the revisions in `[revision, coveredThrough]`. */
+/** One counting signature's reach: the revisions it covers. */
 interface CountingSpan {
   revision: number;
-  coveredThrough: number;
+  covered: ReadonlySet<number>;
+}
+
+/**
+ * #6235 (cor:dmo:130:09; re-gate comment 7727881038, acceptance 2) — the revisions a signature made at `signature.revision`
+ * over `signature.approvalHash` COVERS, from `witnesses` (each revision's text: its snapshot, or the live row while no
+ * snapshot holds its number), up to `ceiling` (null: every witness). Coverage only: none of the counting legs (request,
+ * stamp, memory, state) is judged here, so pruning can ask whether a newer row carries a signature whatever its state
+ * (cor:dmo:130:05; acceptance 5).
+ *
+ * A revision M is covered when M >= the signature's revision, M's text hashes to the signed hash, and either
+ * - M's own content boundary says no content changed since the signature: `contentRevSeq <= signature.revision`. The
+ *   boundary is the node's, captured with the row, so no other row is needed and pruning an older row (the signed one
+ *   included) never ends coverage; or
+ * - M has no usable boundary (a row captured before the column, or a value above its own number) and every revision
+ *   from the signature's own up to M still has a witness hashing to the signed hash: the gap-free walk, as before.
+ *   A missing witness ends that walk (a deleted row is not evidence of "no change").
+ * A usable boundary that says the text changed after the signature refuses M even when the walk would reach it, and
+ * a witness between the signature's revision and M that is present but does not hash to the signed hash refuses M
+ * whatever M's boundary says: a stored row contradicting the signature (an altered row, the signature's own included,
+ * Bob P2-D) is never outvoted. Only an ABSENT row (pruned or deleted) is passed over, and only by the boundary.
+ */
+export function revisionsCoveredBy(
+  signature: { revision: number; approvalHash: string },
+  witnesses: ReadonlyMap<number, CoverageWitness>,
+  ceiling: number | null,
+): Set<number> {
+  const covered = new Set<number>();
+  const hashOf = (f: CoverageWitness) => computeApprovalHash({ title: f.name, abstract: f.abstract, content: f.content });
+  const boundaryOf = (f: CoverageWitness, revNo: number) =>
+    f.contentRevSeq != null && f.contentRevSeq <= revNo ? f.contentRevSeq : null;
+  let walkEnd = signature.revision - 1;
+  for (let r = signature.revision; ceiling == null || r <= ceiling; r++) {
+    const f = witnesses.get(r);
+    if (!f || hashOf(f) !== signature.approvalHash) break;
+    walkEnd = r;
+  }
+  // The first present witness at or above the signature's revision that contradicts it: nothing from there on is covered.
+  let contradicted = Number.POSITIVE_INFINITY;
+  for (const [revNo, f] of witnesses) {
+    if (revNo >= signature.revision && revNo < contradicted && hashOf(f) !== signature.approvalHash) contradicted = revNo;
+  }
+  for (const [revNo, f] of witnesses) {
+    if (revNo < signature.revision || revNo >= contradicted || (ceiling != null && revNo > ceiling)) continue;
+    const boundary = boundaryOf(f, revNo);
+    if (boundary != null ? boundary > signature.revision : revNo > walkEnd) continue;
+    covered.add(revNo);
+  }
+  return covered;
 }
 
 /**
  * Every counting signature of the node, as intervals — the one evaluation both exported predicates answer from. The
- * legs run in the order the per-candidate form ran them (request eligibility, stamp, fence, coverage, state), each
+ * legs run in the order the per-candidate form ran them (request eligibility, stamp, memory binding, coverage, state), each
  * fail-closed `continue` unchanged; only coverage's shape moved: instead of a yes/no at one asked revision it walks
  * the witness run upward ONCE and records where it ends. `askCeiling` bounds both the signatures considered (one
  * above the asked revision cannot count there — today's `revision: { lte: revision }` filter) and the coverage walk
@@ -111,23 +161,17 @@ interface CountingSpan {
 async function countingSignatureSpans(
   db: Db,
   nodeId: string,
-  requirement: SignatureRequirement,
   askCeiling: number | null,
   /** #2973 PR2: when given, a signature that would count but for its first-key window (state PENDING) is recorded here. */
   pendingOut?: CountingSpan[],
   options: SignatureReadOptions = {},
 ): Promise<CountingSpan[]> {
   const { meter } = options;
-  // No present-day eligibility re-derivation: both requirements use the same at-signing writer stamp;
-  // compiled prompts additionally need its manager grade for the current memory's Agent/App.
-  switch (requirement) {
-    case 'compiled-boot-prompt': case 'include': break;
-    default: { const exhaustive: never = requirement; throw new Error(`Unknown signature requirement: ${exhaustive}`); }
-  }
+  // No present-day eligibility re-derivation: the at-signing stamp is the verdict, the same for every node (#6153).
   meter?.chargeLookup();
   const node = await db.node.findUnique({
     where: { id: nodeId },
-    select: { revSeq: true, name: true, abstract: true, content: true, memoryId: true, memory: { select: { isEncrypted: true } } },
+    select: { revSeq: true, contentRevSeq: true, name: true, abstract: true, content: true, memoryId: true, memory: { select: { isEncrypted: true } } },
   });
   if (!node || node.memory.isEncrypted) return [];
   meter?.chargeLoaded(node.name); meter?.chargeLoaded(node.abstract); meter?.chargeLoaded(node.content);
@@ -150,10 +194,6 @@ async function countingSignatureSpans(
     select: { id: true, state: true, nodeId: true, revision: true, approvalHash: true },
   });
   const requestOf = new Map(requests.map((r) => [r.id, r]));
-
-  // The requirement's owner ask, resolved once: the Agent or App the node's CURRENT memory serves (null in a memory
-  // that is no Agent's system memory and no App's install memory — nothing can match, so nothing counts there).
-  const currentOwner = requirement === 'compiled-boot-prompt' ? await bootPromptOwnerOfMemory(db, node.memoryId) : null;
 
   meter?.chargeLookup();
   const [{ now }] = await db.$queryRaw<Array<{ now: Date }>>`SELECT hadron_signing_now() AS now`;
@@ -201,16 +241,12 @@ async function countingSignatureSpans(
     }, Buffer.from(sig.ceremonyStamp));
     if (!stampInputOk) continue;
 
-    // The #92963 fence, for `compiled-boot-prompt`: the memory at signing is the node's current memory, and the
-    // manager grade names the memory's CURRENT Agent or App (the requirement's own owner, resolved above). A node in
-    // a memory with no boot-prompt owner counts nothing for this requirement. The stamp's `stampMemoryId` carries the
-    // capture-memory binding ALONE — durable and HMAC-bound, so a pruned history cannot weaken it and a metadata-only
-    // revision captured in another memory cannot trip it (exact counting parity; no extra NOT_SIGNED refusal).
-    // An include's signer must have been a writer of THIS memory, too, never a different memory before a move.
+    // The #92963 fence: the memory at signing is the node's current memory — the signer was judged a writer of THIS
+    // memory, never of a different one before a move. The stamp's `stampMemoryId` carries the capture-memory binding
+    // ALONE — durable and HMAC-bound, so a pruned history cannot weaken it and a metadata-only revision captured in
+    // another memory cannot trip it (exact counting parity; no extra NOT_SIGNED refusal). The owner columns are read
+    // only by the tag above (#6153: no owner is asked of any signature).
     if (sig.stampMemoryId !== node.memoryId) continue;
-    if (requirement === 'compiled-boot-prompt') {
-      if (currentOwner == null || sig.stampOwnerKind !== currentOwner.kind || sig.stampOwnerId !== currentOwner.id) continue;
-    }
 
     eligible.push(sig);
   }
@@ -231,12 +267,16 @@ async function countingSignatureSpans(
       ? { nodeId, revNo: { gte: lowestSigned } }
       : { nodeId, revNo: { gte: lowestSigned, lte: askCeiling } },
     orderBy: { id: 'desc' },
-    select: { revNo: true, name: true, abstract: true, content: true },
+    select: { revNo: true, name: true, abstract: true, content: true, contentRevSeq: true },
   });
-  const spanFields = new Map<number, WitnessFields>();
+  const spanFields = new Map<number, CoverageWitness>();
   for (const s of snapshots) {
     meter?.chargeLoaded(s.name); meter?.chargeLoaded(s.abstract); meter?.chargeLoaded(s.content);
-    if (s.revNo != null && !spanFields.has(s.revNo)) spanFields.set(s.revNo, { name: s.name, abstract: s.abstract, content: s.content });
+    if (s.revNo != null && !spanFields.has(s.revNo)) spanFields.set(s.revNo, { name: s.name, abstract: s.abstract, content: s.content, contentRevSeq: s.contentRevSeq });
+  }
+  // The live row is revision `revSeq`'s own witness while no snapshot holds its number.
+  if (!spanFields.has(node.revSeq) && (askCeiling == null || node.revSeq <= askCeiling)) {
+    spanFields.set(node.revSeq, { name: node.name, abstract: node.abstract, content: node.content, contentRevSeq: node.contentRevSeq });
   }
   // The caller already captured the served text. A changed/deleted/replaced witness must not sign different bytes.
   if (options.content !== undefined && askCeiling != null) {
@@ -247,24 +287,16 @@ async function countingSignatureSpans(
   // Phase 2 — coverage and state, per eligible signature.
   const spans: CountingSpan[] = [];
   for (const sig of eligible) {
-    // Coverage (cor:dmo:130:09), as the INTERVAL it is: walk the witness run upward from the signature's own revision
-    // while every revision still hashes to the signed hash — a missing or differing witness ends the run — and record
-    // where it ends. The signature's OWN revision is judged like the rest, NOT trusted on the ceremony's at-signing
-    // attestation alone: that attested the text AS IT WAS THEN, while the witness row can be rewritten after the
-    // fact. Under this PR's own tampering model (replica-mode writes) an attacker who rewrites snapshot N's content
-    // together with the approval leg's hash would serve unsigned text as signed if the own revision's text were never
-    // re-compared (Bob P2-D, BLIND delta at 804d44cc). The request eligibility check above (req.approvalHash ===
-    // sig.approvalHash, stamp-HMAC-bound) still pins WHICH hash the ceremony attested; this loop re-proves the text
-    // NOW matches it. The live row is revision `revSeq`'s own witness while no snapshot holds its number (a snapshot
-    // at the number, whichever memory captured it, is the pinned witness instead — the same resolution every revision
-    // read uses). `askCeiling` caps the walk only for the single-revision ask, so it never reads past its question.
-    let coveredThrough = sig.revision - 1;
-    for (let r = sig.revision; askCeiling == null || r <= askCeiling; r++) {
-      const fields = spanFields.get(r) ?? (r === node.revSeq ? { name: node.name, abstract: node.abstract, content: node.content } : null);
-      if (!fields || computeApprovalHash({ title: fields.name, abstract: fields.abstract, content: fields.content }) !== sig.approvalHash) break;
-      coveredThrough = r;
-    }
-    if (coveredThrough < sig.revision) continue;
+    // Coverage (cor:dmo:130:09), by `revisionsCoveredBy` (#6235): each revision's own content boundary where its row
+    // records one, the gap-free witness walk from the signature's own revision where it does not. Every covered
+    // revision's text is re-hashed against the signed hash, the signature's own included, NOT trusted on the
+    // ceremony's at-signing attestation alone: that attested the text AS IT WAS THEN, while a witness row can be
+    // rewritten after the fact (Bob P2-D, BLIND delta at 804d44cc). The request eligibility check above
+    // (req.approvalHash === sig.approvalHash, stamp-HMAC-bound) still pins WHICH hash the ceremony attested. The live
+    // row is revision `revSeq`'s own witness while no snapshot holds its number. `askCeiling` caps the reach only for
+    // the single-revision ask, so it never reads past its question.
+    const covered = revisionsCoveredBy(sig, spanFields, askCeiling);
+    if (covered.size === 0) continue;
 
     // State (C2): re-verified on the signing clock. `contentChangedAt` is deliberately null — change is judged per
     // revision above, never from the live marker.
@@ -281,21 +313,21 @@ async function countingSignatureSpans(
     const state = deriveSignatureState({
       verifiedAt: sig.verifiedAt, valid, passkey: sig.passkey, contentChangedAt: null, memoryEncrypted: false, now,
     });
-    if (state === 'CURRENT') spans.push({ revision: sig.revision, coveredThrough });
-    else if (state === 'PENDING' && pendingOut) pendingOut.push({ revision: sig.revision, coveredThrough });
+    if (state === 'CURRENT') spans.push({ revision: sig.revision, covered });
+    else if (state === 'PENDING' && pendingOut) pendingOut.push({ revision: sig.revision, covered });
   }
   return spans;
 }
 
 function spanCovers(spans: CountingSpan[], revision: number): boolean {
-  for (const s of spans) if (s.revision <= revision && revision <= s.coveredThrough) return true;
+  for (const s of spans) if (s.covered.has(revision)) return true;
   return false;
 }
 
 /**
  * True only when some signature on the node covers `revision`, re-verifies to a counting state now, was made
- * through a request the ceremony completed AND carries that ceremony's stamp for `requirement` — the durable
- * at-signing verdict. The single-revision ask (PR3's include `signed` setting); a walk over many candidates of one
+ * through a request the ceremony completed AND carries that ceremony's stamp, made in the node's current memory — the
+ * durable at-signing verdict. The single-revision ask (PR3's include `signed` setting); a walk over many candidates of one
  * node takes `lazyRevisionSignatureCounts` instead, which answers every candidate from one set of reads. Pure read;
  * `db` may be a transaction client. A node that no longer exists, or an encrypted memory, counts nothing
  * (cor:dmo:120:00 mirror: no hash-dependent work is done on an encrypted node's records at all).
@@ -304,10 +336,9 @@ export async function revisionSignatureCounts(
   db: Db,
   nodeId: string,
   revision: number,
-  requirement: SignatureRequirement,
   options?: SignatureReadOptions,
 ): Promise<boolean> {
-  const spans = await countingSignatureSpans(db, nodeId, requirement, revision, undefined, options);
+  const spans = await countingSignatureSpans(db, nodeId, revision, undefined, options);
   return spanCovers(spans, revision);
 }
 
@@ -328,13 +359,12 @@ export async function revisionSignatureCounts(
 export function lazyRevisionSignatureCounts(
   db: Db,
   nodeId: string,
-  requirement: SignatureRequirement,
   meter?: ApprovalReadMeter,
 ): (revision: number) => Promise<boolean> {
   let spans: Promise<CountingSpan[]> | null = null;
   return async (revision: number) => {
     if (spans == null) {
-      const loading = countingSignatureSpans(db, nodeId, requirement, null, undefined, { meter });
+      const loading = countingSignatureSpans(db, nodeId, null, undefined, { meter });
       loading.catch(() => { if (spans === loading) spans = null; });
       spans = loading;
     }
@@ -351,13 +381,12 @@ export function lazyRevisionSignatureCounts(
 export function lazyRevisionSignatureStatus(
   db: Db,
   nodeId: string,
-  requirement: SignatureRequirement,
 ): (revision: number) => Promise<{ counts: boolean; pending: boolean }> {
   let loaded: Promise<{ spans: CountingSpan[]; pending: CountingSpan[] }> | null = null;
   return async (revision: number) => {
     if (loaded == null) {
       const pending: CountingSpan[] = [];
-      const loading = countingSignatureSpans(db, nodeId, requirement, null, pending).then((spans) => ({ spans, pending }));
+      const loading = countingSignatureSpans(db, nodeId, null, pending).then((spans) => ({ spans, pending }));
       loading.catch(() => { if (loaded === loading) loaded = null; });
       loaded = loading;
     }
