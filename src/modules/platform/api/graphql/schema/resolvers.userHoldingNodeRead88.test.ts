@@ -328,8 +328,8 @@ describe('a per-user chat holding is read on the node side by its creator alone 
     }
     it('the shared gate refuses a run principal and an impersonated context carrying the creator id, and an App key; the creator and ordinary memories pass (M1, M4)', async () => {
       const { requireMemoryManageAccess } = await import('../../../../core/api/graphql/schema/resolvers.helpers.js');
-      const row = await db.memory.findUniqueOrThrow({ where: { id: holdingId }, select: { class: true, userId: true, organizationId: true, ownerUserId: true, userMemoryOfAgentId: true, createdBy: true } });
-      const plain = await db.memory.findUniqueOrThrow({ where: { id: plainId }, select: { class: true, userId: true, organizationId: true, ownerUserId: true, userMemoryOfAgentId: true, createdBy: true } });
+      const row = await db.memory.findUniqueOrThrow({ where: { id: holdingId }, select: { id: true, class: true, userId: true, organizationId: true, ownerUserId: true, userMemoryOfAgentId: true, createdBy: true } });
+      const plain = await db.memory.findUniqueOrThrow({ where: { id: plainId }, select: { id: true, class: true, userId: true, organizationId: true, ownerUserId: true, userMemoryOfAgentId: true, createdBy: true } });
       const run = { db, ...runAuthContext({ id: generateId(), appId, userId: u.creator, organizationId: orgId }) } as unknown as Context;
       const impersonated = { db, userId: u.creator, roles: [], impersonation: { orgId } } as unknown as Context;
       const appKey = { db, appId, organizationId: orgId, roles: [] } as unknown as Context;

@@ -128,16 +128,15 @@ describe('user-owned agent — read/list/audit surfaces are owner-only', () => {
     );
   }
 
-  it('Query.memory: the owner reads the system memory; so does a platform admin (#1787 flips #676); another user does not', async () => {
+  it('Query.memory: the owner reads the system memory; a platform admin opens its record only (#1787, #6715); another user does not', async () => {
     const agent = await makeUserOwnedAgent();
     const memId = agent.systemMemoryId!;
 
     const asOwner = await resolvers.Query.memory(null, { ref: memId }, ctx({ userId: ownerId, roles: ['READER'] }));
     expect(asOwner?.id).toBe(memId);
 
-    // #1787 (cor:dmo:050:13): the definition is readable by a platform admin
-    // who may manage the Agent — flipping #676's owner-only pin. Read-only:
-    // the definition's editor stays the agent-ownership surface.
+    // #1787: a platform admin who may shut the Agent down opens the memory's RECORD (no node text on it). #6715 (QMT A,
+    // cor:dmo:050:13): the record's grant carries no capability, and the node gates refuse the admin (pinned below).
     const asAdmin = await resolvers.Query.memory(null, { ref: memId }, ctx({ userId: otherId, roles: ['ADMIN'] }));
     expect(asAdmin?.id).toBe(memId);
 
@@ -342,7 +341,7 @@ describe('#1787 — a platform admin manages a user-owned Agent (cor:dmo:050:13,
     expect(page.items ?? []).toEqual([]);
   });
 
-  it('MCP node content of the definition stays CLOSED to the platform admin (#1818 review, Chip #9695 / Rook P2-2)', async () => {
+  it('MCP node content of the definition stays CLOSED to the platform admin, and so does the write (#1818 review; #6715)', async () => {
     const agent = await rogueAgent();
     const memId = agent.systemMemoryId!;
     // hadron_get_node / hadron_list_nodes gate through canReadMemory ->
@@ -351,11 +350,10 @@ describe('#1787 — a platform admin manages a user-owned Agent (cor:dmo:050:13,
     // surface. GraphQL's node gate was never widened; MCP's now matches.
     expect(await canReadMemory(db, { userId: otherId, roles: ['ADMIN'] } as never, memId)).toBe(false);
     expect(await canReadMemory(db, { userId: otherId, roles: ['READER'] } as never, memId)).toBe(false);
-    // #2206 case 2 (cor:dmo:050:13; Vera's FIT on #2206, 6325610986): managing the Agent includes WRITING its system
-    // memory, so the admin writes it. The write is never a content read: its response is concealed and move, merge
-    // and search-replace refuse (src/mcp/systemMemoryWrite2206.test.ts). Content stays closed until #1734.
-    await db.user.update({ where: { id: otherId }, data: { roles: ['ADMIN'] } }); // the arm reads the LIVE roles (#2233)
-    expect(await canWriteToMemory(db, { userId: otherId, roles: ['ADMIN'] } as never, memId)).toBe(true);
+    // #6715 (QMT A, cor:dmo:050:13) turns #2206 case 2 round: a platform admin, by that role, does not write an Agent's
+    // instructions either, whatever its live roles say.
+    await db.user.update({ where: { id: otherId }, data: { roles: ['ADMIN'] } });
+    expect(await canWriteToMemory(db, { userId: otherId, roles: ['ADMIN'] } as never, memId)).toBe(false);
     // The record read the ruling grants stays open over GraphQL.
     expect((await resolvers.Query.memory(null, { ref: memId }, admin()))?.id).toBe(memId);
   });
@@ -427,18 +425,21 @@ describe('#1787 — a platform admin manages a user-owned Agent (cor:dmo:050:13,
     expect((await db.memory.findUniqueOrThrow({ where: { id: victimMemory.id } })).class).toBe('system');
   });
 
-  it('the admin may update the definition through the revision surface (within "update it"; PR body corrected)', async () => {
+  // #6715 (QMT A, cor:dmo:050:13): a revision is a snapshot of the instructions kept in the system memory, and a restore
+  // or a publish changes what is served, so the platform role reaches none of the revision surface (it was #1841's pin).
+  it('the admin neither lists, saves, publishes, restores nor deletes a definition revision (#6715)', async () => {
     const agent = await rogueAgent();
-    const revision = await resolvers.Mutation.createRevision(null, { agentRef: agent.id, description: 'admin snapshot' }, admin());
-    expect(revision).not.toBeNull();
-  });
-
-  it('the admin restores a definition revision too (#1841: the revision surface is pinned at both ends)', async () => {
-    const agent = await rogueAgent();
-    const revision = await resolvers.Mutation.createRevision(null, { agentRef: agent.id, description: 'to restore' }, admin());
+    const owner = ctx({ userId: ownerId, roles: ['READER'] });
+    const revision = await resolvers.Mutation.createRevision(null, { agentRef: agent.id, description: 'owner snapshot' }, owner);
     expect(revision.revisionLoc).toMatch(/^revisions:/);
-    const restored = await resolvers.Mutation.restoreRevision(null, { agentRef: agent.id, revisionLoc: revision.revisionLoc }, admin());
-    expect(restored).not.toBeNull();
+    const refused = { extensions: { code: 'FORBIDDEN' } };
+    await expect(resolvers.Query.agentRevisions(null, { agentRef: agent.id }, admin())).rejects.toMatchObject(refused);
+    await expect(resolvers.Mutation.createRevision(null, { agentRef: agent.id, description: 'admin snapshot' }, admin())).rejects.toMatchObject(refused);
+    await expect(resolvers.Mutation.publishRevision(null, { agentRef: agent.id, revisionLoc: revision.revisionLoc }, admin())).rejects.toMatchObject(refused);
+    await expect(resolvers.Mutation.restoreRevision(null, { agentRef: agent.id, revisionLoc: revision.revisionLoc }, admin())).rejects.toMatchObject(refused);
+    await expect(resolvers.Mutation.deleteAgentRevision(null, { agentRef: agent.id, revisionLoc: revision.revisionLoc }, admin())).rejects.toMatchObject(refused);
+    // The owner still does.
+    expect((await resolvers.Query.agentRevisions(null, { agentRef: agent.id }, owner)).revisions).toHaveLength(1);
   });
 });
 
