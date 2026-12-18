@@ -351,14 +351,17 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   const graphqlPaths = ['/graphql', ...moduleGraphqlPaths(modules)];
   // #7097: a GraphQL request, and an MCP POST or DELETE, opens its work scope here, before any body parser, so a request
   // the parser or the source cap refuses still writes its line (the routes re-enter the scope with enterRequestWork).
-  // Matched as Express matches a mount path: case-insensitive, a trailing slash allowed. GET /mcp opens the long-lived
-  // SSE stream, which is no request to time, and writes none; neither does a CORS preflight.
+  // Each is matched as Express matches it, case-insensitive: Apollo is mounted with app.use, which also serves every
+  // subpath (/graphql/x), and /mcp is a route, which allows one trailing slash and no subpath (#7151 LOCAL F5).
+  // GET /mcp opens the long-lived SSE stream, which is no request to time, and writes none; neither does a CORS preflight.
   const openGraphqlWork = openRequestWork('graphql');
   const openMcpWork = openRequestWork('mcp', finishMcpRequestWork);
   const lowerGraphqlPaths = graphqlPaths.map((path) => path.toLowerCase());
   app.use((req, res, next) => {
-    const path = req.path.toLowerCase().replace(/\/$/, '') || '/';
-    if (req.method !== 'OPTIONS' && lowerGraphqlPaths.includes(path)) return openGraphqlWork(req, res, next);
+    const lowerPath = req.path.toLowerCase();
+    const underGraphqlMount = lowerGraphqlPaths.some((mount) => lowerPath === mount || lowerPath.startsWith(`${mount}/`));
+    if (req.method !== 'OPTIONS' && underGraphqlMount) return openGraphqlWork(req, res, next);
+    const path = lowerPath.replace(/\/$/, '') || '/';
     if (path === '/mcp' && (req.method === 'POST' || req.method === 'DELETE')) return openMcpWork(req, res, next);
     next();
   });
