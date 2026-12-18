@@ -295,7 +295,7 @@ table-write	src/modules/specs/api/graphql/schema/resolvers.searchReplaceSpec.ts	
 table-write	src/modules/specs/api/graphql/schema/resolvers.specCorpus.ts	2
 table-write	src/modules/team/api/graphql/schema/resolvers.deliveryBatch.ts	1
 table-write	src/modules/team/api/graphql/schema/resolvers.desiredState.ts	2
-table-write	src/modules/team/api/graphql/schema/resolvers.hostOperation.ts	3
+table-write	src/modules/team/api/graphql/schema/resolvers.hostOperation.ts	2
 table-write	src/modules/team/api/graphql/schema/resolvers.register.ts	1
 table-write	src/modules/team/api/graphql/schema/resolvers.sessionRecovery5532.ts	1
 table-write	src/modules/team/api/graphql/schema/resolvers.teamWork.ts	3

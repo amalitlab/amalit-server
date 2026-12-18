@@ -3035,6 +3035,7 @@ src/modules/platform/lib/skilldoc/unknownHostKey.test.ts	platform
 src/modules/platform/lib/slackClient.ts	platform
 src/modules/platform/lib/smsClient.test.ts	platform
 src/modules/platform/lib/smsClient.ts	platform
+src/modules/platform/lib/storeWorkerTerminals.ts	platform
 src/modules/platform/lib/taskArgs.test.ts	platform
 src/modules/platform/lib/taskArgs.ts	platform
 src/modules/platform/lib/taskCreateExtras.ts	platform
@@ -3610,6 +3611,7 @@ src/modules/team/api/graphql/schema/resolvers.hostKeyUseInventory5817.test.ts	te
 src/modules/team/api/graphql/schema/resolvers.hostNotRegistered5734.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.hostOperation.context4225.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.hostOperation.terminal.test.ts	team
+src/modules/team/api/graphql/schema/resolvers.hostOperation.terminalBatch7063.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.hostOperation.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.hostOperation.ts	team
 src/modules/team/api/graphql/schema/resolvers.hostOperationAlreadyReported4062.test.ts	team
