@@ -1689,25 +1689,104 @@ async function readChannelRoot(
     return out;
   }
 
-  const total = await ctx.db.node.count({ where });
-  if (take === 0) return { items: [], total };
-  const rows = await ctx.db.node.findMany({
-    where,
-    orderBy: readOrder,
-    select,
-    ...(backward ? {} : { skip }),
-    take,
-  });
   // Back to ascending: the window moved, the render order never does.
-  if (backward) rows.reverse();
   // Project BEFORE touching (the #1062 ordering, kept — PR review, Copilot):
   // `projectMessage` decrypts, and on an encrypted memory with no live session
   // key it throws SESSION_EXPIRED — so touching first would heartbeat a
   // session whose transcript the caller never received. The mentions branch
   // above already projects first; this makes the two branches agree.
-  const items = rows.map((r) => projectMessage(r, memEncInfo, memBareUrn, metadataVisible));
-  await touchChatDeliverySession(rows.length);
-  return { items, total };
+  const finishPage = async (rows: MessageRow[], total: number): Promise<{ items: TeamChatMessageOut[]; total: number }> => {
+    if (backward) rows.reverse();
+    const items = rows.map((r) => projectMessage(r, memEncInfo, memBareUrn, metadataVisible));
+    await touchChatDeliverySession(rows.length);
+    return { items, total };
+  };
+
+  const key = plainReadKey(root.loc, envelopeFilters.length > 0, replyToSeq);
+  if (key === null) {
+    const total = await ctx.db.node.count({ where });
+    if (take === 0) return { items: [], total };
+    const rows = await ctx.db.node.findMany({
+      where,
+      orderBy: readOrder,
+      select,
+      ...(backward ? {} : { skip }),
+      take,
+    });
+    return finishPage(rows, total);
+  }
+  // #7158: the same rows through the #992 index, which the loc prefix alone cannot use (a full scan of the host memory
+  // on every head read). Both statements carry `where`'s predicate plus the chat key, which `chatIndexKey` admits only
+  // where it removes no row, so the count and the page are the ones the branch above returns; the page is then read
+  // by id under `where` itself, so projection and filters stay Prisma's. A backward page's total is read by no one
+  // when the selection lacks it (the own-read advance returns before it reads a backward page: ownWorkerSessions.ts),
+  // so that count, a walk of the whole chat, is not made and `total` is the page's length, as the filtered branch's
+  // backward page above. `limit: 0` stays a count.
+  const keyed = keyedMessageWhere(root, key, { sinceSeq, beforeSeq });
+  const counted = !(backward && opts.countAll === false && take > 0);
+  const total = counted
+    ? Number((await ctx.db.$queryRaw<{ n: bigint }[]>(Prisma.sql`SELECT count(*) AS n FROM nodes ${keyed}`))[0]!.n)
+    : 0;
+  if (take === 0) return { items: [], total };
+  const order = backward ? Prisma.sql`seq DESC, created_at DESC, loc DESC` : Prisma.sql`seq ASC, created_at ASC, loc ASC`;
+  // The ids and their rows are two statements: a message deleted between them would leave a short page (an empty head
+  // where older messages exist). Select again when that happens; if it keeps happening, read the page in one statement.
+  let rows: MessageRow[] = [];
+  for (let attempt = 1; ; attempt++) {
+    const ids = (await ctx.db.$queryRaw<{ id: string }[]>(Prisma.sql`
+      SELECT id FROM nodes ${keyed} ORDER BY ${order} LIMIT ${take} OFFSET ${backward ? 0 : skip}`)).map((r) => r.id);
+    rows = ids.length === 0 ? [] : await ctx.db.node.findMany({
+      where: { AND: [where, { id: { in: ids } }] },
+      orderBy: readOrder,
+      select,
+    });
+    if (rows.length === ids.length) break;
+    if (attempt === KEYED_PAGE_ATTEMPTS) {
+      // Rows that keep leaving between the statements, or a keyed predicate that no longer matches `where`: say so.
+      console.warn(`[readChannelRoot] keyed page short ${KEYED_PAGE_ATTEMPTS} times (ids ${ids.length}, rows ${rows.length}); read with the prefix`);
+      rows = await ctx.db.node.findMany({ where, orderBy: readOrder, select, ...(backward ? {} : { skip }), take });
+      break;
+    }
+  }
+  return finishPage(rows, counted ? total : rows.length);
+}
+
+/** #7158: how often a keyed page is selected again when a row left between its two statements. */
+const KEYED_PAGE_ATTEMPTS = 3;
+
+/**
+ * #7158 — the key a plain read is served by, or null for the prefix read: the keyed statements carry no envelope filter
+ * (reply, team tags) and no reply exclusion (`NOT seq = replyToSeq`), so a read with either keeps the prefix read. Today
+ * a reply read always carries an envelope filter or takes the filtered branch; this does not rely on it.
+ */
+export function plainReadKey(rootLoc: string, envelopeFiltered: boolean, replyToSeq: number | null | undefined): string | null {
+  return !envelopeFiltered && replyToSeq == null ? chatIndexKey(rootLoc) : null;
+}
+
+/**
+ * #7158 — the chat key `rootLoc`'s messages carry in the #992 unique index (`nodes_chat_message_seq_unique_idx`, on
+ * `(memory_id, split_part(loc, ':messages:', 1), seq)`, prisma/chat-seq-invariants.sql), or null when that key could
+ * name other rows than `<rootLoc>:messages:…`. The index keys a message on the loc before its FIRST `:messages:`, which
+ * is `rootLoc` for every row under the prefix exactly when the prefix's own `:messages:` is the first one: not when
+ * `rootLoc` contains `:messages:` or ends in `:messages` (a Channel address may hold neither,
+ * `refuseReservedChatAddressSegment`; a root from before that guard keeps the prefix read).
+ */
+export function chatIndexKey(rootLoc: string): string | null {
+  return `${rootLoc}:messages:`.indexOf(':messages:') === rootLoc.length ? rootLoc : null;
+}
+
+/**
+ * #7158 — the WHERE of a plain read keyed on the #992 index: `readChannelRoot`'s predicate (memory, the literal
+ * `<root>:messages:` prefix, `chat-message`, live, a seq, the cursors) and the index's key and partial predicate. The
+ * literals stay in the statement's text, where the planner can match them to the index's expression and predicate.
+ */
+export function keyedMessageWhere(root: ChatRootRow, key: string, range: { sinceSeq?: number | null; beforeSeq?: number | null }): Prisma.Sql {
+  return Prisma.sql`WHERE memory_id = ${root.memoryId}
+    AND split_part(loc, ':messages:', 1) = ${key} AND loc LIKE '%:messages:%'
+    AND node_type = 'chat-message' AND seq IS NOT NULL AND deleted_at IS NULL
+    AND starts_with(loc, ${`${root.loc}:messages:`})
+    ${range.sinceSeq != null ? Prisma.sql`AND seq > ${range.sinceSeq}` : Prisma.empty}
+    ${range.beforeSeq != null ? Prisma.sql`AND seq < ${range.beforeSeq}` : Prisma.empty}`;
 }
 
 /**
