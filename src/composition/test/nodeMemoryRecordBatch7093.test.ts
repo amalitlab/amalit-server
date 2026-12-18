@@ -61,9 +61,11 @@ const FIND = 'query($memories: [ID!]) { findNodes(filter: { memoryRefs: $memorie
 
 beforeAll(async () => {
   await seedWorld();
-  for (const [name, memory] of Object.entries(memories)) {
+  // #7176: one loc per node, so FIND's sort: loc is a total order and the two answers compare row for row. One shared loc
+  // tied every node, and the server breaks no tie (#7175), so the same rows came back in another order.
+  for (const [i, [name, memory]] of Object.entries(memories).sort(([a], [b]) => a.localeCompare(b)).entries()) {
     nodeOf[name] = generateId();
-    await db.node.create({ data: { id: nodeOf[name]!, memoryId: memory.id, loc: 'n:one', name: 'One', content: name } });
+    await db.node.create({ data: { id: nodeOf[name]!, memoryId: memory.id, loc: `n:${String(i).padStart(3, '0')}`, name: 'One', content: name } });
   }
 }, SLOW_MS);
 afterAll(async () => {
