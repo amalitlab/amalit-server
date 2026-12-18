@@ -39,16 +39,18 @@ const HOST = new RegExp(
     `(['"\`])\\.?${DOMAIN}(?=\\1|:\\d|/|\\$\\{)`,
     `${ESCAPED}(?![a-z0-9-])`,
   ].join('|'),
-  'i',
+  'gi',
 );
 const COMMENT_LINE = /^\s*(?:\/\/|\/?\*)/;
 
 /** The 1-based lines of `source` that name one of our domains as a host. */
 export function scanSource(source) {
   return source.split('\n').flatMap((text, i) => {
-    const hit = HOST.exec(text);
-    // In prose a quoted bare domain is an organization's name; in code it is a host or a cookie domain.
-    return !hit || (hit[1] && COMMENT_LINE.test(text)) ? [] : [{ line: i + 1, text: text.trim() }];
+    // In prose a quoted bare domain is an organization's name; in code it is a host or a cookie domain. Every match
+    // on the line is weighed, so an exempt one cannot hide a real host after it (Joran F4, #7153).
+    const comment = COMMENT_LINE.test(text);
+    const flagged = [...text.matchAll(HOST)].some((hit) => !(hit[1] && comment));
+    return flagged ? [{ line: i + 1, text: text.trim() }] : [];
   });
 }
 
