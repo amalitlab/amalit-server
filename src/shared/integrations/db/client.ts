@@ -5,6 +5,22 @@ import { generateId } from '../../lib/id.js';
 import { faultRequestId, logInternalFault } from '../../lib/internalFault.js';
 import { currentActor } from '../../lib/requestActor.js';
 import { currentTaskUsed } from '../../lib/taskUsedScope.js';
+import { currentWorkScope, recordDbOperation } from '../../lib/telemetry/workScope.js';
+import { performance } from 'node:perf_hooks';
+
+/** Operations whose result, when it is not a list, is one row (or none). A count or a batch result is no row. */
+const SINGLE_ROW_OPERATIONS: ReadonlySet<string> = new Set([
+  'findUnique', 'findUniqueOrThrow', 'findFirst', 'findFirstOrThrow', 'create', 'update', 'upsert', 'delete',
+]);
+
+/**
+ * #7097: the rows an operation returned: a list's length (model reads and raw queries), one for a single-row result,
+ * and none for anything else (a count, `{ count }` of a batch write, an aggregate).
+ */
+function rowsOf(model: string | undefined, operation: string, result: unknown): number {
+  if (Array.isArray(result)) return result.length;
+  return model !== undefined && SINGLE_ROW_OPERATIONS.has(operation) && result !== null && typeof result === 'object' ? 1 : 0;
+}
 
 /**
  * #455: the models the id hooks below must leave alone, because they have no
@@ -234,11 +250,23 @@ export const db = basePrisma.$extends({
     // Model and raw-query writes share the same typed trigger-error boundary. Both slots are read BEFORE the
     // statement runs (`needs.ts`): a process that did not load the composition is refused here, at its first
     // statement, and never later, where the refusal would stand in for the database's own error.
-    async $allOperations({ args, query }) {
+    //
+    // #7097: an operation run inside a request's work scope is counted there (operations, time and rows) for the
+    // request line. It counts Prisma operations, not SQL statements (decided by the project lead), including those of an
+    // interactive transaction's client; raw `pg` use is not counted. Outside a scope nothing is timed.
+    async $allOperations({ model, operation, args, query }) {
       assertDbClientComposed();
       const refusalOf = dbClientNeeds.use('refusalOfDatabaseError');
-      try { return await query(args); }
+      const counted = currentWorkScope() !== undefined;
+      const started = counted ? performance.now() : 0;
+      let rows = 0;
+      try {
+        const result = await query(args);
+        if (counted) rows = rowsOf(model, operation, result);
+        return result;
+      }
       catch (error) { throw refusalFor(refusalOf, error) ?? error; }
+      finally { if (counted) recordDbOperation(performance.now() - started, rows); }
     },
   },
 }) as unknown as PrismaClient;
