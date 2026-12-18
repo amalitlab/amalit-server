@@ -3603,6 +3603,7 @@ src/modules/team/api/graphql/schema/resolvers.hostOperation.terminal.test.ts	tea
 src/modules/team/api/graphql/schema/resolvers.hostOperation.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.hostOperation.ts	team
 src/modules/team/api/graphql/schema/resolvers.hostOperationAlreadyReported4062.test.ts	team
+src/modules/team/api/graphql/schema/resolvers.hostPollerReads7106.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.hostRelaunchRepair4247.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.hostRepairNotice4041.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.hostSweepRuns.ts	team
