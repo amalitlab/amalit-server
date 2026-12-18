@@ -1,14 +1,16 @@
 /**
- * #7160 — `pendingSubscribedEventWakes` reads only the events its spec can match. The statement on main joined every event of
- * the App and filtered `since` and the types after the join, so each dueWakes poll read the App's whole event history (920 ms
- * on a production-shaped copy). Two kinds of pin:
+ * #7160 — `pendingSubscribedEventWakes` bounds its event scan by the spec's earliest `since` (on a later page, the cursor) and the
+ * union of its types. The statement on main joined every event of the App and filtered `since` and the types after the join, so
+ * each dueWakes poll read the App's whole event history (920 ms on a production-shaped copy). The scan still reads delivered
+ * events inside that bound (bounding by the delivered set is #7160's step 4, not built). Two kinds of pin:
  *
  * - SAME ANSWER: for several subscribers, mixed `since`, per-subscription tag, role and type filters, deliveries at every
  *   chain position, ties on `created_at` across a page boundary and the 20-page cap, the function returns exactly what main's
  *   statement (`mainPendingSubscribedEventWakes`, copied below verbatim from main 31b0642220) returns.
- * - ROWS READ: every scan of the events carries, in its own conditions, a constant `created_at` bound (page 1: the spec's
- *   earliest `since`; page 2: its cursor) and the subscribed types, and no single pass of it returns more events than lie in
- *   that bound. From EXPLAIN ANALYZE of the statement the function sends, per pass, so the pin holds whatever plan is picked.
+ * - ROWS READ: with table statistics (ANALYZE), every scan of the events carries a constant `created_at` bound in its INDEX
+ *   condition (page 1: the spec's earliest `since`; page 2: its cursor) and the subscribed types in its conditions, and no pass
+ *   of it reads (rows returned plus rows its filter removed) more events than lie at or after that bound. From EXPLAIN ANALYZE
+ *   of the statement the function sends, per pass. A scan that applied the bound only as a filter reads the whole App and fails.
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
@@ -94,7 +96,8 @@ describe('#7160 same answer as main', () => {
     // of five types; 120 of them in the other App.
     const types = ['task.finished', 'review.verdict', 'task.progress', 'task.assigned', 'chat.posted'];
     const rows: Array<[string, number, number]> = [];
-    for (let i = 0; i < 3500; i++) rows.push([types[i % types.length]!, -30 * DAY + Math.floor(i / 3) * Math.floor((30 * DAY) / 1167), i]);
+    const groups = Math.ceil(3500 / 3);
+    for (let i = 0; i < 3500; i++) rows.push([types[i % types.length]!, -30 * DAY + Math.floor(i / 3) * Math.floor((30 * DAY) / groups), i]);
     const ids = await seedEvents(app.id, rows, 60);
     await seedEvents(otherApp.id, rows.slice(0, 120), 4);
     // Deliveries: W1 has every third event delivered at the subscriber position, W2 some at a chain position (also
@@ -109,58 +112,70 @@ describe('#7160 same answer as main', () => {
     });
     await db.workerDeliveryTaskEvent.createMany({ data: deliveries });
 
-    const specs: Array<Array<{ workerId: string; subscriptions: EventSubscription[] }>> = [
+    type Spec = Array<{ workerId: string; subscriptions: EventSubscription[] }>;
+    // `total`: the answer's size asserted on the reference, so a reshuffle of the data cannot quietly drop the case it names.
+    const specs: Array<{ name: string; spec: Spec; total?: (n: number) => void }> = [
       // Many pending rows: enough for the 20-page cap (W0 and W3 on four types each over 30 days).
-      [
+      { name: 'four subscribers to the cap', total: (n) => expect(n, 'reaches the 20-page cap').toBe(20 * 500), spec: [
         { workerId: workers[0]!.id, subscriptions: [sub(['task.finished', 'review.verdict', 'task.progress', 'task.assigned'], 31)] },
         { workerId: workers[3]!.id, subscriptions: [sub(['task.finished', 'review.verdict', 'task.progress', 'task.assigned'], 31)] },
         { workerId: workers[1]!.id, subscriptions: [sub(['task.finished', 'review.verdict', 'task.progress', 'task.assigned', 'chat.posted'], 31)] },
         { workerId: workers[2]!.id, subscriptions: [sub(['task.finished', 'review.verdict', 'task.progress', 'task.assigned', 'chat.posted'], 31)] },
-      ],
+      ] },
       // Mixed since and disjoint types, two subscriptions on one worker with different since, tag and role filters.
-      [
+      { name: 'mixed since, two subscriptions, tag and role', spec: [
         { workerId: workers[0]!.id, subscriptions: [sub(['task.finished'], 7), sub(['review.verdict'], 20, { tag: 'lag' })] },
         { workerId: workers[1]!.id, subscriptions: [sub(['chat.posted'], 2)] },
         { workerId: workers[2]!.id, subscriptions: [sub(['task.progress', 'task.assigned'], 12, { role: 'REVIEWER' })] },
         { workerId: workers[4]!.id, subscriptions: [sub(['task.finished', 'chat.posted'], 1), sub([], 29)] },
-      ],
+      ] },
       // The shapes measured on #7160 (types task.finished and review.verdict, one subscription each):
-      ...[
-        [[4], [7]], // the issue's case: one worker, 7 days, all but the last day delivered
-        [[0], [7]], // one worker, 7 days, none delivered
-        [[0, 1, 2, 3], [7]], // four workers, 7 days
-        [[...Array(10).keys()], [7]], // ten workers, 7 days
-        [[0, 1, 2, 3], [17, 7, 3, 1]], // four workers, mixed since
-        [[...Array(40).keys()], [17]], // forty workers, 17 days (capped at 20 pages)
-        [[...Array(40).keys()], [1]], // forty workers, 1 day: the undelivered backlog
-      ].map(([ws, days]) => ws!.map((w, i) => ({ workerId: workers[w]!.id, subscriptions: [sub(['task.finished', 'review.verdict'], days![i % days!.length]!)] }))),
-      // One subscriber whose answer fills exactly page 1 and spills a few rows onto page 2.
-      [{ workerId: workers[0]!.id, subscriptions: [sub(['task.finished', 'review.verdict'], 30 * (520 / 1400))] }],
+      ...([
+        ['the issue\'s case: one worker, 7 days, all but the last day delivered', [4], [7], undefined],
+        ['one worker, 7 days, none delivered', [0], [7], undefined],
+        ['four workers, 7 days', [0, 1, 2, 3], [7], undefined],
+        ['ten workers, 7 days', [...Array(10).keys()], [7], undefined],
+        ['four workers, mixed since', [0, 1, 2, 3], [17, 7, 3, 1], undefined],
+        ['forty workers, 17 days', [...Array(40).keys()], [17], (n: number) => expect(n, 'reaches the 20-page cap').toBe(20 * 500)],
+        ['forty workers, 1 day: the undelivered backlog', [...Array(40).keys()], [1], undefined],
+      ] as const).map(([name, ws, days, total]) => ({
+        name, total, spec: ws.map((w, i) => ({ workerId: workers[w]!.id, subscriptions: [sub(['task.finished', 'review.verdict'], days[i % days.length]!)] })),
+      })),
+      // One subscriber whose answer spills a little past page 1: the two types are 2 of every 5 events (1,400 of 3,500 over
+      // 30 days), so a since of 30 x 520/1400 days holds about 520 of them.
+      { name: 'spill onto page 2', total: (n) => expect(n, 'spills onto page 2').toBeGreaterThan(500),
+        spec: [{ workerId: workers[0]!.id, subscriptions: [sub(['task.finished', 'review.verdict'], 30 * (520 / 1400))] }] },
       // A worker of another App, an empty type list and a since in the future: no rows for them.
-      [
+      { name: 'nobody matches', total: (n) => expect(n).toBe(0), spec: [
         { workerId: generateId(), subscriptions: [sub(['task.finished'], 30)] },
         { workerId: workers[1]!.id, subscriptions: [sub([], 30)] },
         { workerId: workers[2]!.id, subscriptions: [sub(['task.finished'], -1)] },
-      ],
+      ] },
     ];
-    for (const [n, spec] of specs.entries()) {
+    let tieAtABoundary = false;
+    for (const { name, spec, total } of specs) {
       const expected = await mainPendingSubscribedEventWakes(db, app.id, spec);
       const actual = await pendingSubscribedEventWakes(db, app.id, spec);
-      expect(flatten(actual), `spec ${n}`).toEqual(flatten(expected));
-      if (n === 0) expect([...expected.values()].reduce((s, l) => s + l.length, 0), 'spec 0 reaches the 20-page cap').toBe(20 * 500);
-      if (n === specs.length - 2) expect([...expected.values()].reduce((s, l) => s + l.length, 0), 'the spill spec spills onto page 2').toBeGreaterThan(500);
-      if (n === 7) expect([...expected.values()].reduce((s, l) => s + l.length, 0), 'forty workers, 17 days, reach the cap').toBe(20 * 500);
+      expect(flatten(actual), name).toEqual(flatten(expected));
+      const all = [...expected.values()].flat().map((p) => p.at.getTime()).sort((a, b) => a - b);
+      total?.(all.length);
+      // A page ends inside a run of rows that share created_at, so page 2's cursor must break the tie by (id, worker_id).
+      for (let k = 500; k < all.length; k += 500) if (all[k - 1] === all[k]) tieAtABoundary = true;
     }
+    expect(tieAtABoundary, 'some page boundary falls inside a created_at tie').toBe(true);
   }, 120_000);
 });
 
 describe('#7160 rows read', () => {
   it('page 1 reads only events at or after the earliest since and of a subscribed type; page 2 none older than its cursor', async () => {
-    // 4,200 events over 30 days: 1,200 of the subscribed type, 3,000 of others. One subscriber from 20 days back.
+    // 21,000 events over 30 days, 2 in 7 of the subscribed type. One subscriber from 4 days back: 2,800 events in range, 800 of
+    // them subscribed, so the answer takes two pages. With statistics, as production has them.
+    const N = 21_000;
     const rows: Array<[string, number, number]> = [];
-    for (let i = 0; i < 4200; i++) rows.push([i % 7 < 2 ? 'task.finished' : 'task.progress', -30 * DAY + i * Math.floor((30 * DAY) / 4200), i]);
+    for (let i = 0; i < N; i++) rows.push([i % 7 < 2 ? 'task.finished' : 'task.progress', -30 * DAY + i * Math.floor((30 * DAY) / N), i]);
     await seedEvents(app.id, rows, 20);
-    const since = new Date(T0 - 20 * DAY);
+    await db.$executeRawUnsafe('ANALYZE agent_team_events, agent_tasks, workers, worker_delivery_task_events');
+    const since = new Date(T0 - 4 * DAY);
     const spec = [{ workerId: workers[0]!.id, subscriptions: [{ types: ['task.finished'], since, tag: null, assigneeRole: null }] }];
 
     const sent: Prisma.Sql[] = [];
@@ -170,29 +185,29 @@ describe('#7160 rows read', () => {
     expect(wakes.length).toBeGreaterThan(500);
     expect(sent.length).toBe(2);
 
-    const inRange = (from: Date) => rows.filter(([type, offset]) => type === 'task.finished' && T0 + offset >= from.getTime()).length;
-    // A constant created_at bound (a bound parameter, shown as `('…'::cstring)::timestamp`, or a literal; not w.since) and the
-    // type list, in every scan's own conditions.
-    const bounded = /created_at >= \(?'[0-9T:. -]+'(?:::cstring\))?::timestamp without time zone/;
-    const typed = /type = ANY \('\{task\.finished\}'::text\[\]\)/;
+    // Events of ANY type at or after the bound: what an index range on (app_id, created_at) reads before its type filter.
+    const inRange = (from: Date) => rows.filter(([, offset]) => T0 + offset >= from.getTime()).length;
+    // A constant created_at bound (a quoted constant, however the parameter is typed; not w.since) in the index condition, and
+    // the type list anywhere in the scan's conditions.
+    const bounded = /created_at >= \(*'/;
+    const typed = /type = ANY \(.*task\.finished/;
     for (const [page, sql, from] of [['page 1', sent[0]!, since], ['page 2', sent[1]!, wakes[499]!.at]] as const) {
-      const scan = await eventScans(sql);
-      for (const c of scan.conditions) {
-        expect(c, `${page}: a constant created_at bound at the scan`).toMatch(bounded);
-        expect(c, `${page}: the type list at the scan`).toMatch(typed);
+      for (const scan of await eventScans(sql)) {
+        expect(scan.indexCond, `${page}: a constant created_at bound in the scan's index condition`).toMatch(bounded);
+        expect(scan.conditions, `${page}: the type list at the scan`).toMatch(typed);
+        expect(scan.readPerPass, `${page}: events read by one pass of the scan`).toBeLessThanOrEqual(inRange(from));
       }
-      expect(scan.maxRowsPerPass, page).toBeLessThanOrEqual(inRange(from));
     }
   }, 60_000);
 });
 
 /**
- * Each scan of agent_team_events in the statement's plan, from EXPLAIN ANALYZE: the most rows one pass of it returned, and its
- * own conditions. Per pass, not summed over loops: with no table statistics a planner may rescan a bounded scan once per outer
- * row (hosted CI rescanned it once per task), which reads no event outside the bound. The conditions show the bounds are applied
- * AT the scan, whatever the plan; on main `since` was only a join filter and the types a semi join, so no scan carried them.
+ * Each scan of agent_team_events in the statement's plan, from EXPLAIN ANALYZE: the rows one pass of it read (returned plus
+ * removed by its filter or index recheck; EXPLAIN reports both per loop), its index condition and all its conditions. Per pass,
+ * not summed over loops: a planner may rescan a bounded scan once per outer row (hosted CI did, without statistics), which reads
+ * no event outside the bound. On main `since` was only a join filter and the types a semi join, so no scan carried them.
  */
-async function eventScans(sql: Prisma.Sql): Promise<{ maxRowsPerPass: number; conditions: string[] }> {
+async function eventScans(sql: Prisma.Sql): Promise<Array<{ readPerPass: number; indexCond: string; conditions: string }>> {
   const [row] = await db.$queryRaw<Array<{ 'QUERY PLAN': unknown }>>(Prisma.sql`EXPLAIN (ANALYZE, FORMAT JSON) ${sql}`);
   const plan = (row!['QUERY PLAN'] as Array<{ Plan: PlanNode }>)[0]!.Plan;
   const scans: PlanNode[] = [];
@@ -202,12 +217,16 @@ async function eventScans(sql: Prisma.Sql): Promise<{ maxRowsPerPass: number; co
   };
   walk(plan);
   expect(scans.length, 'the plan scans agent_team_events').toBeGreaterThan(0);
-  return {
-    maxRowsPerPass: Math.max(...scans.map((n) => n['Actual Rows'])),
-    conditions: scans.map((n) => [n['Index Cond'], n['Recheck Cond'], n.Filter].filter(Boolean).join(' AND ')),
-  };
+  return scans.map((n) => ({
+    readPerPass: n['Actual Rows'] + (n['Rows Removed by Filter'] ?? 0) + (n['Rows Removed by Index Recheck'] ?? 0),
+    indexCond: n['Index Cond'] ?? n['Recheck Cond'] ?? '(none: not an index scan)',
+    conditions: [n['Index Cond'], n['Recheck Cond'], n.Filter].filter(Boolean).join(' AND '),
+  }));
 }
-type PlanNode = { 'Relation Name'?: string; 'Actual Rows': number; 'Actual Loops': number; 'Index Cond'?: string; 'Recheck Cond'?: string; Filter?: string; Plans?: PlanNode[] };
+type PlanNode = {
+  'Relation Name'?: string; 'Actual Rows': number; 'Actual Loops': number; 'Rows Removed by Filter'?: number; 'Rows Removed by Index Recheck'?: number;
+  'Index Cond'?: string; 'Recheck Cond'?: string; Filter?: string; Plans?: PlanNode[];
+};
 
 // ---- main 31b0642220's statement, verbatim, as the reference answer ---------------------------------------------------------
 const liveApp = (t: string) => Prisma.sql`EXISTS (

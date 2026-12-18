@@ -489,7 +489,11 @@ export type EventSubscription = { types: readonly string[]; since: Date; tag: st
  * spec's earliest `since` and, on a later page, the cursor's `created_at` (both index bounds on `(app_id, created_at)`), and the
  * union of the spec's types (a filter at the scan). Without them `w.since` is only a join filter and the types a semi join, so
  * every poll read the App's whole event history (920 ms on a production-shaped copy). One scan for all subscribers, not one
- * per subscriber (a LATERAL per spec row lost to this from about ten subscribers on; measured on #7160).
+ * per subscriber: a LATERAL per spec row lost to this from about ten subscribers on (figures in
+ * https://github.com/hadron-memory/hadron-server/issues/7160#issuecomment-7827086600). The kept `w.since` and `w.types`
+ * predicates decide the answer; the constants only narrow the scan, and a cursor `at` rounded down could only lower its bound.
+ * Still read on each poll: delivered events of a subscribed type since the earliest `since`, which grows with a subscription's
+ * age (bounding by the delivered set is #7160's step 4, not built).
  */
 export async function pendingSubscribedEventWakes(
   db: Db, appId: string, workers: Array<{ workerId: string; subscriptions: EventSubscription[] }>,
