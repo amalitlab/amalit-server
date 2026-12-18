@@ -1420,6 +1420,12 @@
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
+      "name": "hadron_chat_message_mention_key",
+      "kind": "function",
+      "file": "chat-message-mention-key-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "hadron_chat_message_mention_keys_of",
       "kind": "function",
       "file": "chat-message-mention-key-invariants.sql",

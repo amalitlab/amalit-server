@@ -13,18 +13,30 @@
 --   b:mention     a broadcast a ticker subscriber is due for: every b:immediate message, and any `all` or `team` on a
 --                 message older than team tags, stamped or not.
 -- A message with no `mentions` array (an encrypted one stores `{"__enc": …}`) has no t: or b: key.
+-- A t: or w: value over 512 bytes is keyed by its md5 instead (t#<md5>, w#<md5>), so no value a message carries can make
+-- a key too long for the btree (about 2.7 kB) and fail the message's own write; the search keys a probe the same way
+-- (`mentionKeyOf` in dueWakes.ts). Two values sharing an md5 only add a row, which the whole predicate then turns away.
+--
+-- The triggers are created with CREATE OR REPLACE, which locks nodes in SHARE ROW EXCLUSIVE mode, as the fill does:
+-- DROP TRIGGER would take ACCESS EXCLUSIVE and stop every read of nodes until the transaction ends, and would leave a
+-- moment with no trigger when this file runs outside one.
 --
 -- Only rows of node_type 'chat-message' with a channel and a seq, not deleted, have keys. Every other write to nodes
 -- is passed over by the triggers' WHEN clauses and pays nothing more.
 
+CREATE OR REPLACE FUNCTION hadron_chat_message_mention_key(kind text, v text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT SET search_path = public, pg_temp AS $$
+  SELECT CASE WHEN octet_length(v) <= 512 THEN kind || ':' || v ELSE kind || '#' || md5(v) END
+$$;
+
 CREATE OR REPLACE FUNCTION hadron_chat_message_mention_keys_of(d jsonb) RETURNS SETOF text
 LANGUAGE sql IMMUTABLE SET search_path = public, pg_temp AS $$
   SELECT DISTINCT k FROM (
-    SELECT 't:' || (e #>> '{}') AS k
+    SELECT public.hadron_chat_message_mention_key('t', e #>> '{}') AS k
       FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d->'mentions') = 'array' THEN d->'mentions' ELSE '[]'::jsonb END) e
       WHERE jsonb_typeof(e) = 'string'
     UNION ALL
-    SELECT 'w:' || (e #>> '{}')
+    SELECT public.hadron_chat_message_mention_key('w', e #>> '{}')
       FROM jsonb_array_elements(CASE WHEN (d->'teamTagsVersion') = '1'::jsonb AND jsonb_typeof(d->'teamBroadcastWorkerIds') = 'array'
         THEN d->'teamBroadcastWorkerIds' ELSE '[]'::jsonb END) e
       WHERE jsonb_typeof(e) = 'string'
@@ -51,20 +63,17 @@ BEGIN
   RETURN NULL;
 END $$;
 
-DROP TRIGGER IF EXISTS chat_message_mention_keys_insert ON nodes;
-CREATE TRIGGER chat_message_mention_keys_insert AFTER INSERT ON nodes
+CREATE OR REPLACE TRIGGER chat_message_mention_keys_insert AFTER INSERT ON nodes
   FOR EACH ROW WHEN (NEW.node_type = 'chat-message')
   EXECUTE FUNCTION hadron_chat_message_mention_keys_write();
 
-DROP TRIGGER IF EXISTS chat_message_mention_keys_update ON nodes;
-CREATE TRIGGER chat_message_mention_keys_update AFTER UPDATE OF data, seq, message_channel_id, deleted_at, node_type ON nodes
+CREATE OR REPLACE TRIGGER chat_message_mention_keys_update AFTER UPDATE OF data, seq, message_channel_id, deleted_at, node_type ON nodes
   FOR EACH ROW WHEN ((OLD.node_type = 'chat-message' OR NEW.node_type = 'chat-message') AND (
     OLD.data IS DISTINCT FROM NEW.data OR OLD.seq IS DISTINCT FROM NEW.seq
     OR OLD.message_channel_id IS DISTINCT FROM NEW.message_channel_id OR OLD.deleted_at IS DISTINCT FROM NEW.deleted_at
     OR OLD.node_type IS DISTINCT FROM NEW.node_type))
   EXECUTE FUNCTION hadron_chat_message_mention_keys_write();
 
-DROP TRIGGER IF EXISTS chat_message_mention_keys_delete ON nodes;
-CREATE TRIGGER chat_message_mention_keys_delete AFTER DELETE ON nodes
+CREATE OR REPLACE TRIGGER chat_message_mention_keys_delete AFTER DELETE ON nodes
   FOR EACH ROW WHEN (OLD.node_type = 'chat-message')
   EXECUTE FUNCTION hadron_chat_message_mention_keys_write();

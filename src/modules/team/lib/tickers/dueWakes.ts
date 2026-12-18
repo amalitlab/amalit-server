@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { resolveRoleAgentTickers } from './roleAgentSubscriptions.js';
 import { mentionReach, mentionReachSql, reachEnvelopeOf } from '../../../platform/lib/mentionReach.js';
 import { enrichTickWakes } from './tickActions.js';
@@ -330,21 +331,31 @@ const probeMatches = Prisma.sql`(
 export const MENTION_KEY_TRIGGERS = ['chat_message_mention_keys_delete', 'chat_message_mention_keys_insert', 'chat_message_mention_keys_update'] as const;
 
 /**
- * #7169: refuse to search the mention keys unless the triggers that keep them are present and enabled. A key table that
- * missed a write would hide a mention without a trace, so a read never falls back to the walk or answers from it: it
- * fails, naming the triggers. A missing table fails on its own, in the search.
+ * #7169: refuse to search the mention keys unless the triggers that keep them are present and fire in an ordinary session
+ * (`tgenabled` O or A; a trigger enabled for replicas only, R, does not). A key table that missed a write would hide a
+ * mention without a trace, so a read never falls back to the walk or answers from it: it fails, naming the triggers. A
+ * missing table fails on its own, in the search. The table is filled in the transaction that creates the triggers (the
+ * migration, and post-push.sql's refill), so live triggers mean a filled table.
  */
 async function assertMentionKeysLive(db: Context['db']): Promise<void> {
   const live = await db.$queryRaw<{ tgname: string }[]>(Prisma.sql`
-    SELECT tgname FROM pg_trigger WHERE tgrelid = 'public.nodes'::regclass AND tgname IN (${Prisma.join([...MENTION_KEY_TRIGGERS])}) AND tgenabled <> 'D'`);
+    SELECT tgname FROM pg_trigger WHERE tgrelid = 'public.nodes'::regclass AND tgname IN (${Prisma.join([...MENTION_KEY_TRIGGERS])}) AND tgenabled IN ('O', 'A')`);
   if (live.length !== MENTION_KEY_TRIGGERS.length) {
     const have = new Set(live.map((t) => t.tgname));
     throw new Error(`MENTION_KEYS_NOT_LIVE: the triggers on nodes that keep chat_message_mention_keys are missing or disabled (${MENTION_KEY_TRIGGERS.filter((t) => !have.has(t)).join(', ')}); the wake read refuses rather than miss a mention`);
   }
 }
 
+/**
+ * #7169: a t: or w: key as the table stores it (`hadron_chat_message_mention_key` in
+ * prisma/chat-message-mention-key-invariants.sql): the value up to 512 bytes, its md5 beyond, so no value makes a key too
+ * long for the btree and fails a message's write. The bound is in UTF-8 bytes on both sides (the database is UTF-8).
+ */
+export const mentionKeyOf = (kind: 't' | 'w', v: string): string =>
+  Buffer.byteLength(v, 'utf8') <= 512 ? `${kind}:${v}` : `${kind}#${createHash('md5').update(v, 'utf8').digest('hex')}`;
+
 /** #7169: the mention keys a probe reads, one per way a message can reach it that way (prisma/chat-message-mention-key-invariants.sql). */
-const keysOfProbe = (p: Probe): string[] => [...p.tokens.map((t) => `t:${t}`), `w:${p.workerId}`, p.by === 'immediate' ? 'b:immediate' : 'b:mention'];
+const keysOfProbe = (p: Probe): string[] => [...p.tokens.map((t) => mentionKeyOf('t', t)), mentionKeyOf('w', p.workerId), p.by === 'immediate' ? 'b:immediate' : 'b:mention'];
 
 /**
  * Each probe's own first `perProbe` messages of a plaintext channel, together, each message once.
