@@ -13,7 +13,7 @@
 
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { getAccessibleMemoryIds } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { collectRegisterRows } from '../../../platform/lib/resolveRegister.js';
+import { collectRegisterRows, collectWorkersRegisterRows } from '../../../platform/lib/resolveRegister.js';
 import { mentionTokenOf } from '../../../platform/lib/mentionToken.js';
 import { reachEnvelopeOf, mentionReachSql } from '../../../platform/lib/mentionReach.js';
 import { renderBatch, type BatchMessage } from '../messaging/renderBatch.js';
@@ -103,27 +103,37 @@ export async function loadDeliveryEligibility(args: DeliverySelectionArgs): Prom
   const nextAfter = hasMore ? page[page.length - 1]!.id : null;
   if (page.length === 0) return { workers: [], nextAfter };
 
-  const callerIds = await getAccessibleMemoryIds(ctx);
-  const holderCache = new Map<string, Set<string> | 'all' | null>();
+  // #7106: everything below is read once for the page, not once per worker: the caller's reading right and each holder's
+  // (as before), the registers, the channels, the read positions and the delivered marks. Each worker then takes its own
+  // rows from these, so its channels, marks and predicates are the ones its own reads gave.
+  const readers: DeliveryReaders = { ctx, callerIds: await getAccessibleMemoryIds(ctx), holderCache: new Map() };
+  const tokenOf = new Map(page.map((w) => [w.id, mentionTokenOf(w.name)]));
+  const named = page.filter((w) => tokenOf.get(w.id));
+  const registers = await collectWorkersRegisterRows(db, named.map((w) => w.id));
+  const channelIdsOf = new Map(named.map((w) => [w.id, [...new Set((registers.get(w.id) ?? []).filter((r) => r.role !== 'POST').map((r) => r.channelId))]]));
+  const allChannelIds = [...new Set([...channelIdsOf.values()].flat())];
+  const watching = named.filter((w) => channelIdsOf.get(w.id)!.length > 0).map((w) => w.id);
+  const [channelRows, seenRows, deliveredRows] = allChannelIds.length === 0 ? [[], [], []] : await Promise.all([
+    policyChannels(db, allChannelIds),
+    db.channelReadState.findMany({ where: { workerId: { in: watching }, channelId: { in: allChannelIds } }, select: { workerId: true, channelId: true, lastSeenSeq: true } }),
+    db.workerDeliveryChannel.findMany({ where: { workerId: { in: watching }, channelId: { in: allChannelIds } } }),
+  ]);
+  const seenOf = new Map(seenRows.map((r) => [`${r.workerId}:${r.channelId}`, r.lastSeenSeq]));
+  const deliveredOf = new Map(deliveredRows.map((d) => [`${d.workerId}:${d.channelId}`, d]));
   const selected: EligibleDeliveryWorker[] = [];
 
-  for (const w of page) {
-    const token = mentionTokenOf(w.name);
-    if (!token) continue;
-    const rows = (await collectRegisterRows(db, { workerId: w.id }))?.rows ?? [];
-    const channelIds = [...new Set(rows.filter(r => r.role !== 'POST').map(r => r.channelId))];
+  for (const w of named) {
+    const token = tokenOf.get(w.id)!;
+    const channelIds = channelIdsOf.get(w.id)!;
     if (channelIds.length === 0) continue;
-    const channels = await loadDeliveryChannelPolicy(ctx, app, w, { callerIds, holderCache, channelIds });
-    const [seen, delivered] = await Promise.all([
-      db.channelReadState.findMany({ where: { workerId: w.id, channelId: { in: channelIds } }, select: { channelId: true, lastSeenSeq: true } }),
-      db.workerDeliveryChannel.findMany({ where: { workerId: w.id, channelId: { in: channelIds } } }),
-    ]);
+    const mine = new Set(channelIds);
+    const channels = await admitChannels(readers, app, w, channelRows.filter((c) => mine.has(c.id)));
 
     const eligibleChannels: EligibleDeliveryChannel[] = [];
     for (const ch of channels) {
-      const d = delivered.find(x => x.channelId === ch.id);
+      const d = deliveredOf.get(`${w.id}:${ch.id}`);
       const mark = d && d.channelIncarnation === ch.incarnation ? d.deliveredThroughSeq : 0;
-      const lo = Math.max(seen.find(x => x.channelId === ch.id)?.lastSeenSeq ?? 0, mark);
+      const lo = Math.max(seenOf.get(`${w.id}:${ch.id}`) ?? 0, mark);
       if (ch.lastSeq <= lo) continue;
       eligibleChannels.push({ channelId: ch.id, incarnation: ch.incarnation, mark,
         predicate: Prisma.sql`n.message_channel_id = ${ch.id}
@@ -136,29 +146,50 @@ export async function loadDeliveryEligibility(args: DeliverySelectionArgs): Prom
   return { workers: selected, nextAfter };
 }
 
+/**
+ * The two readers a channel must pass (cor:agt:080:23): the caller's reading right and each holder's, read through the shared
+ * gate. #7106: built once and used for every worker a call handles: once per page by a batch read, once per acknowledgement by
+ * an acknowledgement, never once per worker or per batch. `ctx` is the context the sets were read in; a reader set is never
+ * used in another one (a retried transaction reads them again).
+ */
+export type DeliveryReaders = { ctx: Context; callerIds: string[]; holderCache: Map<string, Set<string> | 'all' | null> };
+
+/** The readers for `ctx`: `held` when it was built in that same context, else built now. */
+export async function deliveryReadersFor(ctx: Context, held?: DeliveryReaders | null): Promise<DeliveryReaders> {
+  if (held && held.ctx === ctx) return held;
+  return { ctx, callerIds: await getAccessibleMemoryIds(ctx), holderCache: new Map() };
+}
+
+type PolicyChannel = { id: string; memoryId: string; lastSeq: number; incarnation: number; memory: { isEncrypted: boolean } };
+
+function policyChannels(db: Context['db'], channelIds: string[]): Promise<PolicyChannel[]> {
+  return db.channel.findMany({
+    where: { id: { in: channelIds }, deletedAt: null },
+    select: { id: true, memoryId: true, lastSeq: true, incarnation: true, memory: { select: { isEncrypted: true } } },
+  });
+}
+
+/** The live channels of `channels` that are not encrypted and that both the caller and the worker's holder may read. */
+async function admitChannels(readers: DeliveryReaders, app: AppLike, worker: { heldByUserId: string | null }, channels: PolicyChannel[]): Promise<PolicyChannel[]> {
+  const holder = worker.heldByUserId ? await holderAccess(readers.ctx, app, worker.heldByUserId, readers.holderCache) : 'all';
+  return channels.filter(c => !c.memory.isEncrypted && readers.callerIds.includes(c.memoryId) && mayRead(holder, c.memoryId));
+}
+
 /** Current channel policy shared by rendering and BOTH proof-ack arms.
  * Deliberately ignores read/delivery marks: a repeated ack still has authority
- * after its own mark moved. The caller supplies a fresh transaction context.
+ * after its own mark moved. The caller supplies a fresh transaction context; `readers`, when given, must have been built in
+ * it ({@link deliveryReadersFor}).
  */
 export async function loadDeliveryChannelPolicy(
   ctx: Context,
   app: AppLike,
   worker: { id: string; heldByUserId: string | null },
-  readers?: { callerIds: string[]; holderCache: Map<string, Set<string> | 'all' | null>; channelIds: string[] },
+  readers?: DeliveryReaders,
 ) {
-  const callerIds = readers ? readers.callerIds : await getAccessibleMemoryIds(ctx);
-  const holder = worker.heldByUserId
-    ? await holderAccess(ctx, app, worker.heldByUserId, readers?.holderCache ?? new Map())
-    : 'all';
-  const rows = readers ? [] : (await collectRegisterRows(ctx.db, { workerId: worker.id }))?.rows ?? [];
-  const channelIds = readers?.channelIds ?? [...new Set(rows.filter(r => r.role !== 'POST').map(r => r.channelId))];
+  const rows = (await collectRegisterRows(ctx.db, { workerId: worker.id }))?.rows ?? [];
+  const channelIds = [...new Set(rows.filter(r => r.role !== 'POST').map(r => r.channelId))];
   if (!channelIds.length) return [];
-  const channels = await ctx.db.channel.findMany({
-    where: { id: { in: channelIds }, deletedAt: null },
-    select: { id: true, memoryId: true, lastSeq: true, incarnation: true, memory: { select: { isEncrypted: true } } },
-  });
-  return channels.filter(c => !c.memory.isEncrypted
-    && callerIds.includes(c.memoryId) && mayRead(holder, c.memoryId));
+  return admitChannels(await deliveryReadersFor(ctx, readers), app, worker, await policyChannels(ctx.db, channelIds));
 }
 
 export async function loadDeliveryBatches(args: DeliverySelectionArgs): Promise<LoadedBatchPage> {

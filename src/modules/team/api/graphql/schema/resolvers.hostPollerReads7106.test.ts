@@ -24,7 +24,7 @@ import { mentionReachSql } from '../../../../platform/lib/mentionReach.js';
 import { getMemoryEncryptionInfo } from '../../../../core/lib/nodeCrypto.js';
 import * as accessHelpers from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { loadDeliveryEligibility, type EligibleDeliveryWorker } from '../../../lib/tickers/deliveryBatch.js';
+import { deliveryReadersFor, loadDeliveryEligibility, type EligibleDeliveryWorker } from '../../../lib/tickers/deliveryBatch.js';
 import { holderAccess, mayRead, type AppLike } from '../../../lib/tickers/dueWakes.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
 
@@ -253,5 +253,20 @@ describe('#7106 — an acknowledgement reads the reading right once, however man
       gate.mockRestore();
     }
     expect(await db.workerDeliveryChannel.count({ where: { channelId: team.id } })).toBe(3);
+  });
+});
+
+describe('#7106 — reading rights built in one context are never used in another', () => {
+  it('a held set is reused in the context it was read in and read again in a new one (a retried transaction)', async () => {
+    await teamChannel();
+    const first = keyCtx();
+    const held = await deliveryReadersFor(first);
+    expect(held.callerIds.length).toBeGreaterThan(0);
+    expect(await deliveryReadersFor(first, held)).toBe(held);
+    const retry = keyCtx();
+    const again = await deliveryReadersFor(retry, held);
+    expect(again).not.toBe(held);
+    expect(again.ctx).toBe(retry);
+    expect(again.holderCache).not.toBe(held.holderCache);
   });
 });
