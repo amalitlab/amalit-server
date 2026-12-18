@@ -316,14 +316,21 @@ type WalkRow = Row & { i: number };
  * #7172: for each of `readers`, the first {@link ELIGIBLE_READ_LIMIT} messages of a plaintext channel above its `lo` that
  * reach it, with their reply parent when it is in the channel, its exact count of such messages and the oldest one's
  * posting time. The channel is walked ONCE for all of them, from the lowest `lo`: the rows that reach any of their tokens
- * are kept (an exact superset: {@link mentionReachSql} over a token set is the union over its tokens), then paired with
- * each reader by {@link reachedSql}, the rule each worker's own `predicate` applies. Read per worker, each read counted
+ * are kept (an exact superset: {@link mentionReachSql} over a token set is the union over its tokens). Each kept row is
+ * paired with the readers its mention list names, and a row stamped `broadcastWakes` with every reader, each above that
+ * reader's own `lo` (a superset again: with no worker ids, {@link mentionReachSql} holds for a token only when the list
+ * holds it or the row is stamped). Testing every row against every reader instead cost 24 M pairs at 130 workers. Each
+ * pair is then judged by {@link reachedSql}, the rule each worker's own `predicate` applies. Read per worker, each read counted
  * every reached row above its own mark, so a channel was scanned once for every worker watching it (#7106's measure:
  * 1,299 reads, 1.7 s for 130 workers).
  */
 async function eligibleMessagesOfChannel(db: Context['db'], channelId: string, readers: ChannelReader[]): Promise<Map<string, EligibleOfChannel>> {
   const probes = readers.map((r, i) => ({ i, lo: r.lo, author: JSON.stringify(r.workerId), tokens: [r.token] }));
   const tokens = [...new Set(readers.map((r) => r.token))];
+  // Token -> [[reader, lo], ...]: a mention finds its readers by one key lookup per row, with no join for the planner to
+  // misjudge (a materialized CTE is estimated at a row or two, and a join planned on that ran 2 s at 130 workers).
+  const readersByToken: Record<string, Array<[number, number]>> = {};
+  probes.forEach((r) => { (readersByToken[r.tokens[0]!] ??= []).push([r.i, r.lo]); });
   const rows = await db.$queryRaw<WalkRow[]>(Prisma.sql`
     WITH p AS MATERIALIZED (
       SELECT x.i, x.lo, x.author::jsonb AS author, x.tokens FROM jsonb_to_recordset(${JSON.stringify(probes)}::jsonb) AS x(i int, lo int, author text, tokens text[])),
@@ -331,10 +338,18 @@ async function eligibleMessagesOfChannel(db: Context['db'], channelId: string, r
       SELECT n.id, n.seq, n.created_at, n.data FROM nodes n
       WHERE n.message_channel_id = ${channelId} AND n.node_type = 'chat-message' AND n.deleted_at IS NULL
         AND n.seq > (SELECT min(lo) FROM p) AND ${mentionReachSql(Prisma.sql`n.data`, Prisma.sql`${tokens}::text[]`)}),
+    pairs AS (
+      SELECT (r.v ->> 0)::int AS i, m.id FROM m
+        CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(m.data -> 'mentions') = 'array' THEN m.data -> 'mentions' ELSE '[]'::jsonb END) AS t(k)
+        CROSS JOIN LATERAL jsonb_array_elements(${JSON.stringify(readersByToken)}::jsonb -> t.k) AS r(v)
+      WHERE m.seq > (r.v ->> 1)::int
+      UNION
+      SELECT p.i, m.id FROM m JOIN p ON m.seq > p.lo WHERE (m.data -> 'broadcastWakes') = 'true'::jsonb),
     hits AS (
       SELECT p.i, n.id, n.seq, n.created_at, row_number() OVER (PARTITION BY p.i ORDER BY n.seq) AS nth,
         MIN(n.created_at) OVER (PARTITION BY p.i) AS oldest_posted_at, COUNT(*) OVER (PARTITION BY p.i) AS total_eligible
-      FROM p JOIN m n ON n.seq > p.lo AND ${reachedSql(Prisma.sql`n.data`, Prisma.sql`p.author`, Prisma.sql`p.tokens`)})
+      FROM pairs JOIN p ON p.i = pairs.i JOIN m n ON n.id = pairs.id
+      WHERE ${reachedSql(Prisma.sql`n.data`, Prisma.sql`p.author`, Prisma.sql`p.tokens`)})
     SELECT h.i, h.seq::int AS seq, x.content, x.data, h.created_at, h.oldest_posted_at, h.total_eligible
     FROM hits h JOIN nodes x ON x.id = h.id
     WHERE h.nth <= ${ELIGIBLE_READ_LIMIT}

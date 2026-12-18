@@ -55,7 +55,7 @@ async function say(ch: Ch, body: string, data: Record<string, unknown>): Promise
   return seq;
 }
 async function worker(name: string) {
-  return db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId, name, slug: `${name.toLowerCase()}-${generateId().slice(-6)}` }, select: { id: true, name: true } });
+  return db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId, name, slug: `${name.toLowerCase().replace(/[^a-z0-9]/g, '') || 'x'}-${generateId().slice(-6)}` }, select: { id: true, name: true } });
 }
 async function register(workers: Array<{ id: string }>) {
   await M.registerHost({}, { input: { appRef: app.id, label: 'Orca 1', pollIntervalSeconds: 60, workers: workers.map((w) => ({ worker: w.id, family: 'claude', worktrees: [] })) } }, keyCtx());
@@ -182,6 +182,8 @@ describe('#7172 — every batch is the one the per-worker read gave', () => {
     const ox = await worker('Ox');
     const ad = await worker('Ad');
     const zed = await worker('Zed');
+    // Kit! shares Kit's mention token ('kit'), so one token names two readers; Kit's own posts reach Kit! and not Kit.
+    const kit2 = await worker('Kit!');
     await watch(side, kit); await watch(side, mo); await watch(side, zed);
     await watch(sealed, kit); await watch(sealed, ox);
 
@@ -202,7 +204,7 @@ describe('#7172 — every batch is the one the per-worker read gave', () => {
     await db.node.updateMany({ where: { messageChannelId: team.id, seq: 7 }, data: { deletedAt: new Date() } });
     for (let i = 1; i <= 6; i++) await say(side, `side ${i}`, { mentions: i % 2 ? ['kit', 'zed'] : ['mo'], ...(i === 4 ? { replyToSeq: 1 } : {}) });
     for (let i = 1; i <= 3; i++) await say(sealed, `sealed ${i}`, { mentions: ['kit', 'ox'] });
-    await register([kit, mo, ox, ad, zed]);
+    await register([kit, mo, ox, ad, zed, kit2]);
     // Readable while plaintext, so it is the encryption that keeps it out below.
     const oxChannels = async () => (await loadDeliveryEligibility({ ctx: keyCtx(), app, hostId: 'orca1' })).workers.find((w) => w.workerId === ox.id)!.channels.map((c) => c.channelId);
     expect(await oxChannels()).toContain(sealed.id);
@@ -219,6 +221,7 @@ describe('#7172 — every batch is the one the per-worker read gave', () => {
     await delivered(ox, team, 12, 99);
     await read(ox, team, 12);
     await read(ad, team, 30);
+    await read(kit2, team, 20);
     await read(mo, side, 6);
 
     const now = new Date();
@@ -229,7 +232,8 @@ describe('#7172 — every batch is the one the per-worker read gave', () => {
     // Not an empty or a uniform comparison: four workers with batches, overflow for some and not others, replies with their
     // parents, two channels in Kit's batch, and the sealed channel in none.
     const of = (w: { id: string }) => walked.find((b) => b.workerId === w.id);
-    expect(walked.map((b) => b.workerName).sort()).toEqual(['Ad', 'Kit', 'Mo', 'Ox', 'Zed']);
+    expect(walked.map((b) => b.workerName).sort()).toEqual(['Ad', 'Kit', 'Kit!', 'Mo', 'Ox', 'Zed']);
+    expect(of(kit2)!.text).toContain('by kit 26');
     expect(of(kit)!.overflow).toBeGreaterThan(0);
     expect(of(ad)!.overflow).toBe(0);
     expect(new Set(walked.map((b) => b.overflow)).size).toBeGreaterThan(2);
@@ -244,7 +248,7 @@ describe('#7172 — every batch is the one the per-worker read gave', () => {
     expect(new Set(walked.map((b) => b.deliverAfter.getTime())).size).toBeGreaterThan(2);
 
     // The same in self mode, one worker at a time.
-    for (const w of [kit, mo, ox, ad, zed]) {
+    for (const w of [kit, mo, ox, ad, zed, kit2]) {
       const self = { ctx: keyCtx(), app, hostId: null, workerIds: [w.id], now };
       expect((await loadDeliveryBatches(self)).batches).toEqual(await perWorker(self));
     }
