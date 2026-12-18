@@ -68,14 +68,27 @@ export const COUNTED_ASSIGNMENT_EVENT_TYPES = ['task.assigned', 'task.reassigned
 
 type App = { id: string; organizationId: string | null; ownerUserId: string | null };
 
-/** The newest counted assignment each lead made. Exported for #7161's pins. */
+/**
+ * The counted types as SQL literals. The partial index `agent_team_events_counted_assignment_idx` (#7161) serves a statement
+ * only when its `type` condition implies the index predicate, which the planner can prove for literals and never for a
+ * bound parameter. The list is a constant of this file, never input.
+ */
+const COUNTED_TYPES_SQL = Prisma.raw(COUNTED_ASSIGNMENT_EVENT_TYPES.map((t) => `'${t}'`).join(', '));
+
+/**
+ * The newest counted assignment each lead made, in this App. #7161: one probe per lead from the top of
+ * `agent_team_events_counted_assignment_idx` (actor, App, time; counted events only), so the read costs the same whether
+ * a lead assigned a minute ago or never. main's `groupBy` was served by no index: a sequential scan of the whole table,
+ * once per App and once more per lead on every stall pass. Exported for #7161's pins.
+ */
 export async function lastCountedAssignments(db: PrismaClient, appId: string, workerIds: string[]): Promise<Map<string, Date>> {
-  const rows = await db.agentTeamEvent.groupBy({
-    by: ['actorWorkerId'],
-    where: { appId, actorWorkerId: { in: workerIds }, type: { in: [...COUNTED_ASSIGNMENT_EVENT_TYPES] } },
-    _max: { createdAt: true },
-  });
-  return new Map(rows.filter((r) => r.actorWorkerId && r._max.createdAt).map((r) => [r.actorWorkerId as string, r._max.createdAt as Date]));
+  if (workerIds.length === 0) return new Map();
+  const rows = await db.$queryRaw<{ workerId: string; last: Date | null }[]>`
+    SELECT w AS "workerId",
+           (SELECT max(e.created_at) FROM agent_team_events e
+             WHERE e.actor_worker_id = w AND e.app_id = ${appId} AND e.type IN (${COUNTED_TYPES_SQL})) AS "last"
+    FROM unnest(${workerIds}::text[]) AS w`;
+  return new Map(rows.filter((r) => r.last).map((r) => [r.workerId, r.last as Date]));
 }
 
 async function firstSessionStarts(db: PrismaClient, workerIds: string[]): Promise<Map<string, Date>> {

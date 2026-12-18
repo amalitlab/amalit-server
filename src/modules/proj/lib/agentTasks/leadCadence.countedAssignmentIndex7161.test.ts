@@ -150,6 +150,9 @@ describe('#7161 the read, with statistics', () => {
         FROM generate_series(1, 40000) AS g`;
       await tx.$executeRawUnsafe('ANALYZE agent_team_events');
       await tx.$executeRawUnsafe('SET LOCAL max_parallel_workers_per_gather = 0');
+      // A generic plan, as a connection's cached statement may get after its fifth run: it is made without the bound
+      // values, so only a `type` condition written in the SQL can prove the index predicate.
+      await tx.$executeRawUnsafe('SET LOCAL plan_cache_mode = force_generic_plan');
       before = await reads(tx);
       // w3 and w7 assign often (2,000 counted events each, all of their events), w5 never assigns, F has no events.
       got = named(await lastCountedAssignments(tx as never, appId, ids(['w3', 'w7', 'w5', 'F'])));
