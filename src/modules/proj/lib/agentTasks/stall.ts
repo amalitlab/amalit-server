@@ -1281,6 +1281,12 @@ export async function freezeEndedEscalation(
  */
 export async function wakeDueOwners(db: PrismaClient, now = new Date()): Promise<number> {
   return db.$transaction(async (tx) => {
+    // #7171: JIT off for this transaction only (`set_config(..., true)` is LOCAL, so it dies with the transaction and
+    // never reaches the next user of the pooled connection; the #4273 precedent, `setWorkerActivityPlanSettings`). The
+    // planner multiplies the selectivities of `woken_at IS NULL` and `ended_at IS NULL` as if independent (a row is woken
+    // or ended, never both), so on a long history it prices the due read above `jit_above_cost` and compiles for ~460 ms
+    // a read that executes in under a millisecond and almost always returns nothing. The plan and the answer are unchanged.
+    await tx.$executeRaw`SELECT set_config('jit', 'off', true)`;
     const due = await tx.$queryRaw<{ eventId: string; chainIndex: number; appId: string; taskId: string | null; type: string; episodeStart: Date | null; raisedAt: Date }[]>`
       SELECT /* wake-due-owners */ w.event_id AS "eventId", w.chain_index AS "chainIndex", e.app_id AS "appId",
              e.task_id AS "taskId", e.type, e.episode_start AS "episodeStart", e.created_at AS "raisedAt"
