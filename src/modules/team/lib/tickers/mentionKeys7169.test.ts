@@ -225,6 +225,15 @@ describe('#7169 — the mention search', () => {
       await db.channel.update({ where: { id: channel.id }, data: { lastSeq: backlog } });
       await db.channelReadState.create({ data: { workerId: ids[1]!, channelId: channel.id, lastSeenSeq: backlog } });
       for (let i = 0; i < 3; i++) await post(channel, { mentions: ['w1'] }, new Date(now.getTime() - 60_000));
+      // The plans counted are the ones tables of a real size get, with statistics, as in production: a key table of a few
+      // hundred rows is rightly read whole, in one run and not the other, and the count would measure that instead of the
+      // search. So another channel holds 2,000 mentions in both runs, and both tables are analyzed.
+      const other = await makeChannel('other');
+      await db.$executeRaw`INSERT INTO nodes (id, memory_id, loc, name, node_type, message_channel_id, seq, data, created_at, updated_at)
+        SELECT md5('o' || random()::text || g), ${other.memoryId}, 'chats:team:messages:' || g, g::text, 'chat-message', ${other.id}, g,
+               jsonb_build_object('mentions', jsonb_build_array('w0', 'w1', 'team')), ${now}, ${now}
+        FROM generate_series(1, 2000) g`;
+      await db.$executeRawUnsafe('ANALYZE nodes, chat_message_mention_keys');
       return { ...(await rowsRead(app, ids)), w1: ids[1]! };
     };
     const small = await run(100);
@@ -234,7 +243,7 @@ describe('#7169 — the mention search', () => {
     expect(large.rows).toBe(small.rows);
     expect(large.rows).toBeGreaterThan(0);
     expect(large.rows).toBeLessThan(50);
-  });
+  }, 60_000);
 
   it('fails loudly, and never walks instead, when the triggers that keep the keys are not live', async () => {
     const { app, ids, channel } = await chat(2);
