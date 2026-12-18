@@ -610,7 +610,12 @@ describe('worker session reads and mark-read (resolver level; was the MCP parity
   it('returns successful transcripts when the best-effort cursor write fails', async () => {
     await post('the transcript survives');
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const queryRaw = vi.spyOn(db, '$queryRaw').mockRejectedValue(new Error('cursor store unavailable'));
+    // The cursor store fails; the transcript read (raw statements on nodes since #7158) does not.
+    const realQueryRaw = db.$queryRaw.bind(db) as (...a: unknown[]) => Promise<unknown>;
+    const queryRaw = vi.spyOn(db, '$queryRaw').mockImplementation(((q: { sql?: string; strings?: readonly string[] }, ...v: unknown[]) =>
+      /\bFROM nodes\b/.test(q.sql ?? (q.strings ?? []).join('?'))
+        ? realQueryRaw(q, ...v)
+        : Promise.reject(new Error('cursor store unavailable'))) as never);
     try {
       const channelRead = await Q.channelMessages({}, { channelRef: channel.id, sinceSeq: 0 }, asSession(sessionId));
       expect(channelRead.items.map((m: any) => m.body)).toContain('the transcript survives');
