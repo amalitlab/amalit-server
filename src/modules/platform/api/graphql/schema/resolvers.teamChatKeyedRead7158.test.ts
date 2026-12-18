@@ -192,17 +192,20 @@ describe('#7158 a message deleted between the two statements', () => {
 });
 
 describe('#7158 the keyed statements can use the #992 index', () => {
-  it('with sequential scans priced out, the planner picks nodes_chat_message_seq_unique_idx for the page and the count', async () => {
+  it('with sequential and bitmap scans priced out, the newest-first page plans on nodes_chat_message_seq_unique_idx', async () => {
     const where = teamChat.keyedMessageWhere({ id: 'r', memoryId: memory.id, loc: 'chats:team' }, 'chats:team', { beforeSeq: 2147483647 });
-    const plans = await db.$transaction(async (tx) => {
+    const plan = await db.$transaction(async (tx) => {
+      // Statistics from the fixture alone, so the plan does not depend on when autovacuum last ran.
+      await tx.$executeRawUnsafe('ANALYZE nodes');
       await tx.$executeRawUnsafe('SET LOCAL enable_seqscan = off');
       await tx.$executeRawUnsafe('SET LOCAL enable_bitmapscan = off');
-      const page = await tx.$queryRaw<{ 'QUERY PLAN': string }[]>(Prisma.sql`EXPLAIN SELECT id FROM nodes ${where} ORDER BY seq DESC, created_at DESC, loc DESC LIMIT 1`);
-      const count = await tx.$queryRaw<{ 'QUERY PLAN': string }[]>(Prisma.sql`EXPLAIN SELECT count(*) FROM nodes ${where}`);
-      return [page, count].map((p) => p.map((r) => r['QUERY PLAN']).join('\n'));
+      const rows = await tx.$queryRaw<{ 'QUERY PLAN': string }[]>(Prisma.sql`EXPLAIN SELECT id FROM nodes ${where} ORDER BY seq DESC, created_at DESC, loc DESC LIMIT 1`);
+      return rows.map((r) => r['QUERY PLAN']).join('\n');
     });
-    // A predicate that no longer matches the index's expression or partial predicate cannot use it at any price.
-    for (const plan of plans) expect(plan).toContain('nodes_chat_message_seq_unique_idx');
+    // Only this index yields the chat's rows in seq order, so the page takes it whenever the predicate matches its
+    // expression and partial predicate; one that drifts from either cannot use it at any price. (The count shares the
+    // WHERE, so it is pinned with it; another partial index can serve a count as well, so its plan is not asserted.)
+    expect(plan).toContain('nodes_chat_message_seq_unique_idx');
   });
 });
 

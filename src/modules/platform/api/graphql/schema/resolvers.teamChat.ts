@@ -1742,6 +1742,8 @@ async function readChannelRoot(
     });
     if (rows.length === ids.length) break;
     if (attempt === KEYED_PAGE_ATTEMPTS) {
+      // Rows that keep leaving between the statements, or a keyed predicate that no longer matches `where`: say so.
+      console.warn(`[readChannelRoot] keyed page short ${KEYED_PAGE_ATTEMPTS} times (ids ${ids.length}, rows ${rows.length}); read with the prefix`);
       rows = await ctx.db.node.findMany({ where, orderBy: readOrder, select, ...(backward ? {} : { skip }), take });
       break;
     }
