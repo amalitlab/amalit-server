@@ -76,7 +76,7 @@ import {
   portalHumanUserId,
 } from '../modules/auth/middleware/auth.js';
 import { bindPresentedSession } from '../modules/platform/lib/requestSessionBinding.js';
-import { initCloudflareIps } from '../modules/auth/auth/cloudflare-ips.js';
+import { applyTrustProxy } from '../modules/auth/auth/trustedProxies.js';
 import { startRateBucketCleanupLoop } from '../modules/auth/lib/rateLimit/maintenance.js';
 import { assertProductionSigningSecret } from '../modules/auth/auth/signingSecret.js';
 import { assertProductionAddresses } from '../shared/lib/ownAddresses.js';
@@ -303,12 +303,10 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // refuses (fail-closed) — emitting permissive `true` URLs in prod
   // is a security regression we won't accept silently. Dev tolerates
   // the failure path by retaining the permissive setting.
-  if (process.env.NODE_ENV === 'production') {
-    const ips = await initCloudflareIps();
-    app.set('trust proxy', [...ips.ipv4_cidrs, ...ips.ipv6_cidrs]);
-  } else {
-    app.set('trust proxy', true);
-  }
+  //
+  // #7195: TRUSTED_PROXIES adds the operator's own proxies (Caddy or nginx in front of the server) to Cloudflare's
+  // ranges in production; a bad entry refuses boot in every environment (trustedProxies.ts).
+  await applyTrustProxy(app);
 
   // #4111: a database logically restored without the event-key rebase holds agent_team_events keys this cluster never
   // issued, and the changed-since read would hide those rows. Refuse before any route, loop or listener exists AND
