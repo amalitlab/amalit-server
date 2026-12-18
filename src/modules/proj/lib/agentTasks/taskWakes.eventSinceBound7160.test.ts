@@ -6,9 +6,9 @@
  * - SAME ANSWER: for several subscribers, mixed `since`, per-subscription tag, role and type filters, deliveries at every
  *   chain position, ties on `created_at` across a page boundary and the 20-page cap, the function returns exactly what main's
  *   statement (`mainPendingSubscribedEventWakes`, copied below verbatim from main 31b0642220) returns.
- * - ROWS READ: the event scan of page 1 reads no event older than the spec's earliest `since` and no event of a type nobody
- *   is subscribed to; a later page reads none older than its cursor. Counted from EXPLAIN ANALYZE of the statement the
- *   function sends, so the pin holds whatever plan the planner picks.
+ * - ROWS READ: every scan of the events carries, in its own conditions, a constant `created_at` bound (page 1: the spec's
+ *   earliest `since`; page 2: its cursor) and the subscribed types, and no single pass of it returns more events than lie in
+ *   that bound. From EXPLAIN ANALYZE of the statement the function sends, per pass, so the pin holds whatever plan is picked.
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
@@ -171,25 +171,43 @@ describe('#7160 rows read', () => {
     expect(sent.length).toBe(2);
 
     const inRange = (from: Date) => rows.filter(([type, offset]) => type === 'task.finished' && T0 + offset >= from.getTime()).length;
-    expect(await eventRowsRead(sent[0]!), 'page 1').toBeLessThanOrEqual(inRange(since));
-    expect(await eventRowsRead(sent[1]!), 'page 2').toBeLessThanOrEqual(inRange(wakes[499]!.at));
+    // A constant created_at bound (a bound parameter, shown as `('…'::cstring)::timestamp`, or a literal; not w.since) and the
+    // type list, in every scan's own conditions.
+    const bounded = /created_at >= \(?'[0-9T:. -]+'(?:::cstring\))?::timestamp without time zone/;
+    const typed = /type = ANY \('\{task\.finished\}'::text\[\]\)/;
+    for (const [page, sql, from] of [['page 1', sent[0]!, since], ['page 2', sent[1]!, wakes[499]!.at]] as const) {
+      const scan = await eventScans(sql);
+      for (const c of scan.conditions) {
+        expect(c, `${page}: a constant created_at bound at the scan`).toMatch(bounded);
+        expect(c, `${page}: the type list at the scan`).toMatch(typed);
+      }
+      expect(scan.maxRowsPerPass, page).toBeLessThanOrEqual(inRange(from));
+    }
   }, 60_000);
 });
 
-/** The rows the statement's scans of agent_team_events returned, summed over loops, from EXPLAIN ANALYZE. */
-async function eventRowsRead(sql: Prisma.Sql): Promise<number> {
+/**
+ * Each scan of agent_team_events in the statement's plan, from EXPLAIN ANALYZE: the most rows one pass of it returned, and its
+ * own conditions. Per pass, not summed over loops: with no table statistics a planner may rescan a bounded scan once per outer
+ * row (hosted CI rescanned it once per task), which reads no event outside the bound. The conditions show the bounds are applied
+ * AT the scan, whatever the plan; on main `since` was only a join filter and the types a semi join, so no scan carried them.
+ */
+async function eventScans(sql: Prisma.Sql): Promise<{ maxRowsPerPass: number; conditions: string[] }> {
   const [row] = await db.$queryRaw<Array<{ 'QUERY PLAN': unknown }>>(Prisma.sql`EXPLAIN (ANALYZE, FORMAT JSON) ${sql}`);
   const plan = (row!['QUERY PLAN'] as Array<{ Plan: PlanNode }>)[0]!.Plan;
-  let total = 0;
+  const scans: PlanNode[] = [];
   const walk = (n: PlanNode) => {
-    if (n['Relation Name'] === 'agent_team_events') total += n['Actual Rows'] * n['Actual Loops'];
+    if (n['Relation Name'] === 'agent_team_events') scans.push(n);
     for (const c of n.Plans ?? []) walk(c);
   };
   walk(plan);
-  expect(total, 'the plan scans agent_team_events').toBeGreaterThan(0);
-  return total;
+  expect(scans.length, 'the plan scans agent_team_events').toBeGreaterThan(0);
+  return {
+    maxRowsPerPass: Math.max(...scans.map((n) => n['Actual Rows'])),
+    conditions: scans.map((n) => [n['Index Cond'], n['Recheck Cond'], n.Filter].filter(Boolean).join(' AND ')),
+  };
 }
-type PlanNode = { 'Relation Name'?: string; 'Actual Rows': number; 'Actual Loops': number; Plans?: PlanNode[] };
+type PlanNode = { 'Relation Name'?: string; 'Actual Rows': number; 'Actual Loops': number; 'Index Cond'?: string; 'Recheck Cond'?: string; Filter?: string; Plans?: PlanNode[] };
 
 // ---- main 31b0642220's statement, verbatim, as the reference answer ---------------------------------------------------------
 const liveApp = (t: string) => Prisma.sql`EXISTS (
