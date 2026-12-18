@@ -1,4 +1,3 @@
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 /**
  * #7158 — the plain team-chat read (no mentions filter) is served through the #992 index
  * (`nodes_chat_message_seq_unique_idx`) instead of the loc prefix, which no index serves in newest-first order: on
@@ -14,7 +13,8 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { parse, type FieldNode, type GraphQLResolveInfo, type OperationDefinitionNode } from 'graphql';
+import { parse, type FieldNode, type FragmentDefinitionNode, type GraphQLResolveInfo, type OperationDefinitionNode } from 'graphql';
+import { Prisma } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -29,11 +29,19 @@ const Q = resolvers.Query as any;
 const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
 
 function infoFor(doc: string): GraphQLResolveInfo {
-  const op = parse(doc).definitions[0] as OperationDefinitionNode;
-  return { fieldNodes: [op.selectionSet.selections[0] as FieldNode], fragments: {} } as unknown as GraphQLResolveInfo;
+  const defs = parse(doc).definitions;
+  const op = defs.find((d) => d.kind === 'OperationDefinition') as OperationDefinitionNode;
+  const fragments = Object.fromEntries(defs.filter((d): d is FragmentDefinitionNode => d.kind === 'FragmentDefinition').map((f) => [f.name.value, f]));
+  return { fieldNodes: [op.selectionSet.selections[0] as FieldNode], fragments } as unknown as GraphQLResolveInfo;
 }
 const WITH_TOTAL = infoFor('{ teamChatMessages(appRef: "x") { items { seq } total } }');
 const ITEMS_ONLY = infoFor('{ teamChatMessages(appRef: "x") { items { seq } } }');
+/** `total` asked for through a named fragment, an inline fragment and an alias: each must count exactly. */
+const TOTAL_SELECTIONS: Array<[string, GraphQLResolveInfo]> = [
+  ['named fragment', infoFor('{ teamChatMessages(appRef: "x") { ...Page } } fragment Page on TeamChatMessagePage { items { seq } total }')],
+  ['inline fragment', infoFor('{ teamChatMessages(appRef: "x") { items { seq } ... on TeamChatMessagePage { total } } }')],
+  ['alias', infoFor('{ teamChatMessages(appRef: "x") { items { seq } n: total } }')],
+];
 
 let user: { id: string };
 let app: { id: string };
@@ -133,13 +141,68 @@ describe('#7158 the keyed plain read returns what the prefix read returned', () 
     expect(all.total).toBe(60 - 8);
   });
 
-  it('channelMessages, the named-Channel door, answers the same', async () => {
+  it('channelMessages, the named-Channel door, answers the same, with total and without', async () => {
     for (const [, args] of FORMS) {
       const want = await reference(args);
       const page = await Q.channelMessages({}, { channelRef: channel.id, ...args, advanceReadState: false }, ctx(user.id), WITH_TOTAL);
       expect(page.items.map((m: { body: string }) => m.body)).toEqual(want.contents);
       expect(page.total).toBe(want.total);
+      const itemsOnly = await Q.channelMessages({}, { channelRef: channel.id, ...args, advanceReadState: false }, ctx(user.id), ITEMS_ONLY);
+      expect(itemsOnly.items.map((m: { body: string }) => m.body)).toEqual(want.contents);
     }
+  });
+
+  it.each(TOTAL_SELECTIONS)('a head read with total selected through a %s counts exactly', async (_name, info) => {
+    const page = await Q.teamChatMessages({}, { appRef: app.id, beforeSeq: 2147483647, limit: 1, advanceReadState: false }, ctx(user.id), info);
+    expect(page.total).toBe(52);
+  });
+
+  it('a LIKE metacharacter in the root loc matches itself only (starts_with, not LIKE)', async () => {
+    const odd = (await ensureChannelWithRoot(db, { memoryId: memory.id, loc: 'chats:t_am', name: 'odd', createdBy: user.id })).channel;
+    await db.node.createMany({ data: [
+      { id: generateId(), memoryId: memory.id, loc: 'chats:t_am:messages:001-k', name: '1', nodeType: 'chat-message', seq: 1, messageChannelId: odd.id, content: 'odd 1', data: { authorName: 'Ada', mentions: [] } },
+      { id: generateId(), memoryId: memory.id, loc: 'chats:tXam:messages:002-k', name: '2', nodeType: 'chat-message', seq: 2, content: 'sibling 2', data: { authorName: 'Ada', mentions: [] } },
+    ] });
+    for (const info of [WITH_TOTAL, ITEMS_ONLY]) {
+      const page = await Q.channelMessages({}, { channelRef: odd.id, advanceReadState: false }, ctx(user.id), info);
+      expect(page.items.map((m: { body: string }) => m.body)).toEqual(['odd 1']);
+    }
+  });
+});
+
+describe('#7158 a message deleted between the two statements', () => {
+  it('the head read selects again instead of returning a short page', async () => {
+    let deleted = false;
+    const node = new Proxy(db.node, {
+      get(target, prop, recv) {
+        if (prop === 'findMany') {
+          return async (a: unknown) => {
+            // The newest message goes away after its id was selected and before its row is read, once.
+            if (!deleted) { deleted = true; await db.node.updateMany({ where: { memoryId: memory.id, seq: 60, nodeType: 'chat-message' }, data: { deletedAt: new Date() } }); }
+            return (target.findMany as (x: unknown) => Promise<unknown[]>)(a);
+          };
+        }
+        return Reflect.get(target, prop, recv);
+      },
+    });
+    const racing = { ...ctx(user.id), db: new Proxy(db, { get: (t, p, r) => (p === 'node' ? node : Reflect.get(t, p, r)) }) as typeof db };
+    const page = await Q.teamChatMessages({}, { appRef: app.id, beforeSeq: 2147483647, limit: 1, advanceReadState: false }, racing, ITEMS_ONLY);
+    expect(page.items.map((m: { seq: number }) => m.seq)).toEqual([59]);
+  });
+});
+
+describe('#7158 the keyed statements can use the #992 index', () => {
+  it('with sequential scans priced out, the planner picks nodes_chat_message_seq_unique_idx for the page and the count', async () => {
+    const where = teamChat.keyedMessageWhere({ id: 'r', memoryId: memory.id, loc: 'chats:team' }, 'chats:team', { beforeSeq: 2147483647 });
+    const plans = await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('SET LOCAL enable_seqscan = off');
+      await tx.$executeRawUnsafe('SET LOCAL enable_bitmapscan = off');
+      const page = await tx.$queryRaw<{ 'QUERY PLAN': string }[]>(Prisma.sql`EXPLAIN SELECT id FROM nodes ${where} ORDER BY seq DESC, created_at DESC, loc DESC LIMIT 1`);
+      const count = await tx.$queryRaw<{ 'QUERY PLAN': string }[]>(Prisma.sql`EXPLAIN SELECT count(*) FROM nodes ${where}`);
+      return [page, count].map((p) => p.map((r) => r['QUERY PLAN']).join('\n'));
+    });
+    // A predicate that no longer matches the index's expression or partial predicate cannot use it at any price.
+    for (const plan of plans) expect(plan).toContain('nodes_chat_message_seq_unique_idx');
   });
 });
 

@@ -1730,15 +1730,28 @@ async function readChannelRoot(
     : 0;
   if (take === 0) return { items: [], total };
   const order = backward ? Prisma.sql`seq DESC, created_at DESC, loc DESC` : Prisma.sql`seq ASC, created_at ASC, loc ASC`;
-  const ids = (await ctx.db.$queryRaw<{ id: string }[]>(Prisma.sql`
-    SELECT id FROM nodes ${keyed} ORDER BY ${order} LIMIT ${take} OFFSET ${backward ? 0 : skip}`)).map((r) => r.id);
-  const rows = ids.length === 0 ? [] : await ctx.db.node.findMany({
-    where: { AND: [where, { id: { in: ids } }] },
-    orderBy: readOrder,
-    select,
-  });
+  // The ids and their rows are two statements: a message deleted between them would leave a short page (an empty head
+  // where older messages exist). Select again when that happens; if it keeps happening, read the page in one statement.
+  let rows: MessageRow[] = [];
+  for (let attempt = 1; ; attempt++) {
+    const ids = (await ctx.db.$queryRaw<{ id: string }[]>(Prisma.sql`
+      SELECT id FROM nodes ${keyed} ORDER BY ${order} LIMIT ${take} OFFSET ${backward ? 0 : skip}`)).map((r) => r.id);
+    rows = ids.length === 0 ? [] : await ctx.db.node.findMany({
+      where: { AND: [where, { id: { in: ids } }] },
+      orderBy: readOrder,
+      select,
+    });
+    if (rows.length === ids.length) break;
+    if (attempt === KEYED_PAGE_ATTEMPTS) {
+      rows = await ctx.db.node.findMany({ where, orderBy: readOrder, select, ...(backward ? {} : { skip }), take });
+      break;
+    }
+  }
   return finishPage(rows, counted ? total : rows.length);
 }
+
+/** #7158: how often a keyed page is selected again when a row left between its two statements. */
+const KEYED_PAGE_ATTEMPTS = 3;
 
 /**
  * #7158 — the chat key `rootLoc`'s messages carry in the #992 unique index (`nodes_chat_message_seq_unique_idx`, on
@@ -1757,7 +1770,7 @@ export function chatIndexKey(rootLoc: string): string | null {
  * `<root>:messages:` prefix, `chat-message`, live, a seq, the cursors) and the index's key and partial predicate. The
  * literals stay in the statement's text, where the planner can match them to the index's expression and predicate.
  */
-function keyedMessageWhere(root: ChatRootRow, key: string, range: { sinceSeq?: number | null; beforeSeq?: number | null }): Prisma.Sql {
+export function keyedMessageWhere(root: ChatRootRow, key: string, range: { sinceSeq?: number | null; beforeSeq?: number | null }): Prisma.Sql {
   return Prisma.sql`WHERE memory_id = ${root.memoryId}
     AND split_part(loc, ':messages:', 1) = ${key} AND loc LIKE '%:messages:%'
     AND node_type = 'chat-message' AND seq IS NOT NULL AND deleted_at IS NULL
