@@ -164,14 +164,15 @@ describe('#7169 — the mention keys stay exact', () => {
     sessionKeyCache.set(generateId(), e.memoryId, generateDataKey());
     await db.memory.update({ where: { id: e.memoryId }, data: { isEncrypted: true } });
     const sealed = (d: object) => encryptNodeFields({ data: d as never }, info).data as object;
-    await post(e, sealed({ mentions: ['w0', 'all'], broadcastWakes: true }));
+    // A token with a '-', which base64 never holds: the ciphertext check below cannot match by chance.
+    await post(e, sealed({ mentions: ['sealed-w0', 'all'], broadcastWakes: true }));
     await post(e, sealed({ mentions: [], teamTagsVersion: 1, teamBroadcastWorkerIds: ['wa'] }));
-    expect(JSON.stringify(await db.node.findMany({ where: { messageChannelId: e.id }, select: { data: true } }))).not.toContain('w0');
+    expect(JSON.stringify(await db.node.findMany({ where: { messageChannelId: e.id }, select: { data: true } }))).not.toContain('sealed-w0');
     expect(await db.node.count({ where: { messageChannelId: e.id } })).toBeGreaterThan(1);
     // The control: the same envelope in a plaintext channel has its keys, so an empty table above is not triggers that never ran.
     const plain = await makeChannel('plain');
-    const twin = await post(plain, { mentions: ['w0', 'all'], broadcastWakes: true });
-    expect(await table()).toEqual(['b:immediate', 'b:mention', 't:all', 't:w0'].map((k) => `${plain.id} ${twin.seq} ${twin.id} ${k}`));
+    const twin = await post(plain, { mentions: ['sealed-w0', 'all'], broadcastWakes: true });
+    expect(await table()).toEqual(['b:immediate', 'b:mention', 't:all', 't:sealed-w0'].map((k) => `${plain.id} ${twin.seq} ${twin.id} ${k}`));
   });
 
   it('only a chat message fires the triggers: each one has a WHEN clause on its node type', async () => {
@@ -260,7 +261,11 @@ describe('#7169 — the mention search', () => {
     }
   }
 
-  it('reads as many rows behind a backlog of 400 messages as behind one of 100, when the watcher furthest behind is never mentioned', async () => {
+  it.each([
+    ['the watcher furthest behind is never mentioned', 'someone-else'],
+    // Its own mentions behind its position are not read either: the key lookup starts at its position (LOCAL seat on #7181).
+    ['the watcher that is mentioned has been mentioned throughout the backlog it has read', 'w1'],
+  ])('reads as many rows behind a backlog of 400 messages as behind one of 100, when %s', async (_case, odd) => {
     const run = async (backlog: number) => {
       await cleanDb(db);
       org = await db.organization.create({ data: { name: 'Keys', urn: `keys-${generateId().slice(-8)}.test` }, select: { id: true, urn: true } });
@@ -270,7 +275,7 @@ describe('#7169 — the mention search', () => {
       await db.$executeRaw`INSERT INTO nodes (id, memory_id, loc, name, node_type, message_channel_id, seq, data, created_at, updated_at)
         SELECT md5(random()::text || g), ${channel.memoryId}, 'chats:team:messages:' || g, g::text, 'chat-message', ${channel.id}, g,
                -- every other message an unstamped broadcast: it reaches a ticker subscriber, never a mention that wakes at once
-               jsonb_build_object('mentions', jsonb_build_array(CASE WHEN g % 2 = 0 THEN 'team' ELSE 'someone-else' END)), ${now}, ${now}
+               jsonb_build_object('mentions', jsonb_build_array(CASE WHEN g % 2 = 0 THEN 'team' ELSE ${odd} END)), ${now}, ${now}
         FROM generate_series(1, ${backlog}) g`;
       await db.channel.update({ where: { id: channel.id }, data: { lastSeq: backlog } });
       await db.channelReadState.create({ data: { workerId: ids[1]!, channelId: channel.id, lastSeenSeq: backlog } });
@@ -304,6 +309,24 @@ describe('#7169 — the mention search', () => {
     await post(channel, { mentions: [name.toLowerCase()] });
     expect(await table()).toContainEqual(expect.stringMatching(/ t#[0-9a-f]{32}$/));
     expect((await preview(db, app, ids)).wakes.map((w) => w.workerId)).toEqual([ids[0]]);
+  });
+
+  it('wakes no one for a key row whose message is elsewhere, or behind the watcher: each row found is judged on its live message', async () => {
+    // The triggers keep the table exact, so these rows are forged by hand: what a stale key would look like (security seat on #7181).
+    const { app, ids, channel } = await chat(2);
+    const elsewhere = await makeChannel('elsewhere');
+    const old = await post(channel, { mentions: ['w1'] });
+    for (let i = 0; i < 8; i++) await post(channel, { mentions: ['someone-else'] });
+    await db.channelReadState.create({ data: { workerId: ids[1]!, channelId: channel.id, lastSeenSeq: 9 } });
+    for (let i = 0; i < 8; i++) await post(channel, { mentions: ['someone-else'] });
+    // A message of another channel, at a seq past the watcher's position here: only the lookup's channel check turns it away.
+    for (let i = 0; i < 12; i++) await post(elsewhere, { mentions: ['someone-else'] });
+    const away = await post(elsewhere, { mentions: ['w1'] });
+    expect(away.seq).toBeGreaterThan(9);
+    expect((await preview(db, app, ids)).wakes.map((w) => w.workerId)).toEqual([]);
+    await db.$executeRaw`INSERT INTO chat_message_mention_keys (channel_id, key, seq, node_id)
+      VALUES (${channel.id}, 't:w1', 12, ${old.id}), (${channel.id}, 't:w1', ${away.seq}, ${away.id})`;
+    expect((await preview(db, app, ids)).wakes.map((w) => w.workerId)).toEqual([]);
   });
 
   it('fails loudly, and never walks instead, when the triggers that keep the keys are not live', async () => {
