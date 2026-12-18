@@ -3676,6 +3676,7 @@ src/modules/team/lib/agentTasks/stallPassCost7092.test.ts	team
 src/modules/team/lib/agentTasks/sweepRuns.ts	team
 src/modules/team/lib/agentTasks/teamDark.ts	team
 src/modules/team/lib/agentTasks/teamDark4531.test.ts	team
+src/modules/team/lib/agentTasks/teamHealthPass7107.test.ts	team
 src/modules/team/lib/agentTasks/teamMetrics.ts	team
 src/modules/team/lib/agentTasks/teamMetricsCaps.ts	team
 src/modules/team/lib/agentTasks/teamMetricsWindow4850.test.ts	team
