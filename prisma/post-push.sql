@@ -994,6 +994,12 @@ CREATE INDEX IF NOT EXISTS agent_team_events_person_activity_idx
 CREATE INDEX IF NOT EXISTS agent_team_events_unacked_alarm_type_idx
   ON agent_team_events (type) WHERE severity = 'alarm' AND acknowledged_at IS NULL;
 
+-- #7161: the lead-cadence clock's read of each lead's newest counted assignment (`lastCountedAssignments`), by actor,
+-- App and time. Partial, so Prisma's schema language can't model it. Same definition as migration
+-- 20261218060000_agent_team_events_counted_assignment_idx, which builds it CONCURRENTLY for production.
+CREATE INDEX IF NOT EXISTS agent_team_events_counted_assignment_idx
+  ON agent_team_events (actor_worker_id, app_id, created_at) WHERE type IN ('task.assigned', 'task.reassigned');
+
 -- #5011 (Billing A4): expiring grants by organization, for the settlement probe and the hourly expiry job. Partial, so
 -- Prisma's schema language can't model it. Same definition as migration
 -- 20261125140000_credit_ledger_expiring_grants_idx, which builds it CONCURRENTLY for production.
