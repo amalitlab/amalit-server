@@ -432,6 +432,8 @@ src/modules/auth/auth/canonicalRecipient.test.ts	auth
 src/modules/auth/auth/cloudflare-ips.retry147.test.ts	auth
 src/modules/auth/auth/cloudflare-ips.test.ts	auth
 src/modules/auth/auth/cloudflare-ips.ts	auth
+src/modules/auth/auth/trustedProxies.test.ts	auth
+src/modules/auth/auth/trustedProxies.ts	auth
 src/modules/auth/auth/code-page.template.ts	auth
 src/modules/auth/auth/consent.template.ts	auth
 src/modules/auth/auth/consentGrantDisclosure.test.ts	auth
