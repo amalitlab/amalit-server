@@ -191,6 +191,35 @@ describe('#7158 a message deleted between the two statements', () => {
   });
 });
 
+describe('#7158 a keyed page that stays short', () => {
+  it('after three short reads falls back to the prefix read, warns once, and returns the right page', async () => {
+    // Every read by id loses one row, as a keyed predicate drifting from `where` would: the retry can never fill the page.
+    let byId = 0;
+    const node = new Proxy(db.node, {
+      get(target, prop, recv) {
+        if (prop === 'findMany') {
+          return async (a: { where?: { AND?: Array<{ id?: { in?: string[] } }> } }) => {
+            const out = await (target.findMany as (x: unknown) => Promise<unknown[]>)(a);
+            if (a.where?.AND?.some((c) => c.id?.in)) { byId++; return out.slice(1); }
+            return out;
+          };
+        }
+        return Reflect.get(target, prop, recv);
+      },
+    });
+    const drifting = { ...ctx(user.id), db: new Proxy(db, { get: (t, p, r) => (p === 'node' ? node : Reflect.get(t, p, r)) }) as typeof db };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const page = await Q.teamChatMessages({}, { appRef: app.id, beforeSeq: 2147483647, limit: 3, advanceReadState: false }, drifting, ITEMS_ONLY);
+      expect(page.items.map((m: { body: string }) => m.body)).toEqual((await reference({ beforeSeq: 2147483647, limit: 3 })).contents);
+      expect(byId).toBe(3);
+      expect(warn.mock.calls.filter(([m]) => String(m).startsWith('[readChannelRoot] keyed page short'))).toHaveLength(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
 describe('#7158 the keyed statements can use the #992 index', () => {
   it('with sequential scans, bitmap scans and full sorts priced out, the newest-first page plans on nodes_chat_message_seq_unique_idx', async () => {
     const where = teamChat.keyedMessageWhere({ id: 'r', memoryId: memory.id, loc: 'chats:team' }, 'chats:team', { beforeSeq: 2147483647 });
