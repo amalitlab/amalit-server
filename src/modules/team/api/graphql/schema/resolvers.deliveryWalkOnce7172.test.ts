@@ -229,7 +229,7 @@ describe('#7172 — every batch is the one the per-worker read gave', () => {
     const oracle = await perWorker({ ctx: keyCtx(), app, hostId: 'orca1', now });
     expect(walked).toEqual(oracle);
 
-    // Not an empty or a uniform comparison: four workers with batches, overflow for some and not others, replies with their
+    // Not an empty or a uniform comparison: six workers with batches, overflow for some and not others, replies with their
     // parents, two channels in Kit's batch, and the sealed channel in none.
     const of = (w: { id: string }) => walked.find((b) => b.workerId === w.id);
     expect(walked.map((b) => b.workerName).sort()).toEqual(['Ad', 'Kit', 'Kit!', 'Mo', 'Ox', 'Zed']);
@@ -249,6 +249,45 @@ describe('#7172 — every batch is the one the per-worker read gave', () => {
 
     // The same in self mode, one worker at a time.
     for (const w of [kit, mo, ox, ad, zed, kit2]) {
+      const self = { ctx: keyCtx(), app, hostId: null, workerIds: [w.id], now };
+      expect((await loadDeliveryBatches(self)).batches).toEqual(await perWorker(self));
+    }
+  });
+});
+
+describe('#7172 — the walk pairs a message with exactly the readers it reaches, on every reach path', () => {
+  it('a worker named Constructor, and each branch of mentionReachSql, give the per-worker read', async () => {
+    const team = await channel('chats:team', true);
+    // 'constructor' is a key every plain object inherits: a token map must not find a reader under it that is not there.
+    const con = await worker('Constructor');
+    const kit = await worker('Kit');
+    const posts: Array<[string, Record<string, unknown>]> = [
+      ['direct', { mentions: ['constructor'] }],
+      ['v1-all', { mentions: ['all'], broadcastWakes: true, teamTagsVersion: 1 }],
+      ['v1-team', { mentions: ['team'], broadcastWakes: true, teamTagsVersion: 1 }],
+      ['string-stamp', { mentions: ['all'], broadcastWakes: 'true' }],
+      ['not-a-list', { mentions: 'kit', broadcastWakes: true }],
+      ['non-string', { mentions: [5, 'kit'] }],
+      ['twice', { mentions: ['kit', 'kit'] }],
+      ['upper', { mentions: ['KIT'] }],
+      ['v1-ids', { mentions: [], teamTagsVersion: 1, teamBroadcastWorkerIds: [kit.id], broadcastWakes: true }],
+      ['no-mentions', { broadcastWakes: true }],
+      ['v2-all', { mentions: ['all'], broadcastWakes: true, teamTagsVersion: 2 }],
+      ['legacy-team', { mentions: ['team'], broadcastWakes: true }],
+      ['by-constructor', { mentions: ['constructor', 'kit'], authorWorkerId: con.id, authorName: 'Constructor' }],
+    ];
+    for (const [label, data] of posts) await say(team, `[${label}]`, data);
+    await register([con, kit]);
+
+    const now = new Date();
+    const walked = (await loadDeliveryBatches({ ctx: keyCtx(), app, hostId: 'orca1', now })).batches;
+    expect(walked).toEqual(await perWorker({ ctx: keyCtx(), app, hostId: 'orca1', now }));
+    // Fewer than ten each, so the text shows every reached message and the comparison misses none.
+    const reached = (w: { id: string }) => posts.map(([l]) => l).filter((l) => walked.find((b) => b.workerId === w.id)!.text.includes(`[${l}]`));
+    expect(reached(con)).toEqual(['direct', 'v1-all', 'v2-all', 'legacy-team']);
+    expect(reached(kit)).toEqual(['v1-all', 'non-string', 'twice', 'v2-all', 'legacy-team', 'by-constructor']);
+    expect(walked.find((b) => b.workerId === kit.id)!.overflow).toBe(0);
+    for (const w of [con, kit]) {
       const self = { ctx: keyCtx(), app, hostId: null, workerIds: [w.id], now };
       expect((await loadDeliveryBatches(self)).batches).toEqual(await perWorker(self));
     }
