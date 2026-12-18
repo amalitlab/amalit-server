@@ -1357,6 +1357,8 @@ export const nodeQueries = {
       const sqlFilter: NodeSqlFilter = {
         ...(f.includeDeleted ? { tombstoneMemoryIds: recoverableIds } : {}),
         ...(branchScope.size > 0 ? { branches: branchSqlRows(branchScope) } : {}),
+        // #1885: the same exclusion `structuredWhere` carries, applied by the SQL legs before ranking and paging.
+        ...(inheritance.excludeNodeIds.length > 0 ? { excludeNodeIds: inheritance.excludeNodeIds } : {}),
         nodeType: f.nodeType ?? null,
         nodeTypes,
         allNodeTypes: f.allNodeTypes === true, // #5637 (validated above: never with nodeType/nodeTypes)
