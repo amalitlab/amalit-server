@@ -1,0 +1,258 @@
+/**
+ * #7169 — the wake engine's mention search reads an index of mention keys instead of walking the team channel from the
+ * position of the watcher furthest behind.
+ *
+ * The keys live in `chat_message_mention_keys`, kept by triggers on `nodes` (prisma/chat-message-mention-key-invariants.sql).
+ * These pin: the table stays exact through every write a message goes through; an encrypted channel has no keys; only a
+ * chat message's write fires the triggers; the search reads as many rows however long the backlog; and the read fails
+ * loudly when the triggers are not live. That the search returns what the walk returns is pinned in
+ * src/modules/team/lib/agentTasks/stallPassCost7092.test.ts.
+ */
+import { readFileSync } from 'node:fs';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import type { Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
+import { ensureChannelWithRoot } from '../../../platform/lib/channels.js';
+import { PrismaClient } from '../../../../generated/prisma/index.js';
+import { computeDueWakes } from './dueWakes.js';
+import { encryptNodeFields } from '../../../core/lib/nodeCrypto.js';
+import { sessionKeyCache } from '../../../core/lib/sessionKeyCache.js';
+import { generateDataKey } from '../../../../shared/lib/crypto.js';
+
+const now = new Date('2026-12-18T12:00:00Z');
+type App = { id: string; organizationId: string | null; ownerUserId: string | null };
+let org: { id: string; urn: string };
+let agentId: string;
+
+beforeEach(async () => {
+  await cleanDb(db);
+  const suffix = generateId().slice(-8);
+  org = await db.organization.create({ data: { name: 'Keys', urn: `keys-${suffix}.test` }, select: { id: true, urn: true } });
+  agentId = (await db.agent.create({ data: { organizationId: org.id, name: 'Role', urn: `${org.urn}:role`, visibility: 'ORGANIZATION' } })).id;
+});
+
+async function makeChannel(name: string) {
+  const memory = await db.memory.create({ data: { organizationId: org.id, urn: `${org.urn}:${name}`, name, class: 'knowledge' } });
+  return (await ensureChannelWithRoot(db, { memoryId: memory.id, loc: 'chats:team', name, createdBy: null as never })).channel;
+}
+async function post(channel: { id: string; memoryId: string }, data: object, at = now): Promise<{ id: string; seq: number }> {
+  const { lastSeq } = await db.channel.update({ where: { id: channel.id }, data: { lastSeq: { increment: 1 } }, select: { lastSeq: true } });
+  const node = await db.node.create({ data: { id: generateId(), memoryId: channel.memoryId, loc: `chats:team:messages:${lastSeq}`, name: `${lastSeq}`, nodeType: 'chat-message', messageChannelId: channel.id, seq: lastSeq, data: data as never, createdAt: at } });
+  return { id: node.id, seq: lastSeq! };
+}
+
+/** What the table holds, one line per row. */
+async function table(): Promise<string[]> {
+  const rows = await db.$queryRaw<{ channel_id: string; key: string; seq: number; node_id: string }[]>`SELECT channel_id, key, seq, node_id FROM chat_message_mention_keys`;
+  return rows.map((r) => `${r.channel_id} ${r.seq} ${r.node_id} ${r.key}`).sort();
+}
+
+/**
+ * The keys of a stored envelope, written from the wake engine's predicate (`probeMatches` in dueWakes.ts and
+ * `mentionReachSql`), not from the SQL function under test: a string mention; a team tag's worker; a broadcast.
+ */
+function keysOf(d: Record<string, unknown>): string[] {
+  const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+  const v1 = d.teamTagsVersion === 1;
+  const out = new Set<string>(strings(d.mentions).map((t) => `t:${t}`));
+  if (v1 && Array.isArray(d.teamBroadcastWorkerIds)) for (const w of strings(d.teamBroadcastWorkerIds)) out.add(`w:${w}`);
+  if (Array.isArray(d.mentions)) {
+    const m = strings(d.mentions);
+    if (v1) {
+      if (d.broadcastWakes === true && m.includes('all')) { out.add('b:immediate'); out.add('b:mention'); }
+    } else if (m.includes('all') || m.includes('team')) {
+      out.add('b:mention');
+      // The search reads the older stamp as text: a boolean true and the string "true" both stamp it.
+      if (d.broadcastWakes === true || d.broadcastWakes === 'true') out.add('b:immediate');
+    }
+  }
+  return [...out];
+}
+
+/** What the table must hold: the keys of every live chat message that has a channel and a seq. */
+async function expected(): Promise<string[]> {
+  const nodes = await db.node.findMany({
+    where: { nodeType: 'chat-message', deletedAt: null, messageChannelId: { not: null }, seq: { not: null } },
+    select: { id: true, seq: true, messageChannelId: true, data: true },
+  });
+  return nodes.flatMap((n) => keysOf((n.data ?? {}) as Record<string, unknown>).map((k) => `${n.messageChannelId} ${n.seq} ${n.id} ${k}`)).sort();
+}
+
+describe('#7169 — the mention keys stay exact', () => {
+  it('through a post, an edit of its mentions, a delete and an undelete, a move to another channel and a hard delete', async () => {
+    const a = await makeChannel('a');
+    const b = await makeChannel('b');
+    const m = await post(a, { mentions: ['w0', 'all'], broadcastWakes: true });
+    await post(a, { mentions: [] });
+    expect(await table()).toEqual([`${a.id} ${m.seq} ${m.id} b:immediate`, `${a.id} ${m.seq} ${m.id} b:mention`, `${a.id} ${m.seq} ${m.id} t:all`, `${a.id} ${m.seq} ${m.id} t:w0`]);
+    expect(await table()).toEqual(await expected());
+
+    await db.node.update({ where: { id: m.id }, data: { data: { mentions: ['w1'] } } });
+    expect(await table()).toEqual([`${a.id} ${m.seq} ${m.id} t:w1`]);
+
+    await db.node.update({ where: { id: m.id }, data: { deletedAt: now } });
+    expect(await table()).toEqual([]);
+    await db.node.update({ where: { id: m.id }, data: { deletedAt: null } });
+    expect(await table()).toEqual([`${a.id} ${m.seq} ${m.id} t:w1`]);
+
+    await db.node.update({ where: { id: m.id }, data: { messageChannelId: b.id, seq: 7 } });
+    expect(await table()).toEqual([`${b.id} 7 ${m.id} t:w1`]);
+    await db.node.update({ where: { id: m.id }, data: { messageChannelId: null } });
+    expect(await table()).toEqual([]);
+    await db.node.update({ where: { id: m.id }, data: { messageChannelId: a.id } });
+    expect(await table()).toEqual([`${a.id} 7 ${m.id} t:w1`]);
+
+    await db.node.update({ where: { id: m.id }, data: { nodeType: 'record' } });
+    expect(await table()).toEqual([]);
+    await db.node.update({ where: { id: m.id }, data: { nodeType: 'chat-message' } });
+    expect(await table()).toEqual(await expected());
+
+    await db.node.delete({ where: { id: m.id } });
+    expect(await table()).toEqual([]);
+    expect(await expected()).toEqual([]);
+  });
+
+  it('for every envelope the wake engine reads, old and new, stamped or not, and malformed', async () => {
+    const a = await makeChannel('a');
+    const envelopes: object[] = [
+      { mentions: ['w0', 'w1', 'w0'] },
+      { mentions: ['team'] }, { mentions: ['all'], broadcastWakes: true }, { mentions: ['team'], broadcastWakes: 'true' }, { mentions: ['all'], broadcastWakes: false },
+      { mentions: ['all'], teamTagsVersion: 1, teamBroadcastWorkerIds: [] }, { mentions: ['all'], teamTagsVersion: 1, broadcastWakes: true },
+      { mentions: ['team'], teamTagsVersion: 1, broadcastWakes: true }, { mentions: ['all'], teamTagsVersion: 1, broadcastWakes: 'true' },
+      { mentions: [], teamTagsVersion: 1, teamBroadcastWorkerIds: ['wa', 'wb'] }, { teamTagsVersion: 1, teamBroadcastWorkerIds: ['wc'] },
+      { mentions: ['w3'], teamBroadcastWorkerIds: ['wd'] }, { teamTagsVersion: 2, teamBroadcastWorkerIds: ['we'] },
+      {}, { mentions: null }, { mentions: 'w4' }, { mentions: { w4: 1 } }, { mentions: [4, null, ['w5'], 'w6'] }, { mentions: [], teamBroadcastWorkerIds: 'x' },
+    ];
+    for (const d of envelopes) await post(a, d);
+    const rows = await table();
+    expect(rows).toEqual(await expected());
+    // Not an empty comparison: each kind of key is there.
+    for (const k of ['t:w0', 't:w6', 'w:wa', 'w:wc', 'b:immediate', 'b:mention']) expect(rows.some((r) => r.endsWith(` ${k}`))).toBe(true);
+    for (const k of ['w:wd', 'w:we', 't:w4', 't:w5', 't:4']) expect(rows.some((r) => r.endsWith(` ${k}`))).toBe(false);
+  });
+
+  it('an encrypted channel has no keys', async () => {
+    const e = await makeChannel('e');
+    const info = { id: e.memoryId, isEncrypted: true };
+    sessionKeyCache.set(generateId(), e.memoryId, generateDataKey());
+    await db.memory.update({ where: { id: e.memoryId }, data: { isEncrypted: true } });
+    const sealed = (d: object) => encryptNodeFields({ data: d as never }, info).data as object;
+    await post(e, sealed({ mentions: ['w0', 'all'], broadcastWakes: true }));
+    await post(e, sealed({ mentions: [], teamTagsVersion: 1, teamBroadcastWorkerIds: ['wa'] }));
+    expect(JSON.stringify(await db.node.findMany({ where: { messageChannelId: e.id }, select: { data: true } }))).not.toContain('w0');
+    expect(await db.node.count({ where: { messageChannelId: e.id } })).toBeGreaterThan(1);
+    expect(await table()).toEqual([]);
+  });
+
+  it('only a chat message fires the triggers: each one has a WHEN clause on its node type', async () => {
+    const defs = await db.$queryRaw<{ tgname: string; def: string }[]>`
+      SELECT tgname, pg_get_triggerdef(oid) AS def FROM pg_trigger WHERE tgrelid = 'public.nodes'::regclass AND tgname LIKE 'chat_message_mention_keys_%' ORDER BY tgname`;
+    expect(defs.map((d) => d.tgname)).toEqual(['chat_message_mention_keys_delete', 'chat_message_mention_keys_insert', 'chat_message_mention_keys_update']);
+    for (const d of defs) expect(d.def).toMatch(/FOR EACH ROW WHEN \(.*node_type = 'chat-message'/);
+  });
+
+  it('the migration carries the invariants verbatim, after the lock and before the one-statement fill; post-push applies them', () => {
+    const sql = (p: string) => readFileSync(new URL(`../../../../../prisma/${p}`, import.meta.url), 'utf8');
+    const migration = sql('migrations/20261218130000_chat_message_mention_keys/migration.sql');
+    const invariants = sql('chat-message-mention-key-invariants.sql');
+    expect(migration).toContain(invariants);
+    const lock = migration.indexOf('LOCK TABLE nodes IN SHARE ROW EXCLUSIVE MODE;');
+    const fill = migration.indexOf('INSERT INTO chat_message_mention_keys');
+    expect(lock).toBeGreaterThan(0);
+    expect(migration.indexOf(invariants)).toBeGreaterThan(lock);
+    expect(fill).toBeGreaterThan(migration.indexOf(invariants) + invariants.length - 1);
+    expect(migration.match(/INSERT INTO chat_message_mention_keys/g)).toHaveLength(1);
+    expect(migration).not.toMatch(/[│─╭╮╰╯]/);
+    expect(sql('post-push.sql')).toContain('\\ir chat-message-mention-key-invariants.sql');
+  });
+});
+
+describe('#7169 — the mention search', () => {
+  async function chat(workers: number) {
+    const app = await db.app.create({ data: { organizationId: org.id, name: 'chat', urn: `${org.urn}:chat` }, select: { id: true, organizationId: true, ownerUserId: true } });
+    await db.appAgent.create({ data: { appId: app.id, agentId } });
+    const ids: string[] = [];
+    for (let i = 0; i < workers; i++) ids.push((await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId, name: `W${i}`, slug: `w${i}` } })).id);
+    const channel = await makeChannel('chat');
+    await db.registerEntry.create({ data: { appId: app.id, channelId: channel.id, role: 'BOTH' } });
+    return { app, ids, channel };
+  }
+  const scan = { pageRows: 5, maxRows: 20 };
+  const preview = (client: unknown, app: App, workerIds: string[]) =>
+    computeDueWakes({ ctx: { db: client, roles: [] } as unknown as Context, app, reader: { manager: true, userId: null }, requester: { userId: 'platform' }, workerIds, first: 200, now, preview: true, scan });
+
+  /**
+   * The rows the mention search reads: the read is run on a client that logs its statements, and the search statement
+   * (the one that unpacks the probes) is run again under EXPLAIN ANALYZE. Its rows read are, for every scan of `nodes` or
+   * of the key table, the rows it returned plus the rows its filter removed, times its loops.
+   */
+  async function rowsRead(app: App, ids: string[]): Promise<{ rows: number; wakes: string[] }> {
+    const base = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL });
+    const sent: { text: string; values: unknown[] }[] = [];
+    const client = base.$extends({ query: { $queryRaw: ({ args, query }) => { sent.push(args as never); return query(args); } } });
+    try {
+      const r = await preview(client, app, ids);
+      const search = sent.filter((q) => q.text.includes('jsonb_to_recordset') && q.text.includes('nodes n'));
+      expect(search).toHaveLength(1);
+      const [plan] = await base.$queryRawUnsafe<{ 'QUERY PLAN': unknown }[]>(`EXPLAIN (ANALYZE, FORMAT JSON) ${search[0]!.text}`, ...search[0]!.values);
+      let rows = 0;
+      const walk = (node: Record<string, any>) => {
+        if (node['Relation Name'] === 'nodes' || node['Relation Name'] === 'chat_message_mention_keys') rows += ((node['Actual Rows'] ?? 0) + (node['Rows Removed by Filter'] ?? 0) + (node['Rows Removed by Index Recheck'] ?? 0)) * (node['Actual Loops'] ?? 1);
+        for (const c of node.Plans ?? []) walk(c);
+      };
+      walk((plan!['QUERY PLAN'] as any[])[0].Plan);
+      return { rows, wakes: r.wakes.map((w) => w.workerId).sort() };
+    } finally {
+      await base.$disconnect();
+    }
+  }
+
+  it('reads as many rows behind a backlog of 400 messages as behind one of 100, when the watcher furthest behind is never mentioned', async () => {
+    const run = async (backlog: number) => {
+      await cleanDb(db);
+      org = await db.organization.create({ data: { name: 'Keys', urn: `keys-${generateId().slice(-8)}.test` }, select: { id: true, urn: true } });
+      agentId = (await db.agent.create({ data: { organizationId: org.id, name: 'Role', urn: `${org.urn}:role`, visibility: 'ORGANIZATION' } })).id;
+      const { app, ids, channel } = await chat(2);
+      // W0 has read nothing and nobody mentions it; W1 has read the backlog and is mentioned after it. Neither has a ticker.
+      await db.$executeRaw`INSERT INTO nodes (id, memory_id, loc, name, node_type, message_channel_id, seq, data, created_at, updated_at)
+        SELECT md5(random()::text || g), ${channel.memoryId}, 'chats:team:messages:' || g, g::text, 'chat-message', ${channel.id}, g,
+               -- every other message an unstamped broadcast: it reaches a ticker subscriber, never a mention that wakes at once
+               jsonb_build_object('mentions', jsonb_build_array(CASE WHEN g % 2 = 0 THEN 'team' ELSE 'someone-else' END)), ${now}, ${now}
+        FROM generate_series(1, ${backlog}) g`;
+      await db.channel.update({ where: { id: channel.id }, data: { lastSeq: backlog } });
+      await db.channelReadState.create({ data: { workerId: ids[1]!, channelId: channel.id, lastSeenSeq: backlog } });
+      for (let i = 0; i < 3; i++) await post(channel, { mentions: ['w1'] }, new Date(now.getTime() - 60_000));
+      return { ...(await rowsRead(app, ids)), w1: ids[1]! };
+    };
+    const small = await run(100);
+    const large = await run(400);
+    expect(small.wakes).toEqual([small.w1]);
+    expect(large.wakes).toEqual([large.w1]);
+    expect(large.rows).toBe(small.rows);
+    expect(large.rows).toBeGreaterThan(0);
+    expect(large.rows).toBeLessThan(50);
+  });
+
+  it('fails loudly, and never walks instead, when the triggers that keep the keys are not live', async () => {
+    const { app, ids, channel } = await chat(2);
+    for (let i = 0; i < 8; i++) await post(channel, { mentions: ['someone-else'] });
+    await post(channel, { mentions: ['w1'] });
+    expect((await preview(db, app, ids)).wakes.map((w) => w.workerId)).toEqual([ids[1]]);
+    await db.$executeRawUnsafe('ALTER TABLE nodes DISABLE TRIGGER chat_message_mention_keys_update');
+    try {
+      await expect(preview(db, app, ids)).rejects.toThrow(/MENTION_KEYS_NOT_LIVE/);
+    } finally {
+      await db.$executeRawUnsafe('ALTER TABLE nodes ENABLE TRIGGER chat_message_mention_keys_update');
+    }
+    await db.$executeRawUnsafe('ALTER TABLE chat_message_mention_keys RENAME TO chat_message_mention_keys_gone');
+    try {
+      await expect(preview(db, app, ids)).rejects.toThrow(/chat_message_mention_keys/);
+    } finally {
+      await db.$executeRawUnsafe('ALTER TABLE chat_message_mention_keys_gone RENAME TO chat_message_mention_keys');
+    }
+    expect((await preview(db, app, ids)).wakes.map((w) => w.workerId)).toEqual([ids[1]]);
+  });
+});

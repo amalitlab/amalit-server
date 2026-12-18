@@ -3785,6 +3785,7 @@ src/modules/team/lib/tickers/hostKeyWakeUse5799.test.ts	team
 src/modules/team/lib/tickers/invariants.test.ts	team
 src/modules/team/lib/tickers/legacyAckNoMarks2072.test.ts	team
 src/modules/team/lib/tickers/legacyWakeGuards3411.test.ts	team
+src/modules/team/lib/tickers/mentionKeys7169.test.ts	team
 src/modules/team/lib/tickers/pendingDelivery.test.ts	team
 src/modules/team/lib/tickers/pendingDelivery.ts	team
 src/modules/team/lib/tickers/policy.ts	team
