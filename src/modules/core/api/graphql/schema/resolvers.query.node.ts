@@ -3,6 +3,7 @@ import { admitOperationRate, withRegexSearchSlot } from '../../../../auth/lib/ra
 import { unrelatedPublicWhere } from '../../../lib/auth/unrelatedPublicMemory.js';
 import { transportRateIdentity } from '../../../../auth/lib/rateLimit/identity.js';
 import { normalizeFindNodesPaging } from '../../../lib/findNodesPaging.js';
+import { selectsFieldBelow } from '../../../../../shared/lib/selectsField.js';
 import { liveTxContext, liveReadSnapshotContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { withReconciledNodeRead } from '../../../lib/includes/reconciledNodeRead.js';
 import { markBatchReadNodes } from './resolvers.nodeBatchEdges.js';
@@ -84,7 +85,7 @@ import { isOrgRefResolutionFailure, resolveOrgRef } from '../../../../auth/lib/e
 import { resolveUserRef } from '../../../../auth/lib/entityRef/userRef.js';
 import { refHasUnstorableChars, refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
-import { GraphQLError } from 'graphql';
+import { GraphQLError, type GraphQLResolveInfo } from 'graphql';
 import {
   deserializeTags,
   tagsFilter,
@@ -1114,6 +1115,8 @@ export const nodeQueries = {
         appRef?: string | null;
       },
       ctx: Context,
+      /** #7093: absent for an internal caller (an MCP tool, the object list), which reads the rows itself and gets every relation. */
+      resolveInfo?: GraphQLResolveInfo,
     ) => {
       // #1793: one outer search attempt, shared by MCP delegation and all core/fallback paths.
       // Shape validation is side-effect-free and precedes admission; retrieval never begins on refusal.
@@ -1140,6 +1143,12 @@ export const nodeQueries = {
 
       // ── (spec 049 scope handling lives in the wrapper at the end of core) ──
       const { limit: finalLimit, offset: off } = normalizeFindNodesPaging(limit, offset);
+      /**
+       * #7093 (hrn:node:hadronmemory.com:specs:cor:api:120:04, "every page says whether more rows exist"): a read that asked
+       * for one row past the page, split into the page and that answer.
+       */
+      const pageOf = <T>(rows: T[]): { page: T[]; hasMore: boolean } =>
+        ({ page: rows.length > finalLimit ? rows.slice(0, finalLimit) : rows, hasMore: rows.length > finalLimit });
       // #497 — optional absolute relevance floor. Applied to the ranked scores
       // before paging (a NaN guard so a bad arg is simply ignored, never throws).
       // Scores are NOT commensurable across modes, so the meaningful floor scale
@@ -1207,10 +1216,10 @@ export const nodeQueries = {
                   throw e;
                 });
           const named = await refId(identifierQuery.memoryRef);
-          if (named == null) return { hits: [], passages: [], total: 0, reason: null, degraded: null };
+          if (named == null) return { hits: [], passages: [], total: 0, hasMore: false, reason: null, degraded: null };
           if (f.memoryRefs && f.memoryRefs.length > 0) {
             const requested = await Promise.all(f.memoryRefs.map(refId));
-            if (!requested.includes(named)) return { hits: [], passages: [], total: 0, reason: null, degraded: null };
+            if (!requested.includes(named)) return { hits: [], passages: [], total: 0, hasMore: false, reason: null, degraded: null };
           }
           f = { ...f, memoryRefs: [named] };
         }
@@ -1224,7 +1233,7 @@ export const nodeQueries = {
       // its own App's org. AND-narrowing only: it can never widen the caller's
       // accessible set. Combined with filter.isRunnable: true this is the
       // "runnable task nodes in one org" query (there is no separate myTasks).
-      const emptyResult = { hits: [], passages: [], total: 0, reason: null, degraded: null };
+      const emptyResult = { hits: [], passages: [], total: 0, hasMore: false, reason: null, degraded: null };
       let orgScopeId: string | null = null;
       if (orgRef != null) {
         let resolvedOrgId: string;
@@ -1259,7 +1268,7 @@ export const nodeQueries = {
       // base), and every leg below restricts their rows to the branch inside the statement (sqlFilter / structuredWhere).
       let branchScope = await findNodesBranchScope(ctx, f, orgScopeId);
       if (scopeIds.length === 0 && branchScope.size === 0) {
-        return { hits: [], passages: [], total: 0, reason: null, degraded: null };
+        return { hits: [], passages: [], total: 0, hasMore: false, reason: null, degraded: null };
       }
       // #1885 (cor:dmo:050:14) — a system memory in the scope reads as its
       // effective memory: its bases' inherited nodes join it, under their own
@@ -1282,7 +1291,7 @@ export const nodeQueries = {
           scopeIds = scopeIds.filter((id) => !out.has(id));
           wholeScopeIds = wholeScopeIds.filter((id) => !out.has(id)); // recovery and `expand` neighbours must not reach a left-out memory either
           branchScope = new Map([...branchScope].filter(([id]) => !out.has(id))) as BranchScopes;
-          if (scopeIds.length === 0) return { hits: [], passages: [], total: 0, reason: null, degraded: null };
+          if (scopeIds.length === 0) return { hits: [], passages: [], total: 0, hasMore: false, reason: null, degraded: null };
         }
       }
       const branchWhere = branchRestrictionWhere(branchScope);
@@ -1338,11 +1347,27 @@ export const nodeQueries = {
           ...(threadWhere ? [threadWhere] : []),
         ],
       };
-      const nodeInclude = {
+      // #7093: a hit's edges, and the whole node at the far end of each, are loaded only for a selection that asks for that
+      // edge list (`Node.outgoingEdges` and `Node.incomingEdges` answer from these rows). A list that selects neither, the
+      // portal's task list for one, used to load both for every hit and drop them.
+      // The rows' type says so: each list is optional on them, so the compiler names every reader of one. Prisma cannot
+      // infer that from a conditional include (it types both lists as always present), so every read of this resolver goes
+      // through `findRows`, whose result is the full row with the two lists made optional: the one widening is here.
+      const everyRelation = {
         memory: true,
         outgoingEdges: { include: { target: true }, orderBy: edgeDisplayOrder() },
         incomingEdges: { include: { source: true }, orderBy: edgeDisplayOrder() },
       } as const;
+      const nodeInclude = {
+        memory: true,
+        ...(selectsFieldBelow(resolveInfo, 'outgoingEdges') ? { outgoingEdges: everyRelation.outgoingEdges } : {}),
+        ...(selectsFieldBelow(resolveInfo, 'incomingEdges') ? { incomingEdges: everyRelation.incomingEdges } : {}),
+      };
+      type RowRead = Omit<Prisma.NodeFindManyArgs, 'include' | 'select'>;
+      const readRows = (read: RowRead) => ctx.db.node.findMany({ ...read, include: nodeInclude as typeof everyRelation });
+      type FullRow = Awaited<ReturnType<typeof readRows>>[number];
+      type FoundRow = Omit<FullRow, 'outgoingEdges' | 'incomingEdges'> & Partial<Pick<FullRow, 'outgoingEdges' | 'incomingEdges'>>;
+      const findRows = async (read: RowRead): Promise<FoundRow[]> => readRows(read);
       // #2832: every path re-reads its candidates by id through the Prisma `structuredWhere`, which cannot express the
       // direct-children rule. Re-assert it on the rows read back, so a node that moved or was renamed between ranking
       // and hydration is never returned against the filter, and an id list from any ranker stays exact.
@@ -1425,28 +1450,28 @@ export const nodeQueries = {
           // #1345 review (@copilot): the structured filters too, not only scope,
           // so a node that stopped matching (e.g. its role changed) between the
           // SQL filter and this read is not returned against the filter.
-          const rows = childrenOnly(await ctx.db.node.findMany({
+          const rows = childrenOnly(await findRows({
             where: { id: { in: ids }, memoryId: { in: scopeIds }, ...structuredWhere },
-            include: nodeInclude,
           }));
           await decryptNodesBatch(ctx.db, rows);
           const byId = new Map(rows.map((n) => [n.id, n]));
           const ordered = ids.map((id) => byId.get(id)).filter((n): n is NonNullable<typeof n> => !!n);
           const browseHits = ordered.map((n) => ({ node: n, score: null, vector: null }));
           await recordSearchHits(browseHits);
-          return { hits: browseHits, passages: [], total, reason: null, degraded: null };
+          // #7093: this form of the list does not say yet whether more rows exist (null): `hasMore` starts with the plain list.
+          return { hits: browseHits, passages: [], total, hasMore: null, reason: null, degraded: null };
         }
         const orderBy =
           sort === 'seq' ? { seq: 'asc' as const }
           : sort === 'updatedAt' ? { updatedAt: 'desc' as const }
           : { loc: 'asc' as const }; // relevance is meaningless without a query → deterministic browse order
-        const rows = await ctx.db.node.findMany({
+        // #7093: one row past the page says whether more exist; it is dropped before anything reads it.
+        const { page: rows, hasMore } = pageOf(await findRows({
           where: { memoryId: { in: scopeIds }, ...structuredWhere },
           orderBy,
           skip: off,
-          take: finalLimit,
-          include: nodeInclude,
-        });
+          take: finalLimit + 1,
+        }));
         await decryptNodesBatch(ctx.db, rows);
         const listHits = rows.map((n) => ({ node: n, score: null, vector: null }));
         await recordSearchHits(listHits);
@@ -1454,6 +1479,7 @@ export const nodeQueries = {
           hits: listHits,
           passages: [],
           total,
+          hasMore,
           reason: null,
           degraded: null,
         };
@@ -1548,9 +1574,8 @@ export const nodeQueries = {
         // #1345 review (@copilot): re-assert the memory scope at hydration. The
         // candidates were scoped when RANKED, in a separate query; a node moved
         // to another memory in between must not come back from outside scope.
-        const rows = childrenOnly(await ctx.db.node.findMany({
+        const rows = childrenOnly(await findRows({
           where: { id: { in: candidateIds }, memoryId: { in: scopeIds }, ...structuredWhere },
-          include: nodeInclude,
         }));
         await decryptNodesBatch(ctx.db, rows);
         // #719 — a property-path sort re-orders the ranked candidate WINDOW in
@@ -1600,9 +1625,8 @@ export const nodeQueries = {
             // #1608 — neighbours stay in the content scope too: a comment's
             // governed edge must not pull it into a content search, or its
             // target into a comments-only one (cor:dmo:110:08).
-            const nRows = await ctx.db.node.findMany({
+            const nRows = await findRows({
               where: { id: { in: neighbourIds }, memoryId: { in: wholeScopeIds }, deletedAt: null, ...((scopeWhere || threadWhere) ? { AND: [...(scopeWhere ? [scopeWhere] : []), ...(threadWhere ? [threadWhere] : [])] } : {}) },
-              include: nodeInclude,
             });
             await decryptNodesBatch(ctx.db, nRows);
             const nById = new Map(nRows.map((n) => [n.id, n]));
@@ -1613,7 +1637,7 @@ export const nodeQueries = {
           }
         }
         await recordSearchHits(hits);
-        return { hits, passages: [], total: null, reason, degraded };
+        return { hits, passages: [], total: null, hasMore: null, reason, degraded };
       };
 
       // `sqlFilter` (built above, incl. the JSONB `where`) is passed to the lexical
@@ -1638,9 +1662,8 @@ export const nodeQueries = {
         // structured filters when RANKING; re-assert them at hydration, as
         // buildResult does, so a node whose role (or memory, or deletion) changed
         // in between is not returned against the filter it no longer meets.
-        const rows = childrenOnly(await ctx.db.node.findMany({
+        const rows = childrenOnly(await findRows({
           where: { id: { in: ranked.map((r) => r.nodeId) }, memoryId: { in: scopeIds }, ...structuredWhere },
-          include: nodeInclude,
         }));
         await decryptNodesBatch(ctx.db, rows);
         const byId = new Map(rows.map((n) => [n.id, n]));
@@ -1660,14 +1683,15 @@ export const nodeQueries = {
             ctx.db, pageRows.map((n) => n.id), expandDepth, { memoryIds: wholeScopeIds },
           )).filter((id) => !shown.has(id) && !inheritanceExcluded.has(id));
           if (neighbourIds.length > 0) {
-            const nRows = await ctx.db.node.findMany({ where: { id: { in: neighbourIds }, memoryId: { in: wholeScopeIds }, deletedAt: null, ...((scopeWhere || threadWhere) ? { AND: [...(scopeWhere ? [scopeWhere] : []), ...(threadWhere ? [threadWhere] : [])] } : {}) }, include: nodeInclude }); // #1608
+            const nRows = await findRows({ where: { id: { in: neighbourIds }, memoryId: { in: wholeScopeIds }, deletedAt: null, ...((scopeWhere || threadWhere) ? { AND: [...(scopeWhere ? [scopeWhere] : []), ...(threadWhere ? [threadWhere] : [])] } : {}) } }); // #1608
             await decryptNodesBatch(ctx.db, nRows);
             const nById = new Map(nRows.map((n) => [n.id, n]));
             for (const id of neighbourIds) { const n = nById.get(id); if (n) hits.push({ node: n, score: null, vector: null }); }
           }
         }
         await recordSearchHits(hits);
-        return { hits, passages: [], total: null, reason, degraded };
+        // #7093: a keyword or regex search does not say yet whether more rows exist (null).
+        return { hits, passages: [], total: null, hasMore: null, reason, degraded };
       };
 
       // Literal fallback for malformed boolean syntax: run the literalized
@@ -1783,13 +1807,13 @@ export const nodeQueries = {
         if (effectiveMode === 'hybrid') {
           return await buildResult(await runKeywordRanked({ relax: true }), null, null, mergeDegraded('no_vector_index'));
         }
-        return { hits: [], passages: [], total: 0, reason: 'no_vector_index', degraded: null };
+        return { hits: [], passages: [], total: 0, hasMore: null, reason: 'no_vector_index', degraded: null };
       }
       if (!isEmbeddingConfigured()) {
         if (effectiveMode === 'hybrid') {
           return await buildResult(await runKeywordRanked({ relax: true }), null, null, mergeDegraded('embedding_unavailable'));
         }
-        return { hits: [], passages: [], total: 0, reason: 'embedding_unavailable', degraded: null };
+        return { hits: [], passages: [], total: 0, hasMore: null, reason: 'embedding_unavailable', degraded: null };
       }
 
       let qvec: number[] | undefined;
@@ -1800,10 +1824,10 @@ export const nodeQueries = {
         if (effectiveMode === 'hybrid') {
           return await buildResult(await runKeywordRanked({ relax: true }), null, null, mergeDegraded('embedding_unavailable'));
         }
-        return { hits: [], passages: [], total: 0, reason: 'embedding_unavailable', degraded: null };
+        return { hits: [], passages: [], total: 0, hasMore: null, reason: 'embedding_unavailable', degraded: null };
       }
       if (!qvec) {
-        return { hits: [], passages: [], total: 0, reason: 'embedding_unavailable', degraded: null };
+        return { hits: [], passages: [], total: 0, hasMore: null, reason: 'embedding_unavailable', degraded: null };
       }
       // #4779 (BLIND P2-2, Bianca): ONE work budget for this request's vector work: the vector leg, a hybrid page's rank
       // lookups and the one re-ranking all spend what is left of it (provider `deadlineAt`), never a fresh budget each.
@@ -1907,7 +1931,7 @@ export const nodeQueries = {
             };
           });
         const chunkEnv = stoppedEnvelope(passages.length, null);
-        return { hits: [], passages, total: null, reason: chunkEnv.reason, degraded: chunkEnv.degraded };
+        return { hits: [], passages, total: null, hasMore: null, reason: chunkEnv.reason, degraded: chunkEnv.degraded };
       }
 
       const vectorOpts = { db: ctx.db, queryEmbedding: qvec, memoryIds: indexedIds, contentScope, hasOpenThreads: f.hasOpenThreads, syntheticCommentMemoryIds, filter: sqlFilter, includeDeleted: !!f.includeDeleted, excludeNodeIds: inheritance.excludeNodeIds, deadlineAt: vectorDeadlineAt };
@@ -2086,7 +2110,7 @@ export const nodeQueries = {
           requested = scopeRes.memoryIds.filter((id) => explicit.includes(id));
         }
         if (requested.length === 0) {
-          return { hits: [], passages: [], total: 0, reason: null, degraded: narrowed, scope: info };
+          return { hits: [], passages: [], total: 0, hasMore: false, reason: null, degraded: narrowed, scope: info };
         }
         innerFilter = { ...f, memoryRefs: requested };
       }

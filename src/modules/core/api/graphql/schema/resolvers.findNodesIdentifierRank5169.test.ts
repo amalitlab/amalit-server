@@ -120,7 +120,7 @@ describe('#5169: the URN half only narrows', () => {
     expect(ids(unreadable)).toEqual([]);
     // The whole envelope, not only the hits: an unreadable memory and a missing one answer identically.
     expect(unreadable).toEqual(missing);
-    expect(missing).toEqual({ hits: [], passages: [], total: 0, reason: null, degraded: null });
+    expect(missing).toEqual({ hits: [], passages: [], total: 0, hasMore: false, reason: null, degraded: null }); // #7093: an empty answer has no more rows
   });
 
   it('the same holds in the default mode and with a memory URN plus a fragment', async () => {
