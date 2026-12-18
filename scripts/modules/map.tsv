@@ -4200,3 +4200,7 @@ src/shared/test/cleanDbNamesBlocker6926.test.ts	shared
 src/composition/test/moduleManifestRouteNames6363.test.ts	composition
 src/composition/test/claimantPredicate6509.test.ts	composition
 src/composition/test/claimantPredicateInherited6509.test.ts	composition
+src/shared/lib/telemetry/jobLine.ts	shared
+src/shared/lib/telemetry/jobLine7098.test.ts	shared
+src/shared/lib/telemetry/processLine.ts	shared
+src/modules/proj/jobs/jobPass7098.test.ts	proj

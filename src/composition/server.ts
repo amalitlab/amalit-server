@@ -109,6 +109,8 @@ import { controller } from './controller/controller.js';
 import { syncGraphFromGithub } from '../tools/gh/integrations/github/syncGraphFromGithub.js';
 import { assignRequestId, bindRequestId, REQUEST_ID_HEADER } from '../shared/lib/requestContext.js';
 import { enterRequestWork, openRequestWork, slowRequestMs, stableCode } from '../shared/lib/telemetry/requestLine.js';
+import { logDetail } from '../shared/lib/telemetry/jobLine.js';
+import { startProcessMinuteLine } from '../shared/lib/telemetry/processLine.js';
 import { noteCaller, noteSessionRefused, setWorkOutcome } from '../shared/lib/telemetry/workScope.js';
 import { callerKind } from '../modules/auth/lib/callerKind.js';
 import { requestTelemetryPlugin } from './api/graphql/requestTelemetryPlugin.js';
@@ -1305,6 +1307,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   loadOwnerDefaultLimits();
   nodeContentMaxBytes(); // #5019: a malformed ceiling refuses boot
   slowRequestMs(); // #7097: a malformed HADRON_SLOW_REQUEST_MS refuses boot
+  logDetail(); // #7098: a malformed HADRON_LOG_DETAIL refuses boot
   // #5022: the default monthly grant; a malformed value refuses boot. The effective amounts on one line (micro-cents).
   const monthlyGrant = loadOwnerDefaultMonthlyGrant();
   console.log(JSON.stringify({
@@ -2173,6 +2176,9 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   if (process.env.NODE_ENV !== 'test') {
     startMcpTransportSweepLoop();
   }
+
+  // #7098 — one `process.minute` line a minute: CPU, event-loop delay and utilisation, memory.
+  if (process.env.NODE_ENV !== 'test') startProcessMinuteLine();
 
   // #1706 — agent-task stall evaluator: the four stall rules, owner-chain
   // escalation, and clearing stall marks. Idempotent per episode, so it needs

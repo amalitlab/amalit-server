@@ -10,11 +10,14 @@
  * The MCP SDK dispatches a JSON-RPC batch's tool calls concurrently under one request, so each call runs in a child
  * scope of its own ({@link runInChildWorkScope}); a database operation counts in the call's scope and in every scope
  * above it.
+ *
+ * #7098: a background job's pass is a scope too (surface `job`, jobLine.ts), and each of its steps a child scope.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { performance } from 'node:perf_hooks';
 
-export type WorkSurface = 'graphql' | 'mcp';
+/** #7098: `job` is one pass of a background job (jobLine.ts), its steps the child scopes. */
+export type WorkSurface = 'graphql' | 'mcp' | 'job';
 /** Whether the request presented a session that bound, one that was refused, or none. */
 export type WorkSession = 'bound' | 'refused' | 'none';
 
