@@ -108,9 +108,11 @@ describe('applyTrustProxy at boot', () => {
   });
 
   it('outside production the trust stays true, and a bad entry still refuses boot there', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     const { app, set } = settings();
     await applyTrustProxy(app, { NODE_ENV: 'development', TRUSTED_PROXIES: '127.0.0.1' }, cloudflare());
     expect(set).toHaveBeenCalledWith('trust proxy', true);
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('no effect outside production'));
     await expect(applyTrustProxy(settings().app, { NODE_ENV: 'development', TRUSTED_PROXIES: 'loopback' }, cloudflare())).rejects.toThrow(TrustedProxiesError);
   });
 
@@ -126,7 +128,7 @@ describe('applyTrustProxy at boot', () => {
 
 describe('who the server believes about the client address', () => {
   const servers: Server[] = [];
-  afterAll(async () => { await Promise.all(servers.map((s) => new Promise((r) => s.close(r)))); });
+  afterAll(async () => { await Promise.all(servers.map((s) => new Promise((r) => { s.close(r); s.closeAllConnections(); }))); });
 
   /** An app trusting what production trusts with this TRUSTED_PROXIES value; answers its req.ip and req.protocol. */
   async function serverTrusting(trustedProxies: string | undefined): Promise<string> {

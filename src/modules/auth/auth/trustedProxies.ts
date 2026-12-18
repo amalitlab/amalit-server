@@ -97,6 +97,8 @@ export async function applyTrustProxy(
   const trusted = parseTrustedProxies(env.TRUSTED_PROXIES);
   if (env.NODE_ENV !== 'production') {
     app.set('trust proxy', true);
+    // #7197 blind F4: say so, or an operator who sets it on a non-production server expects it to narrow the trust.
+    if (trusted.length) console.info('[trust-proxy] TRUSTED_PROXIES is valid but has no effect outside production: every proxy is trusted here.');
     return;
   }
   app.set('trust proxy', productionTrustProxy(await initCloudflareIps(cloudflare), trusted));
