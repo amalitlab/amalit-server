@@ -62,6 +62,7 @@ import { ASSIGNED_EVENT_TYPES, ASSIGNEE_CLEARED_EVENT_TYPES, LEAD_CADENCE_EVENT_
 import { heldWorkerSql } from '../../../team/lib/agentTasks/hostDelivery.js';
 import { markStalled } from './availability.js';
 import { ACTIVITY_ENDED_ALARM_TYPES } from './activityMarks.js';
+import { SATURATION_EVENT_TYPE } from './saturation.js';
 import { appManagerUserIds } from '../../../platform/lib/auth/appManagement.js';
 import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serializationFailure.js';
 
@@ -1137,6 +1138,9 @@ export async function endedAlarmEpisodeInstants(
  * wake schedule and the event reads share, for every kind of alarm.
  *   - a task alarm: {@link endedAlarmEpisodeInstants};
  *   - a dark-worker, lead-cadence or relaunch-stuck alarm (task-less): the `ended_at` of its own episode row (#2755, #2763, #5704);
+ *   - a saturation alarm: the `ended_at` of its `saturation_episodes` row (#7108: "the rule that ends an alarm's episode also
+ *     takes it out of effect, for every kind of alarm", cor:agt:050:20; #3819 slice 1 had left it out because the alarm
+ *     never climbs, which left it in effect for good);
  *   - any other alarm (a post-limit alarm, #2014): no episode condition, so never.
  * An alarm absent from the map has not had its episode end. Acknowledgement is not here: it is the reader's to
  * combine, and the wake pass has already excluded acknowledged alarms. Writers: {@link recordEndedEscalations} and {@link freezeEndedEscalation}.
@@ -1191,6 +1195,14 @@ export async function alarmEpisodeEnds(
     const over = await db.hostSweepEpisode.findMany({ where: { eventId: { in: sweepIds }, endedAt: { not: null } }, select: { eventId: true, endedAt: true } });
     for (const e of over) out.set(e.eventId, e.endedAt as Date);
   }
+  // #7108 (cor:agt:050:20): a saturation alarm's episode ends when `saturation_episodes` says so (the combination can be
+  // given work again, its outcome aged out, its last worker retired, its App gone). Acknowledging it still ends nothing
+  // (cor:agt:060:16): an acknowledgement only freezes an end that has already happened.
+  const saturationIds = alarms.filter((a) => a.type === SATURATION_EVENT_TYPE).map((a) => a.id);
+  if (saturationIds.length) {
+    const over = await db.saturationEpisode.findMany({ where: { eventId: { in: saturationIds }, endedAt: { not: null } }, select: { eventId: true, endedAt: true } });
+    for (const e of over) out.set(e.eventId, e.endedAt as Date);
+  }
   return out;
 }
 
@@ -1213,7 +1225,7 @@ export async function recordEndedEscalations(db: Db, now: Date): Promise<number>
       // re-asked every pass for ever.
       where: {
         severity: 'alarm', acknowledgedAt: null, escalationEnd: { is: null }, id: { gt: after },
-        type: { in: [...STALL_ALARM_TYPES, 'alarm.dark-worker', ...LEAD_CADENCE_EVENT_TYPES, 'alarm.stale-sweep', RELAUNCH_STUCK_EVENT_TYPE, 'alarm.host-delivery'] },
+        type: { in: [...STALL_ALARM_TYPES, 'alarm.dark-worker', ...LEAD_CADENCE_EVENT_TYPES, 'alarm.stale-sweep', RELAUNCH_STUCK_EVENT_TYPE, 'alarm.host-delivery', SATURATION_EVENT_TYPE] },
         app: { deletedAt: null, uninstalledAt: null },
       },
       select: { id: true, appId: true, taskId: true, type: true, episodeStart: true, createdAt: true },

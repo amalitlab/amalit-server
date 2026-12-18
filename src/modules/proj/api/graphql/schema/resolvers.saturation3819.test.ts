@@ -433,22 +433,27 @@ describe('#3819 slice 1 — acknowledgement (cor:agt:060:16, cor:agt:050:24)', (
     expect(await db.alarmEscalationEnd.count({ where: { eventId: alarm.id } })).toBe(0);
   });
 
-  it('acknowledging an alarm whose episode ENDED records no escalation end (chain-less: freezeEndedEscalation leaves it alone)', async () => {
+  // #7108 (cor:agt:050:20, "for every kind of alarm"): an ended episode ends the alarm's escalation, so it leaves effect.
+  // Slice 1 recorded no end for a saturation alarm, which kept it in effect for good. Acknowledging still ends nothing.
+  it('acknowledging an alarm whose episode ENDED freezes the escalation end at the episode\'s end (#7108); the row changes only in who and when', async () => {
     const alarm = await raised();
     await outcome(SERVER_MID, 'MATCHED', 0);
     await evaluate();
     expect(await open()).toEqual([]);
+    const ep = await db.saturationEpisode.findUniqueOrThrow({ where: { eventId: alarm.id }, select: { endedAt: true } });
     const before = await rowOf(alarm.id);
     await M.acknowledgeAlarm({}, { eventId: alarm.id }, ctx(adminId));
-    expect(await db.alarmEscalationEnd.count({ where: { eventId: alarm.id } })).toBe(0);
+    expect(await db.alarmEscalationEnd.findUnique({ where: { eventId: alarm.id }, select: { endedAt: true } })).toEqual({ endedAt: ep.endedAt });
     expect(withoutAck(await rowOf(alarm.id))).toEqual(withoutAck(before));
   });
 
-  it('an ended saturation episode is never recorded as an escalation end by the pass either', async () => {
+  it('the pass records an ended saturation episode as the alarm\'s escalation end (#7108), at the episode\'s end', async () => {
     const alarm = await raised();
     await outcome(SERVER_MID, 'MATCHED', 0);
     await taskStallTick(db, new Date());
-    expect(await db.alarmEscalationEnd.count({ where: { eventId: alarm.id } })).toBe(0);
+    const ep = await db.saturationEpisode.findUniqueOrThrow({ where: { eventId: alarm.id }, select: { endedAt: true } });
+    expect(ep.endedAt).not.toBeNull();
+    expect(await db.alarmEscalationEnd.findUnique({ where: { eventId: alarm.id }, select: { endedAt: true } })).toEqual({ endedAt: ep.endedAt });
   });
 
   it('a participant who does not manage the App is refused ALARM_NOT_IN_CHAIN and the row is unchanged', async () => {
