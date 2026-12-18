@@ -70,6 +70,17 @@ describe('#7149 the bus connect-failure line', () => {
     expectNoSecret(lines);
     expect(consoleError).not.toHaveBeenCalled();
   });
+
+  it('names a rejection that is not an Error by its type only', async () => {
+    const lines = capture();
+    vi.spyOn(NatsBusClient, 'connect').mockRejectedValue(`refused by ${SECRET_URL}`);
+    process.env.NATS_URL = SECRET_URL;
+
+    expect(await getBusClient()).toBeNull();
+
+    expect(lines).toEqual([expect.objectContaining({ event: 'bus.connect_failed', err: { thrown: 'string' } })]);
+    expectNoSecret(lines);
+  });
 });
 
 describe('#7149 natsHostsOf', () => {

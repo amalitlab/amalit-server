@@ -2288,14 +2288,11 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // features fall back to their DB-backed sweep loops — absence of a broker
   // never breaks boot or the API. Boot only establishes + logs the
   // connection; consumers are started by their features (the spec-039
-  // webimport worker lands in Phase 4).
+  // webimport worker lands in Phase 4). getBusClient() writes the
+  // bus.connected or bus.connect_failed line itself, with the host only
+  // (#7149: NATS_URL may carry credentials).
   if (process.env.NODE_ENV !== 'test' && process.env.NATS_URL) {
-    void getBusClient().then((bus) => {
-      if (bus) {
-        console.log(`[bus] connected to NATS at ${process.env.NATS_URL}`);
-      }
-      // The unreachable-broker case already logged inside getBusClient().
-    });
+    void getBusClient();
   }
 
   // Sentry — must be the last middleware, after every route/controller is
