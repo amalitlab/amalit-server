@@ -13,7 +13,10 @@
  * - The per-worker rows (roster, wake poll, delivery-batch read, acknowledgement) are measured again after MORE_WORKERS
  *   workers join. Their count may not change with the number of workers unless the row states a slope (operations per
  *   added worker) in its `per_worker` column, and a slope may only fall like a count (Logan, team chat #189586). That is
- *   the class of #7050 and #7106.
+ *   the class of #7050 and #7106. Slopes are compared as whole operations over MORE_WORKERS workers, so the two-decimal
+ *   rounding of the file never decides a rise or a fall. A count that falls as workers join fails without a slope row.
+ * - `pnpm dbops:lower` writes the file only from a clean run: no rise and no other problem (a NONDETERMINISTIC count
+ *   must never become the baseline).
  *
  * This file is left out of the default suite (vitest.config.ts) and runs in its own workflow (db-ops-budget.yml):
  * `pnpm test:dbops`. Whether that check is required is the project lead's decision, not this file's.
@@ -45,12 +48,15 @@ function readBaseline(): Map<Key, Row> {
     const [request, caller, step, ops, perWorker] = line.split('\t');
     if (!request || !caller || !step || ops === undefined || perWorker === undefined) throw new Error(`${BASELINE}: malformed row ${JSON.stringify(line)}`);
     const row = { request, caller, step, ops: Number(ops), perWorker: perWorker === '-' ? null : Number(perWorker) };
-    if (!Number.isInteger(row.ops) || (row.perWorker !== null && !(row.perWorker > 0))) throw new Error(`${BASELINE}: bad number in ${JSON.stringify(line)}`);
+    if (!Number.isInteger(row.ops) || row.ops < 0 || (row.perWorker !== null && !(row.perWorker > 0))) throw new Error(`${BASELINE}: bad number in ${JSON.stringify(line)}`);
+    if (rows.has(keyOf(row))) throw new Error(`${BASELINE}: duplicate row ${JSON.stringify(keyOf(row))}`);
     rows.set(keyOf(row), row);
   }
   return rows;
 }
 
+/** A slope as the whole number of operations it adds over MORE_WORKERS workers: what the comparisons use. */
+const addedOps = (s: number | null) => Math.round((s ?? 0) * MORE_WORKERS);
 const formatSlope = (s: number | null) => (s === null ? '-' : String(Math.round(s * 100) / 100));
 const tsv = (r: Row) => `${keyOf(r)}\t${r.ops}\t${formatSlope(r.perWorker)}`;
 
@@ -113,20 +119,24 @@ describe('#7101 database operations of the common requests', () => {
       const stored = baseline.get(key);
       if (!stored) { problems.push(`NO BASELINE ROW\t${tsv(now)}`); continue; }
       if (now.ops > stored.ops) rises.push(`${key}\t${stored.ops} -> ${now.ops}`);
-      const slopeNow = now.perWorker ?? 0;
-      const slopeStored = stored.perWorker ?? 0;
-      if (slopeNow !== 0 && stored.perWorker === null) rises.push(`${key}\tgrows with the workers: ${formatSlope(slopeNow)} per added worker (from ${WORKERS} to ${WORKERS + MORE_WORKERS}), the row says it does not`);
-      else if (slopeNow > slopeStored) rises.push(`${key}\tper worker ${formatSlope(slopeStored)} -> ${formatSlope(slopeNow)}`);
-      if (now.ops < stored.ops || slopeNow < slopeStored) falls.push(now);
+      const addedNow = addedOps(now.perWorker);
+      const addedStored = addedOps(stored.perWorker);
+      const workers = `from ${WORKERS} to ${WORKERS + MORE_WORKERS} workers`;
+      if (addedNow < 0) problems.push(`FALLS WITH THE WORKERS\t${key}\t${formatSlope(now.perWorker)} per added worker (${workers}); a slope row must be positive`);
+      else if (addedNow > 0 && stored.perWorker === null) rises.push(`${key}\tgrows with the workers: ${formatSlope(now.perWorker)} per added worker (${workers}), the row says it does not`);
+      else if (addedNow > addedStored) rises.push(`${key}\tper worker ${formatSlope(stored.perWorker)} -> ${formatSlope(now.perWorker)}`);
+      if (now.ops < stored.ops || (addedNow >= 0 && addedNow < addedStored)) falls.push(now);
     }
     // `pnpm dbops:lower` removes such a row, as check-boundaries --lower removes the row of a file that is gone.
     if (!LOWER) for (const key of baseline.keys()) if (!measured.has(key)) problems.push(`ROW NOT MEASURED\t${key}\t(pnpm dbops:lower removes it)`);
 
-    if (LOWER) {
+    if (LOWER && (rises.length || problems.length)) {
+      problems.push('BASELINE NOT WRITTEN\tpnpm dbops:lower writes only from a run with no rise and no other problem');
+    } else if (LOWER) {
       const fell = new Map(falls.map((r) => [keyOf(r), r]));
       writeBaseline([...baseline.values()].filter((r) => measured.has(keyOf(r))).map((r) => {
         const now = fell.get(keyOf(r));
-        return now ? { ...r, ops: Math.min(r.ops, now.ops), perWorker: now.perWorker === null ? null : Math.min(r.perWorker ?? Infinity, now.perWorker) } : r;
+        return now ? { ...r, ops: Math.min(r.ops, now.ops), perWorker: addedOps(now.perWorker) === 0 ? null : Math.min(r.perWorker ?? Infinity, now.perWorker!) } : r;
       }));
     }
 
