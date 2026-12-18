@@ -329,8 +329,13 @@ async function eligibleMessagesOfChannel(db: Context['db'], channelId: string, r
   const tokens = [...new Set(readers.map((r) => r.token))];
   // Token -> [[reader, lo], ...]: a mention finds its readers by one key lookup per row, with no join for the planner to
   // misjudge (a materialized CTE is estimated at a row or two, and a join planned on that ran 2 s at 130 workers).
-  const readersByToken: Record<string, Array<[number, number]>> = {};
-  probes.forEach((r) => { (readersByToken[r.tokens[0]!] ??= []).push([r.i, r.lo]); });
+  // A Map, not a plain object: a token is a worker's name, and 'constructor' is a key every plain object already has.
+  const readersByToken = new Map<string, Array<[number, number]>>();
+  probes.forEach((r) => {
+    const list = readersByToken.get(r.tokens[0]!) ?? [];
+    list.push([r.i, r.lo]);
+    readersByToken.set(r.tokens[0]!, list);
+  });
   const rows = await db.$queryRaw<WalkRow[]>(Prisma.sql`
     WITH p AS MATERIALIZED (
       SELECT x.i, x.lo, x.author::jsonb AS author, x.tokens FROM jsonb_to_recordset(${JSON.stringify(probes)}::jsonb) AS x(i int, lo int, author text, tokens text[])),
@@ -341,7 +346,7 @@ async function eligibleMessagesOfChannel(db: Context['db'], channelId: string, r
     pairs AS (
       SELECT (r.v ->> 0)::int AS i, m.id FROM m
         CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(m.data -> 'mentions') = 'array' THEN m.data -> 'mentions' ELSE '[]'::jsonb END) AS t(k)
-        CROSS JOIN LATERAL jsonb_array_elements(${JSON.stringify(readersByToken)}::jsonb -> t.k) AS r(v)
+        CROSS JOIN LATERAL jsonb_array_elements(${JSON.stringify(Object.fromEntries(readersByToken))}::jsonb -> t.k) AS r(v)
       WHERE m.seq > (r.v ->> 1)::int
       UNION
       SELECT p.i, m.id FROM m JOIN p ON m.seq > p.lo WHERE (m.data -> 'broadcastWakes') = 'true'::jsonb),
