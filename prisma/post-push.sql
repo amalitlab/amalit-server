@@ -1291,5 +1291,17 @@ COMMIT;
 -- 20261216010000_pii_access_app_owners.
 \ir pii-access-app-owner-invariants.sql
 
+-- #7169: the mention keys of every live team-chat message: the triggers, then a refill no node write can fall into.
+-- One DO block, so one transaction, with no COMMIT of its own (the #5078 test reads its fill up to the file's last COMMIT).
+\ir chat-message-mention-key-invariants.sql
+DO $mention_key_refill$
+BEGIN
+  LOCK TABLE nodes IN SHARE ROW EXCLUSIVE MODE;
+  DELETE FROM chat_message_mention_keys;
+  INSERT INTO chat_message_mention_keys (channel_id, key, seq, node_id)
+    SELECT n.message_channel_id, k, n.seq, n.id FROM nodes n CROSS JOIN LATERAL hadron_chat_message_mention_keys_of(n.data) k
+    WHERE n.node_type = 'chat-message' AND n.message_channel_id IS NOT NULL AND n.seq IS NOT NULL AND n.deleted_at IS NULL;
+END $mention_key_refill$;
+
 -- #5096: pin every guard function's search path; LAST, after every file above that (re)creates a function.
 \ir guard-search-path-invariants.sql
