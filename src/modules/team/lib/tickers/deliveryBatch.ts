@@ -354,7 +354,8 @@ async function eligibleMessagesOfChannel(db: Context['db'], channelId: string, r
       SELECT p.i, n.id, n.seq, n.created_at, row_number() OVER (PARTITION BY p.i ORDER BY n.seq) AS nth,
         MIN(n.created_at) OVER (PARTITION BY p.i) AS oldest_posted_at, COUNT(*) OVER (PARTITION BY p.i) AS total_eligible
       FROM pairs JOIN p ON p.i = pairs.i JOIN m n ON n.id = pairs.id
-      WHERE ${reachedSql(Prisma.sql`n.data`, Prisma.sql`p.author`, Prisma.sql`p.tokens`)})
+      -- Each reader's own lo again, so the judge alone keeps a reader to its own window, whatever the pairs let through.
+      WHERE n.seq > p.lo AND ${reachedSql(Prisma.sql`n.data`, Prisma.sql`p.author`, Prisma.sql`p.tokens`)})
     SELECT h.i, h.seq::int AS seq, x.content, x.data, h.created_at, h.oldest_posted_at, h.total_eligible
     FROM hits h JOIN nodes x ON x.id = h.id
     WHERE h.nth <= ${ELIGIBLE_READ_LIMIT}
