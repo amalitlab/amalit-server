@@ -484,6 +484,16 @@ export type EventSubscription = { types: readonly string[]; since: Date; tag: st
  * - The filters are the ticker's own and all that are set must match: the task carries the tag; the task's CURRENT assignee holds
  *   the role (case-insensitive). With no assignee a role filter matches nothing.
  * - The nudge is built from the task's title and handle and the event TYPE only, never the event's payload. Delivery acknowledges nothing.
+ *
+ * #7160: the event scan is bounded by three constants, each implied by a predicate that stays, so the answer is unchanged: the
+ * spec's earliest `since` and, on a later page, the cursor's `created_at` (both index bounds on `(app_id, created_at)`), and the
+ * union of the spec's types (a filter at the scan). Without them `w.since` is only a join filter and the types a semi join, so
+ * every poll read the App's whole event history (920 ms on a production-shaped copy). One scan for all subscribers, not one
+ * per subscriber: a LATERAL per spec row lost to this from about ten subscribers on (figures in
+ * https://github.com/hadron-memory/hadron-server/issues/7160#issuecomment-7827086600). The kept `w.since` and `w.types`
+ * predicates decide the answer; the constants only narrow the scan, and a cursor `at` rounded down could only lower its bound.
+ * Still read on each poll: delivered events of a subscribed type since the earliest `since`, which grows with a subscription's
+ * age (bounding by the delivered set is #7160's step 4, not built).
  */
 export async function pendingSubscribedEventWakes(
   db: Db, appId: string, workers: Array<{ workerId: string; subscriptions: EventSubscription[] }>,
@@ -503,6 +513,8 @@ export async function pendingSubscribedEventWakes(
     })
     .filter((w) => w.types.length > 0 && w.since !== null);
   if (spec.length === 0) return out;
+  const earliestSince = new Date(Math.min(...spec.map((w) => Date.parse(w.since!))));
+  const anyType = [...new Set(spec.flatMap((w) => w.types))];
 
   type Row = { workerId: string; eventId: string; type: string; taskId: string; title: string; handle: string; at: Date };
   let after: { at: Date; eventId: string; workerId: string } | null = null;
@@ -511,7 +523,10 @@ export async function pendingSubscribedEventWakes(
       SELECT w.worker_id AS "workerId", e.id AS "eventId", e.type, t.id AS "taskId", t.title, t.handle, e.created_at AS at
       FROM jsonb_to_recordset(${JSON.stringify(spec)}::jsonb) AS w(worker_id text, types jsonb, since timestamp, subs jsonb)
       JOIN workers ww ON ww.id = w.worker_id AND ww.app_id = ${appId} AND ww.retired_at IS NULL
-      JOIN agent_team_events e ON e.app_id = ${appId} AND e.created_at >= w.since
+      JOIN agent_team_events e ON e.app_id = ${appId}
+           AND e.created_at >= ${toNaiveUtc(after === null ? earliestSince : after.at)}::timestamp
+           AND e.type = ANY (${anyType}::text[])
+           AND e.created_at >= w.since
            AND e.type IN (SELECT jsonb_array_elements_text(w.types))
       JOIN agent_tasks t ON t.id = e.task_id AND t.app_id = e.app_id
       LEFT JOIN workers aw ON aw.id = t.assignee_worker_id AND aw.app_id = t.app_id
