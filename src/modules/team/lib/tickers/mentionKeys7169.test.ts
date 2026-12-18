@@ -8,7 +8,9 @@
  * loudly when the triggers are not live. That the search returns what the walk returns is pinned in
  * src/modules/team/lib/agentTasks/stallPassCost7092.test.ts.
  */
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { Client } from 'pg';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -51,14 +53,21 @@ async function table(): Promise<string[]> {
 }
 
 /**
+ * A key as the table stores it: the value itself up to 512 bytes, its md5 beyond that, so that no value a message can carry
+ * makes a key too long for the btree (about 2.7 kB) and fails the message's own write (blind seat on #7181).
+ */
+const key = (kind: 't' | 'w', v: string): string =>
+  Buffer.byteLength(v, 'utf8') <= 512 ? `${kind}:${v}` : `${kind}#${createHash('md5').update(v, 'utf8').digest('hex')}`;
+
+/**
  * The keys of a stored envelope, written from the wake engine's predicate (`probeMatches` in dueWakes.ts and
  * `mentionReachSql`), not from the SQL function under test: a string mention; a team tag's worker; a broadcast.
  */
 function keysOf(d: Record<string, unknown>): string[] {
   const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
   const v1 = d.teamTagsVersion === 1;
-  const out = new Set<string>(strings(d.mentions).map((t) => `t:${t}`));
-  if (v1 && Array.isArray(d.teamBroadcastWorkerIds)) for (const w of strings(d.teamBroadcastWorkerIds)) out.add(`w:${w}`);
+  const out = new Set<string>(strings(d.mentions).map((t) => key('t', t)));
+  if (v1 && Array.isArray(d.teamBroadcastWorkerIds)) for (const w of strings(d.teamBroadcastWorkerIds)) out.add(key('w', w));
   if (Array.isArray(d.mentions)) {
     const m = strings(d.mentions);
     if (v1) {
@@ -134,6 +143,21 @@ describe('#7169 — the mention keys stay exact', () => {
     for (const k of ['w:wd', 'w:we', 't:w4', 't:w5', 't:4']) expect(rows.some((r) => r.endsWith(` ${k}`))).toBe(false);
   });
 
+  it('for a mention and a team-tag worker of any length: a long one is keyed by its md5, and the write goes through', async () => {
+    const a = await makeChannel('a');
+    // Incompressible, as a real token can be: a btree compresses a long repeated string under its limit.
+    const long = Array.from({ length: 94 }, (_, i) => createHash('md5').update(String(i)).digest('hex')).join('');
+    const wide = 'é'.repeat(300); // 600 bytes in 300 characters: the bound is in bytes
+    const edge = 'y'.repeat(512);
+    await post(a, { mentions: [long, wide, edge, 'w0'] });
+    await post(a, { mentions: [], teamTagsVersion: 1, teamBroadcastWorkerIds: [long, 'wa'] });
+    const rows = await table();
+    expect(rows).toEqual(await expected());
+    for (const k of [key('t', long), key('t', wide), `t:${edge}`, 't:w0', key('w', long), 'w:wa']) expect(rows.some((r) => r.endsWith(` ${k}`))).toBe(true);
+    expect(key('t', long)).toMatch(/^t#[0-9a-f]{32}$/);
+    expect(key('t', wide)).toMatch(/^t#[0-9a-f]{32}$/);
+  });
+
   it('an encrypted channel has no keys', async () => {
     const e = await makeChannel('e');
     const info = { id: e.memoryId, isEncrypted: true };
@@ -144,7 +168,10 @@ describe('#7169 — the mention keys stay exact', () => {
     await post(e, sealed({ mentions: [], teamTagsVersion: 1, teamBroadcastWorkerIds: ['wa'] }));
     expect(JSON.stringify(await db.node.findMany({ where: { messageChannelId: e.id }, select: { data: true } }))).not.toContain('w0');
     expect(await db.node.count({ where: { messageChannelId: e.id } })).toBeGreaterThan(1);
-    expect(await table()).toEqual([]);
+    // The control: the same envelope in a plaintext channel has its keys, so an empty table above is not triggers that never ran.
+    const plain = await makeChannel('plain');
+    const twin = await post(plain, { mentions: ['w0', 'all'], broadcastWakes: true });
+    expect(await table()).toEqual(['b:immediate', 'b:mention', 't:all', 't:w0'].map((k) => `${plain.id} ${twin.seq} ${twin.id} ${k}`));
   });
 
   it('only a chat message fires the triggers: each one has a WHEN clause on its node type', async () => {
@@ -166,7 +193,30 @@ describe('#7169 — the mention keys stay exact', () => {
     expect(fill).toBeGreaterThan(migration.indexOf(invariants) + invariants.length - 1);
     expect(migration.match(/INSERT INTO chat_message_mention_keys/g)).toHaveLength(1);
     expect(migration).not.toMatch(/[│─╭╮╰╯]/);
+    // A busy nodes table defers the migration to the next boot (HDPRF, #3770), as #6254's migration does, instead of
+    // queueing every node write behind a lock that waits.
+    const timeout = migration.indexOf("SET LOCAL lock_timeout = '10s';");
+    expect(timeout).toBeGreaterThan(0);
+    expect(timeout).toBeLessThan(lock);
+    expect(migration.slice(lock)).toMatch(/^LOCK TABLE nodes IN SHARE ROW EXCLUSIVE MODE;\s*EXCEPTION\s+WHEN lock_not_available OR deadlock_detected THEN\s+RAISE EXCEPTION [^;]*USING ERRCODE = 'HDPRF'/);
     expect(sql('post-push.sql')).toContain('\\ir chat-message-mention-key-invariants.sql');
+  });
+
+  it('takes no lock on nodes stronger than the SHARE ROW EXCLUSIVE its fill holds: readers of nodes never wait for it', async () => {
+    // DROP TRIGGER takes ACCESS EXCLUSIVE, which would block every read of nodes until the fill commits (blind seat on #7181).
+    const invariants = readFileSync(new URL('../../../../../prisma/chat-message-mention-key-invariants.sql', import.meta.url), 'utf8');
+    const client = new Client({ connectionString: process.env.DATABASE_URL });
+    await client.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(invariants);
+      const { rows } = await client.query<{ mode: string }>(
+        `SELECT mode FROM pg_locks WHERE locktype = 'relation' AND relation = 'public.nodes'::regclass AND pid = pg_backend_pid() ORDER BY mode`);
+      expect(rows.map((r) => r.mode)).toEqual(['ShareRowExclusiveLock']);
+    } finally {
+      await client.query('ROLLBACK');
+      await client.end();
+    }
   });
 });
 
@@ -245,6 +295,17 @@ describe('#7169 — the mention search', () => {
     expect(large.rows).toBeLessThan(50);
   }, 60_000);
 
+  it('finds the mention of a worker whose token is longer than a key holds, through the keys', async () => {
+    const { app, ids, channel } = await chat(1);
+    // Over the 512 bytes a key holds as it is, under the btree limit that keeps a worker's name (workers_app_name_uniq).
+    const name = `W${Array.from({ length: 22 }, (_, i) => createHash('md5').update(String(i)).digest('hex')).join('')}`;
+    await db.worker.update({ where: { id: ids[0]! }, data: { name } });
+    for (let i = 0; i < 8; i++) await post(channel, { mentions: ['someone-else'] });
+    await post(channel, { mentions: [name.toLowerCase()] });
+    expect(await table()).toContainEqual(expect.stringMatching(/ t#[0-9a-f]{32}$/));
+    expect((await preview(db, app, ids)).wakes.map((w) => w.workerId)).toEqual([ids[0]]);
+  });
+
   it('fails loudly, and never walks instead, when the triggers that keep the keys are not live', async () => {
     const { app, ids, channel } = await chat(2);
     for (let i = 0; i < 8; i++) await post(channel, { mentions: ['someone-else'] });
@@ -255,6 +316,13 @@ describe('#7169 — the mention search', () => {
       await expect(preview(db, app, ids)).rejects.toThrow(/MENTION_KEYS_NOT_LIVE/);
     } finally {
       await db.$executeRawUnsafe('ALTER TABLE nodes ENABLE TRIGGER chat_message_mention_keys_update');
+    }
+    // A trigger enabled for replicas only does not fire in an ordinary session: it is not live either.
+    await db.$executeRawUnsafe('ALTER TABLE nodes ENABLE REPLICA TRIGGER chat_message_mention_keys_insert');
+    try {
+      await expect(preview(db, app, ids)).rejects.toThrow(/MENTION_KEYS_NOT_LIVE: .*chat_message_mention_keys_insert/);
+    } finally {
+      await db.$executeRawUnsafe('ALTER TABLE nodes ENABLE TRIGGER chat_message_mention_keys_insert');
     }
     await db.$executeRawUnsafe('ALTER TABLE chat_message_mention_keys RENAME TO chat_message_mention_keys_gone');
     try {
