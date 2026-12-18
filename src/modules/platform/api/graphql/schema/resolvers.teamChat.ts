@@ -1702,8 +1702,7 @@ async function readChannelRoot(
     return { items, total };
   };
 
-  // The keyed statements carry no envelope filter and no reply exclusion; such a read keeps the prefix read.
-  const key = envelopeFilters.length === 0 && replyToSeq == null ? chatIndexKey(root.loc) : null;
+  const key = plainReadKey(root.loc, envelopeFilters.length > 0, replyToSeq);
   if (key === null) {
     const total = await ctx.db.node.count({ where });
     if (take === 0) return { items: [], total };
@@ -1752,6 +1751,15 @@ async function readChannelRoot(
 
 /** #7158: how often a keyed page is selected again when a row left between its two statements. */
 const KEYED_PAGE_ATTEMPTS = 3;
+
+/**
+ * #7158 — the key a plain read is served by, or null for the prefix read: the keyed statements carry no envelope filter
+ * (reply, team tags) and no reply exclusion (`NOT seq = replyToSeq`), so a read with either keeps the prefix read. Today
+ * a reply read always carries an envelope filter or takes the filtered branch; this does not rely on it.
+ */
+export function plainReadKey(rootLoc: string, envelopeFiltered: boolean, replyToSeq: number | null | undefined): string | null {
+  return !envelopeFiltered && replyToSeq == null ? chatIndexKey(rootLoc) : null;
+}
 
 /**
  * #7158 — the chat key `rootLoc`'s messages carry in the #992 unique index (`nodes_chat_message_seq_unique_idx`, on

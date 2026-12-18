@@ -249,6 +249,34 @@ describe('#7158 cost of the head read', () => {
   });
 });
 
+describe('#7158 a root the key cannot serve keeps the prefix read', () => {
+  it('a pre-guard Channel at a loc with a messages segment reads its own messages', async () => {
+    // refuseReservedChatAddressSegment forbids this address today; a row from before the guard can still hold it.
+    const root = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'old:messages', name: 'old', nodeType: 'chat', data: {} }, select: { id: true } });
+    const old = await db.channel.create({ data: { memoryId: memory.id, loc: 'old:messages', name: 'old', chatRootNodeId: root.id, lastSeq: 3 }, select: { id: true } });
+    await db.node.createMany({ data: [1, 2, 3].map((seq) => ({
+      id: generateId(), memoryId: memory.id, loc: `old:messages:messages:00${seq}-k`, name: String(seq), nodeType: 'chat-message', seq,
+      messageChannelId: old.id, content: `old ${seq}`, data: { authorName: 'Ada', mentions: [] },
+    })) });
+    for (const info of [WITH_TOTAL, ITEMS_ONLY]) {
+      const head = await Q.channelMessages({}, { channelRef: old.id, beforeSeq: 2147483647, limit: 1, advanceReadState: false }, ctx(user.id), info);
+      expect(head.items.map((m: { body: string }) => m.body)).toEqual(['old 3']);
+      const all = await Q.channelMessages({}, { channelRef: old.id, sinceSeq: 0, advanceReadState: false }, ctx(user.id), info);
+      expect(all.items.map((m: { body: string }) => m.body)).toEqual(['old 1', 'old 2', 'old 3']);
+    }
+  });
+});
+
+describe('#7158 plainReadKey', () => {
+  it('keys only an unfiltered read without a reply exclusion', () => {
+    expect(teamChat.plainReadKey('chats:team', false, null)).toBe('chats:team');
+    expect(teamChat.plainReadKey('chats:team', false, undefined)).toBe('chats:team');
+    expect(teamChat.plainReadKey('chats:team', true, null)).toBeNull();
+    expect(teamChat.plainReadKey('chats:team', false, 4)).toBeNull();
+    expect(teamChat.plainReadKey('chats:messages', false, null)).toBeNull();
+  });
+});
+
 describe('#7158 chatIndexKey', () => {
   it.each([
     ['chats:team', 'chats:team'],
