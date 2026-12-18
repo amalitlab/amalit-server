@@ -838,6 +838,7 @@ src/modules/core/api/graphql/schema/resolvers.edgeOrder2967.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.edgeReads79.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.edgeResolution.test.ts	core
 src/modules/platform/test/integration/resolvers.effectiveRace1885.test.ts	platform
+src/modules/platform/test/integration/findNodesEffectivePage1885.test.ts	platform
 src/modules/platform/test/integration/resolvers.effectiveSystemMemory1885.test.ts	platform
 src/modules/core/api/graphql/schema/resolvers.embeddingState.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.encryptHeaderFaults3450.test.ts	core
