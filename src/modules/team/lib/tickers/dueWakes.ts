@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { resolveRoleAgentTickers } from './roleAgentSubscriptions.js';
 import { mentionReach, mentionReachSql, reachEnvelopeOf } from '../../../platform/lib/mentionReach.js';
 import { enrichTickWakes } from './tickActions.js';
@@ -67,11 +68,11 @@ import { pendingTaskWakes, pendingSubscribedAlarmWakes, pendingSubscribedEventWa
 export const WAKE_SCAN_ROWS_PER_CHANNEL = 5_000;
 export const WAKE_SCAN_MAX_ROWS_PER_CHANNEL = 50_000;
 /**
- * From this many mention searches on, one channel is walked once for all of them — see `searchMessages`. Over 188,000
- * messages a search takes about 80 ms and the walk about 700 (#7092). A read for one worker has at most two.
+ * #7169: how a channel's mention searches find their rows. `index` (always, outside tests) reads the mention keys
+ * (`chat_message_mention_keys`); `walk` searches each watcher on its own by walking the channel from its position, and is
+ * kept as the reference the index must equal (src/modules/team/lib/agentTasks/stallPassCost7092.test.ts).
  */
-export const WAKE_SCAN_WALK_ONCE_FROM = 8;
-type WakeScan = { pageRows: number; maxRows: number; walkOnceFrom?: number };
+type WakeScan = { pageRows: number; maxRows: number; mentionSearch?: 'index' | 'walk' };
 export const DUE_WAKES_PAGE_DEFAULT = 20;
 export const DUE_WAKES_PAGE_MAX = 200;
 /**
@@ -324,46 +325,75 @@ const probeMatches = Prisma.sql`(
       OR (jsonb_exists_any(n.data->'mentions', ${[...BROADCAST]}::text[]) AND (p.by = 'mention' OR (n.data->>'broadcastWakes') = 'true'))) END)`;
 
 /**
- * Each probe's own first `perProbe` messages of a plaintext channel, together, each message once. Two forms, one answer:
- *   - a search per probe walks the channel from that probe's position until it has its rows. A probe nothing mentions
- *     walks to the head, so the rows walked grow with the number of probes times the backlog (18 s for 258 of them over
- *     183,000 messages);
- *   - from `walkOnceFrom` mention probes on, the channel is walked once for all of them: the messages that mention
- *     anyone are joined to the probes by token, and the same predicate and limit are applied to the pairs.
- * An `any` probe is always searched on its own: it has its rows within the first few it reads.
+ * #7169: the names of the triggers on `nodes` that keep `chat_message_mention_keys` (prisma/chat-message-mention-key-invariants.sql).
+ * The search trusts the keys only while all three are live; see {@link assertMentionKeysLive}.
  */
-async function searchMessages(db: Context['db'], channelId: string, head: number, probes: Probe[], perProbe: number, walkOnceFrom: number): Promise<RoutedMessage[]> {
-  const p = Prisma.sql`p AS MATERIALIZED (
-    SELECT row_number() OVER () AS i, x.* FROM jsonb_to_recordset(${JSON.stringify(probes)}::jsonb) AS x("from" int, "workerId" text, tokens text[], by text))`;
-  const each = Prisma.sql`
-    SELECT h.* FROM p CROSS JOIN LATERAL (
+export const MENTION_KEY_TRIGGERS = ['chat_message_mention_keys_delete', 'chat_message_mention_keys_insert', 'chat_message_mention_keys_update'] as const;
+
+/**
+ * #7169: refuse to search the mention keys unless the triggers that keep them are present and fire in an ordinary session
+ * (`tgenabled` O or A; a trigger enabled for replicas only, R, does not). A key table that missed a write would hide a
+ * mention without a trace, so a read never falls back to the walk or answers from it: it fails, naming the triggers. A
+ * missing table fails on its own, in the search. The table is filled in the transaction that creates the triggers (the
+ * migration, and post-push.sql's refill), so live triggers mean a filled table.
+ */
+async function assertMentionKeysLive(db: Context['db']): Promise<void> {
+  const live = await db.$queryRaw<{ tgname: string }[]>(Prisma.sql`
+    SELECT tgname FROM pg_trigger WHERE tgrelid = 'public.nodes'::regclass AND tgname IN (${Prisma.join([...MENTION_KEY_TRIGGERS])}) AND tgenabled IN ('O', 'A')`);
+  if (live.length !== MENTION_KEY_TRIGGERS.length) {
+    const have = new Set(live.map((t) => t.tgname));
+    throw new Error(`MENTION_KEYS_NOT_LIVE: the triggers on nodes that keep chat_message_mention_keys are missing or disabled (${MENTION_KEY_TRIGGERS.filter((t) => !have.has(t)).join(', ')}); the wake read refuses rather than miss a mention`);
+  }
+}
+
+/**
+ * #7169: a t: or w: key as the table stores it (`hadron_chat_message_mention_key` in
+ * prisma/chat-message-mention-key-invariants.sql): the value up to 512 bytes, its md5 beyond, so no value makes a key too
+ * long for the btree and fails a message's write. The bound is in UTF-8 bytes on both sides (the database is UTF-8).
+ */
+export const mentionKeyOf = (kind: 't' | 'w', v: string): string =>
+  Buffer.byteLength(v, 'utf8') <= 512 ? `${kind}:${v}` : `${kind}#${createHash('md5').update(v, 'utf8').digest('hex')}`;
+
+/** #7169: the mention keys a probe reads, one per way a message can reach it that way (prisma/chat-message-mention-key-invariants.sql). */
+const keysOfProbe = (p: Probe): string[] => [...p.tokens.map((t) => mentionKeyOf('t', t)), mentionKeyOf('w', p.workerId), p.by === 'immediate' ? 'b:immediate' : 'b:mention'];
+
+/**
+ * Each probe's own first `perProbe` messages of a plaintext channel, together, each message once.
+ *   - An `any` probe walks the channel from its position: any message not its own reaches it, so it has its rows within
+ *     the first few it reads.
+ *   - A mention probe (#7169) reads the mention keys: for each of its keys, the first `perProbe` rows past its position
+ *     that the whole predicate (`probeMatches`) admits, then the first `perProbe` of those together. A message among the
+ *     probe's first `perProbe` has fewer than `perProbe` before it under any of its keys, so this is exactly what the walk
+ *     finds, and it reads no more than that plus the probe's own posts. A watcher nobody mentions costs an index probe, where
+ *     the walk read the channel from its position to the head (178,048 rows for 5,678 on a production-sized copy).
+ * `mentionSearch: 'walk'` walks for the mention probes too; it is the reference the tests compare the index with.
+ */
+async function searchMessages(db: Context['db'], channelId: string, head: number, probes: Probe[], perProbe: number, mentionSearch: 'index' | 'walk'): Promise<RoutedMessage[]> {
+  const viaKeys = mentionSearch === 'index' ? probes.filter((x) => x.by !== 'any') : [];
+  if (viaKeys.length > 0) await assertMentionKeysLive(db);
+  const walked = mentionSearch === 'index' ? probes.filter((x) => x.by === 'any') : probes;
+  const recordset = (list: Probe[]) => Prisma.sql`SELECT row_number() OVER () AS i, x.* FROM jsonb_to_recordset(${JSON.stringify(list.map((x) => ({ ...x, keys: keysOfProbe(x) })))}::jsonb)
+      AS x("from" int, "workerId" text, tokens text[], by text, keys text[])`;
+  const parts: Prisma.Sql[] = [];
+  if (walked.length > 0) parts.push(Prisma.sql`
+    SELECT h.* FROM (${recordset(walked)}) p CROSS JOIN LATERAL (
       SELECT ${plainColumns} FROM nodes n WHERE ${inChannel(channelId, head)} AND n.seq > p."from" AND ${probeMatches}
-      ORDER BY n.message_channel_id, n.seq LIMIT ${perProbe}) h`;
-  const listOf = (field: Prisma.Sql) => Prisma.sql`jsonb_array_elements_text(CASE WHEN jsonb_typeof(${field}) = 'array' THEN ${field} ELSE '[]'::jsonb END)`;
-  const once = Prisma.sql`
-    WITH ${p},
-    keys AS MATERIALIZED (
-      SELECT i, "from", unnest(tokens || ${[...BROADCAST]}::text[]) AS k FROM p WHERE by <> 'any'
-      UNION SELECT i, "from", 'worker:' || "workerId" FROM p WHERE by <> 'any'),
-    m AS MATERIALIZED (
-      SELECT n.id, n.seq, n.created_at, jsonb_build_object('authorWorkerId', n.data->'authorWorkerId', 'mentions', n.data->'mentions', 'broadcastWakes', n.data->'broadcastWakes', 'managerPost', n.data->'managerPost', 'teamTagsVersion', n.data->'teamTagsVersion', 'teamBroadcastWorkerIds', n.data->'teamBroadcastWorkerIds') AS data
-      FROM nodes n WHERE ${inChannel(channelId, head)} AND n.seq > (SELECT min("from") FROM p WHERE by <> 'any')
-        AND ((jsonb_typeof(n.data->'mentions') = 'array' AND n.data->'mentions' <> '[]'::jsonb) OR jsonb_typeof(n.data->'teamBroadcastWorkerIds') = 'array')),
-    pairs AS MATERIALIZED (
-      SELECT DISTINCT keys.i, m.id FROM m CROSS JOIN LATERAL (
-        SELECT ${listOf(Prisma.sql`m.data->'mentions'`)} AS k
-        UNION ALL SELECT 'worker:' || ${listOf(Prisma.sql`m.data->'teamBroadcastWorkerIds'`)}) e
-      JOIN keys ON keys.k = e.k AND m.seq > keys."from"),
-    hits AS (
-      SELECT n.id, row_number() OVER (PARTITION BY p.i ORDER BY n.seq) AS nth
-      FROM pairs JOIN p ON p.i = pairs.i JOIN m n ON n.id = pairs.id WHERE n.seq > p."from" AND ${probeMatches})
-    SELECT DISTINCT ON (q.seq, q.id) q.* FROM (
-      SELECT ${plainColumns} FROM m n WHERE n.id IN (SELECT id FROM hits WHERE nth <= ${perProbe})
-      UNION ALL ${each} WHERE p.by = 'any') q
-    ORDER BY q.seq, q.id`;
-  const rows = await db.$queryRaw<PlainRow[]>(probes.filter((x) => x.by !== 'any').length >= walkOnceFrom
-    ? once
-    : Prisma.sql`WITH ${p} SELECT DISTINCT ON (q.seq, q.id) q.* FROM (${each}) q ORDER BY q.seq, q.id`);
+      ORDER BY n.message_channel_id, n.seq LIMIT ${perProbe}) h`);
+  // The key rows drive: each is looked up in `nodes` by its id alone, in seq order, until the probe has its rows; the
+  // predicate is applied to the row found. `OFFSET 0` keeps the lookup a lookup, and naming only the id leaves the primary
+  // key the one index it can use: with the predicate inside, the planner took a partial index on chat messages (it did, on
+  // a table without statistics) and filtered it by id, which reads the channel's messages once per key row.
+  if (viaKeys.length > 0) parts.push(Prisma.sql`
+    SELECT r.id, r.seq, r.data, r.bw, r.mp, r.at FROM (
+      SELECT h.*, row_number() OVER (PARTITION BY h.i ORDER BY h.seq) AS nth FROM (
+        SELECT DISTINCT ON (p.i, f.id) p.i, f.* FROM (${recordset(viaKeys)}) p CROSS JOIN LATERAL unnest(p.keys) AS k(key) CROSS JOIN LATERAL (
+          SELECT ${plainColumns} FROM chat_message_mention_keys x CROSS JOIN LATERAL (SELECT * FROM nodes n WHERE n.id = x.node_id OFFSET 0) n
+          WHERE x.channel_id = ${channelId} AND x.key = k.key AND x.seq > p."from" AND x.seq <= ${head}
+            AND ${inChannel(channelId, head)} AND n.seq > p."from" AND ${probeMatches}
+          ORDER BY x.seq LIMIT ${perProbe}) f) h) r
+    WHERE r.nth <= ${perProbe}`);
+  const rows = await db.$queryRaw<PlainRow[]>(Prisma.sql`
+    SELECT DISTINCT ON (q.seq, q.id) q.* FROM (${Prisma.join(parts, ' UNION ALL ')}) q ORDER BY q.seq, q.id`);
   return rows.map(routedPlain);
 }
 
@@ -397,7 +427,7 @@ async function scanChannel(
     if (probes.length === 0) return out;
     if (!channel.encrypted) {
       const perProbe = Math.max(1, Math.floor(scan.maxRows / probes.length));
-      return out.concat(await searchMessages(db, channel.id, head, probes, perProbe, scan.walkOnceFrom ?? WAKE_SCAN_WALK_ONCE_FROM));
+      return out.concat(await searchMessages(db, channel.id, head, probes, perProbe, scan.mentionSearch ?? 'index'));
     }
     if (out.length >= scan.maxRows) return out;
     cursor = Math.max(page[page.length - 1]!.seq, Math.min(...probes.map((p) => p.from)));
