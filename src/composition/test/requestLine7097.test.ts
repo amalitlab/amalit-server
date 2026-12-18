@@ -98,8 +98,8 @@ const linesOf = async (requestId: string | null, count: number) => {
   return requestLines(requestId);
 };
 
-async function graphql(body: unknown, credential?: string, headers: Record<string, string> = {}) {
-  const res = await fetch(`${baseUrl}/graphql`, {
+async function graphql(body: unknown, credential?: string, headers: Record<string, string> = {}, path = '/graphql') {
+  const res = await fetch(`${baseUrl}${path}`, {
     method: 'POST',
     headers: {
       'content-type': 'application/json', 'apollo-require-preflight': 'true',
@@ -220,6 +220,14 @@ describe('#7097 requests refused before any handler still write their line (#715
     expect(big.status).toBe(413);
     expect(await linesOf(big.requestId, 1)).toEqual([expect.objectContaining({ surface: 'graphql', outcome: 'HTTP_413', status: 413 })]);
     expectNothingPlanted([userKey]);
+  });
+
+  it('GraphQL: a request Apollo serves under a subpath or another case of its mount writes its line', async () => {
+    for (const path of ['/graphql/x', '/graphql//', '/graphql/x/y', '/GraphQL/x']) {
+      const r = await graphql({ query: '{ me { id } }' }, userKey, {}, path);
+      expect(r.status, path).toBe(200);
+      expect(await linesOf(r.requestId, 1), path).toEqual([expect.objectContaining({ surface: 'graphql', name: 'query me', outcome: 'ok', status: 200 })]);
+    }
   });
 
   it('MCP: malformed JSON writes a line', async () => {
