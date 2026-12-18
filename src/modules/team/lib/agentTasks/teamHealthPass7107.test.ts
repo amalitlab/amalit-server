@@ -148,6 +148,26 @@ describe('#7107 teamHealth serves the evaluator\'s last pass', () => {
   });
 });
 
+describe('#7107 one App\'s pass never answers another', () => {
+  it('two Apps, one pass: each read answers exactly its own App\'s workers, from the pass', async () => {
+    const other = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Other', urn: `${org.urn}:other` } });
+    await db.appAgent.create({ data: { appId: other.id, agentId: agent.id } });
+    const solo = await db.worker.create({
+      data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: other.id, agentId: agent.id, name: 'Solo', slug: 'solo', role: 'engineer' },
+      select: { id: true },
+    });
+    const at = after(40);
+    await evaluateTeamDark(db, at);
+    const row = (id: string) => db.app.findUniqueOrThrow({ where: { id }, select: { id: true, organizationId: true, ownerUserId: true, teamDarkWindowSeconds: true } });
+    const mine = await teamHealthView(db, await row(app.id), at);
+    const theirs = await teamHealthView(db, await row(other.id), at);
+    expect([mine.live, theirs.live]).toEqual([false, false]);
+    expect(mine.workers.map((x) => x.workerId).sort()).toEqual([w.Cora.id, w.Liam.id, w.Tove.id].sort());
+    expect(theirs.workers.map((x) => x.workerId)).toEqual([solo.id]);
+    expect([mine.appId, theirs.appId]).toEqual([app.id, other.id]);
+  });
+});
+
 describe('#7107 the live fallback is marked and logged', () => {
   it('with no pass: derived for the read, live true, asOf the read, logged', async () => {
     await bind('Cora', { touched: after(-5) });
