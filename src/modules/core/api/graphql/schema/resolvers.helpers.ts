@@ -928,6 +928,8 @@ export async function canReadMemoryRecord(
  *   caller keeps the point gate.
  * - **The context it was made for only.** A copy of the context (a transaction's, an uncached one) is another object:
  *   the batch's lookups were built from the first, and the gate must not answer one context from another's.
+ *
+ * A lookup that rejects (a database error) stays in the batch for the rest of the request, as the memories list keeps it.
  */
 function nestedRecordBatch(ctx: Context): MemoryRecordReadBatch | undefined {
   const held = ctx.memoryRecordBatchCache;
