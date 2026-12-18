@@ -96,4 +96,22 @@ describe('#7149 natsHostsOf', () => {
     expect(natsHostsOf('nats://u:p@exa mple:42')).toBe('unparseable');
     expect(natsHostsOf('')).toBe('unparseable');
   });
+
+  // George's P2 on #7185 (comment 7847300853): new URL() ends the authority at the first '/', so a token or password
+  // holding an unencoded '/' was read as host (and port).
+  it('writes unparseable, never a credential fragment, when the text before the @ holds a slash', () => {
+    expect(natsHostsOf('nats://abc/def+ghi=@nats.example.test:4222')).toBe('unparseable');
+    expect(natsHostsOf('nats://alice:12345/x@nats.example.test:4222')).toBe('unparseable');
+  });
+
+  it('writes unparseable for an @ that sits in a query or a fragment', () => {
+    expect(natsHostsOf('nats://nats.example.test:4222?x=sec@ret')).toBe('unparseable');
+    expect(natsHostsOf('nats://nats.example.test:4222#sec@ret')).toBe('unparseable');
+  });
+
+  // Gaia's F1 on #7185 (comment 7847232544): an unencoded comma in a credential splits the URL into two pieces.
+  it('writes unparseable for a piece without @ when another server carries credentials', () => {
+    expect(natsHostsOf('nats://user:12,3@nats.example.test:4222')).toBe('unparseable,nats.example.test:4222');
+    expect(natsHostsOf('nats://u:p@a.example:4222,nats://b.example:4222')).toBe('a.example:4222,unparseable');
+  });
 });

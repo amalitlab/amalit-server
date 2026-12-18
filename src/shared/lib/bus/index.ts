@@ -28,13 +28,25 @@ let clientPromise: Promise<BusClient | null> | null = null;
 /**
  * hadron-server#7149: what a log line may say about `NATS_URL`: the host and port of each server, comma-joined, and
  * nothing else. A NATS URL may carry a user, a password or a token (`nats://user:pass@host`, `nats://token@host`) and
- * a query, so the URL itself never reaches a line. A server without a scheme is read as `nats://`; one that does not
- * parse is written as `unparseable`, never as itself.
+ * a query, so the URL itself never reaches a line, and neither does any part of it whose place is in doubt: a server
+ * is written as `unparseable`, never as itself, when
+ * - the text before its last `@` holds `/`, `?` or `#` (an unencoded slash in a token, or an `@` in a path or query:
+ *   `new URL` would end the authority early and read the start of the credential as the host);
+ * - it has no `@` while another server of the URL has one (a comma inside a credential splits it into two pieces;
+ *   a list that mixes servers with and without credentials loses the host of the bare ones, on purpose);
+ * - its host does not parse.
+ * A server without a scheme is read as `nats://`.
  */
 export function natsHostsOf(url: string): string {
+  const anyCredentials = url.includes('@');
   const hosts = url.split(',').map((server) => server.trim()).filter(Boolean).map((server) => {
+    const rest = server.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
+    const at = rest.lastIndexOf('@');
+    if (at < 0 ? anyCredentials : /[/?#]/.test(rest.slice(0, at))) return 'unparseable';
+    const hostPart = rest.slice(at + 1).split(/[/?#]/, 1)[0];
+    if (!hostPart) return 'unparseable';
     try {
-      return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(server) ? server : `nats://${server}`).host || 'unparseable';
+      return new URL(`nats://${hostPart}`).host || 'unparseable';
     } catch {
       return 'unparseable';
     }
