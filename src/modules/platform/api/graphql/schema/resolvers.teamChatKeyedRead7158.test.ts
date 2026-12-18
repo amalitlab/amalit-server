@@ -192,13 +192,17 @@ describe('#7158 a message deleted between the two statements', () => {
 });
 
 describe('#7158 the keyed statements can use the #992 index', () => {
-  it('with sequential and bitmap scans priced out, the newest-first page plans on nodes_chat_message_seq_unique_idx', async () => {
+  it('with sequential scans, bitmap scans and full sorts priced out, the newest-first page plans on nodes_chat_message_seq_unique_idx', async () => {
     const where = teamChat.keyedMessageWhere({ id: 'r', memoryId: memory.id, loc: 'chats:team' }, 'chats:team', { beforeSeq: 2147483647 });
     const plan = await db.$transaction(async (tx) => {
       // Statistics from the fixture alone, so the plan does not depend on when autovacuum last ran.
       await tx.$executeRawUnsafe('ANALYZE nodes');
       await tx.$executeRawUnsafe('SET LOCAL enable_seqscan = off');
       await tx.$executeRawUnsafe('SET LOCAL enable_bitmapscan = off');
+      // A full sort priced out too: only an index that yields the chat's rows in seq order (finished by an incremental
+      // sort on the tie-breaks) is left, so the choice does not hang on costs at fixture size (a CI run planned the
+      // memory_id index plus a sort).
+      await tx.$executeRawUnsafe('SET LOCAL enable_sort = off');
       const rows = await tx.$queryRaw<{ 'QUERY PLAN': string }[]>(Prisma.sql`EXPLAIN SELECT id FROM nodes ${where} ORDER BY seq DESC, created_at DESC, loc DESC LIMIT 1`);
       return rows.map((r) => r['QUERY PLAN']).join('\n');
     });
