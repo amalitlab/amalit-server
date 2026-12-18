@@ -62,8 +62,7 @@ import {
 import { requireSignupBotCheck } from './turnstile.js';
 import { isServerLocalPath } from './server-local-path.js';
 import { SIGNIN_PROMPT_TEMPLATE } from './signin-prompt.template.js';
-import { isGoogleConfigured } from './google.js';
-import { isAppleConfigured } from './apple.js';
+import { isSignInProviderConfigured } from './signInProviders.js';
 import { redirectAnchor } from './redirectAnchor.js';
 import { isLoopbackRedirect } from './loopbackRedirect.js';
 import { isLiveOAuthClient, oauthClientExpiresAt } from '../lib/oauthClientLifetime.js';
@@ -1099,8 +1098,9 @@ function buildHandleAuthorizeGet(
           // is a fixed local path plus the encoded original URL, escaped here
           // because `providerLinks` is the one pre-rendered fragment.
           const providerLinks = [
-            ...(isGoogleConfigured() ? [['google', 'Google']] : []),
-            ...(isAppleConfigured() ? [['apple', 'Apple']] : []),
+            // #7190: the shared check, the one /capabilities reports.
+            ...(isSignInProviderConfigured('google') ? [['google', 'Google']] : []),
+            ...(isSignInProviderConfigured('apple') ? [['apple', 'Apple']] : []),
           ]
             .map(([id, label]) => `<a class="button" href="${escapeHtml(`/auth/${id}?return_to=${returnTo}`)}">Continue with ${label}</a>`)
             .join('\n    ');

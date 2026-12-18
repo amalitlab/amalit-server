@@ -162,6 +162,14 @@ describe('GitHub leg', () => {
     expect(await db.pendingLoginState.count()).toBe(0);
   });
 
+  it('#7190: refuses a start while GitHub has its client id but no secret, as /auth/github does (one definition)', async () => {
+    vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_SECRET', undefined);
+    expect((await startGithub()).status).toBe(403);
+    const route = await realFetch(`${base}/auth/github?client_state=${'d'.repeat(64)}`, { redirect: 'manual' });
+    expect(route.status).toBe(503);
+    expect(await db.pendingLoginState.count()).toBe(0);
+  });
+
   it('the callback mints no session and no handoff code, and redirects to confirm with a leg id; the same browser confirms', async () => {
     const s = await startGithub();
     const cb = await callback(s.state);
