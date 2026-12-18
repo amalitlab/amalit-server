@@ -36,7 +36,6 @@ import {
   exchangeGoogleCode,
   verifyGoogleIdToken,
   resolveGoogleUser,
-  isAppleConfigured,
   buildAppleAuthUrl,
   exchangeAppleCode,
   verifyAppleIdToken,
@@ -67,7 +66,8 @@ import { mountSecretRevealRoutes } from '../modules/platform/api/secretRevealRou
 import { mountPasskeySignInRoutes } from '../modules/auth/api/passkeySignInRoutes.js';
 import { signingSurfacePolicy } from '../modules/auth/lib/signing/surface.js';
 import { completeCeremonyLeg, mountFreshSignInRoutes } from '../modules/auth/api/freshSignInRoutes.js';
-import { googleReauthenticatedSince, isGoogleConfigured } from '../modules/auth/auth/google.js';
+import { googleReauthenticatedSince } from '../modules/auth/auth/google.js';
+import { isSignInProviderConfigured } from '../modules/auth/auth/signInProviders.js';
 import {
   oauthSurfaceRefusal,
   oauthSurfaceRefusalMessage,
@@ -484,6 +484,13 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   };
 
   app.get('/auth/github', authRate, async (req, res) => {
+    // #7190: as for Google and Apple, a deployment without the GitHub OAuth App answers 503 here instead of
+    // redirecting with client_id=undefined. The same check decides whether /capabilities lists `signin-github`.
+    if (!isSignInProviderConfigured('github')) {
+      res.status(503).json({ error: 'GitHub login is not configured on this server' });
+      return;
+    }
+
     const redirect = (req.query.redirect as string) || '/';
 
     // Option-C: optional `return_to` query param routes the post-
@@ -687,7 +694,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     // Fail loud and early when the deployment doesn't carry the Google OAuth
     // client — a 302 built with an undefined client_id would send the user to
     // a Google error page instead.
-    if (!isGoogleConfigured()) {
+    // #7190: the shared check, which also decides whether /capabilities lists `signin-google`.
+    if (!isSignInProviderConfigured('google')) {
       res.status(503).json({ error: 'Google login is not configured on this server' });
       return;
     }
@@ -840,7 +848,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     // All four vars are required together (client id for the authorize URL,
     // team id + key id + private key for the token-call client secret) — a
     // half-configured deployment must fail loud here, not 500 mid-callback.
-    if (!isAppleConfigured()) {
+    // #7190: the shared check, which also decides whether /capabilities lists `signin-apple`.
+    if (!isSignInProviderConfigured('apple')) {
       res.status(503).json({ error: 'Apple login is not configured on this server' });
       return;
     }

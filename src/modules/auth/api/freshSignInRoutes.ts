@@ -31,7 +31,8 @@ import * as Sentry from '@sentry/node';
 import { db } from '../../../shared/integrations/db/client.js';
 import { buildAuthUrl } from '../auth/github.js';
 import { buildGoogleAuthUrl } from '../auth/google.js';
-import { buildAppleAuthUrl, isAppleConfigured } from '../auth/apple.js';
+import { buildAppleAuthUrl } from '../auth/apple.js';
+import { isSignInProviderConfigured } from '../auth/signInProviders.js';
 import { EMAIL_MAX_LENGTH, isEmailSenderConfigured, sendCeremonySignInLink } from '../auth/email.js';
 import { mintProviderNonce } from '../auth/providerNonce.js';
 import { createPendingLoginState, LOGIN_STATE_TTL_MS, type LoginProvider } from '../auth/pendingLoginState.js';
@@ -138,15 +139,16 @@ export async function completeCeremonyLeg(
   res.status(303).set(PAGE_HEADERS).location(FRESH_SIGN_IN_CONFIRM_PATH).end();
 }
 
+/** `configured` is #7190's shared check: the leg serves a provider exactly when its `/auth/<provider>` route does. */
 const PROVIDERS: Record<LoginProvider, { configured: () => boolean; url: (state: string, nonce: string) => string }> = {
-  github: { configured: () => !!process.env.GITHUB_OAUTH_APP_CLIENT_ID, url: (s) => buildAuthUrl(s) },
+  github: { configured: () => isSignInProviderConfigured('github'), url: (s) => buildAuthUrl(s) },
   google: {
-    configured: () => !!process.env.GOOGLE_CLIENT_ID && !!process.env.GOOGLE_CLIENT_SECRET,
+    configured: () => isSignInProviderConfigured('google'),
     // R154: Google supports re-authentication, so request it; the callback checks auth_time.
     url: (s, nonce) => buildGoogleAuthUrl(s, nonce, { reauthenticate: true }),
   },
   // GitHub and Apple offer no re-authentication request: a silent provider session is accepted (R154 known limit).
-  apple: { configured: isAppleConfigured, url: (s, nonce) => buildAppleAuthUrl(s, nonce) },
+  apple: { configured: () => isSignInProviderConfigured('apple'), url: (s, nonce) => buildAppleAuthUrl(s, nonce) },
 };
 
 async function sweep(): Promise<void> {
