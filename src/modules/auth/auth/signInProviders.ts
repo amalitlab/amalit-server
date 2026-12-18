@@ -4,6 +4,7 @@
  * - the `/auth/<provider>` start routes (`src/composition/server.ts`), which answer 503 for a provider that is not;
  * - the fresh-sign-in ceremony legs (`freshSignInRoutes.ts`), which refuse it;
  * - the OAuth sign-in prompt (`oauth.ts`, #2844), which offers only configured providers;
+ * - the OAuth authorization flow's default provider (`oauth.ts`, #7191), {@link defaultLoginProvider};
  * - `GET /capabilities` (#1925), which lists exactly the configured ones as `signin-<provider>` tokens, so the portal
  *   shows a button only for a provider whose route will not answer 503.
  *
@@ -49,4 +50,23 @@ export function isSignInProviderConfigured(provider: SignInProvider): boolean {
  */
 export function signInCapabilities(): string[] {
   return SIGN_IN_PROVIDERS.filter(isSignInProviderConfigured).map((p) => `signin-${p}`);
+}
+
+/** The display name of each provider, as its "Continue with …" button shows it. */
+export const SIGN_IN_PROVIDER_LABELS: Record<SignInProvider, string> = { google: 'Google', apple: 'Apple', github: 'GitHub' };
+
+/**
+ * #7191 — the order in which a sign-in that names no provider picks one. GitHub first keeps the default every
+ * deployment with GitHub had before (Logan's ruling on #7191).
+ */
+export const DEFAULT_SIGN_IN_ORDER: readonly SignInProvider[] = ['github', 'google', 'apple'];
+
+/**
+ * #7191 — the provider `GET /oauth/authorize` uses when the request names none (`hadron login`, an MCP connector):
+ * the first configured one in {@link DEFAULT_SIGN_IN_ORDER}, else `'email'`, which needs no identity provider. Read per
+ * request, like {@link isSignInProviderConfigured}, so it never names a provider whose route answers 503. A provider
+ * the request names explicitly is never replaced by this default.
+ */
+export function defaultLoginProvider(): SignInProvider | 'email' {
+  return DEFAULT_SIGN_IN_ORDER.find(isSignInProviderConfigured) ?? 'email';
 }
