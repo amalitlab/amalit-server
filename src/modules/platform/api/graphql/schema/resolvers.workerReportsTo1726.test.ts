@@ -17,6 +17,7 @@ import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { reportsToChain, writeReportsTo } from '../../../lib/workerReportsTo.js';
+import { ensureWorkerMemoryForBind } from './resolvers.worker.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;
@@ -397,10 +398,16 @@ describe('#1737 review — anchored authority and one lock protocol (Rook P2-1, 
   }, LOCK_ORDER_TEST_MS);
 
   it('a bind that sets reportsTo takes the graph lock before the worker row (no setter/bind deadlock)', async () => {
+    // #2727: observeTransactionBackend reports the FIRST interactive transaction of the call. A bind of a worker with no
+    // working memory first creates it in a transaction of its own (ensureWorkerMemoryForBind), so the waiter would watch
+    // that backend, which commits and never waits on the graph lock: the test then passed only when the pool handed the
+    // bind the same connection back. Dan gets his memory first, so the bind's own transaction is the first one.
+    await ensureWorkerMemoryForBind(ctx(member.id), dan.id);
+    expect((await db.worker.findUniqueOrThrow({ where: { id: dan.id }, select: { memoryId: true } })).memoryId).not.toBeNull();
     const graph = holdGraph(app.id);
     await graph.isReady;
     const observed = observeTransactionBackend(db);
-    const binding = M.startSession({}, { input: { id: generateId(), workerRef: dan.id, reportsTo: ada.id } }, ctx(member.id, { db: observed.db }));
+    const binding =M.startSession({}, { input: { id: generateId(), workerRef: dan.id, reportsTo: ada.id } }, ctx(member.id, { db: observed.db }));
     void binding.catch(() => {});
     let freeWhileWaiting = false;
     try {
