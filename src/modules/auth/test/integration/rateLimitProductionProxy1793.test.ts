@@ -58,7 +58,7 @@ it.skipIf(!PARALLEL_DBS)('#1793 actual production CIDR boot ignores forged XFF f
       JWT_SECRET: process.env.JWT_SECRET,
       RATE_LIMIT_KEYRING: process.env.RATE_LIMIT_KEYRING,
       HADRON_ENCRYPTION_KEY: process.env.HADRON_ENCRYPTION_KEY,
-      BASE_URL: 'http://127.0.0.1:4000', FRONTEND_URL: '',
+      BASE_URL: 'http://127.0.0.1:4000', FRONTEND_URL: 'http://127.0.0.1:5173', RESEND_API_KEY: '', // #7110: a .env key would require the mail addresses
       EMBEDDING_API_URL: '', EMBEDDING_SAGEMAKER_ENDPOINT_NAME: '', NATS_URL: '', PDF_SERVICE_URL: '',
       MS_EXCHANGE_TOOL_URL: '', GMAIL_TOOL_URL: '', SLACK_TOOL_URL: '', MCP_TOOL_URL: '', RESEND_TOOL_URL: '', SENTRY_DSN: '',
       CLOUDFLARE_IPS_API_URL: `http://127.0.0.1:${address.port}/ips`,

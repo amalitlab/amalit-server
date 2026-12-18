@@ -23,7 +23,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
  * refusals that a reconnect causes.
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../test/servedBootPrompt.js';
@@ -125,6 +125,23 @@ describe('#1006 — the surface states its capabilities', () => {
     expect(out).toMatch(/created by hadron_start_session has no hard expiry/);
     expect(out).toMatch(/stays open until hadron_end_session/);
     expect(out).toMatch(/non-null hard expiry.*ended by the reaper/);
+  });
+});
+
+describe('#7110 — the more-than-one-App refusal links only a configured page', () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const refusal = () => server().callToolText('hadron_start_session', { description: 'x' });
+
+  it('links HADRON_MULTIPLE_APPS_DOCS_URL when it is set', async () => {
+    vi.stubEnv('HADRON_MULTIPLE_APPS_DOCS_URL', 'https://docs.example.test/apps');
+    expect(await refusal()).toContain('App selection. See https://docs.example.test/apps for guidance. Or call hadron_list_apps');
+  });
+
+  it('names no page when it is unset, and still says what to do', async () => {
+    vi.stubEnv('HADRON_MULTIPLE_APPS_DOCS_URL', '');
+    const out = await refusal();
+    expect(out).toContain('App selection. Call hadron_list_apps to see your accessible Apps');
+    expect(out).not.toContain('http');
   });
 });
 

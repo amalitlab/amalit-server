@@ -1832,7 +1832,7 @@ model Edge {
   /// reference. Spec:
   /// `hadron-concept/spec-kits/specs/001-edge-condition-spec/spec.md`
   /// (sister repo). User docs:
-  /// https://docs.hadronmemory.com/reference/edge-conditions/.
+  /// the "Edge conditions" page of the reference.
   condition          Json?
   // Stable ordering hook (lower = earlier). Future agent-exceptions
   // feature uses this so handler edges can sit at the top of the
@@ -2873,7 +2873,7 @@ model HadronServer {
   /// The organization that owns/operates this server; NULL for the
   /// Baragaun SaaS server.
   organizationId  String?   @map("organization_id")
-  /// Base URL of this server (e.g. "https://server.hadrongraph.io").
+  /// Base URL of this server (e.g. "https://api.example.com").
   url             String
   /// Minimum level for ServerLogEntry records.
   logLevel        LogLevel  @default(ERROR) @map("log_level")

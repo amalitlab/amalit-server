@@ -79,6 +79,7 @@ import { bindPresentedSession } from '../modules/platform/lib/requestSessionBind
 import { initCloudflareIps } from '../modules/auth/auth/cloudflare-ips.js';
 import { startRateBucketCleanupLoop } from '../modules/auth/lib/rateLimit/maintenance.js';
 import { assertProductionSigningSecret } from '../modules/auth/auth/signingSecret.js';
+import { assertProductionAddresses } from '../shared/lib/ownAddresses.js';
 import { assertRequiredNeedsFilled } from '../shared/lib/needs.js';
 import './hooks.js';
 import { isServerLocalPath } from '../modules/auth/auth/server-local-path.js';
@@ -264,6 +265,8 @@ async function recordContextRefusal<T>(build: () => Promise<T>): Promise<T> {
 export async function createServer({ readiness }: { readiness?: ReadinessSource } = {}): Promise<Express> {
   // #421: before anything else, so a weak signing secret never serves.
   assertProductionSigningSecret();
+  // #7110: nor does a production server that was not told its own addresses.
+  assertProductionAddresses();
   // #6153 (decision D2): a module's register may declare a slot the server cannot run without. `./hooks.js` fills the
   // registers when it is imported (above); a required slot nothing filled refuses the start here, naming the slot,
   // before any route, loop or database write. The registers of `core`, `auth` and the database client declare required
