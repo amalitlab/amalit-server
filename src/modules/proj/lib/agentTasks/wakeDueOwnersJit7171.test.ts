@@ -16,7 +16,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { umbrellaProjectOf } from '../../../../shared/test/umbrellaProject.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
+import { PrismaClient } from '../../../../generated/prisma/index.js';
 import { evaluateStalls, wakeDueOwners } from './stall.js';
 
 const at = (hhmm: string): Date => new Date(`2026-10-09T${hhmm}:00Z`);
@@ -36,26 +36,31 @@ beforeEach(async () => {
   anne = await worker('Anne');
 });
 
-/**
- * `db` with every transaction's `$queryRaw` watched: just before the wake-due-owners statement runs, read `jit` on the
- * SAME transaction. Returns the client to pass in and the settings seen.
- */
 /** A property of the real client, its methods bound to it (Prisma's client does not run with a Proxy as `this`). */
 const bound = (target: object, prop: string | symbol): unknown => {
   const v = Reflect.get(target, prop);
   return typeof v === 'function' ? v.bind(target) : v;
 };
 
-function watched(): { client: PrismaClient; seen: string[] } {
+type Tx = Parameters<Parameters<PrismaClient['$transaction']>[0]>[0];
+type TxOptions = Parameters<PrismaClient['$transaction']>[1];
+
+/**
+ * `base` with every transaction's `$queryRaw` watched: just before the wake-due-owners statement runs (found by its
+ * leading marker comment), read `jit` on the SAME transaction. Returns the client to pass in and the settings seen. Only
+ * the callback form of `$transaction` is wrapped, the one `wakeDueOwners` uses.
+ */
+function watched(base: PrismaClient = db): { client: PrismaClient; seen: string[] } {
   const seen: string[] = [];
-  const client = new Proxy(db, {
+  const client = new Proxy(base, {
     get(target, prop) {
       if (prop !== '$transaction') return bound(target, prop);
-      return (fn: (tx: any) => Promise<unknown>, opts?: unknown) =>
+      return (fn: (tx: Tx) => Promise<unknown>, opts?: TxOptions) =>
         target.$transaction(async (tx) => {
           const txWatched = new Proxy(tx, {
             get(t, p) {
               if (p !== '$queryRaw') return bound(t, p);
+              // Called as a tagged template by stall.ts, so `strings` is the template's string array.
               return async (strings: TemplateStringsArray, ...values: unknown[]) => {
                 if (Array.isArray(strings) && strings.join('').includes('/* wake-due-owners */')) {
                   const [{ jit }] = await t.$queryRaw<{ jit: string }[]>`SELECT current_setting('jit') AS jit`;
@@ -65,22 +70,34 @@ function watched(): { client: PrismaClient; seen: string[] } {
               };
             },
           });
-          return fn(txWatched);
-        }, opts as any);
+          return fn(txWatched as Tx);
+        }, opts);
     },
-  }) as unknown as PrismaClient;
+  }) as PrismaClient;
   return { client, seen };
 }
 
-const jitNow = async (): Promise<string> => (await db.$queryRaw<{ jit: string }[]>`SELECT current_setting('jit') AS jit`)[0].jit;
+const SEEN_ONCE = 'the wake-due-owners statement ran exactly once, with jit as shown (an empty list: the watch never saw it)';
+
+const jitOn = async (client: PrismaClient): Promise<string> => (await client.$queryRaw<{ jit: string }[]>`SELECT current_setting('jit') AS jit`)[0].jit;
 
 describe('#7171 — wakeDueOwners reads its due wakes with JIT off, locally to its transaction', () => {
   it('a pass with nothing due (the measured case) reads with JIT off, and the setting does not outlive the pass', async () => {
-    const before = await jitNow();
-    const { client, seen } = watched();
-    expect(await wakeDueOwners(client, at('10:00'))).toBe(0);
-    expect(seen).toEqual(['off']);
-    expect(await jitNow()).toBe(before);
+    // One connection only, so the statement after the pass runs on the very connection the pass used: a setting that
+    // leaked past the transaction (set_config(..., false)) would still be there.
+    const url = new URL(process.env.DATABASE_URL!);
+    url.searchParams.set('connection_limit', '1');
+    const one = new PrismaClient({ datasourceUrl: url.toString() });
+    try {
+      const before = await jitOn(one);
+      expect(before, 'the test database runs with jit on, as PostgreSQL does by default').toBe('on');
+      const { client, seen } = watched(one);
+      expect(await wakeDueOwners(client, at('10:00'))).toBe(0);
+      expect(seen, SEEN_ONCE).toEqual(['off']);
+      expect(await jitOn(one), 'jit=off outlived the pass on its connection').toBe(before);
+    } finally {
+      await one.$disconnect();
+    }
   });
 
   it('a due wake is still woken under the setting (same answer)', async () => {
@@ -88,12 +105,14 @@ describe('#7171 — wakeDueOwners reads its due wakes with JIT off, locally to i
     expect((await evaluateStalls(db, at('10:15'))).length).toBe(1);
     // The raise wakes the nearest owner at once; a next owner falls due a window later. Stated directly: one more owner
     // row on the raised alarm, due now, its episode still running (the task is still not started).
-    const [alarm] = await db.agentTeamEvent.findMany({ where: { appId, severity: 'alarm' }, select: { id: true } });
+    const alarms = await db.agentTeamEvent.findMany({ where: { appId, severity: 'alarm' }, select: { id: true } });
+    expect(alarms, 'the pass raised the not-started alarm').toHaveLength(1);
+    const [alarm] = alarms;
     const last = await db.agentTeamAlarmSchedule.count({ where: { eventId: alarm.id } });
     await db.agentTeamAlarmSchedule.create({ data: { eventId: alarm.id, chainIndex: last, dueAt: at('10:16') } });
     const { client, seen } = watched();
     expect(await wakeDueOwners(client, at('10:16'))).toBe(1);
-    expect(seen).toEqual(['off']);
+    expect(seen, SEEN_ONCE).toEqual(['off']);
     expect((await db.agentTeamAlarmSchedule.findUniqueOrThrow({ where: { eventId_chainIndex: { eventId: alarm.id, chainIndex: last } } })).wokenAt).toEqual(at('10:16'));
   });
 });
