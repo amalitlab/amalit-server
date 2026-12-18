@@ -1658,7 +1658,7 @@ export const nodeQueries = {
         // The lexical provider already applied offset/limit in SQL, so the floor
         // trims sub-threshold hits from the returned page (it does not backfill
         // from deeper ranks — a floor returns fewer, never weaker, results).
-        // #7093: the lexical read asked for one row past the page; it is split off here, before anything reads it. With a
+        // #7093: the lexical read (`common`, below) asked for one row past the page; pageOf splits it off here, before anything reads it. With a
         // score floor the rows past the page are not judged against it, so whether more rows exist is not known (null).
         const lexicalPage = pageOf(ranked);
         const hasMore = scoreFloor == null ? lexicalPage.hasMore : null;
@@ -1719,7 +1719,8 @@ export const nodeQueries = {
         const common = {
           db: ctx.db, memoryIds: scopeIds, fields: lexFields, weighting, filter: sqlFilter,
           includeDeleted: !!f.includeDeleted, sort: lexSort,
-          // #7093: one row past the page, which hydrateInOrder splits off before anything reads it.
+          // #7093: one row past the page, split off by pageOf at the top of hydrateInOrder (every reader of `common` goes
+          // through it) before anything reads it. The hybrid keyword half builds its own arguments and is not affected.
           propertySort: sortProperty ?? undefined, offset: off, limit: finalLimit + 1,
         };
         try {
