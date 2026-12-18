@@ -173,6 +173,16 @@ describe('#7107 the live fallback is marked and logged', () => {
     expect(fallbackLogged()).toBe(true);
   });
 
+  it('the fallback is logged once per App per cadence, not on every poll', async () => {
+    const at = after(40);
+    const logged = () => warn.mock.calls.filter((c: unknown[]) => String(c[0]).startsWith('[team-health] no evaluator pass for App ' + app.id)).length;
+    for (const s of [0, 15, 30, 59]) await teamHealthView(db, await appRow(), new Date(at.getTime() + s * SEC));
+    expect(logged()).toBe(1);
+    const h = await teamHealthView(db, await appRow(), new Date(at.getTime() + 60 * SEC));
+    expect(h.live, 'still marked on every read').toBe(true);
+    expect(logged()).toBe(2);
+  });
+
   it('a read before the pass (a clock behind it) is not served from it', async () => {
     await evaluateTeamDark(db, after(40));
     expect((await teamHealthView(db, await appRow(), after(39))).live).toBe(true);

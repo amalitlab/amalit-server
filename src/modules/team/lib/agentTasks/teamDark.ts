@@ -345,18 +345,22 @@ export async function evaluateTeamDark(db: PrismaClient, now = new Date()): Prom
  * again. Every server process runs the evaluator loop (taskStallEvaluator.ts), so each holds its own Apps' passes.
  */
 const lastPassOf = new Map<string, { at: Date; workers: TeamHealthWorker[] }>();
+/** When the live fallback was last logged per App: once per cadence, so a tab polling every 15 s does not flood the log. */
+const lastFallbackWarnOf = new Map<string, number>();
 
 /** The evaluator's cadence (`startTaskStallEvaluatorLoop`'s default); a pass older than two of them is not served. */
 export const TEAM_HEALTH_PASS_CADENCE_MS = 60_000;
 export const TEAM_HEALTH_PASS_MAX_AGE_MS = 2 * TEAM_HEALTH_PASS_CADENCE_MS;
 
 function recordTeamHealthPass(appId: string, at: Date, workers: TeamHealthWorker[]): void {
-  lastPassOf.set(appId, { at, workers });
+  // A copy: the pass's own objects are never shared with a reader.
+  lastPassOf.set(appId, { at, workers: workers.map((w) => ({ ...w })) });
 }
 
 /** Test seam: forget every recorded pass. */
 export function forgetTeamHealthPasses(): void {
   lastPassOf.clear();
+  lastFallbackWarnOf.clear();
 }
 
 /**
@@ -374,7 +378,9 @@ export async function teamHealthView(db: PrismaClient, caller: Omit<AppRow, 'tea
   const app: AppRow = { ...caller, teamDarkWindowSeconds: window };
   const pass = lastPassOf.get(app.id);
   const served = pass && now.getTime() - pass.at.getTime() <= TEAM_HEALTH_PASS_MAX_AGE_MS && pass.at.getTime() <= now.getTime() ? pass : null;
-  if (!served) {
+  const lastWarn = lastFallbackWarnOf.get(app.id);
+  if (!served && (lastWarn === undefined || Math.abs(now.getTime() - lastWarn) >= TEAM_HEALTH_PASS_CADENCE_MS)) {
+    lastFallbackWarnOf.set(app.id, now.getTime());
     console.warn(`[team-health] no evaluator pass for App ${app.id} in the last ${TEAM_HEALTH_PASS_MAX_AGE_MS / 1000} s (last: ${pass ? pass.at.toISOString() : 'none'}); deriving live`);
   }
   const [open, workers] = await Promise.all([
