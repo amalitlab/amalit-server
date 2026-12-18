@@ -1439,11 +1439,12 @@ export const nodeQueries = {
         if (f.where != null || sortProperty != null || f.childrenOf != null) {
           const browseSort: BrowseSort | undefined =
             sort === 'seq' ? 'seq' : sort === 'updatedAt' ? 'updatedAt' : (sort == null || sort === 'relevance') && f.childrenOf != null ? 'seq' : undefined;
-          const ids = await provider.filterSearch({
+          // #7093: one row past the page says whether more exist; its id is split off here and it is never read.
+          const { page: ids, hasMore } = pageOf(await provider.filterSearch({
             db: ctx.db, memoryIds: scopeIds, filter: sqlFilter,
             includeDeleted: !!f.includeDeleted, sort: browseSort,
-            propertySort: sortProperty ?? undefined, offset: off, limit: finalLimit,
-          });
+            propertySort: sortProperty ?? undefined, offset: off, limit: finalLimit + 1,
+          }));
           // Re-assert the memory scope on hydration (defense-in-depth): the ids
           // are already scoped by filterSearch's `memory_id IN (scopeIds)`, but
           // re-scoping here means a concurrent cross-memory move (cf. #409) can
@@ -1460,8 +1461,7 @@ export const nodeQueries = {
           const ordered = ids.map((id) => byId.get(id)).filter((n): n is NonNullable<typeof n> => !!n);
           const browseHits = ordered.map((n) => ({ node: n, score: null, vector: null }));
           await recordSearchHits(browseHits);
-          // #7093: this form of the list does not say yet whether more rows exist (null): `hasMore` starts with the plain list.
-          return { hits: browseHits, passages: [], total, hasMore: null, reason: null, degraded: null };
+          return { hits: browseHits, passages: [], total, hasMore, reason: null, degraded: null };
         }
         const orderBy =
           sort === 'seq' ? { seq: 'asc' as const }
@@ -1658,7 +1658,11 @@ export const nodeQueries = {
         // The lexical provider already applied offset/limit in SQL, so the floor
         // trims sub-threshold hits from the returned page (it does not backfill
         // from deeper ranks — a floor returns fewer, never weaker, results).
-        ranked = applyFloor(ranked);
+        // #7093: the lexical read asked for one row past the page; it is split off here, before anything reads it. With a
+        // score floor the rows past the page are not judged against it, so whether more rows exist is not known (null).
+        const lexicalPage = pageOf(ranked);
+        const hasMore = scoreFloor == null ? lexicalPage.hasMore : null;
+        ranked = applyFloor(lexicalPage.page);
         const scoreById = new Map(ranked.map((r) => [r.nodeId, r.score]));
         // #1345 review (@copilot): the lexical/regex SQL applied scope and the
         // structured filters when RANKING; re-assert them at hydration, as
@@ -1692,8 +1696,7 @@ export const nodeQueries = {
           }
         }
         await recordSearchHits(hits);
-        // #7093: a keyword or regex search does not say yet whether more rows exist (null).
-        return { hits, passages: [], total: null, hasMore: null, reason, degraded };
+        return { hits, passages: [], total: null, hasMore, reason, degraded };
       };
 
       // Literal fallback for malformed boolean syntax: run the literalized
@@ -1716,7 +1719,8 @@ export const nodeQueries = {
         const common = {
           db: ctx.db, memoryIds: scopeIds, fields: lexFields, weighting, filter: sqlFilter,
           includeDeleted: !!f.includeDeleted, sort: lexSort,
-          propertySort: sortProperty ?? undefined, offset: off, limit: finalLimit,
+          // #7093: one row past the page, which hydrateInOrder splits off before anything reads it.
+          propertySort: sortProperty ?? undefined, offset: off, limit: finalLimit + 1,
         };
         try {
           if (effectiveMode === 'regex') {
