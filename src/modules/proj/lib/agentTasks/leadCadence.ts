@@ -68,8 +68,8 @@ export const COUNTED_ASSIGNMENT_EVENT_TYPES = ['task.assigned', 'task.reassigned
 
 type App = { id: string; organizationId: string | null; ownerUserId: string | null };
 
-/** The newest counted assignment each lead made. */
-async function lastCountedAssignments(db: PrismaClient, appId: string, workerIds: string[]): Promise<Map<string, Date>> {
+/** The newest counted assignment each lead made. Exported for #7161's pins. */
+export async function lastCountedAssignments(db: PrismaClient, appId: string, workerIds: string[]): Promise<Map<string, Date>> {
   const rows = await db.agentTeamEvent.groupBy({
     by: ['actorWorkerId'],
     where: { appId, actorWorkerId: { in: workerIds }, type: { in: [...COUNTED_ASSIGNMENT_EVENT_TYPES] } },
