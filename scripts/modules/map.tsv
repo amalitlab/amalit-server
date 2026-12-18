@@ -216,6 +216,7 @@ src/composition/test/integration/384-user-visibility.test.ts	composition
 src/composition/test/integration/4539-tx-id-pre-push.test.ts	composition
 src/composition/test/integration/581-auth-google.test.ts	composition
 src/composition/test/integration/584-auth-apple.test.ts	composition
+src/composition/test/integration/7191-oauth-default-provider.test.ts	composition
 src/composition/test/integration/appKeyGlobalSearch6212.test.ts	composition
 src/composition/test/integration/authRateTrustBootstrap4677.test.ts	composition
 src/composition/test/integration/fkIndexes451.test.ts	composition
