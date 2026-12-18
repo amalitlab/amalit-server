@@ -27,7 +27,9 @@ export default defineConfig({
     // .vlx-worktrees is the same thing from another tool: on a machine that had two old ones, a plain
     // `pnpm test` collected 1,061 extra files (of 3,543) from them, all against the current schema.
     // Disposable-stack and passkey-spike regressions use node:test, not Vitest.
-    exclude: ['dist/**', '**/node_modules/**', '.claude/**', '.vlx-worktrees/**', 'scripts/e2e/**', 'scripts/objectstore/**/*.test.mjs', 'scripts/passkey-spike/**'],
+    exclude: ['dist/**', '**/node_modules/**', '.claude/**', '.vlx-worktrees/**', 'scripts/e2e/**', 'scripts/objectstore/**/*.test.mjs', 'scripts/passkey-spike/**',
+      // hadron-server#7101: the database-operation budget runs on its own (vitest.dbops.config.ts, `pnpm test:dbops`).
+      '**/*.dbops.test.ts'],
     // HADRON_TEST_SLOW=only collects just the files that hold a listed slow test (their other tests are skipped).
     ...(SLOW_TEST_MODE === 'only' ? { include: slowTestFiles() } : {}),
     pool: 'forks',
