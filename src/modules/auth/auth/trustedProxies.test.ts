@@ -65,10 +65,10 @@ describe('parseTrustedProxies', () => {
     ['::ffff:10.0.0.0/120', 'IPv4-mapped'],
     ['::ffff:10.1.2.3', 'IPv4-mapped'],
     ['0:0:0:0:0:1::/80', 'IPv4-mapped'],
-    ['::/96', 'IPv4-mapped'],
-    ['::10.0.0.1', 'IPv4-mapped'],
-    ['::', 'IPv4-mapped'],
-    ['::1/127', 'IPv4-mapped'],
+    ['::/96', 'IPv4-compatible'],
+    ['::10.0.0.1', 'IPv4-compatible'],
+    ['::', 'IPv4-compatible'],
+    ['::1/127', 'IPv4-compatible'],
   ])('refuses %j, naming it', (entry, why) => {
     let error: unknown;
     try { parseTrustedProxies(`127.0.0.1,${entry}`); } catch (e) { error = e; }
@@ -80,6 +80,19 @@ describe('parseTrustedProxies', () => {
   it('refuses a stray comma', () => {
     expect(() => parseTrustedProxies('127.0.0.1,,::1')).toThrow(TrustedProxiesError);
     expect(() => parseTrustedProxies('127.0.0.1,')).toThrow(/stray comma/);
+  });
+});
+
+describe('why the IPv6 refusals exist (a canary on Express\'s proxy-addr)', () => {
+  // If this ever fails, Express stopped matching IPv4 clients through IPv6 ranges and the IPv4-space refusals above
+  // could be relaxed; until then they are what stops an IPv6 entry from trusting every IPv4 client (#7197 F1).
+  it('an IPv6 range over the IPv4-mapped space trusts any IPv4 client; a plain IPv6 range does not', () => {
+    const app = express();
+    const trusts = (range: string, client: string) => { app.set('trust proxy', [range]); return (app.get('trust proxy fn') as (a: string, i: number) => boolean)(client, 0); };
+    expect(trusts('::ffff:0:0/96', '8.8.8.8')).toBe(true);
+    expect(trusts('0:0:0:0:0:1::/80', '8.8.8.8')).toBe(true);
+    expect(trusts('2001:db8::/32', '8.8.8.8')).toBe(false);
+    expect(trusts('::1', '127.0.0.1')).toBe(false);
   });
 });
 

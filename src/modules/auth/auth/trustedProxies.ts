@@ -29,19 +29,24 @@ export class TrustedProxiesError extends Error {
   }
 }
 
-/** The narrowest-allowed prefix per family: a range broader than this is refused. */
+/** The shortest prefix length allowed per family, i.e. the widest range: a broader range is refused. */
 export const MIN_PREFIX = { 4: 8, 6: 32 } as const;
 
 const subnet = (address: string, prefix: number) => { const b = new BlockList(); b.addSubnet(address, prefix, 'ipv6'); return b; };
 const IPV4_MAPPED = subnet('::ffff:0:0', 96);
 const IPV4_COMPATIBLE = subnet('::', 96);
+const LOOPBACK = subnet('::1', 128);
 
-/** Does the IPv6 range address/prefix share any address with the IPv4-mapped or IPv4-compatible space (bar `::1`)? */
-function overlapsIpv4Space(address: string, prefix: number): boolean {
-  if (prefix === 128 && IPV4_COMPATIBLE.check(address, 'ipv6') && subnet('::1', 128).check(address, 'ipv6')) return false;
-  if (IPV4_MAPPED.check(address, 'ipv6') || IPV4_COMPATIBLE.check(address, 'ipv6')) return true;
+/**
+ * Which of the two IPv4 spaces the IPv6 range address/prefix shares an address with, or null. A range overlaps a /96
+ * block when it contains the block's base address or its own address lies inside the block. `::1` alone is allowed.
+ */
+function ipv4SpaceOverlap(address: string, prefix: number): 'mapped' | 'compatible' | null {
+  if (prefix === 128 && LOOPBACK.check(address, 'ipv6')) return null;
   const range = subnet(address, prefix);
-  return range.check('::ffff:0:0', 'ipv6') || range.check('::', 'ipv6');
+  if (IPV4_MAPPED.check(address, 'ipv6') || range.check('::ffff:0:0', 'ipv6')) return 'mapped';
+  if (IPV4_COMPATIBLE.check(address, 'ipv6') || range.check('::', 'ipv6')) return 'compatible';
+  return null;
 }
 
 /** The entries of a `TRUSTED_PROXIES` value, each checked; throws TrustedProxiesError on the first bad one. */
@@ -68,8 +73,12 @@ export function parseTrustedProxies(raw: string | undefined): string[] {
         throw new TrustedProxiesError(entry, `is broader than /${MIN_PREFIX[family as 4 | 6]}, the widest range a proxy list may name; list the proxies themselves`);
       }
     }
-    if (family === 6 && overlapsIpv4Space(address, prefix)) {
-      throw new TrustedProxiesError(entry, 'overlaps the IPv4-mapped or IPv4-compatible IPv6 space, which Express matches against IPv4 clients; write the IPv4 address or range instead');
+    const overlap = family === 6 ? ipv4SpaceOverlap(address, prefix) : null;
+    if (overlap === 'mapped') {
+      throw new TrustedProxiesError(entry, 'overlaps the IPv4-mapped IPv6 space (::ffff:0:0/96), which Express matches against IPv4 clients; write the IPv4 address or range instead');
+    }
+    if (overlap === 'compatible') {
+      throw new TrustedProxiesError(entry, 'overlaps the IPv4-compatible IPv6 space (::/96), where only the loopback ::1 may be listed');
     }
     out.push(entry);
   }
