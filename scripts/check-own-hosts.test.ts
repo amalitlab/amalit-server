@@ -29,6 +29,8 @@ describe('check-own-hosts (#7110)', () => {
     'const u = `https://${sub}.hadronmemory.com`;',
     `const own = /^(?:.+\\.)?hadronmemory\\.com$/;`,
     `const own = new RegExp('hadronmemory\\\\.com');`,
+    // Joran F4 (#7153): an exempt quoted name earlier on a comment line does not hide a host after it.
+    ' * the org `hadronmemory.com` lives at https://hadronmemory.com/app',
   ])('flags %s', (line) => {
     expect(flagged(line)).toBe(true);
   });
