@@ -8,7 +8,8 @@
  * - the batch is a query's alone, for a caller with a user, on the context it was made for: a mutation, a pure App key,
  *   a userless run and a copy of the context all keep the point gate;
  * - the next request judges afresh;
- * - the cost of the field no longer grows with the number of `system` memories on the page.
+ * - the cost of the field is bounded per further `system` memory on the page, and that bound does not move with the
+ *   caller's Apps.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
@@ -18,7 +19,8 @@ import { generateId } from '../../shared/lib/id.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { withoutRequestCaches } from '../../modules/auth/lib/auth/authRequest.js';
 import {
-  canReadMemoryRecord, filterReadableMemoryRecords, loadReadableMemoryRecord, MEMORY_RECORD_GATE_SELECT, type Context,
+  canReadMemoryRecord, filterReadableMemoryRecords, loadReadableMemoryRecord, MEMORY_RECORD_GATE_SELECT,
+  type Context, type MemoryRecordReadBatch,
 } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { resolvers } from '../api/graphql/schema/resolvers.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
@@ -168,6 +170,56 @@ describe('#7093 where the batch is not used, the point gate answers as before', 
     }
   }, SLOW_MS);
 
+  it('a batch that would admit every memory, held by a copy of its owner, is never read', async () => {
+    const auth = callers['o1-owner']!;
+    const ctx = queryCtx(auth);
+    // Lookups that say yes to every memory of the world, and a count of every time one of them is looked at or set.
+    const everyMemory = names().map((name) => memories[name]!.id);
+    const everyOrg = [...new Set(names().map((name) => memories[name]!.organizationId).filter((id): id is string => !!id))];
+    let touched = 0;
+    const admitsAll = new Proxy<MemoryRecordReadBatch>({
+      memberOrgIds: Promise.resolve(everyOrg),
+      accessibleIds: Promise.resolve(everyMemory),
+      personalAppKeyIds: Promise.resolve([]),
+      grantReach: Promise.resolve(new Set(everyMemory)),
+    }, {
+      get(target, key, receiver) { touched++; return Reflect.get(target, key, receiver); },
+      set(target, key, value, receiver) { touched++; return Reflect.set(target, key, value, receiver); },
+      has(target, key) { touched++; return Reflect.has(target, key); },
+    });
+    const copy = { ...ctx, memoryRecordCache: undefined, memoryRecordBatchCache: { owner: ctx, batch: admitsAll } } as Context;
+    let refused = 0;
+    for (const name of names()) {
+      const expected = await pointReads(auth, name);
+      if (!expected) refused++;
+      expect([name, await reads(copy, name)]).toEqual([name, expected]);
+    }
+    expect(refused).toBeGreaterThan(0); // the batch would have opened these
+    expect(touched).toBe(0);
+    // The same batch on the context that owns it IS read: the count is a live one.
+    const owner = queryCtx(auth);
+    owner.memoryRecordBatchCache = { owner, batch: admitsAll };
+    await reads(owner, names().find((name) => !name.startsWith('sys:'))!);
+    expect(touched).toBeGreaterThan(0);
+  }, SLOW_MS);
+
+  it('another caller\'s context that holds the batch is refused a memory the batch\'s owner reads', async () => {
+    const auth = callers['o1-owner']!;
+    const stranger = callers['nobody']!;
+    // A memory that is not a `system` memory, which the owner reads and the stranger does not: no lookup of the batch
+    // refuses another principal by itself here, so only the owner check stands between the stranger and the owner's answer.
+    let name: string | undefined;
+    for (const candidate of names().filter((n) => !n.startsWith('sys:'))) {
+      if (await pointReads(auth, candidate) && !(await pointReads(stranger, candidate))) { name = candidate; break; }
+    }
+    expect(name).toBeDefined();
+    const ctx = queryCtx(auth);
+    expect(await reads(ctx, name!)).toBe(true); // the batch now holds the owner's lookups for it
+    expect(Object.keys(ctx.memoryRecordBatchCache!.batch).length).toBeGreaterThan(0);
+    const foreign = { ...gctx(stranger), memoryRecordBatchCache: ctx.memoryRecordBatchCache } as Context;
+    expect(await loadReadableMemoryRecord(foreign, memories[name!]!.id)).toBeNull();
+  }, SLOW_MS);
+
   it('the next request judges afresh: a membership that ended between two requests no longer opens the record', async () => {
     const auth = callers['o1-contrib']!;
     const first = queryCtx(auth);
@@ -190,10 +242,16 @@ describe('#7093 the cost of the field', () => {
   const logged = new PrismaClient({ log: [{ emit: 'event', level: 'query' }] });
   let statements = 0;
   logged.$on('query', (event) => { if (event.query !== 'SELECT 1') statements++; });
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 250));
+  /** The statement events arrive after the answer: wait until their count has stopped changing. */
+  const settle = async () => {
+    for (let seen = -1, quiet = 0; quiet < 3;) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      if (statements === seen) quiet++; else { quiet = 0; seen = statements; }
+    }
+  };
   afterAll(() => logged.$disconnect());
 
-  it('does not grow with the number of system memories on the page, nor with the caller\'s Apps', async () => {
+  it('is bounded per further system memory on the page, and that bound does not move with the caller\'s Apps', async () => {
     const auth = callers['o1-owner']!;
     const readable: string[] = [];
     for (const name of names().filter((n) => n.startsWith('sys:'))) if (await pointReads(auth, name)) readable.push(name);
@@ -225,6 +283,9 @@ describe('#7093 the cost of the field', () => {
       const app = await db.app.create({ data: { id: generateId(), name: `extra7093-${i}`, urn: `gp-o1:extra7093-${i}`, organizationId: ids.o1! } });
       await db.appMember.create({ data: { appId: app.id, userId: users['o1-owner']!, role: 'member' } });
     }
-    expect((await perMemory()).further).toBe(before.further);
+    const after = await perMemory();
+    expect(after.further).toBe(before.further);
+    // The Apps do count: the first system memory of the page costs more with them, and only the first.
+    expect(after.one).toBeGreaterThan(before.one);
   }, SLOW_MS);
 });
