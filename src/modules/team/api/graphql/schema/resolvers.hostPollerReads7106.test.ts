@@ -138,22 +138,22 @@ async function oneByOne(ctx: Context, hostId: string): Promise<EligibleDeliveryW
       const mark = d && d.channelIncarnation === ch.incarnation ? d.deliveredThroughSeq : 0;
       const lo = Math.max(seen.find((x) => x.channelId === ch.id)?.lastSeenSeq ?? 0, mark);
       if (ch.lastSeq <= lo) continue;
-      list.push({ channelId: ch.id, incarnation: ch.incarnation, mark,
+      list.push({ channelId: ch.id, incarnation: ch.incarnation, mark, lo,
         predicate: Prisma.sql`n.message_channel_id = ${ch.id}
           AND n.node_type = 'chat-message' AND n.deleted_at IS NULL AND n.seq > ${lo}
           AND (n.data -> 'authorWorkerId') IS DISTINCT FROM ${JSON.stringify(w.id)}::jsonb
           AND ${mentionReachSql(Prisma.sql`n.data`, Prisma.sql`${[token]}::text[]`)}` });
     }
-    out.push({ workerId: w.id, workerName: w.name, channels: list });
+    out.push({ workerId: w.id, workerName: w.name, token, channels: list });
   }
   return out;
 }
 
 /** Comparable form: channels in id order (the renderer orders by channel and seq, so their order decides nothing). */
 const plain = (ws: EligibleDeliveryWorker[]) => ws.map((w) => ({
-  workerId: w.workerId, workerName: w.workerName,
+  workerId: w.workerId, workerName: w.workerName, token: w.token,
   channels: [...w.channels].sort((a, b) => a.channelId.localeCompare(b.channelId))
-    .map((c) => ({ channelId: c.channelId, incarnation: c.incarnation, mark: c.mark, sql: c.predicate.sql, values: c.predicate.values })),
+    .map((c) => ({ channelId: c.channelId, incarnation: c.incarnation, mark: c.mark, lo: c.lo, sql: c.predicate.sql, values: c.predicate.values })),
 }));
 
 describe('#7106 — a page of workers costs the same statements however many workers it holds', () => {
