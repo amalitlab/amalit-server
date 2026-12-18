@@ -43,9 +43,11 @@ async function seedApp() {
   };
   app = await mk('team');
   otherApp = await mk('other');
+  // 40 workers, for the 40-subscriber shapes of #7160's table; roles cycle (case differs on purpose for the role filter).
   const roles = ['Reviewer', null, 'reviewer', 'Builder', null];
   workers = [];
-  for (const [i, role] of roles.entries()) {
+  for (let i = 0; i < 40; i++) {
+    const role = roles[i % roles.length]!;
     const w = await db.worker.create({
       data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId: agent.id, name: `W${i}`, slug: `w${i}`, role },
       select: { id: true, role: true },
@@ -102,6 +104,8 @@ describe('#7160 same answer as main', () => {
       if (i % 3 === 0) deliveries.push({ workerId: workers[1]!.id, eventId: id, chainIndex: SUBSCRIBER_ALARM_CHAIN_INDEX, deliveredAt: new Date(T0) });
       if (i % 5 === 1) deliveries.push({ workerId: workers[2]!.id, eventId: id, chainIndex: 0, deliveredAt: new Date(T0) });
       if (i % 4 === 2) deliveries.push({ workerId: workers[3]!.id, eventId: id, chainIndex: SUBSCRIBER_ALARM_CHAIN_INDEX, deliveredAt: null, undeliverableAt: new Date(T0), undeliverableReason: 'dormant' });
+      // W4, the issue's case: everything but the last day already delivered.
+      if (T0 + rows[i]![1] < T0 - DAY) deliveries.push({ workerId: workers[4]!.id, eventId: id, chainIndex: SUBSCRIBER_ALARM_CHAIN_INDEX, deliveredAt: new Date(T0) });
     });
     await db.workerDeliveryTaskEvent.createMany({ data: deliveries });
 
@@ -120,6 +124,16 @@ describe('#7160 same answer as main', () => {
         { workerId: workers[2]!.id, subscriptions: [sub(['task.progress', 'task.assigned'], 12, { role: 'REVIEWER' })] },
         { workerId: workers[4]!.id, subscriptions: [sub(['task.finished', 'chat.posted'], 1), sub([], 29)] },
       ],
+      // The shapes measured on #7160 (types task.finished and review.verdict, one subscription each):
+      ...[
+        [[4], [7]], // the issue's case: one worker, 7 days, all but the last day delivered
+        [[0], [7]], // one worker, 7 days, none delivered
+        [[0, 1, 2, 3], [7]], // four workers, 7 days
+        [[...Array(10).keys()], [7]], // ten workers, 7 days
+        [[0, 1, 2, 3], [17, 7, 3, 1]], // four workers, mixed since
+        [[...Array(40).keys()], [17]], // forty workers, 17 days (capped at 20 pages)
+        [[...Array(40).keys()], [1]], // forty workers, 1 day: the undelivered backlog
+      ].map(([ws, days]) => ws!.map((w, i) => ({ workerId: workers[w]!.id, subscriptions: [sub(['task.finished', 'review.verdict'], days![i % days!.length]!)] }))),
       // One subscriber whose answer fills exactly page 1 and spills a few rows onto page 2.
       [{ workerId: workers[0]!.id, subscriptions: [sub(['task.finished', 'review.verdict'], 30 * (520 / 1400))] }],
       // A worker of another App, an empty type list and a since in the future: no rows for them.
@@ -134,7 +148,8 @@ describe('#7160 same answer as main', () => {
       const actual = await pendingSubscribedEventWakes(db, app.id, spec);
       expect(flatten(actual), `spec ${n}`).toEqual(flatten(expected));
       if (n === 0) expect([...expected.values()].reduce((s, l) => s + l.length, 0), 'spec 0 reaches the 20-page cap').toBe(20 * 500);
-      if (n === 2) expect([...expected.values()].reduce((s, l) => s + l.length, 0), 'spec 2 spills onto page 2').toBeGreaterThan(500);
+      if (n === specs.length - 2) expect([...expected.values()].reduce((s, l) => s + l.length, 0), 'the spill spec spills onto page 2').toBeGreaterThan(500);
+      if (n === 7) expect([...expected.values()].reduce((s, l) => s + l.length, 0), 'forty workers, 17 days, reach the cap').toBe(20 * 500);
     }
   }, 120_000);
 });
