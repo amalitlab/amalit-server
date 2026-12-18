@@ -27,10 +27,12 @@ describe('parseTrustedProxies', () => {
   });
 
   it('takes addresses and prefix CIDRs, IPv4 and IPv6, explicit loopback included, trimming spaces', () => {
-    expect(parseTrustedProxies(' 127.0.0.1, ::1 ,10.0.0.0/24,fd00::/8, 192.0.2.5/32,::ffff:10.1.2.3')).toEqual([
-      '127.0.0.1', '::1', '10.0.0.0/24', 'fd00::/8', '192.0.2.5/32', '::ffff:10.1.2.3',
+    expect(parseTrustedProxies(' 127.0.0.1, ::1 ,10.0.0.0/24,fd00::/32, 192.0.2.5/32,2001:db8::7')).toEqual([
+      '127.0.0.1', '::1', '10.0.0.0/24', 'fd00::/32', '192.0.2.5/32', '2001:db8::7',
     ]);
     expect(parseTrustedProxies('127.0.0.1/32,::1/128')).toEqual(['127.0.0.1/32', '::1/128']);
+    // The widest ranges allowed (MIN_PREFIX): IPv4 /8, IPv6 /32.
+    expect(parseTrustedProxies('10.0.0.0/8,2001:db8::/32')).toEqual(['10.0.0.0/8', '2001:db8::/32']);
   });
 
   it.each([
@@ -51,6 +53,22 @@ describe('parseTrustedProxies', () => {
     ['10.0.0.0/00', 'would trust every address'],
     ['fe80::1%eth0', 'is not an IP address'],
     ['300.0.0.1', 'is not an IP address'],
+    // #7197 F1 (Riana, Joshua): ranges that trust every IPv4 client without being written /0.
+    ['0.0.0.0/1', 'is broader than /8'],
+    ['128.0.0.0/1', 'is broader than /8'],
+    ['10.0.0.0/7', 'is broader than /8'],
+    ['::/1', 'is broader than /32'],
+    ['2000::/31', 'is broader than /32'],
+    ['fd00::/8', 'is broader than /32'],
+    ['::ffff:0:0/96', 'IPv4-mapped'],
+    ['::ffff:10.0.0.0/80', 'IPv4-mapped'],
+    ['::ffff:10.0.0.0/120', 'IPv4-mapped'],
+    ['::ffff:10.1.2.3', 'IPv4-mapped'],
+    ['0:0:0:0:0:1::/80', 'IPv4-mapped'],
+    ['::/96', 'IPv4-mapped'],
+    ['::10.0.0.1', 'IPv4-mapped'],
+    ['::', 'IPv4-mapped'],
+    ['::1/127', 'IPv4-mapped'],
   ])('refuses %j, naming it', (entry, why) => {
     let error: unknown;
     try { parseTrustedProxies(`127.0.0.1,${entry}`); } catch (e) { error = e; }

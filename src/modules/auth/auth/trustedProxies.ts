@@ -9,11 +9,16 @@
  * The parse is strict on purpose, because an entry decides whose word about a client's address the server takes:
  * - only an address or `<address>/<prefix>`; Express's keywords (`loopback`, `linklocal`, `uniquelocal`), `true`, hop
  *   counts and netmask forms are refused, so the value always says exactly which hosts it trusts;
- * - a `/0` range (`0.0.0.0/0`, `::/0`) is refused: it would trust everyone, which production never does;
+ * - a range broader than MIN_PREFIX (IPv4 /8, IPv6 /32) is refused: `/0` would trust everyone, and two `/1` halves
+ *   would too (Riana and Joshua, #7197 F1);
+ * - an IPv6 entry that overlaps the IPv4-mapped space (`::ffff:0:0/96`) or the IPv4-compatible space (`::/96`) is
+ *   refused, the loopback `::1` alone excepted: Express (proxy-addr) matches an IPv4 client against an IPv6 range
+ *   through its mapped form, so `::ffff:0:0/96` or `0:0:0:0:0:1::/80` would trust every IPv4 address. Write the IPv4
+ *   form instead;
  * - any bad entry refuses boot, naming the entry (no silent fallback).
  * Unset or empty is an empty list: the trust is exactly what it was before this setting.
  */
-import { isIP } from 'node:net';
+import { BlockList, isIP } from 'node:net';
 import type { Express } from 'express';
 import { initCloudflareIps, type InitOptions } from './cloudflare-ips.js';
 
@@ -22,6 +27,21 @@ export class TrustedProxiesError extends Error {
     super(`TRUSTED_PROXIES: ${JSON.stringify(entry)} ${why}. Each entry is an IP address or a CIDR range such as 10.0.0.0/24 or ::1/128.`);
     this.name = 'TrustedProxiesError';
   }
+}
+
+/** The narrowest-allowed prefix per family: a range broader than this is refused. */
+export const MIN_PREFIX = { 4: 8, 6: 32 } as const;
+
+const subnet = (address: string, prefix: number) => { const b = new BlockList(); b.addSubnet(address, prefix, 'ipv6'); return b; };
+const IPV4_MAPPED = subnet('::ffff:0:0', 96);
+const IPV4_COMPATIBLE = subnet('::', 96);
+
+/** Does the IPv6 range address/prefix share any address with the IPv4-mapped or IPv4-compatible space (bar `::1`)? */
+function overlapsIpv4Space(address: string, prefix: number): boolean {
+  if (prefix === 128 && IPV4_COMPATIBLE.check(address, 'ipv6') && subnet('::1', 128).check(address, 'ipv6')) return false;
+  if (IPV4_MAPPED.check(address, 'ipv6') || IPV4_COMPATIBLE.check(address, 'ipv6')) return true;
+  const range = subnet(address, prefix);
+  return range.check('::ffff:0:0', 'ipv6') || range.check('::', 'ipv6');
 }
 
 /** The entries of a `TRUSTED_PROXIES` value, each checked; throws TrustedProxiesError on the first bad one. */
@@ -35,13 +55,21 @@ export function parseTrustedProxies(raw: string | undefined): string[] {
     const address = slash === -1 ? entry : entry.slice(0, slash);
     const family = address.includes('%') ? 0 : isIP(address); // an IPv6 zone (`fe80::1%eth0`) is no address Express compares
     if (family === 0) throw new TrustedProxiesError(entry, 'is not an IP address or CIDR range');
+    const max = family === 4 ? 32 : 128;
+    let prefix = max;
     if (slash !== -1) {
-      const prefix = entry.slice(slash + 1);
-      const max = family === 4 ? 32 : 128;
-      if (!/^\d{1,3}$/.test(prefix) || Number(prefix) > max) {
+      const written = entry.slice(slash + 1);
+      if (!/^\d{1,3}$/.test(written) || Number(written) > max) {
         throw new TrustedProxiesError(entry, `has a prefix length that is not a whole number from 1 to ${max}`);
       }
-      if (Number(prefix) === 0) throw new TrustedProxiesError(entry, 'would trust every address; list the proxies themselves');
+      prefix = Number(written);
+      if (prefix === 0) throw new TrustedProxiesError(entry, 'would trust every address; list the proxies themselves');
+      if (prefix < MIN_PREFIX[family as 4 | 6]) {
+        throw new TrustedProxiesError(entry, `is broader than /${MIN_PREFIX[family as 4 | 6]}, the widest range a proxy list may name; list the proxies themselves`);
+      }
+    }
+    if (family === 6 && overlapsIpv4Space(address, prefix)) {
+      throw new TrustedProxiesError(entry, 'overlaps the IPv4-mapped or IPv4-compatible IPv6 space, which Express matches against IPv4 clients; write the IPv4 address or range instead');
     }
     out.push(entry);
   }
