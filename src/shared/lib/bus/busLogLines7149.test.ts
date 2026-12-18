@@ -102,6 +102,9 @@ describe('#7149 natsHostsOf', () => {
   it('writes unparseable, never a credential fragment, when the text before the @ holds a slash', () => {
     expect(natsHostsOf('nats://abc/def+ghi=@nats.example.test:4222')).toBe('unparseable');
     expect(natsHostsOf('nats://alice:12345/x@nats.example.test:4222')).toBe('unparseable');
+    // Riana's P3-1 probes on #7185 (comment 7847769704).
+    expect(natsHostsOf('nats://user:p@ss/word@nats.example.test:4222')).toBe('unparseable');
+    expect(natsHostsOf('nats://ab,cd@nats.example.test:4222')).toBe('unparseable,nats.example.test:4222');
   });
 
   it('writes unparseable for an @ that sits in a query or a fragment', () => {

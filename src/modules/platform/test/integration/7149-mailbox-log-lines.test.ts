@@ -164,6 +164,16 @@ describe.each(PROVIDERS)('#7149 mailbox connect lines ($provider)', { timeout: 2
     });
     expectNothingPersonal();
   });
+
+  // Riana's P3-2 on #7185 (comment 7847769704): a rejection that is not an Error is named by its type only.
+  it('the inbox-subscription failure names a non-Error rejection by its type only', async () => {
+    vi.mocked(subscribeToolFolder).mockRejectedValueOnce(`no subscription for ${ADDRESS}: "${SUBJECT}"`);
+    await connect(p, `tool-7149-str-${p.route}`);
+
+    const line = await waitForLine('mailbox_connect.inbox_subscription_failed');
+    expect(line.err).toEqual({ thrown: 'string' });
+    expectNothingPersonal();
+  });
 });
 
 describe('#7149 the email-events dispatch line', () => {
