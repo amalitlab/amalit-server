@@ -6,6 +6,7 @@ import { faultRequestId, logInternalFault } from '../../lib/internalFault.js';
 import { currentActor } from '../../lib/requestActor.js';
 import { currentTaskUsed } from '../../lib/taskUsedScope.js';
 import { currentWorkScope, recordDbOperation } from '../../lib/telemetry/workScope.js';
+import { statementLinesOn, writeDbOpLine } from '../../lib/telemetry/jobLine.js';
 import { performance } from 'node:perf_hooks';
 
 /** Operations whose result, when it is not a list, is one row (or none). A count or a batch result is no row. */
@@ -254,19 +255,31 @@ export const db = basePrisma.$extends({
     // #7097: an operation run inside a request's work scope is counted there (operations, time and rows) for the
     // request line. It counts Prisma operations, not SQL statements (decided by the project lead), including those of an
     // interactive transaction's client; raw `pg` use is not counted. Outside a scope nothing is timed.
+    //
+    // #7098: a background job's pass and its steps are work scopes too (jobLine.ts). `HADRON_LOG_DETAIL=statements`
+    // writes one `db.op` line per operation, in a scope or not: model, operation, time, rows and where it ran, never
+    // its arguments or SQL text.
     async $allOperations({ model, operation, args, query }) {
       assertDbClientComposed();
       const refusalOf = dbClientNeeds.use('refusalOfDatabaseError');
       const counted = currentWorkScope() !== undefined;
-      const started = counted ? performance.now() : 0;
+      const detailed = statementLinesOn();
+      const started = counted || detailed ? performance.now() : 0;
       let rows = 0;
+      let failed = false;
       try {
         const result = await query(args);
-        if (counted) rows = rowsOf(model, operation, result);
+        if (counted || detailed) rows = rowsOf(model, operation, result);
         return result;
       }
-      catch (error) { throw refusalFor(refusalOf, error) ?? error; }
-      finally { if (counted) recordDbOperation(performance.now() - started, rows); }
+      catch (error) { failed = true; throw refusalFor(refusalOf, error) ?? error; }
+      finally {
+        if (counted || detailed) {
+          const ms = performance.now() - started;
+          if (counted) recordDbOperation(ms, rows);
+          if (detailed) writeDbOpLine(model, operation, ms, rows, failed);
+        }
+      }
     },
   },
 }) as unknown as PrismaClient;
