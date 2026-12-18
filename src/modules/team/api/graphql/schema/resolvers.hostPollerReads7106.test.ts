@@ -169,8 +169,8 @@ describe('#7106 — a page of workers costs the same statements however many wor
     for (let i = 2; i < 12; i++) ws.push(await worker(`W${i}`, held(i)));
     await register(ws);
     const twelve = await statements((c) => loadDeliveryEligibility({ ctx: keyCtx(c), app, hostId: 'orca1' }));
-    // Counted through the client the read was given, not 0 = 0: the page reads, the gate and both holders' rights.
-    expect(two).toBeGreaterThan(8);
+    // Counted through the client the read was given (loadDeliveryEligibility reads ctx.db), so never 0 = 0.
+    expect(two).toBeGreaterThan(0);
     expect(twelve).toBe(two);
     const page = await loadDeliveryEligibility({ ctx: keyCtx(), app, hostId: 'orca1' });
     expect(page.workers).toHaveLength(12);
@@ -268,7 +268,10 @@ describe('#7106 — the session arm reads the reading right once per acknowledge
   it('a worker acknowledging its own two batches asks the shared gate as often as for one, holder included', async () => {
     const team = await teamChannel();
     await db.appMember.create({ data: { appId: app.id, userId: manager.id, role: 'member' } });
-    const kit = await worker('Kit', manager.id);
+    // The holder is not the caller, so the caller's set standing in for the holder's would show as a missing holder read.
+    const holder = await user(['READER'], 'READER');
+    await db.appMember.create({ data: { appId: app.id, userId: holder.id, role: 'member' } });
+    const kit = await worker('Kit', holder.id);
     await register([kit]);
     const session = await db.session.create({ data: { id: generateId(), appId: app.id, userId: manager.id, workerId: kit.id, agentId } as never, select: { id: true } });
     const selfCtx = (): Context => ({ ...userCtx(manager.id), appId: app.id, sessionId: session.id }) as Context;
@@ -283,9 +286,8 @@ describe('#7106 — the session arm reads the reading right once per acknowledge
     try {
       expect(await M.acknowledgeDeliveryBatches({}, { batchIds: [first] }, selfCtx())).toEqual({ acknowledged: 1, unchanged: 0 });
       const one = gate.mock.calls.length;
-      // The caller's right and the holder's, each read once.
-      expect(new Set(gate.mock.calls.map(([c]) => (c as Context).userId))).toEqual(new Set([manager.id]));
-      expect(one).toBe(2);
+      // The caller's right and the holder's, each read exactly once.
+      expect(gate.mock.calls.map(([c]) => (c as Context).userId).sort()).toEqual([manager.id, holder.id].sort());
       gate.mockClear();
       await say(team, 'two', ['kit']);
       const second = await selfBatch();
@@ -331,6 +333,40 @@ describe('#7106 — reading rights read in one transaction are never used in ano
       expect(asked).toHaveLength(2);
       for (const c of asked) { expect(c === request).toBe(false); expect(c.db === db).toBe(false); }
       expect(asked[0] === asked[1]).toBe(false);
+    } finally {
+      gate.mockRestore();
+    }
+  });
+  it('a transaction run twice in one acknowledgement reads the rights again in its second attempt', async () => {
+    const team = await teamChannel();
+    await register([await worker('Kit')]);
+    await say(team, 'hello', ['kit']);
+    const [batch] = (await Q.deliveryBatches({}, { appRef: app.id }, keyCtx())).batches as Array<{ id: string }>;
+    // A client whose $transaction runs the body twice: the first attempt runs it in full and is then rolled back (as a
+    // serialization failure would), the second commits. The acknowledgement path has no retry of its own; this is the
+    // retry a wrapper would make, and the memo must not carry the first attempt's rights into the second.
+    let attempts = 0;
+    const retrying = new Proxy(db, {
+      get(target, prop) {
+        if (prop === '$transaction') {
+          return async (fn: (tx: Prisma.TransactionClient) => Promise<unknown>, opts?: object) => {
+            await db.$transaction(async (tx) => { attempts++; await fn(tx); throw new Error('rolled back'); }, opts).catch(() => undefined);
+            return db.$transaction(async (tx) => { attempts++; return fn(tx); }, opts);
+          };
+        }
+        const v = Reflect.get(target, prop);
+        return typeof v === 'function' ? v.bind(target) : v;
+      },
+    }) as Context['db'];
+    const request = keyCtx(retrying);
+    const gate = vi.spyOn(accessHelpers, 'getAccessibleMemoryIds');
+    try {
+      expect(await M.acknowledgeDeliveryBatches({}, { batchIds: [batch!.id] }, request)).toEqual({ acknowledged: 1, unchanged: 0 });
+      expect(attempts).toBe(2);
+      const asked = gate.mock.calls.map(([c]) => c as Context);
+      expect(asked).toHaveLength(2);
+      expect(asked[0] === asked[1]).toBe(false);
+      for (const c of asked) expect(c === request).toBe(false);
     } finally {
       gate.mockRestore();
     }

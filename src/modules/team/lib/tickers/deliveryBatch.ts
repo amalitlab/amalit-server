@@ -160,7 +160,8 @@ function readDeliveryReaders(ctx: Context): Promise<DeliveryReaders> {
 /**
  * #7106: one call's reading rights, kept per context: the first ask in a context reads them, every later ask in that same
  * context gets them back, and a new context (a new transaction, so a retried one too) reads them again. An acknowledgement
- * makes one per call and asks it with each batch's transaction context.
+ * makes one per call and asks it with each batch's transaction context. It keeps the promise, so a failed read stays failed
+ * for that context: the transaction it belongs to has failed with it.
  */
 export function deliveryReadersMemo(): (ctx: Context) => Promise<DeliveryReaders> {
   const byCtx = new WeakMap<Context, Promise<DeliveryReaders>>();
