@@ -313,6 +313,26 @@ describe('#7093 a findNodes page says whether more rows exist', () => {
     expect([locs(identifier), identifier.hasMore]).toEqual([['tasks:t1'], false]);
   }, SLOW_MS);
 
+  // Blind seat of #7166 (George, P2-2): the neighbours expand appends are context, so they neither fill the page nor count.
+  it('the neighbours expand appends do not count: hasMore is the same with and without them, on a full page and on the last', async () => {
+    const page = (limit: number, offset: number, expand: number) =>
+      read(`query: "zebra", mode: keyword, sort: loc, filter: { ${scope} }, limit: ${limit}, offset: ${offset}, expand: ${expand}`);
+    for (const [limit, offset, hasMore] of [[1, 0, true], [3, 0, false], [1, 2, false]] as const) {
+      const plain = await page(limit, offset, 0);
+      const expanded = await page(limit, offset, 1);
+      expect([limit, offset, plain.hasMore, expanded.hasMore]).toEqual([limit, offset, hasMore, hasMore]);
+      // The page's own rows come first and are the same; whatever follows them is what expand appended.
+      expect(locs(expanded).slice(0, plain.hits.length)).toEqual(locs(plain));
+    }
+    // t1 has an outgoing edge to t2 and an incoming one from the plain node, so expanding the first page appends rows:
+    // the answer holds more hits than the limit, and hasMore still says what the page alone says.
+    const first = await page(1, 0, 1);
+    expect([first.hits.length > 1, locs(first).includes('tasks:zz-plain'), first.hasMore]).toEqual([true, true, true]);
+    // On the last page the appended plain node is not a row past the page either.
+    const all = await page(3, 0, 1);
+    expect([locs(all).slice(0, 3), locs(all).includes('tasks:zz-plain'), all.hasMore]).toEqual([['tasks:t1', 'tasks:t2', 'tasks:t3'], true, false]);
+  }, SLOW_MS);
+
   it('each of those reads at the largest page: 201 rows match, and the row past the page is asked for and counted', async () => {
     const many = `memoryRefs: ["${MANY}"]`;
     const reads: Record<string, string> = {
