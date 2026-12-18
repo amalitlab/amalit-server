@@ -1,4 +1,3 @@
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 /**
  * #7106 — the host poller's reads, per page and per acknowledgement rather than per worker and per batch.
  *
@@ -10,6 +9,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignat
  * are measured on a production-shaped copy (the pull request), not here.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { randomBytes } from 'node:crypto';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -24,7 +24,7 @@ import { mentionReachSql } from '../../../../platform/lib/mentionReach.js';
 import { getMemoryEncryptionInfo } from '../../../../core/lib/nodeCrypto.js';
 import * as accessHelpers from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { deliveryReadersFor, loadDeliveryEligibility, type EligibleDeliveryWorker } from '../../../lib/tickers/deliveryBatch.js';
+import { deliveryReadersMemo, loadDeliveryEligibility, type EligibleDeliveryWorker } from '../../../lib/tickers/deliveryBatch.js';
 import { holderAccess, mayRead, type AppLike } from '../../../lib/tickers/dueWakes.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
 
@@ -157,15 +157,23 @@ const plain = (ws: EligibleDeliveryWorker[]) => ws.map((w) => ({
 }));
 
 describe('#7106 — a page of workers costs the same statements however many workers it holds', () => {
-  it('the eligibility of twelve workers takes as many statements as that of two', async () => {
+  it('the eligibility of twelve workers takes as many statements as that of two, with the same two holders', async () => {
     await teamChannel();
-    const ws = [await worker('W0'), await worker('W1')];
+    // Held workers take the holder path (a reading right per distinct holder, per page): the same two holders in both pages.
+    const holders = [await user(['READER'], 'READER'), await user(['READER'], 'READER')];
+    for (const h of holders) await db.appMember.create({ data: { appId: app.id, userId: h.id, role: 'member' } });
+    const held = (i: number) => (i % 3 === 2 ? null : holders[i % 3]!.id);
+    const ws = [await worker('W0', held(0)), await worker('W1', held(1))];
     await register(ws);
     const two = await statements((c) => loadDeliveryEligibility({ ctx: keyCtx(c), app, hostId: 'orca1' }));
-    for (let i = 2; i < 12; i++) ws.push(await worker(`W${i}`));
+    for (let i = 2; i < 12; i++) ws.push(await worker(`W${i}`, held(i)));
     await register(ws);
     const twelve = await statements((c) => loadDeliveryEligibility({ ctx: keyCtx(c), app, hostId: 'orca1' }));
+    // Counted through the client the read was given, not 0 = 0: the page reads, the gate and both holders' rights.
+    expect(two).toBeGreaterThan(8);
     expect(twelve).toBe(two);
+    const page = await loadDeliveryEligibility({ ctx: keyCtx(), app, hostId: 'orca1' });
+    expect(page.workers).toHaveLength(12);
   });
 });
 
@@ -256,17 +264,75 @@ describe('#7106 — an acknowledgement reads the reading right once, however man
   });
 });
 
-describe('#7106 — reading rights built in one context are never used in another', () => {
-  it('a held set is reused in the context it was read in and read again in a new one (a retried transaction)', async () => {
+describe('#7106 — the session arm reads the reading right once per acknowledgement too', () => {
+  it('a worker acknowledging its own two batches asks the shared gate as often as for one, holder included', async () => {
+    const team = await teamChannel();
+    await db.appMember.create({ data: { appId: app.id, userId: manager.id, role: 'member' } });
+    const kit = await worker('Kit', manager.id);
+    await register([kit]);
+    const session = await db.session.create({ data: { id: generateId(), appId: app.id, userId: manager.id, workerId: kit.id, agentId } as never, select: { id: true } });
+    const selfCtx = (): Context => ({ ...userCtx(manager.id), appId: app.id, sessionId: session.id }) as Context;
+    const selfBatch = async () => {
+      const page = await Q.deliveryBatches({}, { appRef: app.id }, selfCtx());
+      expect(page.batches).toHaveLength(1);
+      return page.batches[0].id as string;
+    };
+    await say(team, 'one', ['kit']);
+    const first = await selfBatch();
+    const gate = vi.spyOn(accessHelpers, 'getAccessibleMemoryIds');
+    try {
+      expect(await M.acknowledgeDeliveryBatches({}, { batchIds: [first] }, selfCtx())).toEqual({ acknowledged: 1, unchanged: 0 });
+      const one = gate.mock.calls.length;
+      // The caller's right and the holder's, each read once.
+      expect(new Set(gate.mock.calls.map(([c]) => (c as Context).userId))).toEqual(new Set([manager.id]));
+      expect(one).toBe(2);
+      gate.mockClear();
+      await say(team, 'two', ['kit']);
+      const second = await selfBatch();
+      await say(team, 'three', ['kit']);
+      const third = await selfBatch();
+      gate.mockClear();
+      expect(await M.acknowledgeDeliveryBatches({}, { batchIds: [second, third] }, selfCtx())).toEqual({ acknowledged: 2, unchanged: 0 });
+      expect(gate.mock.calls.length).toBe(one);
+    } finally {
+      gate.mockRestore();
+    }
+    expect((await db.workerDeliveryChannel.findUniqueOrThrow({ where: { workerId_channelId: { workerId: kit.id, channelId: team.id } } })).deliveredThroughSeq).toBe(3);
+  });
+});
+
+describe('#7106 — reading rights read in one transaction are never used in another', () => {
+  it('the memo reads again for a new context and returns the same rights within one', async () => {
     await teamChannel();
+    const readersFor = deliveryReadersMemo();
     const first = keyCtx();
-    const held = await deliveryReadersFor(first);
+    const held = await readersFor(first);
     expect(held.callerIds.length).toBeGreaterThan(0);
-    expect(await deliveryReadersFor(first, held)).toBe(held);
-    const retry = keyCtx();
-    const again = await deliveryReadersFor(retry, held);
+    expect(await readersFor(first)).toBe(held);
+    const next = keyCtx();
+    const again = await readersFor(next);
     expect(again).not.toBe(held);
-    expect(again.ctx).toBe(retry);
+    expect(again.ctx).toBe(next);
     expect(again.holderCache).not.toBe(held.holderCache);
+  });
+
+  it('an acknowledgement asks the gate with its transaction context, a new one for every transaction, never the request context', async () => {
+    const team = await teamChannel();
+    const ws = [await worker('Kit'), await worker('Mo')];
+    await register(ws);
+    await say(team, 'hello', ['kit', 'mo']);
+    const batches = (await Q.deliveryBatches({}, { appRef: app.id }, keyCtx())).batches as Array<{ id: string }>;
+    const gate = vi.spyOn(accessHelpers, 'getAccessibleMemoryIds');
+    const request = keyCtx();
+    try {
+      await M.acknowledgeDeliveryBatches({}, { batchIds: [batches[0]!.id] }, request);
+      await M.acknowledgeDeliveryBatches({}, { batchIds: [batches[1]!.id] }, request);
+      const asked = gate.mock.calls.map(([c]) => c as Context);
+      expect(asked).toHaveLength(2);
+      for (const c of asked) { expect(c === request).toBe(false); expect(c.db === db).toBe(false); }
+      expect(asked[0] === asked[1]).toBe(false);
+    } finally {
+      gate.mockRestore();
+    }
   });
 });

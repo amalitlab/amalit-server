@@ -106,7 +106,7 @@ export async function loadDeliveryEligibility(args: DeliverySelectionArgs): Prom
   // #7106: everything below is read once for the page, not once per worker: the caller's reading right and each holder's
   // (as before), the registers, the channels, the read positions and the delivered marks. Each worker then takes its own
   // rows from these, so its channels, marks and predicates are the ones its own reads gave.
-  const readers: DeliveryReaders = { ctx, callerIds: await getAccessibleMemoryIds(ctx), holderCache: new Map() };
+  const readers = await readDeliveryReaders(ctx);
   const tokenOf = new Map(page.map((w) => [w.id, mentionTokenOf(w.name)]));
   const named = page.filter((w) => tokenOf.get(w.id));
   const registers = await collectWorkersRegisterRows(db, named.map((w) => w.id));
@@ -148,16 +148,27 @@ export async function loadDeliveryEligibility(args: DeliverySelectionArgs): Prom
 
 /**
  * The two readers a channel must pass (cor:agt:080:23): the caller's reading right and each holder's, read through the shared
- * gate. #7106: built once and used for every worker a call handles: once per page by a batch read, once per acknowledgement by
- * an acknowledgement, never once per worker or per batch. `ctx` is the context the sets were read in; a reader set is never
- * used in another one (a retried transaction reads them again).
+ * gate. #7106: built once and used for every worker a call handles: once per page by a batch read, once per transaction by
+ * an acknowledgement, never once per worker or per batch. `ctx` is the context the sets were read in.
  */
 export type DeliveryReaders = { ctx: Context; callerIds: string[]; holderCache: Map<string, Set<string> | 'all' | null> };
 
-/** The readers for `ctx`: `held` when it was built in that same context, else built now. */
-export async function deliveryReadersFor(ctx: Context, held?: DeliveryReaders | null): Promise<DeliveryReaders> {
-  if (held && held.ctx === ctx) return held;
-  return { ctx, callerIds: await getAccessibleMemoryIds(ctx), holderCache: new Map() };
+function readDeliveryReaders(ctx: Context): Promise<DeliveryReaders> {
+  return getAccessibleMemoryIds(ctx).then((callerIds) => ({ ctx, callerIds, holderCache: new Map() }));
+}
+
+/**
+ * #7106: one call's reading rights, kept per context: the first ask in a context reads them, every later ask in that same
+ * context gets them back, and a new context (a new transaction, so a retried one too) reads them again. An acknowledgement
+ * makes one per call and asks it with each batch's transaction context.
+ */
+export function deliveryReadersMemo(): (ctx: Context) => Promise<DeliveryReaders> {
+  const byCtx = new WeakMap<Context, Promise<DeliveryReaders>>();
+  return (ctx) => {
+    let readers = byCtx.get(ctx);
+    if (!readers) { readers = readDeliveryReaders(ctx); byCtx.set(ctx, readers); }
+    return readers;
+  };
 }
 
 type PolicyChannel = { id: string; memoryId: string; lastSeq: number; incarnation: number; memory: { isEncrypted: boolean } };
@@ -177,19 +188,19 @@ async function admitChannels(readers: DeliveryReaders, app: AppLike, worker: { h
 
 /** Current channel policy shared by rendering and BOTH proof-ack arms.
  * Deliberately ignores read/delivery marks: a repeated ack still has authority
- * after its own mark moved. The caller supplies a fresh transaction context; `readers`, when given, must have been built in
- * it ({@link deliveryReadersFor}).
+ * after its own mark moved. The caller supplies a fresh transaction context; `readersFor` gives the reading rights for it
+ * (a {@link deliveryReadersMemo}, so the batches of one acknowledgement read them once); without it they are read here.
  */
 export async function loadDeliveryChannelPolicy(
   ctx: Context,
   app: AppLike,
   worker: { id: string; heldByUserId: string | null },
-  readers?: DeliveryReaders,
+  readersFor: (ctx: Context) => Promise<DeliveryReaders> = readDeliveryReaders,
 ) {
   const rows = (await collectRegisterRows(ctx.db, { workerId: worker.id }))?.rows ?? [];
   const channelIds = [...new Set(rows.filter(r => r.role !== 'POST').map(r => r.channelId))];
   if (!channelIds.length) return [];
-  return admitChannels(await deliveryReadersFor(ctx, readers), app, worker, await policyChannels(ctx.db, channelIds));
+  return admitChannels(await readersFor(ctx), app, worker, await policyChannels(ctx.db, channelIds));
 }
 
 export async function loadDeliveryBatches(args: DeliverySelectionArgs): Promise<LoadedBatchPage> {

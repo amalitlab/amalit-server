@@ -26,7 +26,7 @@ import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib
 import { recordNoTeamChannelMiss, stampTeamChannelChecks } from '../../../../platform/lib/channelReadState.js';
 import { keyHostId, recordHostKeyUse, recordHostKeyUseApart, type HostKey } from '../../../lib/hostOperations/hostKey.js';
 import { liveCaller } from '../../../../auth/lib/auth/liveCaller.js';
-import { batchProofPayload, deliveryReadersFor, loadDeliveryBatches, loadDeliveryChannelPolicy, type DeliveryReaders } from '../../../lib/tickers/deliveryBatch.js';
+import { batchProofPayload, deliveryReadersMemo, loadDeliveryBatches, loadDeliveryChannelPolicy, type DeliveryReaders } from '../../../lib/tickers/deliveryBatch.js';
 import { signBatchProof, type BatchProof } from '../../../lib/tickers/wakeProof.js';
 import { acknowledgeBatchProofs, type BatchAck, type BatchThrough } from '../../../lib/tickers/acknowledge.js';
 import { resolveChannelRefId } from '../../../../platform/lib/entityRef/channelRef.js';
@@ -238,15 +238,19 @@ export const deliveryBatchQueries = {
 };
 
 /**
- * #7106: `readers` holds the caller's and the holders' reading rights for ONE acknowledgement, read inside its transaction
- * (after the locks) by the first batch that needs them and used by the rest; `deliveryReadersFor` reads them again in a
- * new context, so a retried transaction never reuses an earlier attempt's. Before, each batch read both again.
+ * #7106: `readersFor` gives the caller's and the holders' reading rights for ONE acknowledgement, read in its transaction by
+ * the first batch that needs them and used by the rest (a new transaction context reads them again). Before, each batch read
+ * both again. Every lock a later batch takes is one the first batch already holds or one these sets do not rest on: the
+ * authority anchors of every App in the call are taken before any batch (withAuthorizedTx); the session arm admits only its
+ * own worker and App, so each batch locks the same app_members, worker and session rows; the host arm admits only its key's
+ * App, so its per-batch anchors are the ones already held, and its per-batch registration lock guards the host's right to
+ * that worker, which is still read per batch. No lock covers a holder's memberships, here or before (#7106 review, Gil P2-1).
  */
 async function currentBatchChannels(
-  ctx: Context, app: TaskApp, worker: { id: string; heldByUserId: string | null }, proof: BatchProof, readers: { held: DeliveryReaders | null },
+  ctx: Context, app: TaskApp, worker: { id: string; heldByUserId: string | null }, proof: BatchProof,
+  readersFor: (ctx: Context) => Promise<DeliveryReaders>,
 ): Promise<boolean> {
-  readers.held = await deliveryReadersFor(ctx, readers.held);
-  const channels = new Set((await loadDeliveryChannelPolicy(ctx, app, worker, readers.held)).map(c => c.id));
+  const channels = new Set((await loadDeliveryChannelPolicy(ctx, app, worker, readersFor)).map(c => c.id));
   return proof.channels.every(c => channels.has(c.channelId));
 }
 
@@ -281,7 +285,7 @@ export const deliveryBatchMutations = {
       const own = await ownBatchSession(ctx);
       if (a.through?.length && a.batchIds.length !== 1) throw taskError('BAD_USER_INPUT', 'through applies to exactly one batch.');
       const through = await throughFromRefs(requestCtx.db, a.through);
-      const readers = { held: null as DeliveryReaders | null };
+      const readersFor = deliveryReadersMemo();
       return acknowledgeBatchProofs({ ctx, requester: { sessionId: own.session.id },
         acks: a.batchIds.map(proof => ({ proof, ...(through ? { through } : {}) })),
         mayAckBatch: async (p, tx, txCtx) => {
@@ -291,7 +295,7 @@ export const deliveryBatchMutations = {
             if (live.session.id !== own.session.id || live.worker.id !== p.workerId) return false;
             const app = await loadApp(txCtx, p.appId);
             if (!app || app.deletedAt || app.uninstalledAt) return false;
-            return await currentBatchChannels(txCtx, app, live.worker, p, readers);
+            return await currentBatchChannels(txCtx, app, live.worker, p, readersFor);
           } catch { return false; }
         },
       });
@@ -314,7 +318,7 @@ export const deliveryBatchMutations = {
     }
     const through = await throughFromRefs(requestCtx.db, a.through);
     const acks: BatchAck[] = a.batchIds.map((proof) => ({ proof, ...(through ? { through } : {}) }));
-    const readers = { held: null as DeliveryReaders | null };
+    const readersFor = deliveryReadersMemo();
     return acknowledgeBatchProofs({
       ctx: requestCtx,
       requester: { appKeyId: key.appKeyId },
@@ -347,7 +351,7 @@ export const deliveryBatchMutations = {
           FOR SHARE OF r`;
         if (rows.length === 0) return false;
         const worker = await tx.worker.findUnique({ where: { id: p.workerId } });
-        if (!worker || !(await currentBatchChannels(txCtx, app, worker, p, readers))) return false;
+        if (!worker || !(await currentBatchChannels(txCtx, app, worker, p, readersFor))) return false;
         await recordHostKeyUse(tx, { appKeyId: key.appKeyId, appId: key.appId, hostId: p.hostId }, 'deliver', { count: p.channels.reduce((n, c) => n + c.seqs.length, 0) });
         return true;
       },
