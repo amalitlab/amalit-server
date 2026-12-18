@@ -3581,6 +3581,7 @@ src/modules/team/api/graphql/schema/resolvers.deliveryBatchLapsedResume5000.test
 src/modules/team/api/graphql/schema/resolvers.deliveryBatchSelf.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.deliverySettings.ts	team
 src/modules/team/api/graphql/schema/resolvers.deliverySettings2025.test.ts	team
+src/modules/team/api/graphql/schema/resolvers.deliveryWalkOnce7172.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.desiredState.ts	team
 src/modules/team/api/graphql/schema/resolvers.desiredState4224.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.leaveAloneConditionalClear6429.test.ts	team
