@@ -242,7 +242,10 @@ describe('#7093 the cost of the field', () => {
   const logged = new PrismaClient({ log: [{ emit: 'event', level: 'query' }] });
   let statements = 0;
   logged.$on('query', (event) => { if (event.query !== 'SELECT 1') statements++; });
-  /** The statement events arrive after the answer: wait until their count has stopped changing. */
+  /**
+   * The statement events arrive after the answer: wait until their count has stopped changing.
+   * It returns early only if statement events arrive more than 150 ms apart, which would under-count both sides of a comparison alike.
+   */
   const settle = async () => {
     for (let seen = -1, quiet = 0; quiet < 3;) {
       await new Promise((resolve) => setTimeout(resolve, 50));

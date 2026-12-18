@@ -179,6 +179,7 @@ describe('P2-1 in chunk mode (Diego, #1891 at 65d3ce85): passages re-check their
     query: 'q', mode: 'vector', granularity: 'chunk', filter: { memoryRefs: [backend.mem] },
   }, ctx())).passages.map((p: any) => p.parentNodeId);
 
+  const embeddingUrlBefore = process.env.EMBEDDING_API_URL;
   beforeEach(async () => {
     process.env.EMBEDDING_API_URL = 'http://stub.local/api/embed';
     setEmbeddingClientForTests(stub);
@@ -188,7 +189,10 @@ describe('P2-1 in chunk mode (Diego, #1891 at 65d3ce85): passages re-check their
       expect(await embedNode(db, id)).toBe('embedded');
     }
   });
-  afterAll(() => { resetEmbeddingClientForTests(); delete process.env.EMBEDDING_API_URL; });
+  afterAll(() => {
+    resetEmbeddingClientForTests();
+    if (embeddingUrlBefore === undefined) delete process.env.EMBEDDING_API_URL; else process.env.EMBEDDING_API_URL = embeddingUrlBefore;
+  });
 
   it('control: with nothing changed, every inherited parent\'s passage comes through', async () => {
     expect(new Set(await parentIds())).toEqual(new Set([ids.engRelease, ids.engShip, ids.engKeep]));

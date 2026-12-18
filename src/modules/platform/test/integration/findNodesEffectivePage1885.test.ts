@@ -3,7 +3,8 @@
  *
  * An effective memory is the Agent's own nodes plus what it inherits from its bases; a base's boot prompts and the
  * nodes the child overrides are left out. Every leg of `findNodes` applies that inside its statement, before ranking
- * and paging, so a page holds `limit` rows whenever that many match.
+ * and paging, so a page holds `limit` rows whenever that many match, and `hasMore` (#7093) is the effective memory's
+ * answer: the same with and without a match that the memory leaves out.
  *
  * Same fixture and reader as `resolvers.effectiveSystemMemory1885.test.ts`.
  */
@@ -43,7 +44,7 @@ async function node(key: string, memoryId: string, loc: string, data: { role?: s
 
 type Answer = {
   hits: Array<{ node: { id: string } }>; passages: Array<{ parentNodeId: string }>;
-  total: number | null; reason: string | null; degraded: string | null;
+  total: number | null; hasMore: boolean | null; reason: string | null; degraded: string | null;
 };
 /** One `findNodes` call over the child's system memory, every node type, in loc order unless the call says otherwise. */
 async function find(args: Record<string, unknown>, filter: Record<string, unknown> = {}) {
@@ -52,7 +53,7 @@ async function find(args: Record<string, unknown>, filter: Record<string, unknow
   return {
     page: res.hits.map((h) => name[h.node.id] ?? h.node.id),
     passages: res.passages.map((p) => name[p.parentNodeId] ?? p.parentNodeId),
-    total: res.total, reason: res.reason, degraded: res.degraded,
+    total: res.total, hasMore: res.hasMore, reason: res.reason, degraded: res.degraded,
   };
 }
 
@@ -96,7 +97,9 @@ describe('#1885 a search of an effective memory pages the effective memory', () 
       for (const offset of [0, 1]) {
         const expected = ['backOwn', 'backOpenPr', 'engShip'].slice(offset, offset + limit);
         const answer = await find({ query: withLeftOut, mode, limit, offset });
-        expect([mode, limit, offset, answer.page]).toEqual([mode, limit, offset, expected]);
+        // Three rows match in the effective memory: more remain exactly while the page ends before the third.
+        expect([mode, limit, offset, answer.page, answer.hasMore]).toEqual([mode, limit, offset, expected, offset + limit < 3]);
+        // The whole answer, hasMore included, is the one a query gets that matches no left-out node.
         expect([mode, limit, offset, answer]).toEqual([mode, limit, offset, await find({ query: without, mode, limit, offset })]);
       }
     }
@@ -108,7 +111,7 @@ describe('#1885 a search of an effective memory pages the effective memory', () 
   ])('hybrid, here its keyword half (no embedding service answers): full pages of the effective memory (%s)', async (query) => {
     const effective = ['backOpenPr', 'backOwn', 'engShip'];
     const whole = await find({ sort: undefined, query, mode: 'hybrid', limit: 3 });
-    expect(whole.degraded).toBe('embedding_unavailable'); // the keyword half alone answered
+    expect([whole.degraded, whole.hasMore]).toEqual(['embedding_unavailable', null]); // the keyword half alone answered; hybrid does not say whether more rows exist
     expect([...whole.page].sort()).toEqual(effective);
     const control = await find({ sort: undefined, query: 'backOwn OR backOpenPr OR engShip OR zzznothing', mode: 'hybrid', limit: 3 });
     expect({ ...whole, page: [...whole.page].sort() }).toEqual({ ...control, page: [...control.page].sort() });
@@ -120,17 +123,19 @@ describe('#1885 a search of an effective memory pages the effective memory', () 
 
   it('the filtered list (direct children, a property sort, a where predicate): full pages of the effective memory', async () => {
     // Direct children of `tasks`: the child's own open-pr and the inherited ship; the base's overridden open-pr is left out.
-    expect((await find({ limit: 2 }, { childrenOf: 'tasks' })).page).toEqual(['backOpenPr', 'engShip']);
-    expect((await find({ limit: 1 }, { childrenOf: 'tasks' })).page).toEqual(['backOpenPr']);
-    expect((await find({ limit: 1, offset: 1 }, { childrenOf: 'tasks' })).page).toEqual(['engShip']);
+    // `hasMore` counts those two rows: a third child, the left-out one, is never the row past the page.
+    const children = async (limit: number, offset = 0) => { const a = await find({ limit, offset }, { childrenOf: 'tasks' }); return [a.page, a.hasMore]; };
+    expect(await children(2)).toEqual([['backOpenPr', 'engShip'], false]);
+    expect(await children(1)).toEqual([['backOpenPr'], true]);
+    expect(await children(1, 1)).toEqual([['engShip'], false]);
     // A property sort and a where predicate, page by page.
     for (const limit of [1, 2, 3]) {
       for (const offset of [0, 1]) {
         const expected = ['backOwn', 'backOpenPr', 'engShip'].slice(offset, offset + limit);
         const sorted = await find({ sort: undefined, sortProperty: { path: ['rank'] }, limit, offset });
-        expect(['sortProperty', limit, offset, sorted.page]).toEqual(['sortProperty', limit, offset, expected]);
+        expect(['sortProperty', limit, offset, sorted.page, sorted.hasMore]).toEqual(['sortProperty', limit, offset, expected, offset + limit < 3]);
         const where = await find({ limit, offset }, { where: { path: ['rank'], exists: true } });
-        expect(['where', limit, offset, where.page]).toEqual(['where', limit, offset, expected]);
+        expect(['where', limit, offset, where.page, where.hasMore]).toEqual(['where', limit, offset, expected, offset + limit < 3]);
       }
     }
     // The count (given for a list without a query only) agrees with the pages, in each form of the list.
@@ -143,30 +148,47 @@ describe('#1885 a search of an effective memory pages the effective memory', () 
   it('the plain list pages the same three rows', async () => {
     for (const limit of [1, 2, 3]) {
       for (const offset of [0, 1]) {
-        expect([limit, offset, (await find({ limit, offset })).page]).toEqual([limit, offset, ['backOwn', 'backOpenPr', 'engShip'].slice(offset, offset + limit)]);
+        const answer = await find({ limit, offset });
+        expect([limit, offset, answer.page, answer.hasMore]).toEqual([limit, offset, ['backOwn', 'backOpenPr', 'engShip'].slice(offset, offset + limit), offset + limit < 3]);
       }
     }
   });
 });
 
 describe('#1885 the vector legs page the effective memory too', () => {
-  // Every text embeds on one axis: all five nodes are equally near, the two left-out ones included.
+  // The two left-out nodes embed exactly where every query does; the three nodes of the effective memory a little farther
+  // off. So the left-out two are the nearest rows, and a page that ranked them would hold them or come back short.
+  const ofEffective = (text: string) => /backOwn|backOpenPr|engShip/.test(text) && !/ OR /.test(text);
+  const embedded: string[] = [];
   const stub: EmbeddingClient = {
     provider: 'test', model: 'stub-model', dim: 768,
-    async embed(texts: string[]) { return texts.map(() => { const v = new Array(768).fill(0); v[1] = 1; return v; }); },
+    async embed(texts: string[]) {
+      embedded.push(...texts);
+      return texts.map((text) => { const v = new Array(768).fill(0); v[1] = 1; if (ofEffective(text)) v[2] = 0.2; return v; });
+    },
   };
   const effective = ['backOpenPr', 'backOwn', 'engShip'];
+  const embeddingUrlBefore = process.env.EMBEDDING_API_URL;
 
   beforeEach(async () => {
     process.env.EMBEDDING_API_URL = 'http://stub.local/api/embed';
     setEmbeddingClientForTests(stub);
+    embedded.length = 0;
     await db.memory.updateMany({ where: { id: { in: [engineer.mem, backend.mem] } }, data: { vectorIndexEnabled: true, embeddingSource: 'contentChunks' } });
     for (const id of Object.values(ids)) {
       await db.node.update({ where: { id }, data: { embeddingWorkToken: randomUUID(), embeddingPendingAt: new Date() } });
       expect(await embedNode(db, id)).toBe('embedded');
     }
   });
-  afterAll(() => { resetEmbeddingClientForTests(); delete process.env.EMBEDDING_API_URL; });
+  afterAll(() => {
+    resetEmbeddingClientForTests();
+    if (embeddingUrlBefore === undefined) delete process.env.EMBEDDING_API_URL; else process.env.EMBEDDING_API_URL = embeddingUrlBefore;
+  });
+
+  it('the footing: three of the five node texts embed farther off, the two left-out ones at the query', async () => {
+    const nodeTexts = embedded.filter((text) => !/ OR /.test(text) && text !== 'q');
+    expect([nodeTexts.filter(ofEffective).length, nodeTexts.filter((text) => !ofEffective(text)).length]).toEqual([3, 2]);
+  });
 
   it('passages: every page is full and holds passages of the effective memory only', async () => {
     const whole = await find({ sort: undefined, query: 'q', mode: 'vector', granularity: 'chunk', limit: 20 });
