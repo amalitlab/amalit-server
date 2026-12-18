@@ -20960,6 +20960,14 @@ const restTypeDefs = `#graphql
     "The dark window in seconds: 1800 for every App (no per-App setting yet)."
     windowSeconds: Int!
     workers: [TeamHealthWorker!]!
+    """
+    #7107 — the time the workers' ages were worked out: the stall evaluator's last pass (at most two minutes old), each
+    age then advanced to the time of this read, so an acknowledgement shows up to a minute late. The time of this read
+    when live is true.
+    """
+    asOf: DateTime!
+    "#7107 — true when no recent evaluator pass was available and the state was worked out for this read (logged)."
+    live: Boolean!
   }
 
   "#4531 — one worker's line of teamHealth."
