@@ -592,7 +592,14 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // reading one row, and throws `NoAiConfigAvailableError` where the old reads answered null; the two writers create
 // and update separately where `updateAgentAIConfig` did either. `clearAgentAIConfig` (cor:dmo:050:13), the
 // `updateApp` AI arguments and the Agent/App AI fields are unchanged. No migration.
-export const HADRON_SERVER_VERSION = '0.98.0';
+// 0.99.0 — ANSWER CHANGE (GraphQL; migration) (#6560, cor:aut:040, QJR = A, QLG = C): where passkey signing and
+// registration are both on, `createUserApiKey`, `deleteUser`, and every grant of an organization's OWNER role (`addOrgMember` and
+// `updateOrgMember` with role OWNER, `createUserInvitation` with memberRole OWNER) no longer act in the call. A person gets
+// PASSKEY_CONFIRMATION_REQUIRED with `requestId` and `ceremonyUrl` (a `/confirmations/<id>` server page, completed with their own
+// passkey, which shows a new key or an invitation's slug once); a person with no registered passkey gets PASSKEY_REGISTRATION_REQUIRED;
+// a worker session, App key, run or impersonation gets PASSKEY_CONFIRMATION_REQUIRED with no request. With either switch off, and for
+// the OAuth `/token` exchange, nothing changes. No MCP tool performs these acts. Table: `act_confirmation_requests`.
+export const HADRON_SERVER_VERSION = '0.99.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

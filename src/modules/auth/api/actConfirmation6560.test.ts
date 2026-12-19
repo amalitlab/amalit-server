@@ -192,6 +192,37 @@ describe('#6560 (4) only the requester completes', () => {
   });
 });
 
+describe('#6560 (4) the completion is bound to the requester, the browser and the staging credential', () => {
+  it('refuses a completion from another browser (its nonce), changing nothing', async () => {
+    const id = await staged(createUserApiKeyDoor(me(), 'laptop'));
+    const p = await proved(id);
+    await expect(complete(id, { ...p, nonce: 'some-other-browser-nonce-value' })).rejects.toThrow();
+    expect(await db.userApiKey.count()).toBe(0);
+    expect(await requests()).toEqual([{ id, state: 'open' }]);
+  });
+
+  it('the gate refuses a completion whose verified passkey is not the requester\'s, before it reads the ceremony', async () => {
+    const id = await staged(createUserApiKeyDoor(me(), 'laptop'));
+    const p = await proved(id);
+    const [cred] = await db.passkeyCredential.findMany({ where: { ownerId: ben } });
+    const forged = { requestId: id, ceremonyId: p.ceremonyId, browserNonceHash: hash(p.nonce), verified: { passkeyId: cred.id, ownerId: ben,
+      credentialId: Buffer.from(cred.credentialId), publicKeyFingerprint: '', priorCounter: 0, newCounter: 0, challengeHash: '' } };
+    await expect(createUserApiKeyDoor({ ...me(), actConfirmation: forged } as AuthRequest, 'laptop')).rejects.toThrow('Confirmation refused.');
+    expect(await db.userApiKey.count()).toBe(0);
+  });
+
+  it('a deletion staged with an hdr_user_ key is refused once that key is revoked', async () => {
+    await db.orgMember.deleteMany({ where: { organizationId: orgId } });
+    const parent = await mintUserApiKey(db, { userId: holger, label: 'cli', createdBy: holger, issuedVia: 'oauth:cli' });
+    const id = await staged(orgMutations.deleteUser(undefined, {}, me(holger, { apiKeyId: parent.userApiKey.id })));
+    const p = await proved(id);
+    await db.userApiKey.update({ where: { id: parent.userApiKey.id }, data: { revokedAt: new Date() } });
+    await expect(complete(id, p)).rejects.toThrow();
+    expect((await db.user.findUnique({ where: { id: holger } }))?.deletedAt).toBeNull();
+    expect(await requests()).toEqual([{ id, state: 'open' }]);
+  });
+});
+
 describe('#6560 (5) a first passkey in its cooling-off window', () => {
   it('stages, but completion is refused PASSKEY_COOLING_OFF and nothing changes', async () => {
     await db.$executeRaw`UPDATE passkey_credentials SET revoked_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') WHERE owner_id = ${holger}`;
@@ -307,5 +338,18 @@ describe('#6560 (9) unchanged doors', () => {
     await db.orgMember.create({ data: { id: generateId(), organizationId: orgId, userId: ben, role: 'OWNER' } });
     await orgMutations.updateOrgMember(undefined, { orgRef: orgId, userRef: ben, role: 'OWNER' }, me());
     expect(await requests()).toEqual([]);
+  });
+});
+
+describe('#6560 retention of ended requests', () => {
+  it('deletes a completed or expired request once the retention has passed, and keeps a live one', async () => {
+    const { sweepActConfirmationRequests } = await import('../jobs/sweepPasskeyCeremonies.js');
+    const old = await staged(createUserApiKeyDoor(me(), 'old-open'));
+    const done = await staged(createUserApiKeyDoor(me(), 'old-done'));
+    const live = await staged(createUserApiKeyDoor(me(), 'live'));
+    await db.$executeRaw`UPDATE act_confirmation_requests SET expires_at = (clock_timestamp() AT TIME ZONE 'UTC') - interval '31 days' WHERE id = ${old}`;
+    await db.$executeRaw`UPDATE act_confirmation_requests SET state = 'completed', ended_at = (clock_timestamp() AT TIME ZONE 'UTC') - interval '31 days' WHERE id = ${done}`;
+    expect(await sweepActConfirmationRequests(db)).toBe(2);
+    expect(await requests()).toEqual([{ id: live, state: 'open' }]);
   });
 });

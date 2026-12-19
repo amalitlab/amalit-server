@@ -52,6 +52,12 @@ import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 import { assertInviteLimits, inviteExpiresAt, inviteMaxActivations } from '../../../lib/invitationLimits.js';
 import { authNeeds } from '../../../needs.js';
+import {
+  actConfirmationEnabled,
+  confirmActOrStage,
+  deliverConfirmationRefusal,
+  type ConfirmationContext,
+} from '../../../lib/actConfirmation/requests.js';
 
 /**
  * #2822 (QIG = A): the `organizations.urn` unique is a second holder of an org root besides the principal pool: an org
@@ -306,8 +312,22 @@ export const orgMutations = {
         }
         auditReason = trimmed;
       }
+      // #6560 (hrn:node:hadronmemory.com:specs:cor:aut:040, QJR = A): the deletion needs the acting person's passkey
+      // confirmation. Judged after every refusal above; the call stages a request and answers with its link, and the
+      // completion runs this door again, consuming the confirmation inside the deletion transaction.
+      const terms = { door: 'deleteUser', targetUserId, reason: auditReason ?? null };
+      const cctx = ctx as AuthRequest & ConfirmationContext;
+      if (actConfirmationEnabled() && !cctx.actConfirmation) {
+        const actorId = ctx.userId;
+        deliverConfirmationRefusal(await withAuthorizedTx(ctx, [{ kind: 'user', id: targetUserId }],
+          async (txCtx) => { if (txCtx.userId !== actorId) throw forbidden(); },
+          async (tx, txCtx) => (await confirmActOrStage(tx, txCtx, 'ACCOUNT_DELETE', terms)) ?? true));
+      }
       try {
-        await deleteUserAccount(ctx.db, { targetUserId, actorUserId: ctx.userId, reason: auditReason });
+        await deleteUserAccount(ctx.db, {
+          targetUserId, actorUserId: ctx.userId, reason: auditReason,
+          ...(cctx.actConfirmation ? { confirm: async (tx: Prisma.TransactionClient) => { await confirmActOrStage(tx, cctx, 'ACCOUNT_DELETE', terms); } } : {}),
+        });
       } catch (error) {
         if (error instanceof SoleOrgOwnerError) {
           throw new GraphQLError(error.message, {
@@ -568,6 +588,16 @@ export const orgMutations = {
           assertInviteLimits({ expiresInDays, maxActivations });
           // #5012: BILLING is a platform role, never an invitation's (judged after the gate, before the write).
           refuseBillingMemberRole(memberRole);
+          // #6560 (hrn:node:hadronmemory.com:specs:cor:aut:040): an OWNER offer needs the sender's passkey confirmation,
+          // given when the invitation is created. Judged last, before the write; the completed page shows the slug once.
+          if (memberRole === 'OWNER') {
+            const staged = await confirmActOrStage(tx, txCtx, 'OWNER_GRANT', {
+              door: 'createUserInvitation', organizationId: resolvedOrgId, memberRole: 'OWNER',
+              name: name ?? null, email: email ?? null, githubUsername: githubUsername ?? null,
+              maxActivations: maxActivations ?? null, expiresInDays: expiresInDays ?? null,
+            });
+            if (staged) return staged;
+          }
           return tx.userInvitation.create({
             data: {
               id: generateId(),
@@ -586,7 +616,8 @@ export const orgMutations = {
           });
         },
       );
-      return { ...invite, activationCount: invite.activations.length };
+      const created = deliverConfirmationRefusal(invite);
+      return { ...created, activationCount: created.activations.length };
     },
 
     inviteUser: async (
@@ -746,7 +777,7 @@ export const orgMutations = {
       const resolvedOrgId = await resolveRequiredOrgRef(ctx.db, orgRef);
       await requireOrgRole(ctx, resolvedOrgId, 'ADMIN');
       const resolvedUserId = await resolveRequiredUserRef(ctx.db, userRef);
-      return withAuthorizedTx(
+      return deliverConfirmationRefusal(await withAuthorizedTx(
         ctx,
         [{ kind: 'org', id: resolvedOrgId }, { kind: 'user', id: resolvedUserId }],
         (txCtx) => requireOrgRole(txCtx, resolvedOrgId, 'ADMIN'),
@@ -763,6 +794,14 @@ export const orgMutations = {
           });
           if (existing && !existing.deletedAt) {
             throw orgMemberRefusal('CONFLICT', 'User is already a member of this organization');
+          }
+          // #6560 (hrn:node:hadronmemory.com:specs:cor:aut:040): giving the OWNER role needs the acting person's passkey
+          // confirmation. Judged after every refusal above, before the write.
+          if (role === 'OWNER') {
+            const staged = await confirmActOrStage(tx, txCtx, 'OWNER_GRANT', {
+              door: 'addOrgMember', organizationId: resolvedOrgId, userId: resolvedUserId, role: 'OWNER',
+            });
+            if (staged) return staged;
           }
           if (existing) {
             return tx.orgMember.update({
@@ -786,7 +825,7 @@ export const orgMutations = {
         { afterLock: async (tx) => {
           await tx.$queryRaw`SELECT id FROM org_members WHERE organization_id = ${resolvedOrgId} AND user_id = ${resolvedUserId} FOR UPDATE`;
         } },
-      );
+      ));
     },
 
     updateOrgMember: async (
@@ -814,7 +853,7 @@ export const orgMutations = {
       // Postgres aborts one side and the retry re-decides on the winner's
       // committed state (conventions:count-then-act-serializable-txn).
       let existingRole: Role | null = null;
-      return retryOnSerializationFailure(() => withAuthorizedTx(
+      return deliverConfirmationRefusal(await retryOnSerializationFailure(() => withAuthorizedTx(
         ctx,
         [{ kind: 'org', id: resolvedOrgId }, { kind: 'user', id: resolvedUserId }],
         (txCtx) => requireOrgRole(txCtx, resolvedOrgId, 'ADMIN'),
@@ -828,6 +867,15 @@ export const orgMutations = {
         // runs before this write: a caller revoked before or while queued must
         // get FORBIDDEN (or 40001), never learn the target is absent (#2871).
         if (!existingRole) throw orgMemberRefusal('NOT_FOUND', 'User is not a member of this organization');
+        // #6560 (hrn:node:hadronmemory.com:specs:cor:aut:040): giving the OWNER role to someone who is not one needs the
+        // acting person's passkey confirmation. Judged after the gates and the typed miss, before any write; the role the
+        // member had is part of the terms, so a change of it before completion makes the request stale.
+        if (role === 'OWNER' && existingRole !== 'OWNER') {
+          const staged = await confirmActOrStage(tx, txCtx, 'OWNER_GRANT', {
+            door: 'updateOrgMember', organizationId: resolvedOrgId, userId: resolvedUserId, role: 'OWNER', fromRole: existingRole,
+          });
+          if (staged) return staged;
+        }
         // Demoting the last LIVE owner would leave the org unmanageable — same
         // invariant removeOrgMember enforces (PR-480 Gemini review; the gap
         // predates the lifecycle change but this is its home).
@@ -880,7 +928,7 @@ export const orgMutations = {
           lockMode: 'exclusive',
           isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
         },
-      ));
+      )));
     },
 
     removeOrgMember: async (

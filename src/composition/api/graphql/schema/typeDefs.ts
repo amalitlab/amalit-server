@@ -17677,6 +17677,14 @@ const restTypeDefs = `#graphql
     limited to 200 JavaScript string code units. Minting from a user API key
     retains its minting-key ancestry and sign-in root; an ended sign-in root
     refuses minting.
+
+    Passkey confirmation (#6560, hrn:node:hadronmemory.com:specs:cor:aut:040): where passkey signing and registration
+    are both on, the mint is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED
+    with extensions.requestId and extensions.ceremonyUrl, a server page link to copy verbatim; the act happens only when
+    they complete that page with their own passkey, and nothing else changes. A person with no registered passkey is
+    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key, a run or an impersonated session gets
+    PASSKEY_CONFIRMATION_REQUIRED with no request; neither stages anything. More than five open requests of one person
+    are refused ACT_CONFIRMATION_LIMIT.
     """
     createUserApiKey(label: String): UserApiKeyCreateResult!
 

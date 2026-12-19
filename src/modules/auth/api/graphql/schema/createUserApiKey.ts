@@ -18,9 +18,10 @@ import {
   USER_API_KEY_LABEL_MAX_LEN,
 } from '../../../middleware/auth.js';
 import { withAuthorizedTx } from './authorizedTx.js';
+import { confirmActOrStage, deliverConfirmationRefusal, type ConfirmationContext } from '../../../lib/actConfirmation/requests.js';
 
 export async function createUserApiKeyDoor(
-  ctx: AuthRequest,
+  ctx: AuthRequest & ConfirmationContext,
   label: string | null | undefined,
 ): Promise<{ userApiKey: UserApiKey; rawKey: string }> {
   if (!ctx.userId) {
@@ -71,6 +72,9 @@ export async function createUserApiKeyDoor(
           extensions: { code: 'FORBIDDEN', ...persistedRefusal },
         });
       }
+      // #6560: every refusal above is judged first; the gate is the last step before the insert.
+      const staged = await confirmActOrStage(tx, txCtx, 'API_KEY_MINT', { door: 'createUserApiKey', label: label ?? null });
+      if (staged) return staged;
       return mintUserApiKeyInTx(tx, {
         userId: txCtx.userId!,
         label: label ?? null,
@@ -81,6 +85,6 @@ export async function createUserApiKeyDoor(
       });
     },
   );
-  const { rawKey, userApiKey } = minted;
+  const { rawKey, userApiKey } = deliverConfirmationRefusal(minted);
   return { userApiKey, rawKey };
 }
