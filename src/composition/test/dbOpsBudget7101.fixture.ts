@@ -27,7 +27,7 @@ import type { Request } from 'express';
 import { db } from '../../shared/integrations/db/client.js';
 import { drainNodeUsage } from '../../shared/lib/pendingUsageWrites.js';
 import { newWorkScope, runInWorkScope } from '../../shared/lib/telemetry/workScope.js';
-import { APP_KEY_PREFIX, hashAppKey, resolveCredentialContextWithStatus } from '../../modules/auth/middleware/auth.js';
+import { APP_KEY_PREFIX, hashAppKey } from '../../modules/auth/middleware/auth.js';
 import { ensureChannelWithRoot } from '../../modules/platform/lib/channels.js';
 import { appendChatMessage } from '../../modules/platform/lib/chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../modules/core/lib/nodeCrypto.js';
@@ -35,7 +35,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSign
 import { joinHostForKey } from '../../modules/team/test/agentTeamHost.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
-import { bindPresentedSession } from '../../modules/platform/lib/requestSessionBinding.js';
+import { resolveAuthContextWithStatus } from '../../modules/platform/lib/requestSessionBinding.js';
 import { requestReadCachesPlugin } from '../api/graphql/requestReadCachesPlugin.js';
 import { COMMENT_SUMMARIES, GET_NODE, LIVE_REVISIONS, RESOLVE_URN } from './nodeGetStatements7053.fixture.js';
 import {
@@ -69,6 +69,8 @@ export interface World {
   /** The worker whose mentions the caller reads (`team chat read --mentions-me`). */
   ownWorker: Record<'platform-admin' | 'member' | 'member-session', string>;
   workers: number;
+  /** Messages the session acknowledgement has added to the channel (each needs an id of its own). */
+  mentionsMade: number;
 }
 
 const userKey = (who: string) => `hdr_user_${createHash('sha256').update(`7101:key:${who}`).digest('hex')}`;
@@ -97,6 +99,8 @@ async function say(ch: Channel, n: number, mentions: string[]): Promise<void> {
     } }), { asChannel: true });
 }
 
+/** The seeded worker the plain member holds, and whose session the `member-session` caller sends. */
+const MEMBER_WORKER = 2;
 const workerName = (i: number) => `W${String(i).padStart(2, '0')}`;
 const tokenOf = (i: number) => workerName(i).toLowerCase();
 
@@ -146,17 +150,18 @@ export async function seedWorld(): Promise<World> {
     keys: { 'platform-admin': admin.key, member: member.key, 'member-session': member.key, 'host-key': hostKey },
     sessions: {},
     ownWorker: {
-      'platform-admin': id(`worker:${workerName(0)}`), member: id(`worker:${workerName(2)}`), 'member-session': id(`worker:${workerName(2)}`),
+      'platform-admin': id(`worker:${workerName(0)}`), member: id(`worker:${workerName(MEMBER_WORKER)}`), 'member-session': id(`worker:${workerName(MEMBER_WORKER)}`),
     },
     workers: 0,
+    mentionsMade: 0,
   };
-  const holderOf = (i: number) => (i === 0 || i === 1 ? admin.userId : i === 2 ? member.userId : null);
+  const holderOf = (i: number) => (i === 0 || i === 1 ? admin.userId : i === MEMBER_WORKER ? member.userId : null);
   await addWorkers(world, WORKERS, holderOf);
   // #7188: the member's worker session, open and bound to the member's own worker (the session binding reads this row).
   world.sessions['member-session'] = id('session:member');
   await db.session.create({ data: { id: id('session:member'), appId: app, userId: member.userId, workerId: world.ownWorker.member, agentId: id('agent:first') } });
 
-  for (let n = 0; n < CHAT_MESSAGES; n++) await say(channel, n, [n % 5 === 0 ? tokenOf(2) : tokenOf(n % WORKERS)]);
+  for (let n = 0; n < CHAT_MESSAGES; n++) await say(channel, n, [n % 5 === 0 ? tokenOf(MEMBER_WORKER) : tokenOf(n % WORKERS)]);
 
   const asAdmin = { db, userId: admin.userId, roles: ['ADMIN'] } as Context;
   for (let t = 0; t < TASKS; t++) {
@@ -188,9 +193,6 @@ export async function seedWorld(): Promise<World> {
   return world;
 }
 
-/** Messages the session acknowledgement has added (each needs an id of its own). */
-let mentionsMade = 0;
-
 const teamChannel = async (): Promise<Channel> =>
   await db.channel.findFirstOrThrow({ where: { memoryId: id('memory:team-shared') }, select: { id: true, memoryId: true, loc: true, chatRootNodeId: true } }) as unknown as Channel;
 
@@ -219,9 +221,10 @@ export async function addWorkers(world: World, count: number, holderOf: (i: numb
 
 async function contextOf(key: string, sessionId?: string): Promise<Context> {
   const req = { headers: { authorization: `Bearer ${key}`, ...(sessionId ? { 'x-hadron-session': sessionId } : {}) } } as unknown as Request;
-  const { auth } = await resolveCredentialContextWithStatus(req, db as never);
-  // The binding runs inside the request's work scope in production (the context builder), so its reads are counted here too.
-  if (sessionId) await bindPresentedSession(req, db as never, auth);
+  // The production steps as one call (credential, then the `X-Hadron-Session` binding), so their order and arguments cannot drift from the real transports.
+  const { auth } = await resolveAuthContextWithStatus(req, db as never);
+  // A session that did not bind would silently measure the plain-key path: refuse, loudly.
+  if (sessionId && (auth.sessionBindingRefused || auth.sessionId !== sessionId)) throw new Error(`the session ${sessionId} did not bind to its caller`);
   return { ...auth, db } as Context;
 }
 
@@ -293,7 +296,7 @@ export const REQUESTS: Request7101[] = [
     // One batch per acknowledgement, as the poller sends it; each ask acknowledges a batch no ask before it touched.
     name: 'acknowledgement', callers: ['host-key', 'member-session'], perWorker: true, steps: async (w, caller) => {
       // A worker session is given its own worker's batch only, and one acknowledgement uses it up: mention that worker again.
-      if (w.sessions[caller]) await say(await teamChannel(), 200_000 + mentionsMade++, [tokenOf(2)]);
+      if (w.sessions[caller]) await say(await teamChannel(), 200_000 + w.mentionsMade++, [tokenOf(MEMBER_WORKER)]);
       const [batch] = await dueBatches(w, caller);
       if (!batch) throw new Error('no delivery batch is due: the seed must leave one for every acknowledgement');
       return [{ name: 'AcknowledgeDeliveryBatches', query: ACK_DELIVERY_BATCHES, variables: { batchIds: [batch] } }];
