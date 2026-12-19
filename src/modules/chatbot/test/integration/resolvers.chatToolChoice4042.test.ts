@@ -4,19 +4,19 @@
  * Both read the ONE predicate in `lib/llm/chatToolChoice.ts`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Organization, User, Agent, App, AiServiceConfig } from '../../../../../generated/prisma/index.js';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAgentOrgGrant, chatNodeByLocOrThrow } from '../../../../../shared/test/helpers.js';
-import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { encryptToken } from '../../../../../shared/lib/tokenCrypto.js';
-import { chatToolChoiceFor } from '../../../lib/llm/chatToolChoice.js';
-import { effectiveChatToolChoice } from '../../../../chatbot/lib/chatbotAiConfig.js';
-import { encryptNodeFields } from '../../../../core/lib/nodeCrypto.js';
-import { generateDataKey } from '../../../../../shared/lib/crypto.js';
-import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
-import { resolveAiConfig, resolveAiConfigs, resolveAiConfigWithFallback, resolveDefaultAiConfig } from '../../../lib/aiConfig.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import type { Organization, User, Agent, App, AiServiceConfig } from '../../../../generated/prisma/index.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb, createDbAgentOrgGrant, chatNodeByLocOrThrow } from '../../../../shared/test/helpers.js';
+import { serveEveryAgent } from '../../../platform/test/servedBootPrompt.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { encryptToken } from '../../../../shared/lib/tokenCrypto.js';
+import { chatToolChoiceFor } from '../../../platform/lib/llm/chatToolChoice.js';
+import { effectiveChatToolChoice } from '../../lib/chatbotAiConfig.js';
+import { encryptNodeFields } from '../../../core/lib/nodeCrypto.js';
+import { generateDataKey } from '../../../../shared/lib/crypto.js';
+import { sessionKeyCache } from '../../../core/lib/sessionKeyCache.js';
+import { resolveAiConfig, resolveAiConfigs, resolveAiConfigWithFallback, resolveDefaultAiConfig } from '../../../platform/lib/aiConfig.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;

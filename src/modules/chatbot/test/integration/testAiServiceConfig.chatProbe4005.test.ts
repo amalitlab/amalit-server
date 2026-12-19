@@ -12,11 +12,11 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { encryptToken } from '../../../../shared/lib/tokenCrypto.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { assertModelBuildable, generateText } from '../../lib/llm/index.js';
-import { chatToolChoiceFor, RESPOND_ONCE_INSTRUCTION, sdkToolChoiceFor } from '../../lib/llm/chatToolChoice.js';
-import { respondToolDefinition } from '../../api/graphql/schema/resolvers.helpers.chat.js';
-import { listChatAiConfigChoices } from '../../../chatbot/lib/chatbotAiConfig.js';
-import { defaultQuotaLimit, recordQuotaUsage } from '../../jobs/appRuns.js';
+import { assertModelBuildable, generateText } from '../../../platform/lib/llm/index.js';
+import { chatToolChoiceFor, RESPOND_ONCE_INSTRUCTION, sdkToolChoiceFor } from '../../../platform/lib/llm/chatToolChoice.js';
+import { respondToolDefinition } from '../../../platform/api/graphql/schema/resolvers.helpers.chat.js';
+import { listChatAiConfigChoices } from '../../lib/chatbotAiConfig.js';
+import { defaultQuotaLimit, recordQuotaUsage } from '../../../platform/jobs/appRuns.js';
 import {
   testAiServiceConfig,
   AI_CONFIG_CHAT_PROBE_MAX_TOKENS,
@@ -27,7 +27,7 @@ import {
   AI_CONFIG_TEST_TOKEN_RESERVE,
   resetAiConfigTestLimiter,
   type AiConfigTestDeps,
-} from './testAiServiceConfig.js';
+} from '../../../platform/controller/operations/testAiServiceConfig.js';
 
 const SAVED_KEY = 'sk-saved-chat-4005-0123456789';
 const SENTINEL = 'PROVIDER-TEXT-SENTINEL-4005';

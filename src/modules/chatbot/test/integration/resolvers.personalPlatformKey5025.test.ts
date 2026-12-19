@@ -8,14 +8,14 @@
  * read answers as before, and every organization context answers the same with the switches on and off.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Organization, User, Agent, App, AiServiceConfig } from '../../../../../generated/prisma/index.js';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAgentOrgGrant } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { encryptToken } from '../../../../../shared/lib/tokenCrypto.js';
-import { effectiveChatToolChoice } from '../../../../chatbot/lib/chatbotAiConfig.js';
-import { chatToolChoiceFor } from '../../../lib/llm/chatToolChoice.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import type { Organization, User, Agent, App, AiServiceConfig } from '../../../../generated/prisma/index.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb, createDbAgentOrgGrant } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { encryptToken } from '../../../../shared/lib/tokenCrypto.js';
+import { effectiveChatToolChoice } from '../../lib/chatbotAiConfig.js';
+import { chatToolChoiceFor } from '../../../platform/lib/llm/chatToolChoice.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 
 const Q = resolvers.Query as any;
 const KEY = 'platform-provider-key-5025';

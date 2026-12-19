@@ -1,18 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import * as busClient from '../../../../../shared/lib/bus/index.js';
-import * as nodeEvents from '../../../../core/lib/events/nodeWritten.js';
-import * as runKernel from '../../../jobs/appRuns.js';
-import * as nodeWrite from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
-import * as manualRun from './resolvers.appRun.js';
-import { writeNodeToGit } from '../../../../../tools/gh/integrations/github/writeNodeToGit.js';
-import { setQuotaLimit } from '../../../jobs/appRuns.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import * as busClient from '../../shared/lib/bus/index.js';
+import * as nodeEvents from '../../modules/core/lib/events/nodeWritten.js';
+import * as runKernel from '../../modules/platform/jobs/appRuns.js';
+import * as nodeWrite from '../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
+import * as manualRun from '../../modules/platform/api/graphql/schema/resolvers.appRun.js';
+import { writeNodeToGit } from '../../tools/gh/integrations/github/writeNodeToGit.js';
+import { setQuotaLimit } from '../../modules/platform/jobs/appRuns.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { serveAgentBootPrompt } from '../../modules/platform/test/servedBootPrompt.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({writeNodeToGit:vi.fn().mockResolvedValue(undefined)}));
+vi.mock('../../tools/gh/integrations/github/writeNodeToGit.js', () => ({writeNodeToGit:vi.fn().mockResolvedValue(undefined)}));
 let ctx: Context, memoryId: string, appId: string, taskId: string, agentId: string;
 beforeEach(async () => {
   vi.restoreAllMocks();

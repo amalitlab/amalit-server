@@ -8,21 +8,21 @@
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { drainNodeUsage } from '../../../../../shared/lib/pendingUsageWrites.js';
-import { recordNodeWrite } from '../../../../analytics/lib/usageRecorder.js';
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { ensureChannelWithRoot } from '../../../lib/channels.js';
-import { generateDataKey } from '../../../../../shared/lib/crypto.js';
-import { encryptNodeFieldsWithKey } from '../../../../core/lib/nodeCrypto.js';
-import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { teamChatMutations } from './resolvers.teamChat.js';
+import { typeDefs } from '../api/graphql/schema/typeDefs.js';
+import { drainNodeUsage } from '../../shared/lib/pendingUsageWrites.js';
+import { recordNodeWrite } from '../../modules/analytics/lib/usageRecorder.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import { ensureChannelWithRoot } from '../../modules/platform/lib/channels.js';
+import { generateDataKey } from '../../shared/lib/crypto.js';
+import { encryptNodeFieldsWithKey } from '../../modules/core/lib/nodeCrypto.js';
+import { sessionKeyCache } from '../../modules/core/lib/sessionKeyCache.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { teamChatMutations } from '../../modules/platform/api/graphql/schema/resolvers.teamChat.js';
 
-vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const Q = resolvers.Query as any;
 const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra }) as Context;
