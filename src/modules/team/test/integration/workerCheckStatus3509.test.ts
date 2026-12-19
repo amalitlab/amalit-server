@@ -8,19 +8,19 @@
  * ticker keeps the settings timer. Delivered rows are seeded directly: real wake delivery is not reachable here.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
-import { generateId } from '../../../shared/lib/id.js';
-import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
-import { ensureChannelWithRoot } from './channels.js';
-import { loadWorkerCheckStatuses } from './workerCheckStatus.js';
-import { stampChannelCheck, stampTeamChannelChecks } from './channelReadState.js';
-import { evaluateDarkWorkers } from '../../team/lib/agentTasks/darkWorker.js';
-import { acknowledgeWakes } from '../../team/lib/tickers/acknowledge.js';
-import { signWakeProof, type WakeProof } from '../../team/lib/tickers/wakeProof.js';
-import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
+import { ensureChannelWithRoot } from '../../../platform/lib/channels.js';
+import { loadWorkerCheckStatuses } from '../../../platform/lib/workerCheckStatus.js';
+import { stampChannelCheck, stampTeamChannelChecks } from '../../../platform/lib/channelReadState.js';
+import { evaluateDarkWorkers } from '../../lib/agentTasks/darkWorker.js';
+import { acknowledgeWakes } from '../../lib/tickers/acknowledge.js';
+import { signWakeProof, type WakeProof } from '../../lib/tickers/wakeProof.js';
+import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 
-vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const MIN = 60_000;
 const T0 = new Date();

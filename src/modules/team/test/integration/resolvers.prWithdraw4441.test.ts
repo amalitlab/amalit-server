@@ -8,19 +8,19 @@
  * re-recording a verdict on the finished seat. The verdict event and its withdrawal both stay in the trail.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { runAsActor } from '../../../../../shared/lib/requestActor.js';
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
-import { settledTeamEventQueries, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { workerHasRole } from '../../../../team/lib/agentTasks/workerRole.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { runAsActor } from '../../../../shared/lib/requestActor.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
+import { settledTeamEventQueries, useTeamEventHorizonTimeout } from '../../../../shared/test/teamEventHorizon.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { workerHasRole } from '../../lib/agentTasks/workerRole.js';
 
 useTeamEventHorizonTimeout();
 // #5804: the real role check, wrapped so a pin can see whether, and with which arguments, it ran.
-vi.mock('../../../../team/lib/agentTasks/workerRole.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../../../team/lib/agentTasks/workerRole.js')>();
+vi.mock('../../lib/agentTasks/workerRole.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/agentTasks/workerRole.js')>();
   return { ...actual, workerHasRole: vi.fn(actual.workerHasRole) };
 });
 

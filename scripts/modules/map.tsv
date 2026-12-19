@@ -1853,7 +1853,7 @@ src/modules/platform/api/graphql/schema/compileBootPrompt2046.test.ts	platform
 src/modules/platform/api/graphql/schema/compileBootPromptBatch3823.test.ts	platform
 src/modules/platform/api/graphql/schema/compileBootPromptPool2258.test.ts	platform
 src/modules/platform/api/graphql/schema/compileBootPromptResolver2424.test.ts	platform
-src/modules/platform/api/graphql/schema/compileBootPromptRoles5453.test.ts	platform
+src/modules/team/test/integration/compileBootPromptRoles5453.test.ts	team
 src/modules/platform/api/graphql/schema/compileBootPromptRunRefusal5464.test.ts	platform
 src/modules/platform/api/graphql/schema/compileBootPromptWorker5453.test.ts	platform
 src/modules/platform/api/graphql/schema/grantSelectionSigningContract5001.test.ts	platform
@@ -1912,7 +1912,7 @@ src/modules/platform/api/graphql/schema/resolvers.agentUninstallDeparture4172.te
 src/modules/platform/api/graphql/schema/resolvers.aiConfigAccess.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.aiConfigOwnerRead5076.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.anonymousSessionTenant99.test.ts	platform
-src/modules/platform/api/graphql/schema/resolvers.appActions3449.test.ts	platform
+src/modules/team/test/integration/resolvers.appActions3449.test.ts	team
 src/modules/platform/api/graphql/schema/resolvers.appAgentIdMask2640.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.appAgentInstall3435.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.appDeleteUninstalled3974.test.ts	platform
@@ -1966,7 +1966,7 @@ src/modules/platform/api/graphql/schema/resolvers.appSharedMemoryField.test.ts	p
 src/modules/platform/api/graphql/schema/resolvers.appSurface.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.appTenantRows.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.appTenantWrites94.test.ts	platform
-src/modules/platform/api/graphql/schema/resolvers.appUninstall3774.test.ts	platform
+src/modules/team/test/integration/resolvers.appUninstall3774.test.ts	team
 src/modules/platform/api/graphql/schema/resolvers.appUrnConflict2785.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.appUserMemory5183.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.appUserMemory5186.test.ts	platform
@@ -1977,7 +1977,7 @@ src/modules/platform/api/graphql/schema/resolvers.appViewerManages.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.appViewerManages2109.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.approvalDoors6153.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.appsAgentFilter2343.test.ts	platform
-src/modules/platform/api/graphql/schema/resolvers.assetPublicLinkInstruction3322.test.ts	platform
+src/modules/team/test/integration/resolvers.assetPublicLinkInstruction3322.test.ts	team
 src/modules/platform/api/graphql/schema/resolvers.attachUserOwner5584.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.authorityMutationRace.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.authorization1795.test.ts	platform
@@ -1999,7 +1999,7 @@ src/modules/platform/api/graphql/schema/resolvers.bootPromptWorkerWrites5453.tes
 src/modules/platform/api/graphql/schema/resolvers.calendarSurface.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.canDelete5688.test.ts	platform
 src/modules/proj/test/integration/resolvers.castProvisionGrants2906.test.ts	proj
-src/modules/platform/api/graphql/schema/resolvers.castReporting2028.test.ts	platform
+src/modules/team/test/integration/resolvers.castReporting2028.test.ts	team
 src/modules/platform/api/graphql/schema/resolvers.castRole3256.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.castWorkerPreview.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.changeWorkerAgent2458.test.ts	platform
@@ -2134,8 +2134,8 @@ src/modules/platform/api/graphql/schema/resolvers.installationCosts3459.test.ts	
 src/modules/platform/api/graphql/schema/resolvers.installationSets3458.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.installedAgentUrn.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.instructedAct3307.test.ts	platform
-src/modules/platform/api/graphql/schema/resolvers.instructedAutomationGrants3361.test.ts	platform
-src/modules/platform/api/graphql/schema/resolvers.instructedCredentialActs3311.test.ts	platform
+src/modules/team/test/integration/resolvers.instructedAutomationGrants3361.test.ts	team
+src/modules/team/test/integration/resolvers.instructedCredentialActs3311.test.ts	team
 src/modules/platform/api/graphql/schema/resolvers.instruction.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.instructionLift5485.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.issueSecretReadClient3998.test.ts	platform
@@ -2146,7 +2146,7 @@ src/modules/platform/api/graphql/schema/resolvers.legacyChatSeq2987.test.ts	plat
 src/modules/platform/api/graphql/schema/resolvers.licenceBatch3655.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.licenceQueryCosts3638.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.listedOnMarketplace.test.ts	platform
-src/modules/platform/api/graphql/schema/resolvers.longLivedStart4302.test.ts	platform
+src/modules/team/test/integration/resolvers.longLivedStart4302.test.ts	team
 src/modules/platform/api/graphql/schema/resolvers.manualRunAgent2735.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.mcpServer.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.memoriesInstallOrgScope4181.test.ts	platform
@@ -2207,7 +2207,7 @@ src/modules/platform/api/graphql/schema/resolvers.piiAccess.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.piiAccess6321.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.piiAccess6737.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.platformVariables2042.test.ts	platform
-src/modules/platform/api/graphql/schema/resolvers.prWithdraw4441.test.ts	platform
+src/modules/team/test/integration/resolvers.prWithdraw4441.test.ts	team
 src/modules/platform/api/graphql/schema/resolvers.privatePromotion4216.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.promptOrdinaryRoles5453.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.purgeDeletedAgents5839.test.ts	platform
@@ -2278,7 +2278,7 @@ src/modules/platform/api/graphql/schema/resolvers.revokeAgentSubscription4716.te
 src/modules/platform/api/graphql/schema/resolvers.roleAgentSubscriptions5793.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.runDoorsConceal5037.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.runSessionRefs4141.test.ts	platform
-src/modules/platform/api/graphql/schema/resolvers.runSettings4291.test.ts	platform
+src/modules/team/test/integration/resolvers.runSettings4291.test.ts	team
 src/modules/platform/api/graphql/schema/resolvers.runTask.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.scheduleCreateLock5839.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.scheduleGrant3483.test.ts	platform
@@ -2323,7 +2323,7 @@ src/modules/platform/api/graphql/schema/resolvers.slugArg5203.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.slugDerivation.test.ts	platform
 src/modules/proj/test/integration/resolvers.snapshotGrantFilter3386.test.ts	proj
 src/modules/platform/api/graphql/schema/resolvers.snapshotGrantNul3403.test.ts	platform
-src/modules/platform/api/graphql/schema/resolvers.staffGrantNames3308.test.ts	platform
+src/modules/team/test/integration/resolvers.staffGrantNames3308.test.ts	team
 src/modules/platform/api/graphql/schema/resolvers.staffMember3308.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.staffPins3347.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.startAgentSessionTimeout2406.test.ts	platform
@@ -2338,7 +2338,7 @@ src/modules/platform/api/graphql/schema/resolvers.startChatOrder3405.test.ts	pla
 src/modules/platform/api/graphql/schema/resolvers.startChatRacePins4108.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.startChatTypedRefusals3097.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.startSessionAmbientApp1037.test.ts	platform
-src/modules/platform/api/graphql/schema/resolvers.startSessionWorkerOracle1937.test.ts	platform
+src/modules/team/test/integration/resolvers.startSessionWorkerOracle1937.test.ts	team
 src/modules/platform/api/graphql/schema/resolvers.startSettingsNotApplied4306.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.storedRunIdentity1643.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.stripMirror3557.test.ts	platform
@@ -2400,7 +2400,7 @@ src/modules/platform/api/graphql/schema/resolvers.workerBindDiscovery2346.test.t
 src/modules/platform/api/graphql/schema/resolvers.workerCensusBound4809.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.workerCensusCredential6725.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.workerCensusPins4845.test.ts	platform
-src/modules/platform/api/graphql/schema/resolvers.workerCheckStatus2138.test.ts	platform
+src/modules/team/test/integration/resolvers.workerCheckStatus2138.test.ts	team
 src/modules/platform/api/graphql/schema/resolvers.workerMiscast1162.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.workerMiscastEditedTicker2429.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.workerMiscastServedPrompt2736.test.ts	platform
@@ -2415,7 +2415,7 @@ src/modules/platform/api/graphql/schema/resolvers.workerRendered2969.test.ts	pla
 src/modules/platform/api/graphql/schema/resolvers.workerReportsTo1726.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.workerSignature1602.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.workerSignatureLint2048.test.ts	platform
-src/modules/platform/api/graphql/schema/resolvers.workerTerminalReason4558.test.ts	platform
+src/modules/team/test/integration/resolvers.workerTerminalReason4558.test.ts	team
 src/modules/platform/api/graphql/schema/resolvers.workerUrn.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.workersPage2971.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.workersPromptMemo2971.test.ts	platform
@@ -2548,7 +2548,7 @@ src/modules/platform/lib/aiConfigReadScope.ts	platform
 src/modules/platform/lib/aiEndpoint.test.ts	platform
 src/modules/platform/lib/aiEndpoint.ts	platform
 src/modules/platform/lib/appAgent.ts	platform
-src/modules/platform/lib/appInstallationGuard3476.test.ts	platform
+src/modules/team/test/integration/appInstallationGuard3476.test.ts	team
 src/modules/platform/lib/appInstallations.ts	platform
 src/modules/platform/lib/appKeyScopes/appKeyScopes.test.ts	platform
 src/modules/platform/lib/appKeyScopes/scopes.ts	platform
@@ -2694,7 +2694,7 @@ src/modules/platform/lib/compiledBootPromptLint.ts	platform
 src/modules/platform/lib/createdAtUtc3196.test.ts	platform
 src/modules/platform/lib/declaredMemoryWideFields.ts	platform
 src/modules/platform/lib/derivedInstallPointer2168.test.ts	platform
-src/modules/platform/lib/derivedSlug5203.test.ts	platform
+src/modules/team/test/integration/derivedSlug5203.test.ts	team
 src/modules/platform/lib/derivedSlugProbes.ts	platform
 src/modules/platform/lib/effectiveSystemMemory.compile.test.ts	platform
 src/modules/platform/lib/effectiveSystemMemory.test.ts	platform
@@ -2842,7 +2842,7 @@ src/modules/platform/lib/nodeApprovalJudges6153.test.ts	platform
 src/modules/platform/lib/org/propagateOrgUrnRename.ts	platform
 src/modules/platform/lib/ownWorkerSessions.test.ts	platform
 src/modules/platform/lib/ownWorkerSessions.ts	platform
-src/modules/platform/lib/ownWorkerSessionsSecret4989.test.ts	platform
+src/modules/team/test/integration/ownWorkerSessionsSecret4989.test.ts	team
 src/modules/platform/lib/ownedNodeFamilies.ts	platform
 src/modules/platform/lib/ownerKinds.ts	platform
 src/modules/platform/lib/ownerKinds/appOwner.ts	platform
@@ -3078,7 +3078,7 @@ src/modules/platform/lib/workerCasting.ts	platform
 src/modules/platform/lib/workerCheckStatus.test.ts	platform
 src/modules/platform/lib/workerCheckStatus.ts	platform
 src/modules/platform/lib/workerCheckStatus3077.test.ts	platform
-src/modules/platform/lib/workerCheckStatus3509.test.ts	platform
+src/modules/team/test/integration/workerCheckStatus3509.test.ts	team
 src/modules/platform/lib/workerFenceDoors5119.test.ts	platform
 src/modules/platform/lib/workerMarks.ts	platform
 src/modules/platform/lib/workerMiscastRepair.ts	platform
@@ -3101,7 +3101,7 @@ src/modules/platform/mcp/access-control.appClassRead.test.ts	platform
 src/modules/platform/mcp/access-control.test.ts	platform
 src/modules/platform/mcp/agentBaseTools1936.test.ts	platform
 src/modules/platform/mcp/agentDefinitionTools.ts	platform
-src/modules/platform/mcp/apiKeyPropagation1868.test.ts	platform
+src/modules/team/test/integration/apiKeyPropagation1868.test.ts	team
 src/modules/platform/mcp/appFoldMerge6153.test.ts	platform
 src/modules/platform/mcp/app-selection-errors.test.ts	platform
 src/modules/platform/mcp/app-selection-errors.ts	platform
@@ -3258,7 +3258,7 @@ src/modules/platform/test/integration/org-agent-rename-race.test.ts	platform
 src/modules/platform/test/integration/org-app-rename-race.test.ts	platform
 src/modules/platform/test/integration/startchat-system-memory-3301.test.ts	platform
 src/modules/platform/test/migrations/agent-subscription-backfill.test.ts	platform
-src/modules/platform/test/migrations/app-action-event-shape3449.test.ts	platform
+src/modules/team/test/integration/app-action-event-shape3449.test.ts	team
 src/modules/platform/test/migrations/s7ColumnDrop3695.test.ts	platform
 src/modules/platform/test/personalAppFixture.ts	platform
 src/modules/platform/test/runAgent.ts	platform

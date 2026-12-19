@@ -10,18 +10,18 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
-import { launchedAs, loadWorkerWorkStates, matchQueuedTasks } from '../../../../proj/lib/agentTasks/matcher.js';
-import { startDesiredWorkers } from '../../../../team/lib/desiredState/desiredStart.js';
-import { runAsActor } from '../../../../../shared/lib/requestActor.js';
-import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { joinHostForKey } from '../../../../team/test/agentTeamHost.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
+import { launchedAs, loadWorkerWorkStates, matchQueuedTasks } from '../../../proj/lib/agentTasks/matcher.js';
+import { startDesiredWorkers } from '../../lib/desiredState/desiredStart.js';
+import { runAsActor } from '../../../../shared/lib/requestActor.js';
+import { serveEveryAgent } from '../../../platform/test/servedBootPrompt.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { joinHostForKey } from '../agentTeamHost.js';
 
-vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
