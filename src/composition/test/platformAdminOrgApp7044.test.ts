@@ -37,8 +37,8 @@ async function refusal(call: Promise<unknown>): Promise<string> {
 describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (platformRole) => {
   let pat: Row, raj: Row, ana: Row, acme: Row & { urn: string }, app: Row, agentId: string, kit: Row;
 
-  const as = (u: Row, roles: string[] = ['READER'], over: Partial<Context> = {}): Context => ({ db, userId: u.id, roles, ...over }) as Context;
-  const asPat = (over: Partial<Context> = {}) => as(pat, [platformRole], over);
+  const actingAs = (u: Row, roles: string[] = ['READER'], over: Partial<Context> = {}): Context => ({ db, userId: u.id, roles, ...over }) as Context;
+  const asPat = (over: Partial<Context> = {}) => actingAs(pat, [platformRole], over);
   const inAcme = (role: string) => db.orgMember.create({ data: { organizationId: acme.id, userId: pat.id, role: role as never } });
   const inApp = (role: string) => db.appMember.create({ data: { appId: app.id, userId: pat.id, role } });
   const patsRow = () => db.appMember.findFirst({ where: { appId: app.id, userId: pat.id } });
@@ -52,10 +52,10 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
   const join = (c: Context) => M.joinApp({}, { appRef: app.id }, c);
   const selfJoin = async (c: Context) => App.selfJoin(await db.app.findUniqueOrThrow({ where: { id: app.id } }), {}, c);
   const open = () => db.agent.update({ where: { id: agentId }, data: { installationPolicy: { memberRoles: ['owner', 'member'], maxMembers: 'unlimited', selfJoinRole: 'member' } } });
-  const take = (c: Context) => M.startSession({}, { input: { id: generateId(), workerRef: kit.id, appRef: app.id } }, c);
+  const takeWorkerName = (c: Context) => M.startSession({}, { input: { id: generateId(), workerRef: kit.id, appRef: app.id } }, c);
   const holder = async () => (await db.worker.findUniqueOrThrow({ where: { id: kit.id } })).heldByUserId;
   /** A client that runs `first` just before the next transaction opens: what committed between the check and the locks. */
-  const before = (first: () => Promise<unknown>) => {
+  const racedBy = (first: () => Promise<unknown>) => {
     const original = db.$transaction.bind(db);
     return new Proxy(db, {
       get: (target, prop) => prop !== '$transaction' ? Reflect.get(target, prop, target) : async (...args: Parameters<typeof original>) => {
@@ -75,7 +75,7 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
     ana = await user(73, 'ana', ['READER']);
     acme = await db.organization.create({ data: { name: 'Acme', urn: `acme-${n}.example` }, select: { id: true, urn: true } });
     await db.orgMember.create({ data: { organizationId: acme.id, userId: raj.id, role: 'ADMIN' } });
-    agentId = (await M.createAgent({}, { orgRef: acme.id, name: 'Team Agent', visibility: 'PUBLIC' }, as(raj))).id;
+    agentId = (await M.createAgent({}, { orgRef: acme.id, name: 'Team Agent', visibility: 'PUBLIC' }, actingAs(raj))).id;
     await db.agent.update({ where: { id: agentId }, data: { installationPolicy: { memberRoles: ['owner', 'member'], maxMembers: 'unlimited' } } });
     app = await db.app.create({ data: { organizationId: acme.id, name: 'Eng', urn: `${acme.urn}:eng` }, select: { id: true } });
     await db.appAgent.create({ data: { appId: app.id, agentId } });
@@ -95,7 +95,7 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
 
     it('a member whom Raj added can\'t change their own role through the platform role, and can leave', async () => {
       await inAcme('READER');
-      await ensure(pat, 'member', as(raj));
+      await ensure(pat, 'member', actingAs(raj));
       expect(await refusal(ensure(pat, 'owner', asPat()))).toBe('FORBIDDEN');
       expect(await patsRow()).toMatchObject({ role: 'member' });
       await M.leaveApp({}, { appRef: app.id }, asPat());
@@ -103,7 +103,7 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
     });
 
     it('whoever manages the App in their own right adds themselves: Raj, and a platform admin who is an ADMIN or OWNER of Acme', async () => {
-      await ensure(raj, 'owner', as(raj));
+      await ensure(raj, 'owner', actingAs(raj));
       expect(await db.appMember.findFirst({ where: { appId: app.id, userId: raj.id } })).toMatchObject({ role: 'owner' });
       for (const role of ['ADMIN', 'OWNER']) {
         await inAcme(role);
@@ -117,7 +117,7 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
 
     it('one who stops being an ADMIN of Acme before the locks is judged on what is left', async () => {
       await inAcme('ADMIN');
-      const client = before(() => db.orgMember.updateMany({ where: { userId: pat.id }, data: { deletedAt: new Date() } }));
+      const client = racedBy(() => db.orgMember.updateMany({ where: { userId: pat.id }, data: { deletedAt: new Date() } }));
       expect(await refusal(ensure(pat, 'member', asPat({ db: client })))).toBe('FORBIDDEN');
       expect(await patsRow()).toBeNull();
     });
@@ -130,7 +130,7 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
       expect(await selfJoin(asPat())).toEqual({ state: 'CLOSED', role: null });
       expect(await refusal(join(asPat()))).toBe('SelfJoinNotAllowedError');
       expect(await patsRow()).toBeNull();
-      await join(as(ana)); // open to a person without the platform role
+      await join(actingAs(ana)); // open to a person without the platform role
       expect(await db.appMember.count({ where: { appId: app.id, userId: ana.id } })).toBe(1);
     });
 
@@ -152,9 +152,9 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
 
     it('is judged on the standing under the locks: an Acme ADMIN removed, and a platform role given, meanwhile', async () => {
       await inAcme('ADMIN');
-      const removed = before(() => db.orgMember.updateMany({ where: { userId: pat.id }, data: { deletedAt: new Date() } }));
+      const removed = racedBy(() => db.orgMember.updateMany({ where: { userId: pat.id }, data: { deletedAt: new Date() } }));
       expect(await refusal(join(asPat({ db: removed })))).toBe('SelfJoinNotAllowedError');
-      expect(await refusal(join(as(pat, ['READER'])))).toBe('SelfJoinNotAllowedError'); // a token older than the role
+      expect(await refusal(join(actingAs(pat, ['READER'])))).toBe('SelfJoinNotAllowedError'); // a token older than the role
       expect(await patsRow()).toBeNull();
     });
   });
@@ -180,7 +180,7 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
     it.each(issues)('%s works for Raj, an Acme ADMIN or OWNER and an owner-role member who hold the platform role', async (_, issue) => {
       const clear = () => db.$transaction([db.agentTeamHost.deleteMany({ where: { appId: app.id } }), db.appKey.deleteMany({ where: { appId: app.id } })]);
       const passes = async (c: Context) => { await issue(c); expect((await keys()).filter((k) => !k.revokedAt)).toHaveLength(1); await clear(); };
-      await passes(as(raj));
+      await passes(actingAs(raj));
       for (const role of ['ADMIN', 'OWNER']) {
         await inAcme(role);
         await passes(asPat());
@@ -192,7 +192,7 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
 
     it.each(issues)('%s is judged again under the locks', async (_, issue) => {
       await inAcme('ADMIN');
-      const client = before(() => db.orgMember.updateMany({ where: { userId: pat.id }, data: { deletedAt: new Date() } }));
+      const client = racedBy(() => db.orgMember.updateMany({ where: { userId: pat.id }, data: { deletedAt: new Date() } }));
       expect(await refusal(issue(asPat({ db: client })))).toBe('FORBIDDEN');
       expect(await keys()).toEqual([]);
       expect(await hosts()).toBe(0);
@@ -203,7 +203,7 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
       expect((await Q.appKeys({}, { appRef: app.id }, asPat())).map((k: Row) => k.id)).toEqual([key.id]);
       await M.revokeAppKey({}, { id: key.id }, asPat());
       expect((await keys()).every((k) => k.revokedAt !== null)).toBe(true);
-      await M.joinAgentTeamHost({}, { input: { appRef: app.id, hostId: 'acmes' } }, as(raj));
+      await M.joinAgentTeamHost({}, { input: { appRef: app.id, hostId: 'acmes' } }, actingAs(raj));
       expect(await M.removeAgentTeamHost({}, { input: { appRef: app.id, hostId: 'acmes' } }, asPat())).toBe(true);
       expect(await db.agentTeamHost.count({ where: { appId: app.id, removedAt: null } })).toBe(0);
     });
@@ -211,7 +211,7 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
 
   describe('a worker\'s name', () => {
     it('is not theirs to take, named by id or by its name', async () => {
-      expect(await refusal(take(asPat()))).toBe('FORBIDDEN');
+      expect(await refusal(takeWorkerName(asPat()))).toBe('FORBIDDEN');
       expect(await refusal(M.startSession({}, { input: { id: generateId(), workerRef: 'Kit', appRef: app.id } }, asPat()))).toBe('FORBIDDEN');
       expect(await refusal(M.startSession({}, { input: { id: generateId(), workerRef: kit.id } }, asPat()))).toBe('FORBIDDEN');
       expect(await holder()).toBeNull();
@@ -220,7 +220,7 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
 
     it('is theirs to take as an ordinary member of the App, or a CONTRIBUTOR of Acme; not as a READER', async () => {
       await inApp('member');
-      await take(asPat());
+      await takeWorkerName(asPat());
       expect(await holder()).toBe(pat.id);
       const free = async () => {
         await db.session.deleteMany({ where: { workerId: kit.id } });
@@ -230,11 +230,11 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
       };
       await free();
       await inAcme('CONTRIBUTOR');
-      await take(asPat());
+      await takeWorkerName(asPat());
       expect(await holder()).toBe(pat.id);
       await free();
       await inAcme('READER');
-      expect(await refusal(take(asPat()))).toBe('FORBIDDEN');
+      expect(await refusal(takeWorkerName(asPat()))).toBe('FORBIDDEN');
       expect(await holder()).toBeNull();
     });
 
@@ -247,7 +247,7 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
 
     it('one they already hold stays theirs, and its credential stays good', async () => {
       await db.worker.update({ where: { id: kit.id }, data: { heldByUserId: pat.id, heldAt: new Date() } });
-      expect(await take(asPat())).toMatchObject({ workerId: kit.id, userId: pat.id });
+      expect(await takeWorkerName(asPat())).toMatchObject({ workerId: kit.id, userId: pat.id });
       expect(await holder()).toBe(pat.id);
       expect(await mayHoldWorkerOfApp(asPat(), await db.app.findUniqueOrThrow({ where: { id: app.id } }))).toBe(true);
     });
@@ -262,7 +262,7 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
       await inAcme('READER');
       expect(await create(asPat())).toEqual([]);
     });
-    it('gives one to Raj', async () => { expect(await create(as(raj))).toEqual([{ userId: raj.id, role: 'owner' }]); });
+    it('gives one to Raj', async () => { expect(await create(actingAs(raj))).toEqual([{ userId: raj.id, role: 'owner' }]); });
     it('gives one to a platform admin who is an ADMIN of Acme', async () => {
       await inAcme('ADMIN');
       expect(await create(asPat())).toEqual([{ userId: pat.id, role: 'owner' }]);
@@ -278,7 +278,7 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
     };
     for (const act of ['key-issue', 'self-admission']) {
       expect([act, await asks(asPat(), act)]).toEqual([act, false]);
-      expect([act, await asks(as(raj), act)]).toEqual([act, true]);
+      expect([act, await asks(actingAs(raj), act)]).toEqual([act, true]);
     }
     for (const act of ['manage', 'host-remove', 'host-command', 'reporting-line', 'grant-give', 'content', 'secret', undefined]) {
       expect([act, await asks(asPat(), act)]).toEqual([act, true]);
