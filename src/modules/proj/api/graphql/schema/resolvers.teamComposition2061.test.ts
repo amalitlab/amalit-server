@@ -10,7 +10,6 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignat
 import * as rosterLoader from '../../../lib/agentTasks/roster.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 beforeAll(() => server.start());
 afterAll(() => server.stop());

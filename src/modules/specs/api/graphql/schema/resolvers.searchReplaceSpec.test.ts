@@ -12,10 +12,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { encryptWithSecret } from '../../../../platform/test/encryptMemoryWithSecret.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 let admin: { id: string };
 let org: { id: string; urn: string };
 let draft: { id: string; urn: string };

@@ -1,7 +1,7 @@
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../modules/platform/lib/workerSignature.js';
 /** #6054: assignee rejection parks the task and records its reason. */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../shared/integrations/db/client.js';
@@ -11,7 +11,10 @@ import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from './resolvers.js';
 import { pendingTaskWakes, recordUndeliverableTaskWakes } from '../../../../modules/proj/lib/agentTasks/taskWakes.js';
 import { typeDefs } from './typeDefs.js';
+import { settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../../shared/test/teamEventHorizon.js';
 
+// The change-feed test waits on the instance-wide event horizon, so no known long transaction may run beside this file.
+useTeamEventHorizonTimeout();
 
 const M = resolvers.Mutation as any;
 
@@ -331,12 +334,11 @@ describe('#6054 reject task', () => {
     await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: t.id, reason: { code: 'REFUSED' } }, ctx(mia.id)));
     const plain = await anneTask({ start: false });
     await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: plain.id, reason: { code: 'REFUSED' } }, ctx(mia.id)));
-    await vi.waitFor(async () => {
-      const page = await (resolvers.Query as any).agentTaskExternalIdChanges({}, { appRef: app.id }, ctx(mia.id));
-      expect(page.changes).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'REJECTED', externalId: 'item-6054', task: expect.objectContaining({ id: t.id, status: 'backlog' }) })]));
-      expect(page.changes.some((change: { task: { id: string } }) => change.task.id === plain.id)).toBe(false);
-    }, { timeout: 30000 });
-  }, 35000);
+    await settleTeamEventHorizon(db);
+    const page = await (resolvers.Query as any).agentTaskExternalIdChanges({}, { appRef: app.id }, ctx(mia.id));
+    expect(page.changes).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'REJECTED', externalId: 'item-6054', task: expect.objectContaining({ id: t.id, status: 'backlog' }) })]));
+    expect(page.changes.some((change: { task: { id: string } }) => change.task.id === plain.id)).toBe(false);
+  });
 
 });
 

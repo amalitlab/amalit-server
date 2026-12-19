@@ -19,7 +19,6 @@ import { sweepUnreportedHostOperations } from '../hostOperations/settle.js';
 import { CLAIM_LEASE_MS } from './types.js';
 import { sweepContextResets, registerContextResetRecovery } from './contextReset.js';
 import { joinHostForKey } from '../../test/agentTeamHost.js';
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js',()=>({writeNodeToGit:vi.fn().mockResolvedValue(undefined)}));
 vi.mock('../../../../shared/lib/bus/index.js',()=>({getBusClient:vi.fn(async()=>null)}));
 let f:ResetFixture;
 beforeEach(async()=>{f=await setUpResetFixture();vi.mocked(publishNodeWritten).mockClear();vi.mocked(enqueueNodeEmbedding).mockClear();vi.mocked(nodesUsed).mockClear();});

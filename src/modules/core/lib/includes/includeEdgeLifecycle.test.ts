@@ -1,13 +1,9 @@
 /** #2040 S1 — the INCLUDE governed-edge lifecycle in the database (kind-aware triggers). */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 let memoryId: string;
 let admin: { id: string };

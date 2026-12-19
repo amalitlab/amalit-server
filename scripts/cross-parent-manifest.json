@@ -1991,12 +1991,12 @@
     },
     "RecoveryGraphEdge.source": {
       "class": "child-gated",
-      "test": "src/modules/core/api/graphql/schema/resolvers.recovery2175.test.ts::keeps an unreadable or unrecoverable endpoint absent with and without edgeIds",
+      "test": "src/tools/gh/test/integration/resolvers.recovery2175.test.ts::keeps an unreadable or unrecoverable endpoint absent with and without edgeIds",
       "target": "RecoveryEndpoint"
     },
     "RecoveryGraphEdge.target": {
       "class": "child-gated",
-      "test": "src/modules/core/api/graphql/schema/resolvers.recovery2175.test.ts::keeps an unreadable or unrecoverable endpoint absent with and without edgeIds",
+      "test": "src/tools/gh/test/integration/resolvers.recovery2175.test.ts::keeps an unreadable or unrecoverable endpoint absent with and without edgeIds",
       "target": "RecoveryEndpoint"
     },
     "RecoveryNodesPage.items": {

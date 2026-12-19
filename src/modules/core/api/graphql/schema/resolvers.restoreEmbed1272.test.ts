@@ -22,9 +22,6 @@ import { encryptWithSecret } from '../../../../platform/test/encryptMemoryWithSe
 
 const enqueueSpy = vi.hoisted(() => vi.fn());
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({
   getBusClient: vi.fn(async () => null),
 }));

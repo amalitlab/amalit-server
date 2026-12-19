@@ -7,7 +7,7 @@
  * it never takes away an existing grant, so the arm holds with or without an
  * active App. Refusals stay: READER, a foreign org (concealed), app-scoped rows.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { canWriteToMemory, getMemoryAccess } from './access-control.js';
 import { runAuthContext } from '../../auth/lib/auth/runPrincipal.js';
@@ -15,10 +15,6 @@ import { requireMemoryWriteAccess } from '../api/graphql/schema/resolvers.helper
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 type Role = 'READER' | 'CONTRIBUTOR' | 'ADMIN';
 let org: { id: string; urn: string };

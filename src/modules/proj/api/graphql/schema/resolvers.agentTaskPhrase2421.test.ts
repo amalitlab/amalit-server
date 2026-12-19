@@ -9,8 +9,6 @@ import { setEmbeddingClientForTests, resetEmbeddingClientForTests } from '../../
 import { upsertAbstractVector, upsertChunkVectors } from '../../../../core/services/embedding/vectors.js';
 import { canReadMemory } from '../../../../core/mcp/access-control.js';
 afterEach(() => { vi.unstubAllEnvs(); resetEmbeddingClientForTests(); });
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 const Q = resolvers.Query as any;
 let ctx: Context;
 let child: { id: string; memoryId: string };

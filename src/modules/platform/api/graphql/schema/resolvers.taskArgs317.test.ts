@@ -11,7 +11,7 @@
  * task answers exactly what it answers today and discloses nothing of its schema.
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -21,13 +21,6 @@ import { RUN_CLIENT_PREFIX } from '../../../../auth/lib/auth/runPrincipal.js';
 import { generateDataKey } from '../../../../../shared/lib/crypto.js';
 import { encryptNodeFieldsWithKey } from '../../../../core/lib/nodeCrypto.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 let orgId: string;
 let app: { id: string };

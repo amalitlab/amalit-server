@@ -5,7 +5,7 @@
  *
  * Red on main: pins 1-4 (statement counts). Green on main and at the head: pins 5-10 (the behaviours the record must not move).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
@@ -13,8 +13,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { appAdmissionOf, memberOnlyFromAdmission, recordAppAdmission } from './resolvers.helpers.app.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let ops: string[] = [];
 const counted = db.$extends({

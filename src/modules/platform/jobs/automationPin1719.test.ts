@@ -13,7 +13,6 @@ import { storedAutomationPin } from '../lib/automation/pins.js';
 import { makeProdRunDeps } from './appRunDeps.js';
 import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 // #6125: each row builds a full automation (fixture, adoption, runs); under a loaded batch the 5 s default timed them
 // out (train-20261204-1). The CI budget, for this file only. Time only, no assertion changes.
 vi.setConfig({ testTimeout: 30_000 });

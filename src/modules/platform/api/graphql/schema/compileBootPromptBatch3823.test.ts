@@ -10,7 +10,7 @@
  * pinned "refused without the right grant" are kept and restated (the holder here is an organisation ADMIN, who may write both
  * memories). APPROVAL is unchanged: only under a batch grant naming the compiled node (the last describe, untouched).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent } from '../../../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../../../test/appWithKey.js';
@@ -26,8 +26,6 @@ import { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_NODE_TYPE, withCompileWrite } fr
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { compileBootPrompt } from './compileBootPrompt.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const BATCH = 'bootprompt.compile.approve';
 let orgId: string;

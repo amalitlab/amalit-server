@@ -22,7 +22,6 @@ import { lockWorkersForAssignment } from '../../../platform/lib/agentTasks/worke
 import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js';
 import { HANDOFFS_PARENT_LOC, HANDOFF_SESSION_KEY } from '../workerHandoff.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;

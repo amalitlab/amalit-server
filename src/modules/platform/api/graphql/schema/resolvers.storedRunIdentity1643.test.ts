@@ -8,7 +8,6 @@ import { appRunMutations as M } from './resolvers.appRun.js';
 import { canReadMemoryRecord, requireMemoryWriteAccess, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 let orgId: string;

@@ -17,10 +17,6 @@ import { setEmbeddingClientForTests, resetEmbeddingClientForTests, type Embeddin
 import { embedNode } from '../../../jobs/embedNodes.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 const DIM = 768;
 const stubClient: EmbeddingClient = {
   provider: 'test',

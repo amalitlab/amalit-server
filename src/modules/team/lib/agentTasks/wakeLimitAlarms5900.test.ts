@@ -83,6 +83,8 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
   await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS refuse_wake_alarm_5900 ON agent_team_events');
+  // The function too: left in the worker's database, it fails guardSearchPath5096 for every later file (AT0.15493).
+  await db.$executeRawUnsafe('DROP FUNCTION IF EXISTS refuse_wake_alarm_5900()');
 });
 /** Make every write of a wake-limit alarm event fail, as a database fault would; `lift` restores it. */
 const refuseWakeAlarms = async () => {

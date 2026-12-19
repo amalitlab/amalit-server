@@ -2,15 +2,13 @@
  * #5076 (billing F2b; cor:dmo:050:10, :12, cor:acl:010:01) — the owner of a person's App reads its masked AI-configuration
  * lists with no AppMember row, and effectiveAccess reports the owner-only gate a person's AI configuration enforces.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import type { Organization, User, Agent, App } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAgentOrgGrant } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 
 const Q = resolvers.Query as any;
 let org: Organization, owner: User, other: User, platform: User, auditor: User, orgAdmin: User, contributor: User, member: User;
