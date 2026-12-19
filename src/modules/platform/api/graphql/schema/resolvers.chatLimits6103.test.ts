@@ -438,7 +438,7 @@ describe('#6103 writer and combination red pins', () => {
 });
 
 describe('#6103 near-allowance quota', () => {
-  it('reports a refused top-up after the user message is committed and refunds the initial reservation', async () => {
+  it('reports a refused top-up before the user message is written (#6531) and refunds the initial reservation', async () => {
     await fakeTurn();
     const chatId = await startChat(alice.id);
     const chat = await chatNodeByLocOrThrow(db, chatId);
@@ -449,8 +449,7 @@ describe('#6103 near-allowance quota', () => {
     expect(result).toMatchObject({ state: 'FAILED', errorCode: 'QUOTA_EXCEEDED' });
     expect(turnCalls).toHaveLength(0);
     const messages = await db.node.findMany({ where: { memoryId: chat.memoryId, loc: { startsWith: `${chatId}:messages:` } } });
-    expect(messages).toHaveLength(1);
-    expect(messages[0]).toMatchObject({ content: 'Hi' });
+    expect(messages).toHaveLength(0);
     expect((await db.quotaCounter.findFirstOrThrow({ where: { scopeKind: 'app', scopeId: app.id, action: 'llm.tokens' } })).used).toBe(0);
   });
   it('admits a turn when its lowered budgets fit the remaining App allowance', async () => {
