@@ -826,6 +826,13 @@ async function loadRaisedEpisodeKeys(db: Db, candidates: StallCandidate[]): Prom
   return out;
 }
 
+/**
+ * #7177 (#7108, cor:agt:050:20): the one SQL answer to "this alarm has a recorded escalation end", for a raw read that
+ * aliases `agent_team_events` as `e`. Every reader of "in effect" embeds this fragment, so none copies the clause or
+ * forgets it. The end is written once and never moves, so it takes the alarm out of effect for good.
+ */
+export const ALARM_HAS_RECORDED_END_SQL = Prisma.sql`EXISTS (SELECT 1 FROM alarm_escalation_ends recorded_end WHERE recorded_end.event_id = e.id)`;
+
 /** An alarm's episode key: its task, its type (the rule) and its episode start. */
 export const alarmEpisodeKey = (taskId: string, type: string, episodeStart: Date): string =>
   `${taskId}|${type}|${episodeStart.getTime()}`;

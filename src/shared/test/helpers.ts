@@ -371,6 +371,8 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   // #974 Workers before agents: workers_agent_id_fkey is RESTRICT.
   await db.worker.deleteMany();
   await db.node.deleteMany();
+  // #6483: an edge marker has no foreign key to its node and outlives it, so the node deletes leave it.
+  await db.$executeRawUnsafe(truncateRowsSql(['node_edge_marks']));
   await db.agentMemoryItem.deleteMany();
   await db.appLogEntry.deleteMany();
   await db.appKey.deleteMany();

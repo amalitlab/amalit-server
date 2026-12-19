@@ -349,6 +349,8 @@ const MEMORY_WRITE_ROW_SELECT = {
   id: true, class: true, userId: true, userMemoryOfAgentId: true, appId: true,
   ownerUserId: true, organizationId: true, installOfAgentId: true, isInstallMemory: true,
   createdBy: true,
+  // #6778: the tombstone, judged before any arm of the gate.
+  deletedAt: true,
   workerOf: { select: { id: true } },
   // hadron-internal#94: the App's organization rides on the same read, for the tenant bound on the app-class arms.
   app: { select: { organizationId: true } },
@@ -373,6 +375,10 @@ async function canWriteToMemoryRow(
   opts: MemoryWriteRowOptions = {},
 ): Promise<boolean> {
   const memoryId = memory.id;
+  // #6778 (cor:dmo:010:04, ruling 0195): a soft-deleted memory takes no writes, whoever the caller is and whatever access they
+  // still hold, so this is judged before every arm below (a platform role, the owner, an org role, an App key, a run's signed
+  // grant). The GraphQL half is `requireMemoryWriteAccess` (#6383).
+  if (memory.deletedAt) return false;
   // #2044: an install memory has its own audience (installMemory.ts) and no
   // role shortcut below reaches it: not a platform role, not the owner arm.
   // Writes to it go through the GraphQL door (`install: { app, agent }`), which holds the

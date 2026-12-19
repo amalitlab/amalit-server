@@ -177,10 +177,6 @@ except('#6153 S6: the record of a soft-deleted Agent\'s own system memory is ope
   'judge, finds no record (NOT_FOUND); the platform administrator still reads its nodes (gN): #6715 refuses the platform role ' +
   'only an Agent\'s instructions, a system row a live Agent points at, and this row is nobody\'s',
   'audit-read=gql-read', ['padmin'], ['sys:agentDel']);
-except('#6383 (cor:dmo:010:04, ruling 0195): requireMemoryWriteAccess refuses a soft-deleted memory to everyone, the platform ' +
-  'administrator\'s shortcut included. MCP canWriteToMemory does not read deletedAt, and an MCP door that gates with it ' +
-  'directly really admits the write (hadron_create_edge from a node of the deleted memory writes the edge): #6778, open',
-  'gql-write=mcp-write', ['padmin'], ['k:o1:deleted']);
 except('an explicit MemoryMember reader grant (cor:acl:010:01): membership in the group, not in the organization',
   'outsider-no-read', ['app-member'], ['g:o1:in-app1']);
 except('the record only, through the AppMember fast path of canReadMemoryRecord (#982): an App\'s own member opens an ' +

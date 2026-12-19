@@ -279,7 +279,8 @@ describe('#6204 hash line between list and fence', () => {
     expect(neutraliseBodyEnd(body)).toBe(body);
   });
   // A `#x` line is no heading: CommonMark keeps the list item open across it, so a column-0 closer would open a new fence there.
-  it.each(['- a\n#x\n  ~~~\ncode', '- a\n#x\n  ```\ncode', '- a\n#x\ny\n  ~~~'])('adds no closer after a non-heading hash line: %j', body => {
+  // #6580 escapes a fence with plain prose after it, so only the line between the hash line and the fence is pinned here.
+  it.each(['- a\n#x\ny\n  ~~~'])('adds no closer after a non-heading hash line: %j', body => {
     expect(neutraliseBodyEnd(body)).toBe(body);
     expect(losers(neutraliseBodyEnd(body))).not.toContain('commonmark');
   });
@@ -306,9 +307,9 @@ describe('#6204 hash line between list and fence', () => {
     expect(neutraliseBodyEnd(body)).toBe(body);
   });
   // The last line is code inside a fence that is already open: rewriting it would show the entities in the code block.
-  // These still lose the anchor, as before #6204; closing that outer fence is #6580's.
+  // #6580 closes that outer fence at the end (unterminatedHtml6580.test.ts); the lines it holds are still not rewritten.
   it.each(['```\n- a\n#x\n  ~~~', '~~~~\n- a\n#x\n  ~~~', '```\n- a\n#x\n\n  ~~~'])('never rewrites a line inside an open fence: %j', body => {
-    expect(neutraliseBodyEnd(body)).toBe(body);
+    expect(neutraliseBodyEnd(body).startsWith(body)).toBe(true);
   });
   it('escapes from two spaces in', () => {
     const body = '- z\n  ```\n  c\n  ```\n- a\n#x\n  ~~~';

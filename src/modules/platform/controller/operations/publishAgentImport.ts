@@ -21,7 +21,8 @@
 import type { PrismaClient, Prisma } from '../../../../generated/prisma/index.js';
 import { isLifecycleActive } from '@hadron-memory/access-control';
 import { withAuthorizedTx } from '../../../auth/api/graphql/schema/authorizedTx.js';
-import { requireAgentAccess, type Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { requireAgentDefinitionAccess } from '../../lib/auth/agentDefinitionAccess.js';
 import { liveAppsWhereInstalled } from '../../lib/grants/agentInstallDeparture.js';
 import { collectInstallGrantReport, writeInstallGrantRequests } from '../../lib/grants/installRequests.js';
 import { resolveAppInstallation } from '../../lib/appInstallations.js';
@@ -123,7 +124,8 @@ export async function publishAgentImport(
     if (parent.organizationId !== parentBefore.organizationId || parent.ownerUserId !== parentBefore.ownerUserId) {
       throw new Error('Agent ownership changed; retry the import');
     }
-    if (ctx) await requireAgentAccess(txCtx, parent, 'ADMIN');
+    // #6902 (QPF A): the definition gate, as the resolver's; the platform role alone does not publish an import.
+    if (ctx) await requireAgentDefinitionAccess(txCtx, parent);
   }, async (tx, txCtx) => {
     // 2. 1-level enforcement (cor:dmo:050:06), both orders (#6171), read after the graph lock (afterAnchors below).
     //    The imported Agent must not itself be a parent...
