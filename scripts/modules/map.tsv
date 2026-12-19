@@ -228,6 +228,7 @@ src/composition/test/integration/4539-tx-id-pre-push.test.ts	composition
 src/composition/test/integration/581-auth-google.test.ts	composition
 src/composition/test/integration/584-auth-apple.test.ts	composition
 src/composition/test/integration/7191-oauth-default-provider.test.ts	composition
+src/composition/test/integration/7201-oauth-prompt-pins.test.ts	composition
 src/composition/test/integration/appKeyGlobalSearch6212.test.ts	composition
 src/composition/test/integration/authRateTrustBootstrap4677.test.ts	composition
 src/composition/test/integration/fkIndexes451.test.ts	composition
@@ -494,6 +495,7 @@ src/modules/auth/auth/server-local-path.ts	auth
 src/modules/auth/auth/signIn.test.ts	auth
 src/modules/auth/auth/signIn.ts	auth
 src/modules/auth/auth/signInProviders.ts	auth
+src/modules/auth/auth/signInProviders7201.test.ts	auth
 src/modules/auth/auth/signin-prompt.template.ts	auth
 src/modules/auth/auth/signingSecret.test.ts	auth
 src/modules/auth/auth/signingSecret.ts	auth
@@ -728,6 +730,7 @@ src/modules/auth/test/ownerLimitWriteSites5015.ts	auth
 src/modules/auth/test/passkeyClockOffsetSeam.ts	auth
 src/modules/auth/test/passkeyClockSeam5439.test.ts	auth
 src/modules/auth/test/softPasskey.ts	auth
+src/modules/auth/test/signInProviderEnv.ts	auth
 src/modules/auth/test/liveMemberships6293.test.ts	auth
 src/modules/billing/api/billingOnlyPrincipal5097.test.ts	billing
 src/modules/billing/api/billingOwnerLimits5114.test.ts	billing
