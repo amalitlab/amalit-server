@@ -60,6 +60,42 @@ test('provider healthcheck requires the dedicated 200 readiness route', () => {
   assert.throws(() => checkReadinessProbe(oldProbe));
 });
 
+// #6554: the four false-healthy mutations of the #6541 review (F1, F2) and the blind review's CRLF and matcher notes.
+// Each mutation applies to the real Compose file, or the test fails, so a reformatted file cannot pass by matching nothing.
+function mutate(text, from, to) {
+  assert.ok(text.includes(from), `fixture mutation must apply: ${JSON.stringify(from)}`);
+  return text.replace(from, to);
+}
+const catchLine = ".catch(() => process.exit(1))";
+const dependencyLine = '      provider-mock:\n        condition: service_healthy\n';
+const healthcheckLine = '    healthcheck:\n      test: [CMD-SHELL, "node -e';
+const mutations = {
+  'a catch that exits 0': [catchLine, '.catch(() => process.exit(0))', checkReadinessProbe, /unreachable/],
+  'an appended || true': [`${catchLine}\\""]`, `${catchLine}\\" || true"]`, checkReadinessProbe, /unreachable/],
+  'an optional provider dependency': [dependencyLine, `${dependencyLine}        required: false\n`, checkDependency, /required/],
+  'a disabled healthcheck': [healthcheckLine, healthcheckLine.replace('    healthcheck:\n', '    healthcheck:\n      disable: true\n'), checkDependency, /disable/],
+};
+
+for (const [name, [from, to, check, failure]] of Object.entries(mutations)) {
+  test(`#6554: ${name} is rejected`, () => {
+    assert.throws(() => check(mutate(source, from, to)), failure);
+  });
+  test(`#6554: ${name} is rejected on CRLF input`, () => {
+    assert.throws(() => check(mutate(source.replace(/\r?\n/g, '\r\n'), from, to)), failure);
+  });
+}
+
+test('#6554: the real Compose file passes on CRLF input', () => {
+  const crlf = source.replace(/\r?\n/g, '\r\n');
+  checkDependency(crlf);
+  checkReadinessProbe(crlf);
+});
+
+test('#6554: the old probe fails for naming the wrong route', () => {
+  const oldProbe = mutate(source, '/__test/ready', '/__test/status').replace('r.status === 200', 'r.status === 404');
+  assert.throws(() => checkReadinessProbe(oldProbe), /readiness route/);
+});
+
 const server = createProviderMock();
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 after(() => new Promise(resolve => server.close(resolve)));
