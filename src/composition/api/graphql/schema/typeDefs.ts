@@ -1635,9 +1635,10 @@ const restTypeDefs = `#graphql
     "#1323 — current live revision. Creation is revision 1; each committed authoring change advances it. NodeRevision.revNo N is the retained snapshot of this node when revision N was current, before the edit that advanced it."
     revision: Int!
     """
-    hadron-server#6049 — this node's edge-set freshness marker: every committed write to its outgoing edges held in its own
-    memory advances it by one (an edge save, inline edges on a node write, derived include edges, a sync, a restore, a delete
-    or move that removes or rehomes one). Compare it with the marker an edge save returned (Edge.sourceEdgeSetSeq,
+    hadron-server#6049 — this node's edge-set freshness marker: every committed transaction that writes its outgoing edges
+    held in its own memory advances it by one, however many edges it wrote (an edge save, inline edges on a node write,
+    derived include edges, a sync, a restore, a delete or move that removes or rehomes one). A node hard-deleted and
+    re-created under the same id continues the count. Compare it with the marker an edge save returned (Edge.sourceEdgeSetSeq,
     EdgeRemoval.sourceEdgeSetSeq): a node read whose marker is at least as large includes that save. 0 before any recorded
     edge write. Not a revision: an edge-only write appends none and leaves revision unchanged
     (hrn:node:hadronmemory.com:specs:cor:dmo:060:04), and a revision restore never moves it back. An incoming edge never moves

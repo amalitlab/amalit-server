@@ -21,6 +21,7 @@ import { isId } from '../../../../shared/lib/entityRef/shape.js';
 import { refHasUnstorableChars } from '../../../../shared/lib/entityRef/refNamesNothing.js';
 import { assertFullyQualifiedUrn, normalizeUrnForLookup, parseUrnInput } from '../../../../shared/lib/urn.js';
 import { recordEdgeRemovals } from '../../../core/lib/edgeRemovalTrace.js';
+import { countEdgeSetMarksOfMemory, deleteEdgeSetMarksOfMemories } from '../../../core/lib/edgeSetMark.js';
 import { MEMORY_REMOVAL_OPS, assertMemoryMayBeRemoved, reclaimTombstonedMemory } from '../../../core/lib/memoryRemoval.js';
 import { PendingEdgeCountRepairs } from '../../../core/lib/pendingEdgePromotion.js';
 import { QUESTION_FAMILY_WHERE } from '../questions/index.js';
@@ -362,8 +363,8 @@ async function removesOf(
       { kind: 'MEMORY_ALIAS', count: await tx.urnAlias.count({ where: { entityType: 'MEMORY', entityId: memoryId } }) },
       { kind: 'NODE', count: await tx.node.count({ where: { memoryId } }) },
       { kind: 'EDGE', count: await tx.edge.count({ where: { memoryId } }) },
-      // #6592: the edge-write marker cascades with its node; a removed node's marker is one row.
-      { kind: 'NODE_EDGE_MARK', count: await tx.nodeEdgeMark.count({ where: { node: { memoryId } } }) },
+      // #6592: a removed node's edge-write marker is one row, removed with it (`deleteEdgeSetMarksOfMemories` below).
+      { kind: 'NODE_EDGE_MARK', count: await countEdgeSetMarksOfMemory(tx, memoryId) },
       // An edge another memory owns goes too when an endpoint is in a removed memory (the node's foreign key cascades).
       // Counted with its target's memory when that one is removed, else with its source's, so once per call.
       { kind: 'INCOMING_EDGE', count: await tx.edge.count({ where: {
@@ -529,6 +530,8 @@ export async function purgeDeletedAgents(
 
     // Every refusal is judged; from here on, the removal. The trace first: the edges it records go with the memories.
     await recordEdgeRemovals(tx, { memoryIds: purgedMemoryIds }, input.actorUserId);
+    // While the nodes are still there to name them: no foreign key removes a marker (#6483).
+    await deleteEdgeSetMarksOfMemories(tx, purgedMemoryIds);
     await tx.urnAlias.deleteMany({
       where: { OR: [{ entityType: 'AGENT', entityId: { in: inSet } }, { entityType: 'MEMORY', entityId: { in: purgedMemoryIds } }] },
     });
