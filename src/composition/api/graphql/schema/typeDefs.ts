@@ -3610,7 +3610,8 @@ const restTypeDefs = `#graphql
     themselves, computed by the SAME check joinApp makes. Null for a caller who cannot read the App by app(ref:) (whichever
     route reached it), for an App key, an impersonated session or a run, and for a request with no user: an App the caller
     cannot see answers exactly as before. A caller who is already a member reads MEMBER with no role, so an open and a closed
-    App read identically to them.
+    App read identically to them. A platform ADMIN/OWNER who manages the App by that role alone reads CLOSED, as joinApp
+    refuses them (#7044).
     """
     selfJoin: AppSelfJoin
     "#2138: when the whole team was paused (setTeamPause), or null. Separate from every worker's own pause."
@@ -4231,7 +4232,7 @@ const restTypeDefs = `#graphql
 
   """
   #4490: where an App stands for the caller on joining it themselves (joinApp). OPEN: joinApp would accept the caller as the
-  role in AppSelfJoin.role. CLOSED: it would refuse (the App has not opted in, is uninstalled, or has nothing installed).
+  role in AppSelfJoin.role. CLOSED: it would refuse (the App has not opted in, is uninstalled, or has nothing installed, or the caller is a platform ADMIN/OWNER who manages it by that role alone, #7044).
   MEMBER: the caller is already a member, whatever the App's policy says.
   """
   enum AppSelfJoinState {
@@ -13485,7 +13486,8 @@ const restTypeDefs = `#graphql
     hash is stored. hostId defaults to a slug of label, label to hostId. Joining a removed host revives its record with
     its settings reset. Whoever manages the App, as a person acting as themselves, exactly as for createAppKey: anyone
     else, a worker session, a run, an impersonation and an App key are refused as createAppKey refuses them
-    (hrn:node:hadronmemory.com:specs:cor:dmo:050:12). Refused BAD_AGENT_TEAM_HOST_ARGS, APP_NOT_FOUND, and
+    (hrn:node:hadronmemory.com:specs:cor:dmo:050:12), a platform admin by that role alone included (#7044: the answer
+    carries a key). Refused BAD_AGENT_TEAM_HOST_ARGS, APP_NOT_FOUND, and
     AGENT_TEAM_HOST_EXISTS when the host is joined, or a live key operates as it, and replace is not set; replace
     revokes every live key of this host and issues one new key. A refusal writes nothing.
     """
@@ -13504,7 +13506,8 @@ const restTypeDefs = `#graphql
     its keys are revoked, its registration ends (so its workers stop counting as launchable at once), its assignments
     are removed and its issued and collected operations are settled as failed with a reason starting HOST_REMOVED
     (hrn:node:hadronmemory.com:specs:cor:agt:070:02; one whose effect already happened reads succeeded). The gate is
-    joinAgentTeamHost's: a person who manages the App, acting as themselves, never a held worker or an App key.
+    joinAgentTeamHost's: a person who manages the App, acting as themselves, never a held worker or an App key; a
+    platform admin may, since removing hands out nothing.
     Refused AGENT_TEAM_HOST_HAS_OPEN_SESSIONS while a worker of the host has an open session, unless force; and
     BAD_AGENT_TEAM_HOST_ARGS, APP_NOT_FOUND, HOST_NOT_FOUND (not joined, or already removed). True when removed.
     """
@@ -14773,6 +14776,9 @@ const restTypeDefs = `#graphql
     only its holder can bind it again. A client that ties its lifetime to a
     conversation must call endSession itself; nothing
     about closing a window reaches this server.
+
+    Binding a worker nobody holds takes its name. A platform admin who does not take part in the App without that role
+    is refused (FORBIDDEN, #7044, hrn:node:hadronmemory.com:specs:cor:acl:010:01); a name they already hold stays theirs.
     """
     startSession(input: SessionInput!): Session!
     """
@@ -14925,6 +14931,7 @@ const restTypeDefs = `#graphql
     fresh one. Only whoever manages the App, as themselves
     (hrn:node:hadronmemory.com:specs:cor:dmo:050:05; hrn:node:hadronmemory.com:specs:cor:acl:010:01).
     Person-only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, #3277): never a worker session in any shape, a run principal, an impersonation or an App key, even when the worker's holder manages the App. The replacement key holds no scopes.
+    Not a platform admin by that role alone, as for createAppKey (#7044).
 
     Accepts the entity's ID or URN.
     """
@@ -16467,7 +16474,8 @@ const restTypeDefs = `#graphql
     Agent. A cross-org install requires an existing active grant; subscribe to
     a PUBLIC Agent through createAgentOrgGrant before creating the App.
     It adds the caller as an AppMember with role 'owner' only when that role is
-    present in the Agent's installationPolicy and the caller is a User.
+    present in the Agent's installationPolicy and the caller is a User, and not
+    when the platform role is their only claim to the App (#7044).
     Required AgentImports cascade automatically for org-owned Apps; optional
     imports cascade only when their id appears in installOptional. Personal
     Apps reject dependency cascades in v1.
@@ -17326,7 +17334,8 @@ const restTypeDefs = `#graphql
     (the oldest AppAgent) supplies this policy; no installed Agent refuses
     OrphanAppError. Only an App member manager may call this: the user-owner,
     an owner-role AppMember, owning-org ADMIN, or a platform ADMIN/OWNER, who
-    on a person's App may not add themselves or change their own role (#1734,
+    by that role alone may not add themselves or change their own role, on a person's
+    App (#1734) or an organization's (#7044,
     hrn:node:hadronmemory.com:specs:cor:dmo:050:12). The manager gate runs before target-user lookup.
 
     #6154: on an organization's App the owner role goes only to a live member of that organization
@@ -17382,7 +17391,8 @@ const restTypeDefs = `#graphql
         lifecycle phase.
       - SelfJoinNotAllowedError — the App's Agent has not opted into
         self-service joining (including an App with no installed Agent),
-        or the caller is a platform ADMIN/OWNER and a person owns the App.
+        or the caller is a platform ADMIN/OWNER who does not manage the App
+        in their own right (#1734, #7044).
         Checked before capacity, so it reveals nothing about maxMembers.
       - OrphanAppError — the App lost its installed Agents while the
         join was in flight.
@@ -17641,7 +17651,7 @@ const restTypeDefs = `#graphql
     Mint a new AppKey for an App. Only whoever manages the App, as themselves
     (hrn:node:hadronmemory.com:specs:cor:dmo:050:05; hrn:node:hadronmemory.com:specs:cor:acl:010:01).
     Person-only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, #3277): never a worker session in any shape, a run principal, an impersonation or an App key, even when the worker's holder manages the App. New keys hold no scopes.
-    Not a platform admin on an App a person owns, unless they manage it as a member: they list and revoke its keys, and neither mint, rotate nor give a scope (#1734, hrn:node:hadronmemory.com:specs:cor:dmo:050:12).
+    Not a platform admin by that role alone, on a person's App (#1734) or an organization's (#7044): they list and revoke its keys, and neither mint nor rotate one; on a person's App they give no scope either (hrn:node:hadronmemory.com:specs:cor:dmo:050:12).
     Granting or revoking scopes otherwise uses the same manager audience.
 
     Accepts the entity's ID or URN.
@@ -19502,7 +19512,7 @@ const restTypeDefs = `#graphql
     appId: ID!
     "#3941 — the event's computed address hrn:appevent:<root>:<app-slug>:<event-id> (hrn:node:hadronmemory.com:specs:cor:urn:010:01, App event row; never stored: composed from the App's current urn plus the event id, so after an App rename only the new spelling is emitted while both spellings keep resolving through the alias map). resolveUrn resolves it behind the gate agentTeamEvents applies. Null only when the stored App urn cannot compose."
     urn: String
-    "e.g. task.created, task.assigned, task.reassigned, task.started, task.progress, task.finished, task.cancelled, task.handed-back (#2651: its payload is the reason code only, never the reason text); the alarms stall.not-started, stall.no-progress, stall.owner-unreactive, assignment.unassignable, stall.finish-by (#2648), alarm.dark-worker (#2755: task-less, subjectWorker is the worker gone dark), alarm.lead-cadence (#2763, #4375: task-less, subjectWorker is the lead that stopped assigning: a worker that at least one worker reports to; events raised before #4375 carry the type alarm.coordinator-cadence, the same alarm under its old name); alarm.relaunch-stuck (#5704: task-less, subjectWorker is the worker its host has reported, for longer than the App stall schedule relaunchAlarmMinutes, that it cannot bring back; payload is repair and repairReason, the closed codes of the latest such report and shown only to a reader of the worker internals, and limitMinutes; it climbs the worker reporting line until acknowledged and ends with its episode: a relaunch, an agent seen again, activity of its session, or the worker retired, paused, stopped or without an open session); alarm.stale-sweep (#4233: task-less and workerless: a host of an App in sweep mode OBSERVE or APPLY whose last run the server recorded more than five minutes ago (the server's clock, not the host's; a switch-on of the mode restarts the clock); payload.hostId names the host, the alarm goes to the App's managers and ends when the host records its next run); alarm.host-delivery (#5735: task-less and workerless: a host that has had a due wake of a worker it lists waiting longer than the App's hostAlarmWindowSeconds and acknowledged no delivery in that time; payload is hostId, windowSeconds, windowMinutes and, for a reader of worker internals only, episodeStart, lastAcknowledgedAt, overdueWorkerCount and oldestWakeAgeSeconds; one per (App, host) episode, to the App's managers; while it is open the dark-worker alarms of a worker whose every host has one are held, with no wake) and host.delivery-recovered (an ordinary event, payload hostId: that host's next accepted acknowledgement, one per episode); alarm.saturation (#3819: task-less and workerless: a family/tier/role combination the platform could not give work to, hrn:node:hadronmemory.com:specs:cor:agt:060:14; #4777: its chain names the App's workers whose roles its saturation-alarm list named when it was raised, each offered one wake while its episode is open, and is empty (waking nobody) when the list was, hrn:node:hadronmemory.com:specs:cor:agt:060:16; payload is reason (no-worker or none-eligible), family, tier and role, null for a dimension the task left open; only whoever manages the App acknowledges it, and acknowledging does not end its episode); team.dark (#4531: App-owned, task-less and workerless, with an empty chain, hrn:node:hadronmemory.com:specs:cor:agt:050:34: the team as a whole went silent past the dark window, one per episode; payload is reason (wake-unacked, no-turn or work-waiting), windowMinutes, workerCount, darkWorkerCount, oldestWakeAgeSeconds and waitingSeconds, counts and ages only; it wakes nobody and is not acknowledgeable) and team.recovered (an ordinary event, one per episode, when the condition clears); availability.changed; assignment.queued, assignment.matched (the platform's assignment, hrn:node:hadronmemory.com:specs:cor:agt:060:06); host.registered, host.lost; host.joined, host.updated, host.removed (#5259: payload is hostId, and for host.joined whether it replaced a live key; never the label or a key); host.operation.succeeded, host.operation.failed (hrn:node:hadronmemory.com:specs:cor:agt:070:02); question.answered, question.answer-retracted (#4431: a question that blocks the task was answered, or its answer taken back; payload is questionId, code, revision and state only, never the answer; only question.answered wakes the task\'s assignee)."
+    "e.g. task.created, task.assigned, task.reassigned, task.started, task.progress, task.finished, task.cancelled, task.handed-back (#2651: its payload is the reason code only, never the reason text); the alarms stall.not-started, stall.no-progress, stall.owner-unreactive, assignment.unassignable, stall.finish-by (#2648), alarm.dark-worker (#2755: task-less, subjectWorker is the worker gone dark), alarm.lead-cadence (#2763, #4375: task-less, subjectWorker is the lead that stopped assigning: a worker that at least one worker reports to; events raised before #4375 carry the type alarm.coordinator-cadence, the same alarm under its old name); alarm.relaunch-stuck (#5704: task-less, subjectWorker is the worker its host has reported, for longer than the App stall schedule relaunchAlarmMinutes, that it cannot bring back; payload is repair and repairReason, the closed codes of the latest such report and shown only to a reader of the worker internals, and limitMinutes; it climbs the worker reporting line until acknowledged and ends with its episode: a relaunch, an agent seen again, activity of its session, or the worker retired, paused, stopped or without an open session); alarm.stale-sweep (#4233: task-less and workerless: a host of an App in sweep mode OBSERVE or APPLY whose last run the server recorded more than five minutes ago (the server's clock, not the host's; a switch-on of the mode restarts the clock); payload.hostId names the host, the alarm goes to the App's managers and ends when the host records its next run); alarm.host-delivery (#5735: task-less and workerless: a host that has had a due wake of a worker it lists waiting longer than the App's hostAlarmWindowSeconds and acknowledged no delivery in that time; payload is hostId, windowSeconds, windowMinutes and, for a reader of worker internals only, episodeStart, lastAcknowledgedAt, overdueWorkerCount and oldestWakeAgeSeconds; one per (App, host) episode, to the App's managers; while it is open the dark-worker alarms of a worker whose every host has one are held, with no wake) and host.delivery-recovered (an ordinary event, payload hostId: that host's next accepted acknowledgement, one per episode); alarm.saturation (#3819: task-less and workerless: a family/tier/role combination the platform could not give work to, hrn:node:hadronmemory.com:specs:cor:agt:060:14; #4777: its chain names the App's workers whose roles its saturation-alarm list named when it was raised, each offered one wake while its episode is open, and is empty (waking nobody) when the list was, hrn:node:hadronmemory.com:specs:cor:agt:060:16; payload is reason (no-worker or none-eligible), family, tier and role, null for a dimension the task left open; only whoever manages the App acknowledges it, and acknowledging does not end its episode); team.dark (#4531: App-owned, task-less and workerless, with an empty chain, hrn:node:hadronmemory.com:specs:cor:agt:050:34: the team as a whole went silent past the dark window, one per episode; payload is reason (wake-unacked, no-turn or work-waiting), windowMinutes, workerCount, darkWorkerCount, oldestWakeAgeSeconds and waitingSeconds, counts and ages only; it wakes nobody and is not acknowledgeable) and team.recovered (an ordinary event, one per episode, when the condition clears); alarm.host-lapsed (#6366, Holger QGD A: TASK-BOUND: a task whose assignee worker, with no open session, is launchable through no live host because its host lapsed or was removed; subjectWorker is that assignee, payload is hostId and windowMinutes, never the label; the task stays with its assignee and is never reassigned, one alarm per (task, host) episode, to the task owner chain (nearest owner first, higher owners only while unacknowledged); it ends with its episode: the task ends or is reassigned, the worker binds a session or becomes launchable through another live host, the host registers again, which also starts the worker again, or the App is gone; a removed host never ends it by registering); availability.changed; assignment.queued, assignment.matched (the platform's assignment, hrn:node:hadronmemory.com:specs:cor:agt:060:06); host.registered, host.lost; host.joined, host.updated, host.removed (#5259: payload is hostId, and for host.joined whether it replaced a live key; never the label or a key); host.operation.succeeded, host.operation.failed (hrn:node:hadronmemory.com:specs:cor:agt:070:02); question.answered, question.answer-retracted (#4431: a question that blocks the task was answered, or its answer taken back; payload is questionId, code, revision and state only, never the answer; only question.answered wakes the task\'s assignee)."
     type: String!
     taskId: ID
     "The task's stored handle (hrn:node:hadronmemory.com:specs:cor:agt:050:01, Proposed). Null when taskId is null or the task no longer exists; never invented."
@@ -19741,6 +19751,8 @@ const restTypeDefs = `#graphql
   type HostWorkerViewRow {
     workerId: ID!
     workerName: String!
+    "#6922 — the worker's URN (hrn:node:hadronmemory.com:specs:cor:urn:010:01), from its slug; null when the App's URN cannot be composed. Not a host URN: a host has none (hrn:node:hadronmemory.com:specs:cor:agt:070:01)."
+    workerUrn: String
     placedHosts: [HostWorkerViewPlacedHost!]!
     placedHostsTotal: Int!
     placedHostsTruncated: Boolean!

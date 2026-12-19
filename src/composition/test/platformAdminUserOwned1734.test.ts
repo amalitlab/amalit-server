@@ -453,7 +453,7 @@ describe('10. Never under impersonation, never as an App key', () => {
 
 describe('the table of acts: what the platform role gives on a person\'s App', () => {
   const ADMITTED = ['manage', 'host-remove', 'app-lifecycle'];
-  const REFUSED = ['key-issue', 'host-command', 'reporting-line', 'run-read', 'run-launch', 'content', 'hold-worker', 'grant-give', 'secret'];
+  const REFUSED = ['key-issue', 'host-command', 'reporting-line', 'run-read', 'run-launch', 'content', 'self-admission', 'hold-worker', 'grant-give', 'secret'];
   const asks = async (c: Context, act?: string) => {
     const row = await db.app.findUniqueOrThrow({ where: { id: app.id } });
     const one = await managesApp(c, row, act as AppManagerAct | undefined);
@@ -475,9 +475,11 @@ describe('the table of acts: what the platform role gives on a person\'s App', (
     for (const c of [as(lee), as(kim)]) for (const act of [...ADMITTED, ...REFUSED, undefined]) expect(await asks(c, act)).toBe(true);
   });
 
-  it('an org-owned App is unchanged: the platform role has every act, named or not', async () => {
+  it('an org-owned App: the platform role has every act, named or not, but the two that let its holder in (#7044)', async () => {
     const orgApp = await db.app.create({ data: { organizationId: org.id, name: 'O', urn: `${org.urn}:o` } });
-    for (const act of [...ADMITTED, ...REFUSED, undefined]) expect(await managesApp(asPat(), orgApp, act as AppManagerAct | undefined)).toBe(true);
+    for (const act of [...ADMITTED, ...REFUSED, undefined]) {
+      expect([act, await managesApp(asPat(), orgApp, act as AppManagerAct | undefined)]).toEqual([act, act !== 'key-issue' && act !== 'self-admission']);
+    }
   });
 });
 

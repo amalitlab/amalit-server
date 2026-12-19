@@ -1,17 +1,17 @@
 /** #5009 (Billing A7a): ownerLimits, setOwnerLimits, clearOwnerLimits, and the rows' end with their owner. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { approvedMergeProof } from '../../../test/mergeConsent.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { reloadOwnerDefaultLimitsForTests } from '../../../lib/ownerLimits/defaults.js';
-import { OWNER_LIMIT_KEY_LIST, OWNER_LIMIT_KEYS } from '../../../lib/ownerLimits/keys.js';
-import { deleteUserAccount } from '../../../controller/operations/deleteUser.js';
-import { orgMutations } from './resolvers.mutation.org.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { approvedMergeProof } from '../../modules/auth/test/mergeConsent.js';
+import { generateId } from '../../shared/lib/id.js';
+import { reloadOwnerDefaultLimitsForTests } from '../../modules/auth/lib/ownerLimits/defaults.js';
+import { OWNER_LIMIT_KEY_LIST, OWNER_LIMIT_KEYS } from '../../modules/auth/lib/ownerLimits/keys.js';
+import { deleteUserAccount } from '../../modules/auth/controller/operations/deleteUser.js';
+import { orgMutations } from '../../modules/auth/api/graphql/schema/resolvers.mutation.org.js';
+import { formatGraphQLError } from '../../modules/core/api/graphql/formatError.js';
+import { typeDefs } from '../api/graphql/schema/typeDefs.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
 interface Result { data?: Record<string, any> | null; errors?: ReadonlyArray<{ message: string; extensions?: Record<string, unknown> }> }

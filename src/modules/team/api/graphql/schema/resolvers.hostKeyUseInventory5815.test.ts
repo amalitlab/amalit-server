@@ -20,7 +20,7 @@ import { joinHostForKey } from '../../../test/agentTeamHost.js';
 import { dropTestActions, insertGrant, seedWorld, type World } from '../../../../platform/lib/grants/grantFixtures3668.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { deploymentSchema } from '../../../../../composition/api/graphql/schema/deploymentSchema.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { settleSigningFieldUse, signingFieldReadCall } from '../../../../core/api/graphql/schema/signingKeyUse5815.js';
 import { signingFieldUsePlugin } from '../../../../core/api/graphql/signingFieldUsePlugin.js';
 

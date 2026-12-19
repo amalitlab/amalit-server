@@ -25,13 +25,13 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { ApolloServer } from '@apollo/server';
 import { expressMiddleware } from '@as-integrations/express4';
-import { PrismaClient } from '../../../../generated/prisma/index.js';
-import { db } from '../../../../shared/integrations/db/client.js';
-import { resolveCredentialContextWithStatus } from '../../middleware/auth.js';
-import { assignRequestId } from '../../../../shared/lib/requestContext.js';
-import { internalFaultErrorHandler } from '../../../../composition/lib/internalFaultErrorHandler.js';
-import { AUTH_STORE_UNREACHABLE_MESSAGE } from '../../lib/authStoreBusy.js';
-import { formatGraphQLError } from '../../../../composition/api/graphql/formatError.js';
+import { PrismaClient } from '../../generated/prisma/index.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { resolveCredentialContextWithStatus } from '../../modules/auth/middleware/auth.js';
+import { assignRequestId } from '../../shared/lib/requestContext.js';
+import { internalFaultErrorHandler } from '../lib/internalFaultErrorHandler.js';
+import { AUTH_STORE_UNREACHABLE_MESSAGE } from '../../modules/auth/lib/authStoreBusy.js';
+import { formatGraphQLError } from '../../modules/core/api/graphql/formatError.js';
 
 // Port 1 on loopback: nothing listens, the connection is refused immediately — a deterministic
 // unreachable store, unlike a pause, which depends on connect timeouts.
