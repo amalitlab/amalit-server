@@ -11,9 +11,10 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import type { Context } from './resolvers.helpers.js';
+import { nodeQueries } from './resolvers.query.node.js';
 
-const Q = resolvers.Query as any;
+const Q = nodeQueries as any;
 const MEMORIES = 4;
 const LOCS = 6;
 let memIds: string[] = [];
