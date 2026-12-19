@@ -7,9 +7,11 @@
  * Hand-rolled with no regular expression: a stored pattern is written by whoever writes the memory, and a backtracking
  * regex built from it could hang the server. Both loops below only ever return to the LAST star, so a match costs at
  * most pattern length times path length. The caller's budget bounds the work: compiling a pattern is charged its
- * length, each loop step is charged, and compiling keeps one star of a run so the loops after them cannot walk one free.
+ * length plus {@link SEGMENT_STEPS} for each segment, each loop step is charged, and compiling keeps one star of a run so the loops after them cannot walk one free.
  */
 const GLOBSTAR = Symbol('**');
+/** What compiling charges for each `/`-separated segment, on top of the pattern's length. */
+const SEGMENT_STEPS = 8;
 
 export type CompiledGlob = ReadonlyArray<typeof GLOBSTAR | readonly string[]>;
 export type SplitPath = ReadonlyArray<readonly string[]>;
@@ -33,7 +35,7 @@ export function splitPath(path: string): SplitPath {
 }
 
 export function compileGlob(pattern: string, budget?: GlobBudget): CompiledGlob {
-  if (budget) spend(budget, pattern.length);
+  if (budget) spend(budget, pattern.length + SEGMENT_STEPS * pattern.split('/').length);
   const compiled: Array<typeof GLOBSTAR | readonly string[]> = [];
   for (const segment of pattern.split('/')) {
     if (segment !== '**') compiled.push([...segment.replace(/\*{2,}/g, '*')]);

@@ -55,7 +55,7 @@ describe('the budget bounds the work, not only the backtracking', () => {
   it('charges a pattern for its length when it is compiled', () => {
     const budget = { steps: 1000 };
     compileGlob('*'.repeat(600), budget);
-    expect(budget.steps).toBe(400);
+    expect(budget.steps).toBe(400 - 8); // the length, and 8 for the one segment
     expect(() => compileGlob('*'.repeat(600), budget)).toThrow(GlobBudgetError);
   });
 
