@@ -29,7 +29,7 @@ export function registerMatchPathsTools(
 
   server.tool(
     'hadron_match_paths',
-    'List the nodes of one memory whose stored file path patterns match any of the given paths, for example the review checklists that apply to the files a pull request changes. A node takes part when its properties.appliesWhen.changedPathGlobs is a list of patterns: `*` matches within one path segment, `**` as a whole segment matches any number of segments, `?` matches one character; matching is case-sensitive over the whole path. Braces and character classes are ordinary characters. A node without path patterns (a checklist, for example) is never returned and has to be read separately; to narrow the search to inherited nodes, pass `parentRel` as a bare loc. Only paths are judged: each match returns its appliesWhen as stored (e.g. diffPredicate, signals) for you to apply.',
+    'List the nodes of one memory whose stored file path patterns match any of the given paths, for example the review checklists that apply to the files a pull request changes. A node takes part when its properties.appliesWhen.changedPathGlobs is a list of patterns: `*` matches within one path segment, `**` as a whole segment matches any number of segments, `?` matches one character; matching is case-sensitive over the whole path. Braces and character classes are ordinary characters. A node without path patterns (a checklist, for example) is never returned and has to be read separately; `parentRel` limits the search to one node and its subtree; give it as a bare loc to reach the nodes the memory inherits from its base Agent. Only paths are judged: each match returns its appliesWhen as stored (e.g. diffPredicate, signals) for you to apply.',
     SHAPE_HADRON_MATCH_PATHS,
     async ({ memoryUrn, paths, parentRel }) => {
       try {
@@ -43,11 +43,11 @@ export function registerMatchPathsTools(
         );
         const blocks = matches.map((m) => [
           `- **${oneLine(m.name)}**`,
-          `  urn: ${m.urn}`,
+          `  urn: ${oneLine(m.urn)}`,
           `  loc: ${oneLine(m.loc)}`,
           `  matched: ${oneLine(JSON.stringify(m.patterns))}`,
           `  appliesWhen: ${oneLine(JSON.stringify(m.appliesWhen))}`,
-          ...(m.inheritedFrom ? [`  inherited from: ${m.inheritedFrom.agentUrn}`] : []),
+          ...(m.inheritedFrom ? [`  inherited from: ${oneLine(m.inheritedFrom.agentUrn)}`] : []),
         ].join('\n'));
         const note = skipped.length === 0 ? [] : [[
           `Note: ${skipped.length} node(s) were skipped because their stored patterns cannot be used:`,

@@ -84,6 +84,8 @@ describe('#7005 hadron_match_paths on a connection carrying two workers', () => 
     // Both sessions are present on the one connection.
     for (const s of sessions) await call('hadron_whoami', {}, s);
     const out = await call('hadron_match_paths', { memoryUrn: `hrn:mem:${MEMORY_URN}`, paths: ['lib/a.dart'] });
+    // The answer is a result, not an error result (a refusal would carry isError and name the missing session).
+    expect(out).not.toContain('"isError":true');
     expect(out).not.toContain('SESSION_AMBIGUOUS');
     expect(out).toContain('Found 1 node(s)');
     expect(out).toContain('Dart gate');

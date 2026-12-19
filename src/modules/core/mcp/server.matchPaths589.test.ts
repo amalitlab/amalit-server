@@ -265,6 +265,11 @@ describe('#589 refusals', () => {
     expect((await gql({ p: ['a.dart'], r: 'deep' })).errors).toBeUndefined();
   });
 
+  it('accepts a parentRel holding a valid surrogate pair', async () => {
+    await node('emoji:\u{1F600}', { appliesWhen: DART });
+    expect(await locs(['a.dart'], 'emoji:\u{1F600}')).toEqual(['emoji:\u{1F600}']);
+  });
+
   it.each([
     ['a NUL', 'review\u0000x'],
     ['a lone high surrogate', 'review:\ud800'],

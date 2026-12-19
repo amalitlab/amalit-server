@@ -153,10 +153,16 @@ export const matchPathsQueries = {
       };
       // A subtree root with nothing live at or under it is a mistake to name, not an empty answer.
       const anchor = await ctx.db.node.findFirst({
-        where: { memoryId: { in: inheritance.memoryIds }, deletedAt: null, AND: [under] },
+        where: {
+          memoryId: { in: inheritance.memoryIds },
+          deletedAt: null,
+          // What the search itself cannot see (a base's boot prompt, which is not passed down) is not an anchor either.
+          ...(inheritance.excludeNodeIds.length > 0 ? { id: { notIn: inheritance.excludeNodeIds } } : {}),
+          AND: [under],
+        },
         select: { id: true },
       });
-      if (!anchor) throw badInput('parentRel names no live node at or under that loc in this memory.');
+      if (!anchor) throw badInput('parentRel names no live node at or under that loc in this memory or what it inherits.');
       subtree = [under];
     }
 
