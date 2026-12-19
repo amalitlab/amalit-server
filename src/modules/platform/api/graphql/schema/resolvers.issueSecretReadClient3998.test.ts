@@ -1,6 +1,7 @@
 /** #3998 S3: issueSecretReadClient makes the pending secret.reveal grant and its client together, for a person who may issue. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as secretRows from '../../../lib/secrets/appSecrets.js';
+import * as appRows from '../../../lib/secrets/access.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -150,6 +151,27 @@ describe('#3998 issueSecretReadClient', () => {
     vi.spyOn(secretRows, 'lockSecretRow').mockImplementation(async (tx, id) => {
       await db.secret.delete({ where: { id: secretId } });
       return original(tx, id);
+    });
+    const raced = await code(issue(ownerId, { autoDelete, maxReads: 1 }));
+    vi.restoreAllMocks();
+    expect(raced).toBe(expected);
+    expect(raced).toBe(await code(issue(ownerId, { autoDelete, maxReads: 1 })));
+    expect(await db.secretReadClient.count()).toBe(0);
+  });
+
+  // #6781 item 2: the App goes between the lookup and the anchor check inside the transaction. The answer is the missing-App answer
+  // (cor:sec:060:01 Spec FIT): marked SECRET_AUTO_DELETE_NOT_ALLOWED, unmarked FORBIDDEN, whether deleted or uninstalled.
+  it.each([
+    [true, 'deleted', 'SECRET_AUTO_DELETE_NOT_ALLOWED'],
+    [false, 'deleted', 'FORBIDDEN'],
+    [true, 'uninstalled', 'SECRET_AUTO_DELETE_NOT_ALLOWED'],
+    [false, 'uninstalled', 'FORBIDDEN'],
+  ])('#6781 an App race between the lookup and the anchor check (autoDelete %s, App %s) answers %s, as a missing App does', async (autoDelete, how, expected) => {
+    const original = appRows.loadLiveApp;
+    vi.spyOn(appRows, 'loadLiveApp').mockImplementation(async (c, id) => {
+      const row = await original(c, id);
+      await db.app.update({ where: { id: appId }, data: how === 'deleted' ? { deletedAt: new Date() } : { uninstalledAt: new Date() } });
+      return row;
     });
     const raced = await code(issue(ownerId, { autoDelete, maxReads: 1 }));
     vi.restoreAllMocks();
