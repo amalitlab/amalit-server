@@ -24,6 +24,7 @@ import {
 import { deserializeTags } from '../../../../shared/integrations/db/provider.js';
 import { writeNodeToGit, type NodeForGit } from './writeNodeToGit.js';
 import { logEncryptedGitSyncRefusal } from './encryptedGitSync.js';
+import { legacyRootAheadOf } from './rootPages.js';
 
 /** Durable-consumer + local-fallback registration name. */
 export const GIT_MIRROR_SUBSCRIBER = 'git-mirror';
@@ -107,6 +108,14 @@ export async function loadNodeForGit(
       authoredByRevision: node.authoredByRevision,
       outgoingEdges: node.outgoingEdges ?? [],
     };
+}
+
+/** #7067: the live legacy root that owns README.md when a node leaves `loc`, as a mirror payload; null when there is none. */
+export async function loadLegacyRootAheadOf(
+  db: PrismaClient, memoryId: string, memoryUrn: string | undefined, loc: string,
+): Promise<NodeForGit | null> {
+  const nodeId = await legacyRootAheadOf(db, memoryId, memoryUrn, loc);
+  return nodeId === null ? null : loadNodeForGit(db, { nodeId, memoryId });
 }
 
 /**

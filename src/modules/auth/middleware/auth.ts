@@ -11,6 +11,7 @@ import type { HadronJwtPayload } from '../auth/jwt.js';
 import { canImpersonate, type ImpersonationContext } from '../lib/auth/impersonation.js';
 import { LIVE_ORG_MEMBERSHIP } from '../lib/auth/liveOrgMembership.js';
 import { oauthClientIdFromIssuedVia } from '../auth/oauthIssuedVia.js';
+import { trackUsageWrite } from '../../../shared/lib/pendingUsageWrites.js';
 
 export interface AuthContext {
   /** Server-owned, captured before active-App/session selection; never read from request arguments. */
@@ -293,10 +294,11 @@ async function resolveAppKey(
   });
   if (!appKey || appKey.revokedAt || appKey.app.deletedAt) return {};
 
-  // Fire-and-forget lastUsedAt update
-  db.appKey
+  // Fire-and-forget lastUsedAt update; failures are non-fatal. #7223: registered with the usage-write tracker, so a test
+  // boundary (cleanDb, the db-ops budget's `ask`) can wait for it; the response still never does.
+  trackUsageWrite(db, db.appKey
     .update({ where: { id: appKey.id }, data: { lastUsedAt: new Date() } })
-    .catch(() => {});
+    .catch(() => {}));
 
   // Session binding (X-Hadron-Session) is applied by the caller via
   // `bindSession` — #934 unified it across principal shapes.
@@ -384,10 +386,11 @@ async function resolveUserApiKey(
     return {};
   }
 
-  // Fire-and-forget lastUsedAt update; failures are non-fatal.
-  db.userApiKey
+  // Fire-and-forget lastUsedAt update; failures are non-fatal. #7223: registered with the usage-write tracker, as the App
+  // key's stamp above.
+  trackUsageWrite(db, db.userApiKey
     .update({ where: { id: userApiKey.id }, data: { lastUsedAt: new Date() } })
-    .catch(() => {});
+    .catch(() => {}));
 
   // Synthesize clientId from the resolved User. Prefer GitHub username
   // (matches the JWT path's `github:<username>`); fall back to email,
