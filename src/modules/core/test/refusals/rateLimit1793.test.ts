@@ -7,7 +7,7 @@ import { admitRate, admitRateInTx, assertRateReadiness, cleanupRateBuckets, conf
 import { beginRateKeyOverlap, retireRateKey } from '../../../auth/lib/rateLimit/lifecycle.js';
 import { DEFAULTS, readRateKeys } from '../../../auth/lib/rateLimit/config.js';
 import { transportRateIdentity, internalRateIdentity } from '../../../auth/lib/rateLimit/identity.js';
-import { toolErrorResult } from '../../../../composition/mcp/toolError.js';
+import { toolErrorResult } from '../../mcp/toolError.js';
 
 const ring = { current:'old',keys:{old:'1'.repeat(64),new:'2'.repeat(64)} };
 const id = { principal:'USER:a',key:'USER_KEY:a',ip:'192.0.2.1',internal:false };
