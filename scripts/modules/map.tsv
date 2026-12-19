@@ -38,6 +38,7 @@ src/composition/api/graphql/schema/resolvers.agentTaskReject6054.test.ts	composi
 src/composition/api/graphql/schema/resolvers.agentTaskRejectionRead6054.test.ts	composition
 src/composition/api/graphql/schema/resolvers.authContext.test.ts	composition
 src/composition/api/graphql/schema/resolvers.callerRefusals77.test.ts	composition
+src/composition/api/graphql/schema/resolvers.shareRoleOptional7258.test.ts	composition
 src/composition/api/graphql/schema/resolvers.hostUsesPage5061.test.ts	composition
 src/composition/api/graphql/schema/resolvers.idArgGuard4998.test.ts	composition
 src/composition/api/graphql/schema/resolvers.indexTruncatedBatch3006.test.ts	composition
@@ -4212,7 +4213,6 @@ src/modules/team/api/graphql/schema/resolvers.teamSpaceRefusal6403.test.ts	team
 src/modules/core/api/graphql/schema/edgeSetMarkRead.ts	core
 src/modules/core/api/graphql/schema/resolvers.searchLeavesOutUnrelatedPublic470.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.shareEndTime6561.test.ts	core
-src/modules/core/api/graphql/schema/resolvers.shareRoleOptional7258.test.ts	core
 src/modules/core/lib/edgeSetMark.ts	core
 src/modules/core/lib/reclaimPendingEdges6474.test.ts	core
 src/modules/core/lib/specPlacement.ts	core
