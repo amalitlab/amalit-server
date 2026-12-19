@@ -474,6 +474,31 @@ describe('#6616 acceptance 3: which target a shared row is counted with (Jerry\'
   });
 });
 
+describe('#7218 (Andi LOCAL F3, Jerry BLIND A): a pending edge between two purged memories is counted once, with its source', () => {
+  it('an edge from purged B to a node of purged A, by id and by stable key, is credited to B only', async () => {
+    const a = await tombstone();
+    const b = await tombstone();
+    const aimed = await nodeIn(a.systemMemoryId, 'aimed-at');
+    const sourceInB = await nodeIn(b.systemMemoryId, 'aiming');
+    const rows = [aimed.id, `${PENDING_EDGE_STABLE_TARGET_PREFIX}${aimed.id}`];
+    for (const targetId of rows) await db.pendingEdge.create({ data: { sourceId: sourceInB.id, targetId } });
+    const pending = (r: { targets: Array<{ removes?: Count[]; removed?: Count[] }> }, i: number) =>
+      kinds(r.targets[i]!.removes ?? r.targets[i]!.removed ?? []).PENDING_EDGE ?? 0;
+    const before = await snapshot({ table: 'pending_edges', key: 'id' });
+
+    const dry = await purge([a.id, b.id]);
+    expect(dry.targets.map((t: { purgeable: boolean }) => t.purgeable)).toEqual([true, true]);
+    expect([pending(dry, 0), pending(dry, 1)], 'dry run: credited to B (source), none to A').toEqual([0, rows.length]);
+    const applied = await purge([a.id, b.id], true);
+    expect([pending(applied, 0), pending(applied, 1)], 'applied report').toEqual([0, rows.length]);
+    expect(deletedBetween(before, await snapshot({ table: 'pending_edges', key: 'id' })), 'rows deleted').toBe(rows.length);
+    const audit = await db.agentPurgeAudit.findUniqueOrThrow({ where: { id: applied.auditId } });
+    const removed = audit.removed as Array<{ agentId: string; removed: Count[] }>;
+    expect(kinds(removed.find((e) => e.agentId === a.id)!.removed).PENDING_EDGE ?? 0, 'audit A').toBe(0);
+    expect(kinds(removed.find((e) => e.agentId === b.id)!.removed).PENDING_EDGE ?? 0, 'audit B').toBe(rows.length);
+  });
+});
+
 describe('#6616: a call with a refused target (Jerry\'s BLIND F1)', () => {
   it('a row left to the refused target is not lost: the apply refuses whole, and the purgeable target alone counts it', async () => {
     const a = await tombstone();
@@ -485,6 +510,11 @@ describe('#6616: a call with a refused target (Jerry\'s BLIND F1)', () => {
     for (const order of [[a.id, blocked.id], [blocked.id, a.id]]) {
       const dry = await purge(order);
       expect(dry.targets.map((t: { agentId: string; purgeable: boolean }) => t.agentId === a.id ? t.purgeable : !t.purgeable)).toEqual([true, true]);
+      // #7218 (Jerry BLIND C): the refused target reports the channel and entry it holds, and the purgeable one none of
+      // them: a row is counted once per call, with the target whose memory holds it, refused or not.
+      const removesOf = (id: string) => kinds(dry.targets.find((t: { agentId: string }) => t.agentId === id).removes);
+      expect(removesOf(blocked.id), 'refused target').toMatchObject({ CHANNEL: 1, REGISTER_ENTRY: 1 });
+      expect([removesOf(a.id).CHANNEL ?? 0, removesOf(a.id).REGISTER_ENTRY ?? 0], 'purgeable target').toEqual([0, 0]);
       await expect(purge(order, true)).rejects.toMatchObject({ extensions: { code: 'AGENT_PURGE_REFUSED' } });
       expect(await db.channel.count({ where: { id: ch.id } }), 'nothing is removed').toBe(1);
       expect(await db.agentPurgeAudit.count()).toBe(0);

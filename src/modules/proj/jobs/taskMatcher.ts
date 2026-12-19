@@ -49,9 +49,10 @@ export const TASK_MATCHER_JOB = 'task-matcher';
 export type TaskMatcherTickResult = { lost: number; lapsed: number; expired: number; recovered: number; matched: number; desiredStarts: number };
 
 /**
- * One pass at `now`. Each step runs even when an earlier one failed. Steps 1, 3, 5 and 8 below (lost hosts, expired
- * stop signals, the context cap, desired starts) are `team`'s, run through `proj`'s slot at these places (#6887). #7098: each step is a `jobStep`, timed and counted
- * in the `job.pass` line when the pass runs under `runJobPass` (the loop below), and a pass-through otherwise.
+ * One pass at `now`. Each step runs even when an earlier one failed. Four steps are `team`'s, run through `proj`'s slot
+ * at these places (#6887): lost hosts, expired stop signals, the context cap and desired starts, in the order the pass
+ * runs them. #7098: each step is a `jobStep`, timed and counted in the `job.pass` line when the pass runs under
+ * `runJobPass` (the loop below), and a pass-through otherwise.
  */
 export async function taskMatcherTick(db: PrismaClient, now = new Date()): Promise<TaskMatcherTickResult> {
   // #2022: the monotonic half of `now`'s sample, so every stop decision of the pass is made at its own moment.
