@@ -1651,8 +1651,6 @@ model Node {
   includeSourceCoverage    IncludeSourceCoverage?
   outgoingEdges            Edge[]                        @relation("SourceNode")
   incomingEdges            Edge[]                        @relation("TargetNode")
-  /// #6049: the freshness marker of this node's outgoing edges (NodeEdgeMark); no row means no edge write recorded.
-  edgeMark                 NodeEdgeMark?
   pendingEdges             PendingEdge[]
   usageEvents              UsageEvent[]
   revisions                NodeRevision[]
@@ -1811,6 +1809,11 @@ model Edge {
   /// Free-form relationship name (e.g. imports, depends_on, abstract-of).
   /// Optional since spec-037 — `loc` is now the identity. (Was `label`.)
   name               String?
+  /// #721 slice 1 (`hrn:node:hadronmemory.com:specs:cor:dmo:060:03`): the machine-facing discriminator, mirroring
+  /// `Node.nodeType`. A FREE string (not an enum), trimmed and never empty; `relation` is the default and `next` is the
+  /// reserved flow-routing value. Nothing reads it for routing yet (the runner still routes on the name), so this slice is
+  /// additive: a writer that omits it gets `relation`.
+  type               String            @default("relation")
   /// Human-readable description of the edge (parity with `Node.description`).
   description        String?
   /// If true, this edge can be executed/run (task automation, conversation
@@ -1990,6 +1993,8 @@ model PendingEdge {
   loc         String?
   /// Free-form relationship name (was `label`).
   name        String?
+  /// #721 slice 1: the edge's `type`, carried until promotion (mirrors `Edge.type`; a writer that omits it gets `relation`).
+  type        String    @default("relation")
   /// Preserved until the unresolved edge is promoted; empty differs from null.
   description String?
   /// Structured edge payload carried through deferred Git sync and cloning.
@@ -6955,12 +6960,13 @@ model MemoryNodePending {
 ///   (hrn:node:hadronmemory.com:specs:cor:api:140:03).
 /// - Forward only: one step per committed transaction that wrote the node's outgoing edges. It is not a revision (an
 ///   edge-only write appends none, hrn:node:hadronmemory.com:specs:cor:dmo:060:04), and a revision restore never moves it back.
-/// - No row reads as 0. A hard-deleted node takes its row with it.
+/// - No row reads as 0.
+/// - No foreign key (#6483): the row outlives a hard delete of its node, so a node re-created under the same id continues
+///   the count and never restarts at 0. The hard delete itself advances an existing row by one.
+///   Only the purge of a deleted Agent removes rows, those of the memory it purges.
 model NodeEdgeMark {
   nodeId String @id @map("node_id")
   seq    Int
-
-  node Node @relation(fields: [nodeId], references: [id], onDelete: Cascade)
 
   @@map("node_edge_marks")
 }

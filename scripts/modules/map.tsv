@@ -143,16 +143,21 @@ src/composition/test/__fixtures__/memoryChangeStatementOrder6153.promote-held-ba
 src/composition/test/__fixtures__/schemaCoordinates6253.main-12a439c9ca.txt	composition
 src/composition/test/accessGateDecisions6153.golden.txt	composition
 src/composition/test/accessGateDecisions6153.test.ts	composition
+src/composition/test/agentShapingDoors6902.test.ts	composition
 src/composition/test/dbOpsBudget7101.dbops.test.ts	composition
 src/composition/test/dbOpsBudget7101.documents.ts	composition
 src/composition/test/dbOpsBudget7101.fixture.ts	composition
+src/composition/test/dbOpsSettle7216.dbops.test.ts	composition
 src/composition/test/dbOpsCount7097.test.ts	composition
+src/composition/test/edgeType721.test.ts	composition
 src/composition/test/findNodesPage7093.test.ts	composition
 src/composition/test/mcpSyncAccess140.test.ts	composition
 src/composition/test/nodeMemoryRecordBatch7093.test.ts	composition
+src/composition/test/ownerRootCore6161.test.ts	composition
 src/composition/test/passkeyRevokeUrl4051.test.ts	composition
 src/composition/test/platformNeeds6879.test.ts	composition
 src/composition/test/platformNeedsSetup6879.test.ts	composition
+src/composition/test/projNeedsSetup6887.test.ts	composition
 src/composition/test/platformHostKeySlot6884.test.ts	composition
 src/composition/test/platformTeamReadSlots6884.test.ts	composition
 src/composition/test/platformTeamSlots6883.test.ts	composition
@@ -243,6 +248,7 @@ src/composition/test/platformAdminActDoors1734.test.ts	composition
 src/composition/test/platformAdminAppLifecycle6717.test.ts	composition
 src/composition/test/platformAdminGateCost6715.test.ts	composition
 src/composition/test/platformAdminInstructions6715.test.ts	composition
+src/composition/test/platformAdminOrgApp7044.test.ts	composition
 src/composition/test/platformAdminUserOwned1734.test.ts	composition
 src/composition/test/postPushManifest.test.ts	composition
 src/composition/test/postPushTextArrayNotNull4336.test.ts	composition
@@ -327,6 +333,9 @@ src/modules/core/api/graphql/schema/resolvers.batchAmbiguity6059.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.query.matchPaths.ts	core
 src/modules/core/api/graphql/schema/resolvers.usageProjection.ts	core
 src/modules/core/lib/memoryChangeHooks.ts	core
+src/modules/core/lib/mergeMemoryOwnerUrns.ts	core
+src/modules/core/lib/ownerRootHandlers.ts	core
+src/modules/core/lib/ownerRootRename.ts	core
 src/modules/core/lib/pathGlob.test.ts	core
 src/modules/core/lib/pathGlob.ts	core
 src/modules/core/lib/pruneMatchedRevision6235.test.ts	core
@@ -1320,6 +1329,7 @@ src/modules/core/lib/edgeGovernedKind.test.ts	core
 src/modules/core/lib/edgeGovernedKind.ts	core
 src/modules/core/lib/edgeLoc.test.ts	core
 src/modules/core/lib/edgeLoc.ts	core
+src/modules/core/lib/edgeType.ts	core
 src/modules/core/lib/reverseEdgeWarning.ts	core
 src/modules/core/lib/edgeLocEmpty4738.test.ts	core
 src/modules/core/lib/edgeLocLock4718.test.ts	core
@@ -1486,6 +1496,7 @@ src/modules/core/lib/nodeSubtreeLock.ts	core
 src/modules/core/lib/nodeSubtreeLock1214.test.ts	core
 src/modules/core/lib/nodeSubtreeMove.test.ts	core
 src/modules/core/lib/nodeSubtreeMove.ts	core
+src/modules/core/lib/nodeSubtreeMoveSpecPlacement6701.test.ts	core
 src/modules/core/lib/nodeTypes.ts	core
 src/modules/platform/test/integration/nodeTypes909.test.ts	platform
 src/modules/core/lib/nodeUrnDiagnostic.test.ts	core
@@ -1587,6 +1598,7 @@ src/modules/core/lib/urnAlias.pagination.test.ts	core
 src/modules/platform/test/integration/urnAlias.test.ts	platform
 src/modules/core/lib/urnAlias.ts	core
 src/shared/lib/lockSet.test.ts	shared
+src/shared/lib/lockSet.db6276.test.ts	shared
 src/shared/lib/lockSet.ts	shared
 src/shared/lib/needs.test.ts	shared
 src/shared/lib/needs.ts	shared
@@ -1907,6 +1919,7 @@ src/modules/platform/api/graphql/schema/resolvers.agentRevisions4488.test.ts	pla
 src/modules/platform/api/graphql/schema/resolvers.agentRevisions4634.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentRevisions5039.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentRevisions5110.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.agentShapingRace6902.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentSkeleton3833.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentSubscriptions.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentTeamEventHandle4135.test.ts	platform
@@ -3495,6 +3508,7 @@ src/modules/proj/mcp/agentTaskToolsRefArgs4148.test.ts	proj
 src/modules/proj/mcp/automationTeamSnapshotGrantTools.ts	proj
 src/modules/proj/mcp/mcpSearchNoAgentTask3945.test.ts	proj
 src/modules/proj/mcp/taskReadGate.ts	proj
+src/modules/proj/needs.ts	proj
 src/modules/proj/mcp/taskReadGate1329.test.ts	proj
 src/modules/proj/test/migrations/leadCadenceRename4375.test.ts	proj
 src/modules/platform/test/teamReadRun.ts	platform
@@ -3547,6 +3561,7 @@ src/modules/specs/lib/specDocument/unterminatedHtml5457.test.ts	specs
 src/modules/specs/lib/specDocument/unterminatedHtml5966.test.ts	specs
 src/modules/specs/lib/specDocument/unterminatedHtml6033.test.ts	specs
 src/modules/specs/lib/specDocument/unterminatedHtml6105.test.ts	specs
+src/modules/specs/lib/specDocument/unterminatedHtml6580.test.ts	specs
 src/modules/specs/lib/specDocument/unterminatedHtml6714.test.ts	specs
 src/modules/specs/lib/specDocument/unterminatedHtml6733.test.ts	specs
 src/modules/specs/lib/specDocument/unterminatedHtmlBareCr6022.test.ts	specs
@@ -3624,6 +3639,7 @@ src/modules/team/api/graphql/schema/resolvers.hostRepairNotice4041.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.hostSweepRuns.ts	team
 src/modules/team/api/graphql/schema/resolvers.hostSweepRuns4233.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.hostWorkerView6367.test.ts	team
+src/modules/team/api/graphql/schema/resolvers.hostWorkerView6922.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.instructedManagerDoorsS4b3321.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.launcherProfile4230.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.pagedSiblings2213.test.ts	team
@@ -3891,6 +3907,7 @@ src/shared/lib/canonical-form-logger.test.ts	shared
 src/shared/lib/canonical-form-logger.ts	shared
 src/shared/lib/canonicalJson.ts	shared
 src/shared/lib/canonicalizeTeamJson.ts	shared
+src/shared/lib/clockAnchor.ts	shared
 src/shared/lib/collapseLineBreaks.test.ts	shared
 src/shared/lib/collapseLineBreaks.ts	shared
 src/shared/lib/constantTime.ts	shared
@@ -3967,6 +3984,7 @@ src/shared/mcp/textResult.ts	shared
 src/shared/test/advisoryWaiter.ts	shared
 src/shared/test/advisoryWaiter1739.test.ts	shared
 src/shared/test/bigintJson.ts	shared
+src/shared/test/recordingTx.ts	shared
 src/shared/test/catalogSnapshot.ts	shared
 src/shared/test/cleanupSteps.test.ts	shared
 src/shared/test/cleanupSteps.ts	shared
@@ -4101,6 +4119,7 @@ src/tools/gh/integrations/github/rootPageCleanupMarker5798.test.ts	tools/gh
 src/tools/gh/integrations/github/rootPageDeadlock5798.test.ts	tools/gh
 src/tools/gh/integrations/github/rootPageDeadlock5855.test.ts	tools/gh
 src/tools/gh/integrations/github/rootPageTriggerWhen5798.test.ts	tools/gh
+src/tools/gh/integrations/github/rootPages.ts	tools/gh
 src/tools/gh/integrations/github/syncAttestation1328.test.ts	tools/gh
 src/tools/gh/integrations/github/syncChatbotAncestors5390.test.ts	tools/gh
 src/tools/gh/integrations/github/syncEntryCondition4039.test.ts	tools/gh
@@ -4111,6 +4130,7 @@ src/tools/gh/integrations/github/syncGraphFromGithub.alias1404.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.bodyFraming2391.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.bootPrompt2043.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.data2556.test.ts	tools/gh
+src/tools/gh/integrations/github/syncGraphFromGithub.edgeType721.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.includes2040.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.nodeContentLimit5019.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.ownerLimit5015.test.ts	tools/gh
@@ -4133,6 +4153,7 @@ src/tools/gh/integrations/github/syncReport.test.ts	tools/gh
 src/tools/gh/integrations/github/syncReport.ts	tools/gh
 src/tools/gh/integrations/github/syncRunLock.ts	tools/gh
 src/tools/gh/integrations/github/syncRunLock3571.test.ts	tools/gh
+src/tools/gh/integrations/github/twoRootPages7067.test.ts	tools/gh
 src/tools/gh/integrations/github/writeNodeToGit.ordering.test.ts	tools/gh
 src/tools/gh/integrations/github/writeNodeToGit.ts	tools/gh
 src/tools/gh/integrations/localFs/loadAllGraphsFromFs.test.ts	tools/gh
@@ -4206,12 +4227,18 @@ src/modules/proj/api/graphql/schema/resolvers.globalSearchTaskHandleLiteral6704.
 src/modules/platform/test/integration/resolvers.ownerLeavesOrg6516.test.ts	platform
 src/modules/platform/lib/global-search/globalSearch.leaveOutUnrelatedPublic470.test.ts	platform
 src/modules/platform/test/integration/2620-connection-delete-reconnect.test.ts	platform
+src/shared/lib/listSort.ts	shared
+src/modules/core/lib/asset/assetSort.ts	core
+src/modules/team/api/graphql/schema/resolvers.teamWorkSort603.test.ts	team
+src/modules/team/test/listSort603.test.ts	team
 src/modules/platform/api/graphql/schema/resolvers.memoryAppLinks.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.memoryAppLinks5276.test.ts	platform
 src/modules/platform/lib/appLinkHandle.ts	platform
 src/modules/platform/lib/appLinkHandle.test.ts	platform
 src/shared/test/cleanDbDeadlockRetry2727.test.ts	shared
 src/shared/test/cleanDbNamesBlocker6926.test.ts	shared
+src/modules/team/api/graphql/schema/resolvers.hostKeyNestedUse5989.test.ts	team
+src/shared/lib/requestHostKeyUse.ts	shared
 src/composition/test/moduleManifestRouteNames6363.test.ts	composition
 src/composition/test/claimantPredicate6509.test.ts	composition
 src/composition/test/claimantPredicateInherited6509.test.ts	composition
@@ -4220,5 +4247,7 @@ src/shared/lib/telemetry/jobLine.ts	shared
 src/shared/lib/telemetry/jobLine7098.test.ts	shared
 src/shared/lib/telemetry/processLine.ts	shared
 src/modules/proj/jobs/jobPass7098.test.ts	proj
+src/modules/proj/jobs/tickSteps6887.test.ts	proj
 src/shared/lib/bus/busLogLines7149.test.ts	shared
 src/modules/platform/test/integration/7149-mailbox-log-lines.test.ts	platform
+src/composition/test/mcpDeletedMemoryWrite6778.test.ts	composition

@@ -67,7 +67,16 @@ describe('#1744 mint/revoke/rotate audience', () => {
         else expect(result).toBe(true);
       });
     }
-    for (const name of ['admin', 'orgOwner', 'platformAdmin', 'platformOwner', 'userOwner']) {
+    // #7044: the platform role alone revokes an organization's App key too, and never gets a new secret there either.
+    const byPlatformRole = op === 'revoke' ? ['platformAdmin', 'platformOwner'] : [];
+    if (op !== 'revoke') for (const [name, role] of [['platformAdmin', 'ADMIN'], ['platformOwner', 'OWNER']] as const) {
+      it(`${op}: ${name} by that role alone is refused on an org-owned App`, async () => {
+        const before = await snapshot();
+        await forbidden(write(op, ctx(name, { roles: [role] })));
+        expect(await snapshot()).toEqual(before);
+      });
+    }
+    for (const name of ['admin', 'orgOwner', ...byPlatformRole, 'userOwner']) {
       it(`${op}: existing ${name} manager remains admitted`, async () => {
         const target = name === 'userOwner' ? personalAppId : appId;
         const roles: Role[] = name === 'platformAdmin' ? ['ADMIN'] : name === 'platformOwner' ? ['OWNER'] : ['READER'];

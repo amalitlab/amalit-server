@@ -20,6 +20,7 @@ import { jsonObjectInput } from '../../../shared/lib/jsonObjectInput.js';
 export const EDGE_DESCRIPTION_DOC =
   'Longer gloss carried for API consumers (GraphQL, `hadron edge list --json`). NOT rendered on node reads: '
   + 'Related:/Referenced by: show the edge `name`, so put the label you want seen in `name`.';
+const EDGE_TYPE_DOC = '#721 — the edge\'s type, a free string (trimmed, never empty); omit it for "relation". "next" is reserved for flow routing, which still routes on the name in this release.';
 
 /** #1328 — the claim, as every MCP node writer takes it. */
 export const AUTHORED_WITH_ARG = z.object({
@@ -240,6 +241,7 @@ export const SHAPE_HADRON_CREATE_NODE = {
     loc: z.string().optional().describe('Explicit edge loc. Omit to derive <sourceLoc>:<name>:<targetLoc>.'),
     description: z.string().optional().describe(EDGE_DESCRIPTION_DOC),
     isRunnable: z.boolean().optional().describe('Whether this edge can be run/executed (task/conversation flows)'),
+    type: z.string().optional().describe(EDGE_TYPE_DOC),
   })).optional().describe('Outgoing edges (replaces the full set on the source node)'),
   install: z.object({
     app: z.string().describe('The App: its ID or fully-qualified URN.'),
@@ -257,6 +259,7 @@ const UPDATE_NODE_EDGE_ITEM = z.object({
   loc: z.string().optional().describe('Explicit edge loc. Omit to derive <sourceLoc>:<name>:<targetLoc>.'),
   description: z.string().optional().describe(EDGE_DESCRIPTION_DOC),
   isRunnable: z.boolean().optional().describe('Whether this edge can be run/executed (task/conversation flows)'),
+  type: z.string().optional().describe(EDGE_TYPE_DOC),
 });
 
 export const SHAPE_HADRON_UPDATE_NODE = {
@@ -287,6 +290,7 @@ export const SHAPE_HADRON_UPDATE_NODE = {
     loc: z.string().optional().describe('Explicit edge loc. Omit to derive <sourceLoc>:<name>:<targetLoc>.'),
     description: z.string().optional().describe(EDGE_DESCRIPTION_DOC),
     isRunnable: z.boolean().optional().describe('Whether this edge can be run/executed (task/conversation flows)'),
+    type: z.string().optional().describe(EDGE_TYPE_DOC),
   })).optional().describe('REPLACES the node\'s ENTIRE outgoing edge set — it does NOT merge. Any existing edge you do not re-supply here is DELETED, silently and without a diff. Unlike every other argument on this tool (omit `content` and content is preserved, omit `tags` and tags are preserved), omitting an edge does not preserve it. To change ONE edge, use hadron_update_edge instead; to add one without touching the others, use hadron_create_edge. If you must use this argument, read the node first and re-supply every edge you want to keep.'),
   addEdges: z.array(UPDATE_NODE_EDGE_ITEM).max(UPDATE_NODE_EDGE_LIST_MAX, `addEdges takes at most ${UPDATE_NODE_EDGE_LIST_MAX} items.`).optional().describe('#860 — outgoing edges to ADD, leaving every other edge on the source node alone (the safe counterpart of `edges`). Each item is what `edges` takes. Re-adding an edge that already exists (same loc, target and fields) is a no-op reported as unchanged. A target that does not resolve refuses the whole call. Cannot be combined with `edges`.'),
   removeEdges: z.array(z.string()).max(UPDATE_NODE_EDGE_LIST_MAX, `removeEdges takes at most ${UPDATE_NODE_EDGE_LIST_MAX} items.`).optional().describe('#860 — outgoing edges of THIS node to REMOVE, each by edge ID or fully-qualified edge URN (as hadron_delete_edge takes), leaving every other edge alone. An unknown edge, another node\'s edge and an edge you cannot read all answer the same "Edge not found"; one refused item refuses the whole call and nothing is written. A derived include edge or a comment anchor is refused as hadron_delete_edge refuses it. A pending edge (its target does not exist yet) can only be dropped by an `edges` replace. Removals run first, then additions, in one transaction. Cannot be combined with `edges`.'),
@@ -367,6 +371,7 @@ export const SHAPE_HADRON_CREATE_EDGE = {
   loc: z.string().optional().describe('Explicit edge loc (its identity + URN suffix hrn:edge:<root>:<memory>:<loc>). Omit to derive <sourceLoc>:<name>:<targetLoc>.'),
   description: z.string().optional().describe(EDGE_DESCRIPTION_DOC),
   isRunnable: z.boolean().optional().describe('Whether this edge can be run/executed (task automation, conversation transitions).'),
+  type: z.string().optional().describe(EDGE_TYPE_DOC),
 };
 
 export const SHAPE_HADRON_UPDATE_EDGE = {
@@ -375,6 +380,7 @@ export const SHAPE_HADRON_UPDATE_EDGE = {
   loc: z.string().optional().describe('New edge loc (its identity + URN suffix). Changing this changes the edge URN.'),
   description: z.string().nullable().optional().describe(`${EDGE_DESCRIPTION_DOC} Pass null to clear it.`),
   isRunnable: z.boolean().optional().describe('Whether this edge can be run/executed.'),
+  type: z.string().optional().describe(EDGE_TYPE_DOC),
   priority: z.number().int().optional().describe('Routing priority among sibling edges. Must be an integer.'),
   condition: jsonObjectInput().nullable().optional().describe('JSONLogic routing condition evaluated when the walker picks an outgoing edge. Pass null to clear it (an unconditional edge).'),
   data: jsonObjectInput().nullable().optional().describe('Structured data carried on the edge. REPLACES the stored object; pass null to clear it.'),

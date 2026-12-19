@@ -1,3 +1,4 @@
+import { DEFAULT_EDGE_TYPE } from './edgeType.js';
 import { stringify } from 'yaml';
 import { buildNodeFrontmatter, buildEdgeFrontmatter, type EdgeForGit } from './nodeFrontmatterBuilders.js';
 import { computeContentHash } from './contentHash.js';
@@ -156,6 +157,7 @@ function jsonEdge(e: EdgeForGit): Record<string, unknown> {
   if (e.isRunnable) o.isRunnable = true;
   o.condition = e.condition ?? null;
   o.priority = typeof e.priority === 'number' ? e.priority : 0;
+  if (e.type != null && e.type !== DEFAULT_EDGE_TYPE) o.type = e.type; // #721: omitted for the default `relation`
   return o;
 }
 

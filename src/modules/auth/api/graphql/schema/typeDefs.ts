@@ -926,7 +926,7 @@ export const authTypeDefs = `#graphql
       role: Role!
     ): OrgMember!
     """
-    orgRef and userRef accept what their argument descriptions list: an id, a slug or URN, and for a user also an email or handle. Refused with NOT_FOUND when the user never held a membership, and with CONFLICT when it would remove the last live owner; removing an already-revoked member succeeds again.
+    orgRef and userRef accept what their argument descriptions list: an id, a slug or URN, and for a user also an email or handle. Refused with NOT_FOUND when the user never held a membership, and with CONFLICT when it would remove the last live owner; removing an already-revoked member succeeds again. Removing another person takes ADMIN, and removing an owner takes OWNER (a platform admin passes both). Any live member may name themselves whatever their role, to leave the organization (hrn:node:hadronmemory.com:specs:cor:dmo:040:03); this needs a person acting as themselves, not a worker session, an impersonation, an App run or an App key, and a second leave is refused as for any non-member.
     """
     removeOrgMember(
       "#764 — the organization as an id / slug / hrn:org:<slug> URN."
