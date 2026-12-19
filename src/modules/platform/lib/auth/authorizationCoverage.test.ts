@@ -22,7 +22,6 @@ const DIRECT = [
   ['resolvers.mutation.agent.ts', 'createAgentOrgGrant'],
   ['resolvers.mutation.app.ts', 'createAppKey'],
   ['resolvers.mutation.app.ts', 'regenerateAppKey'],
-  ['resolvers.mutation.app.ts', 'createUserApiKey'],
   ['resolvers.appRun.ts', 'createAgentWebhook'],
   ['resolvers.appRun.ts', 'rotateAgentWebhook'],
   ['resolvers.appRun.ts', 'updateAgentSchedule'], // #1643: persisted run-as identity edits are authority writes.
@@ -45,6 +44,8 @@ const DIRECT = [
 const DELEGATED = [
   ['resolvers.mutation.app.ts', 'installAgentIntoApp', 'installAgentIntoAppCore'],
   ['resolvers.mutation.app.ts', 'addAgentToApp', 'installAgentIntoAppCore'],
+  // #6560: the body moved to auth so the passkey confirmation's completion runs the same door (held below).
+  ['resolvers.mutation.app.ts', 'createUserApiKey', 'createUserApiKeyDoor'],
 ] as const;
 
 // Writes that look like grants but mint none. #1573 moved createApp and
@@ -119,6 +120,8 @@ describe('#1551 authority writer ratchet', () => {
     const helper = readFileSync('src/modules/platform/api/graphql/schema/resolvers.helpers.agentInstall.ts', 'utf8');
     expect(helper.slice(helper.indexOf('export async function installAgentIntoAppCore'),
       helper.indexOf('export async function uninstallAgentFromAppCore'))).toContain('withAuthorizedTx(');
+    const door = readFileSync('src/modules/auth/api/graphql/schema/createUserApiKey.ts', 'utf8');
+    expect(door.slice(door.indexOf('export async function createUserApiKeyDoor'))).toContain('withAuthorizedTx(');
   });
 
   it('App-scoped memory writers go through the one anchored helper (#1573)', () => {

@@ -7,7 +7,7 @@
 // `String(...)`-ified, so the wire value is `"1716943200000"`, not an ISO
 // timestamp. `new Date("1716943200000")` parses that as a date *string* (not a
 // number) and yields `Invalid Date` — the portal bug fixed narrowly in #204
-// (hadron-memory/hadron-portal#244).
+// (amalitlab/hadron-portal#244).
 //
 // #204 patched the three worst fields with per-field `toISO()` resolvers. The
 // audit in #205 found 43 more across 24 types — and the whole spec-040 headless

@@ -23,7 +23,9 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-export const DEFAULT_REPO = 'hadron-memory/hadron-server';
+import { DEFAULT_REPO, pullRequestUrls } from './merge-train-repo.mjs';
+
+export { DEFAULT_REPO };
 export const RUNTASK = 'hrn:node:hadronmemory.com:merge-train-operator-system:tasks:run-a-merge-train';
 export const USAGE = 'usage: merge-train-operator-close-out-train.mjs --operator <worker> --train <id> --suite <file> --prs <n,n,...> [--dropped n:reason,...] [--worktree <path>] [--apply]';
 
@@ -83,6 +85,11 @@ export function closeOutTrain(run, {
   tryRun('git', ['fetch', '-q', 'origin', 'main']);
   const mergeSha = (n) => (tryRun('git', ['log', 'origin/main', '--merges', '--format=%H', '--grep', `pull request #${n} `, '-1']) ?? '').trim();
   json(run('hadron', ['team', 'task', 'mine', '--json'])); // a failed read here stops the run before anything else
+  // A PR's tasks under every name its owner has had (hadron-internal#147: refs recorded before the rename name hadron-memory).
+  const tasksByPr = (n) => pullRequestUrls(repo, n).flatMap((url) => {
+    const lst = tryRun('hadron', ['team', 'task', 'list', '--ref', url, '--ref-kind', 'pull-request', '--json']);
+    return rowsOf(lst ? json(lst) : []);
+  });
   const info = [];
   for (const n of prs) {
     const ms = mergeSha(n);
@@ -90,9 +97,8 @@ export function closeOutTrain(run, {
     const p = merged ? json(merged) : { m: false };
     const anc = p.head && tryRun('git', ['merge-base', '--is-ancestor', p.head, 'origin/main']) !== null;
     // Found by PR reference, so a task already finished by an earlier (partial) run is found too.
-    const lst = tryRun('hadron', ['team', 'task', 'list', '--ref', `https://github.com/${repo}/pull/${n}`, '--ref-kind', 'pull-request', '--json']);
-    const cand = lst ? json(lst) : [];
-    const task = rowsOf(cand).filter((t) => new RegExp(`^(?:Merge|Land) hadron-server#${n}\\b`).test(t.title) && (t.assignee?.name ?? '').toLowerCase() === operator.toLowerCase()).sort((x, y) => String(y.createdAt).localeCompare(String(x.createdAt)))[0];
+    const cand = tasksByPr(n);
+    const task = cand.filter((t) => new RegExp(`^(?:Merge|Land) hadron-server#${n}\\b`).test(t.title) && (t.assignee?.name ?? '').toLowerCase() === operator.toLowerCase()).sort((x, y) => String(y.createdAt).localeCompare(String(x.createdAt)))[0];
     const full = task ? json(run('hadron', ['team', 'task', 'get', task.handle, '--json'])) : null;
     const desc = full?.description ?? '';
     // Only issue numbers that FOLLOW the word Closes directly ("Closes #5114", "Closes: #1, #2"); "Closes no issue; Refs #5" is none.
@@ -115,9 +121,7 @@ export function closeOutTrain(run, {
 
   // ---- seats at the merged head, from the build task (the one whose handle is an ancestor of the merge task) ----
   const seatsOf = (i) => {
-    const list = tryRun('hadron', ['team', 'task', 'list', '--ref', `https://github.com/${repo}/pull/${i.n}`, '--ref-kind', 'pull-request', '--json']);
-    const rows = list ? json(list) : [];
-    const build = rowsOf(rows).map((x) => x.handle).filter((h) => h && i.handle.startsWith(`${h}.`)).sort((a, b) => a.length - b.length)[0];
+    const build = tasksByPr(i.n).map((x) => x.handle).filter((h) => h && i.handle.startsWith(`${h}.`)).sort((a, b) => a.length - b.length)[0];
     const rd = build ? tryRun('hadron', ['team', 'pr', 'readiness', build, '--head', i.head, '--json']) : null;
     const r = rd ? json(rd) : null;
     return (r?.slots ?? []).map((s) => `${s.slot} ${s.verdict ?? s.state}`).join(', ') || 'not readable from readiness; see the merge task';
