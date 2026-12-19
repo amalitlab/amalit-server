@@ -1,3 +1,4 @@
+import { DEFAULT_EDGE_TYPE } from './edgeType.js';
 import { mirroredAuthoredWith } from './authoringAttestation.js';
 
 /**
@@ -73,6 +74,9 @@ export interface EdgeForGit {
   /** Resolution-order hook (lower fires first), DB default 0. Emitted only
    *  when non-zero (omit-on-default), matching the importer's read-back. */
   priority?: number | null;
+  /** #721: the edge's type. Emitted (as `type:` right after `rel:`) only when it is not the default `relation`, so an
+   *  existing edge's bytes do not change; absent reads back as `relation`. */
+  type?: string | null;
 }
 
 /**
@@ -193,6 +197,7 @@ export function buildEdgeFrontmatter(outgoingEdges: EdgeForGit[]): Array<Record<
       const entry: Record<string, unknown> = { id: e.target.id };
       if (e.target.loc) entry.loc = e.target.loc;
       entry.rel = e.name ?? '';
+      if (e.type != null && e.type !== DEFAULT_EDGE_TYPE) entry.type = e.type;
       if (e.loc) entry.edgeLoc = e.loc;
       if (e.description != null) entry.description = e.description;
       if (e.data != null) entry.data = e.data;
