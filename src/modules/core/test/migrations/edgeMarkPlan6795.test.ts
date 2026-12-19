@@ -160,14 +160,30 @@ describe('#6795 the three functions carry the planner setting', () => {
   });
 });
 
-type PlanNode = { 'Node Type': string; Plans?: PlanNode[] };
+type PlanNode = {
+  'Node Type': string; Plans?: PlanNode[]; 'Parent Relationship'?: string; 'Subplan Name'?: string; 'CTE Name'?: string;
+};
 const JOINS = new Set(['Nested Loop', 'Hash Join', 'Merge Join']);
-const tuplestoreScans = (n: PlanNode): number =>
-  (n['Node Type'] === 'Named Tuplestore Scan' ? 1 : 0) + (n.Plans ?? []).reduce((sum, c) => sum + tuplestoreScans(c), 0);
+/** A CTE's own plan, which EXPLAIN shows once, as an InitPlan named `CTE <name>`; its CTE Scans read it. */
+const isCteDefinition = (n: PlanNode) => n['Parent Relationship'] === 'InitPlan' && /^CTE /.test(n['Subplan Name'] ?? '');
+const ctePlans = (n: PlanNode, into = new Map<string, PlanNode>()): Map<string, PlanNode> => {
+  if (isCteDefinition(n)) into.set(n['Subplan Name']!.slice(4), n);
+  for (const c of n.Plans ?? []) ctePlans(c, into);
+  return into;
+};
+/**
+ * Transition-table scans under `n`, a CTE Scan counted as the scans of the CTE it reads (LOCAL P3 on #7330: a join of
+ * two MATERIALIZED CTEs over old_rows and new_rows has CTE Scans for inputs). A CTE's definition is counted where it is
+ * read, not where EXPLAIN prints it.
+ */
+const tuplestoreScans = (n: PlanNode, ctes: Map<string, PlanNode>): number =>
+  (n['Node Type'] === 'Named Tuplestore Scan' ? 1 : 0)
+  + (n['Node Type'] === 'CTE Scan' && ctes.has(n['CTE Name'] ?? '') ? tuplestoreScans(ctes.get(n['CTE Name']!)!, ctes) : 0)
+  + (n.Plans ?? []).filter((c) => !isCteDefinition(c)).reduce((sum, c) => sum + tuplestoreScans(c, ctes), 0);
 /** The join nodes of a plan with a transition-table scan under more than one of their inputs: a join of old_rows to new_rows. */
-const tuplestoreJoins = (n: PlanNode): string[] => [
-  ...(JOINS.has(n['Node Type']) && (n.Plans ?? []).filter((c) => tuplestoreScans(c) > 0).length > 1 ? [n['Node Type']] : []),
-  ...(n.Plans ?? []).flatMap(tuplestoreJoins),
+const tuplestoreJoins = (n: PlanNode, ctes: Map<string, PlanNode>): string[] => [
+  ...(JOINS.has(n['Node Type']) && (n.Plans ?? []).filter((c) => !isCteDefinition(c) && tuplestoreScans(c, ctes) > 0).length > 1 ? [n['Node Type']] : []),
+  ...(n.Plans ?? []).flatMap((c) => tuplestoreJoins(c, ctes)),
 ];
 
 describe('#6853 the update function pairs old and new rows without joining the transition tables', () => {
@@ -175,11 +191,15 @@ describe('#6853 the update function pairs old and new rows without joining the t
    * The plans of the statements `fn` (null: the installed function, otherwise that SQL text installed first) runs for an
    * update of several rows, as auto_explain reports them, in a transaction that is rolled back. Each statement: its text,
    * how many transition-table scans its plan has, and the joins that read a transition table on more than one side.
+   * `LOAD 'auto_explain'` needs the contrib module and a superuser (or the module in $libdir/plugins): CI's
+   * pgvector/pgvector:pg17 runs as `postgres`, and orca1's test role is a superuser. A plan that cannot be read fails the
+   * test rather than being skipped.
    */
   async function updatePlans(fn: string | null): Promise<{ query: string; scans: number; joins: string[] }[]> {
     const pg = new Client({ connectionString: process.env.DATABASE_URL });
     await pg.connect();
     const plans: { query: string; scans: number; joins: string[] }[] = [];
+    const unread: string[] = [];
     try {
       await pg.query('BEGIN');
       if (fn) await pg.query(fn);
@@ -192,10 +212,16 @@ describe('#6853 the update function pairs old and new rows without joining the t
       pg.on('notice', (msg) => {
         const json = msg.message?.match(/plan:\s*(\{[\s\S]*\})\s*$/)?.[1];
         if (!json) return;
-        const { 'Query Text': query, Plan: plan } = JSON.parse(json) as { 'Query Text': string; Plan: PlanNode };
-        plans.push({ query, scans: tuplestoreScans(plan), joins: tuplestoreJoins(plan) });
+        try {
+          const { 'Query Text': query, Plan: plan } = JSON.parse(json) as { 'Query Text': string; Plan: PlanNode };
+          const ctes = ctePlans(plan);
+          plans.push({ query, scans: tuplestoreScans(plan, ctes), joins: tuplestoreJoins(plan, ctes) });
+        } catch (e) {
+          unread.push(String(e));
+        }
       });
       expect((await pg.query(`UPDATE t SET memory_id = 'm2', source_id = source_id || 'x'`)).rowCount).toBe(3);
+      expect(unread, 'every plan auto_explain reported was read').toEqual([]);
     } finally {
       await pg.query('ROLLBACK').catch(() => {});
       await pg.end();
@@ -225,7 +251,7 @@ describe('#6795 the three functions record the nodes the first version recorded'
     // #6853's bulk mixed update: one source per edge.
     into_source: ['m1', false], out_of_source: ['m1', false], between_others: ['m1', false],
     swap_from: ['m1', false], swap_to: ['m1', false], held_unmoved: ['m1', false],
-    rehome_from: ['m1', false], rehome_to: ['m3', false],
+    rehome_from: ['m1', false], rehome_to: ['m3', false], renamed_a: ['m1', false], renamed_b: ['m1', false],
   };
   // [id, source, target, memory held in]
   const EDGES: [string, string, string, string][] = [
@@ -340,12 +366,18 @@ describe('#6795 the three functions record the nodes the first version recorded'
         // rehomed with a new source, into the new source's memory, target in another: the new source only (the pair's
         // new version decides; the old source is in neither memory)
         ['rehome_swap', 'rehome_from', 'other_target', 'm2'],
+        // BLIND P2 on #7330: two rows whose id changes, each rehomed into its source memory with the target in another, as
+        // `into` is. A row whose id changed has no pair (as in the first version's join on id), so neither counts; a
+        // pairing that matched rows by anything but id would count them, as it counts `into`.
+        ['ren_a', 'renamed_a', 'other_target', 'm2'], ['ren_b', 'renamed_b', 'other_target', 'm2'],
       ]),
       statement: `UPDATE edges SET
-        memory_id = CASE id WHEN 'into' THEN 'm1' WHEN 'out' THEN 'm2' WHEN 'between' THEN 'm0' WHEN 'rehome_swap' THEN 'm3' ELSE memory_id END,
+        id = CASE id WHEN 'ren_a' THEN 'ren_a2' WHEN 'ren_b' THEN 'ren_b2' ELSE id END,
+        memory_id = CASE id WHEN 'into' THEN 'm1' WHEN 'out' THEN 'm2' WHEN 'between' THEN 'm0' WHEN 'rehome_swap' THEN 'm3'
+          WHEN 'ren_a' THEN 'm1' WHEN 'ren_b' THEN 'm1' ELSE memory_id END,
         source_id = CASE id WHEN 'swap' THEN 'swap_to' WHEN 'rehome_swap' THEN 'rehome_to' ELSE source_id END,
         description = 'x'
-        WHERE id IN ('into', 'out', 'between', 'swap', 'unmoved', 'rehome_swap')`,
+        WHERE id IN ('into', 'out', 'between', 'swap', 'unmoved', 'rehome_swap', 'ren_a', 'ren_b')`,
       want: ['into_source', 'out_of_source', 'swap_from', 'swap_to', 'rehome_to'],
     },
   ])('$what', async ({ setup, statement, want }) => {
