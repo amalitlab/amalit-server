@@ -145,6 +145,7 @@ src/composition/test/accessGateDecisions6153.test.ts	composition
 src/composition/test/dbOpsBudget7101.dbops.test.ts	composition
 src/composition/test/dbOpsBudget7101.documents.ts	composition
 src/composition/test/dbOpsBudget7101.fixture.ts	composition
+src/composition/test/dbOpsSettle7216.dbops.test.ts	composition
 src/composition/test/dbOpsCount7097.test.ts	composition
 src/composition/test/findNodesPage7093.test.ts	composition
 src/composition/test/mcpSyncAccess140.test.ts	composition
