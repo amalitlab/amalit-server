@@ -3683,6 +3683,8 @@ src/modules/team/lib/agentTasks/darkWorkerWake2755.test.ts	team
 src/modules/team/lib/agentTasks/endedAlarmsNoHistory7059.test.ts	team
 src/modules/team/lib/agentTasks/inEffectAlarmReaders7108.test.ts	team
 src/modules/team/lib/agentTasks/hostDelivery.ts	team
+src/modules/team/lib/agentTasks/hostLapsed.ts	team
+src/modules/team/lib/agentTasks/hostLapsed6366.test.ts	team
 src/modules/team/lib/agentTasks/hosts.test.ts	team
 src/modules/team/lib/agentTasks/hosts.ts	team
 src/modules/team/lib/agentTasks/relaunchStuck.ts	team
