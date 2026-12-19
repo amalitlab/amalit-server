@@ -184,6 +184,28 @@ describe('#3998 issueSecretReadClient', () => {
     expect(await db.secretReadClient.count()).toBe(0);
   });
 
+  // #6781 (Logan F2): the App's ORGANIZATION deleted in the same window is a missing App too (LIVE_APP reads the organization).
+  it.each([
+    [true, 'SECRET_AUTO_DELETE_NOT_ALLOWED'],
+    [false, 'FORBIDDEN'],
+  ])('#6781 an App\'s organization deleted between the lookup and the anchor check (autoDelete %s) answers %s, as a missing App does', async (autoDelete, expected) => {
+    const org = await db.organization.create({ data: { name: `o-${generateId()}`, urn: `${generateId().toLowerCase()}:org` } });
+    await db.orgMember.create({ data: { organizationId: org.id, userId: ownerId, role: 'ADMIN' } });
+    const orgApp = await db.app.create({ data: { name: 'S3org', organizationId: org.id, urn: `${org.urn}:app` } });
+    const orgSecret = await db.secret.create({ data: { ownerType: 'app', ownerId: orgApp.id, name: 'otok', kind: 'revealable' } as never });
+    const original = appRows.loadLiveApp;
+    const spy = vi.spyOn(appRows, 'loadLiveApp').mockImplementation(async (c, id) => {
+      const row = await original(c, id);
+      await db.organization.update({ where: { id: org.id }, data: { deletedAt: new Date() } });
+      return row;
+    });
+    let raced: string;
+    try { raced = await code(resolvers.Mutation.issueSecretReadClient({}, { input: { secretRef: orgSecret.id, holderKind: 'USER', autoDelete, maxReads: 1, reason: 'r' } }, ctxOf(ownerId))); } finally { vi.restoreAllMocks(); }
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(raced).toBe(expected);
+    expect(await db.secretReadClient.count()).toBe(0);
+  });
+
   it('input refusals do not tell an outsider whether a secret exists (existence oracle)', async () => {
     const as = (userId: string, ref: string, over: Record<string, unknown>) => code(resolvers.Mutation.issueSecretReadClient({}, {
       input: { secretRef: ref, holderKind: 'USER', autoDelete: false, reason: 'r', ...over },

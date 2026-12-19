@@ -652,10 +652,11 @@ async function issueSecretReadClient(ctx: Context, input: IssueReadClientInput) 
         // #6781: an App deleted or uninstalled between the lookup and the anchor check is a missing App: the same uniform refusal
         // `denied()` gives (marked SECRET_AUTO_DELETE_NOT_ALLOWED, unmarked FORBIDDEN; cor:sec:060:01), never the generic anchor FORBIDDEN
         // only a marked request could tell apart. Judged under the anchors' row locks, just before the shared liveness check.
-        // Only the App row is judged here (its organization row is not: a missing-App answer is the App's, and `loadLiveApp` does not
-        // read the organization either); any other anchor refusal stays the generic one from the shared check that follows.
+        // `appAnchors(app)` is the App row and its organization row, exactly the two things `loadLiveApp` (LIVE_APP: not deleted, not uninstalled,
+        // organization not deleted) already answers `denied()` for, so a delete of either in the race window answers the same. `afterLock` is an
+        // existing `withAuthorizedTx` option, run after the anchor row locks and before the shared liveness check, which this does not change.
         afterLock: async (tx) => {
-          try { await assertAuthorityAnchorsLive(tx, [{ kind: 'app', id: app.id }]); } catch (e) {
+          try { await assertAuthorityAnchorsLive(tx, appAnchors(app)); } catch (e) {
             if (e instanceof GraphQLError && e.extensions?.code === 'FORBIDDEN') throw denied();
             throw e;
           }
