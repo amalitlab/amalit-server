@@ -1265,6 +1265,9 @@ COMMIT;
 -- After worker-reference-invariants.sql, whose fence function its trigger uses.
 \ir relaunch-stuck-invariants.sql
 
+-- #6366: the host-lapsed episodes. One source, shared verbatim with migration 20261219000000_host_lapsed_alarm.
+\ir host-lapsed-invariants.sql
+
 -- #3672: the carried finish of a person's task (its CHECK, immutability trigger and the carrier's place in agent_tasks'
 -- #1162 fence). One source, shared verbatim with migration 20261215050000_agent_task_carried_finish. After
 -- worker-reference-invariants.sql, whose agent_tasks fence trigger it re-creates with the carrier added.

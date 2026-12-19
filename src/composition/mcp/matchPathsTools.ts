@@ -14,7 +14,7 @@ import { SHAPE_HADRON_MATCH_PATHS } from '../../modules/core/mcp/coreToolShapes.
 import { assertFullyQualifiedUrn, UrnNotQualifiedError } from '../../shared/lib/urn.js';
 import { refusalText } from '../../shared/lib/refEcho.js';
 import { textResult } from '../../shared/mcp/textResult.js';
-import { refusalResult, toolErrorResult } from './toolError.js';
+import { refusalResult, toolErrorResult } from '../../modules/core/mcp/toolError.js';
 
 const UNREADABLE = 'Memory not found or invalid. Use hadron_list_memories to see what is available.';
 

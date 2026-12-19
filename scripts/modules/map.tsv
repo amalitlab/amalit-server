@@ -17,7 +17,8 @@ src/composition/api/graphql/apolloVariableCoercionStatus4593.test.ts	composition
 src/composition/api/graphql/formatError.assetAlarm1140.test.ts	composition
 src/composition/api/graphql/formatError.authStoreBusy4591.test.ts	composition
 src/composition/api/graphql/formatError.test.ts	composition
-src/composition/api/graphql/formatError.ts	composition
+src/modules/core/api/graphql/formatError.ts	core
+src/composition/api/graphql/clientErrorMappings.ts	composition
 src/composition/api/graphql/memoryPressurePlugin.test.ts	composition
 src/composition/api/graphql/memoryPressurePlugin.ts	composition
 src/composition/api/graphql/refArgumentsAliased.test.ts	composition
@@ -125,7 +126,8 @@ src/composition/mcp/sessionlessInFlight6356.test.ts	composition
 src/composition/mcp/signingTools.test.ts	composition
 src/composition/mcp/signingTools.ts	composition
 src/composition/mcp/toolError.test.ts	composition
-src/composition/mcp/toolError.ts	composition
+src/modules/core/mcp/toolError.ts	core
+src/composition/mcp/toolRefusals.ts	composition
 src/composition/mcp/transportBounds.ts	composition
 src/composition/mcp/transportRegistry.ts	composition
 src/composition/server.ts	composition
@@ -306,8 +308,8 @@ src/modules/auth/api/emailSignIn4339.test.ts	auth
 src/modules/auth/api/freshSignInRoutes.ts	auth
 src/modules/auth/api/freshSignInRoutes1631.test.ts	auth
 src/modules/auth/api/freshSignInRoutes3165.test.ts	auth
-src/modules/auth/api/graphql/authStoreBusyContext4471.test.ts	auth
-src/modules/auth/api/graphql/authStoreUnreachable4504.test.ts	auth
+src/modules/core/test/refusals/authStoreBusyContext4471.test.ts	core
+src/composition/test/authStoreUnreachable4504.test.ts	composition
 src/modules/auth/api/graphql/authenticationStatus3532.test.ts	auth
 src/modules/auth/api/graphql/impersonationReadOnlyPlugin.ts	auth
 src/modules/auth/api/graphql/impersonationReadOnlyStatus3374.test.ts	auth
@@ -315,7 +317,7 @@ src/modules/auth/api/graphql/schema/authorizedTx.ts	auth
 src/modules/auth/api/graphql/schema/publicRefs.ts	auth
 src/modules/auth/api/graphql/schema/refArgs.test.ts	auth
 src/modules/auth/api/graphql/schema/refArgs.ts	auth
-src/modules/auth/api/graphql/schema/resolvers.acceptInvitationRefusals2867.test.ts	auth
+src/composition/test/resolvers.acceptInvitationRefusals2867.test.ts	composition
 src/modules/auth/api/graphql/schema/resolvers.authContext.e2e.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.crossEntityUser1522.test.ts	auth
 src/modules/auth/lib/callerKind.ts	auth
@@ -356,7 +358,7 @@ src/modules/platform/test/integration/resolvers.impersonationPersonGate.test.ts	
 src/modules/platform/test/integration/resolvers.impersonationSweep.test.ts	platform
 src/modules/auth/api/graphql/schema/resolvers.invitationPreview.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.invitationRevocation.test.ts	auth
-src/modules/auth/api/graphql/schema/resolvers.inviteLimits2984.test.ts	auth
+src/composition/test/resolvers.inviteLimits2984.test.ts	composition
 src/modules/auth/api/graphql/schema/resolvers.mergeConsent1642.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.mergeConsent1770.test.ts	auth
 src/modules/platform/test/integration/resolvers.mergeUsers.test.ts	platform
@@ -375,12 +377,12 @@ src/modules/auth/api/graphql/schema/resolvers.orgDiscoverability.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.orgLastOwnerRace.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.orgOwnerRole.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.orgMemberLifecycle.test.ts	auth
-src/modules/auth/api/graphql/schema/resolvers.orgMemberRefusals2871.test.ts	auth
+src/composition/test/resolvers.orgMemberRefusals2871.test.ts	composition
 src/modules/auth/api/graphql/schema/resolvers.orgRoot1733.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.organization.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.organizationForbidden.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.ownerLimits.ts	auth
-src/modules/auth/api/graphql/schema/resolvers.ownerLimits5009.test.ts	auth
+src/composition/test/resolvers.ownerLimits5009.test.ts	composition
 src/modules/core/test/integration/resolvers.ownerLimitsCountOnly5015.test.ts	core
 src/modules/platform/test/integration/resolvers.ownerLimitsCountOnlyTeam5015.test.ts	platform
 src/modules/auth/api/graphql/schema/resolvers.ownerLimitsEntityDoors5016.test.ts	auth
@@ -592,7 +594,7 @@ src/modules/auth/lib/ownerLimits/defaults.ts	auth
 src/modules/auth/lib/ownerLimits/defaults5009.test.ts	auth
 src/modules/auth/lib/ownerLimits/errors.ts	auth
 src/modules/auth/lib/ownerLimits/gate.ts	auth
-src/modules/auth/lib/ownerLimits/gate5009.test.ts	auth
+src/modules/core/test/refusals/gate5009.test.ts	core
 src/modules/auth/lib/ownerLimits/keys.ts	auth
 src/modules/auth/lib/ownerLimits/lockKeys6153.test.ts	auth
 src/modules/core/test/integration/nodeRaces5015.test.ts	core
@@ -638,7 +640,7 @@ src/modules/auth/lib/rateLimit/keyringRefusal4527.test.ts	auth
 src/modules/auth/lib/rateLimit/lifecycle.ts	auth
 src/modules/auth/lib/rateLimit/maintenance.ts	auth
 src/modules/auth/lib/rateLimit/maintenance1793.test.ts	auth
-src/modules/auth/lib/rateLimit/rateLimit1793.test.ts	auth
+src/modules/core/test/refusals/rateLimit1793.test.ts	core
 src/modules/auth/lib/rateLimit/rateLimitChecks4332.test.ts	auth
 src/modules/auth/lib/rateLimit/rateWindow3074.test.ts	auth
 src/modules/auth/lib/signing/ceremonyUrl.ts	auth
@@ -1817,9 +1819,9 @@ src/modules/core/test/schemaComments4376.test.ts	core
 src/modules/core/test/sourceComments2951.test.ts	core
 src/modules/core/test/taskUsedBulk6652.test.ts	core
 src/modules/core/test/templateCatalogParity434.test.ts	core
-src/modules/fed/api/graphql/schema/resolvers.federationRefusal700.test.ts	fed
+src/composition/test/resolvers.federationRefusal700.test.ts	composition
 src/modules/fed/lib/federationRefusal.ts	fed
-src/modules/fed/mcp/server.federationRefusal700.test.ts	fed
+src/composition/test/server.federationRefusal700.test.ts	composition
 src/modules/platform/api/emailEvents.test.ts	platform
 src/modules/platform/api/emailEvents.ts	platform
 src/modules/platform/api/grantSelectionSigning5001.test.ts	platform
@@ -3681,6 +3683,8 @@ src/modules/team/lib/agentTasks/darkWorkerWake2755.test.ts	team
 src/modules/team/lib/agentTasks/endedAlarmsNoHistory7059.test.ts	team
 src/modules/team/lib/agentTasks/inEffectAlarmReaders7108.test.ts	team
 src/modules/team/lib/agentTasks/hostDelivery.ts	team
+src/modules/team/lib/agentTasks/hostLapsed.ts	team
+src/modules/team/lib/agentTasks/hostLapsed6366.test.ts	team
 src/modules/team/lib/agentTasks/hosts.test.ts	team
 src/modules/team/lib/agentTasks/hosts.ts	team
 src/modules/team/lib/agentTasks/relaunchStuck.ts	team
@@ -3920,7 +3924,7 @@ src/shared/lib/portalUrl.ts	shared
 src/shared/lib/prismaErrors.chatSeqConflict.test.ts	shared
 src/shared/lib/prismaErrors.ts	shared
 src/shared/lib/refEcho.ts	shared
-src/shared/lib/refEcho5168.test.ts	shared
+src/modules/core/test/refusals/refEcho5168.test.ts	core
 src/shared/lib/refusals.ts	shared
 src/shared/lib/requestActor.ts	shared
 src/shared/lib/requestActor.userId2176.test.ts	shared
@@ -4210,6 +4214,7 @@ src/shared/test/cleanDbNamesBlocker6926.test.ts	shared
 src/composition/test/moduleManifestRouteNames6363.test.ts	composition
 src/composition/test/claimantPredicate6509.test.ts	composition
 src/composition/test/claimantPredicateInherited6509.test.ts	composition
+src/modules/core/lib/clientErrorMapping.ts	core
 src/shared/lib/telemetry/jobLine.ts	shared
 src/shared/lib/telemetry/jobLine7098.test.ts	shared
 src/shared/lib/telemetry/processLine.ts	shared

@@ -532,6 +532,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_host_lapsed_episodes_shape",
+      "kind": "check-constraint",
+      "file": "host-lapsed-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_host_operations_hold",
       "kind": "check-constraint",
       "file": "host-launch-invariants.sql",
@@ -2332,6 +2338,18 @@
       "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {
+      "name": "host_lapsed_episodes_app_id_ended_at_idx",
+      "kind": "index",
+      "file": "host-lapsed-invariants.sql",
+      "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "host_lapsed_episodes_task_id_idx",
+      "kind": "index",
+      "file": "host-lapsed-invariants.sql",
+      "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
       "name": "host_operations_failed_platform_start_idx",
       "kind": "index",
       "file": "desired-start-invariants.sql",
@@ -2569,6 +2587,12 @@
       "name": "host_delivery_episodes",
       "kind": "table",
       "file": "host-delivery-invariants.sql",
+      "why": "Table declared in the raw-SQL corpus, including idempotent declarations of tables also modeled in Prisma."
+    },
+    {
+      "name": "host_lapsed_episodes",
+      "kind": "table",
+      "file": "host-lapsed-invariants.sql",
       "why": "Table declared in the raw-SQL corpus, including idempotent declarations of tables also modeled in Prisma."
     },
     {
@@ -4009,6 +4033,18 @@
       "name": "host_delivery_episodes_recovered_event_id_key",
       "kind": "unique-index",
       "file": "host-delivery-invariants.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "host_lapsed_episodes_event_id_key",
+      "kind": "unique-index",
+      "file": "host-lapsed-invariants.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "host_lapsed_episodes_one_open_uniq",
+      "kind": "unique-index",
+      "file": "host-lapsed-invariants.sql",
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {

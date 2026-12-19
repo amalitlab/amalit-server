@@ -21,7 +21,7 @@ import {
   normalizeAuthStoreBusyReason,
   type AuthStoreBusyReason,
 } from '../../../modules/auth/lib/authStoreBusy.js';
-import { formatGraphQLError } from './formatError.js';
+import { formatGraphQLError } from '../../../modules/core/api/graphql/formatError.js';
 
 const DRIVER = "Can't reach database server at `db.internal:5432`";
 

@@ -16,7 +16,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../formatError.js';
 import { deleteUserAccount } from '../../../../auth/controller/operations/deleteUser.js';
 import { collisionFreeTemplateName } from '../../../../auth/controller/operations/mergeUsers.js';
 import { trimmedShortName } from '../../../../../shared/lib/shortName.js';

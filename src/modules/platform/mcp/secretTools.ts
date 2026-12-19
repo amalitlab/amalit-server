@@ -6,7 +6,7 @@ import type { PrismaClient } from '../../../generated/prisma/index.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { secretFields, secretQueries } from '../api/graphql/schema/resolvers.secret.js';
-import { toolErrorResult } from '../../../composition/mcp/toolError.js';
+import { toolErrorResult } from '../../core/mcp/toolError.js';
 
 /** Shared shapes contain no connection state (#2260). */
 export const SHAPE_LIST_SECRETS = {
