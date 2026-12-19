@@ -17,6 +17,8 @@ import { alarmEpisodeKey, endedAlarmEpisodes, evaluateStalls, recordEndedEscalat
 import { settledTeamEventQueries, useTeamEventHorizonTimeout } from '../../../../shared/test/teamEventHorizon.js';
 import { endRemovedHost } from '../hostOperations/teamHosts.js';
 import { registerHost, sweepLostHosts } from './hosts.js';
+import { evaluateHostLapsed, type HostLapsedEndReason } from './hostLapsed.js';
+import { readFileSync } from 'node:fs';
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -347,5 +349,102 @@ describe('who reads it', () => {
     };
     expect(await read(ctx(owner.id))).toBe(1);
     expect(await read(ctx(outsider.id))).toBe(0);
+  });
+});
+
+/**
+ * #7229: the guards of #6983 that no test named, each a mutant that survived: the raise cap, the empty owner chain, the
+ * returned-host end of a task that is no longer the worker's live task, the open-session race in the raise, the App filter
+ * of the returned host's episodes, and the end-reason set against its CHECK. Each pin was shown red against its mutant.
+ */
+describe('the guards #6983 left unpinned (#7229)', () => {
+  const starts = () => db.hostOperation.findMany({ where: { appId: app.id, type: 'worker.start' } });
+
+  it('RAISE_LIMIT: a pass raises at most 100 alarms and the next pass raises the rest', async () => {
+    for (let i = 0; i < 101; i += 1) await task(kit, 0, `T${i}`);
+    await sweep(5);
+    expect(await alarms()).toHaveLength(100);
+    expect(await evaluateHostLapsed(db, at(6))).toHaveLength(1);
+    expect(await alarms()).toHaveLength(101);
+    expect(await evaluateHostLapsed(db, at(7))).toEqual([]);
+  });
+
+  it('an owner chain with nobody in it raises no alarm and opens no episode, and the next pass decides again', async () => {
+    // chk_agent_tasks_shape gives every task an owner, so the guard is defensive: the chain is emptied at its source.
+    const stall = await import('../../../proj/lib/agentTasks/stall.js');
+    const empty = vi.spyOn(stall, 'ownerChain').mockResolvedValue([]);
+    const t = await task(kit);
+    try {
+      await sweep(5);
+      expect(await alarms()).toHaveLength(0);
+      expect(await episodes()).toHaveLength(0);
+    } finally {
+      empty.mockRestore();
+    }
+    await sweep(6);
+    expect((await alarms()).map((a) => a.taskId)).toEqual([t.id]);
+  });
+
+  it('the host returning ends the episode of a task that is no longer live as task-ended, and starts nothing for it', async () => {
+    const t = await task(kit);
+    await sweep(5);
+    await db.agentTask.update({ where: { id: t.id }, data: { status: 'cancelled', cancelledAt: at(5) } });
+    await reg('orca1', [kit, ada], 6); // before any sweep has ended it
+    expect((await episodes())[0]).toMatchObject({ endedReason: 'task-ended' });
+    expect(await starts()).toHaveLength(0);
+  });
+
+  it('the current-assignee term of live: a pending task handed to another worker is task-ended on the return, not restarted', async () => {
+    const t = await task(kit);
+    await sweep(5);
+    await db.agentTask.update({ where: { id: t.id }, data: { assigneeWorkerId: ada.id, assignedAt: at(5) } }); // still pending
+    await reg('orca1', [kit, ada], 6);
+    expect((await episodes())[0]).toMatchObject({ endedReason: 'task-ended' });
+    expect(await starts()).toHaveLength(0);
+  });
+
+  it('the App filter of the returned host: a host of the same id returning in ANOTHER App cannot end this App\'s episode, even a dead task\'s', async () => {
+    const t = await task(kit);
+    await sweep(5);
+    // Cancelled first and not swept: without the App filter the other App's return would end it as task-ended.
+    await db.agentTask.update({ where: { id: t.id }, data: { status: 'cancelled', cancelledAt: at(5) } });
+    const other = await db.app.create({ data: { organizationId: (await db.app.findUniqueOrThrow({ where: { id: app.id } })).organizationId, name: 'Other', urn: `other-${generateId()}.example:team` }, select: { id: true } });
+    await db.agentTeamHost.create({ data: { id: generateId(), appId: other.id, hostId: 'orca1', label: 'orca1', createdByUserId: owner.id } });
+    await registerHost(db, { appId: other.id, hostId: 'orca1', label: 'orca1', pollIntervalSeconds: 60, workers: [] }, at(6));
+    expect((await episodes())[0]!.endedAt).toBeNull();
+  });
+
+  it('the open-session race: a session that binds after the candidate was read stops the raise', async () => {
+    await sweep(5); // stamps the lapse while no task is held
+    await task(kit, 5);
+    const racing = new Proxy(db, {
+      get(target, prop, receiver) {
+        if (prop === '$transaction') {
+          return async (...args: unknown[]) => {
+            await bind(kit); // lands between readCandidates and the raise's transaction
+            return (target.$transaction as (...a: unknown[]) => unknown)(...args);
+          };
+        }
+        const v = Reflect.get(target, prop, receiver);
+        return typeof v === 'function' ? v.bind(target) : v;
+      },
+    }) as typeof db;
+    expect(await evaluateHostLapsed(racing, at(6))).toEqual([]);
+    expect(await alarms()).toHaveLength(0);
+    expect(await episodes()).toHaveLength(0);
+  });
+
+  it('chk_host_lapsed_episodes_shape accepts exactly the HostLapsedEndReason set', async () => {
+    const all: Record<HostLapsedEndReason, true> = { 'task-ended': true, reassigned: true, session: true, launchable: true, 'host-returned': true, 'app-gone': true };
+    const sql = readFileSync(new URL('../../../../../prisma/host-lapsed-invariants.sql', import.meta.url), 'utf8');
+    const list = /ended_reason IN \(([^)]*)\)/.exec(sql)![1]!.split(',').map((x) => x.trim().replace(/'/g, '')).sort();
+    expect(list).toEqual(Object.keys(all).sort());
+    await task(kit);
+    await sweep(5);
+    const [ep] = await episodes();
+    for (const reason of Object.keys(all)) {
+      await db.$executeRaw`UPDATE host_lapsed_episodes SET ended_at = opened_at, ended_reason = ${reason} WHERE id = ${ep!.id}`;
+    }
+    await expect(db.$executeRaw`UPDATE host_lapsed_episodes SET ended_at = opened_at, ended_reason = 'bogus' WHERE id = ${ep!.id}`).rejects.toThrow(/chk_host_lapsed_episodes_shape/);
   });
 });
