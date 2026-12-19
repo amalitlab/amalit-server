@@ -15683,6 +15683,12 @@ const restTypeDefs = `#graphql
     legacy root at the empty loc and a node at the memory's slug loc. Both belong in README.md, which the legacy root
     owns. The message names both nodes; move the one at the slug loc, or delete it if it is redundant.
 
+    Refuses GIT_ROOT_README_OWNED_BY_REPOSITORY, likewise before anything is written or pushed, while the repository's own
+    root README.md (or .hadron/README.md) stands beside a node at the slug loc that it does not name by id and that did not
+    come from this repository: the repository's root page wins the slug over a node made through the API
+    (hrn:node:hadronmemory.com:specs:cor:int:010:01). The README.md the push wrote itself, unedited, may be replaced. The
+    message names the node and the repair: give README.md front matter with that node's id and sync, or move or delete the node.
+
     Accepts the entity's ID or URN.
     """
     pushMemoryToGit(ref: ID!): Boolean!

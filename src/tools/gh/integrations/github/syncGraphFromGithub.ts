@@ -7,6 +7,7 @@ import { requireNodeHeadroom } from '../../../../modules/auth/lib/ownerLimits/no
 import { OWNER_LIMIT_NO_NUMBER_MESSAGE, OwnerLimitReachedError } from '../../../../modules/auth/lib/ownerLimits/errors.js';
 import { GitCommandError } from './execGit.js';
 import { GitSyncRefusalError, SYNC_REFUSAL_TEXT, syncFailureText } from './syncErrorText.js';
+import { ownerRepoOfSource } from './rootPages.js';
 import { stampEmbeddingObligation } from '../../../../modules/core/services/embedding/obligation.js';
 import { BOOT_PROMPT_NODE_TYPE, NOT_COMPILED_BOOT_PROMPT_WHERE, RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE, assertNoBootPromptRows, isBootPromptPartRole, isCompiledBootPrompt, isCompiledBootPromptRole } from '../../../../modules/platform/lib/bootPrompt.js';
 import { currentActor } from '../../../../shared/lib/requestActor.js';
@@ -2095,15 +2096,7 @@ async function checkoutReadBranch(localPath: string, branch: string): Promise<vo
   else await execGit(['checkout', '-b', branch, `origin/${branch}`], { cwd: localPath });
 }
 
-function extractOwnerRepo(gitUrl: string): string {
-  const sshMatch = gitUrl.match(/:([^/]+\/[^/]+?)(?:\.git)?$/);
-  if (sshMatch) return sshMatch[1];
-
-  const httpsMatch = gitUrl.match(/github\.com\/([^/]+\/[^/]+?)(?:\.git)?$/);
-  if (httpsMatch) return httpsMatch[1];
-
-  return gitUrl;
-}
+const extractOwnerRepo = ownerRepoOfSource;
 
 /**
  * #1610: Git sync writes the repository's content, not the requester's, and
