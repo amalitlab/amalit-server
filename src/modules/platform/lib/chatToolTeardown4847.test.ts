@@ -32,7 +32,6 @@ import {
 vi.mock('./slackClient.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('./slackClient.js')>()), deleteSlackToolConnection: vi.fn() }));
 vi.mock('./telegramClient.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('./telegramClient.js')>()), deleteTelegramToolConnection: vi.fn() }));
 vi.mock('@sentry/node', async (original) => ({ ...(await original<typeof import('@sentry/node')>()), captureMessage: vi.fn() }));
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;

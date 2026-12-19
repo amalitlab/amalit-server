@@ -5,15 +5,12 @@
  * the same tokens GraphQL returns. null means an ordinary edge, whatever the
  * edge is NAMED.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 let bob: { id: string };
 let mcp: ReturnType<typeof createTestableMcpServer>;

@@ -15,8 +15,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { nodeQueries } from './resolvers.query.node.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 const M = (): any => resolvers.Mutation as any;
 const Q = (): any => resolvers.Query as any;
 

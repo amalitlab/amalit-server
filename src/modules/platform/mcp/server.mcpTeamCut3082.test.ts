@@ -22,9 +22,6 @@ import { createMcpServerInstance, createTestableMcpServer } from '../../../compo
 import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
-
 const DISABLED = [
   'hadron_resume_session',
   'hadron_create_resume_claim',

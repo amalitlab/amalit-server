@@ -5,7 +5,7 @@ import { approvedMergeProof } from '../../../../auth/test/mergeConsent.js';
  * §3.2 gap closures on every generic path. Plan of record:
  * hrn:node:hadronmemory.com:hadron-server:design:decision-nodes (r4).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { PrismaClient } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -19,10 +19,6 @@ import { computeApprovalHash } from '../../../../core/lib/approvalHash.js';
 import { lockRootSiblings } from '../../../../core/lib/nodeSeq.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { encryptWithSecret } from '../../../test/encryptMemoryWithSecret.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 let admin: { id: string };
 let writer: { id: string };

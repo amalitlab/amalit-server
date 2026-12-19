@@ -7,7 +7,7 @@ import { recordedCallByKey } from '../../../lib/keyCallUse.js';
 import { type BranchScopes, NO_BRANCHES, branchOnly } from '../../../lib/auth/branchRead.js';
 import { requireOrgRole } from '../../../../auth/lib/auth/requireOrgRole.js';
 import { type AuthRequest, withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
-import { requireRole, isPlatformAdmin, mayWriteLedger, holdsBillingRole, mayAdministerOwnerLimits } from '../../../../auth/lib/auth/platformRole.js';
+import { requireRole, isPlatformAdmin, mayWriteLedger, holdsBillingRole, mayAdministerOwnerLimits, withoutPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
 import { resolveUserRefArg, resolveOrgRefArg, resolveRequiredUserRef, resolveRequiredOrgRef } from '../../../../auth/api/graphql/schema/refArgs.js';
 import { refArgResolvers, chosenRefArg, refArgNotFoundError } from '../../../../../shared/api/graphql/refArg.js';
 import type { AuthoredWith, TaskReadGate } from '../../../lib/authoringAttestation.js';
@@ -77,6 +77,7 @@ import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import type { SystemRecordMemo } from '../../../needs.js';
 import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
 import { findLiveMemoryShare, keepLiveShared } from '../../../lib/memoryShareEnd.js';
+import { isAgentDefinitionRow } from '../../../lib/auth/agentDefinitionRow.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 
 /**
@@ -165,6 +166,12 @@ export interface Context extends AuthRequest {
   // #2193 — Node.memory's record read, memoized per memory: a node list loads
   // and gates each distinct memory once (see loadReadableMemoryRecord).
   memoryRecordCache?: Map<string, Promise<unknown | null>>;
+  /**
+   * #7093 — the one batch a QUERY's nested memory records share ({@link loadReadableMemoryRecord}), so a page of nodes
+   * from many memories asks the record gate's lookups once, as the memories list does. Set by the request plugin for a
+   * query only, with the context object it was made for; a mutation has none and reads each record afresh.
+   */
+  memoryRecordBatchCache?: { owner: object; batch: MemoryRecordReadBatch };
   // Request-scoped per-parent reconciliation. Node.revision,
   // Node.contentValidation and Node.authorship can all resolve on one GraphQL
   // Node object; share its locked read without mixing distinct parent states.
@@ -832,16 +839,6 @@ export async function canReadMemoryRecord(
     // invisible for the same reason as personal/private above.
     if (ctx.impersonation) return false;
     if (ctx.userId && memory.ownerUserId === ctx.userId) return true;
-    // #1787 (cor:dmo:050:13): a platform admin may read a user-owned Agent's
-    // system memory — its definition — as part of managing the Agent. This is
-    // the ONLY user-owned memory a platform admin reads: every other
-    // user-owned class stays owner-only here (#1734 gives a
-    // platform admin acts on such a memory, never its record), personal/private were handled above, and the
-    // definition is read-only (its editor is the agent-ownership surface).
-    if (
-      memory.class === 'system' && isPlatformAdmin(ctx) &&
-      await memoryAccessRules().definitionManagers.personOwnedDefinition({ db: ctx.db, memoryId: memory.id })
-    ) return true;
     // #5418 (hrn:node:hadronmemory.com:specs:cor:acl:140:02 form (b), hrn:node:hadronmemory.com:specs:cor:api:120:03): a pure App
     // key holding grant:read, or a userless run, opens a user-owned memory its App holds a live `memory.read` grant for, read
     // WHOLE (a branch-only grant leaves the record unreadable, #5412). The one judge, asked at use; it gives nothing to any other
@@ -916,6 +913,30 @@ export async function canReadMemoryRecord(
 }
 
 /**
+ * #7093 — the batch a nested memory record is gated with, or none (the point gate, as before).
+ *
+ * `Node.memory` on a page of nodes asked the record gate once per distinct memory with no batch, and for a `system` row
+ * that is the caller's whole App fold each time: 1,629 of the 1,669 statements of the portal's Task Nodes page. The gate
+ * already takes a per-list batch (`MemoryRecordReadBatch`, what `Query.memories` hands it); a query's nested records now
+ * share one. No rule is added: the batch only keeps the gate's own lookups for the length of the request.
+ *
+ * Three limits, each of which falls back to the point gate:
+ * - **A query only.** The request plugin makes the batch for a query; a mutation has none, so a write to a memory, a grant
+ *   or a membership is never followed by an answer taken before it.
+ * - **A caller with a user only.** For a pure App key or a userless run the point gate also admits a PUBLIC memory that is
+ *   NAMED (ruling 0114 B, #3306), which the list form of the gate does not enumerate. Their answers differ, so that
+ *   caller keeps the point gate.
+ * - **The context it was made for only.** A copy of the context (a transaction's, an uncached one) is another object:
+ *   the batch's lookups were built from the first, and the gate must not answer one context from another's.
+ *
+ * A lookup that rejects (a database error) stays in the batch for the rest of the request, as the memories list keeps it.
+ */
+function nestedRecordBatch(ctx: Context): MemoryRecordReadBatch | undefined {
+  const held = ctx.memoryRecordBatchCache;
+  return held && held.owner === ctx && ctx.userId ? held.batch : undefined;
+}
+
+/**
  * #2193 — a memory's RECORD as `Query.memory` would answer it to this caller:
  * the same full-row load, the same deleted check and the same
  * {@link canReadMemoryRecord}, so impersonation, App-key, run and session
@@ -926,7 +947,8 @@ export async function canReadMemoryRecord(
  * that admitted the node authorized the NODE, by its own rule, and never the
  * memory record. Memoized per memory under a `*Cache` key, so a node list
  * loads and gates each distinct memory once and `withoutRequestCaches` strips
- * the memo like the others.
+ * the memo like the others. #7093: in a query the gate's lookups are shared by the
+ * request's memories as well ({@link nestedRecordBatch}).
  */
 export function loadReadableMemoryRecord(ctx: Context, memoryId: string): Promise<unknown | null> {
   const cache = (ctx.memoryRecordCache ??= new Map<string, Promise<unknown | null>>());
@@ -935,7 +957,7 @@ export function loadReadableMemoryRecord(ctx: Context, memoryId: string): Promis
     pending = (async () => {
       const memory = await ctx.db.memory.findUnique({ where: { id: memoryId }, include: MEMORY_INCLUDE });
       if (!memory || memory.deletedAt) return null;
-      return (await canReadMemoryRecord(ctx, memory)) ? memory : null;
+      return (await canReadMemoryRecord(ctx, memory, nestedRecordBatch(ctx))) ? memory : null;
     })();
     cache.set(memoryId, pending);
   }
@@ -1100,8 +1122,8 @@ export async function requirePersonRecordRead(ctx: Context, userRef: string): Pr
  * requireOrgRole's bypass), and impersonation gains nothing (identity-scoped
  * like the owner arm it extends).
  *
- * NOT routed through here: the decrypted AI-config reads (`agentAIConfig`,
- * `resolveAIConfig`'s user-owned arm) — a user's own provider key on their
+ * NOT routed through here: the decrypted AI-config read (`resolveAIConfig`'s
+ * user-owned arm) — a user's own provider key on their
  * own Agent is a user-owned credential and stays owner-only (Holger #8075,
  * the same split Ada ruled for Apps on #1734 at #9051: manage yes, read the
  * key no). Set/clear of the config IS management and uses this gate.
@@ -1147,6 +1169,7 @@ export async function requireReadableAgent(
 export async function requireMemoryManageAccess(
   ctx: Context,
   memory: {
+    id: string;
     class: string;
     userId: string | null;
     organizationId: string | null;
@@ -1166,6 +1189,17 @@ export async function requireMemoryManageAccess(
   // merge) keep their own org-admin gates; a sweep of the other direct role checks is hadron-internal#89's residual (a private issue:
   // the tracker for the management-door class that #88 fixed through this gate).
   if (isUserHolding(memory) && !userHoldingCreatorMayRead(ctx, memory)) throw authorizationDenied();
+  // #6715 (QMT A, QMX A; hrn:node:hadronmemory.com:specs:cor:dmo:050:13): managing the memory that holds an Agent's
+  // instructions reaches the instructions themselves (a Git source and its token, a sync or a push, its visibility, its
+  // owning organization), so the platform ADMIN/OWNER role admits no one to it: the caller is judged as the person they
+  // are (a live ADMIN/OWNER of the owning organization keeps it). A person-owned Agent's memory never had a platform arm
+  // (`requireOwnerOrOrgRole` is owner-only there), and a `system` row no live Agent points at keeps the arm, as the read
+  // and write gates do. Jimmy's SECOND F2 on #6826.
+  if (memory.class === 'system' && memory.ownerUserId === null && isPlatformAdmin(ctx) &&
+      await isAgentDefinitionRow(ctx.db, memory)) {
+    await requireOwnerOrOrgRole(withoutPlatformRole(ctx), memory, required);
+    return;
+  }
   await requireOwnerOrOrgRole(ctx, memory, required);
 }
 
@@ -1877,10 +1911,13 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
     // here (#1500) let GraphQL drift from MCP, so there is no second copy.
     // hadron-internal#88: the platform role does not reach another user's chat holding (it would read it back).
     // hadron-internal#94: nor an app-class row outside its App's tenant; the shared gate below refuses it.
+    // #6715 (QMX A, cor:dmo:050:13): nor an Agent's instructions (a `system` row a live Agent points at), whose writers
+    // the shared gate decides (its managers). A `system` row no live Agent points at keeps the shortcut.
     if (!strictOwner && memory.ownerUserId === null && !isForeignUserHolding(memory, ctx.userId) &&
         !isForeignTenantAppRow(memory) &&
         !(ctx.appId && ctx.sessionId && !ctx.userId) &&
-        (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER'))) return;
+        (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER')) &&
+        !await isAgentDefinitionRow(ctx.db, memory)) return;
     // A write always names its target: an explicit reference (#1503).
     // #2484: only the node write door names a destination, which is what lets an App's prefix-scoped write grant
     // answer for a userless run; every other write verb leaves it unset and never reaches that arm.
@@ -1943,8 +1980,12 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
   // Non-personal/private, org-owned: global ADMIN/OWNER bypass, except another user's chat holding (hadron-internal#88:
   // it falls through to the creator-only holding rule below, which refuses it).
   // hadron-internal#94: nor an app-class row outside its App's tenant (it falls to the shared gate below, which refuses it).
+  // #6715 (QMX A, cor:dmo:050:13): nor an Agent's instructions (a `system` row a live Agent points at): they are written
+  // only by whoever manages the Agent, through the shared predicate below; the platform role is no such arm. A `system`
+  // row no live Agent points at is nobody's instructions and keeps the shortcut.
   if (!isForeignUserHolding(memory, ctx.userId) && !isForeignTenantAppRow(memory) &&
-      (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER'))) return;
+      (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER')) &&
+      !await isAgentDefinitionRow(ctx.db, memory)) return;
 
   // The app class contains team, Worker, and session rows with distinct
   // audiences. Use the same shape-aware gate as MCP rather than allowing a
@@ -1979,7 +2020,8 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
 
   // Definition authoring follows whoever manages the Agent (#2206, cor:dmo:050:13), through the one predicate MCP
   // shares: a live Agent's own system memory with matching tenant, never a class-only org-ADMIN shortcut (a system
-  // row no live Agent points at is nobody's definition). User-owned and platform-admin cases were decided above.
+  // row no live Agent points at is nobody's definition), and never the platform role (#6715). User-owned rows were
+  // decided above.
   if (memory.class === 'system') {
     if (await memoryAccessRules().definitionManagers.manages({ db: ctx.db, caller: ctx, memoryId })) return;
     throw memoryWriteForbidden();

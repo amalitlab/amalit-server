@@ -18,8 +18,6 @@ import { dropTestActions, seedWorld, type World } from './grantFixtures3668.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 let w: World;
 let manager: string; // manages `kb` (OWNER of its own organization); a READER of the App's organization
 let reader: string; // reads `kb` through a share, manages nothing

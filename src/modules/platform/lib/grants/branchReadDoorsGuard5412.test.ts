@@ -15,7 +15,7 @@
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { buildSchema } from 'graphql';
 import { db } from '../../../../shared/integrations/db/client.js';
@@ -29,10 +29,6 @@ import { DB_NOW, raw, insertGrantUnguarded, type World } from './grantFixtures36
 import { createMcpServerInstance, createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import { emitNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 // ── 1. Classification ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** The doors that honour a branch (gate ruling, section 5). Everything else is CLOSED. */
@@ -45,11 +41,11 @@ const ADMITTED_TOOLS = ['hadron_find_nodes', 'hadron_get_node', 'hadron_get_node
  * decision that a new field stays closed; honouring a branch on it means moving it to ADMITTED_QUERY with pins of its own.
  */
 const CLOSED_QUERY = `
-  accountLogins accountUsageAccounts accountUsageProjection action actionRegisterIndex actionTickets agent agentAIConfig agentAssets
+  accountLogins accountUsageAccounts accountUsageProjection action actionRegisterIndex actionTickets agent agentAssets
   agentInstructions agentModelGroups agentProcessList agentRevisions agentSchedules agentServedBootPrompt agentSubscriptions
   agentSubscriptionsPage agentTask agentTaskExternalIdChanges agentTaskLint agentTaskList agentTaskStallSchedule agentTaskTree agentTasks
   agentTasksPage agentTeamEvents agentTeamEventsPage agentTeamHost agentTeamHosts agentTickerSubscriptions agentTickerTemplates agentWebhooks agents
-  aiModelPrice aiModelPrices aiProviderEndpoints aiServiceConfig aiServiceConfigs aiSpend app appAIConfig appDeliverySettings
+  aiModelPrice aiModelPrices aiProviderEndpoints aiServiceConfig aiServiceConfigs aiSpend app appDeliverySettings
   appGrants appKeyScopeCatalogue appKeys appKeysPage appMemoryScope appNodes appNodesPage appPiiAccessList appRoleLists appRun
   appRuns appSecurityReviewers appTickerSettings apps assetDownloadUrl assets attachableMemories attendeeRegister authContext authenticationStatus
   automationApproval automationApprovals automationTeamSnapshotGrant automationTeamSnapshotGrants calendarEvent

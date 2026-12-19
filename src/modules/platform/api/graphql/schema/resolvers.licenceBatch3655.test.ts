@@ -8,7 +8,7 @@
  * linear. Behaviour is pinned separately: the differential at the end holds the batch to the single helpers, and every
  * existing #1148/#3653 pin is unchanged.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -21,8 +21,6 @@ import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import {
   personalOrgAgentLicenseBatch, personalOrgAgentLicenseHolds, personalOrgAgentTextAllowed, personalOrgAgentTextBatch,
 } from '../../../lib/auth/personalOrgAgentInstall.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 /** The models the per-row #1148 helpers read. */
 const PER_ROW_MODELS = new Set(['Agent', 'OrgMember', 'AgentSubscription']);

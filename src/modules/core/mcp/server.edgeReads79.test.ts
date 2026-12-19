@@ -13,7 +13,6 @@ import { generateId } from '../../../shared/lib/id.js';
 import { signJwt } from '../../auth/auth/jwt.js';
 import { sessionKeyCache } from '../lib/sessionKeyCache.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 let server: Server, base: string, client: Client, u: string, mem: string;

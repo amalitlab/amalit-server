@@ -347,6 +347,17 @@ const restTypeDefs = `#graphql
     hits: [NodeHit!]!
     passages: [Passage!]!
     total: Int
+    """
+    Whether rows match past this page (hrn:node:hadronmemory.com:specs:cor:api:120:04; hadron-server#7093), so a client
+    need not ask for a row past the page to find out. true or false for a list (no query), plain or with where,
+    childrenOf or sortProperty, and for a keyword or regex search without minScore. null where the search does not say:
+    a vector or hybrid search, and any search with minScore, whose rows past the page are not judged against the floor.
+    The answer is as of the read: a row that changes before the next page is asked can leave that page empty. Rows that
+    expand appends are context and are not counted. false, whatever the mode, when the search has no memory to read
+    (none named that the caller reads, or a reference that names nothing): the same answer for an unreadable memory as
+    for a missing one.
+    """
+    hasMore: Boolean
     reason: String
     """
     Reduced-fidelity flag(s); hits are usable. May carry MULTIPLE
@@ -5690,8 +5701,7 @@ const restTypeDefs = `#graphql
   036-ai-service-config: configuration resolution result. A credential is
   returned only when the caller may manage its source. A resolved platform
   credential is decrypted only for platform ADMIN/OWNER; org ADMIN may
-  decrypt an authorized tenant-owned config. Successor to agentAIConfig /
-  appAIConfig.
+  decrypt an authorized tenant-owned config.
   """
   type ResolvedAiConfig {
     configId: ID!
@@ -12073,13 +12083,6 @@ const restTypeDefs = `#graphql
     memoryEdges(memoryRef: ID!, limit: Int, offset: Int): GraphEdgesPage!
 
     """
-    Decrypted AI config for an App (org ADMIN of the App's org).
-
-    Accepts the entity's ID or URN.
-    """
-    appAIConfig(appRef: ID!): AppAIConfig
-
-    """
     List keys for an App, only for whoever manages the App
     (hrn:node:hadronmemory.com:specs:cor:dmo:050:12; hrn:node:hadronmemory.com:specs:cor:acl:010:01),
     as themselves, or through their held worker on a validated \`instruction\` (S6, ruling 0098). An admitted
@@ -12133,17 +12136,6 @@ const restTypeDefs = `#graphql
       after: String
     ): UserApiKeyPage!
 
-
-    """
-    Agent AI config (org ADMIN) — returns the decrypted API key so the
-    portal backend can make LLM calls on behalf of the user.
-
-    036-ai-service-config: registry-backed (the Agent's config named
-    'default'). Prefer resolveAIConfig for new callers.
-
-    Accepts the entity's ID or URN.
-    """
-    agentAIConfig(agentRef: ID!): AgentAIConfig
 
     """
     The uniform single-config read. 'ref' is the config's ID or its hrn:aiconf: URN
@@ -12278,7 +12270,7 @@ const restTypeDefs = `#graphql
     """
     036-ai-service-config: resolve a config name for an execution context
     and return its identity, with decrypted credentials only for a caller
-    authorized to manage the selected source (successor to agentAIConfig/appAIConfig).
+    authorized to manage the selected source.
 
     Walk: App -> Agent -> Org -> HadronServer; disabled configs are skipped.
     The tenant decides the last two levels (#5075,
@@ -16108,18 +16100,6 @@ const restTypeDefs = `#graphql
     to its host memory.
     """
     deleteChat(chatId: String!): Boolean!
-
-    # Agent AI config (org ADMIN). Key is encrypted at rest.
-    """
-    Update an Agent's AI provider config. Key is encrypted at rest.
-
-    036-ai-service-config: upserts the Agent's registry config named
-    'default'. Prefer createAiServiceConfig/updateAiServiceConfig for
-    new callers.
-
-    Accepts the entity's ID or URN.
-    """
-    updateAgentAIConfig(agentRef: ID!, provider: String!, model: String!, apiKey: String): Agent!
 
     """
     Clear an Agent's AI provider config without returning or decrypting keys.
@@ -20984,6 +20964,14 @@ const restTypeDefs = `#graphql
     "The dark window in seconds: 1800 for every App (no per-App setting yet)."
     windowSeconds: Int!
     workers: [TeamHealthWorker!]!
+    """
+    #7107 — the time the workers' ages were worked out: the stall evaluator's last pass, which runs every minute and is
+    served while at most two minutes old. Each age is advanced to the time of this read, so a wake acknowledged since
+    the pass still shows until the next pass. The time of this read when live is true.
+    """
+    asOf: DateTime!
+    "#7107 — true when no recent evaluator pass was available and the state was worked out for this read (logged)."
+    live: Boolean!
   }
 
   "#4531 — one worker's line of teamHealth."

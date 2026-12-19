@@ -21,7 +21,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { countListOrOne, recordedKeyCall } from '../../../lib/hostOperations/hostKey.js';
 import { recordedKeyRead } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 // No read below waits on the instance-wide xmin horizon (#5165), which another session's open transaction on a shared

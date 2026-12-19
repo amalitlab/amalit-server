@@ -25,7 +25,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { installAgentIntoAppCore, uninstallAgentFromAppCore } from '../../platform/api/graphql/schema/resolvers.helpers.agentInstall.js';
 import { ensureChannelWithRoot } from '../../platform/lib/channels.js';
-import { INSTALL_DEFAULT_DESCRIPTION, ensureInstallRegisterRows } from './registerInstall.js';
+import { INSTALL_DEFAULT_DESCRIPTION, ensureInstallRegisterRows } from '../../platform/lib/registerInstall.js';
 import { backfillChannels } from '../../platform/jobs/backfillChannels.js';
 
 const Q = resolvers.Query as any;

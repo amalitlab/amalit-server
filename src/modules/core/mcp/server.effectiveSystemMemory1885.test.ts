@@ -18,13 +18,6 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
-
 // Every node id a signature status is loaded for, so a pin can say an
 // inherited node loads none (#1891 x #1902), not only that none is printed.
 const signatureLoads = vi.hoisted(() => [] as string[][]);
@@ -150,9 +143,11 @@ describe('hadron_list_nodes and hadron_find_nodes over the child', () => {
 describe('ruling 6 — a write at an inherited loc through the child never writes the base', () => {
   it('creating the loc in the child makes the child\'s own node, which then overrides; the base is untouched', async () => {
     const before = await db.node.findFirstOrThrow({ where: { memoryId: engineer.mem, loc: 'processes:release' } });
-    // A writer of the child's system memory (a platform admin here).
-    const adminId = (await db.user.create({ data: { handle: `effmcp-admin-${n}`, roles: ['ADMIN'] } })).id;
-    const admin = createTestableMcpServer({ userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
+    // A writer of the child's system memory: an ADMIN of the organization that owns it (#6715: a platform admin, the
+    // writer here before, no longer writes an Agent's instructions by that role).
+    const adminId = (await db.user.create({ data: { handle: `effmcp-admin-${n}`, roles: ['READER'] } })).id;
+    await db.orgMember.create({ data: { organizationId: org.id, userId: adminId, role: 'ADMIN' } });
+    const admin = createTestableMcpServer({ userId: adminId, roles: ['READER'], clientId: `user:${adminId}` });
     // An update through the child names no node of the child's own: nothing to update, and never the base.
     expect(await admin.callToolText('hadron_update_node', { urn: childUrn('processes:release'), content: 'CHILD EDIT' })).toMatch(/not found/i);
     // Creating the loc in the child writes the child's own node.

@@ -22,9 +22,11 @@
  * Each is offered its wake through the shared due-wake path (`pendingTaskWakes`). The alarm stays readable by the roster
  * audience (cor:agt:050:21, :23). Its acknowledgement is the shared `acknowledgeAlarm`: only whoever manages the App may
  * (cor:agt:050:24; a woken worker is not an owner, so its place in the chain grants nothing), and it records who and when
- * and nothing else (:16): a pending wake stays pending. It is deliberately absent from `alarmEpisodeEnds` and
- * `recordEndedEscalations` (stall.ts), so no AlarmEscalationEnd is ever recorded for it: every row is woken at the raise,
- * and there is no climb to end.
+ * and nothing else (:16): a pending wake stays pending. #7108: when its EPISODE ends, the pass records the escalation end
+ * (`alarmEpisodeEnds`, `recordEndedEscalations` in stall.ts) at the episode's `ended_at`, as for every other kind of alarm
+ * (cor:agt:050:20: "the rule that ends an alarm's episode also takes it out of effect, for every kind of alarm"); an
+ * acknowledgement after that freezes the same end. Slice 1 had left it out (no climb to end), which kept every saturation
+ * alarm in effect for good.
  *
  * The evaluator is the only writer of episodes in slice 1: the match path does not open or close them (a match is seen
  * within one pass). Episode times are the pass's `now`; outcome age is the database clock.

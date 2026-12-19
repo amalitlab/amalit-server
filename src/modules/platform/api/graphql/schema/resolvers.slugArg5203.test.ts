@@ -17,7 +17,6 @@ vi.mock('../../../../../shared/config.js', async (original) => ({
   ...await original<typeof import('../../../../../shared/config.js')>(),
   get GRAPHS_PATH() { return graphsPath; },
 }));
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 beforeAll(() => { graphsPath = mkdtempSync(join(process.env.GRAPHS_PATH!, 'slugarg5203-')); });
 beforeEach(() => { rmSync(graphsPath, { recursive: true, force: true }); mkdirSync(graphsPath); });
 afterAll(() => rmSync(graphsPath, { recursive: true, force: true }));

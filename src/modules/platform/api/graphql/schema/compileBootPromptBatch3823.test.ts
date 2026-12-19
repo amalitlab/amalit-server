@@ -10,7 +10,7 @@
  * pinned "refused without the right grant" are kept and restated (the holder here is an organisation ADMIN, who may write both
  * memories). APPROVAL is unchanged: only under a batch grant naming the compiled node (the last describe, untouched).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent } from '../../../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../../../test/appWithKey.js';
@@ -26,8 +26,6 @@ import { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_NODE_TYPE, withCompileWrite } fr
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { compileBootPrompt } from './compileBootPrompt.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const BATCH = 'bootprompt.compile.approve';
 let orgId: string;
@@ -207,6 +205,23 @@ describe('a worker session\'s compile: no batch grant is read (#5453 Ask 5; was 
     expect((await db.node.findUniqueOrThrow({ where: { id: c.id } })).content).toBe('app text');
     expect((await db.appAgent.findUniqueOrThrow({ where: { appId_agentId: { appId, agentId } } })).bootPromptNodeId).toBe(c.id);
     expect((await snapshot()).nodes).toBe(before.nodes);                            // a batch compile creates no node
+  });
+});
+
+describe('#6715: a grant over an Agent\'s system memory needs a signer who manages the Agent\'s instructions (Rodolfo P3)', () => {
+  it('signed by a platform ADMIN or OWNER outside the organization: no grant over boot:compiled; signed by the organization ADMIN: the grant holds', async () => {
+    const c = await compiled(agentMemId, 'boot:compiled');
+    // Grants are append-only, so each signer's grant goes to a worker of its own.
+    const holdsFor = async (signer: string) => {
+      const w = (await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId, agentId, name: `W-${signer.slice(-4)}`, slug: `w-${signer.slice(-6).toLowerCase()}` } })).id;
+      await grant([c.id], { worker_id: w, verified_by: signer, issuer_user_id: signer });
+      return hasBatchGrant(db, w, { id: c.id, memoryId: agentMemId, loc: c.loc });
+    };
+    for (const role of ['ADMIN', 'OWNER'] as const) {
+      const platform = await db.user.create({ data: { id: generateId(), name: `platform-${role}`, roles: [role] } });
+      expect(await holdsFor(platform.id), role).toBe(false);
+    }
+    expect(await holdsFor(admin.id)).toBe(true);
   });
 });
 

@@ -16,7 +16,6 @@ import { parseDataKey } from '../../../shared/lib/crypto.js';
 import { encryptWithSecret } from '../../platform/test/encryptMemoryWithSecret.js';
 import type { Context } from '../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 let server: Server, base: string, client: Client, u: string, mem: string;

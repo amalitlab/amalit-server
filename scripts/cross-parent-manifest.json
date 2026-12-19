@@ -447,13 +447,13 @@
     "AgentImport.importedAgent": {
       "target": "Agent",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::readableNestedAgent",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::AgentImport.importedAgent",
       "gate": "readableNestedAgent"
     },
     "AgentImport.parentAgent": {
       "target": "Agent",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::readableNestedAgent",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::AgentImport.parentAgent",
       "gate": "readableNestedAgent"
     },
     "AgentListedProcess.node": {
@@ -475,7 +475,7 @@
     "AgentOrgGrant.agent": {
       "target": "Agent",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::readableNestedAgent",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::AgentOrgGrant.agent",
       "gate": "readableNestedAgent"
     },
     "AgentOrgGrant.organization": {
@@ -487,7 +487,7 @@
     "AgentSubscription.agent": {
       "target": "Agent",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::readableNestedAgent",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::AgentSubscription.agent",
       "gate": "readableNestedAgent"
     },
     "AgentSubscription.user": {
@@ -618,13 +618,13 @@
     "App.agent": {
       "target": "Agent",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::readableNestedAgent",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::App.agent",
       "gate": "readableNestedAgent"
     },
     "App.agents": {
       "target": "Agent",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::readableNestedAgent",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::App.agents",
       "gate": "readableNestedAgent"
     },
     "App.appAgents": {
@@ -704,7 +704,7 @@
     "AppAgent.agent": {
       "target": "Agent",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::readableNestedAgent",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::AppAgent.agent",
       "gate": "readableNestedAgent"
     },
     "AppAgent.app": {
@@ -968,8 +968,9 @@
     },
     "CompiledBootPrompt.node": {
       "target": "Node",
-      "class": "open",
-      "evidence": "Public #1734 known gap under cor:dmo:050:13: a platform admin compiling a user-owned Agent receives the node while the direct read refuses. Required manager/non-manager parity is pinned in src/modules/platform/api/graphql/schema/resolvers.compiledBootPrompt3238.test.ts; gap pin: src/modules/platform/api/graphql/schema/resolvers.compiledBootPrompt3238.test.ts::#1734 known gap: a platform admin receives the user-owned Agent compiled node while the direct read refuses. Keep open until #1734 lands and reclassifies this row."
+      "class": "parent-implies-child",
+      "audience": "whoever may compile the boot prompt (assertMayWriteBootPromptPointer): for an Agent, its managers (managesAgentDefinition: the owner of a person-owned Agent, a live ADMIN/OWNER of an org-owned Agent's organization), who read its system memory through definitionManagers.managed; #6715 removed the platform arm that compiled what the direct read refuses (the #1734 gap). Parity and the platform refusal are pinned in src/modules/platform/api/graphql/schema/resolvers.compiledBootPrompt3238.test.ts",
+      "resolver": "src/modules/platform/lib/bootPromptPointer.ts::assertMayWriteBootPromptPointer"
     },
     "ConnectionGrantsPage.items": {
       "class": "parent-implies-child",
@@ -1989,12 +1990,12 @@
     },
     "RecoveryGraphEdge.source": {
       "class": "child-gated",
-      "test": "src/modules/core/api/graphql/schema/resolvers.recovery2175.test.ts::keeps an unreadable or unrecoverable endpoint absent with and without edgeIds",
+      "test": "src/tools/gh/test/integration/resolvers.recovery2175.test.ts::keeps an unreadable or unrecoverable endpoint absent with and without edgeIds",
       "target": "RecoveryEndpoint"
     },
     "RecoveryGraphEdge.target": {
       "class": "child-gated",
-      "test": "src/modules/core/api/graphql/schema/resolvers.recovery2175.test.ts::keeps an unreadable or unrecoverable endpoint absent with and without edgeIds",
+      "test": "src/tools/gh/test/integration/resolvers.recovery2175.test.ts::keeps an unreadable or unrecoverable endpoint absent with and without edgeIds",
       "target": "RecoveryEndpoint"
     },
     "RecoveryNodesPage.items": {
