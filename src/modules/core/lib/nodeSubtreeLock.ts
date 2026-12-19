@@ -83,7 +83,7 @@ export function compareLockKeys(a: LockKey, b: LockKey): number {
  * their own semantics and a caller's lock SET is unchanged; only the order in
  * which it first takes them moves.
  *
- * **Why an order had to be imposed at all.** The four helpers share one key
+ * **Why an order had to be imposed at all.** The helpers share one key
  * space and their callers had no common order: bulk sorted length-first, merge
  * took target-then-source, move took destination-then-source, create took its
  * ancestor path. Individually deterministic; collectively not a protocol. #1184

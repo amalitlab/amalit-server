@@ -19,7 +19,7 @@ import { upsertAbstractVector } from '../../../../core/services/embedding/vector
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { emitEntityUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;

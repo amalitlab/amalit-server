@@ -364,13 +364,15 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   // #2022: a task's stop holds go with it.
   await db.$executeRawUnsafe(truncateRowsSql([
     'alarm_escalation_ends', 'dark_worker_episodes', 'lead_cadence_episodes', 'lead_cadence_clocks', 'post_limit_episodes', 'wake_ceiling_episodes', 'host_sweep_episodes', 'saturation_episodes',
-    'team_dark_episodes', 'host_delivery_episodes', 'host_delivery_acks', 'host_sweep_runs', 'start_failing_episodes', 'relaunch_stuck_episodes',
+    'team_dark_episodes', 'host_delivery_episodes', 'host_lapsed_episodes', 'host_delivery_acks', 'host_sweep_runs', 'start_failing_episodes', 'relaunch_stuck_episodes',
     'worker_delivery_task_events', 'agent_team_alarm_schedule', 'agent_team_events', 'automation_adoption_events', 'secret_read_clients', 'grant_events', 'grant_signatures', 'grant_selection_signatures',
     'grant_signing_selections', 'grant_signing_requests', 'grants', 'agent_task_stop_holds', 'agent_match_outcomes', 'agent_task_counters', 'agent_task_blockers', 'agent_tasks',
   ]));
   // #974 Workers before agents: workers_agent_id_fkey is RESTRICT.
   await db.worker.deleteMany();
   await db.node.deleteMany();
+  // #6483: an edge marker has no foreign key to its node and outlives it, so the node deletes leave it.
+  await db.$executeRawUnsafe(truncateRowsSql(['node_edge_marks']));
   await db.agentMemoryItem.deleteMany();
   await db.appLogEntry.deleteMany();
   await db.appKey.deleteMany();

@@ -159,8 +159,11 @@ describe('cross-App bare-name bind (#1597)', () => {
     const w = await worker(own);
     expect((await start('Iris')).workerId).toBe(w.id);
   });
-  it('platform administrators retain the existing org-App bind audience', async () => {
+  it('a platform administrator binds the worker they hold in an org App they do not take part in, and no free one (#7044)', async () => {
     const w = await worker(hiddenApp);
+    expect((await refusal(start('Iris', { ...ctx(), roles: ['ADMIN'] } as Context))).extensions.code).toBe('WORKER_NOT_FOUND');
+    expect((await db.worker.findUniqueOrThrow({ where: { id: w.id } })).heldByUserId).toBeNull();
+    await db.worker.update({ where: { id: w.id }, data: { heldByUserId: user.id, heldAt: new Date() } });
     expect((await start('Iris', { ...ctx(), roles: ['ADMIN'] })).workerId).toBe(w.id);
   });
   it('does not enumerate through impersonation or a headless run', async () => {

@@ -173,7 +173,8 @@ import {
   type AppSelectionErrorEnvelope,
 } from '../../modules/platform/mcp/app-selection-errors.js';
 import { mcpLog } from './mcp-log.js';
-import { unstorableTextRefusal, reservedJsonKeyRefusal, refusalResult, toolErrorResult, withToolErrorBoundary, urnRefusalResult } from './toolError.js';
+import { unstorableTextRefusal, reservedJsonKeyRefusal, refusalResult, toolErrorResult, withToolErrorBoundary } from '../../modules/core/mcp/toolError.js';
+import { urnRefusalResult } from './toolRefusals.js';
 import { federationRefusalOf, isFederationRefusal } from '../../modules/fed/lib/federationRefusal.js';
 import { edgeTextFields, unstorableTextText } from '../../shared/lib/unstorableTextInput.js';
 import { refNamesNothing } from '../../shared/lib/entityRef/refNamesNothing.js';
@@ -5206,6 +5207,7 @@ export function createMcpServerInstance(
             loc: e.loc ?? null,
             description: e.description ?? null,
             isRunnable: e.isRunnable ?? null,
+            type: e.type ?? null,
           })),
           memoryId,
           auth,
@@ -5857,6 +5859,7 @@ export function createMcpServerInstance(
             loc: e.loc ?? null,
             description: e.description ?? null,
             isRunnable: e.isRunnable ?? null,
+            type: e.type ?? null,
           })),
           existing.memoryId,
           auth,
@@ -5884,6 +5887,7 @@ export function createMcpServerInstance(
             loc: e.loc ?? null,
             description: e.description ?? null,
             isRunnable: e.isRunnable ?? null,
+            type: e.type ?? null,
           })),
           existing.memoryId,
           auth,

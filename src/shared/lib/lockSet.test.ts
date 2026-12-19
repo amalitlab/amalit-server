@@ -1,18 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { acquireAdvisoryKeySet } from './lockSet.js';
-
-type Call = { kind: 'query' | 'execute'; sql: string; values: unknown[] };
-
-/** A transaction stand-in that records each statement and answers the resolution query with the given pairs. */
-function recordingTx(resolved: Array<{ h1: number; h2: number }> = []) {
-  const calls: Call[] = [];
-  const tag = (kind: Call['kind'], answer: unknown) =>
-    vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
-      calls.push({ kind, sql: strings.join('?').replace(/\s+/g, ' ').trim(), values });
-      return answer;
-    });
-  return { tx: { $queryRaw: tag('query', resolved), $executeRaw: tag('execute', 1) } as never, calls };
-}
+import { recordingTx } from '../test/recordingTx.js';
 
 describe('acquireAdvisoryKeySet (#6153: the general lock set)', () => {
   it('an empty set makes no database call', async () => {
@@ -31,7 +19,8 @@ describe('acquireAdvisoryKeySet (#6153: the general lock set)', () => {
     const { tx, calls } = recordingTx([{ h1: 1, h2: 1 }, { h1: 2, h2: 2 }]);
     await acquireAdvisoryKeySet(tx, [{ domain: 'ab', key: 'c' }, { domain: 'a', key: 'bc' }]);
     expect(JSON.parse(calls[0].values[0] as string)).toEqual([{ domain: 'ab', key: 'c' }, { domain: 'a', key: 'bc' }]);
-    expect(calls).toHaveLength(3);
+    // Both inputs reach the resolution query as two entries; the database-backed case (lockSet.db6276.test.ts) checks
+    // that two locks are really held, which this recording cannot.
   });
 
   it('several keys are resolved in ONE query and locked one awaited statement per distinct pair, in signed pair order', async () => {
