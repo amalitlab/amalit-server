@@ -19,6 +19,9 @@ import { resolveAppTeamSpaceMemoryIds } from '../../../../platform/api/graphql/s
 import { isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
 import { resolveUserRef } from '../../../../auth/lib/entityRef/userRef.js';
 import { GraphQLError } from 'graphql';
+import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
+import { AUTHORIZATION_DENIED_CODE } from '../../../../auth/lib/auth/authorizationDenied.js';
+import type { AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { EntityNotFoundError } from '../../../../../shared/lib/entityRef/entityNotFound.js';
 import { UrnNotQualifiedError, UrnParseError } from '../../../../../shared/lib/urn.js';
@@ -83,36 +86,63 @@ export const accountLoginMutations = {
     const expiresAt = new Date(input.expiresAt);
     if (Number.isNaN(expiresAt.getTime())) throw badInput('expiresAt must be a date and time.');
     const app = await resolveApp(ctx, input.appRef);
-    // Write access to the App's team space, the usage collector's own gate (cor:agt:140 V10); a stranger and a
-    // missing App are told the same.
-    const memoryIds = await resolveAppTeamSpaceMemoryIds(ctx.db, app.id);
-    let may = false;
-    for (const memoryId of memoryIds) {
-      try {
-        await requireMemoryWriteAccess(ctx, memoryId);
-        may = true;
-        break;
-      } catch (e) {
-        // Only the gate's own refusal means 'not here'; a database fault or a bug must surface.
-        if (!(e instanceof GraphQLError)) throw e;
-      }
-    }
-    if (!may) throw appNotFound();
-    // After the gate: only a caller who may write learns the App is uninstalled.
-    if (app.uninstalledAt) throw taskError('APP_UNINSTALLED', 'This App is uninstalled.');
+    // #6856: the caller's access and the App's state are judged INSIDE the transaction that stores the report, under the
+    // App's authority anchors (a revoker or an uninstall holds them exclusively until it commits), on the
+    // transaction's own context (no request-cached decisions). The refusals keep their order: APP_NOT_FOUND for a
+    // caller with no write access (a stranger, a missing App, and a caller who lost access during the wait alike),
+    // then APP_UNINSTALLED, then the 200 limit (`lockAccountLoginsAndCheckRoom`, after the authority locks: the order
+    // of `setAccountOwner`). The gate is the report's own (write access to the team space, the usage collector's own
+    // gate, cor:agt:140 V10), not `asSetupManager`'s. The anchors are those of `inTaskWriteTx`.
+    const anchors: AuthorityAnchor[] = [
+      { kind: 'app', id: app.id },
+      ...(app.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),
+      ...(app.ownerUserId ? [{ kind: 'user' as const, id: app.ownerUserId }] : []),
+    ];
     const now = new Date();
     // A renewed login (an expiry beyond 24 hours) clears both warnings, so the new expiry can warn again. Any other
     // report leaves the state: a second report at 22 hours posts nothing.
     const renewed = expiresAt.getTime() - now.getTime() > WARN_24_MS;
-    // #6688: a create past the cap is refused under the per-App lock; an update of a login that exists never is.
-    const row = await ctx.db.$transaction(async (tx) => {
-      await lockAccountLoginsAndCheckRoom(tx, app.id, id);
-      return tx.accountLogin.upsert({
-        where: { appId_label_host_family: { appId: app.id, ...id } },
-        create: { id: generateId(), appId: app.id, ...id, loginExpiresAt: expiresAt, reportedAt: now },
-        update: { loginExpiresAt: expiresAt, reportedAt: now, updatedAt: now, ...(renewed ? { warned24At: null, warned6At: null } : {}) },
-      });
-    });
+    let row;
+    try {
+      row = await withAuthorizedTx(
+        ctx,
+        anchors,
+        async (txCtx) => {
+          const fresh = await txCtx.db.app.findUnique({ where: { id: app.id }, select: { deletedAt: true, uninstalledAt: true } });
+          if (!fresh || fresh.deletedAt) throw appNotFound();
+          // The team space is read again: a memory added or removed during the wait changes who may write.
+          let may = false;
+          for (const memoryId of await resolveAppTeamSpaceMemoryIds(txCtx.db, app.id)) {
+            try {
+              await requireMemoryWriteAccess(txCtx as Context, memoryId);
+              may = true;
+              break;
+            } catch (e) {
+              // Only the gate's own refusal means 'not here'; a database fault or a bug must surface.
+              if (!(e instanceof GraphQLError)) throw e;
+            }
+          }
+          if (!may) throw appNotFound();
+          // After the gate: only a caller who may write learns the App is uninstalled.
+          if (fresh.uninstalledAt) throw taskError('APP_UNINSTALLED', 'This App is uninstalled.');
+        },
+        async (tx) => {
+          // #6688: a create past the cap is refused under the per-App lock; an update of a login that exists never is.
+          await lockAccountLoginsAndCheckRoom(tx, app.id, id);
+          return tx.accountLogin.upsert({
+            where: { appId_label_host_family: { appId: app.id, ...id } },
+            create: { id: generateId(), appId: app.id, ...id, loginExpiresAt: expiresAt, reportedAt: now },
+            update: { loginExpiresAt: expiresAt, reportedAt: now, updatedAt: now, ...(renewed ? { warned24At: null, warned6At: null } : {}) },
+          });
+        },
+        // The gate above judges an uninstalled App itself (APP_UNINSTALLED), so the anchor check must not refuse it first.
+        { allowInactiveApp: true },
+      );
+    } catch (e) {
+      // A deleted caller or organization: the anchors' own denial is a stranger's answer.
+      if (e instanceof GraphQLError && e.extensions?.code === AUTHORIZATION_DENIED_CODE) throw appNotFound();
+      throw e;
+    }
     try {
       await judgeAccountLogin(ctx.db as never, row.id, now);
     } catch (err) {

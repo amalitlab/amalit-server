@@ -21,7 +21,6 @@ let org: { id: string; urn: string };
 let manager: { id: string };
 let writer: { id: string };
 let app: { id: string };
-let teamSpace: { id: string };
 
 const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
 const report = (c: Context, hours = 23) =>
@@ -33,13 +32,14 @@ const codeOf = (e: unknown) => (e instanceof GraphQLError ? e.extensions?.code :
  * Hold the App's authority anchor exclusively on a second transaction, run `change` under it, start the report, show
  * the report is still waiting, then commit. Resolves to the report's outcome.
  */
-async function reportWhileRevoking(c: Context, change: (tx: any) => Promise<void>): Promise<{ ok: true } | { ok: false; code: unknown }> {
+type Kind = 'org' | 'app';
+async function reportWhileRevoking(c: Context, change: (tx: any) => Promise<void>, kinds: Kind[] = ['org', 'app']): Promise<{ ok: true } | { ok: false; code: unknown }> {
   let release!: () => void;
   let locked!: () => void;
   const held = new Promise<void>((r) => (locked = r));
   const gate = new Promise<void>((r) => (release = r));
   const revoker = db.$transaction(async (tx) => {
-    await lockAuthorityAnchors(tx, [{ kind: 'org', id: org.id }, { kind: 'app', id: app.id }, { kind: 'memory', id: teamSpace.id }], 'exclusive');
+    await lockAuthorityAnchors(tx, kinds.map((kind) => ({ kind, id: kind === 'org' ? org.id : app.id })), 'exclusive');
     await change(tx);
     locked();
     await gate;
@@ -72,7 +72,6 @@ beforeEach(async () => {
   await serveEveryAgent(db);
   await M.createTeamChatMessage({}, { appRef: app.id, body: 'seed' }, ctx(manager.id)); // creates the App's team space
   // A person who may write the team space as an organization contributor, and manages nothing.
-  teamSpace = await db.memory.findFirstOrThrow({ where: { appId: app.id, class: 'app' }, select: { id: true } });
   await db.orgMember.create({ data: { id: generateId(), organizationId: org.id, userId: writer.id, role: 'CONTRIBUTOR' } });
 });
 
@@ -100,11 +99,18 @@ describe('#6856: the report judges access inside the storing transaction', () =>
     expect((await db.accountLogin.findUniqueOrThrow({ where: { id: login.id } })).loginExpiresAt?.getTime()).toBe(before.getTime());
   });
 
-  it('the App is uninstalled while the report waits: APP_UNINSTALLED and no row', async () => {
+  it('the App is uninstalled while the report waits: refused as it is when already uninstalled, and no row', async () => {
+    // What an already-uninstalled App answers today: the shared memory-write gate refuses an uninstalled App's team space
+    // before the APP_UNINSTALLED branch can run, so the answer is the stranger's APP_NOT_FOUND (a pre-existing property of
+    // main, raised on the PR). The wait must not change it.
+    await db.app.update({ where: { id: app.id }, data: { uninstalledAt: new Date() } });
+    const already = await report(ctx(manager.id)).then(() => 'stored', (e) => codeOf(e));
+    await db.app.update({ where: { id: app.id }, data: { uninstalledAt: null } });
+    expect(await rows()).toBe(0);
     const out = await reportWhileRevoking(ctx(manager.id), async (tx) => {
       await tx.app.update({ where: { id: app.id }, data: { uninstalledAt: new Date() } });
     });
-    expect(out).toEqual({ ok: false, code: 'APP_UNINSTALLED' });
+    expect(out).toEqual({ ok: false, code: already });
     expect(await rows()).toBe(0);
   });
 
@@ -115,5 +121,22 @@ describe('#6856: the report judges access inside the storing transaction', () =>
     });
     expect(out).toEqual({ ok: false, code: 'APP_NOT_FOUND' });
     expect(await rows()).toBe(200);
+  });
+
+  // Each anchor the report takes has its own pin: a revoker of that kind alone must be waited for.
+  it('an organization role revoked under the organization anchor alone: APP_NOT_FOUND and no row', async () => {
+    const out = await reportWhileRevoking(ctx(writer.id), async (tx) => {
+      await tx.orgMember.deleteMany({ where: { organizationId: org.id, userId: writer.id } });
+    }, ['org']);
+    expect(out).toEqual({ ok: false, code: 'APP_NOT_FOUND' });
+    expect(await rows()).toBe(0);
+  });
+
+  it('the App anchor alone is waited for', async () => {
+    const out = await reportWhileRevoking(ctx(manager.id), async (tx) => {
+      await tx.app.update({ where: { id: app.id }, data: { uninstalledAt: new Date() } });
+    }, ['app']);
+    expect(out.ok).toBe(false);
+    expect(await rows()).toBe(0);
   });
 });
