@@ -326,8 +326,6 @@ import {
 import { HADRON_SERVER_VERSION, MCP_SURFACE_CAPABILITIES, getDeploymentInfo } from './deploymentInfo.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { normalizeFindNodesPaging } from '../../modules/core/lib/findNodesPaging.js';
-/** #7217: the largest offset hadron_find_nodes takes, GraphQL's Int maximum (cor:api:090:04, one rule on every transport). */
-const MAX_FIND_NODES_OFFSET = 2147483647;
 import { deleteEdgeInDoorTx, nodeDoorTxContext } from '../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
 import { lockInstallAuthoritiesFirst } from '../../modules/platform/api/graphql/schema/installMemory.js';
 import { validationTaskSetsForNodes } from '../../modules/core/api/graphql/schema/resolvers.validationTaskSet.js';
@@ -465,6 +463,9 @@ export {
   handleMcpDelete,
 } from './transportRegistry.js';
 export type { McpSessionReservation } from './transportRegistry.js';
+
+/** #7217: the largest offset hadron_find_nodes takes, GraphQL's Int maximum (cor:api:090:04, one rule on every transport). */
+const MAX_FIND_NODES_OFFSET = 2147483647;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -3231,7 +3232,7 @@ export function createMcpServerInstance(
       // #7217 (cor:api:090:04): one paging rule on every transport. The page is normalized here with the resolver's own
       // normalizer, so the next offset a note names is the offset sent plus the page size actually used after the
       // clamp (#497: 10 for a query, 20 for survey mode), never plus the hits shown: hydration can show fewer.
-      // #7217 (P2, blind seat): GraphQL's Int type bounds offset at 2147483647; past the database's bigint an OFFSET is an
+      // #7217: GraphQL's Int type bounds offset at 2147483647; past the database's bigint an OFFSET is an
       // internal error, so MCP holds the same bound and refuses a larger one loudly. The shape says it too; this line
       // also covers callers that bypass the schema.
       if (typeof offset === 'number' && offset > MAX_FIND_NODES_OFFSET) {
@@ -3239,6 +3240,11 @@ export function createMcpServerInstance(
       }
       const paging = normalizeFindNodesPaging(limit ?? (isSurvey ? 20 : 10), offset);
       const nextOffset = paging.offset + paging.limit;
+      // #7217: never name an offset the bound above refuses; past it, say so instead.
+      const nextStep = (purpose: string): string =>
+        nextOffset <= MAX_FIND_NODES_OFFSET
+          ? `send offset: ${nextOffset} ${purpose}.`
+          : `the next page starts past the largest offset this tool takes (${MAX_FIND_NODES_OFFSET}); narrow the search to reach it.`;
       /**
        * #7217 (cor:api:120:04): the paging note a page from the search ends with. true: more results follow. false: none,
        * so no note. null (vector, hybrid, any minScore, passages): the search does not say, which must never read like
@@ -3248,8 +3254,8 @@ export function createMcpServerInstance(
         hasMore === false
           ? null
           : hasMore === true
-            ? `Note: more results follow this page; send offset: ${nextOffset} for the next page. [has_more]`
-            : `Note: this search does not say whether more results follow; send offset: ${nextOffset} to look at the next page. [has_more_unknown]`;
+            ? `Note: more results follow this page; ${nextStep('for the next page')} [has_more]`
+            : `Note: this search does not say whether more results follow; ${nextStep('to look at the next page')} [has_more_unknown]`;
       const withPagingNote = (text: string, hasMore: boolean | null | undefined): string => {
         const line = pagingNote(hasMore);
         return line ? `${text}\n\n${line}` : text;
@@ -3311,7 +3317,7 @@ export function createMcpServerInstance(
       // name is shown, matching the pre-delegation output.
       if (granularity === 'chunk') {
         const passages = result.passages ?? [];
-        // #7217 (local seat P2): a passage search that ended for a stated reason (no_vector_index, stopped_early,
+        // #7217: a passage search that ended for a stated reason (no_vector_index, stopped_early,
         // embedding_unavailable) ran no page to continue from, so it keeps its output with no paging note (issue item 4).
         if (passages.length === 0) {
           const empty = `${scopePrefix}Found 0 passage(s).`;

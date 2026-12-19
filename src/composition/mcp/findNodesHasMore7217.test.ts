@@ -253,6 +253,16 @@ describe('#7217 offset is normalized as on GraphQL (normalizeFindNodesPaging)', 
     expect(spy).not.toHaveBeenCalled();
   });
 
+  it.each([[true, '[has_more]'], [null, '[has_more_unknown]']])('near the bound (hasMore %s) the note never names an offset the tool refuses', async (hasMore, tag) => {
+    wrapFindNodes((r) => ({ ...r, hasMore }));
+    const text = await call({ query: 'pagerprobe', limit: 5, offset: 2147483647 });
+    expect(text).toContain(tag);
+    expect(nextOffset(text)).toBeNull();
+    expect(text).toContain('past the largest offset this tool takes (2147483647)');
+    const under = await call({ query: 'pagerprobe', limit: 5, offset: 2147483642 });
+    expect(nextOffset(under)).toBe(2147483647);
+  });
+
   it('survey mode takes the offset too', async () => {
     const all = await call({ query: '*' });
     const tail = await call({ query: '*', offset: 13 });
