@@ -461,9 +461,12 @@ export const tickerQueries = {
   ) => {
     const manager = await resolveGrantManager(ctx, a.appRef);
     if (!manager) return { items: [], total: 0 };
+    // A name the enum maps to nothing is refused, never read as "no name filter" (which would return every row).
+    const name = a.name ? GRANT_ENUM_TO_NAME[a.name] : undefined;
+    if (a.name && !name) throw new GraphQLError('Unknown grant name.', { extensions: { code: 'BAD_USER_INPUT' } });
     const where: Prisma.AppGrantWhereInput = {
       appId: manager.app.id,
-      ...(a.name ? { name: GRANT_ENUM_TO_NAME[a.name] } : {}),
+      ...(name ? { name } : {}),
       ...(a.state === 'LIVE' ? { revokedAt: null } : a.state === 'REVOKED' ? { revokedAt: { not: null } } : {}),
     };
     const take = clampListTake(a.limit);
