@@ -148,6 +148,7 @@ src/composition/test/dbOpsBudget7101.documents.ts	composition
 src/composition/test/dbOpsBudget7101.fixture.ts	composition
 src/composition/test/dbOpsSettle7216.dbops.test.ts	composition
 src/composition/test/dbOpsCount7097.test.ts	composition
+src/composition/test/edgeType721.test.ts	composition
 src/composition/test/findNodesPage7093.test.ts	composition
 src/composition/test/mcpSyncAccess140.test.ts	composition
 src/composition/test/nodeMemoryRecordBatch7093.test.ts	composition
@@ -1327,6 +1328,7 @@ src/modules/core/lib/edgeGovernedKind.test.ts	core
 src/modules/core/lib/edgeGovernedKind.ts	core
 src/modules/core/lib/edgeLoc.test.ts	core
 src/modules/core/lib/edgeLoc.ts	core
+src/modules/core/lib/edgeType.ts	core
 src/modules/core/lib/reverseEdgeWarning.ts	core
 src/modules/core/lib/edgeLocEmpty4738.test.ts	core
 src/modules/core/lib/edgeLocLock4718.test.ts	core
@@ -4127,6 +4129,7 @@ src/tools/gh/integrations/github/syncGraphFromGithub.alias1404.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.bodyFraming2391.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.bootPrompt2043.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.data2556.test.ts	tools/gh
+src/tools/gh/integrations/github/syncGraphFromGithub.edgeType721.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.includes2040.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.nodeContentLimit5019.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.ownerLimit5015.test.ts	tools/gh

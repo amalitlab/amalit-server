@@ -75,6 +75,8 @@ export interface NodeForGit {
     condition?: unknown;
     /** Resolution-order hook (lower fires first), DB default 0. */
     priority?: number | null;
+    /** #721: the edge's type (a scalar column, loaded with the edge). */
+    type?: string | null;
   }>;
 }
 

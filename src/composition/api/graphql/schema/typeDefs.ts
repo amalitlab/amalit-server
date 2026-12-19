@@ -1934,6 +1934,8 @@ const restTypeDefs = `#graphql
     share a priority, fall back to insertion order.
     """
     priority: Int!
+    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the machine-facing discriminator, a free string; relation unless a writer said otherwise. next is reserved for flow routing, which still routes on the name in this release."
+    type: String!
     data: JSON
     """
     The edge's OWN stored governed kind (#2124): null for an ordinary edge,
@@ -7723,6 +7725,8 @@ const restTypeDefs = `#graphql
     loc: String
     description: String
     isRunnable: Boolean
+    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the edge's type, a free string. Omit it for relation; next is reserved for flow routing, which nothing routes on yet. Trimmed; an empty string is BAD_USER_INPUT."
+    type: String
   }
 
   """
@@ -9153,6 +9157,8 @@ const restTypeDefs = `#graphql
     loc: String
     description: String
     isRunnable: Boolean
+    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the edge's type, a free string. Omit it for relation; next is reserved for flow routing, which nothing routes on yet. Trimmed; an empty string is BAD_USER_INPUT."
+    type: String
   }
 
   "A node field that mergeNodes can fold from the source into the target."
@@ -14693,6 +14699,8 @@ const restTypeDefs = `#graphql
     # - priority: null is treated as UNSET (createEdge falls back to the
     #   default 0; updateEdge keeps the stored value) — the column is a
     #   non-nullable Int, so null is never a meaningful value for it.
+    # - type (#721): null is likewise UNSET (createEdge stores relation;
+    #   updateEdge keeps the stored value); the column is NOT NULL.
     # Clients that serialize unset args as explicit nulls must omit them
     # instead, or they will clear stored conditions/data on update.
     #
@@ -14706,8 +14714,8 @@ const restTypeDefs = `#graphql
     # with the typed EDGE_LOC_CONFLICT (message names the loc), the same code
     # inline edges on a node write answer; it is judged after the memory
     # read/write gates, so a caller who cannot read the memory sees none of it.
-    createEdge(sourceRef: ID!, targetRef: ID!, name: String, loc: String, description: String, isRunnable: Boolean, condition: JSON, priority: Int, data: JSON): Edge!
-    updateEdge(edgeRef: ID!, name: String, loc: String, description: String, isRunnable: Boolean, condition: JSON, priority: Int, data: JSON): Edge!
+    createEdge(sourceRef: ID!, targetRef: ID!, name: String, loc: String, description: String, isRunnable: Boolean, condition: JSON, priority: Int, data: JSON, type: String): Edge!
+    updateEdge(edgeRef: ID!, name: String, loc: String, description: String, isRunnable: Boolean, condition: JSON, priority: Int, data: JSON, type: String): Edge!
     deleteEdge(edgeRef: ID!): Boolean!
     "hadron-server#6049 - deleteEdge's door (same authorization, same refusals), answering the source node's edge-set marker as the delete's own transaction left it."
     removeEdge(edgeRef: ID!): EdgeRemoval!

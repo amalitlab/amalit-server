@@ -39,6 +39,7 @@ import { GRAPHS_PATH } from '../../../../shared/config.js';
 import { pathUnderGraphsRoot } from '../localFs/pathUnderGraphsRoot.js';
 import { InvalidNodeNameError, loadGraphFromFs, type UnreadableFile } from '../localFs/loadGraphFromFs.js';
 import { deriveEdgeLoc, isAuthoredLoc, rekeyDerivedEdgeLoc } from '../../../../modules/core/lib/edgeLoc.js';
+import { DEFAULT_EDGE_TYPE } from '../../../../modules/core/lib/edgeType.js';
 import { derivedEdgeLocForUpsert } from '../../../../modules/core/lib/edgeLocLookup.js';
 import { validateEdgeCondition } from '../../../../modules/core/lib/edge-conditions/validator.js';
 import { entryConditionOf, validateEntryCondition } from '../../../../modules/core/lib/edge-conditions/entryCondition.js';
@@ -1691,7 +1692,7 @@ const syncGraphFromGithubAsSystem = async (
             const beforeTarget = edge.targetId === movedRoot.id ? oldLoc : edge.target.loc;
             // #4583: each edge keeps the spelling its loc carries, so twins do not land on one loc.
             // #2947: an AUTHORED loc is never rewritten, even one that equals the derivation.
-            const rekeyed = edge.locAuthored ? null : rekeyDerivedEdgeLoc(edge.loc, beforeSource, edge.name, beforeTarget, edge.source.loc, edge.target.loc);
+            const rekeyed = edge.locAuthored ? null : rekeyDerivedEdgeLoc(edge.loc, beforeSource, edge.name, beforeTarget, edge.source.loc, edge.target.loc, edge.type, edge.locAuthored);
             if (rekeyed !== null) {
               await tx.edge.update({ where: { id: edge.id }, data: { loc: rekeyed } });
             }
@@ -1742,6 +1743,7 @@ const syncGraphFromGithubAsSystem = async (
             sourceLoc: edge.sourceLoc,
             targetLoc: targetExists.loc,
             name: edge.name,
+            type: edge.type,
           });
           const edgeCondition = edge.condition ?? null;
           const edgePriority = edge.priority ?? 0;
@@ -1759,6 +1761,7 @@ const syncGraphFromGithubAsSystem = async (
               loc: edgeLoc,
               locAuthored: false, // #2947: derived from the endpoints and name
               name: edge.name,
+              ...(edge.type !== undefined ? { type: edge.type } : {}), // #721: `type:` beside `rel:`; absent = `relation`
               description: edge.description ?? null,
               ...(edge.data != null ? { data: edge.data as Prisma.InputJsonValue } : {}),
               isRunnable: edge.isRunnable ?? null,
@@ -1793,10 +1796,12 @@ const syncGraphFromGithubAsSystem = async (
             create: {
               id: generateId(), sourceId: edgeSourceId, targetId: edgeTargetId,
               name: edge.name, description: edge.description ?? null,
+              ...(edge.type !== undefined ? { type: edge.type } : {}),
               ...(edge.data != null ? { data: edge.data as Prisma.InputJsonValue } : {}),
             },
             update: {
               name: edge.name,
+              type: edge.type ?? DEFAULT_EDGE_TYPE, // #721 (BLIND P2): a re-parked edge whose file dropped `type:` goes back to `relation`
               description: edge.description ?? null,
               data: edge.data != null ? edge.data as Prisma.InputJsonValue : Prisma.DbNull,
             },
@@ -1837,6 +1842,7 @@ const syncGraphFromGithubAsSystem = async (
                 sourceLoc: pSrc.loc,
                 targetLoc: target.loc,
                 name: p.name,
+                type: p.type,
               });
               const promotedEdge = await tx.edge.upsert({
                 where: { loc_memoryId: { loc: pLoc, memoryId: pSrc.memoryId } },
@@ -1848,6 +1854,7 @@ const syncGraphFromGithubAsSystem = async (
                   loc: pLoc,
                   locAuthored: isAuthoredLoc(p.loc), // #2947: a loc the pending edge carried was supplied
                   name: p.name,
+                  type: p.type, // #721
                   description: p.description,
                   ...(p.data != null ? { data: p.data as Prisma.InputJsonValue } : {}),
                 },
