@@ -19746,6 +19746,8 @@ const restTypeDefs = `#graphql
   type HostWorkerViewRow {
     workerId: ID!
     workerName: String!
+    "#6922 — the worker's URN (hrn:node:hadronmemory.com:specs:cor:urn:010:01), from its slug; null when the App's URN cannot be composed. Not a host URN: a host has none (hrn:node:hadronmemory.com:specs:cor:agt:070:01)."
+    workerUrn: String
     placedHosts: [HostWorkerViewPlacedHost!]!
     placedHostsTotal: Int!
     placedHostsTruncated: Boolean!
