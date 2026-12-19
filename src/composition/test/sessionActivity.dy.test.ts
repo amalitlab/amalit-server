@@ -1,4 +1,4 @@
-import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 /**
  * Holger's DY rulings (2026-10-05) on session lifetime:
  *  - DY-2 (#1653): a usage event counts as ACTIVITY only when its session was
@@ -11,17 +11,17 @@ import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
  *  - DY-4: a locked-memory error says how to get the key back.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
-import { generateId } from '../../../shared/lib/id.js';
-import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
-import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
-import { isSessionDormant, isSessionLive, loadLastEventBySession, usageEventCountsAsActivity } from './sessionActivity.js';
-import { attributedRequestActivity } from './requestActivity.js';
-import { recordNodeUsage } from '../../analytics/lib/usageRecorder.js';
-import { lapsedResumeVerdict, resumeOwnLapsedSessionInTx, resumableOwnWorkerIds } from './ownWorkerSessions.js';
-import { sessionKeyReleasedHint } from '../../core/lib/sessionKeyCache.js';
-import { decryptNodeFields } from '../../core/lib/nodeCrypto.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import type { Context } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { resolvers } from '../api/graphql/schema/resolvers.js';
+import { isSessionDormant, isSessionLive, loadLastEventBySession, usageEventCountsAsActivity } from '../../modules/platform/lib/sessionActivity.js';
+import { attributedRequestActivity } from '../../modules/platform/lib/requestActivity.js';
+import { recordNodeUsage } from '../../modules/analytics/lib/usageRecorder.js';
+import { lapsedResumeVerdict, resumeOwnLapsedSessionInTx, resumableOwnWorkerIds } from '../../modules/platform/lib/ownWorkerSessions.js';
+import { sessionKeyReleasedHint } from '../../modules/core/lib/sessionKeyCache.js';
+import { decryptNodeFields } from '../../modules/core/lib/nodeCrypto.js';
 
 const H = 60 * 60 * 1000;
 const D = 24 * H;

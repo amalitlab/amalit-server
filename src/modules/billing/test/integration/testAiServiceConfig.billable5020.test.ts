@@ -10,9 +10,9 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createPriceRowForTest } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { encryptToken } from '../../../../shared/lib/tokenCrypto.js';
-import { clearPriceCache } from '../../../billing/lib/metering/index.js';
+import { clearPriceCache } from '../../lib/metering/index.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { resetAiConfigTestLimiter } from './testAiServiceConfig.js';
+import { resetAiConfigTestLimiter } from '../../../platform/controller/operations/testAiServiceConfig.js';
 
 const COMPLETION = {
   id: 'c1', object: 'chat.completion', created: 0, model: 'GLM-5.3',

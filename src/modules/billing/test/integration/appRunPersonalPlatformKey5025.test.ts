@@ -12,25 +12,25 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../core/integrations/objectstore/index.js', () => ({
+vi.mock('../../../core/integrations/objectstore/index.js', () => ({
   putObject: vi.fn().mockResolvedValue(undefined),
   deleteObject: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb, createPriceRowForTest } from '../../../shared/test/helpers.js';
-import { generateId } from '../../../shared/lib/id.js';
-import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
-import { resolveAiConfig } from '../lib/aiConfig.js';
-import { assertRunAiConfigStillOpen, requestedAiConfigName, resolveRunAiConfig } from '../lib/runner/runAiConfig.js';
-import { deriveEdgeLoc } from '../../core/lib/edgeLoc.js';
-import { clearPriceCache, creditBalance, grantCredits, recordLlmUsage } from '../../billing/lib/metering/index.js';
-import { reloadOwnerDefaultMonthlyGrantForTests, resetPeriodGrantStateForTests } from '../../billing/lib/metering/periodGrant.js';
-import { CREDITS_EXHAUSTED_MESSAGE, resetCreditGateMemoForTests } from '../../billing/lib/metering/gate.js';
-import { mintAppRun, executeAppRun, RunLaunchDeniedError, type RunExecutionDeps } from './appRuns.js';
-import { makeProdRunDeps } from './appRunDeps.js';
-import { AutomationPinError } from '../lib/automation/pins.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb, createPriceRowForTest } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { serveAgentBootPrompt } from '../../../platform/test/servedBootPrompt.js';
+import { resolveAiConfig } from '../../../platform/lib/aiConfig.js';
+import { assertRunAiConfigStillOpen, requestedAiConfigName, resolveRunAiConfig } from '../../../platform/lib/runner/runAiConfig.js';
+import { deriveEdgeLoc } from '../../../core/lib/edgeLoc.js';
+import { clearPriceCache, creditBalance, grantCredits, recordLlmUsage } from '../../lib/metering/index.js';
+import { reloadOwnerDefaultMonthlyGrantForTests, resetPeriodGrantStateForTests } from '../../lib/metering/periodGrant.js';
+import { CREDITS_EXHAUSTED_MESSAGE, resetCreditGateMemoForTests } from '../../lib/metering/gate.js';
+import { mintAppRun, executeAppRun, RunLaunchDeniedError, type RunExecutionDeps } from '../../../platform/jobs/appRuns.js';
+import { makeProdRunDeps } from '../../../platform/jobs/appRunDeps.js';
+import { AutomationPinError } from '../../../platform/lib/automation/pins.js';
 
 const RUNS = 'PERSONAL_APP_RUNS_ENABLED';
 const DEBIT = 'BILLING_DEBIT_ENABLED';

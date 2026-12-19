@@ -1,21 +1,21 @@
 /** #2439: a failed run states its cause, who can fix it and where in plain words, and a finished run exposes its cost. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb, createPriceRowForTest } from '../../../shared/test/helpers.js';
-import { generateId } from '../../../shared/lib/id.js';
-import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
-import { appRunMutations } from '../api/graphql/schema/resolvers.appRun.js';
-import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
-import { mintAppRun, executeAppRun, type RunExecutionDeps } from './appRuns.js';
-import { makeProdRunDeps } from './appRunDeps.js';
-import { plainRunFailure } from '../lib/automation/plainReason.js';
-import { recordLlmUsage } from '../../billing/lib/metering/index.js';
-import type { Prisma } from '../../../generated/prisma/index.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb, createPriceRowForTest } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { serveAgentBootPrompt } from '../../../platform/test/servedBootPrompt.js';
+import { appRunMutations } from '../../../platform/api/graphql/schema/resolvers.appRun.js';
+import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { mintAppRun, executeAppRun, type RunExecutionDeps } from '../../../platform/jobs/appRuns.js';
+import { makeProdRunDeps } from '../../../platform/jobs/appRunDeps.js';
+import { plainRunFailure } from '../../../platform/lib/automation/plainReason.js';
+import { recordLlmUsage } from '../../lib/metering/index.js';
+import type { Prisma } from '../../../../generated/prisma/index.js';
 import { assertObjectType, buildASTSchema, parse } from 'graphql';
-import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
+import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
-vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 beforeEach(async () => { await cleanDb(db); });
 
 async function fixture() {
@@ -239,7 +239,7 @@ describe('per-run cost', () => {
   it('documents every plain failure kind, including POLICY_DENIED (#2506)', () => {
     const fields = assertObjectType(buildASTSchema(parse(typeDefs)).getType('AppRunFailureReason')).getFields();
     const source = ts.createSourceFile('plainReason.ts',
-      readFileSync(new URL('../lib/automation/plainReason.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);
+      readFileSync(new URL('../../../platform/lib/automation/plainReason.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);
     const declaration = source.statements.filter(ts.isTypeAliasDeclaration)
       .find((statement) => statement.name.text === 'PlainRunFailureKind');
     if (!declaration || !ts.isUnionTypeNode(declaration.type)) throw new Error('PlainRunFailureKind must be a literal union');

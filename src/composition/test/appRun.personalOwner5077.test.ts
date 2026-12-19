@@ -9,45 +9,45 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../core/integrations/objectstore/index.js', () => ({
+vi.mock('../../modules/core/integrations/objectstore/index.js', () => ({
   putObject: vi.fn().mockResolvedValue(undefined),
   deleteObject: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
-import { generateId } from '../../../shared/lib/id.js';
-import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
-import { mintAppRun, executeAppRun, consumeActionTicket, type RunExecutionDeps } from './appRuns.js';
-import { makeProdRunDeps, runContext } from './appRunDeps.js';
-import { loadFlowNode, resolveFlowMemory } from '../lib/runner/loadFlowNode.js';
-import { runReadsNode } from '../lib/runner/runAuthoring.js';
-import { resolveRunAiConfig } from '../lib/runner/runAiConfig.js';
-import { captureAutomationPin } from '../lib/automation/pins.js';
-import { runAuthContext } from '../../auth/lib/auth/runPrincipal.js';
-import { foreignIncludeReader } from '../../core/lib/includes/foreignIncludeReader.js';
-import { prepareSecretUse } from '../lib/secrets/readClientReveal.js';
-import { admitAndExecuteTool } from '../lib/runner/toolAdmission.js';
-import { hadronReadNode, hadronCreateNode, hadronUpdateNode } from '../lib/runner/tools/nodeTools.js';
-import { hadronStoreFile } from '../lib/runner/tools/storeTools.js';
-import { hadronFindNodes } from '../lib/runner/tools/memorySearchTools.js';
-import { hadronRecordContentValidation } from '../lib/runner/tools/contentValidationTools.js';
-import { hadronSendSms } from '../lib/runner/tools/smsTools.js';
-import { hadronSendEmail } from '../lib/runner/tools/emailTools.js';
-import { webPollStart, webPollCancel, webPollList } from '../lib/runner/tools/webPollTools.js';
-import { githubIssueSnapshot } from '../../../composition/lib/runner/tools/githubTools.js';
-import { hadronTeamSnapshot } from '../../proj/lib/runner/tools/teamSnapshotTools.js';
-import { billableAccountOfRun } from '../../billing/lib/metering/billableAccount.js';
-import { hasAppRelationship } from '../lib/auth/appRelationship.js';
-import { composeAppRunUrn } from '../lib/entityRef/appRunRef.js';
-import { mergeUsers } from '../../auth/test/mergeConsent.js';
-import { deleteUserAccount } from '../../auth/controller/operations/deleteUser.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import type { AuthContext } from '../../auth/middleware/auth.js';
-import type { AppRun, PrismaClient } from '../../../generated/prisma/index.js';
-import type { RunToolContext, RunToolDef } from '../lib/runner/tools/types.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import { serveAgentBootPrompt } from '../../modules/platform/test/servedBootPrompt.js';
+import { mintAppRun, executeAppRun, consumeActionTicket, type RunExecutionDeps } from '../../modules/platform/jobs/appRuns.js';
+import { makeProdRunDeps, runContext } from '../../modules/platform/jobs/appRunDeps.js';
+import { loadFlowNode, resolveFlowMemory } from '../../modules/platform/lib/runner/loadFlowNode.js';
+import { runReadsNode } from '../../modules/platform/lib/runner/runAuthoring.js';
+import { resolveRunAiConfig } from '../../modules/platform/lib/runner/runAiConfig.js';
+import { captureAutomationPin } from '../../modules/platform/lib/automation/pins.js';
+import { runAuthContext } from '../../modules/auth/lib/auth/runPrincipal.js';
+import { foreignIncludeReader } from '../../modules/core/lib/includes/foreignIncludeReader.js';
+import { prepareSecretUse } from '../../modules/platform/lib/secrets/readClientReveal.js';
+import { admitAndExecuteTool } from '../../modules/platform/lib/runner/toolAdmission.js';
+import { hadronReadNode, hadronCreateNode, hadronUpdateNode } from '../../modules/platform/lib/runner/tools/nodeTools.js';
+import { hadronStoreFile } from '../../modules/platform/lib/runner/tools/storeTools.js';
+import { hadronFindNodes } from '../../modules/platform/lib/runner/tools/memorySearchTools.js';
+import { hadronRecordContentValidation } from '../../modules/platform/lib/runner/tools/contentValidationTools.js';
+import { hadronSendSms } from '../../modules/platform/lib/runner/tools/smsTools.js';
+import { hadronSendEmail } from '../../modules/platform/lib/runner/tools/emailTools.js';
+import { webPollStart, webPollCancel, webPollList } from '../../modules/platform/lib/runner/tools/webPollTools.js';
+import { githubIssueSnapshot } from '../lib/runner/tools/githubTools.js';
+import { hadronTeamSnapshot } from '../../modules/proj/lib/runner/tools/teamSnapshotTools.js';
+import { billableAccountOfRun } from '../../modules/billing/lib/metering/billableAccount.js';
+import { hasAppRelationship } from '../../modules/platform/lib/auth/appRelationship.js';
+import { composeAppRunUrn } from '../../modules/platform/lib/entityRef/appRunRef.js';
+import { mergeUsers } from '../../modules/auth/test/mergeConsent.js';
+import { deleteUserAccount } from '../../modules/auth/controller/operations/deleteUser.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { createTestableMcpServer } from '../mcp/server.js';
+import type { AuthContext } from '../../modules/auth/middleware/auth.js';
+import type { AppRun, PrismaClient } from '../../generated/prisma/index.js';
+import type { RunToolContext, RunToolDef } from '../../modules/platform/lib/runner/tools/types.js';
 
 const ON = 'PERSONAL_APP_RUNS_ENABLED';
 let saved: string | undefined;

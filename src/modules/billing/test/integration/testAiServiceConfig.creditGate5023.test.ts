@@ -10,13 +10,13 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { encryptToken } from '../../../../shared/lib/tokenCrypto.js';
-import { clearPriceCache } from '../../../billing/lib/metering/index.js';
+import { clearPriceCache } from '../../lib/metering/index.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { resetAiConfigTestLimiter } from './testAiServiceConfig.js';
+import { resetAiConfigTestLimiter } from '../../../platform/controller/operations/testAiServiceConfig.js';
 
 const spy = vi.hoisted(() => ({ calls: [] as unknown[][] }));
-vi.mock('../../../billing/lib/metering/gate.js', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../../billing/lib/metering/gate.js')>();
+vi.mock('../../lib/metering/gate.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../lib/metering/gate.js')>();
   return { ...real, gateCredit: vi.fn(async (...args: Parameters<typeof real.gateCredit>) => { spy.calls.push(args.slice(1)); return real.gateCredit(...args); }) };
 });
 

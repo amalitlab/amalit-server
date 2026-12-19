@@ -2043,7 +2043,7 @@ src/modules/platform/api/graphql/schema/resolvers.chatRulesEveryHome3850.test.ts
 src/modules/platform/api/graphql/schema/resolvers.chatScriptPin4034.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.chatServedPrompts2862.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.chatSkipMetrics4101.test.ts	platform
-src/modules/platform/api/graphql/schema/resolvers.chatToolChoice4042.test.ts	platform
+src/modules/chatbot/test/integration/resolvers.chatToolChoice4042.test.ts	chatbot
 src/modules/platform/api/graphql/schema/resolvers.chatToolCreateFailure5618.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.chatToolFollowups5662.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.chatToolInvalidIdentity5618.test.ts	platform
@@ -2140,7 +2140,7 @@ src/modules/platform/api/graphql/schema/resolvers.importAuthority2745.test.ts	pl
 src/modules/platform/api/graphql/schema/resolvers.importInstallPreflight3101.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.importNode.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.importNodeRefusals72.test.ts	platform
-src/modules/platform/api/graphql/schema/resolvers.importRefusal2737.test.ts	platform
+src/composition/test/resolvers.importRefusal2737.test.ts	composition
 src/modules/platform/api/graphql/schema/resolvers.indirectAuthority1573.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.inheritedNode.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.installBringsBases2417.test.ts	platform
@@ -2217,7 +2217,7 @@ src/modules/platform/api/graphql/schema/resolvers.pagedSiblings2213S2.test.ts	pl
 src/modules/platform/api/graphql/schema/resolvers.parentEnsureCatch2476.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.personOnlyActs3277.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.personalOrgInstall1148.test.ts	platform
-src/modules/platform/api/graphql/schema/resolvers.personalPlatformKey5025.test.ts	platform
+src/modules/chatbot/test/integration/resolvers.personalPlatformKey5025.test.ts	chatbot
 src/modules/platform/api/graphql/schema/resolvers.piiAccess.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.piiAccess6321.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.piiAccess6737.test.ts	platform
@@ -2374,7 +2374,7 @@ src/modules/platform/api/graphql/schema/resolvers.teamChatMentions2020.test.ts	p
 src/modules/platform/api/graphql/schema/resolvers.teamChatMentionsScan2980.test.ts	platform
 src/modules/proj/test/integration/resolvers.teamChatPostLimit2014.test.ts	proj
 src/modules/proj/test/integration/resolvers.teamChatPostLimit2875.test.ts	proj
-src/modules/platform/api/graphql/schema/resolvers.teamChatSearch2299.test.ts	platform
+src/composition/test/resolvers.teamChatSearch2299.test.ts	composition
 src/modules/proj/test/integration/resolvers.teamChatUsage5606.test.ts	proj
 src/modules/platform/api/graphql/schema/resolvers.teamChatVanishedRoot3598.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.teamHeadRefs3759.test.ts	platform
@@ -2477,9 +2477,9 @@ src/modules/platform/controller/operations/removeAgentImport.ts	platform
 src/modules/platform/controller/operations/setAgentAssetUploadEnabled.test.ts	platform
 src/modules/platform/controller/operations/setAgentAssetUploadEnabled.ts	platform
 src/modules/platform/controller/operations/subscribeOrgToPublicAgent.ts	platform
-src/modules/platform/controller/operations/testAiServiceConfig.billable5020.test.ts	platform
-src/modules/platform/controller/operations/testAiServiceConfig.chatProbe4005.test.ts	platform
-src/modules/platform/controller/operations/testAiServiceConfig.creditGate5023.test.ts	platform
+src/modules/billing/test/integration/testAiServiceConfig.billable5020.test.ts	billing
+src/modules/chatbot/test/integration/testAiServiceConfig.chatProbe4005.test.ts	chatbot
+src/modules/billing/test/integration/testAiServiceConfig.creditGate5023.test.ts	billing
 src/modules/platform/controller/operations/testAiServiceConfig.kimi4170.test.ts	platform
 src/modules/platform/controller/operations/testAiServiceConfig.test.ts	platform
 src/modules/platform/controller/operations/testAiServiceConfig.ts	platform
@@ -2492,13 +2492,13 @@ src/modules/platform/integrations/googleCal/auth.ts	platform
 src/modules/platform/integrations/googleDrive/auth.ts	platform
 src/modules/platform/integrations/googleProviderAuthUrls4684.test.ts	platform
 src/modules/platform/integrations/mailboxConnect.ts	platform
-src/modules/platform/jobs/appRun.personalOwner5077.test.ts	platform
+src/composition/test/appRun.personalOwner5077.test.ts	composition
 src/modules/platform/jobs/appRunBillable5020.test.ts	platform
 src/modules/platform/jobs/appRunDeps.toolNode2485.test.ts	platform
 src/modules/platform/jobs/appRunDeps.ts	platform
 src/modules/platform/jobs/appRunFlow.test.ts	platform
-src/modules/platform/jobs/appRunPersonalPlatformKey5025.test.ts	platform
-src/modules/platform/jobs/appRunPlainReasons2439.test.ts	platform
+src/modules/billing/test/integration/appRunPersonalPlatformKey5025.test.ts	billing
+src/modules/billing/test/integration/appRunPlainReasons2439.test.ts	billing
 src/modules/platform/jobs/appRunScript670.test.ts	platform
 src/modules/platform/jobs/appRunServe2047.test.ts	platform
 src/modules/platform/jobs/appRunServe2973.test.ts	platform
@@ -2991,7 +2991,7 @@ src/modules/platform/lib/secrets/secretUseRedaction.ts	platform
 src/modules/platform/lib/secrets/secretUseRedaction4000.test.ts	platform
 src/modules/platform/lib/secrets/storeFault.ts	platform
 src/modules/platform/lib/secrets/useBinding.ts	platform
-src/modules/platform/lib/sessionActivity.dy.test.ts	platform
+src/composition/test/sessionActivity.dy.test.ts	composition
 src/modules/platform/lib/sessionActivity.liveness.test.ts	platform
 src/modules/platform/lib/sessionActivity.ts	platform
 src/modules/platform/lib/sessionBinding.ts	platform
