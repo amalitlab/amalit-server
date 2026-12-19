@@ -1,5 +1,5 @@
 /** #589 — the path-pattern dialect of hrn:node:hadronmemory.com:specs:cor:api:020:01. */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { compileGlob, GlobBudgetError, matchGlob, matchingPatterns, splitPath } from './pathGlob.js';
 
 const matches = (pattern: string, path: string) => matchGlob(compileGlob(pattern), splitPath(path), { steps: 1e6 });
@@ -57,6 +57,25 @@ describe('the budget bounds the work, not only the backtracking', () => {
     compileGlob('*'.repeat(600), budget);
     expect(budget.steps).toBe(400);
     expect(() => compileGlob('*'.repeat(600), budget)).toThrow(GlobBudgetError);
+  });
+
+  it('charges a pattern its length plus 8 steps for each / separated segment', () => {
+    for (const [pattern, segments] of [['abc', 1], ['a/b', 2], ['**/*.dart', 2], ['a/b/c/d', 4], ['a//b', 3]] as const) {
+      const budget = { steps: 10_000 };
+      compileGlob(pattern, budget);
+      expect(10_000 - budget.steps, pattern).toBe(pattern.length + 8 * segments);
+    }
+  });
+
+  it('hands the event loop back with setImmediate when no pause is given', async () => {
+    const spy = vi.spyOn(globalThis, 'setImmediate');
+    try {
+      const patterns = Array.from({ length: 20 }, () => 'x'.repeat(200));
+      await matchingPatterns(patterns, [splitPath('y')], { steps: 100_000, pauseBelow: 99_000 }, 1_000);
+      expect(spy.mock.calls.length).toBeGreaterThan(1);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('pauses between the patterns of one node, not only between nodes', async () => {
