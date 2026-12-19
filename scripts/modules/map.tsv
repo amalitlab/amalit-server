@@ -990,6 +990,7 @@ src/modules/core/api/graphql/schema/resolvers.memoryUrnReuse.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryUsageSummary.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryVectorIndex.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryVectorIndex358.test.ts	core
+src/modules/core/api/graphql/schema/resolvers.runManageGate6961.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryVisibility3372.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.mergeClearRefs84.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.mergeMemories.test.ts	core
