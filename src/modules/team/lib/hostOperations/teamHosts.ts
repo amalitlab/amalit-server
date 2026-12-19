@@ -18,7 +18,7 @@
 import { Prisma } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
-import { appendHostEvent } from '../../../proj/lib/agentTasks/events.js';
+import { appendHostEvent } from '../../../platform/lib/agentTasks/events.js';
 import { HOST_ID_PATTERN } from './types.js';
 import { sessionRunsOn } from './agentlessEnd.js';
 import { settleAsFailedReport } from './settle.js';

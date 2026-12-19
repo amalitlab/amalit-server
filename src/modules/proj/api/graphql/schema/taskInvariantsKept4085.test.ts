@@ -58,7 +58,7 @@ describe('an App key makes no task write (cor:agt:050:23), nine mutations', () =
 });
 
 describe('a live externalId is held by one task per App (cor:agt:120:02)', () => {
-  const X = 'https://github.com/hadron-memory/hadron-server/issues/4085';
+  const X = 'https://github.com/amalitlab/hadron-server/issues/4085';
   const create = (title: string) => M.createAgentTask({}, { input: { appRef: app.id, title, externalId: X } }, userCtx());
 
   it('a second create with the same externalId is TASK_EXTERNAL_ID_TAKEN and writes no task', async () => {

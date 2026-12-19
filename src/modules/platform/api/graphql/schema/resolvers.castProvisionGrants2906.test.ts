@@ -11,8 +11,8 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 
 // A deterministic post-provision failure: the cast event is written after the grants, so a throw here must undo them.
 const fail = vi.hoisted(() => ({ castEvent: false }));
-vi.mock('../../../../proj/lib/agentTasks/events.js', async importOriginal => {
-  const real = await importOriginal<typeof import('../../../../proj/lib/agentTasks/events.js')>();
+vi.mock('../../../lib/agentTasks/events.js', async importOriginal => {
+  const real = await importOriginal<typeof import('../../../lib/agentTasks/events.js')>();
   return { ...real, appendWorkerCastEvent: (...a: Parameters<typeof real.appendWorkerCastEvent>) => {
     if (fail.castEvent) throw new Error('injected cast-event failure');
     return real.appendWorkerCastEvent(...a);

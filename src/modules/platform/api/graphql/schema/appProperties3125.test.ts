@@ -44,7 +44,7 @@ async function refused(p: Promise<unknown>, code: string, path?: string) {
 /** The shape the retired namespace validated. It is an arbitrary value now. */
 const integration = (over: Record<string, unknown> = {}) => ({
   name: 'github', provider: 'github',
-  repositories: ['Hadron-Memory/Hadron-Server', 'hadron-memory/hadron-cli'],
+  repositories: ['Amalitlab/Hadron-Server', 'amalitlab/hadron-cli'],
   readyLabel: 'cleared', excludeLabels: ['wontfix', 'Epic'],
   teams: [{ lead: 'Ada', label: 'team-ada' }],
   ...over,

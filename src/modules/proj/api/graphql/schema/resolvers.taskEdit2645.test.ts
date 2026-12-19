@@ -8,7 +8,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { loadStallInputs, stallCandidates, effectiveWindows, raiseStallAlarm } from '../../../lib/agentTasks/stall.js';
-import { appendTaskEvent } from '../../../lib/agentTasks/events.js';
+import { appendTaskEvent } from '../../../../platform/lib/agentTasks/events.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 const M = resolvers.Mutation as any;

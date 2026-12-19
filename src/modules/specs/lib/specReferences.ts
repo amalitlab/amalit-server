@@ -1,6 +1,6 @@
 /**
  * Draft spec corpora — references found by SCANNING the corpus text (#1449,
- * contract §3: https://github.com/hadron-memory/hadron-server/issues/1447#issuecomment-5895948862).
+ * contract §3: https://github.com/amalitlab/hadron-server/issues/1447#issuecomment-5895948862).
  *
  * A reference is a node URN that points into the corpus, in any accepted
  * spelling and wherever it occurs, including inside a URL: a draft writes

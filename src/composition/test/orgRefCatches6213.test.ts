@@ -5,7 +5,7 @@
  * genuine miss. Existence concealment (cor:api:100:01, cor:acl:080:02): at every concealing site those refs answer
  * byte-identically to an org the caller is not a member of (or, for `publicOrganization`, one that is not
  * discoverable). The MCP active-org selection now conceals the ambiguous alias and a parser-refused ref as
- * `org_not_found` too, where it used to surface them (gate: https://github.com/hadron-memory/hadron-server/issues/6213).
+ * `org_not_found` too, where it used to surface them (gate: https://github.com/amalitlab/hadron-server/issues/6213).
  *
  * Each site is reached through its own door; the fault is injected only into the lookup of the one org the call names
  * (`organization.findFirst` by its urn), so a rejection can come from that catch and nowhere else.

@@ -63,7 +63,7 @@ import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/a
 import { EntityNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { portalUrlForUrn } from '../../../../../shared/lib/portalUrl.js';
 import { currentActor, currentActorAmbiguity } from '../../../../../shared/lib/requestActor.js';
-import { appendTaskEvent, eventActor } from '../../../../proj/lib/agentTasks/events.js';
+import { appendTaskEvent, eventActor } from '../../../lib/agentTasks/events.js';
 import { resolveTaskRef } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { validateLocOrThrow } from '../../../../core/lib/validateLocOrThrow.js';

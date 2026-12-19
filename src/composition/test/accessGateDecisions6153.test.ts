@@ -41,12 +41,14 @@
  *               list: one per-list batch, built from one context, shared by every row, the system record's memo included)
  *
  * KNOWN, NOT JUDGED HERE. Cells recorded in the golden exactly as the code answers today that look like defects or where
- * GraphQL and MCP disagree. This file pins them; it does not decide them (cross-check exceptions KNOWN-1..4 and 6 below; KNOWN-5 was fixed by #6354;
+ * GraphQL and MCP disagree. This file pins them; it does not decide them (cross-check exceptions KNOWN-2..4 and 6 below; KNOWN-1 was
+ * closed by #6352 and KNOWN-5 by #6354;
  * KNOWN-7 is a manage cell, which no cross-check covers):
- *   KNOWN-1  o1-reader × p:in-app1 (a `writer` MemoryShare): GraphQL reads and writes (gN, gRec, gW via granteeShareAccess
- *            in getAccessibleMemoryIds / canReadMemoryRecord / requireMemoryWriteAccess); MCP refuses both
- *            (canReadMemoryRow and canWriteToMemory have no share arm). The same for o1-reader × p:free:o1:reader-share
- *            (a `reader` MemoryShare), except that GraphQL reads and refuses the write (granteeShareAccess' `requireWrite`).
+ *   KNOWN-1  CLOSED by hadron-server#6352 (cor:acl:010:01: a share applies on every transport). o1-reader × p:in-app1 (a
+ *            `writer` MemoryShare) and × p:free:o1:reader-share (a `reader` one) were read and written by GraphQL and
+ *            refused by MCP; MCP's row and write gates now ask the same predicate (granteeShareAccess) for a person acting
+ *            as themselves, so the cells mR, mRx, mF, mL (both) and mW, mWd, mWo (the writer share) changed to Y on
+ *            purpose, and the reader share still never writes. Its three cross-check exceptions are gone.
  *   KNOWN-2  o1-contrib and o1-contrib+worker-session × k:o1:holding: GraphQL writes the creator's no-App chat holding
  *            (requireMemoryWriteAccess, "createdBy === ctx.userId"); MCP canWriteToMemory refuses the creator.
  *   KNOWN-3  o1-contrib+worker-session × k:o1:holding: GraphQL reads it (the node gate's createdBy clause excludes only run
@@ -157,15 +159,9 @@ except(
   'gql-read=mcp-read', ['padmin'], ['k:o1:deleted'],
 );
 // KNOWN, NOT JUDGED HERE (see the block at the top of this file): GraphQL and MCP disagree.
-except('KNOWN-1: a #778 MemoryShare is honoured by GraphQL (granteeShareAccess) and has no arm in MCP\'s gates',
-  'gql-read=mcp-read', ['o1-reader'], ['p:in-app1']);
-except('KNOWN-1: a #778 MemoryShare is honoured by GraphQL (granteeShareAccess) and has no arm in MCP\'s gates',
-  'gql-write=mcp-write', ['o1-reader'], ['p:in-app1']);
-except('KNOWN-1: a #778 MemoryShare is honoured by GraphQL (granteeShareAccess) and has no arm in MCP\'s gates; this one is a ' +
-  '`reader` share, so GraphQL reads and does not write', 'gql-read=mcp-read', ['o1-reader'], ['p:free:o1:reader-share']);
 except('a #778 MemoryShare admits its grantee to a free-standing personal memory (granteeShareAccess: "the share alone ' +
-  'admits" once the grantee is a live member of the owning organization); a `reader` share reads, never writes (KNOWN-1 for ' +
-  'MCP)', 'free-strict-owner-only', ['o1-reader'], ['p:free:o1:reader-share']);
+  'admits" once the grantee is a live member of the owning organization), on GraphQL and, since #6352, on MCP; a `reader` ' +
+  'share reads, never writes', 'free-strict-owner-only', ['o1-reader'], ['p:free:o1:reader-share']);
 except('KNOWN-2: a chat holding\'s creator writes it through GraphQL (requireMemoryWriteAccess "creator-scoped" arm); ' +
   'MCP canWriteToMemory has no creator arm (the access map never holds a holding)', 'gql-write=mcp-write', ['o1-contrib', 'o1-contrib+worker-session'], ['k:o1:holding']);
 except('KNOWN-3: a worker-bound session of the holding\'s creator reads it through GraphQL (the user branch\'s createdBy clause ' +

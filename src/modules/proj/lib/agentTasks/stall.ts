@@ -58,7 +58,7 @@ import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js
 import { loadWorkersActivity } from '../../../platform/lib/workerActivity.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { loadLastGapEnd } from './stallGap.js';
-import { ASSIGNED_EVENT_TYPES, ASSIGNEE_CLEARED_EVENT_TYPES, LEAD_CADENCE_EVENT_TYPES, PASSIVE_EVENT_TYPES, HOST_LAPSED_EVENT_TYPE, RELAUNCH_STUCK_EVENT_TYPE, appendAlarmEvent, type AlarmChain, type AlarmEventType, type TaskParty } from './events.js';
+import { ASSIGNED_EVENT_TYPES, ASSIGNEE_CLEARED_EVENT_TYPES, LEAD_CADENCE_EVENT_TYPES, PASSIVE_EVENT_TYPES, HOST_LAPSED_EVENT_TYPE, RELAUNCH_STUCK_EVENT_TYPE, appendAlarmEvent, type AlarmChain, type AlarmEventType, type TaskParty } from '../../../platform/lib/agentTasks/events.js';
 import { heldWorkerSql } from '../../../team/lib/agentTasks/hostDelivery.js';
 import { markStalled } from './availability.js';
 import { ACTIVITY_ENDED_ALARM_TYPES } from './activityMarks.js';
@@ -139,6 +139,7 @@ async function loadWindows(db: Db, appIds: string[]): Promise<Map<string, StallW
 // ── Inputs ────────────────────────────────────────────────────────────────
 
 import { afterWaits, anchorNow, lockStopFence } from '../../../team/lib/stopSignals/state.js';
+import { createAlarmSchedule, updateAlarmSchedule } from '../../../platform/lib/agentTasks/teamLogStore.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -722,7 +723,7 @@ export async function raiseStallAlarm(
 
     // cor:agt:050:19 — the nearest owner is woken now; owner i falls due i
     // windows later (Proposed), unless the alarm is acknowledged first.
-    await tx.agentTeamAlarmSchedule.createMany({
+    await createAlarmSchedule(tx, {
       data: chain.map((_, i) => ({
         eventId,
         chainIndex: i,
@@ -825,6 +826,13 @@ async function loadRaisedEpisodeKeys(db: Db, candidates: StallCandidate[]): Prom
   for (const r of rows) out.add(alarmEpisodeKey(r.taskId, r.type, r.episodeStart));
   return out;
 }
+
+/**
+ * #7177 (#7108, cor:agt:050:20): the one SQL answer to "this alarm has a recorded escalation end", for a raw read that
+ * aliases `agent_team_events` as `e`. Every reader of "in effect" embeds this fragment, so none copies the clause or
+ * forgets it. The end is written once and never moves, so it takes the alarm out of effect for good.
+ */
+export const ALARM_HAS_RECORDED_END_SQL = Prisma.sql`EXISTS (SELECT 1 FROM alarm_escalation_ends recorded_end WHERE recorded_end.event_id = e.id)`;
 
 /** An alarm's episode key: its task, its type (the rule) and its episode start. */
 export const alarmEpisodeKey = (taskId: string, type: string, episodeStart: Date): string =>
@@ -1364,7 +1372,7 @@ export async function wakeDueOwners(db: PrismaClient, now = new Date()): Promise
         ORDER BY event_id, chain_index
         FOR NO KEY UPDATE SKIP LOCKED`;
       for (const r of rows) {
-        await tx.agentTeamAlarmSchedule.updateMany({
+        await updateAlarmSchedule(tx, {
           where: { eventId: r.eventId, chainIndex: r.chainIndex, wokenAt: null, endedAt: null },
           data: { endedAt: now },
         });
@@ -1373,7 +1381,7 @@ export async function wakeDueOwners(db: PrismaClient, now = new Date()): Promise
     let woken = 0;
     for (const d of due) {
       if (endedEvents.has(d.eventId)) continue;
-      const n = await tx.agentTeamAlarmSchedule.updateMany({
+      const n = await updateAlarmSchedule(tx, {
         where: { eventId: d.eventId, chainIndex: d.chainIndex, wokenAt: null, endedAt: null },
         data: { wokenAt: now },
       });
