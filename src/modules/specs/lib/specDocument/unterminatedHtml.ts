@@ -805,6 +805,10 @@ type ReaderModel = 'commonmark' | 'marked';
  * text, so a text with no line break costs no search for one (#5476). The regex is shared: `lastIndex` is set before every use and nothing
  * else reads it.
  */
+/** #6425 — a blank line: a line break, then blanks, then another line break. Global: the walk sets `lastIndex` before each search. */
+const BLANK_LINE = /\r?\n[ \t]*\r?\n/g;
+/** #6425 — {@link DECLARATION_NAME} as a global search. */
+const BARE_DECLARATION = /<![A-Za-z]+(?![A-Za-z\s])/g;
 const DECLARATION_NAME = /<![A-Za-z]+(?![A-Za-z\s])/y;
 function declarationWithoutBlankAt(text: string, i: number): boolean {
   DECLARATION_NAME.lastIndex = i;
@@ -1075,6 +1079,26 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     if (model !== 'marked' || j < rawUntil || prevBefore !== 'other' || loneEqualsAbove(text, lineFrom)) return false;
     if (lineContainers.length === 0) return true;
     return lineContainers.every((c) => c.quote) && lineContainers.length === paraSeq.length && !paraSeq.includes('-');
+  };
+  // #6425 — whether a blank line starts between `from` and `to` and a `<!` and a name no blank or letter follows (text to marked, #5211) comes after it
+  // and before `to`. Both are looked up once and kept, so a text of many `<!` costs one scan of each.
+  let blankAt = -2;
+  let declAt = -2;
+  const blankThenDeclaration = (from: number, to: number): boolean => {
+    if (blankAt !== -1 && blankAt < from) {
+      BLANK_LINE.lastIndex = from;
+      const m = BLANK_LINE.exec(text);
+      BLANK_LINE.lastIndex = 0;
+      blankAt = m === null ? -1 : m.index;
+    }
+    if (blankAt === -1 || blankAt >= to) return false;
+    if (declAt !== -1 && declAt < blankAt) {
+      BARE_DECLARATION.lastIndex = blankAt;
+      const m = BARE_DECLARATION.exec(text);
+      BARE_DECLARATION.lastIndex = 0;
+      declAt = m === null ? -1 : m.index;
+    }
+    return declAt !== -1 && declAt < to;
   };
   const markedRestText = (j: number): boolean => model === 'marked' && j >= markedRestFrom && j < markedRestTo && j >= rawUntil && !isLetter(text[j + 2]);
   let i = from;
@@ -1370,6 +1394,9 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       }
       // marked ends such a block at the declaration's first `>` and reads the rest of the line as text (#5211); CommonMark keeps it raw.
       if (startsLine(i) && isLetter(text[i + 2]) && model === 'commonmark') raw(lineEndAt(close));
+      // #6425 — marked ends the paragraph of a bare `<!` at a blank line and reads what follows afresh, so a `<!x` there is text and the tag after
+      // it is live; the browser's bogus comment to the same `>` hides that tag, so the jump below would leave it as written. Read on after the `<!`.
+      if (model === 'marked' && !isLetter(text[i + 2]) && blankThenDeclaration(i + 2, close)) { i += 2; continue; }
       if (startsLine(i) && isLetter(text[i + 2]) && model === 'marked') {
         markedBlockAt = close + 1;
         // #5320 — marked starts the next block right after the `>`: a fence opener there that nothing closes takes the anchor with it. The
