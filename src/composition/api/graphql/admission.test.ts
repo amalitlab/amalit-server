@@ -216,8 +216,9 @@ describe('L2 parser tokens (real stack, defaults)', () => {
   const tokenHeavy = (directives: number) => `{ __typename${' @include(if: true)'.repeat(directives)} }`;
 
   it('refuses a document over the token cap before resolvers or validation', async () => {
-    const doc = tokenHeavy(Math.ceil((T - 3) / 7) + 1);
-    expect(tokenCount(doc)).toBeGreaterThan(T);
+    // Exactly one token over (#7138): the T-token control plus one `__typename`, so a cap of T + 1 fails this test.
+    const doc = tokenHeavy(Math.floor((T - 3) / 7)).replace(/ }$/, ' __typename }');
+    expect(tokenCount(doc)).toBe(T + 1);
     const res = await post(base, { query: doc });
     expect(res.status).toBe(400);
     expect((await res.json()).errors[0].extensions.code).toBe('GRAPHQL_PARSE_FAILED');

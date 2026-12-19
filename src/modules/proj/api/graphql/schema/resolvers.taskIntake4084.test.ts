@@ -21,7 +21,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignat
 import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { DEFAULT_OMITTED_PAGE_SIZE, OMITTED_PAGE_SIZE } from '../../../../../composition/api/graphql/admissionComplexity.js';
 import { TASK_EXTERNAL_IDS_MAX } from './resolvers.agentTask.js';
-import { PASSIVE_EVENT_TYPES } from '../../../lib/agentTasks/events.js';
+import { PASSIVE_EVENT_TYPES } from '../../../../platform/lib/agentTasks/events.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
@@ -36,9 +36,9 @@ let agent: any, head: any, worker: any;
 const ctx = (userId: string = owner.id): Context => ({ db, userId, roles: ['READER'] }) as Context;
 const code = (value: string) => ({ extensions: { code: value } });
 
-const X = 'https://github.com/hadron-memory/hadron-server/issues/1999';
-const Y = 'https://github.com/hadron-memory/hadron-server/issues/2000';
-const Z = 'https://github.com/hadron-memory/hadron-server/issues/2001';
+const X = 'https://github.com/amalitlab/hadron-server/issues/1999';
+const Y = 'https://github.com/amalitlab/hadron-server/issues/2000';
+const Z = 'https://github.com/amalitlab/hadron-server/issues/2001';
 
 const create = (input: Record<string, unknown>, userId: string = owner.id, appRef: string = app.id) =>
   M.createAgentTask({}, { input: { appRef, title: 'T', ...input } }, ctx(userId));

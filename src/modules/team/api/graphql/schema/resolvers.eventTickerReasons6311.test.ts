@@ -15,7 +15,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { teamChatMutations } from '../../../../platform/api/graphql/schema/resolvers.teamChat.js';
 import { mcpTickerInput } from '../../../mcp/tickerTools.js';
-import { ASSIGNMENT_EVENT_TYPES, PASSIVE_EVENT_TYPES, TASK_EVENT_TYPES } from '../../../../proj/lib/agentTasks/events.js';
+import { ASSIGNMENT_EVENT_TYPES, PASSIVE_EVENT_TYPES, TASK_EVENT_TYPES } from '../../../../platform/lib/agentTasks/events.js';
 import { EVENT_REASONS } from '../../../lib/tickers/eventReasons.js';
 
 

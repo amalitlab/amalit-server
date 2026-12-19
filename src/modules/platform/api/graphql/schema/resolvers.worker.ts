@@ -9,7 +9,7 @@ import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors
 import { requireInstructedAct, sameActPrincipal, type StaffActAdmission } from '../../../lib/auth/instructedAct.js';
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { readActInstruction, admitAppManagement, lockInstructedActRows } from './resolvers.instruction.js';
-import { appendWorkerSignatureInstructionEvent, appendStaffingInstructionClaim, staffingActActor, staffingInstruction } from '../../../../proj/lib/agentTasks/events.js';
+import { appendWorkerSignatureInstructionEvent, appendStaffingInstructionClaim, staffingActActor, staffingInstruction } from '../../../lib/agentTasks/events.js';
 import { reservedTeamPrefix } from '../../../lib/teamTagSnapshot.js';
 // Workers — #974 (re-cut): the named casting of an installed Agent into an
 // App (cor:dmo:050:11, cor:agt:020:01/:02). A persona is universal DRESSING on
@@ -97,7 +97,7 @@ import { recordInEffect } from '../../../../proj/lib/agentTasks/availability.js'
 import { resolveTaskActor, type TaskApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { tickBatch } from '../../../../core/api/graphql/schema/tickBatch.js';
 import type { AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
-import { appendWorkerCastEvent, appendWorkerCastingEvent, appendWorkerDeletedEvent, appendWorkerRenamedEvent, appendWorkerRetiredEvent, eventActor } from '../../../../proj/lib/agentTasks/events.js';
+import { appendWorkerCastEvent, appendWorkerCastingEvent, appendWorkerDeletedEvent, appendWorkerRenamedEvent, appendWorkerRetiredEvent, eventActor } from '../../../lib/agentTasks/events.js';
 import { assertCastable, provisionCastGrants, requireWorkerAgentRole, workerAgentNotInstalled } from '../../../lib/workerCasting.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
 import {

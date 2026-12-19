@@ -147,7 +147,7 @@ describe('#5803 refusal doors: a host key whose call is refused or answered as a
     ['createAgentTask', 'resolvers.agentTask.ts:2146', (c) => M.createAgentTask({}, { input: { appRef: app.id, title: 'X', closeSessionWhenDone: false } }, c)],
     ['updateAgentTask', 'resolvers.agentTask.ts:2027', (c) => M.updateAgentTask({}, { taskRef: taskId, input: { title: 'Y' } }, c)],
     ['setAgentTaskPriority', 'resolvers.agentTask.ts:2110', (c) => M.setAgentTaskPriority({}, { taskRef: taskId, priority: 2 }, c)],
-    ['linkDefectToPullRequest', 'resolvers.prProtocol.ts:294', (c) => M.linkDefectToPullRequest({}, { defectRef: 'https://github.com/hadron-memory/hadron-server/issues/1', prTaskRef: taskId }, c)],
+    ['linkDefectToPullRequest', 'resolvers.prProtocol.ts:294', (c) => M.linkDefectToPullRequest({}, { defectRef: 'https://github.com/amalitlab/hadron-server/issues/1', prTaskRef: taskId }, c)],
   ];
   for (const [name, at, call] of WRITES) {
     it(`${name} (${at})`, async () => {
@@ -327,7 +327,7 @@ describe('#5810 a key is never ADMITTED at a task write door: the call changes n
   it('linkDefectToPullRequest by a host key writes no event', async () => {
     const made = await M.createAgentTask({}, { input: { appRef: app.id, title: 'T', closeSessionWhenDone: false } }, { db, userId: manager.id, roles: ['READER'] } as Context);
     const before = await db.agentTeamEvent.count();
-    await expect(M.linkDefectToPullRequest({}, { defectRef: 'https://github.com/hadron-memory/hadron-server/issues/1', prTaskRef: made.id }, keyCtx(hostKey))).rejects.toMatchObject({ extensions: { code: 'DEFECT_LINK_FORBIDDEN' } });
+    await expect(M.linkDefectToPullRequest({}, { defectRef: 'https://github.com/amalitlab/hadron-server/issues/1', prTaskRef: made.id }, keyCtx(hostKey))).rejects.toMatchObject({ extensions: { code: 'DEFECT_LINK_FORBIDDEN' } });
     expect(await db.agentTeamEvent.count()).toBe(before);
     expect((await uses(hostKey.id)).map((r) => [r.action, r.refusedCode])).toEqual([['task_write', 'DEFECT_LINK_FORBIDDEN']]);
   });

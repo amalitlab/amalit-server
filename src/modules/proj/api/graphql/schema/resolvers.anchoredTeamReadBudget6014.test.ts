@@ -8,7 +8,7 @@
  * at the budget (57014) and answered with each read's own refusal: TEAM_READ_BUSY for the roster family,
  * TEAM_SNAPSHOT_SOURCE_FAILED for the snapshot tool.
  *
- * Out of scope (https://github.com/hadron-memory/hadron-server/issues/6014): the App-key `agentTasks` / `agentTeamEvents`
+ * Out of scope (https://github.com/amalitlab/hadron-server/issues/6014): the App-key `agentTasks` / `agentTeamEvents`
  * arm, and every anchored read that carries no budget. `resolvers.teamHealthAppKey5045.test.ts` pins that a caller passing
  * no hook keeps the session default. Nothing here asserts anything about App-key reads.
  *

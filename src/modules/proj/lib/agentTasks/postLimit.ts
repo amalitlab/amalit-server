@@ -13,8 +13,9 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { lockWorkerPostAdmission } from '../../../platform/lib/teamChatAdmission.js';
 import { darkAlarmChain } from './alarmChain.js';
-import type { AlarmChain } from './events.js';
+import type { AlarmChain } from '../../../platform/lib/agentTasks/events.js';
 import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serializationFailure.js';
+import { createAlarmSchedule } from '../../../platform/lib/agentTasks/teamLogStore.js';
 
 export const POST_LIMIT_EVENT_TYPE = 'alarm.post-limit';
 const MAX_ATTEMPTS = 5;
@@ -94,7 +95,7 @@ async function attemptRaise(db: PrismaClient, workerId: string, limit: string): 
       if (opened === 0) throw new EpisodeAlreadyOpen();
       // cor:agt:050:19 — the nearest owner is woken now; owner i falls due i windows later, unless acknowledged first.
       const windowMs = w.app.deliveryDarkAlarmWindowSeconds * 1000;
-      await tx.agentTeamAlarmSchedule.createMany({
+      await createAlarmSchedule(tx, {
         data: chain.map((_, i) => ({ eventId, chainIndex: i, dueAt: new Date(now.getTime() + i * windowMs), wokenAt: i === 0 ? now : null })),
       });
       return eventId;

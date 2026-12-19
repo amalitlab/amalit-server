@@ -140,6 +140,7 @@ const FOLD: Array<[string, (ref: string, c: Context) => Promise<unknown>, () => 
   ['registerHost', (r, c) => M.registerHost({}, { input: { appRef: r, label: 'pin-host', pollIntervalSeconds: 60 } }, c), keyCtx],
   ['createGrant', (r, c) => M.createGrant({}, { input: { appRef: r, action: 'schedule.create', values: {}, holderKind: 'WORKER', holderRef: 'w1', reason: 'pin' } }, c), memberCtx],
   ['appGrants', (r, c) => Q.appGrants({}, { appRef: r }, c), memberCtx],
+  ['appWorkerGrants', (r, c) => Q.appWorkerGrants({}, { appRef: r }, c), memberCtx],
   // #5404 / #5446: `appMemoryWriteGrants` left this table (retired, then removed).
   ['secrets(app owner)', (r, c) => Q.secrets({}, { ownerType: 'app', ownerRef: r }, c), memberCtx],
   ['createAppMemory', (r, c) => M.createAppMemory({}, { appRef: r, name: 'pin mem' }, c), memberCtx],

@@ -6,7 +6,7 @@
  * Fixed text for an INFRASTRUCTURE fault (a Prisma client error, a Node system error with a syscall, a Postgres error with
  * a SQLSTATE) plus its code.
  *
- * #2808 (cor:api:260:01, coordinator ruling https://github.com/hadron-memory/hadron-server/issues/2808#issuecomment-7753777606):
+ * #2808 (cor:api:260:01, coordinator ruling https://github.com/amalitlab/hadron-server/issues/2808#issuecomment-7753777606):
  * only a TYPED sync refusal keeps its own message (`isTypedSyncRefusal`); a plain `Error`, any class not listed there and a
  * thrown non-Error are faults and store `INTERNAL_SYNC_FAILURE`. The sync's catch logs the whole exception, so the detail
  * stays in the server log. A typed text names only what a reader of the memory can already read: its own source, files,
