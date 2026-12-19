@@ -326,6 +326,8 @@ import {
 import { HADRON_SERVER_VERSION, MCP_SURFACE_CAPABILITIES, getDeploymentInfo } from './deploymentInfo.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { normalizeFindNodesPaging } from '../../modules/core/lib/findNodesPaging.js';
+/** #7217: the largest offset hadron_find_nodes takes, GraphQL's Int maximum (cor:api:090:04, one rule on every transport). */
+const MAX_FIND_NODES_OFFSET = 2147483647;
 import { deleteEdgeInDoorTx, nodeDoorTxContext } from '../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
 import { lockInstallAuthoritiesFirst } from '../../modules/platform/api/graphql/schema/installMemory.js';
 import { validationTaskSetsForNodes } from '../../modules/core/api/graphql/schema/resolvers.validationTaskSet.js';
@@ -3229,6 +3231,12 @@ export function createMcpServerInstance(
       // #7217 (cor:api:090:04): one paging rule on every transport. The page is normalized here with the resolver's own
       // normalizer, so the next offset a note names is the offset sent plus the page size actually used after the
       // clamp (#497: 10 for a query, 20 for survey mode), never plus the hits shown: hydration can show fewer.
+      // #7217 (P2, blind seat): GraphQL's Int type bounds offset at 2147483647; past the database's bigint an OFFSET is an
+      // internal error, so MCP holds the same bound and refuses a larger one loudly. The shape says it too; this line
+      // also covers callers that bypass the schema.
+      if (typeof offset === 'number' && offset > MAX_FIND_NODES_OFFSET) {
+        return refusalResult(`offset must be at most ${MAX_FIND_NODES_OFFSET} (the GraphQL Int bound, one paging rule on every transport).`);
+      }
       const paging = normalizeFindNodesPaging(limit ?? (isSurvey ? 20 : 10), offset);
       const nextOffset = paging.offset + paging.limit;
       /**

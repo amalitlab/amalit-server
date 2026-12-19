@@ -195,6 +195,15 @@ describe('#7217 passage pages (granularity: chunk)', () => {
     expect(nextOffset(text)).toBe(6);
   });
 
+  it('a passage page with hasMore true prints [has_more]', async () => {
+    vi.spyOn(resolvers.Query as any, 'findNodes').mockResolvedValue({
+      hits: [], passages: [passage(2)], total: null, hasMore: true, reason: null, degraded: null,
+    });
+    const text = await call({ query: 'pagerprobe', mode: 'vector', granularity: 'chunk', limit: 1, offset: 2 });
+    expect(text).toContain('[has_more]');
+    expect(nextOffset(text)).toBe(3);
+  });
+
   it('an empty passage page from the search prints the note too', async () => {
     vi.spyOn(resolvers.Query as any, 'findNodes').mockResolvedValue({
       hits: [], passages: [], total: null, hasMore: null, reason: null, degraded: null,
@@ -230,6 +239,18 @@ describe('#7217 offset is normalized as on GraphQL (normalizeFindNodesPaging)', 
   it('an offset past the end is an empty page, not an error', async () => {
     const text = await call({ query: 'pagerprobe', limit: 5, offset: 1000 });
     expect(text).toBe('No nodes found matching "pagerprobe".');
+  });
+
+  it('the GraphQL Int maximum is accepted: an empty page', async () => {
+    expect(await call({ query: 'pagerprobe', limit: 5, offset: 2147483647 })).toBe('No nodes found matching "pagerprobe".');
+  });
+
+  it.each([2147483648, 1e20, Number.MAX_VALUE])('an offset above the GraphQL Int bound (%s) is refused, never an internal error', async (o) => {
+    const spy = wrapFindNodes((r) => r);
+    const text = await call({ query: 'pagerprobe', limit: 5, offset: o });
+    expect(text).toContain('offset must be at most 2147483647');
+    expect(text).not.toContain('INTERNAL_SERVER_ERROR');
+    expect(spy).not.toHaveBeenCalled();
   });
 
   it('survey mode takes the offset too', async () => {
