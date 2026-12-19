@@ -46,7 +46,7 @@ async function reportWhileRevoking(c: Context, change: (tx: any) => Promise<void
   });
   await held;
   let settled = false;
-  const outcome = report(c).then(() => ({ ok: true as const }), (e) => ({ ok: false as const, code: codeOf(e) }));
+  const outcome = report(c).then(() => ({ ok: true as const }), (e: unknown) => ({ ok: false as const, code: codeOf(e) }));
   void outcome.then(() => { settled = true; });
   await new Promise((r) => setTimeout(r, 400));
   const waited = !settled;
@@ -104,7 +104,7 @@ describe('#6856: the report judges access inside the storing transaction', () =>
     // before the APP_UNINSTALLED branch can run, so the answer is the stranger's APP_NOT_FOUND (a pre-existing property of
     // main, raised on the PR). The wait must not change it.
     await db.app.update({ where: { id: app.id }, data: { uninstalledAt: new Date() } });
-    const already = await report(ctx(manager.id)).then(() => 'stored', (e) => codeOf(e));
+    const already = await report(ctx(manager.id)).then(() => 'stored', (e: unknown) => codeOf(e));
     await db.app.update({ where: { id: app.id }, data: { uninstalledAt: null } });
     expect(await rows()).toBe(0);
     const out = await reportWhileRevoking(ctx(manager.id), async (tx) => {
