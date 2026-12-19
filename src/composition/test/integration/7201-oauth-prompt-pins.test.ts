@@ -75,32 +75,29 @@ async function bouncePath(q: string): Promise<string> {
   return new URL(res.headers.get('location')!, 'http://placeholder.invalid').pathname;
 }
 
-/** GET `target` exactly as written, over a raw socket, so no client re-encodes it. Answers the status and body. */
+/**
+ * GET `target` exactly as written, over a raw socket, so no client re-encodes it. Answers the status and body. The
+ * prompt page is sent with a Content-Length (`res.send`), so a chunked answer, a malformed status line or a socket that
+ * stays open past 10 s is a fixture failure, never a parse.
+ */
 function rawGet(target: string): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
     const socket = connect(port, '127.0.0.1', () => {
       socket.write(`GET ${target} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`);
     });
+    socket.setTimeout(10_000, () => socket.destroy(new Error('rawGet: no complete answer within 10 s')));
     const chunks: Buffer[] = [];
     socket.on('data', (c: Buffer) => chunks.push(c));
     socket.on('error', reject);
     socket.on('end', () => {
-      const text = Buffer.concat(chunks).toString('utf8');
-      const head = text.slice(0, text.indexOf('\r\n\r\n'));
-      const status = Number(/^HTTP\/1\.1 (\d{3})/.exec(head)?.[1]);
-      let body = text.slice(head.length + 4);
-      if (/\r\ntransfer-encoding: chunked/i.test(head)) {
-        let out = '';
-        for (let rest = body; ;) {
-          const eol = rest.indexOf('\r\n');
-          const size = parseInt(rest.slice(0, eol), 16);
-          if (!size) break;
-          out += rest.slice(eol + 2, eol + 2 + size);
-          rest = rest.slice(eol + 2 + size + 2);
-        }
-        body = out;
-      }
-      resolve({ status, body });
+      const raw = Buffer.concat(chunks);
+      const split = raw.indexOf('\r\n\r\n');
+      if (split < 0) return reject(new Error('rawGet: no header terminator'));
+      const head = raw.subarray(0, split).toString('latin1');
+      const status = Number(/^HTTP\/1\.1 (\d{3}) /.exec(head)?.[1]);
+      if (!Number.isInteger(status)) return reject(new Error(`rawGet: malformed status line: ${head.split('\r\n')[0]}`));
+      if (/\r\ntransfer-encoding:/i.test(head)) return reject(new Error('rawGet: a transfer-encoded answer; expected Content-Length'));
+      resolve({ status, body: raw.subarray(split + 4).toString('utf8') });
     });
   });
 }
@@ -127,6 +124,21 @@ describe('#7201 B-F4 the default provider and the prompt page', () => {
       const html = await (await authorize(query({}, true))).text();
       expect(buttons(html).map((b) => b.text), missing).toEqual(['Continue with email']);
       expect(html, missing).not.toContain('/auth/apple');
+    }
+  });
+
+  it('an unknown login_provider is refused on both flows before any label is read (BLIND P2-1 on #7297)', async () => {
+    // signInProviderLabel throws for a provider with no label; LOGIN_PROVIDERS refuses such a value first, so the
+    // throw is unreachable from a request. Pinned on the CLI flow and on the connector flow.
+    configureSignInProviders(['github', 'google', 'apple']);
+    for (const connector of [false, true]) {
+      for (const p of ['gitlab', 'toString', '__proto__', 'Email', '']) {
+        const res = await authorize(query({ login_provider: p }, connector));
+        expect(res.status, `${p} connector=${connector}`).toBe(302);
+        const to = new URL(res.headers.get('location')!);
+        expect(`${to.protocol}//${to.host}${to.pathname}`, `${p} connector=${connector}`).toBe(REDIRECT);
+        expect(to.searchParams.get('error'), `${p} connector=${connector}`).toBe('invalid_request');
+      }
     }
   });
 
@@ -170,16 +182,21 @@ describe('#7201 B-F4 the default provider and the prompt page', () => {
 });
 
 describe('#7201 S-F1 emailUrl reaches the page only escaped, and its hrefs round-trip', () => {
-  // Sent as written: a literal quote, apostrophe and angle brackets in the query, which fetch would percent-encode.
-  const HOSTILE = `&probe="><svg/onload=alert(1)>'<b>`;
+  // Sent as written: a literal quote, apostrophe and angle brackets in the query, which fetch would percent-encode; the
+  // String.replace patterns `$&`, `$'` and `` $` ``, and a template placeholder, none of which may be expanded (B-F1, BLIND
+  // P2-2 and F9 on #7297): the query reaches the page only as a renderTemplate value, substituted once.
+  const HOSTILE = `&probe="><svg/onload=alert(1)>'<b>&dollar=$&$'$\`&tpl={{clientName}}{{emailFallback}}`;
   const target = () => `/oauth/authorize?${query({}, true)}${HOSTILE}`;
   const expectedEmailUrl = () => `${target()}&login_provider=email`;
 
   function expectNoRawProbe(html: string) {
-    expect(html).not.toContain('<svg');
-    expect(html).not.toContain('<b>');
-    expect(html).not.toContain('"><');
+    expect(html).not.toContain('"><svg/onload');
+    expect(html).not.toContain('<svg/onload');
+    expect(html).not.toContain(`'<b>`);
     expect(html).not.toMatch(/href="[^"]*'/);
+    // The placeholders in the query stay literal: never replaced by the client name or the fallback line.
+    expect(html).toContain('tpl={{clientName}}{{emailFallback}}');
+    expect(html).not.toContain('tpl=Claude Desktop');
   }
 
   it('the request line really carries the raw characters to the server (the probe reaches the page)', async () => {
@@ -197,6 +214,7 @@ describe('#7201 S-F1 emailUrl reaches the page only escaped, and its hrefs round
     const fallback = anchors(body).find((a) => a.text === 'Use email instead');
     expect(fallback).toBeDefined();
     expect(fallback!.rawHref).toContain('&quot;&gt;&lt;svg');
+    expect(fallback!.rawHref).toContain("dollar=$&amp;$&#39;$`");
     expect(fallback!.href).toBe(expectedEmailUrl());
   });
 
@@ -208,6 +226,7 @@ describe('#7201 S-F1 emailUrl reaches the page only escaped, and its hrefs round
     const main = buttons(body)[0];
     expect(main.text).toBe('Continue with email');
     expect(main.rawHref).toContain('&quot;&gt;&lt;svg');
+    expect(main.rawHref).toContain("dollar=$&amp;$&#39;$`");
     expect(main.href).toBe(expectedEmailUrl());
     expect(anchors(body).some((a) => a.text === 'Use email instead')).toBe(false);
   });

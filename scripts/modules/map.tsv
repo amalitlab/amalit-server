@@ -729,8 +729,8 @@ src/modules/auth/test/oauthConsentFixture.ts	auth
 src/modules/auth/test/ownerLimitWriteSites5015.ts	auth
 src/modules/auth/test/passkeyClockOffsetSeam.ts	auth
 src/modules/auth/test/passkeyClockSeam5439.test.ts	auth
-src/modules/auth/test/softPasskey.ts	auth
 src/modules/auth/test/signInProviderEnv.ts	auth
+src/modules/auth/test/softPasskey.ts	auth
 src/modules/auth/test/liveMemberships6293.test.ts	auth
 src/modules/billing/api/billingOnlyPrincipal5097.test.ts	billing
 src/modules/billing/api/billingOwnerLimits5114.test.ts	billing

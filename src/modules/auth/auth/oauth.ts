@@ -1110,6 +1110,8 @@ function buildHandleAuthorizeGet(
               {
                 clientName,
                 redirectAnchor: redirectAnchor(redirectUri),
+                // `loginProvider` passed the LOGIN_PROVIDERS allow-list above, so the label lookup throws only for a
+                // provider added there without a label (#7201): a loud failure, never "Continue with undefined".
                 signInLabel: isEmail ? 'email' : signInProviderLabel(loginProvider),
                 signInUrl: isEmail ? emailUrl : `/auth/${loginProvider}?return_to=${returnTo}`,
                 emailUrl,
