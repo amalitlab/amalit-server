@@ -110,6 +110,7 @@ import { provisionEmailUser, provisionGithubUser } from '../modules/auth/auth/us
 import { controller } from './controller/controller.js';
 import { syncGraphFromGithub } from '../tools/gh/integrations/github/syncGraphFromGithub.js';
 import { assignRequestId, bindRequestId, REQUEST_ID_HEADER } from '../shared/lib/requestContext.js';
+import { graphqlMountMatcher } from './requestMounts.js';
 import { enterRequestWork, openRequestWork, slowRequestMs, stableCode } from '../shared/lib/telemetry/requestLine.js';
 import { logDetail } from '../shared/lib/telemetry/jobLine.js';
 import { startProcessMinuteLine } from '../shared/lib/telemetry/processLine.js';
@@ -357,16 +358,16 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // #7097: a GraphQL request, and an MCP POST or DELETE, opens its work scope here, before any body parser, so a request
   // the parser or the source cap refuses still writes its line (the routes re-enter the scope with enterRequestWork).
   // Each is matched as Express matches it, case-insensitive: Apollo is mounted with app.use, which also serves every
-  // subpath (/graphql/x), and /mcp is a route, which allows one trailing slash and no subpath (#7151 LOCAL F5).
+  // subpath (/graphql/x), and /mcp is a route, which allows one trailing slash and no subpath. The GraphQL mounts are
+  // normalised once (#7162): a trailing slash is dropped, a mount at the root refuses server creation, and the same
+  // matcher decides the large-body limit below.
   // GET /mcp opens the long-lived SSE stream, which is no request to time, and writes none; neither does a CORS preflight.
   const openGraphqlWork = openRequestWork('graphql');
   const openMcpWork = openRequestWork('mcp', finishMcpRequestWork);
-  const lowerGraphqlPaths = graphqlPaths.map((path) => path.toLowerCase());
+  const isGraphqlMount = graphqlMountMatcher(graphqlPaths);
   app.use((req, res, next) => {
-    const lowerPath = req.path.toLowerCase();
-    const underGraphqlMount = lowerGraphqlPaths.some((mount) => lowerPath === mount || lowerPath.startsWith(`${mount}/`));
-    if (req.method !== 'OPTIONS' && underGraphqlMount) return openGraphqlWork(req, res, next);
-    const path = lowerPath.replace(/\/$/, '') || '/';
+    if (req.method !== 'OPTIONS' && isGraphqlMount(req.path)) return openGraphqlWork(req, res, next);
+    const path = req.path.toLowerCase().replace(/\/$/, '') || '/';
     if (path === '/mcp' && (req.method === 'POST' || req.method === 'DELETE')) return openMcpWork(req, res, next);
     next();
   });
@@ -403,7 +404,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     }),
   );
   app.use((req, res, next) => {
-    if (graphqlPaths.some((path) => req.path === path || req.path.startsWith(`${path}/`))) {
+    if (isGraphqlMount(req.path)) {
       jsonParserLarge(req, res, next);
     } else {
       jsonParser(req, res, next);

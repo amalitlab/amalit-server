@@ -58,39 +58,60 @@ export interface ProcessLine {
   flush(): void;
 }
 
-/** Start writing a `process.minute` line every `intervalMs` (default 60 s). */
+/** #7184 (Blind F8): the one running line of this process, so a second start does not start a second timer. */
+let running: ProcessLine | null = null;
+
+/**
+ * Start writing a `process.minute` line every `intervalMs` (default 60 s). Once per process: while a line runs, a
+ * second call hands back that line, whatever its options (#7184: `createServer()` may run more than once in one
+ * process). Its `stop`, or {@link stopProcessMinuteLine}, ends it, and the next call starts a new one.
+ */
 export function startProcessMinuteLine(opts: { intervalMs?: number } = {}): ProcessLine {
+  if (running) return running;
   const intervalMs = opts.intervalMs ?? 60_000;
   const histogram: IntervalHistogram = monitorEventLoopDelay({ resolution: 20 });
   histogram.enable();
   let lastAt = performance.now();
   let lastCpu = process.cpuUsage();
   let lastElu: EventLoopUtilization = performance.eventLoopUtilization();
+  // #7184 (Blind F7): one sample is both this line's end and the next line's start, so no activity falls between two
+  // lines; and the baseline moves in a `finally`, so a line the logger lost is not counted again in the next one.
   const flush = () => {
+    const now = performance.now();
+    const cpuNow = process.cpuUsage();
+    const eluNow = performance.eventLoopUtilization();
     try {
-      const now = performance.now();
-      const cpu = process.cpuUsage(lastCpu);
-      const elu = performance.eventLoopUtilization(lastElu);
+      const cpu = { user: cpuNow.user - lastCpu.user, system: cpuNow.system - lastCpu.system };
+      const elu = performance.eventLoopUtilization(eluNow, lastElu);
       const { rss, heapUsed, heapTotal } = process.memoryUsage();
       log.info(processMinuteFields({
         intervalMs: now - lastAt, cpu, delayP50: histogram.percentile(50), delayP99: histogram.percentile(99),
         delayMax: histogram.max, elu: elu.utilization, memory: { rss, heapUsed, heapTotal },
       }));
-      lastAt = now;
-      lastCpu = process.cpuUsage();
-      lastElu = performance.eventLoopUtilization();
-      histogram.reset();
     } catch {
       // A failing logger loses the line only.
+    } finally {
+      lastAt = now;
+      lastCpu = cpuNow;
+      lastElu = eluNow;
+      histogram.reset();
     }
   };
   const timer = setInterval(flush, intervalMs);
   timer.unref();
-  return {
+  const line: ProcessLine = {
     stop: () => {
       clearInterval(timer);
       histogram.disable();
+      if (running === line) running = null;
     },
     flush,
   };
+  running = line;
+  return line;
+}
+
+/** #7184 (Blind F8): stop this process's `process.minute` line, if one runs (server shutdown). */
+export function stopProcessMinuteLine(): void {
+  running?.stop();
 }
