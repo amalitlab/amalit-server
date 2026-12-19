@@ -1,0 +1,311 @@
+/**
+ * #6560 (hrn:node:hadronmemory.com:specs:cor:aut:040, hrn:node:hadronmemory.com:specs:cor:sec:070:02; QJR = A, QLG = C):
+ * a passkey confirmation for API-key minting, account deletion and every grant of an organization's OWNER role. Each door
+ * stages a request and answers PASSKEY_CONFIRMATION_REQUIRED with its id and ceremony link; the act happens only when the
+ * requester completes the server page with their own passkey. Real database, real software-passkey assertions.
+ *
+ * One pin per gate acceptance line (the spec check's red-first list and the gate's amendments), numbered as there.
+ */
+import { createHash } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { db } from '../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../shared/test/helpers.js';
+import { generateId } from '../../../shared/lib/id.js';
+import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../test/softPasskey.js';
+import { createUserApiKeyDoor } from './graphql/schema/createUserApiKey.js';
+import { orgMutations } from './graphql/schema/resolvers.mutation.org.js';
+import { mintUserApiKey } from '../middleware/auth.js';
+import { createCeremony } from '../lib/passkeys/ceremony.js';
+import type { AuthRequest } from '../lib/auth/authRequest.js';
+
+const RP = 'localhost', ORIGIN = 'http://localhost:4000';
+const hash = (s: string) => createHash('sha256').update(s).digest('hex');
+const refusal = async (p: Promise<unknown>) => p.then(() => { throw new Error('expected a refusal'); }, (e) => e as Error & { extensions: Record<string, unknown> });
+
+let holger: string, ben: string, orgId: string;
+let holgerKey: SoftPasskey, benKey: SoftPasskey;
+const me = (userId = holger, extra: Partial<AuthRequest> = {}): AuthRequest => ({ db, userId, roles: [], ...extra } as AuthRequest);
+
+// The page's two steps, as the routes drive them (actConfirmationRoutes.ts); imported lazily so the door pins above can be
+// red on main, where the ceremony module does not exist.
+async function ceremony() { return import('./actConfirmationCeremony.js'); }
+async function prove(requestId: string, key = holgerKey, nonce = 'browser-nonce-act-confirmation') {
+  const c = await ceremony();
+  const open = await c.openActProof(db, { requestId, browserNonceHash: hash(nonce) });
+  return c.proveAct(db, { requestId, ceremonyId: open.ceremonyId, browserNonceHash: hash(nonce), credentialId: key.credentialId,
+    assertion: key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(open.challenge, 'base64url'), origin: ORIGIN, rpId: RP }) });
+}
+type Proved = { outcome: 'confirm'; nonce: string; ceremonyId: string; challenge: string; summary: { act: string; change: string; details: Array<[string, string]> } };
+async function proved(requestId: string, key = holgerKey) {
+  const p = await prove(requestId, key);
+  expect(p.outcome).toBe('confirm');
+  return p as unknown as Proved;
+}
+async function complete(requestId: string, p: Proved, key = holgerKey) {
+  const c = await ceremony();
+  return c.completeAct(db, { requestId, ceremonyId: p.ceremonyId, browserNonceHash: hash(p.nonce), credentialId: key.credentialId,
+    assertion: key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(p.challenge, 'base64url'), origin: ORIGIN, rpId: RP }) });
+}
+async function staged(p: Promise<unknown>) {
+  const e = await refusal(p);
+  expect(e.extensions).toMatchObject({ code: 'PASSKEY_CONFIRMATION_REQUIRED', requestId: expect.any(String), ceremonyUrl: expect.stringContaining('/confirmations/') });
+  expect(e.extensions.ceremonyUrl).toMatch(new RegExp(`/confirmations/${String(e.extensions.requestId)}$`));
+  return String(e.extensions.requestId);
+}
+const requests = () => db.$queryRaw<Array<{ id: string; state: string }>>`SELECT id, state FROM act_confirmation_requests`;
+const memberRole = async (userId: string) => (await db.orgMember.findFirst({ where: { organizationId: orgId, userId, deletedAt: null } }))?.role ?? null;
+
+beforeEach(async () => {
+  vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true'); vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', 'true');
+  vi.stubEnv('PASSKEY_RP_ID', RP); vi.stubEnv('SIGNING_CEREMONY_ORIGINS', ORIGIN);
+  await cleanDb(db);
+  holger = (await db.user.create({ data: { email: `${generateId()}@q6560.test`, handle: `holger-${generateId().slice(0, 8).toLowerCase()}` } })).id;
+  ben = (await db.user.create({ data: { email: `${generateId()}@q6560.test`, handle: `ben-${generateId().slice(0, 8).toLowerCase()}` } })).id;
+  orgId = (await db.organization.create({ data: { id: generateId(), name: 'Q6560 Org', urn: `q6560-${generateId().slice(0, 8).toLowerCase()}` } })).id;
+  await db.orgMember.create({ data: { id: generateId(), organizationId: orgId, userId: holger, role: 'OWNER' } });
+  holgerKey = softPasskey(); benKey = softPasskey();
+  await insertSoftPasskey(db, holger, holgerKey, { rpId: RP });
+  await insertSoftPasskey(db, ben, benKey, { rpId: RP });
+});
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
+
+describe('#6560 (1) minting an API key', () => {
+  it('stages a request and mints nothing; the page mints one key, shows its value once, and refuses a second completion', async () => {
+    const id = await staged(createUserApiKeyDoor(me(), 'laptop'));
+    expect(await db.userApiKey.count({ where: { userId: holger } })).toBe(0);
+    const p = await proved(id);
+    expect(p.summary).toMatchObject({ act: 'API_KEY_MINT', change: 'Create a new API key labelled "laptop"' });
+    const done = await complete(id, p);
+    expect(done).toMatchObject({ act: 'API_KEY_MINT', rawKey: expect.stringMatching(/^hdr_user_[0-9a-f]{64}$/) });
+    const keys = await db.userApiKey.findMany({ where: { userId: holger } });
+    expect(keys).toHaveLength(1);
+    expect(keys[0]).toMatchObject({ label: 'laptop', issuedVia: 'portal', createdBy: holger });
+    expect(await requests()).toEqual([{ id, state: 'completed' }]);
+    await expect(complete(id, p)).rejects.toThrow();
+    expect(await prove(id)).toMatchObject({ outcome: 'ended', state: 'completed' });
+    expect(await db.userApiKey.count({ where: { userId: holger } })).toBe(1);
+  });
+
+  it('a request staged with an hdr_user_ key mints in that key\'s lineage, and is refused once the key is revoked', async () => {
+    const parent = await mintUserApiKey(db, { userId: holger, label: 'cli', createdBy: holger, issuedVia: 'oauth:cli' });
+    const first = await staged(createUserApiKeyDoor(me(holger, { apiKeyId: parent.userApiKey.id }), 'from-cli'));
+    await complete(first, await proved(first));
+    expect(await db.userApiKey.findFirst({ where: { label: 'from-cli' } })).toMatchObject({ issuedVia: 'oauth:cli', mintedByKeyId: parent.userApiKey.id });
+    const second = await staged(createUserApiKeyDoor(me(holger, { apiKeyId: parent.userApiKey.id }), 'after-revoke'));
+    const p = await proved(second);
+    await db.userApiKey.update({ where: { id: parent.userApiKey.id }, data: { revokedAt: new Date() } });
+    await expect(complete(second, p)).rejects.toThrow();
+    expect(await db.userApiKey.count({ where: { label: 'after-revoke' } })).toBe(0);
+    expect((await requests()).find((r) => r.id === second)?.state).toBe('open');
+  });
+});
+
+describe('#6560 (2) account deletion and OWNER grants go through the same page', () => {
+  it('deleteUser for oneself: nothing is deleted until the page completes', async () => {
+    await db.orgMember.deleteMany({ where: { organizationId: orgId } });
+    const id = await staged(orgMutations.deleteUser(undefined, {}, me()));
+    expect((await db.user.findUnique({ where: { id: holger } }))?.deletedAt).toBeNull();
+    const p = await proved(id);
+    expect(p.summary.change).toMatch(/^Delete your own account \(@holger-/);
+    expect(await complete(id, p)).toEqual({ act: 'ACCOUNT_DELETE' });
+    expect((await db.user.findUnique({ where: { id: holger } }))?.deletedAt).not.toBeNull();
+  });
+
+  it('deleteUser by a platform admin, with a reason: the admin\'s own passkey confirms, the target\'s is never asked', async () => {
+    await db.user.update({ where: { id: holger }, data: { roles: ['ADMIN'] } });
+    const id = await staged(orgMutations.deleteUser(undefined, { userRef: ben, reason: 'spam account' }, me(holger, { roles: ['ADMIN'] })));
+    expect((await db.user.findUnique({ where: { id: ben } }))?.deletedAt).toBeNull();
+    const p = await proved(id);
+    expect(p.summary.details).toEqual([['Reason', 'spam account']]);
+    await complete(id, p);
+    expect((await db.user.findUnique({ where: { id: ben } }))?.deletedAt).not.toBeNull();
+    expect((await db.user.findUnique({ where: { id: holger } }))?.deletedAt).toBeNull();
+  });
+
+  it('addOrgMember(role: OWNER)', async () => {
+    const id = await staged(orgMutations.addOrgMember(undefined, { orgRef: orgId, userRef: ben, role: 'OWNER' }, me()));
+    expect(await memberRole(ben)).toBeNull();
+    const p = await proved(id);
+    expect(p.summary.change).toMatch(/^Make @ben-.* an OWNER of Q6560 Org \(q6560-/);
+    expect(await complete(id, p)).toEqual({ act: 'OWNER_GRANT' });
+    expect(await memberRole(ben)).toBe('OWNER');
+  });
+
+  it('updateOrgMember(role: OWNER)', async () => {
+    await db.orgMember.create({ data: { id: generateId(), organizationId: orgId, userId: ben, role: 'ADMIN' } });
+    const id = await staged(orgMutations.updateOrgMember(undefined, { orgRef: orgId, userRef: ben, role: 'OWNER' }, me()));
+    expect(await memberRole(ben)).toBe('ADMIN');
+    const p = await proved(id);
+    expect(p.summary.details).toEqual([['Current role', 'ADMIN']]);
+    await complete(id, p);
+    expect(await memberRole(ben)).toBe('OWNER');
+  });
+
+  it('createUserInvitation(memberRole: OWNER): the page shows the slug once, and a second completion creates no invitation', async () => {
+    const id = await staged(orgMutations.createUserInvitation(undefined, { orgRef: orgId, memberRole: 'OWNER', email: 'new-owner@q6560.test', expiresInDays: 3 }, me()));
+    expect(await db.userInvitation.count()).toBe(0);
+    const p = await proved(id);
+    expect(p.summary.details).toEqual([['Invitee email', 'new-owner@q6560.test']]);
+    const done = await complete(id, p) as { invitationSlug: string };
+    const invites = await db.userInvitation.findMany();
+    expect(invites).toHaveLength(1);
+    expect(invites[0]).toMatchObject({ slug: done.invitationSlug, memberRole: 'OWNER', email: 'new-owner@q6560.test', senderUserId: holger });
+    await expect(complete(id, p)).rejects.toThrow();
+    expect(await db.userInvitation.count()).toBe(1);
+  });
+});
+
+describe('#6560 (3) a caller that is not the person as themselves is refused, nothing staged, no link', () => {
+  const shapes: Array<[string, Partial<AuthRequest>]> = [
+    ['an impersonated session', { impersonation: { adminUserId: 'someone' } as never }],
+    ['an agent\'s run', { clientId: 'run:some-run' }],
+    ['an App key', { appKeyId: 'app-key-id', appId: 'app-id' } as never],
+  ];
+  it.each(shapes)('%s', async (_, extra) => {
+    await db.orgMember.create({ data: { id: generateId(), organizationId: orgId, userId: ben, role: 'ADMIN' } });
+    const doors = [
+      () => createUserApiKeyDoor(me(holger, extra), 'x'),
+      () => orgMutations.deleteUser(undefined, {}, me(holger, extra)),
+      () => orgMutations.updateOrgMember(undefined, { orgRef: orgId, userRef: ben, role: 'OWNER' }, me(holger, extra)),
+      () => orgMutations.createUserInvitation(undefined, { orgRef: orgId, memberRole: 'OWNER' }, me(holger, extra)),
+    ];
+    for (const door of doors) {
+      const e = await refusal(door());
+      expect(e.extensions?.requestId).toBeUndefined();
+      expect(e.extensions?.ceremonyUrl).toBeUndefined();
+    }
+    expect(await requests()).toEqual([]);
+    expect(await memberRole(ben)).toBe('ADMIN');
+    expect(await db.userApiKey.count()).toBe(0);
+    expect(await db.userInvitation.count()).toBe(0);
+  });
+});
+
+describe('#6560 (4) only the requester completes', () => {
+  it('Ben proves his own passkey on Holger\'s link and learns nothing; his completion is refused', async () => {
+    const id = await staged(createUserApiKeyDoor(me(), 'laptop'));
+    await expect(prove(id, benKey)).rejects.toThrow();
+    const p = await proved(id);
+    await expect(complete(id, p, benKey)).rejects.toThrow();
+    expect(await db.userApiKey.count()).toBe(0);
+    expect(await requests()).toEqual([{ id, state: 'open' }]);
+  });
+});
+
+describe('#6560 (5) a first passkey in its cooling-off window', () => {
+  it('stages, but completion is refused PASSKEY_COOLING_OFF and nothing changes', async () => {
+    await db.$executeRaw`UPDATE passkey_credentials SET revoked_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') WHERE owner_id = ${holger}`;
+    const fresh = softPasskey();
+    await insertSoftPasskey(db, holger, fresh, { rpId: RP, firstWindow: true });
+    const id = await staged(orgMutations.addOrgMember(undefined, { orgRef: orgId, userRef: ben, role: 'OWNER' }, me()));
+    const p = await proved(id, fresh);
+    expect((await refusal(complete(id, p, fresh))).extensions).toMatchObject({ code: 'PASSKEY_COOLING_OFF' });
+    expect(await memberRole(ben)).toBeNull();
+    expect(await requests()).toEqual([{ id, state: 'open' }]);
+  });
+});
+
+describe('#6560 (6) completion re-judges', () => {
+  it('a request completed after its expiry answers expired and changes nothing', async () => {
+    // The proof refuses an expired request, and the completion challenge binds the deadline, so the ceremony is minted over
+    // the expired row's own challenge (a request that expired between proof and completion).
+    const id = await staged(createUserApiKeyDoor(me(), 'late'));
+    await db.$executeRaw`UPDATE act_confirmation_requests SET expires_at = (clock_timestamp() AT TIME ZONE 'UTC') - interval '1 second' WHERE id = ${id}`;
+    const c = await ceremony();
+    const [row] = await db.$queryRaw<Parameters<typeof c.actConfirmChallenge>[0][]>`SELECT * FROM act_confirmation_requests WHERE id = ${id}`;
+    const challenge = c.actConfirmChallenge(row), nonce = 'browser-nonce-expired';
+    const made = await db.$transaction((tx) => createCeremony(tx, { purpose: 'ACT_CONFIRM', browserNonceHash: hash(nonce), ttlSeconds: 600,
+      challengeHash: createHash('sha256').update(challenge).digest('hex') }));
+    const p = { outcome: 'confirm', nonce, ceremonyId: made.id, challenge: challenge.toString('base64url') } as Proved;
+    expect((await refusal(complete(id, p))).extensions).toMatchObject({ code: 'ACT_CONFIRMATION_EXPIRED' });
+    expect(await requests()).toEqual([{ id, state: 'open' }]);
+    expect(await db.userApiKey.count()).toBe(0);
+  });
+
+  it('a deletion whose sole-owner block appeared after staging is refused SOLE_ORG_OWNER at completion', async () => {
+    await db.orgMember.create({ data: { id: generateId(), organizationId: orgId, userId: ben, role: 'OWNER' } });
+    const id = await staged(orgMutations.deleteUser(undefined, {}, me()));
+    const p = await proved(id);
+    await db.orgMember.update({ where: { organizationId_userId: { organizationId: orgId, userId: ben } }, data: { role: 'READER' } });
+    expect((await refusal(complete(id, p))).extensions).toMatchObject({ code: 'SOLE_ORG_OWNER' });
+    expect((await db.user.findUnique({ where: { id: holger } }))?.deletedAt).toBeNull();
+    expect(await requests()).toEqual([{ id, state: 'open' }]);
+  });
+
+  it('an OWNER grant whose member changed role after staging is stale', async () => {
+    await db.orgMember.create({ data: { id: generateId(), organizationId: orgId, userId: ben, role: 'ADMIN' } });
+    const id = await staged(orgMutations.updateOrgMember(undefined, { orgRef: orgId, userRef: ben, role: 'OWNER' }, me()));
+    const p = await proved(id);
+    await db.orgMember.update({ where: { organizationId_userId: { organizationId: orgId, userId: ben } }, data: { role: 'READER' } });
+    expect((await refusal(complete(id, p))).extensions).toMatchObject({ code: 'ACT_CONFIRMATION_STALE' });
+    expect(await memberRole(ben)).toBe('READER');
+  });
+
+  it('the requester who lost the owner role since staging is refused by the door\'s own gate', async () => {
+    await db.orgMember.create({ data: { id: generateId(), organizationId: orgId, userId: ben, role: 'OWNER' } });
+    const carol = (await db.user.create({ data: { email: `${generateId()}@q6560.test` } })).id;
+    const id = await staged(orgMutations.addOrgMember(undefined, { orgRef: orgId, userRef: carol, role: 'OWNER' }, me()));
+    const p = await proved(id);
+    await db.orgMember.update({ where: { organizationId_userId: { organizationId: orgId, userId: holger } }, data: { role: 'ADMIN' } });
+    expect((await refusal(complete(id, p))).extensions).toMatchObject({ code: 'FORBIDDEN' });
+    expect(await memberRole(carol)).toBeNull();
+  });
+
+  it('caps a requester\'s open requests', async () => {
+    for (let i = 0; i < 5; i++) await staged(createUserApiKeyDoor(me(), `k${i}`));
+    expect((await refusal(createUserApiKeyDoor(me(), 'k5'))).extensions).toMatchObject({ code: 'ACT_CONFIRMATION_LIMIT' });
+    expect(await requests()).toHaveLength(5);
+  });
+});
+
+describe('#6560 (7) with either passkey switch off the acts behave as on main', () => {
+  it.each(['PASSKEY_SIGNING_ENABLED', 'PASSKEY_REGISTRATION_ENABLED'])('%s off', async (flag) => {
+    vi.stubEnv(flag, 'false');
+    const minted = await createUserApiKeyDoor(me(), 'laptop');
+    expect(minted.rawKey).toMatch(/^hdr_user_/);
+    await orgMutations.addOrgMember(undefined, { orgRef: orgId, userRef: ben, role: 'OWNER' }, me());
+    expect(await memberRole(ben)).toBe('OWNER');
+    const invite = await orgMutations.createUserInvitation(undefined, { orgRef: orgId, memberRole: 'OWNER' }, me());
+    expect(invite.slug).toEqual(expect.any(String));
+    expect(await requests()).toEqual([]);
+  });
+});
+
+describe('#6560 (8) QLG = C: a person with no registered passkey is refused, nothing staged', () => {
+  it.each([
+    ['createUserApiKey', () => createUserApiKeyDoor(me(), 'x')],
+    ['deleteUser', () => orgMutations.deleteUser(undefined, {}, me())],
+    ['addOrgMember(OWNER)', () => orgMutations.addOrgMember(undefined, { orgRef: orgId, userRef: ben, role: 'OWNER' }, me())],
+    ['createUserInvitation(OWNER)', () => orgMutations.createUserInvitation(undefined, { orgRef: orgId, memberRole: 'OWNER' }, me())],
+  ])('%s', async (_, door) => {
+    await db.$executeRaw`UPDATE passkey_credentials SET revoked_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') WHERE owner_id = ${holger}`;
+    expect((await refusal(door())).extensions).toEqual({ code: 'PASSKEY_REGISTRATION_REQUIRED' });
+    expect(await requests()).toEqual([]);
+    expect(await memberRole(ben)).toBeNull();
+    expect(await db.userApiKey.count()).toBe(0);
+    expect((await db.user.findUnique({ where: { id: holger } }))?.deletedAt).toBeNull();
+  });
+});
+
+describe('#6560 (9) unchanged doors', () => {
+  it('updateOrgMember(role: ADMIN) and addOrgMember(role: READER) need no confirmation', async () => {
+    await db.orgMember.create({ data: { id: generateId(), organizationId: orgId, userId: ben, role: 'READER' } });
+    await orgMutations.updateOrgMember(undefined, { orgRef: orgId, userRef: ben, role: 'ADMIN' }, me());
+    expect(await memberRole(ben)).toBe('ADMIN');
+    const carol = (await db.user.create({ data: { email: `${generateId()}@q6560.test` } })).id;
+    await orgMutations.addOrgMember(undefined, { orgRef: orgId, userRef: carol, role: 'READER' }, me());
+    expect(await requests()).toEqual([]);
+  });
+
+  it('the OAuth /token exchange\'s mint (mintUserApiKey) is not gated', async () => {
+    const minted = await mintUserApiKey(db, { userId: holger, label: 'OAuth: CLI', createdBy: holger, issuedVia: 'oauth:cli' });
+    expect(minted.rawKey).toMatch(/^hdr_user_/);
+    expect(await requests()).toEqual([]);
+  });
+
+  it('updateOrgMember(role: OWNER) on someone already an owner grants nothing new and stages nothing', async () => {
+    await db.orgMember.create({ data: { id: generateId(), organizationId: orgId, userId: ben, role: 'OWNER' } });
+    await orgMutations.updateOrgMember(undefined, { orgRef: orgId, userRef: ben, role: 'OWNER' }, me());
+    expect(await requests()).toEqual([]);
+  });
+});
