@@ -9,12 +9,12 @@
  * non-manager: here, a plain contributor of the organization.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { requireMemoryManageAccess } from './resolvers.helpers.js';
-import { vectorIndexForList } from './resolvers.memoryVectorIndex.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { requireMemoryManageAccess } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { vectorIndexForList } from '../../modules/core/api/graphql/schema/resolvers.memoryVectorIndex.js';
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const Q = resolvers.Query as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
@@ -85,17 +85,18 @@ describe('#6961: a run is refused index health on an Agent\'s definition memory'
     await expect(requireMemoryManageAccess(direct(who()), row)).resolves.toBeUndefined();
   });
 
-  it.each(cases())('%s: the memory config read and retryFailedEmbeddings answer as they answer a plain contributor', async (_n, memory, who) => {
+  // A caller who may open the memory's record but not manage it keeps the Forbidden (#1316); one who cannot open it is told
+  // the memory is not there. The run reads the record as its user does, so it gets the first of the two.
+  it.each(cases())('%s: the memory config read is null, and retryFailedEmbeddings and memoryConfig refuse as they do a non-manager', async (_n, memory, who) => {
     expect(await config(memory(), run(who()))).toBeNull();
-    expect(await config(memory(), run(who()))).toEqual(await config(memory(), direct(contributor)));
+    expect(await config(memory(), direct(who()))).not.toBeNull();
     const retry = (ctx: Context) => codeOf(M.retryFailedEmbeddings({}, { memoryRef: memory() }, ctx));
-    const asContributor = await retry(direct(contributor));
-    expect(asContributor).not.toBe('NO_ERROR');
-    expect(await retry(run(who()))).toBe(asContributor);
+    expect(await retry(run(who()))).toBe('FORBIDDEN');
     // The refusal restamped nothing, and the manager's own call is not refused.
     expect(await retry(direct(who()))).toBe('NO_ERROR');
-    const memoryConfigAnswer = (ctx: Context) => codeOf(Q.memoryConfig({}, { memoryRef: memory() }, ctx));
-    expect(await memoryConfigAnswer(run(who()))).toBe(await memoryConfigAnswer(direct(contributor)));
+    // The config query answers every non-manager as for a memory that is not there (H4).
+    expect(await codeOf(Q.memoryConfig({}, { memoryRef: memory() }, run(who())))).toBe('MEMORY_NOT_FOUND');
+    expect(await codeOf(Q.memoryConfig({}, { memoryRef: memory() }, direct(who())))).toBe('NO_ERROR');
   });
 });
 

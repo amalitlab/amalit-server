@@ -1200,6 +1200,13 @@ export async function requireMemoryManageAccess(
   // merge) keep their own org-admin gates; a sweep of the other direct role checks is hadron-internal#89's residual (a private issue:
   // the tracker for the management-door class that #88 fixed through this gate).
   if (isUserHolding(memory) && !userHoldingCreatorMayRead(ctx, memory)) throw authorizationDenied();
+  // #6961: a run holds the conjunction of its App's authority and its user's (cor:agt:010:01, cor:acl:040:02), and an App
+  // that installs an Agent does not make its managers the Agent's managers (cor:dmo:050:13). The App has no right to
+  // manage the Agent, so its run has none on the memory that holds the Agent's instructions, whoever it acts for: the
+  // user's own authority there is theirs only signed in as themselves. This is the refusal `canManageAgentSystemMemory`
+  // already gives a run on the write side. Only an Agent's definition memory: any other memory keeps the run's authority
+  // (the same gate decides the ADMIN writer level of a role rule, `inAdminAudience`).
+  if (memory.class === 'system' && isRunPrincipal(ctx) && await isAgentDefinitionRow(ctx.db, memory)) throw authorizationDenied();
   // #6715 (QMT A, QMX A; hrn:node:hadronmemory.com:specs:cor:dmo:050:13): managing the memory that holds an Agent's
   // instructions reaches the instructions themselves (a Git source and its token, a sync or a push, its visibility, its
   // owning organization), so the platform ADMIN/OWNER role admits no one to it: the caller is judged as the person they
