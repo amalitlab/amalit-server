@@ -1115,7 +1115,13 @@ export function skipReasonsOf(
   if (!underOpenTaskLimit(w)) out.add('HOLDS_TASK');
   if (w.availability.ownInEffect) out.add(w.availability.own?.reason === 'stalled' ? 'STALLED' : 'UNAVAILABLE');
   // Independent of the own record: a worker with both carries both (V23).
-  if (w.families.length > 0 && w.families.every((f) => w.availability.familyAvailable.get(f) !== true)) out.add('FAMILY_UNAVAILABLE');
+  // #6640 (cor:agt:060:10, V21): judged on the families this task could be run as, or on all of them when it allows none.
+  const allowed = w.families.filter((f) => {
+    const n = normalizeFamily(f);
+    return n !== null && familyAllowed(req, n);
+  });
+  const couldRunAs = allowed.length > 0 ? allowed : w.families;
+  if (couldRunAs.length > 0 && couldRunAs.every((f) => w.availability.familyAvailable.get(f) !== true)) out.add('FAMILY_UNAVAILABLE');
   if (w.families.length === 0) out.add('NO_FAMILY');
   if (!w.bound && !w.live && !MATCH_UNBOUND_LAUNCHABLE) out.add('NOT_HELD');
   if (w.families.length > 0 && !w.families.map(normalizeFamily).some((f) => f !== null && familyAllowed(req, f)) && !req.invalid) out.add('FAMILY_EXCLUDED');
@@ -1260,7 +1266,8 @@ export async function judgeMatch(
   const pool = req.teamWorkerId ? await matchingTeamPool(db, task.appId, req.teamWorkerId) : null;
   const team = roles.filter(w => !pool || pool.has(w.id));
   const eligible = team.filter(w => eligibleFor(req, { ...w, freeFamilies: w.families }, groups) !== null);
-  const free = eligible.filter(w => !excluded.has(w.id) && w.free && matchable(w));
+  // #6640: free AS a family the task allows, so neither an assignment attempt nor STOP_SIGNAL counts a worker that could not take it.
+  const free = eligible.filter(w => !excluded.has(w.id) && w.free && matchable(w) && eligibleFor(req, w, groups) !== null);
   const takeable = free.filter(w => !covering.has(w.id)).sort((a, b) => tierPreference(workerTier(a)) - tierPreference(workerTier(b)) || compareRank(a, b));
   const stoppedCreator = task.createdByWorkerId && timeStoppedWorkers(covering).has(task.createdByWorkerId);
   const reason: MatchFailureReason | null = stoppedCreator ? 'STOP_SIGNAL'

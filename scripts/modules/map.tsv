@@ -1938,6 +1938,7 @@ src/modules/platform/api/graphql/schema/resolvers.agentUninstallDeparture4172.te
 src/modules/platform/api/graphql/schema/resolvers.aiConfigAccess.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.aiConfigOwnerRead5076.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.anonymousSessionTenant99.test.ts	platform
+src/modules/team/test/integration/matcherFamilyUnavailable6640.test.ts	team
 src/modules/team/test/integration/resolvers.appActions3449.test.ts	team
 src/modules/platform/api/graphql/schema/resolvers.appAgentIdMask2640.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.appAgentInstall3435.test.ts	platform

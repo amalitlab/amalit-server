@@ -77,9 +77,10 @@ describe('the only allowed family is unavailable and another is not', () => {
     expect(skipped(t)).toEqual([['Sam', ['FAMILY_UNAVAILABLE', 'STOP_SIGNAL']]]);
   });
 
-  it('a batch lists the same for each task', async () => {
+  // A batch answer carries no candidate list (cor:agt:060:10: the list is in the single create's answer only).
+  it('a batch fails each task the same way', async () => {
     const made = await M.createAgentTasks({}, { appRef: app.id, tasks: [{ task: task({ familyIn: ['claude'] }) }, { task: task({ familyIn: ['claude'] }) }] }, ctx(admin.id));
-    expect(made.map((t: any) => [t.matchFailedReason, skipped(t)])).toEqual(Array(2).fill(['NOBODY_FREE', [['Sam', ['FAMILY_UNAVAILABLE']]]]));
+    expect(made.map((t: any) => [t.assigneeWorkerId ?? null, t.matchFailedReason])).toEqual(Array(2).fill([null, 'NOBODY_FREE']));
   });
 
   it('a different-worker batch is refused with the position and NOBODY_FREE, and no list', async () => {
