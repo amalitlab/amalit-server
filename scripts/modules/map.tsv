@@ -883,6 +883,7 @@ src/modules/core/api/graphql/schema/resolvers.extractParentNode.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.fieldNotDeclared725.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.findNodes.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.findNodes437.test.ts	core
+src/modules/core/api/graphql/schema/resolvers.findNodesTotalOrder7175.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.findNodesAllNodeTypes5637.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.findNodesChatMessages2836.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.findNodesChunkFilters1345.test.ts	core
