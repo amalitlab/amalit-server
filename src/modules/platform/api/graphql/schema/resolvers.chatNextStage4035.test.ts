@@ -10,13 +10,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { generateId } from '../../../../../shared/lib/id.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
-
 let orgA: { id: string; urn: string };
 let adminUser: { id: string };
 let agent: { id: string; organizationId: string | null };

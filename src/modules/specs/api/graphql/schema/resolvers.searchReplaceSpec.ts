@@ -33,7 +33,7 @@ import { computeContentHash } from '../../../../core/lib/contentHash.js';
 import { assertAuthoring, authoringFromRequest } from '../../../../core/lib/authoringAttestation.js';
 import { claimingDoor, type AuthoredWithInput } from '../../../../core/lib/taskUsed.js';
 import { authoredContentChanged, clearNodeAuthorship } from '../../../../core/lib/nodeAuthorship.js';
-import { recordNodeUsage, toUsageNodeRefs } from '../../../../analytics/lib/usageRecorder.js';
+import { nodesUsed, toNodeRefs } from '../../../../core/lib/nodeUse.js';
 import { enqueueNodeEmbedding } from '../../../../core/services/embedding/enqueue.js';
 import { publishNodeWritten } from '../../../../core/lib/events/nodeWritten.js';
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
@@ -41,6 +41,7 @@ import {
   requireCallerIdentity,
   type Context,
   requireMemoryWriteAccess,
+  isMemoryWriteRefusal,
   concealUnreadableDenial,
   getAccessibleMemoryIds,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
@@ -386,7 +387,15 @@ export async function searchReplaceInSpecNodes(
 
     // Repeat authorization under the row/memory locks. Snapshot then refuses
     // any row that moved out of this memory before it reads plaintext.
-    await requireMemoryWriteAccess(ctx, memoryId);
+    try {
+      await requireMemoryWriteAccess(ctx, memoryId);
+    } catch (err) {
+      // #6383: the gate now refuses a soft-deleted memory to everyone. A corpus deleted after this apply resolved its
+      // reference keeps this door's own answer (a reference door's answer does not change, acceptance 4): the plan is stale.
+      if (isMemoryWriteRefusal(err) &&
+          (await tx.memory.findUnique({ where: { id: memoryId }, select: { deletedAt: true } }))?.deletedAt) throw stale();
+      throw err;
+    }
 
     const current = await snapshot(tx, true);
     if (current.result.plan !== input.expectedPlan) throw stale();
@@ -452,7 +461,7 @@ export async function searchReplaceInSpecNodes(
   }, { timeout: 120_000 });
 
   if (applied.changed.length > 0) {
-    recordNodeUsage(ctx.db, 'write', toUsageNodeRefs(applied.changed.map((node) => node.raw)), ctx);
+    nodesUsed(ctx.db, 'write', toNodeRefs(applied.changed.map((node) => node.raw)), ctx);
   }
   for (const node of applied.changed) {
     if (node.contentChanged || node.abstractChanged) {

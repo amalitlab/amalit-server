@@ -1,5 +1,5 @@
 /** #3308 PR A: provision the two named grants before staffing/member enforcement is deployed. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { readFileSync } from 'node:fs';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -10,7 +10,6 @@ import { wakeStampsFor } from '../../../../team/lib/tickers/postStamp.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 const names = [['WORKERS_STAFF', 'workers.staff'], ['APP_MEMBERS', 'app.members']] as const;
 let f: Awaited<ReturnType<typeof fixture>>;
@@ -112,8 +111,10 @@ describe('#3308 staged grant-name provisioning', () => {
  it('the existing ticker grant remains supported', async () => {
   expect((await grant('TICKER_SUBSCRIBE_WORKERS')).name).toBe('ticker.subscribe-workers');
  });
- it('PR B preserves member-add for a worker with its own new grant', async () => {
+ it('the legacy API can still issue app.members but that unsigned grant no longer admits member-add', async () => {
   await grant('APP_MEMBERS');
-  await expect(M.ensureAppMember({}, { appRef: f.app.id, userRef: f.target.id, role: 'owner' }, person({ sessionId: f.session.id }))).resolves.toMatchObject({ userId: f.target.id, role: 'owner' });
+  await expect(M.ensureAppMember({}, { appRef: f.app.id, userRef: f.target.id, role: 'owner' }, person({ sessionId: f.session.id }))).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+  expect(await db.appGrant.count({ where: { appId: f.app.id, name: 'app.members', revokedAt: null } })).toBe(1);
+  expect(await db.appMember.findUnique({ where: { appId_userId: { appId: f.app.id, userId: f.target.id } } })).toBeNull();
  });
 });

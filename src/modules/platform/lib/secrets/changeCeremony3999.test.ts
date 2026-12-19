@@ -9,7 +9,7 @@ import { openGrantProofCeremony, proveForGrantSigning, currentGrantSigningChalle
 import { ApolloServer } from '@apollo/server';
 import { buildSchema, type GraphQLObjectType } from 'graphql';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
-import { formatGraphQLError } from '../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../core/api/graphql/formatError.js';
 /** #3999 real database and real software-passkey assertions, no production or provider calls. */
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { createHash } from 'node:crypto';

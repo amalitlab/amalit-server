@@ -21,23 +21,24 @@ import { mcpRequestSessionContext } from '../../auth/mcp/requestSession.js';
  * refused here. Reads take an optional `session` for the same purpose: a
  * worker on an App key reads as itself through it.
  */
-import { rosterModelGroups } from '../api/graphql/schema/resolvers.agentTaskMatching.js';
+import { agentTaskMatchingQueries, rosterModelGroups } from '../api/graphql/schema/resolvers.agentTaskMatching.js';
 import { renderCheckStatusShort } from '../../platform/lib/workerCheckStatus.js';
 import { z } from 'zod';
 import { GraphQLError } from 'graphql';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
 import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
-import { offTeamTool } from '../../../composition/mcp/disabledTools.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { agentTaskFieldResolvers, taskError } from '../api/graphql/schema/resolvers.agentTask.js';
+import { offTeamTool } from '../../../shared/mcp/disabledTools.js';
+import { resolverView } from '../../../shared/mcp/resolverView.js';
+import { type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import { agentTaskFieldResolvers, agentTaskMutations, agentTaskQueries, taskError } from '../api/graphql/schema/resolvers.agentTask.js';
 import { flushTaskWarningHistory, renderTaskWarnings, type TaskWarningsContext } from '../api/graphql/schema/resolvers.taskWarnings.js';
-import { agentTaskAlarmFieldResolvers } from '../api/graphql/schema/resolvers.agentTaskAlarms.js';
+import { agentTaskAlarmFieldResolvers, agentTaskAlarmMutations, agentTaskAlarmQueries } from '../api/graphql/schema/resolvers.agentTaskAlarms.js';
 import { type AuthContext } from '../../auth/middleware/auth.js';
 import { validateSessionBinding } from '../../platform/lib/requestSessionBinding.js';
 import { runAsActor } from '../../../shared/lib/requestActor.js';
 import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
-import { isTrustedRefusal } from '../../../composition/api/graphql/formatError.js';
+import { isTrustedRefusal } from '../../core/api/graphql/formatError.js';
 import { refusalText } from '../../../shared/lib/refEcho.js';
 
 type TaskRow = Record<string, any> & { id: string; status: string };
@@ -75,15 +76,21 @@ export function taskListFooter(page: { total: number; hasMore: boolean; nextCurs
   return `Total: ${page.total}. No more tasks.`;
 }
 
-const Q = resolvers.Query as unknown as {
+// proj's own resolver maps: the same functions the composed GraphQL map serves (#6153, pinned in
+// src/composition/test/mcpToolsOwnResolvers6870.test.ts).
+const Q = resolverView<{
   agentTask: Resolver<{ ref: string }, TaskRow | null>;
   agentTasks: Resolver<Record<string, unknown>, TaskRow[]>;
   agentTasksPage: Resolver<Record<string, unknown>, { items: TaskRow[]; total: number; hasMore: boolean; nextCursor: string | null }>;
   agentTaskTree: Resolver<{ root: string }, TaskRow[] | null>;
   agentTeamEvents: Resolver<Record<string, unknown>, EventRow[]>;
-};
-const M = resolvers.Mutation as unknown as Record<string, Resolver<Record<string, unknown>, TaskRow>>;
-const MA = resolvers.Mutation as unknown as {
+}>()(agentTaskQueries);
+type TaskMutation =
+  | 'createAgentTask' | 'updateAgentTask' | 'assignAgentTask' | 'reassignAgentTask' | 'startAgentTask' | 'recordAgentTaskProgress'
+  | 'finishAgentTask' | 'cancelAgentTask' | 'parkAgentTask' | 'makeAgentTaskReady'
+  | 'addAgentTaskBlocker' | 'removeAgentTaskBlocker' | 'setAgentTaskPriority';
+const M = resolverView<Record<TaskMutation, Resolver<Record<string, unknown>, TaskRow>>>()(agentTaskMutations);
+const MA = resolverView<{
   acknowledgeAlarm: Resolver<{ eventId: string }, EventRow>;
   setWorkerAvailability: Resolver<{ input: Record<string, unknown> }, AvailabilityRow>;
   setModelFamilyAvailability: Resolver<{ input: Record<string, unknown> }, AvailabilityRow>;
@@ -91,15 +98,15 @@ const MA = resolvers.Mutation as unknown as {
   setSaturationAlarmWakeRoles: Resolver<{ appRef: string; roles: string[] }, WakeRolesView>;
   setAppRoleList: Resolver<{ appRef: string; purpose: string; roles: string[] }, { appId: string; purpose: string; roles: string[] }>;
   reportExternalTasks: Resolver<{ appRef: string; exist: boolean }, ExternalTasksReportView>;
-};
-const QA = resolvers.Query as unknown as {
+}>()(agentTaskAlarmMutations);
+const QA = resolverView<{
   teamAvailability: Resolver<{ appRef: string }, { workers: AvailabilityRow[]; families: AvailabilityRow[] }>;
   teamRoster: Resolver<{ appRef: string }, { appId: string; asOf: Date; workers: RosterRow[] }>;
   agentTaskStallSchedule: Resolver<{ appRef: string }, StallScheduleView>;
   saturationAlarmWakeRoles: Resolver<{ appRef: string }, WakeRolesView>;
   appRoleLists: Resolver<{ appRef: string }, RoleListsView>;
   externalTasksReport: Resolver<{ appRef: string }, ExternalTasksReportView>;
-};
+}>()(agentTaskAlarmQueries, agentTaskMatchingQueries);
 type ExternalTasksReportView = { appId: string; exist: boolean | null; reportedAt: Date | null };
 /** #4937: the MCP report tool keeps the GraphQL argument names; it drops `session`. Exported to pin it (the tool is switched off). */
 export function mcpExternalTasksReportArgs(args: { session?: unknown; appRef: string; exist: boolean }): { appRef: string; exist: boolean } {

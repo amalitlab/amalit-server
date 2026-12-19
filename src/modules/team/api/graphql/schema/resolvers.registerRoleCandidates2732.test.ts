@@ -1,5 +1,5 @@
 /** #2732: one roster Agent membership batch, with revocation as a sole gate. */
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -9,8 +9,6 @@ import { requireReadableAgent } from '../../../../core/api/graphql/schema/resolv
 import { registerReadableAgents, type RosterGateAgent } from './registerReadableAgents2732.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 const M = resolvers.Mutation as any;
 let userId: string, appId: string, teamId: string, memoryId: string;
 const context = (client = db): Context => ({ db: client, userId, roles: ['READER'] });

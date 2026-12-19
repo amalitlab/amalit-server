@@ -13,13 +13,6 @@ import { applyPlatformVariables } from '../../../lib/personaDescription.js';
 import { agentPlatformValues } from '../../../lib/bootPrompt/variables.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
-
 const M = resolvers.Mutation as any;
 const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
 
@@ -30,7 +23,7 @@ describe('applyPlatformVariables', () => {
   const values = {
     'worker.name': 'Ada', 'worker.role': 'coordinator', 'agent.name': 'Coord',
     'worker.reportsTo.name': 'Bo', 'worker.signature': 'sig', 'worker.trailer': 'trl',
-    'worker.url': 'https://p/x', 'session.llmModel': 'm-1',
+    'worker.url': 'https://p/x', 'worker.memory': 'hrn:mem:acme.com:m', 'session.llmModel': 'm-1',
   };
 
   it('fills the whole closed set and leaves everything else as written', () => {
@@ -51,7 +44,7 @@ describe('one pass over the authored source (blind review P2-1, P3-1)', () => {
   const values = {
     'worker.name': 'Ada', 'worker.role': 'coordinator', 'agent.name': 'Actual Agent',
     'worker.reportsTo.name': '', 'worker.signature': '', 'worker.trailer': '',
-    'worker.url': '', 'session.llmModel': 'm-1',
+    'worker.url': '', 'worker.memory': '', 'session.llmModel': 'm-1',
   };
 
   it('a platform value holding a legacy or platform token stays literal, and legacy tokens bind nothing (#1772 step 3)', () => {
@@ -113,7 +106,9 @@ describe('composeWorkerPrompt — filled at each bind', () => {
     return role ? db.worker.update({ where: { id: w.id }, data: { role } }) : w;
   };
   const prompt = async (id: string, opts?: { llmModel?: string | null }) =>
-    (await composeWorkerPrompt(ctx(userId), await db.worker.findUniqueOrThrow({ where: { id } }), opts)).text;
+    (await composeWorkerPrompt(ctx(userId), await db.worker.findUniqueOrThrow({ where: { id } }), opts)).text
+      // #1620: the briefing always ends with the working-memory line, pinned in resolvers.workerMemory1620.test.ts.
+      ?.replace(/\n\n## Working memory\n[^\n]*$/, '');
 
   it('fills worker, agent, reports-to, url and the bind session model; signature and trailer carry their stored defaults', async () => {
     const boss = await cast('Bo');

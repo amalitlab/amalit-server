@@ -19,7 +19,6 @@ import { appRunMutations as M } from './resolvers.appRun.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const ENTRY = 'hrn:node:webhook-rotate-3511:knowledge:tasks:entry';
 

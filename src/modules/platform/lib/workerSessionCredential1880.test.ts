@@ -224,9 +224,9 @@ describe('#1880 S1: the end conditions (QMH)', () => {
     expect(await check(b.raw!)).toEqual({ live: false, reason: 'worker-retired' });
   });
 
-  it('stays live across a loss of App access undone before any check: the reading open as QNB, pinned as built', async () => {
-    // hrn:node:hadronmemory.com:hadron-dev-team-shared:questions:QNB: does a loss nobody saw end it for good? S1 builds
-    // reading A (judged at each presentation). If the answer is B, this pin changes on purpose.
+  it('judges only what a check can see: a raw membership write undone before any check, through no door, leaves it live', async () => {
+    // QNB is answered B: any loss ends it for good. The DOORS do that, in the transaction that takes the access away
+    // (workerSessionCredentialAccessLoss1880.test.ts). This write goes through none, so it pins the limit of the check.
     const { raw } = await bind();
     await db.orgMember.updateMany({ where: { organizationId: orgId, userId: holder.id }, data: { deletedAt: new Date() } });
     await db.orgMember.updateMany({ where: { organizationId: orgId, userId: holder.id }, data: { deletedAt: null } });

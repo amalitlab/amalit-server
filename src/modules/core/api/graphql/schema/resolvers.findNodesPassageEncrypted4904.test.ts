@@ -4,7 +4,7 @@
  * read the memory gets nothing.
  */
 import { randomUUID } from 'node:crypto';
-import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterAll } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
@@ -13,8 +13,6 @@ import { setEmbeddingClientForTests, resetEmbeddingClientForTests, type Embeddin
 import { embedNode } from '../../../jobs/embedNodes.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const DIM = 768;
 const stub: EmbeddingClient = {

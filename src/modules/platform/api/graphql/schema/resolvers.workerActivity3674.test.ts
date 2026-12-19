@@ -1,6 +1,6 @@
 /** #3674: a named worker read must not aggregate the other workers' session histories. */
 import { ApolloServer } from '@apollo/server';
-import { afterAll, beforeEach, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, expect, it } from 'vitest';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { workerActivitySql } from '../../../lib/workerActivity.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -9,7 +9,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 afterAll(() => server.stop());
 let appId: string, agentId: string, userId: string, outsiderId: string;
@@ -77,9 +76,9 @@ it('fresh reads see session model and ending changes, never cross-request cached
 it('prompt text remains re-fetchable and byte-exact after a newly served compile',async()=>{
   const query='query($r:ID!){worker(ref:$r){prompt}}';
   await serveAgentBootPrompt(db,agentId,'First {{worker.name}}.');
-  expect((await wire(query,{r:workers[0].id},observedContext().context)).worker.prompt).toBe('First Worker0.');
+  expect((await wire(query,{r:workers[0].id},observedContext().context)).worker.prompt.replace(/\n\n## Working memory\n[^\n]*$/, '')).toBe('First Worker0.');
   await serveAgentBootPrompt(db,agentId,'Second {{worker.name}}.');
-  expect((await wire(query,{r:workers[0].id},observedContext().context)).worker.prompt).toBe('Second Worker0.');
+  expect((await wire(query,{r:workers[0].id},observedContext().context)).worker.prompt.replace(/\n\n## Working memory\n[^\n]*$/, '')).toBe('Second Worker0.');
 });
 
 it("single-worker aliases and the roster cannot contaminate each other's caches",async()=>{

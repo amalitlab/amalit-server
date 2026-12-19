@@ -6,14 +6,11 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { compileBootPrompt } from './compileBootPrompt.js';
 import { resolveServedBootPrompt } from '../../../lib/bootPrompt/serve.js';
-import { resolveRegister } from '../../../../team/lib/resolveRegister.js';
+import { resolveRegister } from '../../../lib/resolveRegister.js';
 import { computeApprovalHash } from '../../../../core/lib/approvalHash.js';
 import { loadOfferedMemberRoles } from '../../../lib/memberRoles.js';
 import { lockAppInstallation, listUnfilteredAppInstallations, readInstallBootPrompt } from '../../../lib/appInstallations.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 const M = resolvers.Mutation as any;
 let user: { id: string },
   org: { id: string },

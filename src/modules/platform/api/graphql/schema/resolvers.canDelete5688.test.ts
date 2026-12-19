@@ -11,8 +11,6 @@ import { requireMemoryDeleteAccess } from '../../../../core/api/graphql/schema/r
 import { requireOwnerOrOrgRole } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { previewAppDeleteAuthority } from './appDeleteAccess.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 const memoryField = (resolvers.Memory as any).canDelete;
 const appField = (resolvers.App as any).canDelete;
 const context = (userId?: string, extra: object = {}) => ({ db, userId, roles: [], ...extra }) as Context;

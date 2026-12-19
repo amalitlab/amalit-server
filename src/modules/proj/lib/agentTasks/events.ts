@@ -343,6 +343,9 @@ export const RELAUNCH_STUCK_EVENT_TYPE = 'alarm.relaunch-stuck' as const;
 export const WAKE_CEILING_EVENT_TYPE = 'alarm.wake-ceiling' as const;
 export const WAKE_BUDGET_EVENT_TYPE = 'alarm.wake-budget' as const;
 
+/** #6366: the lapsed-host alarm's type, defined once here (no imports, so every reader of an alarm type can take it). */
+export const HOST_LAPSED_EVENT_TYPE = 'alarm.host-lapsed' as const;
+
 export const ALARM_EVENT_TYPES = [
   'stall.not-started',
   'stall.no-progress',
@@ -378,6 +381,9 @@ export const ALARM_EVENT_TYPES = [
   // #5900 (cor:agt:080:15, Decided): the App's daily wake budget was spent. Task-less and workerless; its chain lists the
   // workers of the App's `saturation_wake_roles` it woke at the raise. One per (App, UTC day), claimed on `app_wake_days`.
   WAKE_BUDGET_EVENT_TYPE,
+  // #6366 (Holger QGD A): a task held because its assignee's host lapsed or was removed. TASK-BOUND, with the assignee as its
+  // subject worker and the task's owner chain; its episode lives in `host_lapsed_episodes`, and its payload names the host.
+  HOST_LAPSED_EVENT_TYPE,
   // #4531 (cor:agt:050:34, Proposed): the whole team went dark. App-owned, task-less and workerless, with an empty chain; it
   // wakes nobody and cannot be acknowledged. Its episode lives in `team_dark_episodes`; its end is a `team.recovered` event.
   'team.dark',
@@ -440,6 +446,34 @@ export async function appendAlarmEvent(
     ON CONFLICT (app_id, task_id, type, episode_start) DO NOTHING
     RETURNING id`;
   return rows[0]?.id ?? null;
+}
+
+/**
+ * #6366 (Holger QGD A) — raise the lapsed-host alarm and open its episode, in the caller's transaction: the task-bound
+ * `alarm.host-lapsed` event, its `host_lapsed_episodes` row and the wake schedule (the nearest owner now; owner i falls due
+ * i windows later, cor:agt:050:19). One open episode per (task, host) is the partial unique index on `host_lapsed_episodes` (a
+ * second opener loses there and rolls back); the conflict clause below only covers the event's own key. The payload is closed words and ids: the host's id and the window, never its renameable label (cor:agt:050:11).
+ * Returns the alarm's id, or null when the episode already has its alarm. The caller (the host sweep,
+ * src/modules/team/lib/agentTasks/hostLapsed.ts) decided the trigger; this only writes.
+ */
+export async function appendHostLapsedAlarm(
+  tx: Prisma.TransactionClient,
+  a: { appId: string; taskId: string; workerId: string; hostId: string; chain: AlarmChain; windowMinutes: number; now: Date },
+): Promise<string | null> {
+  const eventId = generateId();
+  const payload: Prisma.InputJsonObject = { hostId: a.hostId, windowMinutes: a.windowMinutes };
+  const inserted = await tx.$queryRaw<{ id: string }[]>`
+    INSERT INTO agent_team_events (id, app_id, type, task_id, subject_worker_id, severity, chain, payload, created_at, episode_start)
+    VALUES (${eventId}, ${a.appId}, ${HOST_LAPSED_EVENT_TYPE}, ${a.taskId}, ${a.workerId}, 'alarm', ${JSON.stringify(a.chain.map(partyJson))}::jsonb,
+            ${JSON.stringify(payload)}::jsonb, ${toNaiveUtc(a.now)}::timestamp, ${toNaiveUtc(a.now)}::timestamp)
+    ON CONFLICT (app_id, task_id, type, episode_start) DO NOTHING
+    RETURNING id`;
+  if (inserted.length === 0) return null;
+  await tx.hostLapsedEpisode.create({ data: { id: generateId(), appId: a.appId, taskId: a.taskId, hostId: a.hostId, eventId, openedAt: a.now } });
+  await tx.agentTeamAlarmSchedule.createMany({
+    data: a.chain.map((_, i) => ({ eventId, chainIndex: i, dueAt: new Date(a.now.getTime() + i * a.windowMinutes * 60_000), wokenAt: i === 0 ? a.now : null })),
+  });
+  return eventId;
 }
 
 /**
@@ -644,11 +678,12 @@ export async function appendWorkerCastingEvent(
  */
 export const STAFFING_EVENT_TYPES = [
   'member.added', 'member.role-changed', 'member.removed', 'worker.cast', 'worker.retired', 'worker.deleted', 'worker.instruction-claimed',
+  'worker.renamed',
 ] as const;
 export type StaffingEventType = (typeof STAFFING_EVENT_TYPES)[number];
 
 /** The census treats these on the subject as bookkeeping, not use. Instruction-claim subjects occur for no-op retirement and delete previews (#3599). */
-export const SELF_BOOKKEEPING_EVENT_TYPES = ['worker.cast', 'worker.retired', 'worker.instruction-claimed'] as const;
+export const SELF_BOOKKEEPING_EVENT_TYPES = ['worker.cast', 'worker.retired', 'worker.renamed', 'worker.instruction-claimed'] as const;
 
 async function appendStaffingEvent(
   tx: Prisma.TransactionClient,
@@ -696,6 +731,17 @@ export async function appendWorkerCastEvent(
   await appendStaffingEvent(tx, {
     appId: args.appId, actor: args.actor, type: 'worker.cast', subjectWorkerId: args.workerId,
     payload: { workerId: args.workerId, agentId: args.agentId, role: args.role, reportsToWorkerId: args.reportsToWorkerId, ...instructionPayload(args.instruction) },
+  });
+}
+
+/** #1077: ids only (cor:agt:050:11): the two names are the `worker_names` rows the ids point at, never text in the event. */
+export async function appendWorkerRenamedEvent(
+  tx: Prisma.TransactionClient,
+  args: { appId: string; actor: EventActor; workerId: string; fromNameId: string; toNameId: string; instruction?: ActInstruction },
+): Promise<void> {
+  await appendStaffingEvent(tx, {
+    appId: args.appId, actor: args.actor, type: 'worker.renamed', subjectWorkerId: args.workerId,
+    payload: { fromNameId: args.fromNameId, toNameId: args.toNameId, ...instructionPayload(args.instruction) },
   });
 }
 

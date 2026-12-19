@@ -6,7 +6,7 @@
  * judgment `attachMemoryToApp` applies one memory at a time, so it can neither offer a memory attach refuses nor hide one
  * attach accepts (bar the two exclusions the door adds on purpose: class `app` per R3, and an existing link).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
@@ -17,10 +17,6 @@ import { getAccessibleMemoryIds, memoryIdsHeldIndependently, holdsContentReadInd
 import { LIST_PAGE_MAX } from '../../../../../shared/api/graphql/listTake.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 const M = resolvers.Mutation as any;

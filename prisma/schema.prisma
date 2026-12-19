@@ -1832,7 +1832,7 @@ model Edge {
   /// reference. Spec:
   /// `hadron-concept/spec-kits/specs/001-edge-condition-spec/spec.md`
   /// (sister repo). User docs:
-  /// https://docs.hadronmemory.com/reference/edge-conditions/.
+  /// the "Edge conditions" page of the reference.
   condition          Json?
   // Stable ordering hook (lower = earlier). Future agent-exceptions
   // feature uses this so handler edges can sit at the top of the
@@ -2874,7 +2874,7 @@ model HadronServer {
   /// The organization that owns/operates this server; NULL for the
   /// Baragaun SaaS server.
   organizationId  String?   @map("organization_id")
-  /// Base URL of this server (e.g. "https://server.hadrongraph.io").
+  /// Base URL of this server (e.g. "https://api.example.com").
   url             String
   /// Minimum level for ServerLogEntry records.
   logLevel        LogLevel  @default(ERROR) @map("log_level")
@@ -4381,6 +4381,7 @@ model App {
   saturationEpisodes      SaturationEpisode[]
   teamDarkEpisodes        TeamDarkEpisode[]
   hostDeliveryEpisodes    HostDeliveryEpisode[]
+  hostLapsedEpisodes      HostLapsedEpisode[]
   hostDeliveryAcks        HostDeliveryAck[]
   automationAdoptionEvents AutomationAdoptionEvent[]
   automationTeamSnapshotGrants AppAutomationTeamSnapshotGrant[]
@@ -4831,7 +4832,8 @@ model AppAgent {
 /// - `name` is unique per App, case-insensitively: the functional unique index `workers_app_name_uniq` on `(app_id,
 ///   lower(name))` in prisma/post-push.sql, which Prisma cannot express. The index is not filtered on retirement. A
 ///   name binds to one casting forever, because commit trailers and chat archives refer to it and a reused name would
-///   attribute old work to someone else.
+///   attribute old work to someone else. `renameWorker` changes the name; the names the worker had stay taken
+///   (`WorkerName`), and records stamped with an old name keep it.
 /// - `slug` is the last part of the worker's URN (`hrn:worker:<root>:<app-slug>:<slug>`). It is derived from the name
 ///   at cast and never changes. It is unique per App (`workers_app_slug_uniq`), and the mint tries `-2`, `-3` and so
 ///   on instead of refusing, so the name stays the only collision a caller can see.
@@ -4871,8 +4873,8 @@ model Worker {
   name              String
   /// #991 — the URN atom: `hrn:worker:<root>:<app-slug>:<slug>`. DERIVED from
   /// `name` at cast time (`deriveSlugFromName`, then `-2`/`-3`… until free in
-  /// the App) and permanent thereafter — there is no rename mutation, and the
-  /// name it was derived from is itself permanent (hrn:node:hadronmemory.com:specs:cor:agt:020:02).
+  /// the App) and permanent thereafter: a rename (#1077) changes `name` only, so
+  /// a published URN keeps resolving (hrn:node:hadronmemory.com:specs:cor:agt:020:02).
   ///
   /// This is a SECOND stored uniqueness (`workers_app_slug_uniq`), which
   /// hrn:node:hadronmemory.com:specs:cor:agt:020:02 otherwise forbids — the distinction that makes it legal is
@@ -4994,6 +4996,8 @@ model Worker {
   /// take the castings (and their worklog and handoff history) with them.
   heldBy               User?                     @relation("WorkerHolder", fields: [heldByUserId], references: [id], onDelete: SetNull)
   sessions             Session[]                 @relation("SessionWorker")
+  /// #1077 — every name this worker has had, the current one included.
+  names                WorkerName[]
   /// Spec 049 Phase 5 — register rows naming this Worker as the attendee.
   registerAttendeeOf   RegisterEntry[]           @relation("RegisterAttendeeWorker")
   readStates           ChannelReadState[]        @relation("ReadStateWorker")
@@ -5033,6 +5037,32 @@ model Worker {
   @@index([reportsToWorkerId])
   @@index([bootPromptNodeId])
   @@map("workers")
+}
+
+/// One name a Worker has had in its App: its current name, or one it gave up in a rename. A name binds to one casting
+/// forever, so a former name stays taken for every other worker, and the worker itself may take it back
+/// (hrn:node:hadronmemory.com:specs:cor:agt:020:02).
+///
+/// Relationships: belongs to a Worker, with the App it was cast in (one composite key, so the App is always the worker's
+/// own). Deleted with the worker, which happens only when a casting that did nothing is removed, or with its App.
+///
+/// Behaviour: written only by the triggers on `workers` (prisma/worker-name-invariants.sql), in the statement that sets
+/// the name, so a writer that knows nothing of this table still records it. Unique per App, case-insensitively
+/// (`worker_names_app_name_uniq`, a functional index Prisma cannot express); not filtered on retirement. One row per
+/// name: a change of case alone, or a return to an earlier name, updates the spelling of the row that is there.
+///
+/// Background: #1077.
+model WorkerName {
+  id        String   @id
+  appId     String   @map("app_id")
+  workerId  String   @map("worker_id")
+  name      String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  worker Worker @relation(fields: [workerId, appId], references: [id, appId], onDelete: Cascade)
+
+  @@index([workerId, appId])
+  @@map("worker_names")
 }
 
 /// An entry on an App's scope list for a memory, made with `attachMemoryToApp` (hrn:node:hadronmemory.com:specs:cor:dmo:060:20, "An attached memory").
@@ -5084,6 +5114,10 @@ model MemoryShare {
   granteeId String          @map("grantee_id")
   grantorId String          @map("grantor_id")
   role      MemoryShareRole
+  /// When the share ends (#6561, hrn:node:hadronmemory.com:specs:cor:dmo:060:08). NULL: it never ends. From this instant on
+  /// (the database clock, judged at read time on every door; no job removes the row) the grantee reads and writes nothing
+  /// through it. The row stays, so the owner still lists it, marked ended, and may renew or delete it.
+  endsAt    DateTime?       @map("ends_at")
   // Audit fields (no soft-delete). Revoke is a hard row delete (FR-022);
   // predicate lookups use `findUnique` on the composite PK.
   createdAt DateTime        @default(now()) @map("created_at")
@@ -6061,12 +6095,13 @@ model AppPiiAccessList {
 /// Relationships: joins App and User, one row per pair (the primary key), and is deleted with either.
 ///
 /// Behaviour:
-/// - Only a live member of the App's organization can be named (or, for a person-owned App, its owner), and the
-///   read asks the same question again: a row alone admits nobody who has left.
+/// - Only a live member of the App's organization can be named, or, for a person-owned App, its owner or a member of
+///   the App. The read asks the same question again: a row alone admits nobody who has left.
+/// - A reviewer reads nothing once the App is deleted or while it is uninstalled (PiiAccessAppOwner).
 /// - The whole set is replaced by one write, which also records a `REVIEWERS_CHANGE` row.
 /// - An account merge moves the row to the surviving account, as it moves the person's memberships.
 ///
-/// Background: #6321.
+/// Background: #6321, #6737.
 model AppSecurityReviewer {
   appId     String   @map("app_id")
   userId    String   @map("user_id")
@@ -6120,6 +6155,34 @@ model PiiAccessRecord {
   @@index([appId, seq], map: "pii_access_records_app_seq_idx")
   @@index([recordedAt], map: "pii_access_records_recorded_idx")
   @@map("pii_access_records")
+}
+
+/// Who owned a deleted App that has a personal-data access record, and its last name, so that the record can still be
+/// read: by a live ADMIN or OWNER of that organization, or by that person.
+///
+/// Relationships: none by foreign key. `appId`, `organizationId` and `ownerUserId` are plain values, because the row has
+/// to outlive the App: a new App under a deleted App's handle hard-deletes the old row.
+///
+/// Behaviour:
+/// - Written by a trigger when an App is first marked deleted and has rows in PiiAccessRecord
+///   (prisma/pii-access-app-owner-invariants.sql). Exactly one of `organizationId` and `ownerUserId` is set.
+/// - An account merge moves `ownerUserId` to the surviving account; erasing the account deletes the row.
+/// - The hourly sweep deletes it once the App has no PiiAccessRecord left.
+/// - An App deleted before this table existed has no row, and then nobody reads its record.
+///
+/// Background: #6737.
+model PiiAccessAppOwner {
+  appId          String   @id @map("app_id")
+  appName        String   @map("app_name")
+  organizationId String?  @map("organization_id")
+  ownerUserId    String?  @map("owner_user_id")
+  deletedAt      DateTime @map("deleted_at")
+  /// The order the Apps are listed in, and that list's page cursor.
+  seq            BigInt   @default(autoincrement())
+
+  @@index([organizationId])
+  @@index([ownerUserId])
+  @@map("pii_access_app_owners")
 }
 
 /// The recorded moment at which an App that had secret events was deleted. The one-year retention of that App's
@@ -7367,6 +7430,22 @@ model RegisterEntry {
 /// - One row per worker and channel, and per agent, App and channel (partial unique indexes in prisma/post-push.sql).
 ///   Muting is session state and has no column here.
 ///
+/// #7169: one row per way a live team-chat message can reach a watcher (its mention keys), so the wake engine finds each
+/// watcher's first mentions after its own position with an index range, never by walking the channel from the watcher
+/// furthest behind. Kept by triggers on `nodes` (prisma/chat-message-mention-key-invariants.sql), which every writer
+/// passes through; nothing writes it from code. The keys (`t:<token>`, `w:<workerId>`, `b:immediate`, `b:mention`) are
+/// defined there. No foreign keys, so a write to `nodes` that is not a chat message pays nothing for it.
+model ChatMessageMentionKey {
+  channelId String @map("channel_id")
+  key       String
+  seq       Int
+  nodeId    String @map("node_id")
+
+  @@id([channelId, key, seq, nodeId])
+  @@index([nodeId])
+  @@map("chat_message_mention_keys")
+}
+
 /// Rule: hrn:node:hadronmemory.com:specs:cor:dmo:090:06. Background: #2138, #2181. Background (history, not law): the
 /// Spec Kit spec 049.
 model ChannelReadState {
@@ -7986,8 +8065,9 @@ model AgentTask {
   /// waitingReason is not null, only on a started task, always with its end time (chk_agent_tasks_waiting_mark). The reason
   /// (<= 2,000 characters; never put into an event) and the end are set, renewed and cleared by the assignee or whoever may
   /// assign the task. waitingEndedAt is when the latest wait ended: a clear, or the task leaving `started` or losing its
-  /// assignee (trg_agent_tasks_waiting_mark_end), never later than the end time. While set and not past its end,
-  /// stall.no-progress skips the task; afterwards its window counts from waitingEndedAt or the passed end time.
+  /// assignee, and never later than the end time (#6590). Only the fallback trigger for a writer that does not know these
+  /// columns (trg_agent_tasks_waiting_mark_end) stores its own instant, even after the end time. While set and not past its
+  /// end, stall.no-progress skips the task; afterwards its window counts from waitingEndedAt or the passed end time.
   waitingReason        String?   @map("waiting_reason")
   waitingUntil         DateTime? @map("waiting_until")
   waitingEndedAt       DateTime? @map("waiting_ended_at")
@@ -8054,6 +8134,8 @@ model AgentTask {
   assigneeUser   User?               @relation("AgentTaskAssigneeUser", fields: [assigneeUserId], references: [id], onDelete: NoAction)
   /// #2022 — times stop signals kept this task from being assigned.
   stopHolds      AgentTaskStopHold[]
+  /// #6366: the periods this task was held because its worker's host lapsed.
+  hostLapsedEpisodes HostLapsedEpisode[]
 
   @@index([appId, status, priority, createdAt, id])
   @@unique([appId, handle])
@@ -8212,6 +8294,7 @@ model AgentTeamEvent {
   startFailingEpisode StartFailingEpisode?
   relaunchStuckEpisode RelaunchStuckEpisode?
   hostSweepEpisode HostSweepEpisode?
+  hostLapsedEpisode HostLapsedEpisode?
   saturationEpisode SaturationEpisode?
   teamDarkEpisode TeamDarkEpisode? @relation("TeamDarkRaised")
   teamDarkRecovered TeamDarkEpisode? @relation("TeamDarkRecovered")
@@ -8762,6 +8845,37 @@ model HostDeliveryEpisode {
 
   @@index([appId, endedAt])
   @@map("host_delivery_episodes")
+}
+
+/// #6366 (Holger QGD A) — one period during which a task's assignee worker could not be reached because the host it
+/// was on lapsed or was removed: the task is held (never reassigned), its owner chain is alarmed ONCE naming the host
+/// (`alarm.host-lapsed`), and, when the host registers again, the platform starts the worker again. Written by the host
+/// lapse sweep (src/modules/team/lib/agentTasks/hostLapsed.ts); `eventId` is the alarm, raised in the opening transaction.
+///
+/// Relationships: belongs to an App and to the Task, and is deleted with either. `hostId` is a plain value, as on
+/// HostRegistration.
+///
+/// Behaviour: at most one OPEN row per (task, host) (partial unique index, prisma/host-lapsed-invariants.sql). Ends
+/// (`endedAt`, with `endedReason`) when the task ends, is reassigned, its worker binds a session or becomes launchable
+/// through another live host, the host registers again (a removed host never ends this way), or its App is gone. The end
+/// takes the alarm out of effect (alarm wakes and the escalation read it).
+model HostLapsedEpisode {
+  id          String    @id @default(cuid())
+  appId       String    @map("app_id")
+  taskId      String    @map("task_id")
+  hostId      String    @map("host_id")
+  eventId     String    @unique @map("event_id")
+  openedAt    DateTime  @map("opened_at")
+  endedAt     DateTime? @map("ended_at")
+  endedReason String?   @map("ended_reason")
+
+  app   App            @relation(fields: [appId], references: [id], onDelete: Cascade)
+  task  AgentTask      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  event AgentTeamEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([appId, endedAt])
+  @@index([taskId])
+  @@map("host_lapsed_episodes")
 }
 
 /// #5735 — when a host last acknowledged a delivery, and since when the platform has watched it
@@ -9328,8 +9442,10 @@ model ResumeClaim {
 /// - Ending is final once recorded. The session's end revokes it in the same statement (a trigger on `sessions`),
 ///   whichever writer ends the session; a check that finds any other condition failed stamps `revokedAt` and
 ///   `revokedReason`. A change of hold or a withdrawn lineage ends it whether or not a check saw it (both are recorded
-///   at issue). A loss of the holder's App access, or an App uninstalled, is final once a check has seen it; a loss
-///   undone before any check is open (question QNB, hrn:node:hadronmemory.com:hadron-dev-team-shared:questions:QNB).
+///   at issue). So does a loss of the holder's App access, also one undone before any check (Holger,
+///   hrn:node:hadronmemory.com:hadron-dev-team-shared:questions:QNB, B): each door that takes access away, an uninstall
+///   included, ends it in its own transaction. After an account merge the merged-away person's is refused at its check,
+///   because the session moved to the survivor and the credential did not.
 /// - Rows are written once. The only state change is the one revocation (a trigger refuses every other).
 /// - Accepted nowhere yet (#1880 S1): no request authenticates with it, and it changes no caller's rights.
 ///

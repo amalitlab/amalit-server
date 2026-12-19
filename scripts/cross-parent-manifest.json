@@ -1,5 +1,9 @@
 {
   "nonEntityTypes": {
+    "MergeFieldOutcome": "value",
+    "MergeEntitlementOutcome": "value",
+    "MergePreviewBlocker": "value",
+    "MergeCredentialEffects": "value",
     "AgentTaskMatchFailure": "value",
     "PiiAccessListEntry": "value",
     "PiiAccessActor": "value",
@@ -139,6 +143,9 @@
     "AgentExtensionPage": "envelope",
     "LocSegmentsPage": "envelope",
     "LocSegment": "value",
+    "MatchPathsResult": "envelope",
+    "PathMatch": "value",
+    "PathMatchSkipped": "value",
     "AgentOfferSubject": "value",
     "AgentOfferReason": "value",
     "AgentOfferReadiness": "value",
@@ -211,6 +218,8 @@
     "SearchReplaceSkipCounts": "value",
     "SearchReplaceSkip": "value",
     "SearchReplaceResult": "envelope",
+    "UpdateNodesResult": "envelope",
+    "UpdateNodesEntry": "value",
     "UserMergeConsentRequest": "value",
     "UsageSummaryEntry": "value",
     "UsageActivityBucket": "value",
@@ -376,9 +385,9 @@
     },
     "AddMemoryMemberPayload.memoryMember": {
       "class": "parent-implies-child",
-      "audience": "the memory's member-owner (requireMemoryMemberOwner, rechecked in the transaction); MemoryMember.memory re-gated; user is a User under cor:acl:070",
+      "audience": "the memory's member-owner, or while it has no owner member its organization's OWNER (requireMemoryMemberManager, rechecked in the transaction; #801); MemoryMember.memory re-gated; user is a User under cor:acl:070",
       "resolver": "src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts::addMemoryMember",
-      "gate": "requireMemoryMemberOwner",
+      "gate": "requireMemoryMemberManager",
       "target": "MemoryMember"
     },
     "Agent.appAgents": {
@@ -423,6 +432,12 @@
       "gate": "resolveReadableAgentRef",
       "target": "AgentTickerTemplate"
     },
+    "AccountLoginPage.items": {
+      "class": "self-gated",
+      "resolver": "src/modules/team/api/graphql/schema/resolvers.accountLogin.ts::accountLogins",
+      "gate": "asSetupManager",
+      "target": "AccountLogin"
+    },
     "AgentExtensionPage.items": {
       "class": "self-gated",
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.agentExtendedBy.ts::resolveExtendedBy",
@@ -432,13 +447,13 @@
     "AgentImport.importedAgent": {
       "target": "Agent",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::readableNestedAgent",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::AgentImport.importedAgent",
       "gate": "readableNestedAgent"
     },
     "AgentImport.parentAgent": {
       "target": "Agent",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::readableNestedAgent",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::AgentImport.parentAgent",
       "gate": "readableNestedAgent"
     },
     "AgentListedProcess.node": {
@@ -460,7 +475,7 @@
     "AgentOrgGrant.agent": {
       "target": "Agent",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::readableNestedAgent",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::AgentOrgGrant.agent",
       "gate": "readableNestedAgent"
     },
     "AgentOrgGrant.organization": {
@@ -472,7 +487,7 @@
     "AgentSubscription.agent": {
       "target": "Agent",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::readableNestedAgent",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::AgentSubscription.agent",
       "gate": "readableNestedAgent"
     },
     "AgentSubscription.user": {
@@ -603,13 +618,13 @@
     "App.agent": {
       "target": "Agent",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::readableNestedAgent",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::App.agent",
       "gate": "readableNestedAgent"
     },
     "App.agents": {
       "target": "Agent",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::readableNestedAgent",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::App.agents",
       "gate": "readableNestedAgent"
     },
     "App.appAgents": {
@@ -662,6 +677,24 @@
       "audience": "Only an entry whose memory the viewer reads in their own right is listed by App.attachedMemories (holdsContentReadIndependently, per link); the field is that same row, so no entry names a memory its viewer cannot read.",
       "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::attachedMemories"
     },
+    "Memory.appLinksPage": {
+      "target": "MemoryAppLinksPage",
+      "class": "self-gated",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.memoryAppLinks.ts::memoryAppLinksPage",
+      "gate": "isLinkMemoryOrgAdmin"
+    },
+    "MemoryAppLinksPage.items": {
+      "target": "MemoryAppLink",
+      "class": "parent-implies-child",
+      "audience": "Rows exist only for a caller Memory.appLinksPage admits: the memory's strict owner (isLinkMemoryOwner) or, for a shared class, a live ADMIN/OWNER of its organization (isLinkMemoryOrgAdmin), the gate detachMemoryFromApp judges the memory side with; anyone else gets null.",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.memoryAppLinks.ts::memoryAppLinksPage"
+    },
+    "MemoryAppLink.app": {
+      "target": "App",
+      "class": "self-gated",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.memoryAppLinks.ts::memoryAppLinksPage",
+      "gate": "canReadApp"
+    },
     "App.selfJoin": {
       "target": "AppSelfJoin",
       "class": "self-gated",
@@ -671,7 +704,7 @@
     "AppAgent.agent": {
       "target": "Agent",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::readableNestedAgent",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::AppAgent.agent",
       "gate": "readableNestedAgent"
     },
     "AppAgent.app": {
@@ -935,8 +968,9 @@
     },
     "CompiledBootPrompt.node": {
       "target": "Node",
-      "class": "open",
-      "evidence": "Public #1734 known gap under cor:dmo:050:13: a platform admin compiling a user-owned Agent receives the node while the direct read refuses. Required manager/non-manager parity is pinned in src/modules/platform/api/graphql/schema/resolvers.compiledBootPrompt3238.test.ts; gap pin: src/modules/platform/api/graphql/schema/resolvers.compiledBootPrompt3238.test.ts::#1734 known gap: a platform admin receives the user-owned Agent compiled node while the direct read refuses. Keep open until #1734 lands and reclassifies this row."
+      "class": "parent-implies-child",
+      "audience": "whoever may compile the boot prompt (assertMayWriteBootPromptPointer): for an Agent, its managers (managesAgentDefinition: the owner of a person-owned Agent, a live ADMIN/OWNER of an org-owned Agent's organization), who read its system memory through definitionManagers.managed; #6715 removed the platform arm that compiled what the direct read refuses (the #1734 gap). Parity and the platform refusal are pinned in src/modules/platform/api/graphql/schema/resolvers.compiledBootPrompt3238.test.ts",
+      "resolver": "src/modules/platform/lib/bootPromptPointer.ts::assertMayWriteBootPromptPointer"
     },
     "ConnectionGrantsPage.items": {
       "class": "parent-implies-child",
@@ -982,6 +1016,18 @@
       "audience": "only the caller's own presets (userId = ctx.userId); non-users and impersonation get an empty page",
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.dashboard.ts::dashboardWidgetPresetsPage",
       "target": "DashboardWidgetPreset"
+    },
+    "MergeUsersPreview.source": {
+      "class": "parent-implies-child",
+      "audience": "returned only by mergeUsersPreview, to a live platform ADMIN/OWNER human who requested a proof both accounts approved; a platform admin may already read either User",
+      "resolver": "src/modules/auth/api/graphql/schema/resolvers.query.org.ts::mergeUsersPreview",
+      "target": "User"
+    },
+    "MergeUsersPreview.target": {
+      "class": "parent-implies-child",
+      "audience": "returned only by mergeUsersPreview, to a live platform ADMIN/OWNER human who requested a proof both accounts approved; a platform admin may already read either User",
+      "resolver": "src/modules/auth/api/graphql/schema/resolvers.query.org.ts::mergeUsersPreview",
+      "target": "User"
     },
     "Question.answer": {
       "class": "parent-implies-child",
@@ -1345,6 +1391,13 @@
       "gate": "createApp",
       "target": "App"
     },
+    "ReinstallAppWithGrantReportPayload.app": {
+      "class": "parent-implies-child",
+      "audience": "callers authorized by the existing reinstallApp gate (the App's owner, an org ADMIN, or a platform admin on a person's App: requireAppLifecycleAccess); the payload returns that same App, and a platform admin reads nothing through it that the App's own field gates do not already give them",
+      "resolver": "src/modules/platform/api/graphql/schema/appInstallState.ts::reinstallAppWithGrantReport",
+      "gate": "requireAppLifecycleAccess",
+      "target": "App"
+    },
     "AddAgentToAppWithGrantReportPayload.app": {
       "class": "parent-implies-child",
       "audience": "callers authorized by the existing addAgentToApp mutation; the payload returns that same mutation result",
@@ -1423,6 +1476,12 @@
       "resolver": "src/modules/core/api/graphql/schema/resolvers.memoryConfig.ts::config",
       "gate": "canManageMemoryConfig",
       "target": "MemoryConfig"
+    },
+    "Memory.vectorIndex": {
+      "class": "self-gated",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.memoryVectorIndex.ts::vectorIndex",
+      "gate": "canManageMemoryConfig",
+      "target": "MemoryVectorIndex"
     },
     "Memory.members": {
       "class": "parent-implies-child",
@@ -1509,6 +1568,12 @@
       "audience": "managers of the template's owner (platform admin, org ADMIN, the user, App ADMIN); list applies manageableWhere, memoryConfigTemplate applies managedTemplate; the two match",
       "resolver": "src/modules/core/api/graphql/schema/resolvers.memoryConfigTemplate.ts::manageableWhere",
       "target": "MemoryConfigTemplate"
+    },
+    "MemoryMembersPage.items": {
+      "class": "parent-implies-child",
+      "audience": "exactly the Memory.members audience (canListMemoryMembers, shared with Memory.members); each row is the MemoryMember of the memory the page was admitted for; MemoryMember.memory re-gated, user per cor:acl:070",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.query.memory.ts::memoryMembers",
+      "target": "MemoryMember"
     },
     "MemoryMember.memory": {
       "target": "Memory",
@@ -1925,12 +1990,12 @@
     },
     "RecoveryGraphEdge.source": {
       "class": "child-gated",
-      "test": "src/modules/core/api/graphql/schema/resolvers.recovery2175.test.ts::keeps an unreadable or unrecoverable endpoint absent with and without edgeIds",
+      "test": "src/tools/gh/test/integration/resolvers.recovery2175.test.ts::keeps an unreadable or unrecoverable endpoint absent with and without edgeIds",
       "target": "RecoveryEndpoint"
     },
     "RecoveryGraphEdge.target": {
       "class": "child-gated",
-      "test": "src/modules/core/api/graphql/schema/resolvers.recovery2175.test.ts::keeps an unreadable or unrecoverable endpoint absent with and without edgeIds",
+      "test": "src/tools/gh/test/integration/resolvers.recovery2175.test.ts::keeps an unreadable or unrecoverable endpoint absent with and without edgeIds",
       "target": "RecoveryEndpoint"
     },
     "RecoveryNodesPage.items": {
@@ -2073,10 +2138,17 @@
     },
     "PiiAccessRecordsPage.items": {
       "class": "parent-implies-child",
-      "audience": "whoever manages the App and its named, still eligible security reviewers, each as a person: Query.piiAccessRecords refuses everyone else, a recorded person, a worker session, an App key, an impersonated session and a run included; an actor is an id, a name and whether the account is gone",
+      "audience": "whoever manages the live App and its named, still eligible security reviewers, each as a person; of a deleted or uninstalled App, by id, only a live ADMIN or OWNER of its organization or the person who owned it: Query.piiAccessRecords refuses everyone else, a recorded person, a worker session, an App key, an impersonated session and a run included; an actor is an id, a name the caller may see and whether the account is gone",
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.piiAccess.ts::piiAccessRecords",
-      "gate": "requireLogReader",
+      "gate": "requireRecordReader",
       "target": "PiiAccessRecord"
+    },
+    "DeletedAppsWithPiiAccessRecordPage.items": {
+      "class": "parent-implies-child",
+      "audience": "the caller's own deleted Apps only, as a person: those of the organizations they are a live ADMIN or OWNER of, and those they owned; an App's id, last name and deletion time, and nothing else of it",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.piiAccess.ts::deletedAppsWithPiiAccessRecord",
+      "gate": "administeredOrgIds",
+      "target": "DeletedAppWithPiiAccessRecord"
     },
     "SecretEventsPage.items": {
       "class": "parent-implies-child",
@@ -2322,9 +2394,9 @@
     },
     "UpdateMemoryMemberRolePayload.memoryMember": {
       "class": "parent-implies-child",
-      "audience": "the memory's member-owner (requireMemoryMemberOwner); same row and field gating as addMemoryMember",
+      "audience": "the memory's member-owner, or while it has no owner member its organization's OWNER (requireMemoryMemberManager); same row and field gating as addMemoryMember",
       "resolver": "src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts::updateMemoryMemberRole",
-      "gate": "requireMemoryMemberOwner",
+      "gate": "requireMemoryMemberManager",
       "target": "MemoryMember"
     },
     "UpdateMemoryShareRolePayload.memoryShare": {

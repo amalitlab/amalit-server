@@ -2,16 +2,12 @@
  * #2047 PR-C (cor:dmo:150:07, cor:dmo:060:04): automatic cap-pruning never removes the compiled revision an OPEN
  * session or an unfinished run was served. Once the owner has ended it is an ordinary revision again.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { revisionsExemptFromPruning } from './nodeRevisionSnapshot.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 let admin: { id: string };
 let memory: { id: string };

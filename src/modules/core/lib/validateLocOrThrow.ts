@@ -4,8 +4,7 @@ import { InvalidLocError, validateLoc } from './validateLoc.js';
 /**
  * #4461 — the cap on a loc's TOTAL length, in characters, on a write.
  * `validateLoc` caps each atom at 64 but not the whole, so a loc of many valid
- * atoms was accepted at any size. PROVISIONAL value: the cor:api Rule that
- * fixes it (precondition 1 of the #4461 gate) names the number; change it here.
+ * atoms was accepted at any size. cor:api:090:05 fixes the total limit at 512.
  */
 export const LOC_MAX_TOTAL_LENGTH = 512;
 
@@ -15,8 +14,7 @@ export const LOC_MAX_TOTAL_LENGTH = 512;
  * caller sent) and `extensions.reason` (`empty` | `invalid-charset` |
  * `too-long`), and NEVER the offending value: not in the message, not in
  * `extensions`. The caller's own input is not a leak, but echoing it returns an
- * unbounded string twice into responses and logs (cor:api:090:05's Proposed
- * direction; #4106).
+ * unbounded string twice into responses and logs (cor:api:090:05; #4106).
  *
  * Replaces ten hand-written try/catch wraps that answered two shapes
  * (`InvalidLocError` with `loc`/`segment` extensions, and `BAD_USER_INPUT` with

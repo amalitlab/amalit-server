@@ -20,11 +20,10 @@ import { joinHostForKey } from '../../../test/agentTeamHost.js';
 import { dropTestActions, insertGrant, seedWorld, type World } from '../../../../platform/lib/grants/grantFixtures3668.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { deploymentSchema } from '../../../../../composition/api/graphql/schema/deploymentSchema.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { settleSigningFieldUse, signingFieldReadCall } from '../../../../core/api/graphql/schema/signingKeyUse5815.js';
 import { signingFieldUsePlugin } from '../../../../core/api/graphql/signingFieldUsePlugin.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;
@@ -241,6 +240,16 @@ describe('#6147 one operation, one row, whichever of a signing field and a signi
   });
   const refusedField = (c: Context) => signingFieldReadCall(c, async () => { throw Object.assign(new Error('x'), { extensions: { code: 'FORBIDDEN' } }); });
   it('a refused field alone keeps its refusal code, written at the end', async () => { expect(await ops([refusedField])).toEqual([['read', null, 'FORBIDDEN']]); });
+  it('#6636: a failed record write is logged once, by the record helper, not again by the settlement', async () => {
+    const c = keyCtx(hostKey);
+    await field(c);
+    const create = vi.spyOn(db.hostKeyUse, 'create').mockRejectedValueOnce(new Error('write failed'));
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await settleSigningFieldUse(c);
+    expect(logged.mock.calls.map((call) => call[0])).toEqual(['[host-key] recording a use failed:']);
+    create.mockRestore();
+    logged.mockRestore();
+  });
   it('a refused field then a door: the door row only', async () => { expect(await ops([refusedField, readDoor])).toEqual([['read', 1, null]]); });
   it('two fields of one operation are one row: the first field\'s outcome stands', async () => { expect(await ops([field, refusedField])).toEqual([['read', null, null]]); });
   it('a door then a refused field: the door row only', async () => { expect(await ops([readDoor, refusedField])).toEqual([['read', 1, null]]); });

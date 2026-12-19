@@ -138,3 +138,18 @@ describe.each(['personal', 'private'] as const)('#6413: the owner\'s %s asset in
     }
   });
 });
+
+// #6661: as built, not ruled (cor:dmo:060:15). Its Proposed clause says the switch may be set in an encrypted memory
+// and has no effect there; the server refuses it instead. If that clause is confirmed, this pin has to change.
+// An encrypted memory gets no admission, so the code rests on the owner's explicit-reference read alone.
+it('#6661: the owner\'s asset in an encrypted private memory is PERMISSION_DENIED with another App selected too', async () => {
+  const id = await ownedAsset('private', false);
+  const { memoryId } = await db.asset.findUniqueOrThrow({ where: { id } });
+  await db.memory.update({ where: { id: memoryId! }, data: { isEncrypted: true } });
+  for (const appId of [appA.id, appB.id]) {
+    await expect(viaGraphql({ ...OWNER_CREDENTIALS['sign-in'](), appId }, id, true))
+      .rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+  }
+  expect(await flagOf(id)).toBe(false);
+  expect(await auditCount(id)).toBe(0);
+});

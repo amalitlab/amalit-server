@@ -8,7 +8,7 @@ import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { formatGraphQLError as formatError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError as formatError } from '../../../../core/api/graphql/formatError.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { resolveAppRefConcealed } from '../../../lib/auth/workerRead.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';

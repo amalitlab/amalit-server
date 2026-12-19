@@ -14,10 +14,6 @@ import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import * as questionsModule from './resolvers.questions.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 let admin: { id: string };
 let writer: { id: string };
 let holger: { id: string };
@@ -259,7 +255,7 @@ describe('#4428 acceptance 6: answered', () => {
     // Applied to the evaluated state, not a hint: a forged `answered` property changes nothing.
     await db.$executeRaw`UPDATE nodes SET properties = jsonb_set(properties, '{answered}', 'true') WHERE id = ${open.row.id}`;
     expect(idSet(await Q.questions(null, { appRef: app.id, answered: false }, as(reader.id)))).toEqual(idSet(no));
-  });
+  }, 20_000); // about nine sequential writes over six questions: 5-7 s alone on a loaded host (#6658)
 });
 
 describe('#4428 acceptances 7-8: the asker pull', () => {

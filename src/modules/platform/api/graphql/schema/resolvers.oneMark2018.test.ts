@@ -25,7 +25,6 @@ import { recordMentionsWorker } from '../../../lib/mentionsReadResolution.js';
 import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
 import { joinHostForKey } from '../../../../team/test/agentTeamHost.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 // Rollback pin: a read-position write that fails after delivered was raised must leave both marks where they were.
 const failRead = vi.hoisted(() => ({ on: false }));

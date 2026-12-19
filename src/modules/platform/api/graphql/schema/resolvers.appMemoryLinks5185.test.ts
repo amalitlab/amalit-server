@@ -23,10 +23,6 @@ import { waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js
 import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../lib/grants/grantFixtures3668.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 const M = resolvers.Mutation as any;
 
 let org: { id: string; urn: string };

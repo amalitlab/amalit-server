@@ -12,7 +12,7 @@ import { db } from '../../shared/integrations/db/client.js';
 import { dbClientNeeds } from '../../shared/integrations/db/needs.js';
 import { generateId } from '../../shared/lib/id.js';
 import { cleanDb } from '../../shared/test/helpers.js';
-import { formatGraphQLError } from '../api/graphql/formatError.js';
+import { formatGraphQLError } from '../../modules/core/api/graphql/formatError.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 import { provideDbClientNeeds } from '../hooks.js';

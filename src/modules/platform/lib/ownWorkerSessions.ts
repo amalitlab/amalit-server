@@ -24,7 +24,7 @@ import type { AuthorityAnchor } from '../../auth/lib/auth/authorityAnchors.js';
 import { resolveAppRef } from './entityRef/appRef.js';
 import { AppNotFoundError } from '../../../shared/lib/entityRef/errors.js';
 import { resolveChannelRefId } from './entityRef/channelRef.js';
-import { resolveRegister } from '../../team/lib/resolveRegister.js';
+import { resolveRegister } from './resolveRegister.js';
 import { advanceReadState, diagnoseNoStamp, readStateIncarnations, recordCheckMiss, stampChannelCheck } from './channelReadState.js';
 import { raiseDeliveryMark, raiseReadIfMentionOnly } from './workerMarks.js';
 import { mentionsWorkerOf } from './mentionsReadResolution.js';

@@ -41,14 +41,11 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { encryptWithSecret } from '../../../test/encryptMemoryWithSecret.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
   syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
 }));
@@ -105,7 +102,6 @@ const RENAMED: Array<[string, string[]]> = [
   ['createUserInvitation', ['orgId']],
   // D — agent
   ['startChat', ['agentId']],
-  ['updateAgentAIConfig', ['agentId']],
   ['clearAgentAIConfig', ['agentId']],
   ['createRevision', ['agentId']],
   ['publishRevision', ['agentId']],
@@ -549,11 +545,11 @@ describe('#4142 S6 chunk D — agent mutations', () => {
     }
   });
 
-  it('updateAgentAIConfig and clearAgentAIConfig accept agentRef as PK and as URN', async () => {
+  it('createAiServiceConfig and clearAgentAIConfig accept agentRef as PK and as URN', async () => {
     for (const ref of [agent.id, agent.urn]) {
       const set = await ask(
         adminCtx(),
-        `mutation($ref: ID!) { updateAgentAIConfig(agentRef: $ref, provider: "anthropic", apiKey: "sk-probe", model: "m") { id } }`,
+        `mutation($ref: ID!) { createAiServiceConfig(ownerType: AGENT, ownerRef: $ref, name: "default", provider: "anthropic", apiKey: "sk-probe", model: "m") { id } }`,
         { ref },
       );
       expect(set.error).toBeNull();
