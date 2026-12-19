@@ -1,20 +1,23 @@
 /**
  * 033-rag-vector-retrieval — embedding client.
  *
- * v1 uses a single platform-fixed, self-hosted embedding model
- * (`nomic-embed-text-v1.5`, 768-dim) reached at a configurable endpoint.
- * Two backends are supported:
+ * v1 uses a single platform-fixed, self-hosted 768-dim embedding model reached
+ * at a configurable endpoint. The model is configuration (`EMBEDDING_MODEL`):
+ * `nomic-embed-text` (nomic-embed-text-v1.5, served by Ollama) is the LOCAL
+ * default, and each deployment sets its own backend and model. Two backends are
+ * supported:
  *
- *   - **HTTP** ({@link HttpEmbeddingClient}) — used in development against
- *     Ollama `/api/embed`. Also serves any HF TEI / vLLM endpoint that
- *     exposes either the Ollama or OpenAI response shape.
+ *   - **HTTP** ({@link HttpEmbeddingClient}) — the default; used in development
+ *     against Ollama `/api/embed`. Also serves any HF TEI / vLLM endpoint that
+ *     exposes either the Ollama or OpenAI response shape, which is how a
+ *     deployment reaches its own model.
  *   - **AWS SageMaker Real-Time Inference** ({@link SageMakerEmbeddingClient}
- *     in `./client-sagemaker.ts`) — the production path; hosts nomic on a
- *     SageMaker endpoint via the HuggingFace TEI container. AWS-tenant
+ *     in `./client-sagemaker.ts`) — hosts a model on a SageMaker
+ *     endpoint via the HuggingFace TEI container. AWS-tenant
  *     compute, so no plaintext leaves Hadron infrastructure (privacy
  *     posture, FR-026).
  *
- * nomic requires task-instruction prefixes — `search_document:` for indexed
+ * The nomic family (nomic-embed-text, modernbert-embed-base) requires task-instruction prefixes — `search_document:` for indexed
  * documents, `search_query:` for queries (D-R1). Getting this wrong silently
  * degrades recall, so every client implementation applies it via
  * {@link applyNomicPrefix} (never the call site).
@@ -26,7 +29,7 @@ export interface EmbeddingClient {
   /** One vector per input, each of length `dim`. Applies the nomic prefix. */
   embed(texts: string[], purpose: EmbedPurpose): Promise<number[][]>;
   readonly provider: string; // e.g. "local" / "aws-sagemaker" (stored per vector)
-  readonly model: string; // e.g. "nomic-embed-text-v1.5" (stored per vector, FR-014)
+  readonly model: string; // the served model id, e.g. "nomic-embed-text" locally (stored per vector, FR-014)
   readonly dim: number; // 768; MUST equal the pgvector column dimension
 }
 
