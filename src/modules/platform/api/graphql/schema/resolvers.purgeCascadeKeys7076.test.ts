@@ -132,8 +132,10 @@ interface Removes {
 }
 /** A row through this key that must refuse the purge with `blocker`. */
 interface Blocks { blocks: PurgeBlockerKind; table: string; key: string; plant: Plant; via?: string }
-/** No row is reachable through this key alone: `invariant` forbids it, and the case of `coveredBy` plants the row. */
-/** The database refuses a row reachable through this key alone: `attempt` tries to write one. */
+/**
+ * The database refuses a row reachable through this key alone: `attempt` tries to write one, and `refusal` is the
+ * invariant's own message. The case of `coveredBy` plants the row.
+ */
 interface Unreachable { unreachableAlone: string; coveredBy: string; attempt: (t: Tomb, live: Live) => Promise<unknown>; refusal: RegExp }
 type KeyCase = Removes | Blocks | Unreachable;
 
@@ -557,9 +559,11 @@ beforeEach(async () => {
 
 const label = (c: Removes | Blocks) => (c.via ? ` (${c.via})` : '');
 type PurgeRefused = { extensions: { code: string; refused: Array<{ blockers: Count[] }> } };
+/** A row's state: 'gone' (hard-deleted), its soft-delete time, or 'live'. Three distinct answers, so a delete shows. */
+const rowState = (row: { deletedAt: Date | null } | null) => (row ? (row.deletedAt?.toISOString() ?? 'live') : 'gone');
 const liveState = async (live: Live) => ({
-  agent: (await db.agent.findUnique({ where: { id: live.agentId }, select: { deletedAt: true } }))?.deletedAt ?? 'gone',
-  memory: (await db.memory.findUnique({ where: { id: live.memoryId }, select: { deletedAt: true } }))?.deletedAt ?? 'gone',
+  agent: rowState(await db.agent.findUnique({ where: { id: live.agentId }, select: { deletedAt: true } })),
+  memory: rowState(await db.memory.findUnique({ where: { id: live.memoryId }, select: { deletedAt: true } })),
   nodes: await db.node.count({ where: { memoryId: live.memoryId } }),
 });
 
@@ -600,6 +604,7 @@ describe('#7076: each cascade key answers as AGENT_PURGE_CASCADE_KEYS says, on a
             expect(moved, `only ${kind} moves, by the planted rows`).toEqual({ ...c.alsoMoves, [kind]: planted.length });
           }
           const liveBefore = await liveState(live);
+          expect(liveBefore, 'the live Agent and its memory are live before the apply').toMatchObject({ agent: 'live', memory: 'live' });
           const applied = await purge([t.id], true);
           expect(await present(c.table, c.key, planted), 'the apply deleted every planted row').toEqual([]);
           expect(await liveState(live), 'the live Agent, its memory and its nodes are untouched').toEqual(liveBefore);
