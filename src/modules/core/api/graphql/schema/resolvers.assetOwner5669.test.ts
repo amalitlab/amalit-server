@@ -15,7 +15,6 @@ vi.mock('../../../integrations/objectstore/index.js', async (importOriginal) => 
   headObject: vi.fn().mockResolvedValue({ exists: true }),
   getObjectStoreBucket: vi.fn().mockReturnValue('test-bucket'),
 }));
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let ownerId: string, appId: string, memoryId: string, memoryUrn: string, assetId: string;
 beforeEach(async () => {

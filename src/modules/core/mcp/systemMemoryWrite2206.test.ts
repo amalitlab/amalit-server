@@ -7,7 +7,7 @@
  *    is written; the carriers that move or reveal content (move, merge, search-replace) still answer NOT_FOUND.
  * App participation, runs, App keys and impersonation never gain the write; install memories keep their own audience.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../shared/test/helpers.js';
@@ -22,8 +22,6 @@ import { requireMemoryWriteAccess } from '../api/graphql/schema/resolvers.helper
 import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
 import { lockAuthorityAnchors } from '../../auth/lib/auth/authorityAnchors.js';
 import { waitForLockWaitersOfType } from '../../../shared/test/lockWait.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const SECRET = { content: 'SECRET-BODY', abstract: 'SECRET-ABS', data: { secret: 'SECRET-DATA' }, tags: ['secret-tag'] };

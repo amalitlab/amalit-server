@@ -32,7 +32,7 @@ const FILES = [
   ...walk('src/modules/core/lib/includes'),
   'src/modules/platform/lib/secrets/readClientReveal.ts',
   'src/modules/auth/lib/auth/runPrincipal.ts',
-  'src/modules/proj/lib/auth/runTeamRead.ts',
+  'src/modules/platform/lib/auth/runTeamRead.ts',
 ];
 
 /** A read of a run's, mint argument's or parent run's nullable organization id. */
@@ -53,7 +53,7 @@ const ALLOW: Array<{ file: string; line: string; reason: string }> = [
     reason: 'A re-read of the SAME App row compared with itself on both owner columns (change detection, not a match across two owners); the owner XOR CHECK rules out a row with neither.',
   },
   {
-    file: 'src/modules/proj/lib/auth/runTeamRead.ts',
+    file: 'src/modules/platform/lib/auth/runTeamRead.ts',
     line: "app.organizationId === run!.organization_id) && run!.organization_id === ctx.organizationId",
     reason: 'Unchanged and pinned (issue Q6, a follow-up): the line before refuses a principal with no organization, so a person\'s run never reaches this comparison.',
   },

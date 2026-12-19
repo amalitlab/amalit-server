@@ -4,7 +4,7 @@
  * that host registered with Kit and the `worker.reset-context` capability. Kit has one open session. The Agent has
  * `resetContextAfterTask` on unless a test turns it off.
  *
- * Callers mock `writeNodeToGit` and the bus themselves (vi.mock is hoisted per test file).
+ * Callers mock the bus themselves (vi.mock is hoisted per test file).
  */
 
 import { expect } from 'vitest';

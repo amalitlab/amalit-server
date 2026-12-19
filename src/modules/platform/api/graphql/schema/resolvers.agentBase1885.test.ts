@@ -12,7 +12,7 @@
  * resolver, and serializes two changes that would together close a cycle.
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import pg from 'pg';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -20,13 +20,6 @@ import { cleanDb, createDbAgentOrgGrant, createDbAgentSubscription } from '../..
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { writeAgentBase } from '../../../lib/agentBase.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 const setBase = (ref: string, baseRef: string | null, c: Context) =>
   resolvers.Mutation.setAgentBase({}, { ref, baseRef }, c);

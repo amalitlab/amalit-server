@@ -6,19 +6,12 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
  * #4290 / #4543 fixed the header lines; this pins the rows, and pins the `active memory:` name, whose wrap #4543 added
  * without a pin.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 /** A line break of every kind the renderer must flatten: LF, CRLF, U+2028, U+2029. */
 const FORGE = (label: string) =>

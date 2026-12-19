@@ -42,8 +42,8 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
     operation: ['write', 'read', 'record'],
     effect: 'widens',
     manages: async ({ db, caller, memoryId }) => (await definitions()).canManageAgentSystemMemory(db, caller, memoryId),
-    managed: async ({ db, userId, onlyMemoryId, restrictToOrgId }) =>
-      (await definitions()).getManagedSystemMemoryIds(db, userId, onlyMemoryId, restrictToOrgId),
+    managed: async ({ db, userId, onlyMemoryId, restrictToOrgId, memberships }) =>
+      (await definitions()).getManagedSystemMemoryIds(db, userId, onlyMemoryId, restrictToOrgId, memberships),
     definitions: async ({ db, memoryIds }) => (await definitions()).liveAgentDefinitionIds(db, memoryIds),
   },
   strictOwnerHold: {

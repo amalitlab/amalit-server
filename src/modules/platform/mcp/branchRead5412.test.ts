@@ -14,10 +14,6 @@ import { EXPLICIT_REF, canReadMemory } from '../../core/mcp/access-control.js';
 import { mcpNodeBranchScopes } from '../../core/mcp/branchRead.js';
 import { emitNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 const call = (tool: string, args: Record<string, unknown>) => createTestableMcpServer(keyAuth()).callToolText(tool, args);
 
 const node = (memoryId: string, loc: string, content?: string) => fixtureNode(memoryId, loc, content, `n-${loc}`);

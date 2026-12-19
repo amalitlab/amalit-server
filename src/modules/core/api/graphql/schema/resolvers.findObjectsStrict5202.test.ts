@@ -7,15 +7,13 @@
  * 3. the query's own refusal comes first: a query that is over a cap in the predicate actually compiled (`match` AND `where`) and
  *    that also names an undeclared field answers BAD_USER_INPUT, not FIELD_NOT_DECLARED.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WHERE_MAX_DEPTH, WHERE_MAX_LEAVES } from '../../../lib/retrieval/nodeWhere.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const Q = (): any => resolvers.Query as any;
 const M = (): any => resolvers.Mutation as any;

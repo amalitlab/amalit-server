@@ -4,7 +4,7 @@
  * a real startChat under a seed App, reshaped to the row the retired no-App route wrote (#5394); the platform admins are REAL
  * user rows, since a context-only role gives a false null.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { cleanDb, chatNodeByLocOrThrow } from '../../../../../shared/test/helpers.js';
@@ -16,9 +16,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { getAccessibleMemoryIds, requireMemoryWriteAccess } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { foreignIdentityScopedMemoryFilter } from '../../../../core/lib/auth/memoryOwnership.js';
 import { isForeignUserHolding, isUserHolding } from '../../../../core/lib/auth/userHolding.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;

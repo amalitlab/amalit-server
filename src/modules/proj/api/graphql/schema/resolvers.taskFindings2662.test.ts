@@ -1,5 +1,5 @@
 /** #2662, cor:agt:050:30 / ruling0013A: immutable findings, shape only; events count, never text. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
 import { readFileSync } from 'node:fs';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -7,7 +7,6 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const R = resolvers as any, M = R.Mutation;
 let app: any, owner: any, assignee: any, task: any;
 const ctx = (userId = assignee.id) => ({ db, userId, roles: ['READER'] });

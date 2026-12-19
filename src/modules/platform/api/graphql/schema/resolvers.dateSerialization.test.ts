@@ -42,9 +42,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { dateTimeScalar } from '../../../../../shared/api/graphql/schema/dateTimeScalar.js';
 import { testRunAgentId } from '../../../test/runAgent.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({
   getBusClient: vi.fn(async () => null),
 }));

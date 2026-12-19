@@ -1420,6 +1420,24 @@
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
+      "name": "hadron_chat_message_mention_key",
+      "kind": "function",
+      "file": "chat-message-mention-key-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "hadron_chat_message_mention_keys_of",
+      "kind": "function",
+      "file": "chat-message-mention-key-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "hadron_chat_message_mention_keys_write",
+      "kind": "function",
+      "file": "chat-message-mention-key-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "hadron_check_comment_node",
       "kind": "function",
       "file": "comment-invariants.sql",
@@ -2215,6 +2233,12 @@
       "name": "agent_team_alarm_schedule_open_due_idx",
       "kind": "index",
       "file": "agent-task-stall-invariants.sql",
+      "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "agent_team_events_counted_assignment_idx",
+      "kind": "index",
+      "file": "post-push.sql",
       "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {
@@ -3235,6 +3259,24 @@
       "name": "nodes.boot_prompt_part_type",
       "kind": "trigger",
       "file": "boot-prompt-part-type-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "nodes.chat_message_mention_keys_delete",
+      "kind": "trigger",
+      "file": "chat-message-mention-key-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "nodes.chat_message_mention_keys_insert",
+      "kind": "trigger",
+      "file": "chat-message-mention-key-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "nodes.chat_message_mention_keys_update",
+      "kind": "trigger",
+      "file": "chat-message-mention-key-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {

@@ -15,7 +15,6 @@ import { answerStartSessionWriteFaults } from './resolvers.mutation.session.js';
 import { hashAppKey, APP_KEY_PREFIX } from '../../../../auth/middleware/auth.js';
 import { randomBytes } from 'node:crypto';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;
