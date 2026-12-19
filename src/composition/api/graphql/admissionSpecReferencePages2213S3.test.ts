@@ -8,7 +8,7 @@
  *   - zero, null and omitted agree with pageArgs
  *   - drift guard: the cost admission charges equals the cost derived from the resolver's own `pageArgs`
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { buildSchema, parse } from 'graphql';
@@ -22,10 +22,6 @@ import { pageArgs } from '../../../modules/core/api/graphql/schema/resolvers.hel
 import { hadronListEstimator } from './admissionComplexity.js';
 import { resolvers } from './schema/resolvers.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../test/startServerFixture.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 let draftId: string;
 let key: string;

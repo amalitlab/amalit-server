@@ -15,10 +15,6 @@ import type { AuthContext } from '../../../../auth/middleware/auth.js';
 import { findLiveNodesByLoc, findHeldEdgeLocs } from '../../../lib/nodeSubtreeMove.js';
 import { LONG_TRANSACTION_GATE_WAIT_MS, withLongTransactionGate } from '../../../../../shared/test/teamEventHorizon.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 const M = resolvers.Mutation as any;
 const MESSAGE = 'The move ran out of time and was rolled back, so nothing was moved. Move it in smaller parts.';
 let src: { id: string; urn: string };

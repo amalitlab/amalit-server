@@ -64,6 +64,9 @@ async function spawnServer(env: Record<string, string>, timeoutMs = 25_000): Pro
         // without it the child crashes before reaching the Cloudflare
         // init path the boot policy under test exercises.
         BASE_URL: 'http://127.0.0.1:4000',
+        // #7110: production also refuses without the portal's address, and without the mail addresses when it can send mail.
+        FRONTEND_URL: 'http://127.0.0.1:5173',
+        RESEND_API_KEY: '',
         ...env,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -88,6 +91,20 @@ async function spawnServer(env: Record<string, string>, timeoutMs = 25_000): Pro
     });
   });
 }
+
+describe('#7110: a production server without its own addresses', () => {
+  it('refuses to boot, naming each missing variable, before it looks for the proxy ranges', async () => {
+    const result = await spawnServer({
+      NODE_ENV: 'production', PORT: '0', CLOUDFLARE_IPS_API_URL: 'http://127.0.0.1:1/this-port-rejects',
+      FRONTEND_URL: '', RESEND_API_KEY: 'test-key', EMAIL_FROM: '', CONTACT_EMAIL: '',
+    });
+    expect(result.signal).toBeNull();
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain('Production refuses to boot without its own addresses; not set: FRONTEND_URL, EMAIL_FROM, CONTACT_EMAIL.');
+    expect(result.stderr).not.toMatch(/Cloudflare IP ranges/);
+    expect(result.stdout).not.toMatch(/hadron-server listening/);
+  }, 30_000);
+});
 
 describe('spec 025 FR-006: trust-proxy boot policy', () => {
   it(

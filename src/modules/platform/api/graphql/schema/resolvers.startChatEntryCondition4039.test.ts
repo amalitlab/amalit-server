@@ -5,7 +5,7 @@
  * evaluated, and only then is anything provisioned. A condition that cannot be evaluated refuses with
  * `ENTRY_CONDITION_FAILED` and leaves nothing behind.
  */
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, chatNodeByLoc } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
@@ -14,13 +14,6 @@ import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { encryptNodeFields } from '../../../../core/lib/nodeCrypto.js';
 import { generateDataKey } from '../../../../../shared/lib/crypto.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 const M = resolvers.Mutation as any;
 let org: { id: string; urn: string };

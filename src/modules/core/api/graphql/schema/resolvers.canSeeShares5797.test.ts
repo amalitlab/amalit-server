@@ -3,14 +3,11 @@
  * True only for the strict owner of a personal memory. The impersonated-owner and platform-ADMIN rows are pinned at the field resolver
  * with a `Memory` parent, because `Query.memory` returns null to them; the grantee row goes through the query.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const M = resolvers.Memory as any;
 const ctx = (over: Partial<Context> = {}): Context => ({ db, roles: ['READER'], ...over });

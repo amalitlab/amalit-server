@@ -6,10 +6,6 @@ import { generateId } from '../../../shared/lib/id.js';
 import { createTestableMcpServer, mcpDoorCanReplay } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 let admin: { id: string };
 let memory: { id: string; urn: string };
 const auth = (): AuthContext => ({

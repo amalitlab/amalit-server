@@ -10,7 +10,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { sha256Hex } from '../../../lib/bootCompile/provenance.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 // A deterministic post-provision failure: the cast event is written after the grants, so a throw here must undo them.
 const fail = vi.hoisted(() => ({ castEvent: false }));
 vi.mock('../../../lib/agentTasks/events.js', async importOriginal => {

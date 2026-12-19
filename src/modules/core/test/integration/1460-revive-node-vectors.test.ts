@@ -9,10 +9,6 @@ import { writeNodeCore } from '../../api/graphql/schema/resolvers.mutation.node.
 import type { Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 const query = [1, ...new Array(767).fill(0)];
 let memory: { id: string; urn: string };
 let nodeId: string;

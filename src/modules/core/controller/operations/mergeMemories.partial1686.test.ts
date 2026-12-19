@@ -16,10 +16,6 @@ import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js
 import { formatGraphQLError } from '../../../../composition/api/graphql/formatError.js';
 import { Prisma } from '../../../../generated/prisma/index.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 let admin: { id: string };
 let src: { id: string; urn: string };
 let dst: { id: string; urn: string };

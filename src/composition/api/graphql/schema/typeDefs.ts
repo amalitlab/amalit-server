@@ -347,6 +347,17 @@ const restTypeDefs = `#graphql
     hits: [NodeHit!]!
     passages: [Passage!]!
     total: Int
+    """
+    Whether rows match past this page (hrn:node:hadronmemory.com:specs:cor:api:120:04; hadron-server#7093), so a client
+    need not ask for a row past the page to find out. true or false for a list (no query), plain or with where,
+    childrenOf or sortProperty, and for a keyword or regex search without minScore. null where the search does not say:
+    a vector or hybrid search, and any search with minScore, whose rows past the page are not judged against the floor.
+    The answer is as of the read: a row that changes before the next page is asked can leave that page empty. Rows that
+    expand appends are context and are not counted. false, whatever the mode, when the search has no memory to read
+    (none named that the caller reads, or a reference that names nothing): the same answer for an unreadable memory as
+    for a missing one.
+    """
+    hasMore: Boolean
     reason: String
     """
     Reduced-fidelity flag(s); hits are usable. May carry MULTIPLE
@@ -20949,6 +20960,14 @@ const restTypeDefs = `#graphql
     "The dark window in seconds: 1800 for every App (no per-App setting yet)."
     windowSeconds: Int!
     workers: [TeamHealthWorker!]!
+    """
+    #7107 — the time the workers' ages were worked out: the stall evaluator's last pass, which runs every minute and is
+    served while at most two minutes old. Each age is advanced to the time of this read, so a wake acknowledged since
+    the pass still shows until the next pass. The time of this read when live is true.
+    """
+    asOf: DateTime!
+    "#7107 — true when no recent evaluator pass was available and the state was worked out for this read (logged)."
+    live: Boolean!
   }
 
   "#4531 — one worker's line of teamHealth."

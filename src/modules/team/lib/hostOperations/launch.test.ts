@@ -23,7 +23,6 @@ import { ownsSession } from '../../../platform/lib/sessionOwnership.js';
 import { hashLaunchGrant, LAUNCH_GRANT_PREFIX, LAUNCH_GRANT_TTL_MS } from './launch.js';
 import { joinHostForKey } from '../../test/agentTeamHost.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;

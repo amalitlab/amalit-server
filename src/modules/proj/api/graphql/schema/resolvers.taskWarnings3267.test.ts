@@ -25,8 +25,6 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { taskWarningsPlugin } from '../taskWarningsPlugin.js';
 import { emitTaskWarnings, TASK_WARNING_TEXT, type TaskWarningCode } from './resolvers.taskWarnings.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 // #3296: a deterministic failure AFTER the warning code was pushed: the task event is written last in the transaction,
 // so the database refuses that insert. The writer is `platform`'s (#6880), so the test does not replace its file.
 async function refuseTaskEvents(on: boolean) {

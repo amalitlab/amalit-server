@@ -18,7 +18,6 @@ import { signJwt } from '../../../auth/auth/jwt.js';
 import { mintUserApiKey } from '../../../auth/middleware/auth.js';
 import { createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const fault = vi.hoisted(() => ({
   memoryId: null as string | null,
   onTransaction: [] as boolean[],

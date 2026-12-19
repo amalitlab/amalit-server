@@ -10,7 +10,7 @@
  *   (C) a reinstall of an App that is already installed is a no-op, and a second reinstall writes nothing more;
  *   (D) the grant's holder, requester, terms and CREATE actor are the install door's (the person who reinstalled is the actor).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { buildSchema, getNamedType, isNonNullType } from 'graphql';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { db } from '../../../../shared/integrations/db/client.js';
@@ -19,9 +19,6 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { upsertPlatformActions } from './actions.js';
 import { writeInstallGrantRequests } from './installRequests.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const M = resolvers.Mutation as any;
 const ctxOf = (userId: string): Context => ({ db, userId, roles: ['READER'], clientId: `user:${userId}` }) as Context;

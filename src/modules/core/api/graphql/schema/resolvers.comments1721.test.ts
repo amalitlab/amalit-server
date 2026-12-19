@@ -3,7 +3,7 @@
  * revision history, a deleted comment leaves a stub only while it has replies,
  * and the last-edited record moves only on a content edit (Marco, #7693).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -12,10 +12,6 @@ import { computeApprovalHash } from '../../../lib/approvalHash.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 let admin: { id: string };
 let writer: { id: string };

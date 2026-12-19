@@ -32,7 +32,6 @@ import { activeMemoryReadGrant, activeMemoryWriteGrant, revokeGrantRow } from '.
 import { testRunAgentId } from '../../../test/runAgent.js';
 import { hadronCreateNode, hadronReadNode } from '../../../lib/runner/tools/nodeTools.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;
