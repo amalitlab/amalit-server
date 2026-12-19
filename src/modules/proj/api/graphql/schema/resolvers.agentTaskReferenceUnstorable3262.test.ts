@@ -10,7 +10,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { normalizeTaskReferences } from '../../../lib/agentTasks/references.js';
+import { normalizeTaskReferences } from '../../../../platform/lib/agentTasks/references.js';
 const M = resolvers.Mutation as any;
 let appId: string, userId: string;
 const ctx = (): Context => ({ db, userId, roles: ['READER'] });

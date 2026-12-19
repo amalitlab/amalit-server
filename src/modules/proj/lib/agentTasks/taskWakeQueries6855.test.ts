@@ -8,7 +8,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
-import { PASSIVE_EVENT_TYPES } from './events.js';
+import { PASSIVE_EVENT_TYPES } from '../../../platform/lib/agentTasks/events.js';
 import { pendingTaskWakes, recordUndeliverableTaskWakes } from './taskWakes.js';
 
 const MIN = 60_000;

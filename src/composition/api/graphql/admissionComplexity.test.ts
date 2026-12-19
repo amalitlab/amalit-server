@@ -60,6 +60,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.appNodes",
   "Query.appNodesPage",
   "Query.appRuns",
+  "Query.appWorkerGrants", // #7219: clampListTake, default 20, cap 200; the common omitted bound 100 is conservative.
   "Query.apps",
   "Query.assets",
   "Query.attachableMemories", // #5393: clampListTake, default 20, cap 200; the common omitted bound 100 is conservative.

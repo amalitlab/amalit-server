@@ -68,6 +68,7 @@ import {
 } from '../../../lib/searchReplace.js';
 import { enqueueNodeEmbedding, pendingAtForRevival } from '../../../services/embedding/enqueue.js';
 import { canReadMemory, isWriteBeyondRead } from '../../../mcp/access-control.js';
+import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
 import { enforceNodeSchemaOnWrite, normalizeObjectType, normalizeRole } from '../../../lib/enforceNodeSchema.js';
 import {
@@ -2614,6 +2615,21 @@ export async function nodeDoorTxContext(ctx: Context, tx: Prisma.TransactionClie
 }
 
 /**
+ * #6352: a MemoryShare lets its grantee read, and a writer write, the owner's personal memory in place. Whether a grantee
+ * may also take content into another memory over MCP (`hadron_move_node`, `cloneNode`'s and `mergeNodes`' copy) is not
+ * decided yet, so those doors stay refused to a grantee, as before MCP honoured shares. GraphQL `moveNode` asks write
+ * access to both memories and admits a writer grantee (cor:api:190:02). Only a share admits a person other than the owner
+ * to write a personal memory (canWriteToMemory), so "not the owner" here means "admitted by a share".
+ */
+export const SHARE_MOVE_OUT_REFUSAL = 'Forbidden: moving content out of a shared memory is not yet open to a grantee of the share';
+export const SHARE_COPY_OUT_REFUSAL = 'Forbidden: copying content out of a shared memory is not yet open to a grantee of the share';
+export async function isShareMoveOut(db: Context['db'], userId: string | null | undefined, sourceMemoryId: string): Promise<boolean> {
+  if (!userId) return false;
+  const memory = await db.memory.findUnique({ where: { id: sourceMemoryId }, select: { class: true, userId: true } });
+  return memory?.class === 'personal' && memory.userId !== userId;
+}
+
+/**
  * The pre-lock write check of the merge and history doors, answering by cor:api:140:03: `notFound` is the door's own
  * missing-node answer. This permission is provisional: only the door's own fenced transaction makes its write decision.
  */
@@ -4674,12 +4690,20 @@ export const nodeMutations = {
         });
       }
       const { destMemoryId, destLoc } = await resolveRelocationTarget(ctx, selectedSource, targetUrn, targetMemoryRef);
+      // #6352: a MemoryShare lets its grantee read (and a writer write) the owner's personal memory in place. A copy into
+      // another memory is not yet open to a grantee (as before MCP honoured shares), so it must be readable without the
+      // share arm; a clone inside the shared memory is an ordinary write there.
+      if (destMemoryId !== selectedSource.memoryId &&
+        !(await canReadMemory(ctx.db, ctx, selectedSource.memoryId, { withoutShare: true }))) {
+        throw forbiddenError(SHARE_COPY_OUT_REFUSAL);
+      }
       const effects: Array<() => void> = [];
       const written = await ctx.db.$transaction(async tx => {
         await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [selectedSource.memoryId, destMemoryId] });
         await lockMemoryStructures(tx, [selectedSource.memoryId, destMemoryId]);
         const txCtx = await nodeDoorTxContext(ctx, tx, [selectedSource.memoryId, destMemoryId]);
-        if (!(await canReadMemory(txCtx.db, txCtx, selectedSource.memoryId))) {
+        if (!(await canReadMemory(txCtx.db, txCtx, selectedSource.memoryId,
+          { withoutShare: destMemoryId !== selectedSource.memoryId }))) {
           throw nodeNotFoundError(sourceRef);
         }
         // A raw writer may have changed the source's content while leaving its
@@ -4877,6 +4901,9 @@ export const nodeMutations = {
           await nodeDoorWritePreflight(ctx, source.memoryId, sourceNotFound);
         } else if (!(await canReadMemory(ctx.db, ctx, source.memoryId))) {
           throw sourceNotFound();
+        } else if (!(await canReadMemory(ctx.db, ctx, source.memoryId, { withoutShare: true }))) {
+          // #6352: a share admits reading the source; copying it into another memory is not yet open (cloneNode parity).
+          throw forbiddenError(SHARE_COPY_OUT_REFUSAL);
         }
       }
       authedMemories.add(source.memoryId);

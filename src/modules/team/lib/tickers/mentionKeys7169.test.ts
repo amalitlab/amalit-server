@@ -19,7 +19,7 @@ import type { Context } from '../../../../composition/api/graphql/schema/resolve
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 import { ensureChannelWithRoot } from '../../../platform/lib/channels.js';
 import { PrismaClient } from '../../../../generated/prisma/index.js';
-import { computeDueWakes } from './dueWakes.js';
+import { computeDueWakes, mentionKeyOf } from './dueWakes.js';
 import { encryptNodeFields } from '../../../core/lib/nodeCrypto.js';
 import { sessionKeyCache } from '../../../core/lib/sessionKeyCache.js';
 import { generateDataKey } from '../../../../shared/lib/crypto.js';
@@ -164,7 +164,8 @@ describe('#7169 — the mention keys stay exact', () => {
     sessionKeyCache.set(generateId(), e.memoryId, generateDataKey());
     await db.memory.update({ where: { id: e.memoryId }, data: { isEncrypted: true } });
     const sealed = (d: object) => encryptNodeFields({ data: d as never }, info).data as object;
-    // A token with a '-', which base64 never holds: the ciphertext check below cannot match by chance.
+    // A token with a '-', which the standard base64 alphabet (A-Z a-z 0-9 + / =) that encryptNodeFields writes never holds
+    // (base64url does hold it, and is not what is written here): the ciphertext check below cannot match by chance.
     await post(e, sealed({ mentions: ['sealed-w0', 'all'], broadcastWakes: true }));
     await post(e, sealed({ mentions: [], teamTagsVersion: 1, teamBroadcastWorkerIds: ['wa'] }));
     expect(JSON.stringify(await db.node.findMany({ where: { messageChannelId: e.id }, select: { data: true } }))).not.toContain('sealed-w0');
@@ -175,11 +176,59 @@ describe('#7169 — the mention keys stay exact', () => {
     expect(await table()).toEqual(['b:immediate', 'b:mention', 't:all', 't:sealed-w0'].map((k) => `${plain.id} ${twin.seq} ${twin.id} ${k}`));
   });
 
-  it('only a chat message fires the triggers: each one has a WHEN clause on its node type', async () => {
-    const defs = await db.$queryRaw<{ tgname: string; def: string }[]>`
-      SELECT tgname, pg_get_triggerdef(oid) AS def FROM pg_trigger WHERE tgrelid = 'public.nodes'::regclass AND tgname LIKE 'chat_message_mention_keys_%' ORDER BY tgname`;
+  it('only a chat message fires the triggers: a write of any other node leaves the table alone and never calls the write function', async () => {
+    const defs = await db.$queryRaw<{ tgname: string }[]>`
+      SELECT tgname FROM pg_trigger WHERE tgrelid = 'public.nodes'::regclass AND tgname LIKE 'chat_message_mention_keys_%' ORDER BY tgname`;
     expect(defs.map((d) => d.tgname)).toEqual(['chat_message_mention_keys_delete', 'chat_message_mention_keys_insert', 'chat_message_mention_keys_update']);
-    for (const d of defs) expect(d.def).toMatch(/FOR EACH ROW WHEN \(.*node_type = 'chat-message'/);
+    const channel = await makeChannel('a');
+    const client = new Client({ connectionString: process.env.DATABASE_URL });
+    await client.connect();
+    // The calls of the function so far in this transaction (the transaction's own counter needs no stats flush).
+    const calls = async () => Number((await client.query<{ n: string | null }>(
+      `SELECT pg_stat_get_xact_function_calls('public.hadron_chat_message_mention_keys_write'::regproc) AS n`)).rows[0]!.n ?? 0);
+    const insert = (id: string, type: string, seq: number) => client.query(
+      `INSERT INTO nodes (id, memory_id, loc, name, node_type, message_channel_id, seq, data, created_at, updated_at)
+       VALUES ($1, $2, $3, $3, $4, $5, $6, '{"mentions":["w0","all"],"broadcastWakes":true}', now(), now())`,
+      [id, channel.memoryId, `chats:team:other:${id}`, type, channel.id, seq]);
+    try {
+      await client.query('BEGIN');
+      await client.query("SET LOCAL track_functions = 'pl'");
+      // Not a chat message, though it has the channel, the seq and the envelope of one.
+      const other = generateId();
+      await insert(other, 'record', 1);
+      await client.query(`UPDATE nodes SET data = '{"mentions":["w1"]}', seq = 2, deleted_at = now() WHERE id = $1`, [other]);
+      await client.query(`UPDATE nodes SET deleted_at = NULL, message_channel_id = NULL WHERE id = $1`, [other]);
+      await client.query(`DELETE FROM nodes WHERE id = $1`, [other]);
+      expect(await calls()).toBe(0);
+      expect((await client.query('SELECT count(*)::int AS n FROM chat_message_mention_keys')).rows[0]!.n).toBe(0);
+      // The control: a chat message's write does call it and does leave keys, so the zeros above are not a counter or a
+      // table that cannot move.
+      await insert(generateId(), 'chat-message', 3);
+      expect(await calls()).toBe(1);
+      expect((await client.query('SELECT count(*)::int AS n FROM chat_message_mention_keys')).rows[0]!.n).toBe(4);
+    } finally {
+      await client.query('ROLLBACK');
+      await client.end();
+    }
+  });
+
+  it('a key over 512 bytes is judged in bytes, not characters: 300 two-byte characters are keyed by md5, in the search as in the table', async () => {
+    const wide = '\u00e9'.repeat(300); // 600 bytes, 300 characters: `v.length <= 512` would keep it whole
+    expect(wide.length).toBeLessThan(512);
+    const md5 = createHash('md5').update(wide, 'utf8').digest('hex');
+    expect(mentionKeyOf('t', wide)).toBe(`t#${md5}`);
+    expect(mentionKeyOf('w', wide)).toBe(`w#${md5}`);
+    // The search probes with what the table stores: the SQL function the triggers use gives the same key, either side of the bound.
+    const edge = '\u00e9'.repeat(256); // 512 bytes: kept whole
+    const over = `${edge}a`; // 513 bytes
+    for (const v of [wide, edge, over, 'w0']) {
+      for (const kind of ['t', 'w'] as const) {
+        const [{ k }] = await db.$queryRaw<{ k: string }[]>`SELECT hadron_chat_message_mention_key(${kind}, ${v}) AS k`;
+        expect(mentionKeyOf(kind, v)).toBe(k);
+      }
+    }
+    expect(mentionKeyOf('t', edge)).toBe(`t:${edge}`);
+    expect(mentionKeyOf('t', over)).toMatch(/^t#[0-9a-f]{32}$/);
   });
 
   it('the migration carries the invariants verbatim, after the lock and before the one-statement fill; post-push applies them', () => {
