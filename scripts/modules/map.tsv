@@ -4168,6 +4168,7 @@ src/tools/gh/integrations/github/syncReport.ts	tools/gh
 src/tools/gh/integrations/github/syncRunLock.ts	tools/gh
 src/tools/gh/integrations/github/syncRunLock3571.test.ts	tools/gh
 src/tools/gh/integrations/github/twoRootPages7067.test.ts	tools/gh
+src/tools/gh/integrations/github/twoRootPagesFollowups7075.test.ts	tools/gh
 src/tools/gh/integrations/github/writeNodeToGit.ordering.test.ts	tools/gh
 src/tools/gh/integrations/github/writeNodeToGit.ts	tools/gh
 src/tools/gh/integrations/localFs/loadAllGraphsFromFs.test.ts	tools/gh
@@ -4276,7 +4277,14 @@ src/modules/auth/api/actConfirmationRoutes6560.test.ts	auth
 src/modules/auth/api/graphql/schema/createUserApiKey.ts	auth
 src/modules/auth/lib/actConfirmation/requests.ts	auth
 src/composition/test/mcpDeletedMemoryWrite6778.test.ts	composition
+src/composition/test/githubSignInEnv.ts	composition
+src/composition/api/signInSurfacesOneCheck7198.test.ts	composition
+src/modules/auth/auth/signInProviders.test.ts	auth
 src/composition/test/updateNodesAuthoredWith7040.test.ts	composition
 src/composition/test/authoredWithPins7267.test.ts	composition
 src/composition/test/updateNodesAuthoredWithMcp7040.test.ts	composition
+src/composition/requestMounts.ts	composition
+src/composition/requestMounts7162.test.ts	composition
+src/composition/api/graphql/requestTelemetryPlugin7162.test.ts	composition
+src/composition/test/supersededSession.ts	composition
 src/modules/platform/api/graphql/schema/resolvers.workerCensusSessionIdScan6955.test.ts	platform

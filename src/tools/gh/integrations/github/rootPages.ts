@@ -18,7 +18,19 @@ export function twoRootPagesMessage(legacyRootId: string, slugNode: { id: string
     `Move node ${slugNode.id} to another loc, or delete it if it is redundant, then push again.`;
 }
 
-/** A mirror write refused because the legacy root owns README.md. The attempt fails, so the file stays owed. */
+/**
+ * A mirror write refused because the legacy root owns README.md. The attempt fails, so the file stays owed.
+ *
+ * #7075 item 2: the refusal is recorded like a fault, as `FAILED` / `TREE_WRITE` (the tree phase did not write the file),
+ * and on purpose. `error_class` is a closed set checked in the database (`chk_git_mirror_obligation_shape`,
+ * prisma/git-mirror-obligation-invariants.sql), so a class or state of its own needs a migration, and nothing outside the
+ * server shows either value (#4371). What the platform owes holds as it is
+ * (hrn:node:hadronmemory.com:specs:cor:int:010:01, the written-node rule): the row is never dropped, and at the retry cap it
+ * is `EXHAUSTED`, still owed, re-armed by the node's next write; and memory validation reports it as a
+ * `GIT_MIRROR_FAILED` problem, never a declaration, because an operator must move or delete one of the two pages
+ * (hrn:node:hadronmemory.com:specs:cor:api:280:01). Known limit: deleting the legacy root does not re-arm an EXHAUSTED
+ * row; the file lands on the slug node's next write or the next full push.
+ */
 export class LegacyRootOwnsReadmeError extends Error {
   constructor(nodeId: string) {
     super(`Node ${nodeId} is at the slug loc of a memory whose legacy root owns README.md`);
