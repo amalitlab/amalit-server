@@ -27,8 +27,9 @@ import { GraphQLError } from 'graphql';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { requireReadableAgent } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveParticipatedApp } from '../../../proj/api/graphql/schema/resolvers.agentTask.js';
-import { askingAgentId } from '../../../team/api/graphql/schema/resolvers.actionRegisterIndex.js';
-import { resolveActionAnswer, type ActionAnswer } from '../../../team/lib/actionRegister/answer.js';
+// `team`'s action answers, asked through `platform`'s slot `actionAnswers` (`platform/needs.ts`).
+import { askingAgentId, resolveActionAnswer } from '../needsCalls.js';
+import type { ActionAnswer } from '../../needs.js';
 import { openAgentTasks, type AgentTaskEntry } from '../agentDefinitionLists.js';
 import { resolveAgentRef } from '../entityRef/agentRef.js';
 import { currentActor } from '../../../../shared/lib/requestActor.js';

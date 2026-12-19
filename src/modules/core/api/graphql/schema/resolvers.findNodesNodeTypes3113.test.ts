@@ -23,10 +23,6 @@ import { resetEmbeddingClientForTests, setEmbeddingClientForTests } from '../../
 import { embedNode } from '../../../jobs/embedNodes.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 const DIM = 768;
 // "far" text embeds off the query axis, so every plain node outranks it.
 const stub: EmbeddingClient = {

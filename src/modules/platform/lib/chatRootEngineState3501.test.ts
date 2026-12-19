@@ -12,7 +12,6 @@ import { chatMutations } from '../api/graphql/schema/resolvers.mutation.chat.js'
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { testRunAgentId } from '../test/runAgent.js';
 import { encryptWithSecret } from '../test/encryptMemoryWithSecret.js';
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 let root: { id: string; loc: string; memoryId: string }, userId: string, ctx: Context;
 beforeEach(async () => {
   await cleanDb(db);

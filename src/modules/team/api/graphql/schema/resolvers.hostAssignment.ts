@@ -28,7 +28,7 @@ import {
 } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
-import type { ManagerAct } from '../../../../proj/lib/agentTasks/events.js';
+import type { ManagerAct } from '../../../../platform/lib/agentTasks/events.js';
 import { matchAfterChange } from '../../../../proj/lib/agentTasks/matcher.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { keyEverHeldHostOperate, keyHostId, recordHostKeyUseApart } from '../../../lib/hostOperations/hostKey.js';

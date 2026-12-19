@@ -6,11 +6,14 @@
  *
  *   - `EMBEDDING_BACKEND=http` (default) — {@link HttpEmbeddingClient};
  *     requires `EMBEDDING_API_URL`. Dev path (Ollama) and any HF TEI / vLLM
- *     endpoint accessible over HTTP.
+ *     endpoint accessible over HTTP, such as a deployment's own model.
  *   - `EMBEDDING_BACKEND=sagemaker` — {@link SageMakerEmbeddingClient};
  *     requires `EMBEDDING_SAGEMAKER_ENDPOINT_NAME` and
- *     `EMBEDDING_SAGEMAKER_REGION`. Production path; AWS-tenant compute
- *     hosting nomic via the HuggingFace TEI container.
+ *     `EMBEDDING_SAGEMAKER_REGION`. AWS-tenant compute hosting
+ *     the configured model via the HuggingFace TEI container.
+ *
+ * Which backend and model a deployment uses is set per deployment, not here.
+ * The defaults below are the LOCAL ones (Ollama).
  *
  * Callers that may run without an embedding endpoint configured should use
  * {@link getEmbeddingClient} and handle the thrown error, or check

@@ -19,7 +19,7 @@ import { join } from 'node:path';
 // @ts-expect-error — plain .mjs script, no type declarations by design
 import * as train from './merge-train.mjs';
 
-const REPO = 'hadron-memory/hadron-server';
+const REPO = 'amalitlab/hadron-server';
 
 // Every case builds a fixture (a bare origin, a seed, PR branches, a clone) through dozens of `git` subprocesses, so its
 // cost is process latency, not the behaviour under test. The 5 s default failed on a slow runner (#6514); a 150 ms delay

@@ -3,15 +3,13 @@
  * line and one fixed "not stored" line, and does not throw on the null text.
  */
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { setEmbeddingClientForTests, resetEmbeddingClientForTests, type EmbeddingClient } from '../lib/embedding/index.js';
 import { embedNode } from '../jobs/embedNodes.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const DIM = 768;
 const stub: EmbeddingClient = {

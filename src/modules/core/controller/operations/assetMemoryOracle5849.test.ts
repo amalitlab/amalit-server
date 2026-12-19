@@ -18,7 +18,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import * as accessControl from '../../mcp/access-control.js';
-import { formatGraphQLError } from '../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../api/graphql/formatError.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { beginAssetUploadV2 } from './beginAssetUpload.js';

@@ -592,12 +592,36 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // reading one row, and throws `NoAiConfigAvailableError` where the old reads answered null; the two writers create
 // and update separately where `updateAgentAIConfig` did either. `clearAgentAIConfig` (cor:dmo:050:13), the
 // `updateApp` AI arguments and the Agent/App AI fields are unchanged. No migration.
-// 0.100.0 — BEHAVIOUR (#3464 Q2, Holger's ruling B; 0.98.0 and 0.99.0 are #271's and #6736's): `Agent.appCount` counts
+// 0.99.0 — ADDITIVE (migration; behaviour) (#6366, Holger QGD A, 2026-12-13): a task whose assignee's host lapsed or was removed is HELD (never
+// reassigned) and its owner chain gets ONE alarm per episode, `alarm.host-lapsed`, naming the host; when the host registers again the platform
+// starts the worker again. A valid `alarm:<event-type>` ticker reason. Table: `host_lapsed_episodes`. No existing field, type or code changes.
+// 0.100.0 — ANSWER CHANGE (GraphQL; migration) (#6560, cor:aut:040, QJR = A, QLG = C): where passkey signing and
+// registration are both on, `createUserApiKey`, `deleteUser`, and every grant of an organization's OWNER role (`addOrgMember` and
+// `updateOrgMember` with role OWNER, `createUserInvitation` with memberRole OWNER) no longer act in the call. A person gets
+// PASSKEY_CONFIRMATION_REQUIRED with `requestId` and `ceremonyUrl` (a `/confirmations/<id>` server page, completed with their own
+// passkey, which shows a new key or an invitation's slug once); a person with no registered passkey gets PASSKEY_REGISTRATION_REQUIRED;
+// a worker session, App key, run or impersonation gets PASSKEY_CONFIRMATION_REQUIRED with no request. With either switch off, and for
+// the OAuth `/token` exchange, nothing changes. No MCP tool performs these acts. Table: `act_confirmation_requests`.
+// 0.101.0 — BEHAVIOR CHANGE (#6562, cor:dmo:060:22 R3): `Mutation.attachMemoryToApp` refuses a memory of class `app` with
+// `UNSUPPORTED_MEMORY_CLASS` (`memoryClass: app`), as it already refused `system`, judged after MEMORY_NOT_FOUND and before the App. An App's
+// own app memories are already in its scope, and an attachment gives no access. A call that used to succeed now fails; a link written
+// before this stays and `detachMemoryFromApp` still removes it. No SDL shape change, no migration.
+// 0.102.0 — ADDITIVE (MCP) (#7217, cor:api:120:04, cor:api:090:04): `hadron_find_nodes` takes an optional `offset` (truncated,
+// floored at 0, at most 2147483647 (the GraphQL Int bound; larger is refused)) and passes `FindNodesResult.hasMore` on as a note after a page from the
+// search: `[has_more]` (more results follow; the offset to send next) when true, `[has_more_unknown]` (the search does not
+// say: vector, hybrid, any minScore, passages) when null, none when false. The next offset is the offset sent plus the
+// page size used after the clamp. Pages that end for a stated reason (no_vector_index, stopped_early,
+// embedding_unavailable, empty_vector_query, a scope with no readable memory) are unchanged. No SDL change, no migration.
+// 0.103.0 — ADDITIVE (GraphQL and MCP) (#5961, cor:api:020:01; Holger's QCE answer B): `ServerInfo.commit` and a `commit:` line
+// on `hadron_server_info`, the 40-hex SHA the image was built from (the `HADRON_COMMIT_SHA` build argument), for a signed-in
+// caller (a person or a key) only; anonymous, unset or malformed answers null (MCP: `none`). Identifies a build, never a feature:
+// test capability tokens, not the commit. No migration.
+// 0.104.0 — BEHAVIOUR (#3464 Q2, Holger's ruling B): `Agent.appCount` counts
 // usable installs only: installed, licensed and live. The field, its type and who may read it are unchanged; the number
 // can now be smaller than the list of Apps, which keeps installs that are not usable.
 // Newly left out: a foreign organization's or user's direct install without a live licence, an uninstalled App and
 // a deleted organization's App.
-export const HADRON_SERVER_VERSION = '0.100.0';
+export const HADRON_SERVER_VERSION = '0.104.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
@@ -678,6 +702,32 @@ export interface DeploymentInfo {
   /** On-only rollout disclosure; missing never means a grant to sign. */
   signing?: true;
   passkeyRegistration?: true;
+}
+
+/** #5961: a full git commit SHA, the only shape `buildCommit` ever returns. */
+const COMMIT_SHA = /^[0-9a-f]{40}$/;
+
+/**
+ * #5961 (cor:api:020:01) — the commit the running image was built from, or null when the build recorded none (a local
+ * checkout, a test run) or recorded anything but 40 lowercase hex: a short SHA, padding, upper case or any other text
+ * is never echoed, so a misconfigured build argument cannot put arbitrary text on the surface. The value comes from the
+ * `HADRON_COMMIT_SHA` build argument, which the Dockerfile keeps in the image environment; nothing else is a source.
+ *
+ * It is NOT part of {@link getDeploymentInfo}: only a signed-in caller may read it (Holger, QCE answer B: any user or
+ * key; anonymous gets null), so each surface asks for it after its own authentication check. The env is read per call
+ * (it is fixed for the process's life in an image), which keeps the check in one place.
+ */
+export function buildCommit(): string | null {
+  const raw = process.env.HADRON_COMMIT_SHA;
+  return raw !== undefined && COMMIT_SHA.test(raw) ? raw : null;
+}
+
+/**
+ * #5961: may this caller read {@link buildCommit}? Any authenticated principal, a person (`userId`, from a session or a
+ * user key) or an App key (`appId`): the same "signed-in" test as `importNode` (`ctx.userId || ctx.appId`).
+ */
+export function mayReadBuildCommit(caller: { userId?: string; appId?: string }): boolean {
+  return Boolean(caller.userId || caller.appId);
 }
 
 export function getDeploymentInfo(): DeploymentInfo {

@@ -10,7 +10,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../shared/integrations/db/client.js';
 import { generateId } from '../../shared/lib/id.js';
-import { formatGraphQLError } from '../api/graphql/formatError.js';
+import { formatGraphQLError } from '../../modules/core/api/graphql/formatError.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { resolveNamedScopeForQuery } from '../../modules/core/lib/scopes.js';
 

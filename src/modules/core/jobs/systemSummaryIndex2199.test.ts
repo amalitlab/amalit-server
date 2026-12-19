@@ -19,7 +19,6 @@ import { embeddingKindsWanted, memoryIsVectorIndexed } from '../lib/embedding/in
 import { backfillSystemMemoryEmbeddings, parseBackfillArgs, parseCursor } from './backfillSystemMemoryEmbeddings.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const DIM = 768;

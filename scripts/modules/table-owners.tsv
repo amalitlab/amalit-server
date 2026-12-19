@@ -78,6 +78,7 @@ PasskeyCancelToken	passkey_cancel_tokens	auth	listed
 FreshSignIn	fresh_sign_ins	auth	listed	
 PendingEmailSignIn	pending_email_sign_ins	auth	listed	
 PasskeyCredential	passkey_credentials	auth	listed	
+ActConfirmationRequest	act_confirmation_requests	auth	follows	#6560: staged by the auth-module doors and completed on the auth ceremony page
 UserApiKeyDeletion	user_api_key_deletions	auth	listed	
 SignIn	sign_ins	auth	listed	
 SigningRequest	signing_requests	core	ruled	a request to sign one node, deleted with the node; core code writes it
@@ -110,8 +111,9 @@ UrnAlias	urn_aliases	core	ruled	old URNs of organizations, memories, Agents, App
 Scope	scopes	core	follows	
 ScopeMemory	scope_memories	core	follows	
 Channel	channels	platform	listed	
-RegisterEntry	register_entries	platform	ruled	who attends which Channel. Channels are platform by the list; only team code writes it today
+RegisterEntry	register_entries	platform	ruled	who attends which Channel. Channels are platform by the list; platform's install code and team's register resolvers write it today
 ChannelReadState	channel_read_states	platform	listed	
+ChatMessageMentionKey	chat_message_mention_keys	team	follows	#7169: read only by the wake engine's mention search (team); written by triggers on nodes
 MemoryConfig	memory_configs	core	follows	
 NodeRoleRule	node_role_rules	core	follows	
 MemoryConfigTemplate	memory_config_templates	core	ruled	owned by a server, an organization, a user or an App (four foreign keys), so a core table would point at an App; auth and core write it
@@ -123,8 +125,8 @@ AutomationVersion	automation_versions	platform	listed
 AgentTask	agent_tasks	proj	listed	
 AgentTaskBlocker	agent_task_blockers	proj	listed	
 AgentTaskCounter	agent_task_counters	proj	listed	
-AgentTeamEvent	agent_team_events	proj	ruled	the event log of task work, alarms included. proj and team both write it, and proj may not import team, so it sits in proj or lower
-AgentTeamAlarmSchedule	agent_team_alarm_schedule	proj	ruled	when each owner of an alarm is woken; rows belong to an AgentTeamEvent. proj and team both write it
+AgentTeamEvent	agent_team_events	platform	ruled	the event log of task work, alarms included. platform, proj and team all write it (#6880, QOQ)
+AgentTeamAlarmSchedule	agent_team_alarm_schedule	platform	ruled	when each owner of an alarm is woken; rows belong to an AgentTeamEvent (#6880, QOQ)
 StallEvaluatorState	stall_evaluator_state	proj	listed	
 AlarmEscalationEnd	alarm_escalation_ends	proj	listed	
 DarkWorkerEpisode	dark_worker_episodes	team	follows	
@@ -140,7 +142,7 @@ TeamDarkEpisode	team_dark_episodes	team	follows
 HostDeliveryEpisode	host_delivery_episodes	team	listed	
 WakeCeilingEpisode	wake_ceiling_episodes	team	follows	
 HostDeliveryAck	host_delivery_acks	team	listed	
-WorkerAvailability	worker_availability	proj	ruled	whether a worker may be given a task; the matcher reads it. proj and team both write it
+WorkerAvailability	worker_availability	platform	ruled	whether a worker may be given a task; the matcher reads it. Moved with the event log (#6880, QOQ)
 ModelGroup	model_groups	proj	follows	
 ModelFamilyAvailability	model_family_availability	proj	follows	
 AgentTaskStallSchedule	agent_task_stall_schedule	proj	listed	
@@ -192,8 +194,8 @@ RateLimitPolicy	rate_limit_policies	auth	listed
 RateLimitBucket	rate_limit_buckets	auth	listed	
 RateLimitManifest	rate_limit_manifests	auth	listed	
 RateLimitPolicyAudit	rate_limit_policy_audits	auth	listed	
-AppAutomationTeamSnapshotGrant	app_automation_team_snapshot_grants	proj	follows	
-AppAutomationTeamSnapshotGrantEvent	app_automation_team_snapshot_grant_events	proj	follows	
+AppAutomationTeamSnapshotGrant	app_automation_team_snapshot_grants	platform	ruled	an automation's grant to read its App's team; platform's run team read gate (lib/auth/runTeamRead.ts) reads it. proj's grant resolvers write it today (QPP, Holger 2026-12-16)
+AppAutomationTeamSnapshotGrantEvent	app_automation_team_snapshot_grant_events	platform	ruled	the grant's history; goes where AppAutomationTeamSnapshotGrant goes. proj's grant resolvers write it today (QPP, Holger 2026-12-16)
 ChatRootCounter	chat_root_counters	platform	listed	
 ChatRootEngineState	chat_root_engine_states	platform	listed	
 Grant	grants	platform	listed	
@@ -207,3 +209,4 @@ Action	actions	platform	listed
 SecretChangeRequest	secret_change_requests	platform	listed	
 ChatTurn	chat_turns	platform	listed	
 AccountLogin	account_logins	team	listed	
+HostLapsedEpisode	host_lapsed_episodes	platform	ruled	the host-lapsed alarm's episode, opened by the event log's writer in platform (#6366); moves with it (#6880)

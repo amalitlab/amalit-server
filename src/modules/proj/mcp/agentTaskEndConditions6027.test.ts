@@ -13,7 +13,6 @@ vi.mock('../../../shared/mcp/disabledTools.js', async (original) => ({
   ...(await original<typeof import('../../../shared/mcp/disabledTools.js')>()),
   offTeamTool: () => (name: string, _description: string, shape: unknown) => { captured.set(name, shape); },
 }));
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 const M = resolvers.Mutation as Record<string, (...args: any[]) => Promise<any>>;
 const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
 const code = async (p: Promise<unknown>) => p.then(() => null, (e: any) => e.extensions?.code);

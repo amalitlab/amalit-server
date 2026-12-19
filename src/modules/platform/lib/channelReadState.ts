@@ -33,7 +33,7 @@ import { getAccessibleMemoryIds } from '../../core/api/graphql/schema/resolvers.
 import { generateId } from '../../../shared/lib/id.js';
 import { mentionTokenOf } from './mentionToken.js';
 import { mentionReachSql } from './mentionReach.js';
-import { parseRunRegisterSnapshot, type RegisterAttendee } from '../../team/lib/resolveRegister.js';
+import { parseRunRegisterSnapshot, type RegisterAttendee } from './resolveRegister.js';
 import { escapePrismaLikePattern } from '../../core/lib/literalLocPrefix.js';
 import { TEAM_CHAT_LOC } from './teamChatLoc.js';
 import { collapseLineBreaks } from '../../../shared/lib/collapseLineBreaks.js';

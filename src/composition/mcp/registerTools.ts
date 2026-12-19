@@ -16,7 +16,7 @@ import { normalizeUrnForLookup } from '../../shared/lib/urn.js';
 import { composeWorkerUrn } from '../../shared/lib/entityRef/workerUrn.js';
 import { textResult } from '../../shared/mcp/textResult.js';
 import { offTeamTool } from '../../shared/mcp/disabledTools.js';
-import { refusalResult } from './toolError.js';
+import { refusalResult } from '../../modules/core/mcp/toolError.js';
 import { SHAPE_HADRON_REGISTER_LIST, SHAPE_HADRON_REGISTER_ADD, SHAPE_HADRON_REGISTER_REMOVE } from '../../modules/team/mcp/teamToolShapes.js';
 
 export function registerChatRegisterTools(

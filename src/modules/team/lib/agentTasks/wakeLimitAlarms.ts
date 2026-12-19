@@ -23,10 +23,11 @@
 
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
+import { trackUsageWrite } from '../../../../shared/lib/pendingUsageWrites.js';
 import { isSerializationFailure } from '../../../../shared/lib/serializableRetry.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { darkAlarmChain } from '../../../proj/lib/agentTasks/alarmChain.js';
-import { WAKE_BUDGET_EVENT_TYPE, WAKE_CEILING_EVENT_TYPE, type AlarmChain } from '../../../proj/lib/agentTasks/events.js';
+import { WAKE_BUDGET_EVENT_TYPE, WAKE_CEILING_EVENT_TYPE, type AlarmChain } from '../../../platform/lib/agentTasks/events.js';
 
 const partyJson = (p: AlarmChain[number]): Prisma.InputJsonObject =>
   p.workerId ? { workerId: p.workerId } : { userId: p.userId as string, ...(p.via ? { via: p.via } : {}) };
@@ -214,9 +215,12 @@ export async function raiseWakeBudgetAlarm(db: PrismaClient, appId: string, day:
 /**
  * Run an alarm write off the wake path (acceptance 4: an alarm write never delays or fails a decided wake). Returns at once;
  * a rejection is logged (ids and code only) and the condition retries on the next pass, since the claim is durable.
+ *
+ * #7223: the catch-and-log wrapper is registered with the usage-write tracker of `db`, the client the work writes through,
+ * so a test boundary (cleanDb, the db-ops budget's `ask`) can wait for it. Nothing on the wake path waits on the tracker.
  */
-export function runAlarmInBackground(kind: 'ceiling' | 'budget', appId: string, work: () => Promise<unknown>): void {
-  void (async () => { try { await work(); } catch (err) { logWakeAlarmFailure(kind, appId, err); } })();
+export function runAlarmInBackground(db: object, kind: 'ceiling' | 'budget', appId: string, work: () => Promise<unknown>): void {
+  trackUsageWrite(db, (async () => { try { await work(); } catch (err) { logWakeAlarmFailure(kind, appId, err); } })());
 }
 
 /** Log a failed raise: ids and the error's name only (never its message, which can carry SQL). */

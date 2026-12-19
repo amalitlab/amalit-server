@@ -6,7 +6,8 @@
  */
 import { db } from '../../../shared/integrations/db/client.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import { type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import { sessionMutations } from '../api/graphql/schema/resolvers.mutation.session.js';
 
 export interface StartWorkerSessionOptions {
   /** A worker id or `hrn:worker:…` URN. */
@@ -21,11 +22,11 @@ export interface StartWorkerSessionOptions {
   appId?: string;
 }
 
-/** Start a worker session through `resolvers.Mutation.startSession` and return its id. */
+/** Start a worker session through the `startSession` resolver (platform's `sessionMutations`) and return its id. */
 export async function startWorkerSessionGql(opts: StartWorkerSessionOptions): Promise<string> {
   const ctx = opts.ctx ?? ({ db, userId: opts.userId, appId: opts.appId, roles: ['READER'] } as Context);
   const { workerRef, force, plan, tool } = opts;
-  const out = await (resolvers.Mutation as any).startSession(
+  const out = await (sessionMutations as any).startSession(
     {},
     { input: { id: generateId(), tool: tool ?? 'vitest', workerRef, ...(force ? { force } : {}), ...(plan ? { plan } : {}) } },
     ctx,

@@ -12,7 +12,7 @@ import express from 'express';
 import { createHash } from 'node:crypto';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { parse } from 'graphql';
+import { Lexer, Source, TokenKind, parse } from 'graphql';
 import { createServerOnCleanDb } from '../../test/startServerFixture.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { signJwt } from '../../../modules/auth/auth/jwt.js';
@@ -29,8 +29,9 @@ const servers: Server[] = [];
 
 async function listen(app: express.Express, opts: { maxHeaderSize?: number } = {}): Promise<string> {
   const server = createHttpServer(opts, app);
-  // Never close an idle socket from the server side (#5596). The token-cap test spends seconds in `tokenCount`
-  // between two requests on one keep-alive connection; on a loaded host the POST after it failed with
+  // Never close an idle socket from the server side (#5596). The token-cap test spent seconds in `tokenCount`
+  // between two requests on one keep-alive connection (it no longer does, the count is linear now; the setting
+  // stays, it costs nothing); on a loaded host the POST after it failed with
   // `fetch failed` / `read ECONNRESET`. Evidence for this fix, not a proven mechanism: on a host at load
   // average ~60 the unfixed file failed 4 of 4 runs and this file passed 4 of 4 (31/31), and the
   // private-mirror hosted run is green (PR #6673, comment 7732164624). An isolated
@@ -71,10 +72,22 @@ function queryOfBytes(n: number, pad = ' '): string {
 const aliasFlood = (n: number) =>
   `{ serverInfo { version } ${Array.from({ length: n }, (_, i) => `a${i}:__typename`).join(' ')} }`;
 
-/** Smallest `maxTokens` under which graphql-js parses `doc`. */
+/**
+ * Smallest `maxTokens` under which graphql-js parses `doc`.
+ *
+ * The lexer counts what the parser counts (every token but comments and the end of file), and the parser then
+ * confirms that count is its own cap: it parses the document at the count and refuses it one below. That is three
+ * passes over the document. The earlier form tried every cap from 1 upward, about 4,000 parses of a document at the
+ * default cap with each but the last ending in a thrown error: 1.4 s of CPU per call on an idle host, and past the 5 s
+ * test timeout on a loaded one (the two L2 tests, merge train runs 77 to 80 and 91).
+ */
 function tokenCount(doc: string): number {
-  let n = 1;
-  for (;;) { try { parse(doc, { maxTokens: n }); return n; } catch { n++; } }
+  const lexer = new Lexer(new Source(doc));
+  let n = 0;
+  while (lexer.advance().kind !== TokenKind.EOF) n++;
+  parse(doc, { maxTokens: n });
+  expect(() => parse(doc, { maxTokens: n - 1 })).toThrow(/tokens/);
+  return n;
 }
 
 let base: string;
@@ -203,8 +216,9 @@ describe('L2 parser tokens (real stack, defaults)', () => {
   const tokenHeavy = (directives: number) => `{ __typename${' @include(if: true)'.repeat(directives)} }`;
 
   it('refuses a document over the token cap before resolvers or validation', async () => {
-    const doc = tokenHeavy(Math.ceil((T - 3) / 7) + 1);
-    expect(tokenCount(doc)).toBeGreaterThan(T);
+    // Exactly one token over (#7138): the T-token control plus one `__typename`, so a cap of T + 1 fails this test.
+    const doc = tokenHeavy(Math.floor((T - 3) / 7)).replace(/ }$/, ' __typename }');
+    expect(tokenCount(doc)).toBe(T + 1);
     const res = await post(base, { query: doc });
     expect(res.status).toBe(400);
     expect((await res.json()).errors[0].extensions.code).toBe('GRAPHQL_PARSE_FAILED');

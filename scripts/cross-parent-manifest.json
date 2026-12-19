@@ -205,6 +205,7 @@
     "ConnectionGrantsPage": "envelope",
     "PrincipalGrantsPage": "envelope",
     "GrantsPage": "envelope",
+    "AppGrantsPage": "envelope",
     "GrantActionsPage": "envelope",
     "GrantAction": "value",
     "GrantActionParameter": "value",
@@ -447,13 +448,13 @@
     "AgentImport.importedAgent": {
       "target": "Agent",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::readableNestedAgent",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::AgentImport.importedAgent",
       "gate": "readableNestedAgent"
     },
     "AgentImport.parentAgent": {
       "target": "Agent",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::readableNestedAgent",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::AgentImport.parentAgent",
       "gate": "readableNestedAgent"
     },
     "AgentListedProcess.node": {
@@ -475,7 +476,7 @@
     "AgentOrgGrant.agent": {
       "target": "Agent",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::readableNestedAgent",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::AgentOrgGrant.agent",
       "gate": "readableNestedAgent"
     },
     "AgentOrgGrant.organization": {
@@ -487,7 +488,7 @@
     "AgentSubscription.agent": {
       "target": "Agent",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::readableNestedAgent",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::AgentSubscription.agent",
       "gate": "readableNestedAgent"
     },
     "AgentSubscription.user": {
@@ -618,13 +619,13 @@
     "App.agent": {
       "target": "Agent",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::readableNestedAgent",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::App.agent",
       "gate": "readableNestedAgent"
     },
     "App.agents": {
       "target": "Agent",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::readableNestedAgent",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::App.agents",
       "gate": "readableNestedAgent"
     },
     "App.appAgents": {
@@ -704,7 +705,7 @@
     "AppAgent.agent": {
       "target": "Agent",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::readableNestedAgent",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::AppAgent.agent",
       "gate": "readableNestedAgent"
     },
     "AppAgent.app": {
@@ -733,6 +734,12 @@
       "audience": "only returned to an App manager who is an App participant; participants read that App's Worker",
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.worker.ts::requireWorkerProfileAccess",
       "target": "Worker"
+    },
+    "AppGrantsPage.items": {
+      "class": "parent-implies-child",
+      "audience": "only a person acting as themselves who manages the App (#7219, the appGrants reach); any other caller, an unknown App and a deleted App get an empty page",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.grantManage.ts::resolveGrantManager",
+      "target": "AppGrant"
     },
     "AppKey.hostUses": {
       "class": "self-gated",
@@ -1990,12 +1997,12 @@
     },
     "RecoveryGraphEdge.source": {
       "class": "child-gated",
-      "test": "src/modules/core/api/graphql/schema/resolvers.recovery2175.test.ts::keeps an unreadable or unrecoverable endpoint absent with and without edgeIds",
+      "test": "src/tools/gh/test/integration/resolvers.recovery2175.test.ts::keeps an unreadable or unrecoverable endpoint absent with and without edgeIds",
       "target": "RecoveryEndpoint"
     },
     "RecoveryGraphEdge.target": {
       "class": "child-gated",
-      "test": "src/modules/core/api/graphql/schema/resolvers.recovery2175.test.ts::keeps an unreadable or unrecoverable endpoint absent with and without edgeIds",
+      "test": "src/tools/gh/test/integration/resolvers.recovery2175.test.ts::keeps an unreadable or unrecoverable endpoint absent with and without edgeIds",
       "target": "RecoveryEndpoint"
     },
     "RecoveryNodesPage.items": {

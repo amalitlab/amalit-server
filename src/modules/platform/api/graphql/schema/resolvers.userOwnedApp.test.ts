@@ -11,7 +11,7 @@
  * access map.
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAgentImport, createDbAgentOrgGrant } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -20,13 +20,6 @@ import { getAppMemoryAccess } from '../../../lib/auth/appIdFold.js';
 import { isAgentInstalledAndLicensed } from '../../../lib/appAgent.js';
 import { emitEntityUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 function ctx(over: Partial<Context> = {}): Context {
   return { db, ...over };

@@ -29,7 +29,6 @@ import {
 } from './eventKeyRebase.js';
 import { settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../../shared/test/teamEventHorizon.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const R = resolvers as any;
@@ -95,7 +94,7 @@ async function shiftKeys(threshold: bigint, shift: bigint): Promise<void> {
 const servingOrder = async () =>
   (await db.$queryRaw<{ id: string }[]>`SELECT id FROM agent_team_events ORDER BY tx_id, created_at, id`).map((r) => r.id);
 
-const X = (n: number) => `https://github.com/hadron-memory/hadron-server/issues/${7000 + n}`;
+const X = (n: number) => `https://github.com/amalitlab/hadron-server/issues/${7000 + n}`;
 const createTask = (app: any, n: number) =>
   M.createAgentTask({}, { input: { appRef: app.id, title: `T${n}`, externalId: X(n) } }, ctx());
 const release = (taskId: string) => M.releaseAgentTaskExternalId({}, { taskRef: taskId }, ctx());

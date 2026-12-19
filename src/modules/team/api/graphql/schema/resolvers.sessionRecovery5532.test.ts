@@ -5,7 +5,7 @@
  * detail; register-then-take twice; two takes at once; register null clears; a host-key read never takes; the node is
  * untouched; a node outside the worker's own memory is refused.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -15,9 +15,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { takePendingSessionCheckpoint, writeSessionCheckpointRegistration } from './resolvers.sessionRecovery5532.js';
 import { waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
