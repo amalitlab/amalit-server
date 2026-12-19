@@ -38,55 +38,62 @@ import { recordLapsedAvailability } from '../lib/agentTasks/availability.js';
 import { sweepExpiredStopSignals } from '../../team/lib/stopSignals/sweep.js';
 import { anchorNow } from '../../team/lib/stopSignals/state.js';
 import { startDesiredWorkers } from '../../team/lib/desiredState/desiredStart.js';
+import { jobStep, runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
+
+/** #7098: the job name of this loop's `job.pass` line. */
+export const TASK_MATCHER_JOB = 'task-matcher';
 
 export type TaskMatcherTickResult = { lost: number; lapsed: number; expired: number; recovered: number; matched: number; desiredStarts: number };
 
-/** One pass at `now`. Each step runs even when an earlier one failed. */
+/**
+ * One pass at `now`. Each step runs even when an earlier one failed. #7098: each step is a `jobStep`, timed and counted
+ * in the `job.pass` line when the pass runs under `runJobPass` (the loop below), and a pass-through otherwise.
+ */
 export async function taskMatcherTick(db: PrismaClient, now = new Date()): Promise<TaskMatcherTickResult> {
   // #2022: the monotonic half of `now`'s sample, so every stop decision of the pass is made at its own moment.
   const anchor = anchorNow();
   const result: TaskMatcherTickResult = { lost: 0, lapsed: 0, expired: 0, recovered: 0, matched: 0, desiredStarts: 0 };
   try {
-    result.lost = await sweepLostHosts(db, now);
+    result.lost = await jobStep('lost-hosts', () => sweepLostHosts(db, now));
   } catch (err) {
     console.error('[task-matcher] host lapse sweep failed:', err);
   }
   try {
-    result.lapsed = await recordLapsedAvailability(db, now);
+    result.lapsed = await jobStep('lapsed-availability', () => recordLapsedAvailability(db, now));
   } catch (err) {
     console.error('[task-matcher] availability lapse sweep failed:', err);
   }
   try {
-    result.expired = (await sweepExpiredStopSignals(db, now, anchor)).length;
+    result.expired = await jobStep('expired-stop-signals', async () => (await sweepExpiredStopSignals(db, now, anchor)).length);
   } catch (err) {
     console.error('[task-matcher] stop signal expiry sweep failed:', err);
   }
   try {
     // #3246: before the matching pass, so a task released here is assigned or marked in this same pass.
-    result.recovered = await recoverInterruptedMatches(db, now);
+    result.recovered = await jobStep('interrupted-matches', () => recoverInterruptedMatches(db, now));
   } catch (err) {
     console.error('[task-matcher] recovering interrupted matches failed:', err);
   }
   try {
     // #4225 S4b: a long-lived worker over its Agent's context cap, proven idle (cor:agt:050:27 part 12).
-    await contextCapTick(db, now);
+    await jobStep('context-cap', () => contextCapTick(db, now));
   } catch (err) {
     console.error('[task-matcher] context cap pass failed:', err);
   }
   try {
     // #3825: match outcomes older than the 168 h retention (no window can read them); bounded per pass.
-    await purgeMatchOutcomes(db);
+    await jobStep('purge-match-outcomes', () => purgeMatchOutcomes(db));
   } catch (err) {
     console.error('[task-matcher] purging match outcomes failed:', err);
   }
   try {
-    result.matched = (await matchQueuedTasks(db, now, { anchor })).length;
+    result.matched = await jobStep('match', async () => (await matchQueuedTasks(db, now, { anchor })).length);
   } catch (err) {
     console.error('[task-matcher] matching failed:', err);
   }
   try {
     // #4231: after matching, so a task's own start (cor:agt:070:08) goes first.
-    result.desiredStarts = await startDesiredWorkers(db, now, anchor);
+    result.desiredStarts = await jobStep('desired-starts', () => startDesiredWorkers(db, now, anchor));
   } catch (err) {
     console.error('[task-matcher] desired-state starts failed:', err);
   }
@@ -101,7 +108,7 @@ export function startTaskMatcherLoop(db: PrismaClient, opts: { intervalMs?: numb
     // A pass slower than the interval is skipped rather than stacked.
     if (running) return;
     running = true;
-    taskMatcherTick(db)
+    runJobPass(TASK_MATCHER_JOB, () => taskMatcherTick(db))
       .catch((err) => console.error('[task-matcher] tick error:', err))
       .finally(() => {
         running = false;

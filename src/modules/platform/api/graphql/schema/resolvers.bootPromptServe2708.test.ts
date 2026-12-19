@@ -7,7 +7,7 @@
  * (#2045) and no wider, and the gate is judged BEFORE anything is resolved, so a masked caller learns nothing (not even
  * BOOT_PROMPT_NOT_SET).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -18,7 +18,6 @@ import { sha256Hex, type CompiledProvenance } from '../../../lib/bootCompile/pro
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 const R = resolvers as any;
 let org: any, app: any, agent: any, admin: any, member: any, stranger: any, worker: any, memoryId: string;

@@ -10,7 +10,7 @@
  *   4. the old names of the other renamed input fields are unknown input fields (the SDL guard in
  *      resolvers.refArgSchema.test.ts holds the full list; these are the wire-level refusals).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -19,8 +19,6 @@ import { ensureChannelWithRoot } from '../../../../platform/lib/channels.js';
 import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
 type Answer = { data: any; error: { message: string; code: unknown } | null };

@@ -10,7 +10,6 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { matchTaskNow } from './matcher.js';
 import { decisionClock, latestMatchOutcomes, recordMatchOutcome } from './matchOutcomes.js';
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 let app: any, ctx: any;
 beforeEach(async () => {

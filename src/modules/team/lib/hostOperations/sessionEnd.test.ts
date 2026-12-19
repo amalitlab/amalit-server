@@ -22,7 +22,6 @@ import { loadWorkerWorkStates } from '../../../proj/lib/agentTasks/matcher.js';
 import { writeSessionHandoff } from '../../../platform/api/graphql/schema/resolvers.mutation.session.js';
 import { joinHostForKey } from '../../test/agentTeamHost.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;

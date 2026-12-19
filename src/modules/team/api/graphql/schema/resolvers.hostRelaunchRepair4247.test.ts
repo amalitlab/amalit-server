@@ -17,7 +17,6 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { RELAUNCH_FAILED_REASONS, RELAUNCH_REFUSED_REASONS, TERMINAL_REPAIR_REASONS } from '../../../lib/workerTerminal.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;

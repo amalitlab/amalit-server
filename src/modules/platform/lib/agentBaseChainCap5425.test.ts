@@ -8,7 +8,7 @@
  * constant must show here.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
@@ -17,9 +17,6 @@ import { resolvers, type Context } from '../../../composition/api/graphql/schema
 import { AGENT_BASE_CHAIN_CAP, AGENT_BASE_WALK_BOUND, agentBaseChain, agentBaseChains, agentBaseHeightBelow } from './agentBase.js';
 import { descendantMemoriesInheriting, systemMemoryChain } from './effectiveSystemMemory.js';
 import { retrofitAgentSkeletons } from './agentSkeleton.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 let n: number;
 let org: { id: string; urn: string };

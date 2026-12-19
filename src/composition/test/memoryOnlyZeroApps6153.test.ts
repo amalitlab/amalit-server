@@ -18,7 +18,6 @@ import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixtur
 import { approvedMergeProof } from '../../modules/auth/test/mergeConsent.js';
 import { mergeUsers } from '../../modules/auth/controller/operations/mergeUsers.js';
 
-vi.mock('../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 let http: Server;

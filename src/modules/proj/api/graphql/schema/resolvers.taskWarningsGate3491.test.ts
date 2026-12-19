@@ -14,8 +14,6 @@ import { resolvers } from '../../../../../composition/api/graphql/schema/resolve
 // #6153: the task-warning fields are declared by the module that reads them, on a context that extends core's.
 import type { TaskWarningsContext as Context } from './resolvers.taskWarnings.js';
 import { emitTaskWarnings, resolveRegisters, type TaskWarningCode } from './resolvers.taskWarnings.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const M = resolvers.Mutation as any;
 const CODE: TaskWarningCode = 'task.finish.open-children';

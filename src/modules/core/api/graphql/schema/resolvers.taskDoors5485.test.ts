@@ -3,7 +3,7 @@
  * door leaves no task-family role behind (the database refuses one on a row that is not runnable).
  * `isRunnable` still governs: it is what makes a node a task for role rules, running and governance.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -11,8 +11,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { ruleKeysOf } from '../../../lib/nodeRoleWriters.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let memoryId: string;
 let adminId: string;

@@ -56,101 +56,108 @@ import { evaluateSaturation } from '../lib/agentTasks/saturation.js';
 import { evaluateTeamDark } from '../../team/lib/agentTasks/teamDark.js';
 import { evaluateRelaunchStuck } from '../../team/lib/agentTasks/relaunchStuck.js';
 import { evaluateHostDelivery } from '../../team/lib/agentTasks/hostDelivery.js';
+import { jobStep, runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
+
+/** #7098: the job name of this loop's `job.pass` line. */
+export const TASK_STALL_JOB = 'task-stall';
 
 export type TaskStallTickResult = { raised: number; woken: number; cleared: number; undeliverable: number; sessionEnds: number; hostOperationsSettled: number; contextResetsEnded: number; darkRaised: number; cadenceRaised: number; staleSweepRaised: number; saturationRaised: number; teamDarkRaised: number; relaunchStuckRaised: number; hostDeliveryRaised: number };
 
-/** One pass at `now`. Each step runs even when an earlier one failed. */
+/**
+ * One pass at `now`. Each step runs even when an earlier one failed. #7098: each step is a `jobStep`, timed and counted
+ * in the `job.pass` line when the pass runs under `runJobPass` (the loop below), and a pass-through otherwise.
+ */
 export async function taskStallTick(db: PrismaClient, now = new Date()): Promise<TaskStallTickResult> {
   const result: TaskStallTickResult = { raised: 0, woken: 0, cleared: 0, undeliverable: 0, sessionEnds: 0, hostOperationsSettled: 0, contextResetsEnded: 0, darkRaised: 0, cadenceRaised: 0, staleSweepRaised: 0, saturationRaised: 0, teamDarkRaised: 0, relaunchStuckRaised: 0, hostDeliveryRaised: 0 };
   // #2022: the monotonic half of `now`'s sample, so a raise decides at its own moment (stall.ts raiseStallAlarm).
   const anchor = anchorNow();
   try {
-    result.raised = (await evaluateStalls(db, now, anchor)).length;
+    result.raised = await jobStep('stalls', async () => (await evaluateStalls(db, now, anchor)).length);
   } catch (err) {
     console.error('[task-stall] evaluation failed:', err);
   }
   // #5735: before the dark-worker pass, so a dark alarm raised in this pass is already held.
   try {
-    result.hostDeliveryRaised = (await evaluateHostDelivery(db, now)).length;
+    result.hostDeliveryRaised = await jobStep('host-delivery', async () => (await evaluateHostDelivery(db, now)).length);
   } catch (err) {
     console.error('[task-stall] host-delivery evaluation failed:', err);
   }
   // #2755: before the escalation below, so an episode whose conditions cleared is ended first and its next owner is not
   // woken on a stale schedule (the task alarms re-derive that inside wakeDueOwners; the dark alarm settles it here).
   try {
-    result.darkRaised = (await evaluateDarkWorkers(db, now)).length;
+    result.darkRaised = await jobStep('dark-workers', async () => (await evaluateDarkWorkers(db, now)).length);
   } catch (err) {
     console.error('[task-stall] dark-worker evaluation failed:', err);
   }
   // #2763: with the dark-worker pass, before the escalation, for the same reason.
   try {
-    result.cadenceRaised = (await evaluateLeadCadence(db, now)).length;
+    result.cadenceRaised = await jobStep('lead-cadence', async () => (await evaluateLeadCadence(db, now)).length);
   } catch (err) {
     console.error('[task-stall] lead-cadence evaluation failed:', err);
   }
   // #4233: a host whose sweep stopped reporting; before the escalation, for the same reason.
   try {
-    result.staleSweepRaised = (await evaluateStaleSweeps(db, now)).length;
+    result.staleSweepRaised = await jobStep('stale-sweeps', async () => (await evaluateStaleSweeps(db, now)).length);
   } catch (err) {
     console.error('[task-stall] stale-sweep evaluation failed:', err);
   }
   // #3819 slice 1: the saturation episodes and their alarm (cor:agt:060:14, :15). Its alarm has no chain, so the
   // escalation below never wakes anyone for it; it runs with the other episode passes for one ordering.
   try {
-    result.saturationRaised = (await evaluateSaturation(db, now)).length;
+    result.saturationRaised = await jobStep('saturation', async () => (await evaluateSaturation(db, now)).length);
   } catch (err) {
     console.error('[task-stall] saturation evaluation failed:', err);
   }
   // #4531: the dark-team episode and its alarm (cor:agt:050:34). Its alarm has no chain and no schedule row, so the
   // escalation below never wakes anyone for it; it runs with the other episode passes for one ordering.
   try {
-    result.teamDarkRaised = (await evaluateTeamDark(db, now)).length;
+    result.teamDarkRaised = await jobStep('team-dark', async () => (await evaluateTeamDark(db, now)).length);
   } catch (err) {
     console.error('[task-stall] team-dark evaluation failed:', err);
   }
   // #5704: a host that has reported for longer than the App's limit that it cannot bring a worker back. Before the
   // escalation, so an episode whose condition is gone is ended first and its next owner is not woken.
   try {
-    result.relaunchStuckRaised = (await evaluateRelaunchStuck(db, now)).length;
+    result.relaunchStuckRaised = await jobStep('relaunch-stuck', async () => (await evaluateRelaunchStuck(db, now)).length);
   } catch (err) {
     console.error('[task-stall] relaunch-stuck evaluation failed:', err);
   }
   try {
-    result.woken = await wakeDueOwners(db, now);
+    result.woken = await jobStep('wake-due-owners', () => wakeDueOwners(db, now));
   } catch (err) {
     console.error('[task-stall] escalation failed:', err);
   }
   try {
     // #3934 (V77): after the episode passes above, record the end of every alarm whose escalation has stopped (once).
-    const recorded = await recordEndedEscalations(db, now);
+    const recorded = await jobStep('escalation-ends', () => recordEndedEscalations(db, now));
     // The first pass after deploy drains the existing unacknowledged history once; say so, so the drain is visible.
     if (recorded > 0) console.log(`[task-stall] recorded ${recorded} escalation end(s)`);
   } catch (err) {
     console.error('[task-stall] recording escalation ends failed:', err);
   }
   try {
-    result.cleared = await clearStalledMarks(db, now);
+    result.cleared = await jobStep('clear-stall-marks', () => clearStalledMarks(db, now));
   } catch (err) {
     console.error('[task-stall] clearing stall marks failed:', err);
   }
   try {
-    result.undeliverable = await recordUndeliverableTaskWakes(db, now);
+    result.undeliverable = await jobStep('undeliverable-wakes', () => recordUndeliverableTaskWakes(db, now));
   } catch (err) {
     console.error('[task-stall] recording undeliverable task wakes failed:', err);
   }
   try {
-    result.sessionEnds = await sweepSessionEndRequests(db, now);
+    result.sessionEnds = await jobStep('session-ends', () => sweepSessionEndRequests(db, now));
   } catch (err) {
     console.error('[task-stall] resolving session-end requests failed:', err);
   }
   try {
     // #1881 (cor:agt:070:02): nothing stays in flight forever.
-    result.hostOperationsSettled = await sweepUnreportedHostOperations(db, now);
+    result.hostOperationsSettled = await jobStep('host-operations', () => sweepUnreportedHostOperations(db, now));
   } catch (err) {
     console.error('[task-stall] settling unreported host operations failed:', err);
   }
   try {
-    result.contextResetsEnded = await sweepContextResets(db, now);
+    result.contextResetsEnded = await jobStep('context-resets', () => sweepContextResets(db, now));
   } catch (err) {
     console.error('[task-stall] sweeping context resets failed:', err);
   }
@@ -166,7 +173,7 @@ export async function taskStallTick(db: PrismaClient, now = new Date()): Promise
  */
 export async function taskStallPass(db: PrismaClient, now = new Date()): Promise<TaskStallTickResult> {
   try {
-    await recordStallPass(db, now);
+    await jobStep('record-pass', () => recordStallPass(db, now));
   } catch (err) {
     console.error('[task-stall] recording the pass failed; skipping this pass:', err);
     return { raised: 0, woken: 0, cleared: 0, undeliverable: 0, sessionEnds: 0, hostOperationsSettled: 0, contextResetsEnded: 0, darkRaised: 0, cadenceRaised: 0, staleSweepRaised: 0, saturationRaised: 0, teamDarkRaised: 0, relaunchStuckRaised: 0, hostDeliveryRaised: 0 };
@@ -182,7 +189,7 @@ export function startTaskStallEvaluatorLoop(db: PrismaClient, opts: { intervalMs
     // A pass slower than the interval is skipped rather than stacked.
     if (running) return;
     running = true;
-    taskStallPass(db)
+    runJobPass(TASK_STALL_JOB, () => taskStallPass(db))
       .catch((err) => console.error('[task-stall] tick error:', err))
       .finally(() => {
         running = false;

@@ -10,9 +10,6 @@ import { listAppInstallations, loadAppInstallationPage, loadUnfilteredAppInstall
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 const M = resolvers.Mutation as any;
 const T = (n: number) => new Date(Date.UTC(2026, 0, n));
 let user: { id: string }, org: { id: string }, app: { id: string };

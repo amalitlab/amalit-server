@@ -10,7 +10,7 @@ import { type Context, resolveReadableMemoryId, getAccessibleMemoryIds, nonNegat
 import { GraphQLError } from 'graphql';
 import { type UsageActivityBucketSize, getUsageActivity, isValidTimeZone, resolveWindow } from '../../../lib/usageActivity.js';
 import { MAX_MEMORY_SCOPE_REFS } from '../../../../core/lib/memoryScopeRefs.js';
-import { projectUsageRowsFor } from './resolvers.usageProjection.js';
+import { projectUsageRowsFor } from '../../../../core/api/graphql/schema/resolvers.usageProjection.js';
 
 export const usageQueries = {
     /**
