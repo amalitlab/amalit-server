@@ -16,9 +16,6 @@ import { waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn() }));
-
 const M = resolvers.Mutation as any;
 const F = resolvers.Agent as any;
 const REFUSED = 'AGENT_MANAGEMENT_WORKER_SESSION_REFUSED';

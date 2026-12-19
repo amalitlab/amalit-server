@@ -13,8 +13,6 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { taskWarningsPlugin } from '../../../../proj/api/graphql/taskWarningsPlugin.js';
 import { tickFixture2733, tickTaskLoc2733 } from '../../../test/tickRegister2733.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 const M = resolvers.Mutation as any;
 const server = new ApolloServer<Context>({ typeDefs, resolvers, plugins: [taskWarningsPlugin] });
 beforeAll(() => server.start());

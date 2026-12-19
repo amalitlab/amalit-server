@@ -12,7 +12,7 @@
  *   - (g) an encrypted personal home works with a cached key and answers MEMORY_ENCRYPTED_NO_KEY without one (red);
  *   - (h) updateAgent(defaultChatHome:) is refused for a caller who does not manage the Agent (red: no such argument).
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, chatNodeByLocOrThrow } from '../../../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
@@ -24,9 +24,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { canReadMemory as mcpCanRead, canWriteToMemory as mcpCanWrite } from '../../../../core/mcp/access-control.js';
 import { chatLocFilter } from '../../../lib/chatLoc.js';
 import { cloneMemoryGraphInTx } from '../../../../core/controller/operations/cloneMemory.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;

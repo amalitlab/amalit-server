@@ -25,8 +25,6 @@ import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import type { AuthContext } from '../../../../modules/auth/middleware/auth.js';
 import * as pendingEdges from '../../../../modules/core/lib/pendingEdgePromotion.js';
 
-vi.mock('./writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<unknown>>;
 const ORG = 'o5798';
 const SLUG = 'm5798';

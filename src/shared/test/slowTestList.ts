@@ -186,11 +186,11 @@ export const SLOW_TESTS: Readonly<Record<string, readonly string[]>> = {
     // 7.1 s / 7.1 s
     "internal#4 deploy, post-push and replay preserve legacy state and durable UUIDs",
   ],
-  "src/modules/core/api/graphql/schema/resolvers.nodeBatchMemory2758.test.ts": [
+  "src/modules/platform/test/integration/resolvers.nodeBatchMemory2758.test.ts": [
     // 7.0 s / 10.2 s
     "bounds total edge rows before concurrent sibling fields and aliases materialize them",
   ],
-  "src/modules/core/api/graphql/schema/resolvers.ownerWriters1333.test.ts": [
+  "src/modules/platform/test/integration/resolvers.ownerWriters1333.test.ts": [
     // 6.4 s / 6.4 s
     "the App, its AppAgent link and its Agent are held while the write decides (blind review F5, section-10 delta) the race helper surfaces a fast failure of the competing change as itself, and rejects a change that never waited",
   ],

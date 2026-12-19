@@ -4,7 +4,7 @@
  * `deleteApp` (a soft delete of a grantee App). The grant ends and allows nothing, in the same transaction; the record stays.
  * A worker that only HOLDS a grant is not "in use" (cor:acl:140:03); one that asked for a grant, or appears in its events, still is.
  */
-import { beforeEach, afterAll, describe, expect, it, vi } from 'vitest';
+import { beforeEach, afterAll, describe, expect, it } from 'vitest';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -16,7 +16,6 @@ import { DB_NOW, dropTestActions, ensureTestAction, insertGrantUnguarded, raw, t
 import { grantLiveSql } from '../../../lib/grants/live.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 let f: any;
 let w: World;

@@ -8,7 +8,7 @@ import { resolveAppRef } from '../entityRef/appRef.js';
 import { AgentNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
 import { isAppRefResolutionFailure } from '../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
-import { runMayReadTeam } from '../../../proj/lib/auth/runTeamRead.js';
+import { runMayReadTeam } from './runTeamRead.js';
 
 /** Loc prefix of the role-definition branch in a Team Agent's system memory. */
 export const ROLES_BRANCH_PREFIX = 'roles:';

@@ -27,7 +27,9 @@ export default defineConfig({
     // .vlx-worktrees is the same thing from another tool: on a machine that had two old ones, a plain
     // `pnpm test` collected 1,061 extra files (of 3,543) from them, all against the current schema.
     // Disposable-stack and passkey-spike regressions use node:test, not Vitest.
-    exclude: ['dist/**', '**/node_modules/**', '.claude/**', '.vlx-worktrees/**', 'scripts/e2e/**', 'scripts/objectstore/**/*.test.mjs', 'scripts/passkey-spike/**'],
+    exclude: ['dist/**', '**/node_modules/**', '.claude/**', '.vlx-worktrees/**', 'scripts/e2e/**', 'scripts/objectstore/**/*.test.mjs', 'scripts/passkey-spike/**',
+      // hadron-server#7101: the database-operation budget runs on its own (vitest.dbops.config.ts, `pnpm test:dbops`).
+      '**/*.dbops.test.ts'],
     // HADRON_TEST_SLOW=only collects just the files that hold a listed slow test (their other tests are skipped).
     ...(SLOW_TEST_MODE === 'only' ? { include: slowTestFiles() } : {}),
     pool: 'forks',
@@ -66,6 +68,10 @@ export default defineConfig({
       // portal URL), so a dev machine's .env would make projections differ from
       // CI's. Pinned off; tests that assert the link set it explicitly.
       FRONTEND_URL: '',
+      // #7110 — the mail sender has no default; a fixed one here, so a dev machine's .env cannot change what a mail pin reads.
+      EMAIL_FROM: 'Test Sender <noreply@example.test>',
+      CONTACT_EMAIL: '',
+      HADRON_MULTIPLE_APPS_DOCS_URL: '',
       // #5431 — empty is the built-in revision cap, so a dev machine's .env cannot change what the suite keeps.
       PLATFORM_MAX_REV_COUNT: '',
       // #2990 — the graph-view queries are OFF by default in production; the suite runs them ON (flag lifted) so the
