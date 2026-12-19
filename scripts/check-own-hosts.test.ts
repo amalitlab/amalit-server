@@ -47,6 +47,13 @@ describe('check-own-hosts (#7110)', () => {
     `const h = 'hadronmemory.com.';`,
     `const u = 'hadronmemory.com?x=1';`,
     `const u = 'hadronmemory.com:8080';`,
+    // Blind F1 (#7266): a port is flagged whatever follows it, unless a name continues.
+    `const u = 'hadronmemory.com:443?x=1';`,
+    `const u = 'hadronmemory.com:443#top';`,
+    'const u = `hadronmemory.com:${port}`;',
+    'const u = `hadronmemory.com:443${path}`;',
+    ` * served on \`hadronmemory.com:443 \` over TLS`,
+    `const u = 'hadronmemory.com:8080';`.replace("'hadronmemory.com:8080'","'hadronmemory.com:65535'"),
   ])('flags %s', (line) => {
     expect(flagged(line)).toBe(true);
   });
@@ -54,6 +61,8 @@ describe('check-own-hosts (#7110)', () => {
   it.each([
     // #7157 item 2: a digit-first slug after the colon is a memory name, not a port.
     `const memory = 'hadronmemory.com:2026-notes';`,
+    `const memory = 'hadronmemory.com:2026a';`,
+    `const memory = 'hadronmemory.com:7_notes';`,
     ` * the memory \`hadronmemory.com:2026-notes\``,
   ])('leaves %s alone', (line) => {
     expect(flagged(line)).toBe(false);
