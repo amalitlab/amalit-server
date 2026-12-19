@@ -35,8 +35,6 @@ import	src/modules/proj/api/graphql/schema/resolvers.agentTaskAlarms.ts	8
 import	src/modules/proj/api/graphql/schema/resolvers.agentTaskMatching.ts	2
 import	src/modules/proj/api/graphql/schema/resolvers.prProtocol.ts	5
 import	src/modules/proj/api/graphql/schema/resolvers.taskWarnings.ts	2
-import	src/modules/proj/jobs/taskMatcher.ts	5
-import	src/modules/proj/jobs/taskStallEvaluator.ts	9
 import	src/modules/proj/lib/agentTasks/leadCadence.ts	3
 import	src/modules/proj/lib/agentTasks/matcher.ts	4
 import	src/modules/proj/lib/agentTasks/runSettings.ts	1

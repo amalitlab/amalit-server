@@ -22,6 +22,7 @@ import { testCleanupNeeds } from '../../shared/test/cleanupSteps.js';
 import { dbClientNeeds } from '../../shared/integrations/db/needs.js';
 import { platformNeeds, type UsageActivityRead, type WorkerTerminalNeed } from '../../modules/platform/needs.js';
 import { analyticsNeeds } from '../../modules/analytics/needs.js';
+import { projNeeds, type MatcherTickSteps, type StallTickSteps } from '../../modules/proj/needs.js';
 import { isUsageActivityBucketSize } from '../../modules/analytics/lib/usageActivity.js';
 import { authoredNodeFields } from '../../modules/core/lib/nodeTrackedFields.js';
 import { workerReferenceError } from '../../modules/platform/lib/workerReferenceError.js';
@@ -366,6 +367,35 @@ platformNeeds.provide('pendingChecks', 'team', async () => {
 platformNeeds.provide('hostKeys', 'team', async () => {
   const m = await import('../../modules/team/lib/hostOperations/hostKey.js');
   return Object.freeze({ keyEverHeldHostOperate: m.keyEverHeldHostOperate, recordHostKeyUseApart: m.recordHostKeyUseApart, recordedKeyCall: m.recordedKeyCall });
+});
+
+// `proj`'s two slots (`proj/needs.ts`, hadron-server#6887), the same way: `team`'s steps of the matcher tick and the
+// stall tick, its own functions, loaded on the call, so a test that mocks one of `team`'s files gets its mock.
+projNeeds.provide('matcherTickSteps', 'team', async () => {
+  const hosts = await import('../../modules/team/lib/agentTasks/hosts.js');
+  const stopSweep = await import('../../modules/team/lib/stopSignals/sweep.js');
+  const capSweep = await import('../../modules/team/lib/contextReset/capSweep.js');
+  const desired = await import('../../modules/team/lib/desiredState/desiredStart.js');
+  return Object.freeze<MatcherTickSteps>({
+    sweepLostHosts: hosts.sweepLostHosts, sweepExpiredStopSignals: stopSweep.sweepExpiredStopSignals,
+    contextCapTick: capSweep.contextCapTick, startDesiredWorkers: desired.startDesiredWorkers,
+  });
+});
+projNeeds.provide('stallTickSteps', 'team', async () => {
+  const hostDelivery = await import('../../modules/team/lib/agentTasks/hostDelivery.js');
+  const darkWorker = await import('../../modules/team/lib/agentTasks/darkWorker.js');
+  const sweepRuns = await import('../../modules/team/lib/agentTasks/sweepRuns.js');
+  const teamDark = await import('../../modules/team/lib/agentTasks/teamDark.js');
+  const relaunch = await import('../../modules/team/lib/agentTasks/relaunchStuck.js');
+  const sessionEnd = await import('../../modules/team/lib/hostOperations/sessionEnd.js');
+  const settle = await import('../../modules/team/lib/hostOperations/settle.js');
+  const contextReset = await import('../../modules/team/lib/contextReset/contextReset.js');
+  return Object.freeze<StallTickSteps>({
+    evaluateHostDelivery: hostDelivery.evaluateHostDelivery, evaluateDarkWorkers: darkWorker.evaluateDarkWorkers,
+    evaluateStaleSweeps: sweepRuns.evaluateStaleSweeps, evaluateTeamDark: teamDark.evaluateTeamDark,
+    evaluateRelaunchStuck: relaunch.evaluateRelaunchStuck, sweepSessionEndRequests: sessionEnd.sweepSessionEndRequests,
+    sweepUnreportedHostOperations: settle.sweepUnreportedHostOperations, sweepContextResets: contextReset.sweepContextResets,
+  });
 });
 
 // `analytics`' slot `requestCountsAsActivity` (`analytics/needs.ts`), under the composition's name. It loads

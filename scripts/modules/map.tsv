@@ -3493,6 +3493,7 @@ src/modules/proj/mcp/agentTaskToolsRefArgs4148.test.ts	proj
 src/modules/proj/mcp/automationTeamSnapshotGrantTools.ts	proj
 src/modules/proj/mcp/mcpSearchNoAgentTask3945.test.ts	proj
 src/modules/proj/mcp/taskReadGate.ts	proj
+src/modules/proj/needs.ts	proj
 src/modules/proj/mcp/taskReadGate1329.test.ts	proj
 src/modules/proj/test/migrations/leadCadenceRename4375.test.ts	proj
 src/modules/platform/test/teamReadRun.ts	platform
@@ -3887,6 +3888,7 @@ src/shared/lib/canonical-form-logger.test.ts	shared
 src/shared/lib/canonical-form-logger.ts	shared
 src/shared/lib/canonicalJson.ts	shared
 src/shared/lib/canonicalizeTeamJson.ts	shared
+src/shared/lib/clockAnchor.ts	shared
 src/shared/lib/collapseLineBreaks.test.ts	shared
 src/shared/lib/collapseLineBreaks.ts	shared
 src/shared/lib/constantTime.ts	shared

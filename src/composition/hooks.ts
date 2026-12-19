@@ -74,6 +74,10 @@
  * | `teamHosts`, `hostKeyUseReads`, `postStamps`, `actionAnswers`, `pendingChecks`, all required | `team` (its own functions, for App key scopes, a team-chat post, the task-match instruction and the worker check status) |
  * | `hostKeys`, required | `team` (which App keys are host keys, and the record of a host key's use; for the session write gate and `updateApp`) |
  *
+ * | Slot of `proj` (`needs.ts`) | Filled by |
+ * |---|---|
+ * | `matcherTickSteps`, `stallTickSteps`, both required | `team` (its steps of the matcher tick and the stall tick, its own functions, each run by `proj` at its place in the pass) |
+ *
  * **Counted beside the transaction inventory.** `pnpm modules:transactions` does not follow a call through a slot
  * (hadron-server#7128), so it no longer shows what these members of `platform`'s slots write in their CALLER's
  * transaction. They write it all the same, in one transaction with `platform`'s own rows:
@@ -121,6 +125,19 @@ import { askingAgentId } from '../modules/team/api/graphql/schema/resolvers.acti
 import { resolveActionAnswer } from '../modules/team/lib/actionRegister/answer.js';
 import { loadPendingReasons } from '../modules/team/lib/tickers/checkPending.js';
 import { analyticsNeeds } from '../modules/analytics/needs.js';
+import { projNeeds, type MatcherTickSteps, type StallTickSteps } from '../modules/proj/needs.js';
+import { sweepLostHosts } from '../modules/team/lib/agentTasks/hosts.js';
+import { sweepExpiredStopSignals } from '../modules/team/lib/stopSignals/sweep.js';
+import { contextCapTick } from '../modules/team/lib/contextReset/capSweep.js';
+import { startDesiredWorkers } from '../modules/team/lib/desiredState/desiredStart.js';
+import { evaluateHostDelivery } from '../modules/team/lib/agentTasks/hostDelivery.js';
+import { evaluateDarkWorkers } from '../modules/team/lib/agentTasks/darkWorker.js';
+import { evaluateStaleSweeps } from '../modules/team/lib/agentTasks/sweepRuns.js';
+import { evaluateTeamDark } from '../modules/team/lib/agentTasks/teamDark.js';
+import { evaluateRelaunchStuck } from '../modules/team/lib/agentTasks/relaunchStuck.js';
+import { sweepSessionEndRequests } from '../modules/team/lib/hostOperations/sessionEnd.js';
+import { sweepUnreportedHostOperations } from '../modules/team/lib/hostOperations/settle.js';
+import { sweepContextResets } from '../modules/team/lib/contextReset/contextReset.js';
 import { attributedRequestActivity } from '../modules/platform/lib/requestActivity.js';
 import { resolveRunTools } from './lib/runner/tools/index.js';
 import { usageQueries } from '../modules/analytics/api/graphql/schema/resolvers.query.usage.js';
@@ -320,6 +337,28 @@ export function provideAnalyticsNeeds(): void {
 }
 
 provideAnalyticsNeeds();
+
+/** `team`'s steps of the matcher tick, its own functions as they are (`proj/needs.ts`). */
+const teamMatcherTickSteps: MatcherTickSteps = Object.freeze<MatcherTickSteps>({
+  sweepLostHosts, sweepExpiredStopSignals, contextCapTick, startDesiredWorkers,
+});
+/** `team`'s steps of the stall tick, its own functions as they are (`proj/needs.ts`). */
+const teamStallTickSteps: StallTickSteps = Object.freeze<StallTickSteps>({
+  evaluateHostDelivery, evaluateDarkWorkers, evaluateStaleSweeps, evaluateTeamDark, evaluateRelaunchStuck,
+  sweepSessionEndRequests, sweepUnreportedHostOperations, sweepContextResets,
+});
+
+/**
+ * `proj`'s two slots (`proj/needs.ts`), required: the steps of `team` that `proj`'s matcher tick and stall tick run,
+ * each at its place in the pass (hadron-server#6887). The test setup fills them under the same name
+ * (`test/registerHooks.ts`).
+ */
+export function provideProjNeeds(): void {
+  projNeeds.provide('matcherTickSteps', 'team', async () => teamMatcherTickSteps);
+  projNeeds.provide('stallTickSteps', 'team', async () => teamStallTickSteps);
+}
+
+provideProjNeeds();
 
 /** The database client's two required slots (`shared/integrations/db/needs.ts`): what it does for a module on every write. */
 export function provideDbClientNeeds(): void {
