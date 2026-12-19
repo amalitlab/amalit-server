@@ -3292,6 +3292,7 @@ src/modules/proj/api/graphql/schema/agentTaskExternalIdSdl5161.test.ts	proj
 src/modules/proj/api/graphql/schema/fixtures/agentTaskPhraseReport2665.test.ts	proj
 src/modules/proj/api/graphql/schema/fixtures/agentTaskPhraseReport2665.ts	proj
 src/modules/proj/api/graphql/schema/fixtures/agentTaskPhrases2421.ts	proj
+src/modules/proj/api/graphql/schema/resolvers.agentEditSettingOwner6551.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.agentMayEditAnyTask5902.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.agentTask.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.agentTask.ts	proj

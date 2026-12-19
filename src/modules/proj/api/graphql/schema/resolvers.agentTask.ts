@@ -942,6 +942,8 @@ const AGENT_SETTING_ALLOWED_FIELDS: readonly string[] = ['title', 'description',
  * - the worker's OWN recorded Agent (`Worker.agentId`, not the request's published agent id, and never a base Agent via
  *   `extendsAgentId`: R6) is not deleted and has `mayEditAnyTask` on, read `FOR SHARE` so a manager turning it off either
  *   committed first or waits for this edit (the last lock this door takes; `updateAgent` locks no task row);
+ * - #6551 (QKC = A, QKP = A): that Agent has the App's own owner, the same organization or the same person. The owner
+ *   PAIR is compared, by the App's ownership class: `organizationId` alone would match two user-owned rows, both null;
  * - that Agent is installed and licensed in the task's App (`isAgentInstalledAndLicensed`, the installation predicate
  *   plus the App-holder licence: a removed or revoked installation authorizes nothing).
  *
@@ -955,9 +957,14 @@ async function mayEditViaAgentSetting(
   if (named.length === 0 || named.some(k => !AGENT_SETTING_ALLOWED_FIELDS.includes(k))) return false;
   const worker = await tx.worker.findUnique({ where: { id: actor.workerId }, select: { appId: true, agentId: true, retiredAt: true } });
   if (!worker || worker.retiredAt || worker.appId !== app.id) return false;
-  const rows = await tx.$queryRaw<Array<{ may_edit_any_task: boolean; deleted_at: Date | null }>>`
-    SELECT may_edit_any_task, deleted_at FROM agents WHERE id = ${worker.agentId} FOR SHARE`;
-  if (rows.length !== 1 || rows[0]!.deleted_at || !rows[0]!.may_edit_any_task) return false;
+  const rows = await tx.$queryRaw<Array<{ may_edit_any_task: boolean; deleted_at: Date | null; organization_id: string | null; owner_user_id: string | null }>>`
+    SELECT may_edit_any_task, deleted_at, organization_id, owner_user_id FROM agents WHERE id = ${worker.agentId} FOR SHARE`;
+  const agent = rows[0];
+  if (!agent || agent.deleted_at || !agent.may_edit_any_task) return false;
+  const sameOwner = app.ownerUserId !== null
+    ? agent.owner_user_id === app.ownerUserId
+    : app.organizationId !== null && agent.organization_id === app.organizationId;
+  if (!sameOwner) return false;
   return isAgentInstalledAndLicensed(tx, app.id, worker.agentId);
 }
 
