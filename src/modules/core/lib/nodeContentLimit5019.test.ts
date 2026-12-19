@@ -1,6 +1,6 @@
 /** #5019 (Billing A11): the setting's parse table and the byte measure. Red on main: the module does not exist. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isExpectedClientError, isTrustedRefusal } from '../../../composition/api/graphql/formatError.js';
+import { isExpectedClientError, isTrustedRefusal } from '../api/graphql/formatError.js';
 import { generateDataKey, encryptString, encryptJson, markCiphertext } from '../../../shared/lib/crypto.js';
 import {
   assertNodeContentSize, NODE_CONTENT_MAX_BYTES_ERROR, NodeContentTooLargeError, nodeContentBytes, parseNodeContentMaxBytes,
