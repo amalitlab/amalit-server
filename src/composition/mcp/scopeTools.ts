@@ -12,7 +12,7 @@ import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { getAccessibleMemoryIds as gqlAccessibleMemoryIds } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { textResult } from '../../shared/mcp/textResult.js';
-import { refusalResult } from './toolError.js';
+import { refusalResult } from '../../modules/core/mcp/toolError.js';
 import { safeEmitEntityUrnV2 } from '../../modules/core/mcp/urnResolution.js';
 import {
   SHAPE_HADRON_LIST_SCOPES,

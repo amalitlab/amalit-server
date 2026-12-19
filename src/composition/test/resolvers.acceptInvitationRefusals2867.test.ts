@@ -1,10 +1,10 @@
 import type { GraphQLError } from 'graphql';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import { formatGraphQLError } from '../../modules/core/api/graphql/formatError.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 
 // #2867: every expected refusal of acceptInvitation is a typed GraphQLError.
 // A plain Error is masked as INTERNAL_SERVER_ERROR (cor:api:260:01), which the

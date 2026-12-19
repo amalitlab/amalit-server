@@ -34,7 +34,7 @@ import { managesGrantMemory, MANAGED_MEMORY_SELECT } from '../../modules/platfor
 import { createTestableMcpServer } from '../mcp/server.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
-import { formatGraphQLError } from '../api/graphql/formatError.js';
+import { formatGraphQLError } from '../../modules/core/api/graphql/formatError.js';
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const SECRET = 'SECRET-INSTRUCTION-6715';

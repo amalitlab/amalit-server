@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import { waitForLockWaiters } from '../../shared/test/lockWait.js';
+import { formatGraphQLError } from '../../modules/core/api/graphql/formatError.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 
 // #2871: the four expected org-member refusals are typed GraphQLErrors. A plain
 // Error (or Prisma's findUniqueOrThrow miss) is masked as INTERNAL_SERVER_ERROR
