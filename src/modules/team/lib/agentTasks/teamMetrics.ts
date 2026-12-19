@@ -20,7 +20,7 @@
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { ASSIGNMENT_EVENT_TYPES, PASSIVE_EVENT_TYPES, TASK_EVENT_TYPES } from '../../../platform/lib/agentTasks/events.js';
 import { loadTeamRoster } from '../../../proj/lib/agentTasks/roster.js';
-import { alarmEpisodeKey, endedAlarmEpisodes } from '../../../proj/lib/agentTasks/stall.js';
+import { ALARM_HAS_RECORDED_END_SQL, alarmEpisodeKey, endedAlarmEpisodes } from '../../../proj/lib/agentTasks/stall.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -300,7 +300,7 @@ async function overdueWorkerIds(db: Db, appId: string, now: Date): Promise<Set<s
       AND e.type = ANY(${OVERDUE_ALARM_TYPES}::text[])
       -- #7108: a recorded escalation end takes the alarm out of effect for good; the live classification below catches
       -- an end no pass has recorded yet.
-      AND NOT EXISTS (SELECT 1 FROM alarm_escalation_ends z WHERE z.event_id = e.id)
+      AND NOT ${ALARM_HAS_RECORDED_END_SQL}
       AND t.status IN ('pending', 'started') AND t.assignee_worker_id IS NOT NULL`);
   // The roster's own classification of an ended episode: one loader, so the two cannot disagree.
   const ended = await endedAlarmEpisodes(db, rows, now);

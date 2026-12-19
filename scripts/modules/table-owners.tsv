@@ -78,6 +78,7 @@ PasskeyCancelToken	passkey_cancel_tokens	auth	listed
 FreshSignIn	fresh_sign_ins	auth	listed	
 PendingEmailSignIn	pending_email_sign_ins	auth	listed	
 PasskeyCredential	passkey_credentials	auth	listed	
+ActConfirmationRequest	act_confirmation_requests	auth	follows	#6560: staged by the auth-module doors and completed on the auth ceremony page
 UserApiKeyDeletion	user_api_key_deletions	auth	listed	
 SignIn	sign_ins	auth	listed	
 SigningRequest	signing_requests	core	ruled	a request to sign one node, deleted with the node; core code writes it

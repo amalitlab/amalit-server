@@ -2,7 +2,7 @@ import { refuseSeatFinishWithoutVerdict } from '../../../lib/agentTasks/seatVerd
 import { TASK_END_CONDITIONS, endConditionName, endConditionFromName, endConditionUnmet, storedEndConditions, type StoredTaskEndCondition } from '../../../lib/agentTasks/endConditions.js';
 import { unmetEndConditions } from './resolvers.prProtocol.js';
 import { hasUnstorableJsonText } from '../../../../platform/lib/agentTasks/references.js';
-import { effectiveWindows, waitingInEffect as waitingMarkInEffect } from '../../../lib/agentTasks/stall.js';
+import { ALARM_HAS_RECORDED_END_SQL, effectiveWindows, waitingInEffect as waitingMarkInEffect } from '../../../lib/agentTasks/stall.js';
 import { appendAppActionEvent } from '../../../../platform/lib/agentTasks/events.js';
 import { escapePrismaLikePattern } from '../../../../core/lib/literalLocPrefix.js';
 import { requireAppActionCode } from '../../../../team/lib/actionRegister/appCode.js';
@@ -135,7 +135,7 @@ import { appKeyCaller, refuseSessionBound } from '../../../../platform/lib/appKe
 import { countListOrOne, keyHostId, recordedKeyCall, runAsSelfRecordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js';
 import { fieldReadHasOperation, operationFieldReadCall } from '../../../../core/api/graphql/schema/signingKeyUse5815.js';
 import { launchForAssignment } from '../../../../team/lib/hostOperations/launch.js';
-import { requestSessionEnd } from '../../../../team/lib/hostOperations/sessionEnd.js';
+import { requestSessionEnd, withdrawSessionEndRequests } from '../../../../team/lib/hostOperations/sessionEnd.js';
 import { lockWorkersForAssignment } from '../../../../platform/lib/agentTasks/workerLock.js';
 import { isWorkerResetting, requestContextResetSafely } from '../../../../team/lib/contextReset/contextReset.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
@@ -942,6 +942,8 @@ const AGENT_SETTING_ALLOWED_FIELDS: readonly string[] = ['title', 'description',
  * - the worker's OWN recorded Agent (`Worker.agentId`, not the request's published agent id, and never a base Agent via
  *   `extendsAgentId`: R6) is not deleted and has `mayEditAnyTask` on, read `FOR SHARE` so a manager turning it off either
  *   committed first or waits for this edit (the last lock this door takes; `updateAgent` locks no task row);
+ * - #6551 (QKC = A, QKP = A): that Agent has the App's own owner, the same organization or the same person. The owner
+ *   PAIR is compared, by the App's ownership class: `organizationId` alone would match two user-owned rows, both null;
  * - that Agent is installed and licensed in the task's App (`isAgentInstalledAndLicensed`, the installation predicate
  *   plus the App-holder licence: a removed or revoked installation authorizes nothing).
  *
@@ -955,9 +957,14 @@ async function mayEditViaAgentSetting(
   if (named.length === 0 || named.some(k => !AGENT_SETTING_ALLOWED_FIELDS.includes(k))) return false;
   const worker = await tx.worker.findUnique({ where: { id: actor.workerId }, select: { appId: true, agentId: true, retiredAt: true } });
   if (!worker || worker.retiredAt || worker.appId !== app.id) return false;
-  const rows = await tx.$queryRaw<Array<{ may_edit_any_task: boolean; deleted_at: Date | null }>>`
-    SELECT may_edit_any_task, deleted_at FROM agents WHERE id = ${worker.agentId} FOR SHARE`;
-  if (rows.length !== 1 || rows[0]!.deleted_at || !rows[0]!.may_edit_any_task) return false;
+  const rows = await tx.$queryRaw<Array<{ may_edit_any_task: boolean; deleted_at: Date | null; organization_id: string | null; owner_user_id: string | null }>>`
+    SELECT may_edit_any_task, deleted_at, organization_id, owner_user_id FROM agents WHERE id = ${worker.agentId} FOR SHARE`;
+  const agent = rows[0];
+  if (!agent || agent.deleted_at || !agent.may_edit_any_task) return false;
+  const sameOwner = app.ownerUserId !== null
+    ? agent.owner_user_id === app.ownerUserId
+    : app.organizationId !== null && agent.organization_id === app.organizationId;
+  if (!sameOwner) return false;
   return isAgentInstalledAndLicensed(tx, app.id, worker.agentId);
 }
 
@@ -1678,6 +1685,11 @@ async function insertTask(
     }
     throw e;
   });
+  // #7057 (cor:agt:050:10, short-lived): a worker given an open task has its open session-end request withdrawn.
+  // Every caller holds the named assignee's per-worker lock (`lockWorkerIds: [lockedAssignee]`).
+  if (a.assignee?.workerId && (a.status ?? 'pending') !== 'backlog') {
+    await withdrawSessionEndRequests(tx, a.assignee.workerId, new Date());
+  }
   await appendTaskEvent(tx, {
     appId: a.app.id, taskId: created.id, actor: a.evActor, forParty: a.evFor,
     // The owner rides the event (#1757): a named owner is visible to the
@@ -2687,6 +2699,8 @@ export const agentTaskMutations = {
       if (n.count === 0) {
         throw taskError('TASK_INVALID_TRANSITION', 'This task already has an assignee; reassign it instead.', { taskId });
       }
+      // #7057 (cor:agt:050:10, short-lived): the new assignee's open session-end request is withdrawn (its lock is held).
+      await withdrawSessionEndRequests(tx, party.workerId, new Date());
       const evActor = eventActor(ctx.userId);
       if (fromBacklog) {
         // The uniform left-the-backlog signal (#1790 review, Emerson P3-1):
@@ -2831,6 +2845,8 @@ export const agentTaskMutations = {
       // away is asked to end its session, as on a finish or a cancel. `task` is the row before the move, so its
       // assignee is the worker that lost it; that worker's per-worker lock is held (`assignee: true`).
       await requestSessionEnd(tx, { appId: app.id, task, actor: eventActor(ctx.userId), now: new Date(), cause: 'reassigned' });
+      // #7057 (cor:agt:050:10, short-lived): the new assignee's open session-end request is withdrawn (its lock is held).
+      await withdrawSessionEndRequests(tx, party.workerId, new Date());
       await recordInstructedManagerAct(tx, app.id, actor, 'task.reassign', { taskId: task.id });
     }, { assignee: true, workers: async (appId) => [await partyWorkerForLock(ctx, appId, assignee)] }, instruction);
     await launchAssignee(ctx.db, reassigned);
@@ -4373,7 +4389,7 @@ export async function readTeamEvents(c: Context, app: { id: string }, args: Team
       ${args.types?.length ? Prisma.sql`AND e.type IN (${Prisma.join(args.types)})` : Prisma.empty}
       ${args.codePrefix != null ? Prisma.sql`AND starts_with(e.type,${args.codePrefix})` : Prisma.empty}
       ${args.alarmsOnly || args.alarmsInEffect ? Prisma.sql`AND e.severity='alarm'` : Prisma.empty}
-      ${args.alarmsInEffect ? Prisma.sql`AND e.acknowledged_at IS NULL AND NOT EXISTS (SELECT 1 FROM alarm_escalation_ends z WHERE z.event_id=e.id)` : Prisma.empty}
+      ${args.alarmsInEffect ? Prisma.sql`AND e.acknowledged_at IS NULL AND NOT ${ALARM_HAS_RECORDED_END_SQL}` : Prisma.empty}
       ${taskId ? Prisma.sql`AND e.task_id=${taskId}` : Prisma.empty}
     ORDER BY e.tx_id,e.created_at,e.id
     LIMIT ${take}`;

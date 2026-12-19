@@ -31,12 +31,12 @@
  *   NOT_LAUNCHABLE        unbound, and no live host registers it
  */
 
-import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
+import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { teamPlacement } from '../../../platform/lib/workerTeamChoice.js';
 import { tierOf, type ModelTier } from '../../../platform/lib/family.js';
 import type { AvailabilityRecord, WorkerAvailabilityView } from './availability.js';
 import { loadWorkerWorkStates, type WorkerWorkState } from './matcher.js';
-import { alarmEpisodeKey, endedAlarmEpisodes, loadStallInputs, unreactedChildren } from './stall.js';
+import { ALARM_HAS_RECORDED_END_SQL, alarmEpisodeKey, endedAlarmEpisodes, loadStallInputs, unreactedChildren } from './stall.js';
 import { SATURATION_EVENT_TYPE } from './saturation.js';
 import { WAKE_BUDGET_EVENT_TYPE } from '../../../platform/lib/agentTasks/events.js';
 import type { EffortLevel, WorkerRunRecord } from './runSettings.js';
@@ -136,7 +136,7 @@ async function loadWokenAlarms(db: Db, appId: string, now: Date): Promise<Map<st
       -- is out of effect for good (the end is written once and never moves). This is the only out-of-effect answer the
       -- task-less alarms (dark worker, lead cadence, ...) have here; the task alarms still go through the live
       -- classification below, which also catches an end no pass has recorded yet.
-      AND NOT EXISTS (SELECT 1 FROM alarm_escalation_ends z WHERE z.event_id = e.id)
+      AND NOT ${ALARM_HAS_RECORDED_END_SQL}
       -- #4777 (cor:agt:060:16): a saturation alarm's wake is an offer to the listed workers, not a move they owe: only a
       -- manager acknowledges it, so it would hold them YOUR_MOVE with nothing they could do to clear it.
       AND e.type NOT IN (${SATURATION_EVENT_TYPE}, ${WAKE_BUDGET_EVENT_TYPE})
