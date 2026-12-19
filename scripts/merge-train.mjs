@@ -296,7 +296,10 @@ export function classify(facts) {
   const head = pr?.head;
 
   const builds = facts.buildTasks ?? [];
-  if (builds.length === 0) held(HELD.NO_BUILD_TASK, 'no task carrying this PR has a pr.frozen event for it (a CANCELLED or superseded one is left out, #7048)');
+  if (builds.length === 0) {
+    const left = facts.excludedBuilds ?? [];
+    held(HELD.NO_BUILD_TASK, `no task carrying this PR has a pr.frozen event for it (a CANCELLED or superseded one is left out, #7048)${left.length ? `; left out: ${left.join(', ')}` : ''}`);
+  }
   else if (builds.length > 1) held(HELD.BUILD_TASK_AMBIGUOUS, `${builds.length} tasks froze this PR: ${builds.map((b) => b.handle).join(', ')}`);
   const build = builds.length === 1 ? builds[0] : null;
 
@@ -449,6 +452,7 @@ export function resolveRecordTask(run, repo, number, expectedHead, operator) {
     byId.set(t.id, t);
   }
   const builds = [];
+  const excluded = [];
   for (const t of [...byId.values()].filter((x) => !byId.has(x.parentTaskId))) {
     const ev = runJson(run, 'hadron', ['team', 'events', '--task', t.id, '--type', 'pr.frozen', '--newest', '--limit', '1', '--json']).value;
     if (!Array.isArray(ev?.events)) throw new DataError(`frozen event for #${number} unavailable`);
@@ -456,8 +460,12 @@ export function resolveRecordTask(run, repo, number, expectedHead, operator) {
     if (payload?.pullRequest !== url) continue;
     const candidacy = buildTaskCandidacy(t);
     if (candidacy.unreadable) throw new DataError(`build task for #${number}: ${candidacy.unreadable}`);
-    if (!candidacy.excluded) builds.push({ id: t.id, handle: t.handle, frozenHead: payload.head });
+    if (candidacy.excluded) excluded.push(t.handle ?? t.id);
+    else builds.push({ id: t.id, handle: t.handle, frozenHead: payload.head });
   }
+  // #7064: no candidate at all is not ambiguity; say which roots were left out.
+  if (builds.length === 0)
+    throw new DataError(`no build task for #${number}${excluded.length ? ` (left out as superseded or cancelled: ${excluded.join(', ')})` : ''}`);
   if (builds.length !== 1 || builds[0].frozenHead !== expectedHead)
     throw new DataError(`build task or frozen head for #${number} is ambiguous`);
   const children = page(['--parent', builds[0].id]);
@@ -816,13 +824,15 @@ export function collect(run, repo, number, operator, now = Date.now()) {
   facts.tasks = [...byId.values()];
 
   facts.buildTasks = [];
+  facts.excludedBuilds = [];
   for (const t of facts.tasks.filter((x) => !byId.has(x.parentTaskId))) {
     const ev = step(`pr.frozen of ${t.handle}`, () => runJson(run, 'hadron', ['team', 'events', '--task', t.id, '--type', 'pr.frozen', '--newest', '--limit', '1', '--json']).value);
     const last = ev?.events?.[0];
     if (!last || last.payload?.pullRequest !== url) continue;
     const candidacy = buildTaskCandidacy(t);
     if (candidacy.unreadable) facts.errors.push(`build task: ${candidacy.unreadable}`);
-    if (!candidacy.excluded) facts.buildTasks.push({ id: t.id, handle: t.handle, frozenHead: last.payload.head });
+    if (candidacy.excluded) facts.excludedBuilds.push(t.handle ?? t.id);
+    else facts.buildTasks.push({ id: t.id, handle: t.handle, frozenHead: last.payload.head });
   }
 
   if (facts.buildTasks.length === 1) {

@@ -167,6 +167,35 @@ describe('#7048 list: what stays as it is (gate points 1, 2 and 4)', () => {
     }
   });
 
+  it('NO_BUILD_TASK names the excluded roots in its detail, and only when there are any (#7064)', () => {
+    for (const old of [superseded, cancelled]) {
+      const w = world(old);
+      w.tasks = w.tasks.filter((t) => t.id === OLD_ID || t.id === OLD_SEAT);
+      delete w.frozen[LIVE];
+      const hold = listOne(w).row.reasons.find((h: { code: string; detail: string }) => h.code === 'NO_BUILD_TASK');
+      expect(hold.detail).toContain('AT0.9.1');
+      expect(hold.detail).toMatch(/left out/);
+    }
+    const none = world(null);
+    none.tasks = [];
+    delete none.frozen[LIVE];
+    const bare = listOne(none).row.reasons.find((h: { code: string; detail: string }) => h.code === 'NO_BUILD_TASK');
+    expect(bare.detail).not.toMatch(/AT0\.9/);
+    expect(bare.detail).not.toMatch(/left out:/);
+  });
+
+  it('a sole root whose status or result cannot be read holds the PR on DATA_UNAVAILABLE (#7064)', () => {
+    for (const old of [{ status: undefined }, { status: 'FINISHED', result: null }]) {
+      const w = world(old);
+      w.tasks = w.tasks.filter((t) => t.id === OLD_ID || t.id === OLD_SEAT);
+      delete w.frozen[LIVE];
+      const { row } = listOne(w);
+      expect(row.status).toBe('HELD');
+      expect(codes(row)).toContain('DATA_UNAVAILABLE');
+      expect(codes(row)).not.toContain('NO_BUILD_TASK');
+    }
+  });
+
   it('a root whose status cannot be read is never left out, and holds the PR', () => {
     for (const status of [undefined, null, '', 7]) {
       const { row } = listOne(world({ status, result: { outcome: 'superseded' } }));
@@ -208,7 +237,8 @@ describe('#7048 record: resolveRecordTask applies the same rule (gate point 5)',
     const w = world(superseded);
     w.tasks = w.tasks.filter((t) => t.id === OLD_ID || t.id === OLD_SEAT);
     delete w.frozen[LIVE];
-    expect(() => record(w)).toThrow(/ambiguous/);
+    expect(() => record(w)).toThrow(/no build task for #7048.*left out.*AT0\.9\.1/);
+    expect(() => record(w)).not.toThrow(/ambiguous/);
   });
 
   it('a root whose status or FINISHED result cannot be read refuses', () => {
