@@ -169,8 +169,8 @@ describe('#6207 the no-progress rule skips a task waiting on a gate', () => {
     await tick('13:16');
     await tick('14:15');
     const all = await noProgress();
-    expect(all.map((e) => e.id)).toContain(raised!.id);
-    expect([...new Set(all.map((e) => e.episodeStart?.toISOString()))]).toEqual([at('12:00').toISOString()]);
+    // Exactly the alarm raised before the clear: a second event, for the same episode or a new one, fails here (#6998).
+    expect(all.map((e) => e.id)).toEqual([raised!.id]);
     expect(await availability()).toMatchObject({ state: 'unavailable', reason: 'stalled' });
   });
 
@@ -343,6 +343,13 @@ describe('#6207 setAgentTaskWaiting / clearAgentTaskWaiting', () => {
       ['cancel', (id) => M.cancelAgentTask({}, { taskRef: id }, ctx(admin.id))],
       ['reassign', (id) => M.reassignAgentTask({}, { taskRef: id, assignee: { worker: rook.id } }, ctx(admin.id))],
       ['hand back', (id) => asWorker(anne, () => M.handBackAgentTask({}, { taskRef: id, reason: { code: 'CANNOT_DO' } }, ctx(mia.id)))],
+      ['reject', (id) => asWorker(anne, () => M.rejectAgentTask({}, { taskRef: id, reason: { code: 'CANNOT_DO' } }, ctx(mia.id)))],
+      // #5910: the platform finishes the marked parent when its only child finishes.
+      ['finish-with-child', async (id) => {
+        await db.agentTask.update({ where: { id }, data: { finishWithChild: true } });
+        const child = await task({ parentTaskId: id, ownerWorkerId: anne.id, assigneeWorkerId: rook.id, assignedAt: at('09:30'), status: 'started', startedAt: at('09:30') });
+        await asWorker(rook, () => M.finishAgentTask({}, { taskRef: child.id, result: { outcome: 'succeeded' } }, ctx(mia.id)));
+      }],
     ];
     for (const [name, end] of ends) {
       const passed = new Date(Date.now() - 30 * MINUTE);
