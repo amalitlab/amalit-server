@@ -7,7 +7,7 @@
 -- 20261013180000_encrypted_anchor_hash_scrub, then #1935's commentable system
 -- memories in 20261015100000_system_memories_commentable, then #2040's kind-aware
 -- governed-edge triggers (INCLUDE) in 20261018230100_include_edges_lifecycle, then #6254's mint-free comment check in
--- 20261208200000_drop_node_mint_columns, then #6835's delete-branch kind test in 20261217030000_edge_delete_governed_lookups (that
+-- 20261208200000_drop_node_mint_columns, then #6835's delete-branch kind test in 20261219010000_edge_delete_governed_lookups (that
 -- migration carries only hadron_edges_governed_immutable(), the one function it changes). Change it only together with a new
 -- migration that carries the new text. Idempotent.
 --

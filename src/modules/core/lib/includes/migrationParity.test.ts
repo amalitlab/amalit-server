@@ -1,6 +1,6 @@
 /**
  * #2040 — the lifecycle migration yields exactly the definitions the post-push path built, except hadron_edges_governed_immutable(),
- * which #6835's migration (20261217030000_edge_delete_governed_lookups) replaced: its text is compared in the second test below.
+ * which #6835's migration (20261219010000_edge_delete_governed_lookups) replaced: its text is compared in the second test below.
  */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -48,7 +48,7 @@ describe('migration 20261018230100_include_edges_lifecycle', () => {
   });
 });
 
-describe('migration 20261217030000_edge_delete_governed_lookups (#6835)', () => {
+describe('migration 20261219010000_edge_delete_governed_lookups (#6835)', () => {
   it('leaves a post-push-built database unchanged: its function text is the canonical one', async () => {
     const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
     await client.connect();
@@ -56,7 +56,7 @@ describe('migration 20261217030000_edge_delete_governed_lookups (#6835)', () => 
       await client.query('BEGIN');
       const before = (await client.query(DEFS)).rows;
       expect(before.some((r: { k: string }) => r.k === GOVERNED_FN)).toBe(true);
-      await client.query(replaysOf('20261217030000_edge_delete_governed_lookups'));
+      await client.query(replaysOf('20261219010000_edge_delete_governed_lookups'));
       expect((await client.query(DEFS)).rows).toEqual(before);
     } finally {
       await client.query('ROLLBACK').catch(() => {});
@@ -65,6 +65,6 @@ describe('migration 20261217030000_edge_delete_governed_lookups (#6835)', () => 
   });
 
   it('carries its own search_path pin (a CREATE OR REPLACE without SET resets the #5096 pin)', () => {
-    expect(replaysOf('20261217030000_edge_delete_governed_lookups')).toMatch(/LANGUAGE plpgsql SET search_path = public, pg_temp AS \$\$/);
+    expect(replaysOf('20261219010000_edge_delete_governed_lookups')).toMatch(/LANGUAGE plpgsql SET search_path = public, pg_temp AS \$\$/);
   });
 });
