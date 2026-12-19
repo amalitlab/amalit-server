@@ -22,7 +22,7 @@ import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js
 import { generateId } from '../../../../shared/lib/id.js';
 import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
-import { appendHostEvent } from '../../../proj/lib/agentTasks/events.js';
+import { appendHostEvent } from '../../../platform/lib/agentTasks/events.js';
 import { FAMILY_PATTERN } from '../../../proj/lib/agentTasks/availability.js';
 import { normalizeFamily } from '../../../platform/lib/family.js';
 import { HOST_CAPABILITIES, HOST_ID_PATTERN, HOST_WORKTREES_MAX, isHostCapability, isHostToken } from '../hostOperations/types.js';

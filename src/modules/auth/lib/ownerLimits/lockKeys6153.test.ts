@@ -1,17 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { lockOwnerLimitKeys } from './gate.js';
-
-type Call = { kind: 'query' | 'execute'; sql: string; values: unknown[] };
-
-function recordingTx(resolved: Array<{ h1: number; h2: number }> = []) {
-  const calls: Call[] = [];
-  const tag = (kind: Call['kind'], answer: unknown) =>
-    vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
-      calls.push({ kind, sql: strings.join('?').replace(/\s+/g, ' ').trim(), values });
-      return answer;
-    });
-  return { tx: { $queryRaw: tag('query', resolved), $executeRaw: tag('execute', 1) } as never, calls };
-}
+import { recordingTx } from '../../../../shared/test/recordingTx.js';
 
 /**
  * The exact advisory keys of an owner's limits (#6153). They are pinned because every server instance must take the

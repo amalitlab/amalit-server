@@ -73,7 +73,7 @@ describe('with the setting on (#5902, S9)', () => {
 
   it('the worker edits the descriptive fields of a task it does not own; owner, assignee and status stay', async () => {
     const before = await row();
-    await edit({ title: 'Fixed', description: 'Corrected', tags: ['x'], references: [{ kind: 'ISSUE', target: 'https://github.com/hadron-memory/hadron-server/issues/5902' }] });
+    await edit({ title: 'Fixed', description: 'Corrected', tags: ['x'], references: [{ kind: 'ISSUE', target: 'https://github.com/amalitlab/hadron-server/issues/5902' }] });
     const after = await row();
     expect(after.title).toBe('Fixed');
     expect(after.description).toBe('Corrected');

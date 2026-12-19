@@ -111,7 +111,7 @@ import { nodesUsed, toNodeRef, toNodeRefs } from '../../../lib/nodeUse.js';
 import { approvalStatePrismaWhere, type NodeApprovalState } from '../../../lib/nodeApproval.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { INDEXED_MEMORY_WHERE } from '../../../lib/embedding/indexing.js';
-import { edgeDisplayOrder } from '../../../lib/edgeOrder.js';
+import { edgeDisplayOrder, outgoingEdgeRows } from '../../../lib/edgeOrder.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../../../lib/auth/publicKnowledgeRead.js';
 
 /**
@@ -745,7 +745,7 @@ export const nodeQueries = {
     ) => {
       const access = nodeMemoryAccess(ctx);
       const include = {
-        outgoingEdges: { include: { target: true }, orderBy: edgeDisplayOrder() },
+        outgoingEdges: outgoingEdgeRows(),
         incomingEdges: { include: { source: true }, orderBy: edgeDisplayOrder() },
       };
       // Denied ≡ not-found (null) — same non-disclosure the old queries had.
@@ -1355,7 +1355,7 @@ export const nodeQueries = {
       // through `findRows`, whose result is the full row with the two lists made optional: the one widening is here.
       const everyRelation = {
         memory: true,
-        outgoingEdges: { include: { target: true }, orderBy: edgeDisplayOrder() },
+        outgoingEdges: outgoingEdgeRows(),
         incomingEdges: { include: { source: true }, orderBy: edgeDisplayOrder() },
       } as const;
       const nodeInclude = {
@@ -1463,10 +1463,12 @@ export const nodeQueries = {
           await recordSearchHits(browseHits);
           return { hits: browseHits, passages: [], total, hasMore, reason: null, degraded: null };
         }
-        const orderBy =
-          sort === 'seq' ? { seq: 'asc' as const }
-          : sort === 'updatedAt' ? { updatedAt: 'desc' as const }
-          : { loc: 'asc' as const }; // relevance is meaningless without a query → deterministic browse order
+        // #7175 (cor:api:090:04): a TOTAL order: the sort key, then loc, then the memory, then the node id, the order the SQL
+        // browse path takes. loc is unique only inside one memory, so rows of different memories tie on it.
+        const orderBy = [
+          ...(sort === 'seq' ? [{ seq: 'asc' as const }] : sort === 'updatedAt' ? [{ updatedAt: 'desc' as const }] : []),
+          { loc: 'asc' as const }, { memoryId: 'asc' as const }, { id: 'asc' as const },
+        ]; // relevance is meaningless without a query → deterministic browse order
         // #7093: one row past the page says whether more exist; it is dropped before anything reads it.
         const { page: rows, hasMore } = pageOf(await findRows({
           where: { memoryId: { in: scopeIds }, ...structuredWhere },
