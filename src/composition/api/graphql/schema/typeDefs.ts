@@ -7930,6 +7930,14 @@ const restTypeDefs = `#graphql
     reason: String!
     "Run every gate for every node and report what would change, writing nothing."
     dryRun: Boolean = false
+    """
+    #7040 — the role task this batch followed: ONE claim for the whole call, taken as every node's own claim (as for
+    updateNode). A worker session names one of its Agent's tasks, or "none" with a reason. Judged once, before any node is
+    read: a claim naming a task the worker does not list refuses the call whole under every TASK_USED_ENFORCEMENT, and
+    so does a call with no claim under refuse. A node whose role rule names an author task passes only when that is the
+    claimed task; every other such node is SKIPPED. See AuthoredWithInput.
+    """
+    authoredWith: AuthoredWithInput
   }
 
   """
@@ -15329,6 +15337,10 @@ const restTypeDefs = `#graphql
 
     #1734 (hrn:node:hadronmemory.com:specs:cor:acl:010:01): a platform ADMIN/OWNER, as themselves, may also delete a memory
     a person owns, without reading it; never a personal or private one, nor a per-user chat's.
+
+    #7052 (hrn:node:hadronmemory.com:specs:cor:api:260:01): an Agent's system memory is never deleted directly, whoever asks; the refusal is BAD_USER_INPUT
+    ("Cannot delete an agent system memory directly. Delete the owning agent instead."). It comes after the authorization,
+    so a caller who cannot open the memory gets MEMORY_NOT_FOUND. An install memory is not affected.
 
     Accepts the entity's ID or URN.
     """

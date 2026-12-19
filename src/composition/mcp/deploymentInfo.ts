@@ -621,7 +621,14 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // can now be smaller than the list of Apps, which keeps installs that are not usable.
 // Newly left out: a foreign organization's or user's direct install without a live licence, an uninstalled App and
 // a deleted organization's App.
-export const HADRON_SERVER_VERSION = '0.104.0';
+// 0.105.0 — ADDITIVE (GraphQL and MCP) and a BEHAVIOR CHANGE (#7040, cor:dmo:060:16, cor:agt:110:02): `UpdateNodesInput` and
+// `hadron_update_nodes` take `authoredWith`, ONE claim for the whole batch, as `updateNode` takes it for one node. It is judged once, before
+// any node is read (a dry run too): a claim naming a task the worker does not list refuses the whole call under every
+// TASK_USED_ENFORCEMENT, and so does a call with no claim under `refuse`. Each node then carries the claim as `updateNode` does: a
+// node whose role rule names the claimed task is written and stamped TASK, any other governed node is SKIPPED, and the claim is
+// recorded as `updatedUsing` on every node it reaches, an UNCHANGED one included. Before, a batch could pass no claim, so a worker
+// was warned on every call. No migration.
+export const HADRON_SERVER_VERSION = '0.105.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

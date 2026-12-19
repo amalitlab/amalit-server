@@ -4274,3 +4274,5 @@ src/modules/auth/api/graphql/schema/createUserApiKey.ts	auth
 src/modules/auth/lib/actConfirmation/requests.ts	auth
 src/composition/test/mcpDeletedMemoryRead7243.test.ts	composition
 src/composition/test/mcpDeletedMemoryWrite6778.test.ts	composition
+src/composition/test/updateNodesAuthoredWith7040.test.ts	composition
+src/composition/test/updateNodesAuthoredWithMcp7040.test.ts	composition
