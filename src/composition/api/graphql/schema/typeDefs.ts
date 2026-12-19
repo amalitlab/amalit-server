@@ -16196,11 +16196,15 @@ const restTypeDefs = `#graphql
     characters; at most 2,048 output tokens; a 45 s model call inside a 60 s request.
 
     Refusals, judged before the user message is written, so the same key may be sent again:
-    - CHAT_TURN_BUSY with extensions.retryable: true: another turn of this chat is in flight (one at a time per chat).
+    - CHAT_TURN_BUSY with extensions.retryable: true: another turn of this chat is in flight (one at a time per chat), or the
+      chat kept changing (a new message, or a move to another stage) across three attempts to prepare the turn.
     - RATE_LIMITED with extensions.retryAfterSeconds: more than 10 turns in a minute by this user in this App
       (hrn:node:hadronmemory.com:specs:cor:api:260:02).
     - QUOTA_EXCEEDED: the App's or the organization's daily llm.tokens counter has no room for this turn
       (hrn:node:hadronmemory.com:specs:cor:acl:050:04); tokens are reserved before the call and settled to actual use.
+    A turn whose compiled request needs more tokens than the first reservation reserves the rest before any write; if that
+    top-up is refused the turn returns FAILED with errorCode QUOTA_EXCEEDED, no message is written, and the clientKey is spent
+    (the same key replays this outcome).
     After the user message is written, a failure is returned, not thrown: state FAILED (the provider refused, or the reply
     could not be applied; errorCode says which) or UNKNOWN (the call timed out: it may have been answered and is never
     re-sent). Every model attempt records one chat-turn usage event naming the App's organization and the user.
