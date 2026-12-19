@@ -9,8 +9,11 @@ import { GraphQLError } from 'graphql';
 import { randomBytes } from 'node:crypto';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../modules/auth/middleware/auth.js';
-import { managesApp, managesAppBatch } from '../../modules/platform/lib/auth/appManagement.js';
-import { mayHoldWorkerOfApp } from '../../modules/platform/lib/workerSessionCredential.js';
+import { appsManagedOnlyByPlatformRole, managesApp, managesAppBatch } from '../../modules/platform/lib/auth/appManagement.js';
+import { runAuthContext } from '../../modules/auth/lib/auth/runPrincipal.js';
+import { requireAppLifecycleAccess } from '../../modules/platform/api/graphql/schema/appManageAccess.js';
+import { resolveWorkerBindCandidatesByName } from '../../modules/platform/api/graphql/schema/resolvers.worker.js';
+import { mayHoldWorkerOfApp, mayTakeWorkerOfApp } from '../../modules/platform/lib/workerSessionCredential.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../modules/platform/test/servedBootPrompt.js';
@@ -266,6 +269,88 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
     it('gives one to a platform admin who is an ADMIN of Acme', async () => {
       await inAcme('ADMIN');
       expect(await create(asPat())).toEqual([{ userId: pat.id, role: 'owner' }]);
+    });
+  });
+
+  // #7242 (the deferred P3s of #7084's review). No behaviour changes: these pin what the code already answers.
+  describe('#7242: reads, batches and doors that the first pins left open', () => {
+    /** A client that records each `orgMember.findMany`, the read `App.selfJoin` pays to learn who manages an App. */
+    const countingOrgReads = (reads: string[]) => new Proxy(db, {
+      get: (target, prop) => {
+        const value = Reflect.get(target, prop, target);
+        if (prop !== 'orgMember') return value;
+        return new Proxy(value as object, { get: (t, p) => { if (p === 'findMany') reads.push('orgMember.findMany'); return Reflect.get(t, p, t); } });
+      },
+    });
+
+    it('App.selfJoin reads who manages the App only for an App that has not answered already: a member and an uninstalled App do not pay it', async () => {
+      await open();
+      const reads: string[] = [];
+      await inApp('member');
+      expect(await selfJoin(asPat({ db: countingOrgReads(reads) as never }))).toEqual({ state: 'MEMBER', role: null });
+      expect(reads).toEqual([]);
+      await db.appMember.deleteMany({ where: { userId: pat.id } });
+      await db.app.update({ where: { id: app.id }, data: { uninstalledAt: new Date() } });
+      expect(await selfJoin(asPat({ db: countingOrgReads(reads) as never }))).toEqual({ state: 'CLOSED', role: null });
+      expect(reads).toEqual([]);
+      await db.app.update({ where: { id: app.id }, data: { uninstalledAt: null } });
+      expect(await selfJoin(asPat({ db: countingOrgReads(reads) as never }))).toEqual({ state: 'CLOSED', role: null }); // the platform role alone: the read is made
+      expect(reads).toEqual(['orgMember.findMany']);
+    });
+
+    it('App.selfJoin of more Apps than one chunk (APP_CHUNK = 500) answers each as it would alone', async () => {
+      await open();
+      const total = 503;
+      const ids = Array.from({ length: total }, () => generateId());
+      await db.app.createMany({ data: ids.map((id, i) => ({ id, organizationId: acme.id, name: `Bulk ${i}`, urn: `${acme.urn}:bulk${i}` })) });
+      await db.appAgent.createMany({ data: ids.map((id) => ({ appId: id, agentId })) });
+      await db.appMember.create({ data: { appId: ids[total - 1]!, userId: pat.id, role: 'member' } }); // in the second chunk
+      await db.app.update({ where: { id: ids[1]! }, data: { uninstalledAt: new Date() } });
+      const c = asPat(); // one context, so one batch
+      const answers = await Promise.all(ids.map((id) => App.selfJoin({ id }, {}, c)));
+      expect(answers.slice(0, 1)).toEqual([{ state: 'CLOSED', role: null }]);
+      expect(answers[total - 1]).toEqual({ state: 'MEMBER', role: null });
+      expect(answers.filter((a: { state: string }) => a.state === 'CLOSED')).toHaveLength(total - 1);
+    });
+
+    it('an App key and a run get nothing through the platform role: no App is theirs by it, and nothing manages for them', async () => {
+      const row = await db.app.findUniqueOrThrow({ where: { id: app.id } });
+      const key = { db, roles: [platformRole], clientId: null } as never; // an App key carries no user
+      const run = runAuthContext({ id: generateId(), appId: app.id, userId: pat.id, organizationId: acme.id });
+      for (const caller of [key, run as never]) {
+        expect([...(await appsManagedOnlyByPlatformRole({ ...(caller as object), db } as never, [row]))]).toEqual([]);
+        for (const act of ['manage', 'app-lifecycle', 'hold-worker', undefined]) expect([act, await managesApp({ ...(caller as object), db } as never, row, act as never)]).toEqual([act, false]);
+      }
+      await expect(requireAppLifecycleAccess({ ...(run as object), db } as never, row)).rejects.toThrow();
+    });
+
+    it('a platform role alone is admitted to app-lifecycle and refused hold-worker on an organization\'s App', async () => {
+      const row = await db.app.findUniqueOrThrow({ where: { id: app.id } });
+      await requireAppLifecycleAccess(asPat(), row);
+      expect(await mayTakeWorkerOfApp(asPat(), row)).toBe(false);
+      expect(await refusal(takeWorkerName(asPat()))).toBe('FORBIDDEN');
+    });
+
+    it('a bind by bare name lists the organization\'s App for a CONTRIBUTOR of it who holds the platform role, and not for a READER or for the role alone', async () => {
+      const names = async () => (await resolveWorkerBindCandidatesByName(asPat(), 'Kit')).map((c) => c.app.id);
+      expect(await names()).toEqual([]);
+      await inAcme('READER');
+      expect(await names()).toEqual([]);
+      await db.orgMember.deleteMany({ where: { userId: pat.id } });
+      await inAcme('CONTRIBUTOR');
+      expect(await names()).toEqual([app.id]);
+    });
+
+    it('a name already held by the platform-role holder is still listed, as before', async () => {
+      await db.worker.update({ where: { id: kit.id }, data: { heldByUserId: pat.id, heldAt: new Date() } });
+      expect((await resolveWorkerBindCandidatesByName(asPat(), 'Kit')).map((c) => c.app.id)).toEqual([app.id]);
+    });
+
+    it('the table says what self-admission means: managed in one\'s own right, so the role alone is never an owner row', async () => {
+      const row = await db.app.findUniqueOrThrow({ where: { id: app.id } });
+      expect([...(await appsManagedOnlyByPlatformRole(asPat(), [row]))]).toEqual([app.id]);
+      await inAcme('ADMIN');
+      expect([...(await appsManagedOnlyByPlatformRole(asPat(), [row]))]).toEqual([]);
     });
   });
 
