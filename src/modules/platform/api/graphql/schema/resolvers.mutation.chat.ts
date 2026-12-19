@@ -424,6 +424,17 @@ export const chatMutations = {
       }
       const effectiveUserId = actingUserId ?? ctx.userId ?? 'anonymous';
 
+      // hadron-internal#101 (hrn:node:hadronmemory.com:specs:cor:acl:010:01): a user-owned App has no anonymous visitors.
+      // A start with no acting user is refused before anything is written.
+      if (effectiveUserId === 'anonymous') {
+        const app = await ctx.db.app.findUnique({ where: { id: chatAppId }, select: { organizationId: true } });
+        if (app?.organizationId === null) {
+          throw new GraphQLError('A user-owned App has no anonymous chats; pass userId for a user of this App.', {
+            extensions: { code: 'BAD_USER_INPUT' },
+          });
+        }
+      }
+
       // Load agent with system memory
       const agent = await ctx.db.agent.findUniqueOrThrow({
         where: { id: resolvedAgentId },
