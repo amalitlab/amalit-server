@@ -1149,7 +1149,14 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
           const m = /^ {0,3}> ?/.exec(rest);
           if (m === null) outsideQuotes = false; else rest = rest.slice(m[0].length);
         }
-        const leaves = outsideQuotes && paraWidth > 0 && columnAfter((/^[ \t]*/.exec(rest) as RegExpExecArray)[0]) < paraWidth;
+        // #7042 — `rest` is `line` less the outer quote markers (a pure suffix: the loop above only slices markers off its front). Its indentation is counted from the
+        // line's start, so a tab stop falls where the line has it, less the columns the markers used (`columnAfter(s, col)` is the absolute column); a tab right after
+        // the last marker gives its first column to the marker, as CommonMark has it.
+        const markers = line.slice(0, line.length - rest.length);
+        const restCol = columnAfter(markers);
+        const tabAfterMarker = rest.startsWith('\t') && markers.endsWith('>');
+        const restIndent = columnAfter((/^[ \t]*/.exec(rest) as RegExpExecArray)[0], restCol) - restCol - (tabAfterMarker ? 1 : 0);
+        const leaves = outsideQuotes && paraWidth > 0 && restIndent < paraWidth;
         paraNext = leaves ? lineSeq : paraSeq;
         paraNextWidth = leaves ? 0 : paraWidth;
       }
