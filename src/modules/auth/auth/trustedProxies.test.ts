@@ -69,6 +69,8 @@ describe('parseTrustedProxies', () => {
     ['::10.0.0.1', 'IPv4-compatible'],
     ['::', 'IPv4-compatible'],
     ['::1/127', 'IPv4-compatible'],
+    // #7199: only the range-contains-`::` arm catches this one (its own address is outside ::/96).
+    ['::ff:0:0/88', 'IPv4-compatible'],
   ])('refuses %j, naming it', (entry, why) => {
     let error: unknown;
     try { parseTrustedProxies(`127.0.0.1,${entry}`); } catch (e) { error = e; }
