@@ -35,7 +35,7 @@ async function prove(requestId: string, key = holgerKey, nonce = 'browser-nonce-
   return c.proveAct(db, { requestId, ceremonyId: open.ceremonyId, browserNonceHash: hash(nonce), credentialId: key.credentialId,
     assertion: key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(open.challenge, 'base64url'), origin: ORIGIN, rpId: RP }) });
 }
-type Proved = { outcome: 'confirm'; nonce: string; ceremonyId: string; challenge: string; summary: { act: string; change: string; details: Array<[string, string]> } };
+type Proved = { outcome: 'confirm'; nonce: string; ceremonyId: string; challenge: string; summary: { act: string; change: string; done: string; details: Array<[string, string]> } };
 async function proved(requestId: string, key = holgerKey) {
   const p = await prove(requestId, key);
   expect(p.outcome).toBe('confirm');
@@ -74,7 +74,7 @@ describe('#6560 (1) minting an API key', () => {
     const id = await staged(createUserApiKeyDoor(me(), 'laptop'));
     expect(await db.userApiKey.count({ where: { userId: holger } })).toBe(0);
     const p = await proved(id);
-    expect(p.summary).toMatchObject({ act: 'API_KEY_MINT', change: 'Create a new API key labelled "laptop"' });
+    expect(p.summary).toMatchObject({ act: 'API_KEY_MINT', change: 'Create a new API key labelled "laptop"', done: 'The API key labelled "laptop" was created.' });
     const done = await complete(id, p);
     expect(done).toMatchObject({ act: 'API_KEY_MINT', rawKey: expect.stringMatching(/^hdr_user_[0-9a-f]{64}$/) });
     const keys = await db.userApiKey.findMany({ where: { userId: holger } });
@@ -107,6 +107,7 @@ describe('#6560 (2) account deletion and OWNER grants go through the same page',
     expect((await db.user.findUnique({ where: { id: holger } }))?.deletedAt).toBeNull();
     const p = await proved(id);
     expect(p.summary.change).toMatch(/^Delete your own account \(@holger-/);
+    expect(p.summary.done).toMatch(/^Your account \(@holger-.*\) was deleted\.$/);
     expect(await complete(id, p)).toEqual({ act: 'ACCOUNT_DELETE' });
     expect((await db.user.findUnique({ where: { id: holger } }))?.deletedAt).not.toBeNull();
   });
@@ -127,6 +128,7 @@ describe('#6560 (2) account deletion and OWNER grants go through the same page',
     expect(await memberRole(ben)).toBeNull();
     const p = await proved(id);
     expect(p.summary.change).toMatch(/^Make @ben-.* an OWNER of Q6560 Org \(q6560-/);
+    expect(p.summary.done).toMatch(/^@ben-.* is now an OWNER of Q6560 Org \(q6560-.*\)\.$/);
     expect(await complete(id, p)).toEqual({ act: 'OWNER_GRANT' });
     expect(await memberRole(ben)).toBe('OWNER');
   });
@@ -230,7 +232,7 @@ describe('#6560 (5) a first passkey in its cooling-off window', () => {
     await insertSoftPasskey(db, holger, fresh, { rpId: RP, firstWindow: true });
     const id = await staged(orgMutations.addOrgMember(undefined, { orgRef: orgId, userRef: ben, role: 'OWNER' }, me()));
     const p = await proved(id, fresh);
-    expect((await refusal(complete(id, p, fresh))).extensions).toMatchObject({ code: 'PASSKEY_COOLING_OFF' });
+    expect((await refusal(complete(id, p, fresh))).extensions).toMatchObject({ code: 'PASSKEY_COOLING_OFF', windowEndsAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) });
     expect(await memberRole(ben)).toBeNull();
     expect(await requests()).toEqual([{ id, state: 'open' }]);
   });

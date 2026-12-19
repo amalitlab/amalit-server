@@ -58,7 +58,7 @@ class El {
 }
 const texts = (e: El): string[] => [e.textContent, ...e.children.flatMap(texts)].filter(Boolean);
 
-async function page(summary: Record<string, unknown>, done: Record<string, unknown> | { code: string }) {
+async function page(summary: Record<string, unknown>, done: Record<string, unknown> | { code: string }, opts: { ended?: string; clipboard?: { writeText: (v: string) => Promise<void> } } = {}) {
   const base = await host(true, true);
   const script = await (await fetch(`${base}/confirmations/ceremony.js`)).text();
   const els = Object.fromEntries(['status', 'review', 'result', 'start', 'title'].map((id) => [id, new El(id)]));
@@ -67,11 +67,11 @@ async function page(summary: Record<string, unknown>, done: Record<string, unkno
   const fetchModel = vi.fn(async (url: string) => ({
     ok: !(url.endsWith('/complete') && failed),
     json: async () => url.endsWith('/proof/challenge') ? { challenge: 'AA', rpId: 'localhost', ceremonyId: 'proof' }
-      : url.endsWith('/proof') ? { outcome: 'confirm', summary, challenge: 'AA', rpId: 'localhost', ceremonyId: 'complete' } : done,
+      : url.endsWith('/proof') ? (opts.ended ? { outcome: 'ended', state: opts.ended } : { outcome: 'confirm', summary, challenge: 'AA', rpId: 'localhost', ceremonyId: 'complete' }) : done,
   }));
   const get = vi.fn(async () => ({ rawId: new ArrayBuffer(1), response: { authenticatorData: new ArrayBuffer(1), clientDataJSON: new ArrayBuffer(1), signature: new ArrayBuffer(1) } }));
   runInNewContext(script, { document: { getElementById: (id: string) => els[id], createElement: (t: string) => new El(t) },
-    location: { pathname: '/confirmations/request' }, navigator: { credentials: { get } }, fetch: fetchModel, Uint8Array, ArrayBuffer, Date, Intl,
+    location: { pathname: '/confirmations/request' }, navigator: { credentials: { get }, ...(opts.clipboard ? { clipboard: opts.clipboard } : {}) }, fetch: fetchModel, Uint8Array, ArrayBuffer, Date, Intl,
     btoa: (s: string) => Buffer.from(s, 'binary').toString('base64'), atob: (s: string) => Buffer.from(s, 'base64').toString('binary') });
   await els.start.onclick!();
   return { els, fetchModel, approve: async () => { const b = els.review.children.find((c) => c.tagName === 'button')!; await b.onclick!(); } };
@@ -104,5 +104,50 @@ describe('#6560 confirmation page model (Node VM; no browser)', () => {
     await approve();
     expect(els.status.textContent).toMatch(/only owner of an organization/);
     expect(els.result.hidden).toBe(true);
+  });
+});
+
+describe('#7225 UX seat: what the page says and where focus goes', () => {
+  const key = { act: 'API_KEY_MINT', change: 'Create a new API key labelled "laptop"', done: 'The API key labelled "laptop" was created.', details: [], expiresAt: '2030-01-02T03:04:05Z' };
+
+  it('P2 1: after the proof, focus lands on the review (with its heading), not on the approve button', async () => {
+    const { els } = await page(key, { act: 'API_KEY_MINT', rawKey: 'k' });
+    expect(els.review.focused).toBe(true);
+    expect(els.review.children[0]).toMatchObject({ tagName: 'h2', textContent: 'Review before you approve' });
+    expect(els.review.children.find((c) => c.tagName === 'button')!.focused).toBe(false);
+  });
+
+  it('P2 2: the one-time value wraps inside the card, and a Copy button copies it exactly', async () => {
+    const base = await host(true, true);
+    expect(await (await fetch(`${base}/confirmations/x`)).text()).toContain('#once{display:block;overflow-wrap:anywhere');
+    const writeText = vi.fn(async () => {});
+    const { els, approve } = await page(key, { act: 'API_KEY_MINT', rawKey: 'hdr_user_' + 'b'.repeat(64) }, { clipboard: { writeText } });
+    await approve();
+    const copy = els.result.children.find((c) => c.tagName === 'button')!;
+    expect(copy.textContent).toBe('Copy');
+    await copy.onclick!();
+    expect(writeText).toHaveBeenCalledWith('hdr_user_' + 'b'.repeat(64));
+    expect(els.status.textContent).toBe('Copied.');
+  });
+
+  it('P2 3: after an OWNER grant the page says who is now an OWNER of what, not "Done."', async () => {
+    const { els, approve } = await page({ act: 'OWNER_GRANT', change: 'Make @ben an OWNER of Acme (acme)', done: '@ben is now an OWNER of Acme (acme).', details: [], expiresAt: '2030-01-02T03:04:05Z' },
+      { act: 'OWNER_GRANT' });
+    await approve();
+    expect(els.status.textContent).toBe('@ben is now an OWNER of Acme (acme).');
+  });
+
+  it('P2 4: a cooling-off refusal says when the waiting period ends', async () => {
+    const { els, approve } = await page(key, { code: 'PASSKEY_COOLING_OFF', windowEndsAt: '2030-01-01T12:00:00Z' });
+    await approve();
+    const end = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'long' }).format(new Date('2030-01-01T12:00:00Z'));
+    expect(els.status.textContent).toContain(`waiting period, which ends ${end}`);
+    expect(els.status.textContent).toContain('Nothing was changed.');
+  });
+
+  it('P3 6: an ended request hides the passkey button, so the page reads as finished', async () => {
+    const { els } = await page(key, { act: 'API_KEY_MINT', rawKey: 'k' }, { ended: 'completed' });
+    expect(els.start.hidden).toBe(true);
+    expect(els.status.textContent).toMatch(/already confirmed/);
   });
 });
