@@ -3539,6 +3539,7 @@ src/modules/specs/api/graphql/schema/resolvers.specCorpus.ts	specs
 src/modules/specs/api/graphql/schema/resolvers.specDocument.ts	specs
 src/modules/specs/api/graphql/schema/resolvers.specDocument1302.test.ts	specs
 src/modules/specs/api/graphql/schema/resolvers.specLint5109.test.ts	specs
+src/modules/specs/api/graphql/schema/resolvers.specReferenceDescriptions6793.test.ts	specs
 src/modules/specs/api/graphql/schema/resolvers.specReferencePages2213S3.test.ts	specs
 src/modules/specs/api/graphql/schema/resolvers.specReferencesRetire5711.test.ts	specs
 src/modules/specs/lib/nodeMint.test.ts	specs
