@@ -304,6 +304,18 @@ describe('#6948 blind seat AT0.15728.1.2: keys, bounds and logged faults', () =>
     } finally { log.mockRestore(); }
   });
 
+  it('7 an operation whose write failed gets no lookup and no advice; the others still do', async () => {
+    const { recordNewLinks, responseNewLinkWarnings } = await import('../../modules/core/lib/reverseEdgeWarning.js');
+    const ctx = {};
+    const link1 = { sourceId: bId, targetId: aId, name: 'r', memoryId, loc: 'l1' };
+    const failedLookup = vi.fn(async () => [{ code: 'edge.create.reverse-exists' as const, text: 't', edgeUrn: 'u1' }]);
+    const okLookup = vi.fn(async () => [{ code: 'edge.create.reverse-exists' as const, text: 't', edgeUrn: 'u2' }]);
+    recordNewLinks(ctx, 'failed', [link1], failedLookup);
+    recordNewLinks(ctx, 'ok', [link1], okLookup);
+    expect(await responseNewLinkWarnings(ctx, new Set(['failed']))).toEqual([{ path: 'ok', code: 'edge.create.reverse-exists', text: 't', edgeUrn: 'u2' }]);
+    expect(failedLookup).not.toHaveBeenCalled();
+  });
+
   it('4 mergeMemories collects at most limit + 1 moved edge ids', async () => {
     const src = await M.createMemory({}, { orgRef: orgId, name: `m6948-cap-${generateId()}` }, await ownerCtx());
     const sa = await node('n:a', src.id);
