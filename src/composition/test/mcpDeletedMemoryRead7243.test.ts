@@ -3,7 +3,9 @@
  * whoever the caller is: the memory's owner and a platform ADMIN included. `canReadMemory`, `filterReadableMemoryIds`
  * and the row gate they share (`canReadMemoryRow`) did not read `Memory.deletedAt`, so every arm that does not go
  * through the access map (which already drops deleted rows) admitted a deleted memory: the owner arm of a user-owned
- * memory, the strict owner of a free-standing personal memory, and the platform role's shortcut.
+ * memory, the strict owner of a free-standing personal memory, and the platform role's shortcut. The share-grantee arm
+ * (#6352, `granteeShareAccess`) does not read `deletedAt` either, so the gate's refusal is the only thing that refuses a
+ * `reader` grantee of a deleted personal memory: it is pinned here too (SECURITY P3 on #7303).
  *
  * The first door this reaches is `hadron_create_edge`'s TARGET: a node of a deleted memory stays addressable by id
  * (`deleteMemory` tombstones only the Memory row), and the target check is the read gate. It must answer exactly as a
@@ -32,17 +34,23 @@ let doomedOwnedMemoryId: string;
 let doomedOwnedNodeId: string;
 let doomedPersonalMemoryId: string;
 let doomedPersonalNodeId: string;
+let granteeId: string; // holds a `reader` MemoryShare on the owner's free-standing personal memory
+let granteeMemoryId: string;
+let granteeSourceId: string; // a node in the grantee's own LIVE memory: the grantee's edge source
 
 const auth = (userId: string, roles: string[]): AuthContext => ({ userId, roles, clientId: `user:${userId}` }) as AuthContext;
+/** The share arm admits only a person acting as themselves (#6352 `actsAsThemselves`): a sign-in credential. */
+const signedIn = (userId: string): AuthContext => ({ ...auth(userId, ['READER']), signInCredential: true }) as AuthContext;
 
 /** A caller paired with a memory it CAN read while the memory is live, and a live source node it can write an edge from.
  * Built lazily: the ids are assigned in beforeEach. */
-interface Pair { who: string; caller: () => AuthContext; memory: () => string; target: () => string; source: () => string }
+interface Pair { who: string; caller: () => AuthContext; memory: () => string; target: () => string; source: () => string; live: () => string }
 const pairs: Pair[] = [
-  { who: 'a platform ADMIN', caller: () => auth(adminId, ['ADMIN']), memory: () => doomedOrgMemoryId, target: () => doomedOrgNodeId, source: () => orgSourceId },
-  { who: 'the owner of a user-owned memory', caller: () => auth(ownerId, ['READER']), memory: () => doomedOwnedMemoryId, target: () => doomedOwnedNodeId, source: () => ownedSourceId },
-  { who: 'the owner of a free-standing personal memory', caller: () => auth(ownerId, ['READER']), memory: () => doomedPersonalMemoryId, target: () => doomedPersonalNodeId, source: () => ownedSourceId },
-  { who: 'an org ADMIN member', caller: () => auth(orgAdminId, ['READER']), memory: () => doomedOrgMemoryId, target: () => doomedOrgNodeId, source: () => orgSourceId },
+  { who: 'a platform ADMIN', caller: () => auth(adminId, ['ADMIN']), memory: () => doomedOrgMemoryId, target: () => doomedOrgNodeId, source: () => orgSourceId, live: () => orgMemoryId },
+  { who: 'the owner of a user-owned memory', caller: () => auth(ownerId, ['READER']), memory: () => doomedOwnedMemoryId, target: () => doomedOwnedNodeId, source: () => ownedSourceId, live: () => ownedMemoryId },
+  { who: 'the owner of a free-standing personal memory', caller: () => auth(ownerId, ['READER']), memory: () => doomedPersonalMemoryId, target: () => doomedPersonalNodeId, source: () => ownedSourceId, live: () => ownedMemoryId },
+  { who: 'an org ADMIN member', caller: () => auth(orgAdminId, ['READER']), memory: () => doomedOrgMemoryId, target: () => doomedOrgNodeId, source: () => orgSourceId, live: () => orgMemoryId },
+  { who: 'a `reader` share grantee of a personal memory', caller: () => signedIn(granteeId), memory: () => doomedPersonalMemoryId, target: () => doomedPersonalNodeId, source: () => granteeSourceId, live: () => granteeMemoryId },
 ];
 
 let githubSeq = 7_243_000;
@@ -75,6 +83,12 @@ beforeEach(async () => {
     data: { id: generateId(), class: 'personal', name: 'mine', urn: `p7243:${generateId()}`, userId: ownerId, ownerUserId: ownerId },
   })).id;
   doomedPersonalNodeId = await makeNode(doomedPersonalMemoryId, 'target');
+  granteeId = await makeUser('grantee', ['READER']);
+  granteeMemoryId = (await db.memory.create({
+    data: { id: generateId(), class: 'knowledge', name: 'grantee', urn: `g7243:${generateId()}`, ownerUserId: granteeId },
+  })).id;
+  granteeSourceId = await makeNode(granteeMemoryId, 'source');
+  await db.memoryShare.create({ data: { memoryId: doomedPersonalMemoryId, granteeId, grantorId: ownerId, role: 'reader' } });
 });
 
 describe('#7243 canReadMemory refuses a soft-deleted memory to every caller', () => {
@@ -98,7 +112,7 @@ describe('#7243 canReadMemory refuses a soft-deleted memory to every caller', ()
 describe('#7243 filterReadableMemoryIds decides as canReadMemory does', () => {
   for (const pair of pairs) {
     it(`${pair.who}: the batch drops the deleted memory and keeps the live one, agreeing with the point gate`, async () => {
-      const live = pair.source() === orgSourceId ? orgMemoryId : ownedMemoryId;
+      const live = pair.live();
       const ids = [pair.memory(), live];
       expect([...await filterReadableMemoryIds(db, pair.caller(), ids)].sort(), 'live control').toEqual([...ids].sort());
       await softDelete(pair.memory());
