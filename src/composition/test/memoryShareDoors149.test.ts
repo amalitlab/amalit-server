@@ -19,7 +19,7 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import { canReadMemoryRecord, requireMemoryWriteAccess, userPrincipalOnly } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { canReadMemoryRecord, MEMORY_RECORD_GATE_SELECT, requireMemoryWriteAccess, userPrincipalOnly } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 
 const HOOK_TIMEOUT = 60_000;
 const CASE_TIMEOUT = 60_000;
@@ -65,7 +65,7 @@ const create = (auth: AuthContext, loc: string) =>
 const rows = (loc: string) => db.node.count({ where: { memoryId: shared.id, loc } });
 const recordRow = () => db.memory.findUniqueOrThrow({
   where: { id: shared.id },
-  select: { id: true, class: true, userId: true, ownerUserId: true, organizationId: true, appId: true, userMemoryOfAgentId: true },
+  select: MEMORY_RECORD_GATE_SELECT,
 });
 /** The error a call ends with, as a caller sees it: its message and code. */
 const failure = async (call: () => Promise<unknown>) => {
