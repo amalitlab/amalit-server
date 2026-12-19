@@ -17,6 +17,9 @@
  *   a name again replaces its handler and keeps its place.
  * - A handler that throws fails the run with its own error; no later handler runs. The caller's transaction then
  *   rolls back, the owner's own row included.
+ * - **Core runs first.** `core` moves the memories and `platform` rewrites the Agents, Apps and node references under
+ *   them, so a run whose first handler is not `core` is refused ({@link OwnerRootHookOrderError}) before any handler
+ *   runs. Register `core` first (`src/composition/hooks.ts`).
  * - **Without the core handler the run is refused** ({@link OwnerRootHookUnregisteredError}). A change that ran no
  *   cascade would leave every stored URN under the old root with no alias, which is the defect the alias map exists
  *   to prevent. A deployment or a test that serves one of these doors registers the handlers first.
@@ -75,6 +78,19 @@ export class OwnerRootHookUnregisteredError extends Error {
   }
 }
 
+/** Raised when `core` is registered but not first: a later module's handler would run on rows `core` has not moved. */
+export class OwnerRootHookOrderError extends Error {
+  readonly hook: OwnerRootHookName;
+  constructor(hook: OwnerRootHookName) {
+    super(
+      `The core handler of the ${hook} hook must be registered first, so the change is refused: a handler registered ` +
+        'before it would run on rows core has not moved. Register core first (src/composition/hooks.ts).',
+    );
+    this.name = 'OwnerRootHookOrderError';
+    this.hook = hook;
+  }
+}
+
 const renamedHandlers = new Map<string, OwnerRootHandler<OwnerRootRenamed>>();
 const mergedHandlers = new Map<string, OwnerRootHandler<UsersMerged>>();
 
@@ -106,6 +122,7 @@ async function run<Fact>(
   fact: Fact,
 ): Promise<void> {
   if (!handlers.has('core')) throw new OwnerRootHookUnregisteredError(hook);
+  if (handlers.keys().next().value !== 'core') throw new OwnerRootHookOrderError(hook);
   // A snapshot, so a handler that registers another cannot change this run.
   for (const handler of [...handlers.values()]) await handler(tx, fact);
 }

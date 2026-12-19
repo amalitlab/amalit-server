@@ -107,6 +107,12 @@ export function readLogDetail(env: NodeJS.ProcessEnv = process.env): LogDetail {
 }
 
 let detail: LogDetail | null = null;
+/**
+ * #7184 (Local F2): set when {@link statementLinesOn} found the value malformed, so a process that never booted (a
+ * script) parses and refuses it once, not on every database operation. Only that reader keeps it: {@link logDetail}, the
+ * boot read, still throws on a malformed value.
+ */
+let detailUnreadable = false;
 
 /** The detail this process logs at, read once; the server's boot reads it first, so a malformed value refuses boot. */
 export function logDetail(): LogDetail {
@@ -119,9 +125,11 @@ export function logDetail(): LogDetail {
  */
 export function statementLinesOn(): boolean {
   if (detail !== null) return detail === 'statements';
+  if (detailUnreadable) return false;
   try {
     return logDetail() === 'statements';
   } catch {
+    detailUnreadable = true;
     return false;
   }
 }
@@ -129,9 +137,12 @@ export function statementLinesOn(): boolean {
 /** Tests: set the detail this process logs at (null re-reads the environment). Returns the undo. */
 export function setLogDetailForTest(value: LogDetail | null): () => void {
   const previous = detail;
+  const previousUnreadable = detailUnreadable;
   detail = value;
+  detailUnreadable = false;
   return () => {
     detail = previous;
+    detailUnreadable = previousUnreadable;
   };
 }
 
