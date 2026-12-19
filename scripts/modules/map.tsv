@@ -153,6 +153,7 @@ src/composition/test/dbOpsSettle7216.dbops.test.ts	composition
 src/composition/test/dbOpsCount7097.test.ts	composition
 src/composition/test/edgeType721.test.ts	composition
 src/composition/test/findNodesPage7093.test.ts	composition
+src/composition/test/logDetail7184.test.ts	composition
 src/composition/test/mcpSyncAccess140.test.ts	composition
 src/composition/test/mcpSyncShareGrantee6352.test.ts	composition
 src/composition/test/nodeMemoryRecordBatch7093.test.ts	composition
