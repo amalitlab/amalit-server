@@ -18,64 +18,69 @@ import { isMemoryHiddenFrom } from '../../modules/core/mcp/urnResolution.js';
 
 const EXPLICIT = { explicitRef: true } as const;
 
-let orgId: string;
 let adminId: string; // platform ADMIN
 let ownerId: string; // owns the user-owned memory
 let orgAdminId: string; // org ADMIN member, no platform role
 let strangerId: string;
 let orgMemoryId: string;
 let ownedMemoryId: string;
+/** Two nodes per memory: the source of the edge and a live target in the same memory (readable by whoever writes it). */
 let orgNodeId: string;
+let orgOtherNodeId: string;
 let ownedNodeId: string;
+let ownedOtherNodeId: string;
+let liveMemoryId: string;
 let liveNodeId: string;
 
 const auth = (userId: string, roles: string[]): AuthContext => ({ userId, roles, clientId: `user:${userId}` }) as AuthContext;
-const callers = (): Array<[string, AuthContext]> => [
-  ['a platform ADMIN', auth(adminId, ['ADMIN'])],
-  ['the memory owner', auth(ownerId, ['READER'])],
-  ['an org ADMIN member', auth(orgAdminId, ['READER'])],
+
+/** A caller paired with a memory (and its two nodes) that caller CAN write while the memory is live. Built lazily: the ids
+ * are assigned in beforeEach, so nothing here may be evaluated at collection time. */
+interface Pair { who: string; caller: () => AuthContext; memory: () => string; source: () => string; target: () => string }
+const pairs: Pair[] = [
+  { who: 'a platform ADMIN', caller: () => auth(adminId, ['ADMIN']), memory: () => orgMemoryId, source: () => orgNodeId, target: () => orgOtherNodeId },
+  { who: 'the memory owner', caller: () => auth(ownerId, ['READER']), memory: () => ownedMemoryId, source: () => ownedNodeId, target: () => ownedOtherNodeId },
+  { who: 'an org ADMIN member', caller: () => auth(orgAdminId, ['READER']), memory: () => orgMemoryId, source: () => orgNodeId, target: () => orgOtherNodeId },
 ];
 
-const user = async (handle: string, roles: ('ADMIN' | 'READER')[]) =>
-  (await db.user.create({ data: { id: generateId(), githubId: Math.floor(Math.random() * 1e9), githubUsername: `${handle}-${generateId()}`, roles } })).id;
-const node = async (memoryId: string, loc: string) =>
-  (await db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content: 'x' } as never })).id;
+let githubSeq = 6_778_000;
+const makeUser = async (handle: string, roles: ('ADMIN' | 'READER')[]) =>
+  (await db.user.create({ data: { id: generateId(), githubId: githubSeq++, githubUsername: `${handle}-${generateId()}`, roles } })).id;
+const makeNode = async (memoryId: string, loc: string) =>
+  (await db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content: 'x' } })).id;
 const softDelete = (id: string) => db.memory.update({ where: { id }, data: { deletedAt: new Date() } });
 
 beforeEach(async () => {
   await cleanDb(db);
-  adminId = await user('padmin', ['ADMIN']);
-  ownerId = await user('owner', ['READER']);
-  orgAdminId = await user('orgadmin', ['READER']);
-  strangerId = await user('stranger', ['READER']);
-  orgId = (await db.organization.create({ data: { id: generateId(), name: 'o6778', urn: `o6778-${generateId()}` } })).id;
+  adminId = await makeUser('padmin', ['ADMIN']);
+  ownerId = await makeUser('owner', ['READER']);
+  orgAdminId = await makeUser('orgadmin', ['READER']);
+  strangerId = await makeUser('stranger', ['READER']);
+  const orgId = (await db.organization.create({ data: { id: generateId(), name: 'o6778', urn: `o6778-${generateId()}` } })).id;
   await db.orgMember.create({ data: { organizationId: orgId, userId: orgAdminId, role: 'ADMIN' } });
   orgMemoryId = (await db.memory.create({ data: { id: generateId(), class: 'knowledge', name: 'org', urn: `o6778:${generateId()}`, organizationId: orgId } })).id;
   ownedMemoryId = (await db.memory.create({ data: { id: generateId(), class: 'knowledge', name: 'own', urn: `u6778:${generateId()}`, ownerUserId: ownerId } })).id;
-  orgNodeId = await node(orgMemoryId, 'doomed');
-  ownedNodeId = await node(ownedMemoryId, 'doomed');
-  liveNodeId = await node((await db.memory.create({ data: { id: generateId(), class: 'knowledge', name: 'live', urn: `l6778:${generateId()}`, organizationId: orgId } })).id, 'kept');
+  orgNodeId = await makeNode(orgMemoryId, 'doomed');
+  orgOtherNodeId = await makeNode(orgMemoryId, 'other');
+  ownedNodeId = await makeNode(ownedMemoryId, 'doomed');
+  ownedOtherNodeId = await makeNode(ownedMemoryId, 'other');
+  liveMemoryId = (await db.memory.create({ data: { id: generateId(), class: 'knowledge', name: 'live', urn: `l6778:${generateId()}`, organizationId: orgId } })).id;
+  liveNodeId = await makeNode(liveMemoryId, 'kept');
 });
 
 describe('#6778 canWriteToMemory refuses a soft-deleted memory to every caller', () => {
-  it('admits each caller while the memory is live (the pin is not vacuous)', async () => {
-    expect(await canWriteToMemory(db, auth(adminId, ['ADMIN']), orgMemoryId, EXPLICIT)).toBe(true);
-    expect(await canWriteToMemory(db, auth(orgAdminId, ['READER']), orgMemoryId, EXPLICIT)).toBe(true);
-    expect(await canWriteToMemory(db, auth(ownerId, ['READER']), ownedMemoryId, EXPLICIT)).toBe(true);
-  });
-
-  for (const [who, caller] of callers()) {
-    it(`${who}: refused on an org memory and on a user-owned memory once soft-deleted`, async () => {
-      await softDelete(orgMemoryId);
-      await softDelete(ownedMemoryId);
-      expect(await canWriteToMemory(db, caller, orgMemoryId, EXPLICIT)).toBe(false);
-      expect(await canWriteToMemory(db, caller, ownedMemoryId, EXPLICIT)).toBe(false);
-      expect(await canWriteToMemory(db, caller, orgMemoryId)).toBe(false);
+  for (const pair of pairs) {
+    it(`${pair.who}: writes the memory while it is live, is refused once it is soft-deleted`, async () => {
+      expect(await canWriteToMemory(db, pair.caller(), pair.memory(), EXPLICIT), 'live control').toBe(true);
+      expect(await canWriteToMemory(db, pair.caller(), pair.memory()), 'live control, no explicit ref').toBe(true);
+      await softDelete(pair.memory());
+      expect(await canWriteToMemory(db, pair.caller(), pair.memory(), EXPLICIT)).toBe(false);
+      expect(await canWriteToMemory(db, pair.caller(), pair.memory())).toBe(false);
     });
   }
 
   it('the bulk gate agrees with the single gate', async () => {
-    const liveMemoryId = (await db.node.findUniqueOrThrow({ where: { id: liveNodeId } })).memoryId;
+    expect([...await filterWritableMemoryIds(db, auth(adminId, ['ADMIN']), [orgMemoryId, liveMemoryId])].sort()).toEqual([orgMemoryId, liveMemoryId].sort());
     await softDelete(orgMemoryId);
     const writable = await filterWritableMemoryIds(db, auth(adminId, ['ADMIN']), [orgMemoryId, liveMemoryId]);
     expect([...writable]).toEqual([liveMemoryId]);
@@ -89,40 +94,36 @@ describe('#6778 canWriteToMemory refuses a soft-deleted memory to every caller',
 });
 
 describe('#6778 isMemoryHiddenFrom(write): a soft-deleted memory is hidden from every caller', () => {
-  for (const [who, caller] of callers()) {
-    it(`${who}`, async () => {
-      await softDelete(orgMemoryId);
-      await softDelete(ownedMemoryId);
-      expect(await isMemoryHiddenFrom(caller, orgMemoryId, 'write')).toBe(true);
-      expect(await isMemoryHiddenFrom(caller, ownedMemoryId, 'write')).toBe(true);
+  for (const pair of pairs) {
+    it(`${pair.who}: not hidden while live, hidden once soft-deleted`, async () => {
+      expect(await isMemoryHiddenFrom(pair.caller(), pair.memory(), 'write'), 'live control').toBe(false);
+      await softDelete(pair.memory());
+      expect(await isMemoryHiddenFrom(pair.caller(), pair.memory(), 'write')).toBe(true);
     });
   }
 });
 
 describe('#6778 hadron_create_edge by node id: a node of a soft-deleted memory answers as a node id that does not exist', () => {
-  const run = (caller: AuthContext, sourceUrn: string) => addEdge({ sourceUrn, targetUrn: liveNodeId, name: 'rel', auth: caller });
+  const run = (caller: AuthContext, sourceUrn: string, targetUrn: string) => addEdge({ sourceUrn, targetUrn, name: 'rel', auth: caller });
 
-  for (const [who, caller] of callers()) {
-    it(`${who}: byte-for-byte the missing-id answer, and no edge written`, async () => {
-      await softDelete(orgMemoryId);
-      await softDelete(ownedMemoryId);
-      const missing = await run(caller, generateId());
+  for (const pair of pairs) {
+    it(`${pair.who}: writes the edge while live; once the memory is deleted, byte-for-byte the missing-id answer and no edge`, async () => {
+      const created = await run(pair.caller(), pair.source(), pair.target());
+      expect(created, 'live control').not.toHaveProperty('error');
+      expect(await db.edge.count({ where: { sourceId: pair.source() } })).toBe(1);
+      await db.edge.deleteMany({ where: { sourceId: pair.source() } });
+
+      await softDelete(pair.memory());
+      const missing = await run(pair.caller(), generateId(), pair.target());
       expect(missing).toEqual({ error: 'Source node not found.' });
-      expect(await run(caller, orgNodeId)).toEqual(missing);
-      expect(await run(caller, ownedNodeId)).toEqual(missing);
-      expect(await db.edge.count({ where: { sourceId: { in: [orgNodeId, ownedNodeId] } } }), 'no edge written').toBe(0);
+      expect(await run(pair.caller(), pair.source(), pair.target())).toEqual(missing);
+      expect(await db.edge.count({ where: { sourceId: pair.source() } }), 'no edge written').toBe(0);
     });
   }
 
   it('a caller with no access gets the same answer (no oracle on whether the memory exists)', async () => {
     await softDelete(orgMemoryId);
     const stranger = auth(strangerId, ['READER']);
-    expect(await run(stranger, orgNodeId)).toEqual(await run(stranger, generateId()));
-  });
-
-  it('control: the same call on the live memory writes the edge', async () => {
-    const result = await run(auth(adminId, ['ADMIN']), orgNodeId);
-    expect(result).not.toHaveProperty('error');
-    expect(await db.edge.count({ where: { sourceId: orgNodeId } })).toBe(1);
+    expect(await run(stranger, orgNodeId, liveNodeId)).toEqual(await run(stranger, generateId(), liveNodeId));
   });
 });
