@@ -17,7 +17,7 @@ const readers: Record<string, (source: string) => string> = {
   markdownIt: source => md.render(source),
   marked: source => marked.parse(source, { async: false }),
 };
-const page = (body: string, render: (source: string) => string): Document =>
+const page = (body: string, render: (source: string) => string): ReturnType<typeof parseHTML>['document'] =>
   parseHTML(`<!doctype html><html><body>${render(`${body}\n\n<a id="srv-a"></a>\n\n## Heading Z\nstate`)}</body></html>`).document;
 function keepsAnchor(body: string, render: (source: string) => string): boolean {
   const document = page(body, render);
