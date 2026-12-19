@@ -259,10 +259,13 @@ describe('#6147 one operation, one row, whichever of a signing field and a signi
     await field(c);
     const create = vi.spyOn(db.hostKeyUse, 'create').mockRejectedValueOnce(new Error('write failed'));
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    await settleSigningFieldUse(c);
-    expect(logged.mock.calls.map((call) => call[0])).toEqual(['[host-key] recording a use failed:']);
-    create.mockRestore();
-    logged.mockRestore();
+    try {
+      await settleSigningFieldUse(c);
+      expect(logged.mock.calls.map((call) => call[0])).toEqual(['[host-key] recording a use failed:']);
+    } finally {
+      create.mockRestore();
+      logged.mockRestore();
+    }
   });
   it('a refused field then a door: the door row only', async () => { expect(await ops([refusedField, readDoor])).toEqual([['read', 1, null]]); });
   it('two fields of one operation are one row: the first field\'s outcome stands', async () => { expect(await ops([field, refusedField])).toEqual([['read', null, null]]); });
