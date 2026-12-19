@@ -464,6 +464,9 @@ describe('#6352 QA on #6774: an admin grantee finds a share through node search 
     search: await call(auth, 'hadron_search', { query: 'probe', limit: 50 }),
   });
   const gqlIds = (auth: AuthContext) => getGraphqlAccessibleMemoryIds({ db, ...auth } as unknown as Context);
+  // GraphQL findNodes itself, as the portal calls it: the memories of its hits.
+  const gqlFind = async (auth: AuthContext) => new Set((await resolvers.Query.findNodes(null, { query: 'sentinel6352', limit: 50 }, { db, ...auth } as unknown as Context))
+    .hits.map((hit) => hit.node.memoryId));
 
   it('an admin grantee finds the shared node in all three forms; the GraphQL set holds every live share and nothing else', async () => {
     const admin = adminOf(grantee);
@@ -473,6 +476,8 @@ describe('#6352 QA on #6774: an admin grantee finds a share through node search 
     const ids = new Set(await gqlIds(admin));
     for (const m of [freeW, freeR, inA, inB]) expect(ids.has(m.id), m.urn).toBe(true);
     for (const m of [privateShared, departedShare]) expect(ids.has(m.id), m.urn).toBe(false);
+    const hits = await gqlFind(admin);
+    for (const m of [freeW, freeR]) expect(hits.has(m.id), m.urn).toBe(true);
   });
 
   it.each([
@@ -483,11 +488,14 @@ describe('#6352 QA on #6774: an admin grantee finds a share through node search 
     const r = await finds(adminOf(grantee));
     for (const [form, out] of Object.entries(r)) expect(out, form).not.toContain('free-r:probe');
     expect(new Set(await gqlIds(adminOf(grantee))).has(freeR.id)).toBe(false);
+    expect((await gqlFind(adminOf(grantee))).has(freeR.id)).toBe(false);
   });
 
   it('an admin who is not a grantee, and an impersonated admin session, find no personal memory of the owner', async () => {
     const r = await finds(adminOf(stranger));
     for (const [form, out] of Object.entries(r)) for (const m of ['free-r', 'free-w']) expect(out, form).not.toContain(`${m}:probe`);
+    const strangerHits = await gqlFind(adminOf(stranger));
+    for (const m of [freeW, freeR]) expect(strangerHits.has(m.id), m.urn).toBe(false);
     const impersonation = { sessionId: generateId(), adminUserId: stranger, orgId } as unknown as AuthContext['impersonation'];
     const ids = new Set(await gqlIds(adminOf(grantee, { impersonation })));
     for (const m of [freeW, freeR, inA, inB]) expect(ids.has(m.id), m.urn).toBe(false);
