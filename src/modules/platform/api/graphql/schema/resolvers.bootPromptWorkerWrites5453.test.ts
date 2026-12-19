@@ -22,7 +22,7 @@
  * that a row already there is still edited, moved inside it and deleted, as #6153's existing-row promise keeps it; the
  * creates and role changes run in the Agent's system memory and the App's install memory, as before.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent } from '../../../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../../../test/appWithKey.js';
@@ -34,8 +34,6 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 import { DB_NOW, insertGrantUnguarded, raw, type World } from '../../../lib/grants/grantFixtures3668.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const COMPILED = 'prompt.boot.compiled';
 const SOURCE = 'prompt.boot.source';

@@ -27,7 +27,6 @@ import { isBillingOnlyPrincipal } from '../../auth/lib/auth/billingRole.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 import { authorizeUrl as authorizeUrlOf, openConsent, type ConsentParams } from '../../auth/test/oauthConsentFixture.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 let server: Server;

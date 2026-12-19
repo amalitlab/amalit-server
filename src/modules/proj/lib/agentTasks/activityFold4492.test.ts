@@ -17,7 +17,6 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { endedAlarmEpisodeInstants } from './stall.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const MIN = 60_000;

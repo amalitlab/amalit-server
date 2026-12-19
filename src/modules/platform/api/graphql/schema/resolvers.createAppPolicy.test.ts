@@ -3,17 +3,13 @@
  * same way `updateApp(policy)` does: a null or omitted link means no restriction, and any other value
  * must parse as a link. Who may set it is `createApp`'s existing gate.
  */
-import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterAll } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const server = new ApolloServer({ typeDefs, resolvers });
 afterAll(async () => { await server.stop(); });

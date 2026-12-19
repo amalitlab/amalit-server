@@ -12,8 +12,6 @@ import { isMemoryReadableCached } from '../../../../core/api/graphql/schema/reso
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { liveTxContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 beforeEach(async () => { await cleanDb(db); });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 

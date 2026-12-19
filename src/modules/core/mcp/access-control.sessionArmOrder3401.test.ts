@@ -8,8 +8,7 @@
  * #6153 S5: the predicate is asked through `core`'s register (`boundSessionReach`), so the stand-in is that member's
  * reach, swapped in the register (no module is mocked): the admitted ids, read-only (the memory is private).
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAgentSubscription } from '../../../shared/test/helpers.js';

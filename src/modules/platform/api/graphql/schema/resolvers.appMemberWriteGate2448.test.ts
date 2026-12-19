@@ -5,17 +5,13 @@
  * Worker-session admission is NOT changed here (cor:dmo:050:12 as amended by #2483; S2b owns it,
  * #2766 records it), so a worker-session caller is pinned to behave exactly as on main.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { createDbWorkerAttribution } from '../../../test/workerAttribution.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { publishAmbiguousActor, runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 
 async function grantStaffAction(appId: string, workerId: string, userId: string, action: string) {

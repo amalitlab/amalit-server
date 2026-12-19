@@ -14,7 +14,6 @@ import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
 import { generateDataKey } from '../../../shared/lib/crypto.js';
 import { encryptNodeFields } from '../../core/lib/nodeCrypto.js';
 import { requestKeyStorage } from '../../core/lib/requestKeys.js';
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 let orgId: string, userId: string, agentId: string, memoryId: string, ctx: Context;
 beforeEach(async () => {

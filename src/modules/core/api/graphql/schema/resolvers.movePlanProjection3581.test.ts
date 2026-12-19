@@ -4,14 +4,13 @@
  * node's PROSPECTIVE address, (3) the historical (alias) lookup under a projection. Each case runs the plan, proves it wrote
  * nothing and left every row live, then runs the real move and requires the plan's link warnings to equal the move's.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph, createDbNode } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { recordUrnRename } from '../../../lib/urnAlias.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 let src: { id: string; urn: string };
 let dest: { id: string; urn: string };

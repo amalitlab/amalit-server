@@ -9,7 +9,6 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { code, M, MIN, ctx, setUpResetFixture, type ResetFixture } from '../../test/contextResetFixture.js';
 import { __contextResetTesting, CONTEXT_RESET_FAILED_EVENT, CONTEXT_RESET_REQUESTED_EVENT } from './contextReset.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 let f: ResetFixture;

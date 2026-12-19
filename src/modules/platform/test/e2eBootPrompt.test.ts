@@ -8,7 +8,7 @@
  * prisma/boot-prompt-approval-invariants.sql), so the coordinator came up BOOT_PROMPT_NOT_APPROVED in the real stack.
  * The earlier test hand-built the Agents first and missed it; calling the seed's own function closes that gap.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
@@ -18,7 +18,6 @@ import { composeWorkerPrompt } from '../api/graphql/schema/resolvers.worker.js';
 import { resolveServedBootPrompt } from '../lib/bootPrompt/serve.js';
 import { E2E_BOOT_PROMPT, E2E_CONVERSATION, E2E_STOCK_ROLES, e2eRegisterGaps, seedE2eInstallRegister, seedE2eStockAgents } from './e2eBootPrompt.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 const code = async (p: Promise<unknown>) => { try { await p; return 'RESOLVED'; } catch (e: any) { return e?.extensions?.code ?? e?.message; } };
 let admin: any, app: any, orgUrn: string, organizationId: string, systemMemoryId: string, appMemoryId: string;
