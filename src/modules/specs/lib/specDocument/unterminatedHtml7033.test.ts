@@ -80,12 +80,24 @@ describe('#7033 V2: complete blocks before the bare <!', () => {
     expect(neutraliseBodyEnd(out)).toBe(out);
   });
 
-  it.each([
-    ['an open fence', '```\ncode'],
-    ['an open comment', '<!-- note'],
-  ])('%s before the <!: not built, as written', (_name, before) => {
-    const body = `${before}\n\n${HEAD}`;
-    expect(neutraliseBodyEnd(body)).not.toBe(closed(body));
+  it('an open fence before the <!: no textarea closer, every reader keeps the anchor (kept on main)', () => {
+    const body = `\`\`\`\ncode\n\n${HEAD}`;
+    const out = neutraliseBodyEnd(body);
+    expect(out.endsWith('</textarea>')).toBe(false);
+    expect(losers(out)).toEqual([]);
+  });
+
+  it('an open comment before the <!: the first pass escapes the comment, so the textarea is closed and every reader keeps the anchor', () => {
+    const body = `<!-- note\n\n${HEAD}`;
+    const out = neutraliseBodyEnd(body);
+    expect(losers(body)).toEqual(READERS);
+    expect(out).toBe(`&lt;!-- note\n\n${HEAD}\n</textarea>`);
+    expect(losers(out)).toEqual([]);
+  });
+
+  it('a quote line directly above the <!: not built, as on main', () => {
+    const body = `> quote\n${HEAD}`;
+    expect(neutraliseBodyEnd(body).endsWith('</textarea>')).toBe(false);
   });
 
   it.each(['> <!\n\n<textarea\nfoo>' + TAIL, '- <!\n\n<textarea\nfoo>' + TAIL])('a quote or list item that carries the <!: no closer (main escapes it, every reader keeps the anchor), %j', (body) => {
