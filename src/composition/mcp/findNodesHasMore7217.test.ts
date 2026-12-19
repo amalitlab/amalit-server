@@ -6,8 +6,8 @@
  *   hybrid, any `minScore`, passages) prints `[has_more_unknown]`, never the `false` output.
  * - The next offset is the offset sent plus the page size used after the clamp (10 for a query, 20 for survey mode,
  *   clamped to 1..200), never plus the hits shown.
- * - `offset` goes through `normalizeFindNodesPaging`: truncated, floored at 0, no ceiling; a page past the end is an
- *   empty page, not an error.
+ * - `offset` goes through `normalizeFindNodesPaging`: truncated, floored at 0, at most 2147483647 (larger is
+ *   refused); a page past the end is an empty page, not an error.
  * - The empty pages that are terminal for a stated reason keep their output, with no paging note.
  *
  * The keyword cases run the real resolver on seeded nodes. The cases a real read cannot be made to produce on demand
