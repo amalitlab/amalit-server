@@ -23,9 +23,6 @@ import { RegisterData, RegisterLookup } from '../actionRegister/lookup.js';
 import { canReadMemory } from '../../../core/mcp/access-control.js';
 import type { WorkerWake } from './wakeRule.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
-
 const gate = vi.hoisted(() => ({ scope: null as AsyncLocalStorage<true> | null, calls: 0 }));
 vi.mock('../../../core/mcp/access-control.js', async importOriginal => {
   const { AsyncLocalStorage: Als } = await import('node:async_hooks');

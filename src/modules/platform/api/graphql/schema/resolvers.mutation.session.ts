@@ -3,10 +3,7 @@ import { requireAgentDefinitionAccess } from '../../../lib/auth/agentDefinitionA
 import { ownerLimitCaller, requireNodeHeadroom } from '../../../../auth/lib/ownerLimits/nodes.js';
 import { assertPositiveSessionTimeout } from '../../../lib/sessionTimeout.js';
 import { edgeRunOrder } from '../../../../core/lib/edgeOrder.js';
-import { lockStopFence } from '../../../../team/lib/stopSignals/state.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
-import { isWorkerResetting } from '../../../../team/lib/contextReset/contextReset.js';
-import { reconcileStopCoverage } from '../../../../team/lib/stopSignals/lifecycle.js';
 import { storedIncludeTags, syncDerivedIncludesEdges } from '../../../../core/lib/includes/writeIncludes.js';
 import { sessionEndReason } from '../../../lib/sessionEndReason.js';
 // sessionMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
@@ -26,6 +23,7 @@ import { isLiveSlotLoc } from '../../../lib/agentRevisions.js';
 import { acquireLockSet, ancestorLocs, lockAncestorsForCreate, lockAncestorsForCreateMany, lockNodeForDelete, lockPathForCreateUnder } from '../../../../core/lib/nodeSubtreeLock.js';
 import { mintMemoryUrnV2 } from '../../../../core/lib/mintMemoryUrnV2.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
+import { withoutPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
 import { canReadMemory, filterReadableMemoryIds } from '../../../../core/mcp/access-control.js';
 import { isAgentInstalledForAppOperation } from '../../../lib/appAgent.js';
 import { hasRequestOperationKey, getRequestOperationKey } from '../../../../../shared/lib/requestOperationKey.js';
@@ -56,14 +54,17 @@ import { lockAppReportsTo, writeReportsTo } from '../../../lib/workerReportsTo.j
 import { eventActor } from '../../../../proj/lib/agentTasks/events.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
 import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
-import { attributedRequestActivity, recordNodeUsage, toUsageNodeRefs, trackUsageWrite, usageAppKeyOf } from '../../../../analytics/lib/usageRecorder.js';
+import { attributedRequestActivity } from '../../../lib/requestActivity.js';
+import { nodesUsed, toNodeRefs } from '../../../../core/lib/nodeUse.js';
+import { usageAppKeyOf } from '../../../../core/lib/usageWrites.js';
+import { trackUsageWrite } from '../../../../../shared/lib/pendingUsageWrites.js';
 import {
   HANDOFFS_PARENT_LOC,
   HANDOFF_SESSION_KEY,
   nextHandoffLoc,
   newestHandoff,
   handoffSessionId,
-} from '../../../../team/lib/workerHandoff.js';
+} from '../../../lib/workerHandoff.js';
 import { assembleRunNodePrompt } from '../../../lib/runNodeRender.js';
 import { assertTemplateArgsDepth, usageActionArgs } from '../../../lib/templateArgs.js';
 import { foreignIncludeReader } from '../../../../core/lib/includes/foreignIncludeReader.js';
@@ -116,7 +117,11 @@ import { requireSessionWriteAccess, SESSION_INCLUDE, type SessionInput, sessionS
 import { mapToolCalendarEvent, runOwnedEmailOperation, requireEmailConnection, ConnectionNotFoundError } from './resolvers.helpers.connection.js';
 import { preserveHeartbeatIfLapsed } from '../../../lib/sessionActivity.js';
 import { recordSessionOutcome as recordOutcome } from '../../../lib/sessionOutcome.js';
-import { consumeGrant, failOperation, loadLiveGrant, sameHold, type LoadedGrant } from '../../../../team/lib/hostOperations/launch.js';
+// `team`'s stop signals, context resets and launch grants, asked through `platform`'s slots (`platform/needs.ts`).
+import {
+  consumeGrant, failOperation, isWorkerResetting, loadLiveGrant, lockStopFence, reconcileStopCoverage,
+} from '../../../lib/workerWriteNeeds.js';
+import { platformNeeds, type LoadedGrant } from '../../../needs.js';
 import {
   consumeResumeClaim,
   liveClaimsOf,
@@ -1698,6 +1703,10 @@ export const sessionMutations = {
               { extensions: { code: 'WORKER_HELD', workerId, heldBy: locked.held_by_user_id, heldByName: who } },
             );
           }
+          // `team`'s comparison of two holds, read from the slot's record so that the call below answers at once: a
+          // comparison that answered with a promise would read as "same hold" wherever its `await` was forgotten
+          // (hadron-server#7130, blind review F1).
+          const { sameHold } = await platformNeeds.use('launchGrants')();
           // #1709 (Holger via Vera #10775): a launch binds only a worker its
           // holder still holds. A hold released or moved since the start was
           // issued refuses the bind (never a claim), and nothing forces it.
@@ -1764,7 +1773,9 @@ export const sessionMutations = {
               where: { id: appId! },
               select: { id: true, organizationId: true, ownerUserId: true },
             });
-            if (!app || !(await isAppParticipant({ ...ctx, db: tx as unknown as Context['db'] }, app))) {
+            // #7044 (hrn:node:hadronmemory.com:specs:cor:acl:010:01): without the platform role, which is no way in: the
+            // name opens the worker's working memory. `mayTakeWorkerOfApp` asks the same; split here for the two messages.
+            if (!app || !(await isAppParticipant({ ...withoutPlatformRole(ctx), db: tx as unknown as Context['db'] }, app))) {
               throw new GraphQLError(
                 'You are not a member of this worker\'s App, so you cannot take one of its names.',
                 { extensions: { code: 'FORBIDDEN' } },
@@ -3799,7 +3810,7 @@ export const sessionMutations = {
         // `renderRunNode` preview gets. The `action-run` event below is a
         // separate question (how often was this run?), not a substitute
         // (PR #1062 review — Codex).
-        recordNodeUsage(ctx.db, 'read', toUsageNodeRefs([node, ...inlined]), ctx);
+        nodesUsed(ctx.db, 'read', toNodeRefs([node, ...inlined]), ctx);
 
         // Record usage event (fire-and-forget). #1653 / DY-2: it counts as
         // activity only for a live session the caller owns.

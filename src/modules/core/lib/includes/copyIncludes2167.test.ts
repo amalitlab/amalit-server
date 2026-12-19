@@ -5,7 +5,7 @@
  * read each target, and no copied tag may close a cycle; the write walk has no
  * depth cap. Any refusal refuses the whole copy and leaves nothing behind.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -15,10 +15,6 @@ import { generateDataKey } from '../../../../shared/lib/crypto.js';
 import { encryptNodeFields } from '../nodeCrypto.js';
 import { computeContentHash } from '../contentHash.js';
 import { rebindIncludeTags } from './rebindIncludeTags.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 let memoryId: string;
 let memoryUrn: string;

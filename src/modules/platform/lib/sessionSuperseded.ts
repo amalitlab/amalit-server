@@ -1,4 +1,5 @@
 import { GraphQLError } from 'graphql';
+import { noteSessionRefused, setWorkOutcome } from '../../../shared/lib/telemetry/workScope.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 
 /** #3818 V24/V25: use the session read predicate, never possession of an old session id, for successor disclosure. */
@@ -74,6 +75,9 @@ export function respondSessionSuperseded(res: import('express').Response, error:
   if (!isSessionSupersededError(error)) return false;
   if (res.headersSent) return false; // Let Express's final handler delegate/close a response already started.
   const { message, ...details } = sessionSupersededEnvelope(error);
+  // #7097: the request line says the presented session was refused, and why.
+  noteSessionRefused();
+  setWorkOutcome('SESSION_SUPERSEDED');
   res.status(409).json({ error: message, ...details });
   return true;
 }

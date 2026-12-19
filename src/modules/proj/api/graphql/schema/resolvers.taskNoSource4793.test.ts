@@ -2,7 +2,7 @@
  * #4793 — a task created without a source raises no warning (Holger, 2026-11-21); the code stays a closed-list code and
  * history already recorded with it still reads (cor:agt:110:01, cor:agt:050:11).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -15,7 +15,6 @@ import type { TaskWarningsContext as Context } from './resolvers.taskWarnings.js
 import { TASK_WARNING_CODES, TASK_WARNING_TEXT } from './resolvers.taskWarnings.js';
 
 useTeamEventHorizonTimeout();
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as any;
 const Q = settledTeamEventQueries(resolvers.Query, db) as any;

@@ -1832,7 +1832,7 @@ model Edge {
   /// reference. Spec:
   /// `hadron-concept/spec-kits/specs/001-edge-condition-spec/spec.md`
   /// (sister repo). User docs:
-  /// https://docs.hadronmemory.com/reference/edge-conditions/.
+  /// the "Edge conditions" page of the reference.
   condition          Json?
   // Stable ordering hook (lower = earlier). Future agent-exceptions
   // feature uses this so handler edges can sit at the top of the
@@ -2873,7 +2873,7 @@ model HadronServer {
   /// The organization that owns/operates this server; NULL for the
   /// Baragaun SaaS server.
   organizationId  String?   @map("organization_id")
-  /// Base URL of this server (e.g. "https://server.hadrongraph.io").
+  /// Base URL of this server (e.g. "https://api.example.com").
   url             String
   /// Minimum level for ServerLogEntry records.
   logLevel        LogLevel  @default(ERROR) @map("log_level")
@@ -4379,6 +4379,7 @@ model App {
   saturationEpisodes      SaturationEpisode[]
   teamDarkEpisodes        TeamDarkEpisode[]
   hostDeliveryEpisodes    HostDeliveryEpisode[]
+  hostLapsedEpisodes      HostLapsedEpisode[]
   hostDeliveryAcks        HostDeliveryAck[]
   automationAdoptionEvents AutomationAdoptionEvent[]
   automationTeamSnapshotGrants AppAutomationTeamSnapshotGrant[]
@@ -7427,6 +7428,22 @@ model RegisterEntry {
 /// - One row per worker and channel, and per agent, App and channel (partial unique indexes in prisma/post-push.sql).
 ///   Muting is session state and has no column here.
 ///
+/// #7169: one row per way a live team-chat message can reach a watcher (its mention keys), so the wake engine finds each
+/// watcher's first mentions after its own position with an index range, never by walking the channel from the watcher
+/// furthest behind. Kept by triggers on `nodes` (prisma/chat-message-mention-key-invariants.sql), which every writer
+/// passes through; nothing writes it from code. The keys (`t:<token>`, `w:<workerId>`, `b:immediate`, `b:mention`) are
+/// defined there. No foreign keys, so a write to `nodes` that is not a chat message pays nothing for it.
+model ChatMessageMentionKey {
+  channelId String @map("channel_id")
+  key       String
+  seq       Int
+  nodeId    String @map("node_id")
+
+  @@id([channelId, key, seq, nodeId])
+  @@index([nodeId])
+  @@map("chat_message_mention_keys")
+}
+
 /// Rule: hrn:node:hadronmemory.com:specs:cor:dmo:090:06. Background: #2138, #2181. Background (history, not law): the
 /// Spec Kit spec 049.
 model ChannelReadState {
@@ -8115,6 +8132,8 @@ model AgentTask {
   assigneeUser   User?               @relation("AgentTaskAssigneeUser", fields: [assigneeUserId], references: [id], onDelete: NoAction)
   /// #2022 — times stop signals kept this task from being assigned.
   stopHolds      AgentTaskStopHold[]
+  /// #6366: the periods this task was held because its worker's host lapsed.
+  hostLapsedEpisodes HostLapsedEpisode[]
 
   @@index([appId, status, priority, createdAt, id])
   @@unique([appId, handle])
@@ -8273,6 +8292,7 @@ model AgentTeamEvent {
   startFailingEpisode StartFailingEpisode?
   relaunchStuckEpisode RelaunchStuckEpisode?
   hostSweepEpisode HostSweepEpisode?
+  hostLapsedEpisode HostLapsedEpisode?
   saturationEpisode SaturationEpisode?
   teamDarkEpisode TeamDarkEpisode? @relation("TeamDarkRaised")
   teamDarkRecovered TeamDarkEpisode? @relation("TeamDarkRecovered")
@@ -8823,6 +8843,37 @@ model HostDeliveryEpisode {
 
   @@index([appId, endedAt])
   @@map("host_delivery_episodes")
+}
+
+/// #6366 (Holger QGD A) — one period during which a task's assignee worker could not be reached because the host it
+/// was on lapsed or was removed: the task is held (never reassigned), its owner chain is alarmed ONCE naming the host
+/// (`alarm.host-lapsed`), and, when the host registers again, the platform starts the worker again. Written by the host
+/// lapse sweep (src/modules/team/lib/agentTasks/hostLapsed.ts); `eventId` is the alarm, raised in the opening transaction.
+///
+/// Relationships: belongs to an App and to the Task, and is deleted with either. `hostId` is a plain value, as on
+/// HostRegistration.
+///
+/// Behaviour: at most one OPEN row per (task, host) (partial unique index, prisma/host-lapsed-invariants.sql). Ends
+/// (`endedAt`, with `endedReason`) when the task ends, is reassigned, its worker binds a session or becomes launchable
+/// through another live host, the host registers again (a removed host never ends this way), or its App is gone. The end
+/// takes the alarm out of effect (alarm wakes and the escalation read it).
+model HostLapsedEpisode {
+  id          String    @id @default(cuid())
+  appId       String    @map("app_id")
+  taskId      String    @map("task_id")
+  hostId      String    @map("host_id")
+  eventId     String    @unique @map("event_id")
+  openedAt    DateTime  @map("opened_at")
+  endedAt     DateTime? @map("ended_at")
+  endedReason String?   @map("ended_reason")
+
+  app   App            @relation(fields: [appId], references: [id], onDelete: Cascade)
+  task  AgentTask      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  event AgentTeamEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([appId, endedAt])
+  @@index([taskId])
+  @@map("host_lapsed_episodes")
 }
 
 /// #5735 — when a host last acknowledged a delivery, and since when the platform has watched it

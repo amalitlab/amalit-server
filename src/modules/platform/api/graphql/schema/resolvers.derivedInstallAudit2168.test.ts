@@ -1,12 +1,11 @@
 /** Xan audit-shape ruling6636734542: whole-App gate, not a per-entry discriminator. */
-import {beforeEach,expect,it,vi} from 'vitest';
+import { beforeEach, expect, it } from 'vitest';
 import {ApolloServer} from '@apollo/server';
 import {db} from '../../../../../shared/integrations/db/client.js';
 import {cleanDb} from '../../../../../shared/test/helpers.js';
 import {generateId} from '../../../../../shared/lib/id.js';
 import {resolvers,type Context} from '../../../../../composition/api/graphql/schema/resolvers.js';
 import {typeDefs} from '../../../../../composition/api/graphql/schema/typeDefs.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js',()=>({writeNodeToGit:vi.fn().mockResolvedValue(undefined)}));
 const server=new ApolloServer<Context>({typeDefs,resolvers});
 let foreignOrgId:string;
 let app:{id:string},admin:{id:string},stranger:{id:string},physical:{id:string},derived:{id:string},hidden:{id:string};

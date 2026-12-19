@@ -18,7 +18,7 @@
  */
 import type { NextFunction, Request, Response } from 'express';
 import { GraphQLError } from 'graphql';
-import { formatGraphQLError } from './formatError.js';
+import { formatGraphQLError } from '../../../modules/core/api/graphql/formatError.js';
 
 /** L4: `enforce` refuses an over-limit operation; `observe` measures, logs and admits it. Never an off switch. */
 export type ComplexityMode = 'observe' | 'enforce';

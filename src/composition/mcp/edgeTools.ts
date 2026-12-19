@@ -10,7 +10,7 @@ import type { HadronMcpServer as McpServer } from '../../shared/mcp/hadronMcpSer
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { textResult } from '../../shared/mcp/textResult.js';
-import { refusalResult, toolErrorResult } from './toolError.js';
+import { refusalResult, toolErrorResult } from '../../modules/core/mcp/toolError.js';
 import { addEdge, describeEdgeUpdate, type EdgeUpdateReadback } from '../../modules/core/mcp/edgeWriters.js';
 import { attachedEdgeSetMark, sourceEdgeSetLine } from '../../modules/core/lib/edgeSetMark.js';
 import { roleWriterRefusalText } from '../../modules/core/lib/nodeRoleWriters.js';

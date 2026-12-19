@@ -31,11 +31,10 @@ import { inRunTeamReadTx } from './resolvers.agentTask.js';
 import { Prisma, PrismaClient } from '../../../../../generated/prisma/index.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import type { AppRun } from '../../../../../generated/prisma/index.js';
 import { testRunAgentId } from '../../../../platform/test/runAgent.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn(async () => {}) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError, includeStacktraceInErrorResponses: false });
@@ -195,7 +194,7 @@ describe('#6014: the run team snapshot is bounded while it waits on the App\'s a
 });
 
 describe('#6124: the budget also bounds the runMayReadTeam gate, after the anchors are taken', () => {
-  // The gate reads the run's own row FOR SHARE (lib/auth/runTeamRead.ts); a holder with that row FOR UPDATE blocks it while the
+  // The gate reads the run's own row FOR SHARE (platform's lib/auth/runTeamRead.ts); a holder with that row FOR UPDATE blocks it while the
   // anchors (shared, taken first) are free, so only the budget's statement cap can end the wait.
   const lockRunRow = (run: AppRun): Lock => async (tx) => { await tx.$queryRaw`SELECT id FROM app_runs WHERE id = ${run.id} FOR UPDATE`; };
   for (const read of ['teamRoster', 'teamMetrics'] as const) {

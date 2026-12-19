@@ -5,7 +5,7 @@
  * its gate, so those cells are the declared surface difference (hadron-server#3519); #5669
  * aligned four direct-owner reads, leaving the 13 named in the last assertion.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
@@ -14,8 +14,6 @@ import type { Context } from '../../../composition/api/graphql/schema/resolvers.
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { canReadMemory, EXPLICIT_REF } from '../../core/mcp/access-control.js';
 import { mcpReadsTask } from './taskReadGate.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let n = 900;
 const mem = (urn: string, d: Record<string, unknown>) => db.memory.create({ data: { id: generateId(), urn, name: urn, ...d } as never });

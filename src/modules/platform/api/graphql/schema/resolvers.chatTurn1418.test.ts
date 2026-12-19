@@ -81,8 +81,6 @@ vi.mock('../../../../core/api/graphql/schema/resolvers.helpers.js', async (impor
     },
   };
 });
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const KEY = 'sk-1418-SECRET-never-leaves';
 

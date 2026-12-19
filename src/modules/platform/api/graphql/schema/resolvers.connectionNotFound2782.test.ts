@@ -19,7 +19,7 @@ vi.mock('../../../lib/emailClient.js', () => ({
 }));
 
 import { runEmailOperation } from '../../../lib/emailClient.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { driveSearch } from '../../../lib/runner/tools/driveTools.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
