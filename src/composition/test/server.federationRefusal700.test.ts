@@ -3,12 +3,12 @@
  * (hrn:node:hadronmemory.com:specs:cor:urn:010:02): never "not found", never resolved to the local node.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
-import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import { toolErrorResult, withToolErrorBoundary } from '../../../composition/mcp/toolError.js';
-import { assertFullyQualifiedUrn } from '../../../shared/lib/urn.js';
-import { generateId } from '../../../shared/lib/id.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { createTestableMcpServer } from '../mcp/server.js';
+import { toolErrorResult, withToolErrorBoundary } from '../../modules/core/mcp/toolError.js';
+import { assertFullyQualifiedUrn } from '../../shared/lib/urn.js';
+import { generateId } from '../../shared/lib/id.js';
 
 let userId: string;
 beforeEach(async () => {

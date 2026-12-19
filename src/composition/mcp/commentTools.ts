@@ -35,7 +35,7 @@ import { UrnNotQualifiedError } from '../../shared/lib/urn.js';
 import { AmbiguousLegacyUrnError } from '../../shared/lib/entityRef/errors.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import type { PrismaClient } from '../../generated/prisma/index.js';
-import { isTrustedRefusal } from '../api/graphql/formatError.js';
+import { isTrustedRefusal } from '../../modules/core/api/graphql/formatError.js';
 import { refusalText } from '../../shared/lib/refEcho.js';
 
 type ActorRef = { id: string; name: string | null; handle: string | null; urn: string | null };

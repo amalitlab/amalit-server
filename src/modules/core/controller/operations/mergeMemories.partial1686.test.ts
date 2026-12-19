@@ -13,7 +13,7 @@ import { mergeMemoryGraph } from './mergeMemories.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { ApolloServer } from '@apollo/server';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
-import { formatGraphQLError } from '../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../api/graphql/formatError.js';
 import { Prisma } from '../../../../generated/prisma/index.js';
 
 let admin: { id: string };

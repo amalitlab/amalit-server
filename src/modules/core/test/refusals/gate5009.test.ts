@@ -6,12 +6,12 @@ import { Prisma } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { formatGraphQLError, isExpectedClientError, isTrustedRefusal } from '../../../../composition/api/graphql/formatError.js';
-import type { OwnerRef } from '../owner.js';
-import { reloadOwnerDefaultLimitsForTests } from './defaults.js';
-import { OwnerLimitReachedError } from './errors.js';
-import { lockOwnerLimitKeys, requireOwnerHeadroom } from './gate.js';
-import { OWNER_LIMIT_KEY_LIST, OWNER_LIMIT_KEYS, type OwnerLimitKey } from './keys.js';
+import { formatGraphQLError, isExpectedClientError, isTrustedRefusal } from '../../api/graphql/formatError.js';
+import type { OwnerRef } from '../../../auth/lib/owner.js';
+import { reloadOwnerDefaultLimitsForTests } from '../../../auth/lib/ownerLimits/defaults.js';
+import { OwnerLimitReachedError } from '../../../auth/lib/ownerLimits/errors.js';
+import { lockOwnerLimitKeys, requireOwnerHeadroom } from '../../../auth/lib/ownerLimits/gate.js';
+import { OWNER_LIMIT_KEY_LIST, OWNER_LIMIT_KEYS, type OwnerLimitKey } from '../../../auth/lib/ownerLimits/keys.js';
 
 let userU: string;
 let orgId: string;
