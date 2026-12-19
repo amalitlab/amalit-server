@@ -17925,6 +17925,14 @@ const restTypeDefs = `#graphql
     BAD_USER_INPUT, its own door's existing shape code.
     A user-owned App has no anonymous sessions: a call there with no
     externalUserId is refused BAD_USER_INPUT and writes nothing.
+    An externalUserId this App has no end user for, while its createUserPermission
+    is not IMPLICIT, is refused USER_NOT_FOUND (#6607): one code and one message
+    per policy for every kind of miss (never used, deleted, another App's, a
+    Hadron account's id, handle or email), never quoting the value sent. Under
+    EXPLICIT the message advises createAppUser first or allowing implicit
+    creation; under DENY it says this App does not create users. The App Key,
+    Agent and operation-key checks answer first, and a refused call writes nothing
+    (hrn:node:hadronmemory.com:specs:cor:api:260:01).
     """
     startAgentSession(
       agentRef: ID!
@@ -17949,6 +17957,11 @@ const restTypeDefs = `#graphql
     per request; a second is BAD_UNLOCK_INPUT. After a committed claim,
     interrupted completion allows the strict owner or owning App key to call
     encryptMemory with the existing key. A registered holding cannot be linked again.
+
+    Under createUserPermission DENY, an externalUserId this App has no end user
+    for is refused USER_NOT_FOUND (#6607), with the same message as
+    startAgentSession gives under DENY, and nothing is written. Under EXPLICIT
+    and IMPLICIT the missing user is created, as before.
 
     An encrypted promotion refuses WHOLE when a chat-engine state's envelope
     fails authentication: ENCRYPTION_INCOMPLETE with operation

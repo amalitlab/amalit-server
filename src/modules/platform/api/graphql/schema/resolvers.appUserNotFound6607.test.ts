@@ -51,7 +51,7 @@ describe('#6607 startAgentSession: typed USER_NOT_FOUND', () => {
     // A deleted end user of this App, an end user of another App, and a Hadron account whose handle/email is the supplied value.
     await db.user.create({ data: { externalAppId: appId, externalId: 'deleted-6607', identityProvider: 'APP', handle: `h-${generateId().slice(-8)}`, createdBy: appId, deletedAt: new Date() } as never });
     await db.user.create({ data: { externalAppId: otherAppId, externalId: 'foreign-6607', identityProvider: 'APP', handle: `h-${generateId().slice(-8)}`, createdBy: otherAppId } as never });
-    await db.user.create({ data: { handle: 'acct-6607', email: 'acct-6607@example.test', identityProvider: 'LOCAL' } as never });
+    await db.user.create({ data: { handle: 'acct-6607', email: 'acct-6607@example.test', identityProvider: 'EMAIL' } as never });
     const before = await counts();
     const answers = [];
     for (const id of ['never-used-6607', 'deleted-6607', 'foreign-6607', 'acct-6607', 'acct-6607@example.test', SECRET_ID]) {
