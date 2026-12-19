@@ -8,13 +8,13 @@
  * reaches the gate with that memory.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
-import { generateId } from '../../../shared/lib/id.js';
-import { addEdge } from '../../../composition/mcp/server.js';
-import type { AuthContext } from '../../auth/middleware/auth.js';
-import { canWriteToMemory, filterWritableMemoryIds } from './access-control.js';
-import { isMemoryHiddenFrom } from './urnResolution.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import { addEdge } from '../mcp/server.js';
+import type { AuthContext } from '../../modules/auth/middleware/auth.js';
+import { canWriteToMemory, filterWritableMemoryIds } from '../../modules/core/mcp/access-control.js';
+import { isMemoryHiddenFrom } from '../../modules/core/mcp/urnResolution.js';
 
 const EXPLICIT = { explicitRef: true } as const;
 
