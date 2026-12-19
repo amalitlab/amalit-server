@@ -4259,6 +4259,7 @@ src/composition/test/claimantPredicate6509.test.ts	composition
 src/composition/test/claimantPredicateInherited6509.test.ts	composition
 src/composition/test/memoryTransferPlatformRole7046.test.ts	composition
 src/composition/test/memoryShare6352.test.ts	composition
+src/composition/test/memoryShareDoors149.test.ts	composition
 src/composition/test/edgeDeleteGovernedTrigger6835.test.ts	composition
 src/modules/core/lib/clientErrorMapping.ts	core
 src/shared/lib/telemetry/jobLine.ts	shared
