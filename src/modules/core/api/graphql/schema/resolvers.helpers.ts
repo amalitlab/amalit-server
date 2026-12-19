@@ -536,6 +536,17 @@ export function parseAgentMemoryRole(role?: string | null): AgentMemoryRole {
  * principal) asks the narrower question the grant needs: what may this *user*
  * reach?
  */
+/**
+ * #6352 / hadron-internal#149: does this GraphQL context get no share arm? The refusal half of MCP's principal rule
+ * ({@link refusedShareArm}: an impersonation, an App key, a run, a bound or refused session), or a context
+ * {@link userPrincipalOnly} narrowed from one (it drops the binding and keeps the refusal as `shareArmRefused`). Every
+ * GraphQL door that asks `granteeShareAccess`, and the share fold, ask this one predicate, so no door can ask only half
+ * of it (cor:acl:010:01 "Stays out", cor:acl:100:03).
+ */
+export function shareArmRefusedTo(ctx: Context): boolean {
+  return ctx.shareArmRefused === true || refusedShareArm(ctx);
+}
+
 export function userPrincipalOnly(ctx: Context): Context {
   return {
     db: ctx.db,
@@ -548,7 +559,7 @@ export function userPrincipalOnly(ctx: Context): Context {
     oauthScopes: ctx.oauthScopes,
     impersonation: ctx.impersonation,
     // #6352: the binding is dropped, its share refusal is not (Rook's P3-B on #6774).
-    ...(ctx.shareArmRefused || refusedShareArm(ctx) ? { shareArmRefused: true as const } : {}),
+    ...(shareArmRefusedTo(ctx) ? { shareArmRefused: true as const } : {}),
   };
 }
 
@@ -823,7 +834,8 @@ export async function canReadMemoryRecord(
       ? (batch.personalAppKeyIds ??= memoryAccessRules().personalKeyReach.reach({ db: ctx.db, caller: ctx }))
       : memoryAccessRules().personalKeyReach.reach({ db: ctx.db, caller: ctx, onlyId: memory.id }))).includes(memory.id)) return true;
     // No `as never`: the cast is what let a caller omit the fields this reads.
-    if (ctx.userId && (await granteeShareAccess(ctx.db, ctx.userId, memory))) return true;
+    // hadron-internal#149: a context refused the share arm reads no shared record, as it lists none (getAccessibleMemoryIds).
+    if (ctx.userId && !shareArmRefusedTo(ctx) && (await granteeShareAccess(ctx.db, ctx.userId, memory))) return true;
     // #5321: an attachment and an App read grant give no personal/private access. The #6055 personal-key arm above is read-only;
     // a userless run and all other callers still receive no access here.
     return false;
@@ -1491,7 +1503,7 @@ async function appDerivedMemoryIds(ctx: Context, onlyMemoryId?: string): Promise
  * credential half stays MCP's: here a context the server builds for a person ({ db, userId, roles }) means that person.
  */
 async function liveSharesWithCaller(ctx: Context, scope: { id?: string }): Promise<Array<{ id: string }>> {
-  if (!ctx.userId || ctx.shareArmRefused || refusedShareArm(ctx)) return [];
+  if (!ctx.userId || shareArmRefusedTo(ctx)) return [];
   const userId = ctx.userId!;
   const memberOrgIds = await getMemberOrgIds(ctx.db, userId, undefined, ctx.membershipReadsCache);
   const sharedCandidates = await ctx.db.memory.findMany({
@@ -1947,7 +1959,8 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
   if (memory.class === 'personal' || memory.class === 'private') {
     if (memory.class === 'private' && isRunPrincipal(ctx) && !await canWriteToMemory(ctx.db, ctx, memory.id)) throw memoryWriteForbidden();
     if (isStrictOwner(ctx, memory.userId)) return;
-    if (await granteeShareAccess(ctx.db, ctx.userId, memory, { requireWrite: true })) return;
+    // hadron-internal#149: a context refused the share arm writes through no share; it is refused as anyone with none is.
+    if (!shareArmRefusedTo(ctx) && await granteeShareAccess(ctx.db, ctx.userId, memory, { requireWrite: true })) return;
     throw memoryWriteForbidden();
   }
 
