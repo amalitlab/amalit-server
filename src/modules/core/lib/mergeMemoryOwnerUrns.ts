@@ -33,10 +33,10 @@ export function slugOf(urn: string): string {
 export async function rerootDeadRow(
   tx: Prisma.TransactionClient,
   { newRoot, authorRoot }: { newRoot: string; authorRoot: string },
-    entityType: 'MEMORY' | 'AGENT' | 'APP',
-    row: { id: string; urn: string },
-    isTaken: (urn: string) => Promise<boolean>,
-    write: (newUrn: string) => Promise<unknown>,
+  entityType: 'MEMORY' | 'AGENT' | 'APP',
+  row: { id: string; urn: string },
+  isTaken: (urn: string) => Promise<boolean>,
+  write: (newUrn: string) => Promise<unknown>,
 ): Promise<string | null> {
   const { urn: newUrn } = await mintLocalSlug({ root: newRoot, desiredSlug: slugOf(row.urn), authorRoot, isTaken });
   await tx.$executeRawUnsafe('SAVEPOINT merge_dead_reroot');
@@ -51,7 +51,7 @@ export async function rerootDeadRow(
     console.warn(JSON.stringify({ event: 'merge.dead_reroot_refused', entityType, entityId: row.id, code: e.code }));
     return null;
   }
-  }
+}
 
 export async function mergeMemoryOwnerUrns(
   tx: Prisma.TransactionClient,

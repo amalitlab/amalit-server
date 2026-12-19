@@ -2889,6 +2889,7 @@ src/modules/platform/lib/piiAccess/listPatterns6321.test.ts	platform
 src/modules/platform/lib/piiAccess/piiAccessDatabase6321.test.ts	platform
 src/modules/platform/lib/piiAccess/purge.ts	platform
 src/modules/platform/lib/piiAccess/store.ts	platform
+src/modules/platform/lib/platformOwnerRootHandlers6161.test.ts	platform
 src/modules/platform/lib/questionRolePreflight.test.ts	platform
 src/modules/platform/lib/questions/codec.ts	platform
 src/modules/platform/lib/questions/codes.ts	platform
@@ -4279,3 +4280,4 @@ src/composition/requestMounts.ts	composition
 src/composition/requestMounts7162.test.ts	composition
 src/composition/api/graphql/requestTelemetryPlugin7162.test.ts	composition
 src/composition/test/supersededSession.ts	composition
+src/modules/platform/api/graphql/schema/resolvers.workerCensusSessionIdScan6955.test.ts	platform
