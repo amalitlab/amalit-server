@@ -17,6 +17,7 @@ src/composition/api/graphql/apolloVariableCoercionStatus4593.test.ts	composition
 src/composition/api/graphql/formatError.assetAlarm1140.test.ts	composition
 src/composition/api/graphql/formatError.authStoreBusy4591.test.ts	composition
 src/composition/api/graphql/formatError.test.ts	composition
+src/composition/test/appWorkerGrants7219.test.ts	composition
 src/modules/core/api/graphql/formatError.ts	core
 src/composition/api/graphql/clientErrorMappings.ts	composition
 src/composition/api/graphql/memoryPressurePlugin.test.ts	composition
