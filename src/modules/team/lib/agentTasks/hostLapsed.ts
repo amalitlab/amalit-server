@@ -106,12 +106,12 @@ export async function endHostLapsedEpisodes(db: Db, now: Date): Promise<number> 
   return ended;
 }
 
-type Candidate = { taskId: string; appId: string; workerId: string; hostId: string; label: string };
+type Candidate = { taskId: string; appId: string; workerId: string; hostId: string };
 
 /** One page of the tasks (after `after`, a keyset on the task id) that qualify now and hold NO open episode at all: one (task, host) per task. */
 async function readCandidates(db: Db, after: string): Promise<Candidate[]> {
   return db.$queryRaw<Candidate[]>`
-    SELECT DISTINCT ON (t.id) t.id AS "taskId", t.app_id AS "appId", t.assignee_worker_id AS "workerId", r.host_id AS "hostId", r.label
+    SELECT DISTINCT ON (t.id) t.id AS "taskId", t.app_id AS "appId", t.assignee_worker_id AS "workerId", r.host_id AS "hostId"
     FROM agent_tasks t
     JOIN apps a ON a.id = t.app_id AND a.deleted_at IS NULL AND a.uninstalled_at IS NULL
     JOIN host_registration_workers hw ON hw.worker_id = t.assignee_worker_id
@@ -149,7 +149,7 @@ async function raiseFor(db: PrismaClient, c: Candidate, now: Date): Promise<stri
       // The escalation step is the App's not-started window (cor:agt:050:19: "as the other stall alarms do").
       const sched = await tx.agentTaskStallSchedule.findUnique({ where: { appId: c.appId } });
       const windowMinutes = effectiveWindows(sched).notStartedMinutes;
-      return appendHostLapsedAlarm(tx, { appId: c.appId, taskId: c.taskId, workerId: c.workerId, hostId: c.hostId, hostLabel: c.label, chain, windowMinutes, now });
+      return appendHostLapsedAlarm(tx, { appId: c.appId, taskId: c.taskId, workerId: c.workerId, hostId: c.hostId, chain, windowMinutes, now });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   } catch (err) {
     // A concurrent pass or a merge of an owner account: the next pass decides again. A second opener of the same (task, host)

@@ -452,16 +452,16 @@ export async function appendAlarmEvent(
  * #6366 (Holger QGD A) — raise the lapsed-host alarm and open its episode, in the caller's transaction: the task-bound
  * `alarm.host-lapsed` event, its `host_lapsed_episodes` row and the wake schedule (the nearest owner now; owner i falls due
  * i windows later, cor:agt:050:19). One open episode per (task, host) is the partial unique index on `host_lapsed_episodes` (a
- * second opener loses there and rolls back); the conflict clause below only covers the event's own key. The payload is closed words and ids: the host's id and label.
+ * second opener loses there and rolls back); the conflict clause below only covers the event's own key. The payload is closed words and ids: the host's id and the window, never its renameable label (cor:agt:050:11).
  * Returns the alarm's id, or null when the episode already has its alarm. The caller (the host sweep,
  * src/modules/team/lib/agentTasks/hostLapsed.ts) decided the trigger; this only writes.
  */
 export async function appendHostLapsedAlarm(
   tx: Prisma.TransactionClient,
-  a: { appId: string; taskId: string; workerId: string; hostId: string; hostLabel: string; chain: AlarmChain; windowMinutes: number; now: Date },
+  a: { appId: string; taskId: string; workerId: string; hostId: string; chain: AlarmChain; windowMinutes: number; now: Date },
 ): Promise<string | null> {
   const eventId = generateId();
-  const payload: Prisma.InputJsonObject = { hostId: a.hostId, hostLabel: a.hostLabel, windowMinutes: a.windowMinutes };
+  const payload: Prisma.InputJsonObject = { hostId: a.hostId, windowMinutes: a.windowMinutes };
   const inserted = await tx.$queryRaw<{ id: string }[]>`
     INSERT INTO agent_team_events (id, app_id, type, task_id, subject_worker_id, severity, chain, payload, created_at, episode_start)
     VALUES (${eventId}, ${a.appId}, ${HOST_LAPSED_EVENT_TYPE}, ${a.taskId}, ${a.workerId}, 'alarm', ${JSON.stringify(a.chain.map(partyJson))}::jsonb,

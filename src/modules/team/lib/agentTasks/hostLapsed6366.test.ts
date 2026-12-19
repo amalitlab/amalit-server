@@ -305,6 +305,25 @@ describe('the restart when the host registers again (QGD A)', () => {
     expect((await episodes())[0]).toMatchObject({ endedReason: 'host-returned' });
   });
 
+  it('the payload is the host id and the window only, never the renameable label (security F1)', async () => {
+    await reg('orca1', [kit, ada], 1, 'Secret Renamed Box');
+    await task(kit, 1);
+    await sweep(6);
+    const [alarm] = await alarms();
+    expect(Object.keys(alarm!.payload as object).sort()).toEqual(['hostId', 'windowMinutes']);
+    expect(JSON.stringify(alarm)).not.toContain('Secret Renamed Box');
+  });
+
+  it('a host with the same id returning in ANOTHER App ends nothing here (security F2)', async () => {
+    await task(kit);
+    await sweep(5);
+    const other = await db.app.create({ data: { organizationId: (await db.app.findUniqueOrThrow({ where: { id: app.id } })).organizationId, name: 'Other', urn: `other-${generateId()}.example:team` }, select: { id: true } });
+    await db.agentTeamHost.create({ data: { id: generateId(), appId: other.id, hostId: 'orca1', label: 'orca1', createdByUserId: owner.id } });
+    await registerHost(db, { appId: other.id, hostId: 'orca1', label: 'orca1', pollIntervalSeconds: 60, workers: [] }, at(6));
+    expect((await episodes())[0]!.endedAt).toBeNull();
+    expect(await starts()).toHaveLength(0);
+  });
+
   it('one alarm per task even when its worker is on two lost hosts (blind F8)', async () => {
     await reg('orca2', [kit], 0);
     await task(kit);
