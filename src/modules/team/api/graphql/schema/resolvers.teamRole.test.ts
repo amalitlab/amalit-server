@@ -21,13 +21,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import * as nodeWrite from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import { workerSlugBase } from '../../../../platform/lib/workerSlug.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
-
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 

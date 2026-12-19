@@ -2,15 +2,12 @@
  * #3992 — processChatResponse refuses a missing / null / non-string `message` (cor:cht:020:01 step 2, rev 34) with
  * BAD_USER_INPUT BEFORE any write; an empty or whitespace-only string is accepted and recorded as sent.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, chatNodeByLocOrThrow } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 let alice: { id: string };
 let agent: { id: string };

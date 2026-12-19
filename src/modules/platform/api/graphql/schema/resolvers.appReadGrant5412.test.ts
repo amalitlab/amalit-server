@@ -12,7 +12,7 @@
  *
  * Grants are ACTIVE rows written around the ceremony (`insertGrantUnguarded`), so these pins judge the READ.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -25,10 +25,6 @@ import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../lib/gran
 import { grantReadReachDetailFor } from '../../../lib/grants/readGrant.js';
 import { branchAdmitsLoc } from '../../../../core/lib/auth/locPrefix.js';
 import { testRunAgentId } from '../../../test/runAgent.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const ENTRY = 'hrn:node:example.com:m:flows:entry';
 let org: { id: string; urn: string };

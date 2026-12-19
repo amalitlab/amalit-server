@@ -17,9 +17,6 @@ import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 vi.mock('../lib/asset/purge.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/asset/purge.js')>();
   return { ...actual, purgeCollectedAssetObjects: vi.fn(async () => undefined) };

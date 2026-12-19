@@ -10,8 +10,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { isNameClash } from './resolvers.agentTickerTemplate.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn() }));
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 let ctx: Context;

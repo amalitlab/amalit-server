@@ -2,6 +2,9 @@ FROM node:22-alpine
 RUN apk add --no-cache git curl gnupg && \
     curl -sLf --retry 3 --tlsv1.2 --proto "=https" 'https://cli.doppler.com/install.sh' | sh && \
     apk del curl gnupg
+# Epic #7095: musl's allocator doubles the CPU of Prisma's engine threads. scripts/docker-start.sh preloads this library for
+# the server process only; SERVER_ALLOCATOR=system turns it off without a rebuild.
+RUN apk add --no-cache jemalloc
 # pnpm 11 (matches the `packageManager` field in package.json — corepack
 # honors that field over any version prepared here, so keep them in sync).
 # The build-script allowlist for native artifacts (Prisma engines/client,

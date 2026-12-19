@@ -9,7 +9,6 @@ import {
 } from './contextReset.js';
 import { CLAIMED_PHASES, HOST_REPORTED_REASONS, RELAUNCH_FAILED_REASONS } from './types.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 let f: ResetFixture;

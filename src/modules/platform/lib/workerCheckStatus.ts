@@ -27,7 +27,9 @@
 
 import { Prisma, type PrismaClient, type SessionType } from '../../../generated/prisma/index.js';
 import { isSessionLive, loadLastEventBySession, recentlyTouchedFilter } from './sessionActivity.js';
-import { loadPendingReasons, type PendingReason } from '../../team/lib/tickers/checkPending.js';
+// `team`'s pending check, asked through `platform`'s slot `pendingChecks` (`platform/needs.ts`).
+import { loadPendingReasons } from './needsCalls.js';
+import type { PendingReason } from '../needs.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 

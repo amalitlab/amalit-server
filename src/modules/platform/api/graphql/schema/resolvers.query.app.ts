@@ -3,9 +3,6 @@ import { admitCredentialList } from './resolvers.instruction.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 // appQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
-import { buildCommit, getDeploymentInfo, mayReadBuildCommit } from '../../../../../composition/mcp/deploymentInfo.js';
-import { CEREMONY_NEXT_PAGES } from '../../../../auth/api/freshSignInRoutes.js';
-import { serverInfoFieldPresence } from '../../../../auth/lib/signing/surface.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
@@ -154,16 +151,6 @@ async function recordListAppAdmissions(
 }
 
 export const appQueries = {
-    serverInfo: async (_: unknown, __: unknown, ctx: Context) => {
-      // #5961: the build commit for a signed-in caller (a person or a key) only; anonymous reads null.
-      const info = { ...getDeploymentInfo(), commit: mayReadBuildCommit(ctx) ? buildCommit() : null };
-      // #4051: on-only, like passkeyRegistration (the field is removed from the schema while off). One origin: this same
-      // response's baseUrl, never the request's Host; the path is the revoke page's own constant.
-      return serverInfoFieldPresence().passkeyRevokeUrl
-        ? { ...info, passkeyRevokeUrl: `${info.baseUrl}${CEREMONY_NEXT_PAGES.revoke}` }
-        : info;
-    },
-
     // #473 — the uniform paginated app list; replaces the org-ADMIN
     // apps(orgRef!) and the member myApps. App doesn't carry a userId, so org
     // membership is the routing; platform ADMIN/OWNER unscoped get every

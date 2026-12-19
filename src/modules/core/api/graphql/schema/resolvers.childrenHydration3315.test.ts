@@ -8,7 +8,6 @@ import { setEmbeddingClientForTests, resetEmbeddingClientForTests } from '../../
 import { embedNode } from '../../../jobs/embedNodes.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const provider = getRetrievalProvider();
 let memoryId: string;
 let nodeId: string;

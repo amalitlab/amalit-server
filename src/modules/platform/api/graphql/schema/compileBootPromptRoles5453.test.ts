@@ -6,7 +6,7 @@
  * first-class member of the family (manager approval, lint, a read that shows variables as written) and a base
  * Agent's rule is still inherited, where a base's boot prompt itself never is.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent } from '../../../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../../../test/appWithKey.js';
@@ -23,8 +23,6 @@ import { nodeApprovalJudges } from '../../../lib/nodeApprovalJudges.js';
 import { compileBootPrompt, type CompileTargetInput } from './compileBootPrompt.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const COMPILED = 'prompt.boot.compiled';
 const SOURCE = 'prompt.boot.source';

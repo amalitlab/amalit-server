@@ -35,7 +35,7 @@ import { validateExtractionSpec } from '../../core/lib/edge-conditions/reserved-
 import { selectNextEdge } from '../lib/runner/selectNextEdge.js';
 import { loadFlowNode, resolveFlowMemory } from '../lib/runner/loadFlowNode.js';
 import { expandWriteTo } from '../lib/runner/writeToPattern.js';
-import { resolveRunTools } from '../../../composition/lib/runner/tools/index.js';
+import { platformNeeds } from '../needs.js';
 import { admitAndExecuteTool, type ToolCallRecord } from '../lib/runner/toolAdmission.js';
 import {
   isMcpRunToolName,
@@ -129,7 +129,7 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
           // against the run org's registries instead of the static
           // builtin registry.
           const builtin = names.filter((n) => !isMcpRunToolName(n) && !isHaRunToolName(n));
-          const { unknown } = resolveRunTools(builtin);
+          const { unknown } = await platformNeeds.use('runTools')(builtin);
           const unknownMcp = await unknownMcpToolNames(
             db,
             requireOwnerRefOf(run),
@@ -173,7 +173,7 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
           ? await unknownMcpToolNames(db, requireOwnerRefOf(run), [name])
           : isHaRunToolName(name)
             ? await unknownHaToolNames(db, requireOwnerRefOf(run), [name])
-            : resolveRunTools([name]).unknown;
+            : (await platformNeeds.use('runTools')([name])).unknown;
         if (unknown.length > 0) {
           throw new Error(`Unknown tool(s) on "${nodeUrn}": ${unknown.join(', ')}.`);
         }
@@ -220,7 +220,7 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
       // LIVE tools/list here (defs come from the external server via the
       // conduit) — a tool that vanished upstream fails the hop loud
       // rather than silently running without it (D-TL-8 posture).
-      const { tools } = resolveRunTools(
+      const { tools } = await platformNeeds.use('runTools')(
         toolNames.filter((n) => !isMcpRunToolName(n) && !isHaRunToolName(n)),
       );
       const mcpTools = await materializeMcpRunTools(db, run, toolNames.filter(isMcpRunToolName));
@@ -237,7 +237,7 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
         ? (await materializeMcpRunTools(db, run, [call.tool]))[0]
         : isHaRunToolName(call.tool)
           ? (await materializeHaRunTools(db, run, [call.tool]))[0]
-          : resolveRunTools([call.tool]).tools.find((t) => t.name === call.tool);
+          : (await platformNeeds.use('runTools')([call.tool])).tools.find((t) => t.name === call.tool);
       if (!def) throw new Error(`Script tool "${call.tool}" is not available to this run.`);
       const toolCalls: ToolCallRecord[] = [];
       const result = await admitAndExecuteTool(def, call.args, {

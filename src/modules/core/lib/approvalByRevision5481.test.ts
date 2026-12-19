@@ -8,7 +8,7 @@
  * Every node here is written through the real resolvers (`updateNode`, `approveNode`), so each history row is what
  * the revision writer makes of it.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
@@ -17,10 +17,6 @@ import { revisionsExemptFromPruning } from './nodeRevisionSnapshot.js';
 import { computeApprovalHash } from './approvalHash.js';
 import { plainPinWarnings } from './includes/plainPinWarnings.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 let admin: { id: string };
 let orgId: string;

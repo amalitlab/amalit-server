@@ -1,11 +1,10 @@
 /** Primary-only memory reads retain the oldest physical install contract. */
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAgentOrgGrant, createDbAgentImport } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { getAppMemoryAccess } from '../../../lib/auth/appIdFold.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js',()=>({writeNodeToGit:vi.fn().mockResolvedValue(undefined)}));
 beforeEach(async()=>{await cleanDb(db);});
 it('licensed derived definitions join all-Agent folds but do not replace a live or dead physical primary',async()=>{
   const org=await db.organization.create({data:{name:'Primary',urn:`primary-${generateId().toLowerCase()}.example`}});

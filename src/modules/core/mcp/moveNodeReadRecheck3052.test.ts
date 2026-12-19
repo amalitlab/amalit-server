@@ -8,8 +8,6 @@ import type { AuthContext } from '../../auth/middleware/auth.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import * as archive from '../lib/tombstoneArchive.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 const text = (r: { content: Array<{ text: string }> }) => r.content.map((c) => c.text).join('\n');
 beforeEach(async () => { await cleanDb(db); });
 afterEach(() => vi.restoreAllMocks());

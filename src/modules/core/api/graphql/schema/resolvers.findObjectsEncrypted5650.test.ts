@@ -5,7 +5,7 @@
  * memory, so there is no partial result. `match` and `sort` desugar to `properties` (plaintext) and carry no notice; a no-`where` read is
  * unchanged; a memory the caller cannot read is never named.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -13,8 +13,6 @@ import { encryptedNoticeOf } from '../../../lib/retrieval/encryptedDataNotice.js
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 /** The emitted value from the Memory.urn field resolver, including its stored-form fallback. */
 async function memoryUrnFieldOf(memoryId: string): Promise<string> {

@@ -23,10 +23,6 @@ vi.mock('../../../lib/nodeRoleWriters.js', async (importOriginal) => {
   return { ...actual, assertRoleWritersForNodes: vi.fn(actual.assertRoleWritersForNodes) };
 });
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 let orgId: string;
 let memoryId: string;
 let memoryUrn: string;
