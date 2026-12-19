@@ -13,7 +13,7 @@
  * - the license is provisioned in the transaction that creates the chat, so
  *   a chat that fails leaves none.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
@@ -23,10 +23,6 @@ import { canChatWithAgent } from './agentChatAccess.js';
 import { readFileSync } from 'node:fs';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const M = resolvers.Mutation as any;
 

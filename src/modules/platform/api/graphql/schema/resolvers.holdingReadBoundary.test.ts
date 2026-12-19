@@ -1,16 +1,14 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { drainNodeUsage } from '../../../../analytics/lib/usageRecorder.js';
+import { drainNodeUsage } from '../../../../../shared/lib/pendingUsageWrites.js';
 import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
 import { canReadMemory } from '../../../../core/mcp/access-control.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { getAccessibleMemoryIds, requireMemoryWriteAccess } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 const user = (id: string): Context => ({ db, userId: id, roles: [], clientId: `github:${id}` });
 let a: { id: string }, b: { id: string }, org: { id: string };
 let app: { id: string }, agent: { id: string };

@@ -22,9 +22,6 @@ import { createMcpServerInstance, createTestableMcpServer } from '../../../compo
 import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
-
 const DISABLED = [
   'hadron_resume_session',
   'hadron_create_resume_claim',
@@ -190,8 +187,12 @@ describe('#3082 R1: the 68 team tools are disabled', () => {
       const before = JSON.parse(fs.readFileSync(BEFORE_NAMES, 'utf8')) as Record<string, string[]>;
       // #5793 adds Agent-configuration tools; the retired worker tools remain absent.
       const agentNameTools = ['hadron_agent_ticker_subscription_list', 'hadron_agent_ticker_subscription_add', 'hadron_agent_ticker_subscription_remove'];
-      expect([...listed].sort(), 'the kept tool set plus the three Agent configuration tools').toEqual(
-        [...before[variant].filter((n) => !DISABLED_SET.has(n) && !RETIRED_2027_SET.has(n) && !RETIRED_5446_SET.has(n)), ...agentNameTools].sort(),
+      // #332 adds the batch classification write.
+      const batchTools = ['hadron_update_nodes'];
+      // #589 adds the path-pattern read.
+      const pathTools = ['hadron_match_paths'];
+      expect([...listed].sort(), 'the kept tool set plus the three Agent configuration tools, the #332 batch write and the #589 read').toEqual(
+        [...before[variant].filter((n) => !DISABLED_SET.has(n) && !RETIRED_2027_SET.has(n) && !RETIRED_5446_SET.has(n)), ...agentNameTools, ...batchTools, ...pathTools].sort(),
       );
       for (const k of KEPT_SAMPLE) {
         if (label === 'app-key' && ['hadron_create_task', 'hadron_update_task'].includes(k)) continue;

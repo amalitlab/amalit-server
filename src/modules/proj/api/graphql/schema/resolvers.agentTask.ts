@@ -7,7 +7,7 @@ import { appendAppActionEvent } from '../../../lib/agentTasks/events.js';
 import { escapePrismaLikePattern } from '../../../../core/lib/literalLocPrefix.js';
 import { requireAppActionCode } from '../../../../team/lib/actionRegister/appCode.js';
 import { resolveActionAnswer } from '../../../../team/lib/actionRegister/answer.js';
-import { runMayReadTeam } from '../../../lib/auth/runTeamRead.js';
+import { runMayReadTeam } from '../../../../platform/lib/auth/runTeamRead.js';
 import { retryOnSerializationFailure } from '../../../../../shared/lib/serializableRetry.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { finishFindings, countFindings, type TaskFinding } from '../../../lib/agentTasks/findings.js';
@@ -96,7 +96,7 @@ import {
 import { GraphQLError } from 'graphql';
 import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
 import { lockWakeBudget } from '../../../../team/lib/tickers/dueWakes.js';
-import { tickBatch } from '../../../../team/api/graphql/schema/tickBatch.js';
+import { tickBatch } from '../../../../core/api/graphql/schema/tickBatch.js';
 import { type Context, withoutRequestCaches, pageArgs, pageEnvelope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
 import { createHash } from 'node:crypto';
@@ -113,9 +113,9 @@ import { parseTaskHandle, composeTaskHandle, handleDepth, MAX_HANDLE_DEPTH, MAX_
 import { UrnParseError, UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 import { composeAppEventUrn } from '../../../../platform/lib/entityRef/appEventRef.js';
 import { ensureProjectZero, PROJECT_ZERO_HANDLE, rootTaskWhere } from '../../../lib/agentTasks/projectZero.js';
-import { resolveWorkerRef as resolveWorkerRefId } from '../../../../platform/lib/entityRef/workerRef.js';
+import { resolveWorkerRef as resolveWorkerRefId, resolveWorkerRefsInApp } from '../../../../platform/lib/entityRef/workerRef.js';
 import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
-import { resolveWorkerIdByName } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
+import { resolveWorkerIdByName, resolveWorkerIdsByName } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { managesApp, type AppManagerAct } from '../../../../platform/lib/auth/appManagement.js';
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
@@ -242,14 +242,19 @@ function taskWaitingInput(reason: unknown, until: Date | string | null | undefin
 const waitingInEffect = (t: Pick<TaskRow, 'waitingReason' | 'waitingUntil'>): boolean => waitingMarkInEffect(t, new Date());
 /**
  * #6207 (cor:agt:050:15, QEC B; #6346 BLIND F3): a lifecycle write that ends a started task's waiting mark (a finish, a
- * cancel, a hand-back, a reassignment, the platform's finish-with-child) clears it in its own update, stamped with that
- * write's instant ({@link waitingEndData}), and records one `task.waiting.cleared` naming that write's actor and cause, in
+ * cancel, a hand-back, a reassignment, the platform's finish-with-child) clears it in its own update, stamped with when
+ * the wait ended ({@link waitingEndData}), and records one `task.waiting.cleared` naming that write's actor and cause, in
  * the same transaction ({@link recordWaitingEnded}). `task` is the row read under the task's lock, so a mark set or cleared
  * concurrently is serialized with this write. trg_agent_tasks_waiting_mark_end stays as the fallback for a writer that does
  * not know the columns (the previous image); it records no event.
+ *
+ * The columns that end a waiting mark at `at`: `waitingEndedAt` is `at`, or the mark's own end if that had already passed.
+ * A wait that is over cannot end a second time, so a late clear never restarts the no-progress window (#6590; QEC B).
  */
-const waitingEndData = (task: Pick<TaskRow, 'waitingReason'>, at: Date) =>
-  task.waitingReason != null ? { waitingReason: null, waitingUntil: null, waitingEndedAt: at } : {};
+const waitingEndData = (task: Pick<TaskRow, 'waitingReason' | 'waitingUntil'>, at: Date) =>
+  task.waitingReason != null
+    ? { waitingReason: null, waitingUntil: null, waitingEndedAt: task.waitingUntil && task.waitingUntil < at ? task.waitingUntil : at }
+    : {};
 async function recordWaitingEnded(
   tx: Prisma.TransactionClient,
   task: Pick<TaskRow, 'id' | 'waitingReason'>,
@@ -1023,6 +1028,17 @@ export async function resolveTaskWorkerId(ctx: Context, appId: string, ref: stri
     }
   }
   return resolveWorkerIdByName(ctx.db, appId, ref);
+}
+
+/**
+ * #7063 — {@link resolveTaskWorkerId} for a batch, in a fixed number of queries when its URNs name one App. Every reference
+ * has an entry, in the order given. It answers for workers of `appId` only: another App's worker is null, like an absent one.
+ */
+export async function resolveTaskWorkerIds(ctx: Context, appId: string, refs: readonly string[]): Promise<Map<string, string | null>> {
+  const isRef = (ref: string) => isId(ref) || ref.startsWith('hrn:');
+  const byRef = await resolveWorkerRefsInApp(ctx.db, appId, refs.filter(isRef));
+  const byName = await resolveWorkerIdsByName(ctx.db, appId, refs.filter((ref) => !isRef(ref)));
+  return new Map(refs.map((ref) => [ref, byRef.get(ref) ?? byName.get(ref) ?? null]));
 }
 
 function partyColumns(prefix: 'owner' | 'assignee' | 'creator', p: TaskParty | null) {
@@ -2935,7 +2951,8 @@ export const agentTaskMutations = {
 
   /**
    * #6207: clear a task's waiting mark: the same setters as {@link setAgentTaskWaiting}. The no-progress window then counts
-   * from this instant (`waitingEndedAt`, acceptance 3), even when the mark's own end had already passed (#6346 BLIND F2).
+   * from this instant (`waitingEndedAt`, acceptance 3), or still from the mark's own end if that had already passed (#6590,
+   * scenario S8): the clear is then no new end. A late clear by the assignee itself counts as its activity (cor:agt:050:12).
    * Idempotent: a clear of an unmarked task changes nothing and writes no event; otherwise one `task.waiting.cleared` event
    * naming the actor. Two clears serialize on the task's row lock (mutateTask), so only the first writes an event.
    */

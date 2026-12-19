@@ -17,7 +17,6 @@ import { TEAM_READ_TX_TIMEOUT_MS } from '../../../../proj/lib/agentTasks/teamRea
 import { appendAlarmEvent } from '../../../../proj/lib/agentTasks/events.js';
 import { METRICS_DEFAULT_WINDOW_MS, METRICS_GROUP_CAP, METRICS_IDS_CAP, METRICS_MAX_WINDOW_MS, METRICS_MAX_PROJECT_DEPTH } from '../../../lib/agentTasks/teamMetrics.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 beforeAll(() => server.start());

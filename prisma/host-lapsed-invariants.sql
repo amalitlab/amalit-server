@@ -1,7 +1,7 @@
 -- #6366 (Holger QGD A, 2026-12-13) — host-lapsed episodes: a task whose assignee worker cannot be reached because its host's
 -- registration lapsed (or the host was removed). One row per (task, host) period; the alarm (`alarm.host-lapsed`) is
 -- raised in the same transaction that opens the row, so `event_id` is NOT NULL. One source, shared verbatim with migration
--- 20261216020000_host_lapsed_alarm. Idempotent: every statement is IF NOT EXISTS or drop-then-add.
+-- 20261219000000_host_lapsed_alarm. Idempotent: every statement is IF NOT EXISTS or drop-then-add.
 CREATE TABLE IF NOT EXISTS host_lapsed_episodes (
   id           TEXT PRIMARY KEY,
   app_id       TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE ON UPDATE CASCADE,

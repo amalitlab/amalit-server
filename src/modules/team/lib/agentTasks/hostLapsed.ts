@@ -27,13 +27,11 @@
  */
 
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
-import { generateId } from '../../../../shared/lib/id.js';
 import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serializationFailure.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
-import { HOST_LAPSED_EVENT_TYPE } from '../../../proj/lib/agentTasks/events.js';
+import { HOST_LAPSED_EVENT_TYPE, appendHostLapsedAlarm } from '../../../proj/lib/agentTasks/events.js';
 import { effectiveWindows, ownerChain } from '../../../proj/lib/agentTasks/stall.js';
 import { liveRegistrationsFor } from '../hostOperations/launch.js';
-import { partyJson } from './darkWorker.js';
 
 export { HOST_LAPSED_EVENT_TYPE };
 
@@ -143,22 +141,7 @@ async function raiseFor(db: PrismaClient, c: Candidate, now: Date): Promise<stri
       // The escalation step is the App's not-started window (cor:agt:050:19: "as the other stall alarms do").
       const sched = await tx.agentTaskStallSchedule.findUnique({ where: { appId: c.appId } });
       const windowMinutes = effectiveWindows(sched).notStartedMinutes;
-      const eventId = generateId();
-      // Closed words and ids only: the host's id and its label (every participant reads host registrations, cor:agt:070:01).
-      const payload: Prisma.InputJsonObject = { hostId: c.hostId, hostLabel: c.label, windowMinutes };
-      const inserted = await tx.$queryRaw<{ id: string }[]>`
-        INSERT INTO agent_team_events (id, app_id, type, task_id, subject_worker_id, severity, chain, payload, created_at, episode_start)
-        VALUES (${eventId}, ${c.appId}, ${HOST_LAPSED_EVENT_TYPE}, ${c.taskId}, ${c.workerId}, 'alarm', ${JSON.stringify(chain.map(partyJson))}::jsonb,
-                ${JSON.stringify(payload)}::jsonb, ${toNaiveUtc(now)}::timestamp, ${toNaiveUtc(now)}::timestamp)
-        ON CONFLICT (app_id, task_id, type, episode_start) DO NOTHING
-        RETURNING id`;
-      if (inserted.length === 0) return null;
-      await tx.hostLapsedEpisode.create({ data: { id: generateId(), appId: c.appId, taskId: c.taskId, hostId: c.hostId, eventId, openedAt: now } });
-      // cor:agt:050:19 — the nearest owner now; owner i falls due i windows later, unless acknowledged first.
-      await tx.agentTeamAlarmSchedule.createMany({
-        data: chain.map((_, i) => ({ eventId, chainIndex: i, dueAt: new Date(now.getTime() + i * windowMinutes * 60_000), wokenAt: i === 0 ? now : null })),
-      });
-      return eventId;
+      return appendHostLapsedAlarm(tx, { appId: c.appId, taskId: c.taskId, workerId: c.workerId, hostId: c.hostId, hostLabel: c.label, chain, windowMinutes, now });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   } catch (err) {
     // A concurrent pass or a merge of an owner account: the next pass decides again. A second opener of the same (task, host)

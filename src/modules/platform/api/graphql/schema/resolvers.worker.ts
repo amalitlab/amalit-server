@@ -34,19 +34,18 @@ import { previewServedBootPrompt, readRecordedRevisionContent, recordServedPromp
 import { tierOf } from '../../../lib/family.js';
 import { appWorkerActivity, loadWorkersActivity, queryWorkerActivity, type WorkerActivity } from '../../../lib/workerActivity.js';
 import { workerRunRecordOf, type WorkerRunRecord } from '../../../../proj/lib/agentTasks/runSettings.js';
-import { appStopSignalLive, lockStopFence } from '../../../../team/lib/stopSignals/state.js';
-import { reconcileStopCoverage } from '../../../../team/lib/stopSignals/lifecycle.js';
+// `team`'s stop signals, tickers, role repositories and terminal view, asked through `platform`'s slots
+// (`platform/needs.ts`).
+import {
+  appStopSignalLive, endGeneratedTickersForWorker, instantiateAgentTickerTemplates, loadAppRepoAffinity, lockAgentTemplates,
+  lockAppTickers, lockStopFence, planGeneratedTickers, reconcileStopCoverage, workerTerminalView,
+} from '../../../lib/workerWriteNeeds.js';
+import { platformNeeds, type GeneratedTickersNeed } from '../../../needs.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { GraphQLError } from 'graphql';
 import { WORKER_SIGNATURE_DEFAULTS, normalizeWorkerSignature, withWorkerSignatures } from '../../../lib/workerSignature.js';
 import { safeEntityUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { assertWorkerNameNotConfusable, castNameCaseWarning, lockWorkerNames } from '../../../lib/workerName.js';
-import {
-  GeneratedNameTooLongError, GeneratedTickerLimitError, GeneratedTickerNameTakenError,
-  endGeneratedTickersForWorker, instantiateAgentTickerTemplates, planGeneratedTickers,
-  GeneratedAgentNotInstalledError, lockAgentTemplates,
-} from '../../../../team/lib/tickers/agentTickerTemplates.js';
-import { lockAppTickers, enumReasons, alarmReasonsOf } from '../../../../team/api/graphql/schema/resolvers.ticker.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
@@ -74,12 +73,12 @@ import {
 } from '../../../../core/lib/nodeCrypto.js';
 import { applyPlatformVariables, applyRecordedVariables, type PlatformVariableValues } from '../../../lib/personaDescription.js';
 // Spec 049 Phase 6 — the register block, derived data through one composition point.
-import { collectRegisterRows, initializeCastChannelHeads, initializeChangedAgentChannelHeads, renderDerivedBlocks, resolveRegister, type RegisterPageShare } from '../../../../team/lib/resolveRegister.js';
+import { collectRegisterRows, initializeCastChannelHeads, initializeChangedAgentChannelHeads, renderDerivedBlocks, resolveRegister, type RegisterPageShare } from '../../../lib/resolveRegister.js';
 import {
   newestHandoff,
   handoffSessionId,
   continuityStatusOf,
-} from '../../../../team/lib/workerHandoff.js';
+} from '../../../lib/workerHandoff.js';
 import { resolveMemoryRoot } from './chat-scope.js';
 import { openSessionPlacement } from '../../../lib/sessionPlacement.js';
 import { loadWorkerCheckStatuses, type WorkerCheckStatus } from '../../../lib/workerCheckStatus.js';
@@ -91,17 +90,16 @@ import { lockAppReportsTo, writeReportsTo } from '../../../lib/workerReportsTo.j
 import { deletePristineGeneratedTickers, miscastHasReferences, workerCensusTransactionTimeoutMs, WorkerCensusIncompleteError } from '../../../lib/workerMiscastRepair.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
-import { runMayReadTeam } from '../../../../proj/lib/auth/runTeamRead.js';
+import { runMayReadTeam } from '../../../lib/auth/runTeamRead.js';
 import { managesApp, lockAppManagerMemberships } from '../../../lib/auth/appManagement.js';
 import { withAuthorizedTx, liveTxContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { recordInEffect } from '../../../../proj/lib/agentTasks/availability.js';
 import { resolveTaskActor, type TaskApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
-import { tickBatch } from '../../../../team/api/graphql/schema/tickBatch.js';
+import { tickBatch } from '../../../../core/api/graphql/schema/tickBatch.js';
 import type { AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { appendWorkerCastEvent, appendWorkerCastingEvent, appendWorkerDeletedEvent, appendWorkerRenamedEvent, appendWorkerRetiredEvent, eventActor } from '../../../../proj/lib/agentTasks/events.js';
 import { assertCastable, provisionCastGrants, requireWorkerAgentRole, workerAgentNotInstalled } from '../../../lib/workerCasting.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
-import { workerTerminalView, type StoredWorkerTerminal } from '../../../../team/lib/workerTerminal.js';
 import {
   type Context,
   requireOrgRole,
@@ -113,6 +111,8 @@ import {
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { isNonReaderAppMember } from './resolvers.helpers.app.js';
+import { withoutPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
+import { withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
 
 /**
  * #4809 (cor:dmo:050:11): the census ran out of its bound. Its own code, never `WORKER_IN_USE` (no reference was found):
@@ -176,7 +176,7 @@ async function requireWorkerStaffAccess(ctx: Context, app: AppRow): Promise<void
 
 /** #3308: opt-in narrowing at staffing doors only; no-op updateWorker keeps requireWorkerStaffAccess. */
 async function admitWorkerStaffAct(
-  ctx: Context, scope: AppRow, instruction?: ActInstruction | null, expected?: StaffActAdmission, lock = false,
+  ctx: Context, scope: AppRow, instruction?: ActInstruction | null, expected?: StaffActAdmission, lock = false, spend = true,
 ): Promise<StaffActAdmission> {
   const app = await ctx.db.app.findUniqueOrThrow({ where: { id: scope.id } });
   // #3977: reach is decided before any step that differs for an existing App (a deleted App is unreachable).
@@ -196,7 +196,7 @@ async function admitWorkerStaffAct(
       }
       return true;
     }, readActInstruction, forbidden,
-    { name: 'workers.staff', lock });
+    { name: 'workers.staff', lock, spend });
   if (expected && !sameActPrincipal(expected, admission)) throw forbidden();
   return admission;
 }
@@ -476,6 +476,21 @@ export async function resolveWorkerIdByName(
     WHERE app_id = ${appId} AND lower(name) = lower(${trimmed})
     LIMIT 1`;
   return rows[0]?.id ?? null;
+}
+
+/** #7063 — {@link resolveWorkerIdByName} for many names in one query: the worker of each name that has one, by the name as given. */
+export async function resolveWorkerIdsByName(
+  db: Context['db'],
+  appId: string,
+  names: readonly string[],
+): Promise<Map<string, string>> {
+  const usable = names.filter((n) => n.trim() !== '' && !refHasUnstorableChars(n.trim())); // as the single lookup
+  if (usable.length === 0) return new Map();
+  const rows = await db.$queryRaw<{ i: number; id: string }[]>`
+    SELECT n.i::int AS i, w.id
+    FROM unnest(${usable.map((n) => n.trim())}::text[]) WITH ORDINALITY AS n(name, i)
+    JOIN workers w ON w.app_id = ${appId} AND lower(w.name) = lower(n.name)`;
+  return new Map(rows.map((r) => [usable[r.i - 1], r.id]));
 }
 
 /** #1597: authorized, live-App NAME discovery for a bind with no App context.
@@ -1022,8 +1037,19 @@ async function resolveCastTarget(ctx: Context, args: CastArgs, expectedAgentId?:
   return { admission, appId, app: app as CastTarget['app'], agent, workerRole, requestedRole: roleNorm, requestedName, choice, reportingHeadId };
 }
 
+/**
+ * `team`'s four refusal classes, as the slot `generatedTickers` hands them over (`platform/needs.ts`). A caller reads
+ * the slot's record BEFORE its `try` and passes it in, so the error path waits for nothing and this function answers
+ * at once: a refusal that answered with a promise could be thrown unawaited (hadron-server#7130, blind review F1, F2).
+ */
+type TickerRefusals = Pick<
+  GeneratedTickersNeed,
+  'GeneratedTickerLimitError' | 'GeneratedAgentNotInstalledError' | 'GeneratedTickerNameTakenError' | 'GeneratedNameTooLongError'
+>;
+
 /** The typed refusal for a failure while a cast generates its tickers (#2024); anything else is not ours. */
-function generatedTickerRefusal(e: unknown): GraphQLError | null {
+function generatedTickerRefusal(e: unknown, refusals: TickerRefusals): GraphQLError | null {
+  const { GeneratedTickerLimitError, GeneratedAgentNotInstalledError, GeneratedTickerNameTakenError, GeneratedNameTooLongError } = refusals;
   if (e instanceof GeneratedTickerLimitError) {
     return new GraphQLError(
       `${e.message} Delete a ticker, or ask whoever manages the App to raise the limit; nothing was cast.`,
@@ -1198,12 +1224,13 @@ export const workerMutations = {
             if (freshTarget.reportingHeadId || stopFenced) await reconcileStopCoverage(tx, appId, new Date());
             // #2024 (S8): the Agent's declared tickers become this worker's, with the worker subscribed, in this
             // same transaction. Any refusal rolls the whole cast back, the name allocation included.
+            const tickerRefusals = await platformNeeds.use('generatedTickers')();
             try {
               await instantiateAgentTickerTemplates(tx, {
                 appId, agentId: agent.id, worker: castWorkerRow, createdBy: ctx.userId ?? null,
               });
             } catch (e) {
-              throw generatedTickerRefusal(e) ?? e;
+              throw generatedTickerRefusal(e, tickerRefusals) ?? e;
             }
             return castWorkerRow;
           }, { lockMode: 'exclusive', timeout: 30_000, afterLock: async tx => {
@@ -1951,6 +1978,7 @@ export const workerMutations = {
       // #2917: the plan above is a read made before this write, and the write is ON CONFLICT DO NOTHING, so a
       // concurrent revoked row would leave it stale; provisionCastGrants judges the licence again (as the cast does).
       await provisionCastGrants(tx, freshApp, agent.id, provisionGrantsFor, ctx.userId ?? null);
+      const tickerRefusals = await platformNeeds.use('generatedTickers')();
       try {
         await endGeneratedTickersForWorker(tx, { workerId: worker.id, deletedBy: ctx.userId ?? null, at: new Date() });
         const beforeRegister = await collectRegisterRows(tx, { workerId: worker.id });
@@ -1964,7 +1992,7 @@ export const workerMutations = {
           appId: app.id, agentId: agent.id, worker: { id: worker.id, name: locked.name }, createdBy: ctx.userId ?? null,
         });
       } catch (e) {
-        throw generatedTickerRefusal(e) ?? e;
+        throw generatedTickerRefusal(e, tickerRefusals) ?? e;
       }
       await appendWorkerCastingEvent(tx, {
         appId: app.id, actor: admission.kind === 'instructed-worker' ? {userId:admission.userId,workerId:admission.workerId,agentId:admission.agentId} : eventActor(ctx.userId), workerId: worker.id,
@@ -2076,7 +2104,7 @@ export const workerQueries = {
         let admission = await admitWorkerStaffAct(txCtx, app, instruction, initial);
         // Caller/grant locks only: never the target worker or the delete's MVCC fence.
         await lockStaffingAct(tx, app, admission, ctx.sessionId);
-        admission = await admitWorkerStaffAct(txCtx, app, instruction, admission, true);
+        admission = await admitWorkerStaffAct(txCtx, app, instruction, admission, true, false);
         const current = await tx.worker.findUnique({ where: { id: worker.id } });
         if (!current) throw new GraphQLError('Worker not found.', { extensions: { code: 'WORKER_NOT_FOUND' } });
         if (await miscastHasReferences(tx, current)) {
@@ -2310,7 +2338,7 @@ export const workerQueries = {
     }, async (tx, txCtx) => {
       const ctx = txCtx;
       await lockStaffingAct(tx, app, admission, ctx.sessionId);
-      admission = await admitWorkerStaffAct(txCtx, app, args.instruction, admission, true);
+      admission = await admitWorkerStaffAct(txCtx, app, args.instruction, admission, true, false);
 
       const { appId, agent, workerRole, requestedName, choice, reportingHeadId } = await resolveCastTarget(
         ctx,
@@ -2361,18 +2389,21 @@ export const workerQueries = {
         if (typeof code !== 'string' || !code.startsWith('BOOT_PROMPT_')) throw err;
         servedTemplate = null;
       }
-      const prompt = servedTemplate ? applyPlatformVariables(servedTemplate, values) : null;
+      // #6715 (QMT A, QMX A): the preview's prompt is the Agent's instructions; the platform role does not open them.
+      const prompt = servedTemplate && await maySeeWorkerInstructions(ctx, appId) ? applyPlatformVariables(servedTemplate, values) : null;
 
       // #2024 (S8): the tickers this cast would create, validated by the cast's own planner. Non-reserving: it reads
       // what is committed now without reserving a worker or ticker, so a cast may still differ if the App changes.
+      const generatedTickers = await platformNeeds.use('generatedTickers')();
       let tickers;
       try {
         tickers = await planGeneratedTickers(ctx.db as unknown as Prisma.TransactionClient, { appId, agentId: agent.id, workerName: name });
       } catch (e) {
-        throw generatedTickerRefusal(e) ?? e;
+        throw generatedTickerRefusal(e, generatedTickers) ?? e;
       }
 
       await appendStaffingInstructionClaim(tx, { appId, admission, operation: 'worker.preview', agentId: agent.id });
+      const { enumReasons, alarmReasonsOf } = generatedTickers;
       return {
         name,
         role: workerRole,
@@ -2616,7 +2647,7 @@ export async function composeWorkerPrompt(
   // template, which this loads WITHOUT the Agent read gate — so every caller
   // must sit behind the worker read gate itself (#983 review; see
   // maySeeWorkerInternals).
-  if (!(await maySeeWorkerInternals(ctx, worker.appId))) {
+  if (!(await maySeeWorkerInternals(ctx, worker.appId)) || !(await maySeeWorkerInstructions(ctx, worker.appId))) {
     return { text: null, renderedAt: new Date(), roleAgentUpdatedAt: null };
   }
   // #2458 (cor:dmo:050:11): the worker's own open session finishes under the agent and role it was bound with, so a shed
@@ -2886,6 +2917,19 @@ export async function maySeeWorkerInternals(ctx: Context, appId: string): Promis
     cache.set(appId, pending);
   }
   return pending;
+}
+
+/**
+ * #6715 (QMT A, QMX A; cor:dmo:050:13): may this caller, past the worker read gate, see the text a worker of `appId` is
+ * served (its Agent's instructions)? The worker read gate counts a platform ADMIN/OWNER as a participant of every
+ * organization's App (`requireOrgRole`'s platform arm, through `isAppParticipant`), and that role opens no Agent's
+ * instructions: such a caller is judged again as the person they are (`withoutPlatformRole`), so a membership of the App
+ * or of its organization keeps its answer. Judged without the request's caches: `workerInternalsCache` holds the answer
+ * the platform role gave. Anyone else: true, at no cost.
+ */
+async function maySeeWorkerInstructions(ctx: Context, appId: string): Promise<boolean> {
+  if (!isPlatformAdmin(ctx)) return true;
+  return maySeeWorkerInternals(withoutRequestCaches(withoutPlatformRole(ctx)) as Context, appId);
 }
 
 /**
@@ -3252,10 +3296,8 @@ export const workerFieldResolvers = {
     ): Promise<string[]> => {
       if (!worker.role) return [];
       if (!(await maySeeWorkerInternals(ctx, worker.appId))) return [];
-      // LAZY import: resolvers.teamRole imports this module (withRoleWriteLock,
-      // locateTeamAgent), so a static import would close the cycle. Same shape
-      // as the teamChat locator below.
-      const { loadAppRepoAffinity } = await import('../../../../team/api/graphql/schema/resolvers.teamRole.js');
+      // `team`'s read, through `platform`'s slot `roleRepoAffinity` (`platform/needs.ts`). Before the slot this
+      // was a lazy import of resolvers.teamRole, which imports this module (withRoleWriteLock, locateTeamAgent).
       // Memoize only inside a QUERY. In a mutation the same request can write
       // the roles this answer derives from, and a request-scoped memo over
       // writable data is stale by construction — so a mutation pays the
@@ -3518,7 +3560,7 @@ export const workerFieldResolvers = {
     terminal: async (worker: { appId: string; terminal?: unknown }, _: unknown, ctx: Context) => {
       if (!worker.terminal) return null;
       if (!(await maySeeWorkerInternals(ctx, worker.appId))) return null;
-      return workerTerminalView(worker.terminal as StoredWorkerTerminal);
+      return workerTerminalView(worker.terminal);
     },
     /**
      * The role-agent behind the casting — behind Query.agent's OWN read gate

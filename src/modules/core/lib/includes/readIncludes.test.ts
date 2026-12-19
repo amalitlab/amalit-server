@@ -13,13 +13,6 @@ import { BROKEN_INCLUDE_NOTICE } from './resolveNodeContent.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import { compileTemplate } from './template.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
-
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 async function run(query: string, ctx: Context, variables?: Record<string, unknown>) {
   const res = await server.executeOperation({ query, variables }, { contextValue: ctx });

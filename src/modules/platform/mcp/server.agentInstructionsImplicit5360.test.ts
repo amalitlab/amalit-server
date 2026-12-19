@@ -22,8 +22,6 @@ import { resolvers, type Context } from '../../../composition/api/graphql/schema
 import { startWorkerSessionGql } from '../test/startWorkerSessionGql.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 let server: Server;
 let baseUrl: string;
 let token: string;

@@ -4,7 +4,7 @@
  * `nodeType: "chat-message"` returns them, access gate unchanged. `record` is
  * never excluded, so a chatbot chat root's `record` messages stay searchable.
  */
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -13,10 +13,6 @@ import { resetEmbeddingClientForTests, setEmbeddingClientForTests } from '../../
 import { upsertAbstractVector } from '../../../services/embedding/vectors.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const DIM = 768;
 const QUERY_VEC = (() => { const v = new Array(DIM).fill(0); v[1] = 1; return v; })();

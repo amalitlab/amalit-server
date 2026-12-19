@@ -7,7 +7,7 @@ const read = (rel: string) => readFileSync(new URL(`../../../../../prisma/${rel}
 describe('agent-ticker-template-invariants.sql (#2024, #5794, #5900)', () => {
   it('the migration is plain SQL that ends with a byte-identical copy of the invariants file', () => {
     const source = read('agent-ticker-template-invariants.sql');
-    const migration = read('migrations/20261216020100_alarm_ticker_reasons_host_lapsed/migration.sql');
+    const migration = read('migrations/20261219000100_alarm_ticker_reasons_host_lapsed/migration.sql');
     expect(migration.endsWith(source)).toBe(true);
     // A tool message pasted in by a generator (no DATABASE_URL, a config banner) is not SQL.
     expect(migration.split('\n')[0]).toMatch(/^(-- |ALTER TABLE |CREATE |DROP )/);

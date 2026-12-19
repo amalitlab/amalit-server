@@ -9,9 +9,6 @@ import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { startWorkerSessionGql } from '../test/startWorkerSessionGql.js';
 import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
-
 let userId: string;
 let appId: string;
 let workerId: string;

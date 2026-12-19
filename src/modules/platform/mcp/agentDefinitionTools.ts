@@ -23,7 +23,11 @@ import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcp
 import { mcpDelegatedPrincipal } from '../../auth/mcp/requestSession.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import { resolverView } from '../../../shared/mcp/resolverView.js';
+import { type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import { agentQueries } from '../api/graphql/schema/resolvers.query.agent.js';
+import { agentMutations } from '../api/graphql/schema/resolvers.mutation.agent.js';
+import { agentServedBootPromptQueries } from '../api/graphql/schema/resolvers.bootPromptPointer.js';
 import { formatGraphQLError } from '../../../composition/api/graphql/formatError.js';
 import { canReadMemory, EXPLICIT_REF } from '../../core/mcp/access-control.js';
 import { resolveAgentRef } from '../lib/entityRef/agentRef.js';
@@ -75,15 +79,17 @@ type InstructionsAnswer = {
 type AgentRow = { id: string; urn: string; extendsAgentId: string | null; tasksIndexRef: string | null; processesIndexRef: string | null };
 type Resolver<A> = (parent: unknown, args: A, ctx: Context) => Promise<AgentRow>;
 type ServedRead = { decision: { pointerLevel: string; compiledNodeId: string; servedRevSeq: number }; text: string };
-const Q = resolvers.Query as unknown as {
+// Platform's own resolver maps: the same functions the composed GraphQL map serves (#6153, pinned in
+// src/composition/test/mcpToolsOwnResolvers6870.test.ts).
+const Q = resolverView<{
   agentTaskLint: (parent: unknown, args: { ref: string }, ctx: Context) => Promise<{ taskCount: number; errorCount: number; findings: Array<{ severity: string; rule: string; taskUrns: string[]; quote: string | null; message: string }> }>;
   agentInstructions: (parent: unknown, args: { agentRef: string | null; appRef: string | null; phrase: string | null; eventCode: string | null }, ctx: Context) => Promise<InstructionsAnswer>;
   agentServedBootPrompt: (parent: unknown, args: { agentRef: string; appRef?: string | null; llmModel?: string | null }, ctx: Context) => Promise<ServedRead>;
-};
-const M = resolvers.Mutation as unknown as {
+}>()(agentQueries, agentServedBootPromptQueries);
+const M = resolverView<{
   setAgentBase: Resolver<{ ref: string; baseRef: string | null }>;
   setAgentIndexRefs: Resolver<{ ref: string; tasksIndexRef?: string | null; processesIndexRef?: string | null }>;
-};
+}>()(agentMutations);
 
 /** The GraphQL Context for the connection's principal, as the other delegating tools build it. */
 function contextOf(db: PrismaClient, auth: AuthContext): Context {

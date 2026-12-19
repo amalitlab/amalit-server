@@ -29,7 +29,6 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 // assetDownloadUrl: no object store here, so the owner's download URL is minted by this stand-in.
 vi.mock('../../core/integrations/objectstore/index.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../core/integrations/objectstore/index.js')>()),
@@ -175,7 +174,7 @@ async function seed(w: World, cls: 'personal' | 'private', shape: (typeof SHAPES
     } as never,
   });
   if (shape.endsWith('named by an agent memory item')) await db.agentMemoryItem.create({ data: { agentId: w.agentId, memoryId: memory.id, role: 'read-write' } });
-  const node = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'diary', name: `${mark}N`, content: `${mark}C`, abstract: `${mark}A`, tags: [`${mark}T`] } });
+  const node = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'diary', name: `${mark}N`, content: `${mark}C`, abstract: `${mark}A`, tags: [`${mark}T`], properties: { appliesWhen: { changedPathGlobs: ['**/*.dart'] } } } });
   // The child cites a node that is no longer live, so the memory has an unresolved reference to report.
   const child = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'diary:one', name: `${mark}K`, content: `${mark}L, see hrn:node:${memory.urn}:gone`, seq: 1 } });
   const edge = await db.edge.create({ data: { id: generateId(), memoryId: memory.id, sourceId: node.id, targetId: child.id, loc: `diary:e:${node.id}`, name: `${mark}E` } });
@@ -314,6 +313,7 @@ const READ_DOORS: Door[] = [
   g('recoveryNode', 'query($r: ID!) { recoveryNode(nodeRef: $r) { id name content } }', (t) => ({ r: t.goneId })),
   g('recoveryNodes', 'query($r: ID!) { recoveryNodes(memoryRef: $r) { total items { id name } } }', (t) => ({ r: t.id })),
   g('recoveryEdges', 'query($r: ID!) { recoveryEdges(memoryRef: $r) { total items { id name } } }', (t) => ({ r: t.id })),
+  g('matchPaths', 'query($r: ID!) { matchPaths(memoryRef: $r, paths: ["a.dart"]) { matches { urn name appliesWhen } skipped { loc } } }', (t) => ({ r: t.id })),
   // #5237: what the memory holds besides nodes, and what the platform says about it
   g('memoryLocSegments', 'query($r: [ID!]!) { memoryLocSegments(memoryRefs: $r, parentLoc: "diary") { items { segment memoryId } } }', (t) => ({ r: [mem(t)] })),
   g('memoryConfig', 'query($r: ID!) { memoryConfig(memoryRef: $r) { memoryId rules { role } } }', (t) => ({ r: mem(t) })),
@@ -403,6 +403,7 @@ const READ_DOORS: Door[] = [
   m('run_task by URN', 'hadron_run_task', (t) => ({ urn: node(t) })),
   m('run_action', 'hadron_run_action', (t) => ({ urn: node(t) })),
   m('find_nodes in the memory', 'hadron_find_nodes', (t) => ({ query: 'diary', memoryUrn: mem(t) })),
+  m('match_paths', 'hadron_match_paths', (t) => ({ memoryUrn: mem(t), paths: ['a.dart'] })),
   m('list_memories', 'hadron_list_memories', () => ({}), false),
   m('find_nodes keyword', 'hadron_find_nodes', (t) => ({ query: `${t.mark}C`, mode: 'keyword', memoryUrns: [mem(t)] })),
   m('find_nodes regex', 'hadron_find_nodes', (t) => ({ query: `^${t.mark}C$`, mode: 'regex', memoryUrns: [mem(t)] })),

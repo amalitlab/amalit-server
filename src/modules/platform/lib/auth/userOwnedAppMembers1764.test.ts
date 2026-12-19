@@ -8,7 +8,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../workerSignature.js';
  * (spec 047), a non-member and a member of ANOTHER user's App are refused, the App-derived set and the predicate agree,
  * and no nested field of a relaxed gate hands a member what only the owner may see.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -23,9 +23,6 @@ import { ensureChannelWithRoot } from '../channels.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { serveAgentBootPrompt } from '../../test/servedBootPrompt.js';
 useTeamEventHorizonTimeout(); // #4316: this file waits on the horizon; its own 30 s timeout, not an import side effect.
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const Q = settledTeamEventQueries(resolvers.Query, db) as any;
 const M = resolvers.Mutation as any;
@@ -213,7 +210,7 @@ describe('what stays strict', () => {
     expect(await code((resolvers as any).App.keys(seen, {}, ctx(member.id)))).toBeDefined();
     expect(await (resolvers as any).App.members(seen, {}, ctx(member.id))).toBeNull();
     expect(await (resolvers as any).App.hasAiApiKey(seen, {}, ctx(member.id))).toBeNull();
-    expect(await code(Q.appAIConfig({}, { appRef: app.id }, ctx(member.id)))).toBeDefined();
+    expect(await code(Q.resolveAIConfig({}, { appRef: app.id }, ctx(member.id)))).toBe('FORBIDDEN');
     const made = await M.createAgentTask({}, { input: { appRef: app.id, title: 'T' } }, ctx(member.id));
     expect(Object.keys(made)).not.toContain('app');
     expect(Object.keys(made)).not.toContain('keys');

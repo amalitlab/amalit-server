@@ -5,7 +5,7 @@ import {
   IncludeSyntaxError, TooManyIncludeTags, locateIncludeTags, locateLiteralIncludeTags, maskCode, parseIncludeTags,
 } from './parseIncludeTags.js';
 import * as parser from './parseIncludeTags.js';
-import { runKilledChild } from '../../../../shared/test/killedChild.js';
+import { describeChildOutcome, runKilledChild } from '../../../../shared/test/killedChild.js';
 
 // Read off the module object so the old code (which has no scanner export) fails these pins on their values.
 type Scan = (text: string) => Iterable<{ index: number; end: number; inner: string }>;
@@ -215,7 +215,7 @@ describe('include parse budgets in a killed child (hadron-internal#41)', () => {
       }
       done({ mismatches });
     `, { budgetMs: LAZY_BUDGET_MS });
-    expect({ outcome: r.outcome, result: r.result }).toEqual({ outcome: 'done', result: { mismatches: 0 } });
+    expect({ outcome: r.outcome, result: r.result }, describeChildOutcome(r)).toEqual({ outcome: 'done', result: { mismatches: 0 } });
   }, 90_000);
 
   it('the scan stays lazy: a cap of one over five million tags refuses without materializing them', async () => {
@@ -229,7 +229,7 @@ describe('include parse budgets in a killed child (hadron-internal#41)', () => {
       const literal = locateLiteralIncludeTags(s, s).length;
       done({ err, literal });
     `, { budgetMs: LAZY_BUDGET_MS, maxOldSpaceMb: 96 });
-    expect({ outcome: r.outcome, result: r.result }).toEqual({ outcome: 'done', result: { err: 'TooManyIncludeTags', literal: 0 } });
+    expect({ outcome: r.outcome, result: r.result }, describeChildOutcome(r)).toEqual({ outcome: 'done', result: { err: 'TooManyIncludeTags', literal: 0 } });
   }, 90_000);
 });
 

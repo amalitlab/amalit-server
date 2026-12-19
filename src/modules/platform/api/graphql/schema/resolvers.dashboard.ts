@@ -31,10 +31,9 @@ import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserv
 import { type Context, pageArgs, pageEnvelope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { isPlainObject } from '../../../../core/lib/objectStore.js';
-import { isUsageActivityBucketSize, type UsageActivityBucketSize } from '../../../../analytics/lib/usageActivity.js';
+import { platformNeeds, type UsageActivityBucketSize } from '../../../needs.js';
 import { MAX_MEMORY_SCOPE_REFS } from '../../../../core/lib/memoryScopeRefs.js';
 import { memoryQueries } from '../../../../core/api/graphql/schema/resolvers.query.memory.js';
-import { usageQueries } from '../../../../analytics/api/graphql/schema/resolvers.query.usage.js';
 import { agentQueries } from './resolvers.query.agent.js';
 
 const SPAN_MIN = 1;
@@ -105,7 +104,7 @@ function readUsageActivityConfig(config: unknown): {
     // Whitelisted, NOT passed through: nothing validates this string on the way
     // in (it is raw config JSON, never a GraphQL enum), so an unknown value
     // would otherwise reach the aggregation. Falls back to the query default.
-    bucket: isUsageActivityBucketSize(c.bucket) ? c.bucket : undefined,
+    bucket: platformNeeds.use('usageActivity')().isBucketSize(c.bucket) ? c.bucket : undefined,
     timeZone: typeof c.timeZone === 'string' ? c.timeZone : undefined,
   };
 }
@@ -185,9 +184,11 @@ const WIDGET_DATA_PROVIDERS = new Map<
       const { windowDays, memoryRefs, bucket, timeZone } = readUsageActivityConfig(config);
       const to = new Date();
       const from = new Date(to.getTime() - windowDays * 86_400_000);
+      // `analytics`' query, asked through `platform`'s slot (`../../../needs.ts`, #6153 slice 09) with this caller's
+      // own context. Read outside the `try`: an unfilled slot is a wiring fault, not this widget's bad config.
+      const usageActivity = platformNeeds.use('usageActivity')();
       try {
-        const buckets = await usageQueries.usageActivity(
-          null,
+        const buckets = await usageActivity.query(
           {
             from: from.toISOString(),
             to: to.toISOString(),

@@ -15,7 +15,7 @@
  * their callers (GraphQL mutations) want real errors.
  */
 
-import { attributedRequestActivity } from '../../../analytics/lib/usageRecorder.js';
+import { attributedRequestActivity } from '../../../platform/lib/requestActivity.js';
 import { Prisma } from '../../../../generated/prisma/index.js';
 import type { AiModelPrice, PrismaClient, UsageEvent } from '../../../../generated/prisma/index.js';
 import type { AiConfigOwnerType } from '../../../platform/lib/aiConfig.js';

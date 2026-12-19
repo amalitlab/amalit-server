@@ -1,5 +1,5 @@
 /** #6055: a personal App key reads its owner's personal class, including shares, but never private or another user's unshared memory. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
@@ -7,7 +7,6 @@ import { generateId } from '../../../shared/lib/id.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { personalAppKeyReadIds } from '../lib/auth/personalAppKeyRead.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
 let owner: { id: string }, member: { id: string }, other: { id: string };
@@ -368,48 +367,90 @@ describe('#6055 personal App key reads', () => {
 });
 
 describe('#6157 measurement', () => {
-  it('records query count with small and larger owner-personal fixtures', async () => {
+  const KINDS = ['list', 'point', 'helperList', 'helperPoint'] as const;
+  type Counts = { queries: number; ownerLookups: number; operations: number; rawQueries: number };
+
+  /**
+   * Measure each read kind through a client whose counters are synchronous (#6477). Model operations come from
+   * `$allModels.$allOperations`; raw queries (`$queryRaw`, `$executeRaw` and the unsafe variants) never pass that hook,
+   * so the top-level `$allOperations` counts the calls it sees with no `model`. `$on('query')` SQL events are
+   * asynchronous and stay diagnostic only. `mutantRawPerMemory` adds one raw query per memory the read returned, the
+   * shape of the regression this guard exists to catch.
+   */
+  async function measureAll(mutantRawPerMemory: boolean): Promise<Record<(typeof KINDS)[number], Counts>> {
     const { PrismaClient } = await import('../../../generated/prisma/index.js');
     const raw = new PrismaClient({ log: [{ emit: 'event', level: 'query' }] });
     let queries: string[] = [];
     let operations = 0;
     let ownerLookups = 0;
-    const counts: Record<string, number[]> = {};
+    let rawQueries = 0;
     raw.$on('query', event => { queries.push(event.query); });
-    const observed = raw.$extends({ query: { $allModels: { async $allOperations({ model, operation, args, query }) {
-      operations++;
-      const selection = (args as { select?: { ownerUserId?: boolean } }).select;
-      if (model === 'App' && operation === 'findFirst' && selection?.ownerUserId === true) ownerLookups++;
-      return query(args);
-    } } } });
+    const observed = raw.$extends({ query: {
+      async $allOperations({ model, args, query }) {
+        // Model operations arrive here too, with a model; only a call with none is a raw query.
+        if (model === undefined) rawQueries++;
+        return query(args);
+      },
+      $allModels: { async $allOperations({ model, operation, args, query }) {
+        operations++;
+        const selection = (args as { select?: { ownerUserId?: boolean } }).select;
+        if (model === 'App' && operation === 'findFirst' && selection?.ownerUserId === true) ownerLookups++;
+        return query(args);
+      } },
+    } });
+    const observedDb = observed as unknown as typeof db;
+    const out = {} as Record<(typeof KINDS)[number], Counts>;
     try {
-      for (const extra of [0, 8]) {
-        if (extra) for (let i = 0; i < extra; i++) {
-          const mem = await db.memory.create({ data: { id: generateId(), urn: `owner6055:extra${i}`, name: `extra${i}`, class: 'personal', userId: owner.id, ownerUserId: owner.id } });
-          await db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'probe', name: 'probe', content: 'sentinel6055' } });
-        }
-        for (const kind of ['list', 'point', 'helperList', 'helperPoint'] as const) {
-          // SQL events are diagnostic; the synchronous query extension below owns the assertions.
-          await new Promise<void>(resolve => setImmediate(resolve));
-          queries = [];
-          operations = 0;
-          ownerLookups = 0;
-          const ctx = { ...keyCtx(app.id), db: observed as unknown as typeof db };
-          if (kind === 'list') await Q.memories(null, {}, ctx);
-          else if (kind === 'point') await Q.node(null, { ref: 'probe', memoryRef: own.id }, ctx);
-          else await personalAppKeyReadIds(observed as unknown as typeof db, ctx, kind === 'helperPoint' ? own.id : undefined);
-          await new Promise<void>(resolve => setImmediate(resolve));
-          (counts[kind] ??= []).push(queries.length, ownerLookups, operations);
-        }
-      }
-      if (process.env.PERSONAL_APP_KEY_MEASURE === '1') process.stdout.write(`6157 query counts: ${JSON.stringify(counts)}\n`);
-      for (const kind of ['list', 'point', 'helperList', 'helperPoint']) {
-        const [, smallCalls, smallOperations, , largeCalls, largeOperations] = counts[kind];
-        // Count the owner lookup without freezing today's duplicated resolver lookup as a requirement.
-        expect(smallCalls).toBeGreaterThan(0);
-        expect(largeCalls).toBe(smallCalls);
-        expect(largeOperations).toBe(smallOperations);
+      for (const kind of KINDS) {
+        // SQL events are diagnostic; the synchronous query extensions above own the assertions.
+        await new Promise<void>(resolve => setImmediate(resolve));
+        queries = [];
+        operations = 0;
+        ownerLookups = 0;
+        rawQueries = 0;
+        const ctx = { ...keyCtx(app.id), db: observedDb };
+        let readCount = 0;
+        if (kind === 'list') readCount = (await Q.memories(null, {}, ctx)).items.length;
+        else if (kind === 'point') { await Q.node(null, { ref: 'probe', memoryRef: own.id }, ctx); readCount = 1; }
+        else readCount = (await personalAppKeyReadIds(observedDb, ctx, kind === 'helperPoint' ? own.id : undefined)).length;
+        if (mutantRawPerMemory) for (let i = 0; i < readCount; i++) await observedDb.$queryRaw`SELECT 1`;
+        await new Promise<void>(resolve => setImmediate(resolve));
+        out[kind] = { queries: queries.length, ownerLookups, operations, rawQueries };
       }
     } finally { await raw.$disconnect(); }
+    return out;
+  }
+
+  async function addOwnerPersonalMemories(count: number, prefix: string) {
+    for (let i = 0; i < count; i++) {
+      const mem = await db.memory.create({ data: { id: generateId(), urn: `owner6055:${prefix}${i}`, name: `${prefix}${i}`, class: 'personal', userId: owner.id, ownerUserId: owner.id } });
+      await db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'probe', name: 'probe', content: 'sentinel6055' } });
+    }
+  }
+
+  it('records query count with small and larger owner-personal fixtures', async () => {
+    const small = await measureAll(false);
+    await addOwnerPersonalMemories(8, 'extra');
+    const large = await measureAll(false);
+    if (process.env.PERSONAL_APP_KEY_MEASURE === '1') process.stdout.write(`6157 query counts: ${JSON.stringify({ small, large })}\n`);
+    for (const kind of KINDS) {
+      // Count the owner lookup without freezing today's duplicated resolver lookup as a requirement.
+      expect(small[kind].ownerLookups).toBeGreaterThan(0);
+      expect(large[kind].ownerLookups).toBe(small[kind].ownerLookups);
+      expect(large[kind].operations).toBe(small[kind].operations);
+      // #6477: raw queries are outside the model-operation count; they stay bounded on their own.
+      expect(large[kind].rawQueries).toBe(small[kind].rawQueries);
+    }
+  });
+
+  it('the raw-query counter sees a per-memory raw query (#6477 mutant)', async () => {
+    const small = await measureAll(true);
+    await addOwnerPersonalMemories(8, 'mutant');
+    const large = await measureAll(true);
+    // The guard compares large to small with toBe; these are the numbers it would see for the mutant, and it must be red.
+    expect(large.list.rawQueries).toBeGreaterThan(small.list.rawQueries);
+    expect(large.helperList.rawQueries).toBeGreaterThan(small.helperList.rawQueries);
+    // The model-operation count does not move for the mutant, which is exactly why the raw count is needed.
+    expect(large.list.operations).toBe(small.list.operations);
   });
 });

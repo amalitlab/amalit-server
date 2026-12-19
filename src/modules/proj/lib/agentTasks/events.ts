@@ -449,6 +449,34 @@ export async function appendAlarmEvent(
 }
 
 /**
+ * #6366 (Holger QGD A) — raise the lapsed-host alarm and open its episode, in the caller's transaction: the task-bound
+ * `alarm.host-lapsed` event, its `host_lapsed_episodes` row and the wake schedule (the nearest owner now; owner i falls due
+ * i windows later, cor:agt:050:19). One event per (app, task, type, episode start) under the same unique index as every
+ * task alarm, so a second insert of the episode does nothing. The payload is closed words and ids: the host's id and label.
+ * Returns the alarm's id, or null when the episode already has its alarm. The caller (the host sweep,
+ * src/modules/team/lib/agentTasks/hostLapsed.ts) decided the trigger; this only writes.
+ */
+export async function appendHostLapsedAlarm(
+  tx: Prisma.TransactionClient,
+  a: { appId: string; taskId: string; workerId: string; hostId: string; hostLabel: string; chain: AlarmChain; windowMinutes: number; now: Date },
+): Promise<string | null> {
+  const eventId = generateId();
+  const payload: Prisma.InputJsonObject = { hostId: a.hostId, hostLabel: a.hostLabel, windowMinutes: a.windowMinutes };
+  const inserted = await tx.$queryRaw<{ id: string }[]>`
+    INSERT INTO agent_team_events (id, app_id, type, task_id, subject_worker_id, severity, chain, payload, created_at, episode_start)
+    VALUES (${eventId}, ${a.appId}, ${HOST_LAPSED_EVENT_TYPE}, ${a.taskId}, ${a.workerId}, 'alarm', ${JSON.stringify(a.chain.map(partyJson))}::jsonb,
+            ${JSON.stringify(payload)}::jsonb, ${toNaiveUtc(a.now)}::timestamp, ${toNaiveUtc(a.now)}::timestamp)
+    ON CONFLICT (app_id, task_id, type, episode_start) DO NOTHING
+    RETURNING id`;
+  if (inserted.length === 0) return null;
+  await tx.hostLapsedEpisode.create({ data: { id: generateId(), appId: a.appId, taskId: a.taskId, hostId: a.hostId, eventId, openedAt: a.now } });
+  await tx.agentTeamAlarmSchedule.createMany({
+    data: a.chain.map((_, i) => ({ eventId, chainIndex: i, dueAt: new Date(a.now.getTime() + i * a.windowMinutes * 60_000), wokenAt: i === 0 ? a.now : null })),
+  });
+  return eventId;
+}
+
+/**
  * cor:agt:060:02 / :03 — who set an availability record: cor:agt:060:08's
  * setter classes (`reports-to`, #1759: the worker it reports to, clearing a
  * stall), plus `lapse` (#1766): the platform writing down that an `until`

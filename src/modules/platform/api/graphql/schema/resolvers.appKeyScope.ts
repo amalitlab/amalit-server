@@ -20,13 +20,13 @@ import { managesApp } from '../../../lib/auth/appManagement.js';
 import { requirePersonOnlyAct, type PersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { APP_KEY_SCOPES, APP_KEY_SCOPE_CATALOGUE, isAppKeyScope, type AppKeyScopeName } from '../../../lib/appKeyScopes/scopes.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { HOST_ID_PATTERN } from '../../../../team/lib/agentTasks/hosts.js';
-import { appKeyHostUses, appKeyHostUsesPage } from '../../../../team/api/graphql/schema/resolvers.hostOperation.js';
+import { HOST_ID_PATTERN } from '../../../lib/hostId.js';
+// `team`'s host reads, asked through `platform`'s slots (`platform/needs.ts`).
+import { appKeyHostUses, appKeyHostUsesPage, isLiveTeamHost } from '../../../lib/needsCalls.js';
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { admitAppManagement, requireInstructedActKeepingRuns, readActInstruction, callerIsWorkerSession, lockCallerSession } from './resolvers.instruction.js';
 import { appendCredentialInstructionEvent } from '../../../../proj/lib/agentTasks/events.js';
-import { isLiveTeamHost } from '../../../../team/lib/hostOperations/teamHosts.js';
-import { tickBatch } from '../../../../team/api/graphql/schema/tickBatch.js';
+import { tickBatch } from '../../../../core/api/graphql/schema/tickBatch.js';
 import { composeAppKeyUrn } from '../../../lib/entityRef/appKeyRef.js';
 
 /** #5225: the code only; the caller's id is not relayed (cor:api:140:01). */

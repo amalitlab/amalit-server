@@ -77,9 +77,12 @@ export interface GrantRowLive extends GrantLiveFields {
  * `live` can be evaluated BEFORE the lock is granted, so a grant that expired while the query waited behind another
  * transaction's lock (one that did not change the row) would still read live. The first statement takes the lock; the
  * second reads the row and the verdict on the database clock while the lock is held. Null when the row is absent.
+ *
+ * `appId`, when given, is part of the LOCKING read (#6484): a grant of another App is never locked and reads as absent. The
+ * use-recording door passes it; the doors that omit it compare the App themselves.
  */
-export async function readGrantForUpdate(tx: Prisma.TransactionClient, id: string): Promise<{ row: GrantRowLive; live: boolean } | null> {
-  const locked = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`SELECT g.id FROM grants g WHERE g.id = ${id} FOR UPDATE`);
+export async function readGrantForUpdate(tx: Prisma.TransactionClient, id: string, appId?: string): Promise<{ row: GrantRowLive; live: boolean } | null> {
+  const locked = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`SELECT g.id FROM grants g WHERE g.id = ${id}${appId === undefined ? Prisma.empty : Prisma.sql` AND g.app_id = ${appId}`} FOR UPDATE`);
   if (locked.length === 0) return null;
   const rows = await tx.$queryRaw<Array<{
     id: string; app_id: string; activated_at: Date | null; revoked_at: Date | null; holder_departed_at: Date | null; app_deleted_at: Date | null; starts_at: Date | null; expires_at: Date | null;

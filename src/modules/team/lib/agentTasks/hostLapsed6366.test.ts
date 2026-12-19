@@ -13,7 +13,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { evaluateStalls, recordEndedEscalations } from '../../../proj/lib/agentTasks/stall.js';
+import { alarmEpisodeKey, endedAlarmEpisodes, evaluateStalls, recordEndedEscalations } from '../../../proj/lib/agentTasks/stall.js';
 import { settledTeamEventQueries, useTeamEventHorizonTimeout } from '../../../../shared/test/teamEventHorizon.js';
 import { endRemovedHost } from '../hostOperations/teamHosts.js';
 import { registerHost, sweepLostHosts } from './hosts.js';
@@ -183,6 +183,16 @@ describe('the episode ends (D3)', () => {
     // The stall pass records the end of an escalation (#3934); the read then drops the alarm from those in effect.
     await recordEndedEscalations(db, at(7));
     expect(await Q.agentTeamEvents({}, { appRef: app.id, alarmsInEffect: true, types: [TYPE] }, ctx(owner.id))).toHaveLength(0);
+  });
+
+  it('the roster and metrics reader (endedAlarmEpisodes) sees the end, and only the end', async () => {
+    await task(kit);
+    await sweep(5);
+    const [alarm] = await alarms();
+    const ref = { taskId: alarm!.taskId, type: alarm!.type, episodeStart: alarm!.episodeStart, appId: app.id };
+    expect((await endedAlarmEpisodes(db, [ref], at(6))).size).toBe(0);
+    await reg('orca1', [kit, ada], 6);
+    expect([...(await endedAlarmEpisodes(db, [ref], at(7)))]).toEqual([alarmEpisodeKey(ref.taskId!, ref.type, ref.episodeStart!)]);
   });
 
   it('a new lapse of the same host opens a new episode and a second alarm', async () => {
