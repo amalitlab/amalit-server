@@ -3,14 +3,13 @@
  * caller who cannot read the node never reaches the field (denied ≡ not found, the node gate).
  */
 import { ApolloServer } from '@apollo/server';
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 afterAll(async () => { await server.stop(); });
 

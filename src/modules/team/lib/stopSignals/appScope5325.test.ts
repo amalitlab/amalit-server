@@ -25,8 +25,6 @@ import { sweepExpiredStopSignals } from './sweep.js';
 import { serveEveryAgent } from '../../../platform/test/servedBootPrompt.js';
 import { joinHostForKey } from '../../test/agentTeamHost.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;

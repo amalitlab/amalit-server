@@ -34,6 +34,7 @@ import { createToolConnection, deleteToolConnection, subscribeToolFolder } from 
 import { db } from '../../../shared/integrations/db/client.js';
 import { faultRequestId, logInternalFault, respondInternalFault } from '../../../shared/lib/internalFault.js';
 import { collapseLineBreaks } from '../../../shared/lib/collapseLineBreaks.js';
+import { log } from '../../../shared/lib/log/index.js';
 import { isPortalPath, portalPathOrRoot } from '../../auth/integrations/portalRedirect.js';
 
 export interface MailboxConnectConfig {
@@ -874,16 +875,22 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       // request/reply operations. Skipped for providers without a
       // folder-subscription surface (subscribeInbox: false).
       if (cfg.subscribeInbox !== false) {
-        subscribeToolFolder(identity.provider, identity.id, 'inbox').catch((err) => {
-          console.log(
-            `[${cfg.logPrefix}] inbox subscription not created for ${identity!.mailboxEmail} (event plane off?): ${err instanceof Error ? err.message : err}`,
-          );
+        // #7149: the line names the connection, never the mailbox address; the error goes by name and code only
+        // (the logger's serializer), because the tool's message can repeat the address.
+        const toolConnectionId = identity.id;
+        subscribeToolFolder(identity.provider, identity.id, 'inbox').catch((err: unknown) => {
+          log.warn({
+            event: 'mailbox_connect.inbox_subscription_failed', provider: cfg.provider, connection_id: connection.id,
+            tool_connection_id: toolConnectionId, err: err instanceof Error ? err : { thrown: typeof err },
+          }, 'inbox subscription not created (event plane off?)');
         });
       }
 
-      console.log(
-        `[${cfg.logPrefix}] Connected ${cfg.provider} for ${identity.mailboxEmail} → org ${pending.orgId} (tool connection ${identity.id})`,
-      );
+      // #7149: provider, connection and org, never the mailbox address.
+      log.info({
+        event: 'mailbox_connect.connected', provider: cfg.provider, connection_id: connection.id,
+        tool_connection_id: identity.id, org_id: pending.orgId,
+      }, 'mailbox connected');
 
       // `exchangeError`/`exchangeConnected` are the pre-#580 portal contract
       // (Microsoft-era names, kept for compatibility); `provider` tells the

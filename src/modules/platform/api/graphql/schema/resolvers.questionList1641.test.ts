@@ -14,10 +14,6 @@ import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import * as questionsModule from './resolvers.questions.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 let admin: { id: string };
 let writer: { id: string };
 let holger: { id: string };

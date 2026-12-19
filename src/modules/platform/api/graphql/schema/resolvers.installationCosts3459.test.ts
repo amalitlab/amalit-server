@@ -16,7 +16,6 @@ import approved from '../../../test/fixtures/installationCosts3459.approved.json
 import originalObserved from '../../../test/fixtures/installationCosts3459.observed.json';
 import distinctObserved from '../../../test/fixtures/installationCosts3459.distinct-observed.json';
 import { PARALLEL_DBS, workerDbName } from '../../../../../shared/test/dbWorkers.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const logged = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL, log: [{ emit: 'event', level: 'query' }] });
 let active = false;
 let sql: string[] = [];

@@ -6,7 +6,7 @@
  * The grants are ACTIVE rows written around the signing ceremony (`insertGrantUnguarded`), so these pins judge the READ, not the
  * ceremony; the doors that create a pending grant of these actions are pinned in their own describe below.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -18,10 +18,6 @@ import type { AuthContext } from '../../../../auth/middleware/auth.js';
 import { PLATFORM_ACTIONS, upsertPlatformActions } from '../../../lib/grants/actions.js';
 import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../lib/grants/grantFixtures3668.js';
 import { APP_KEY_SCOPES } from '../../../lib/appKeyScopes/scopes.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const M = resolvers.Mutation as any;
 

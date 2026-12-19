@@ -6,16 +6,12 @@
  * negative-LIMIT database error), with the query/survey defaults (10/20)
  * preserved.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 let admin: { id: string };
 let memory: { id: string; urn: string };

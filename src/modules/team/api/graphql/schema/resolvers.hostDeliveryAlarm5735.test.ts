@@ -26,7 +26,6 @@ import { evaluateDarkWorkers, unackedWakeAges } from '../../../lib/agentTasks/da
 import { wakeDueOwners } from '../../../../proj/lib/agentTasks/stall.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 // #6139: this file's slowest tests (dark notices held while the host alarm is open) run several stall passes after a heavy fixture and take

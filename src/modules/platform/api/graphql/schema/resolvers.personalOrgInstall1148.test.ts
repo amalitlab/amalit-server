@@ -1,5 +1,5 @@
 /** #1148 / ruling0235: current owner membership is a live licence condition, not a one-time install grant. */
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, chatNodeByLocOrThrow, createDbAgentImport, createDbAgentOrgGrant } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -13,7 +13,6 @@ import { participantSystemMemoryFolds, getAppMemoryAccess } from '../../../lib/a
 import { requirePersonalAppAgentInstall } from './resolvers.helpers.agentInstall.js';
 import { sessionScopedMemoryIds } from '../../../lib/auth/sessionScopedMemoryIds.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js',()=>({writeNodeToGit:vi.fn().mockResolvedValue(undefined)}));
 const mutation=resolvers.Mutation as any;
 /** An explicit guard in place of a `!`: a null makes the test fail with a named reason instead of a later opaque error. */
 function present<T>(value:T|null|undefined,what:string):T{ if(value===null||value===undefined) throw new Error(`expected ${what} to exist`); return value; }

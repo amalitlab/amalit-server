@@ -1,5 +1,5 @@
 import { isRawChatNode } from '../../../../core/services/embedding/rawChat.js';
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { BROKEN_INCLUDE_NOTICE as N } from '../../../../core/lib/includes/spliceIncludes.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, chatNodeByLoc, chatNodeByLocOrThrow } from '../../../../../shared/test/helpers.js';
@@ -9,14 +9,6 @@ import { serveAgentBootPrompt, serveEveryAgent } from '../../../test/servedBootP
 import { withChatRootLock } from '../../../lib/chatRoot.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
-
-// Prevent git writes
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 let orgA: { id: string; urn: string };
 let adminUser: { id: string };

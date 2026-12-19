@@ -11,7 +11,6 @@ import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 beforeAll(() => { vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true'); vi.stubEnv('SECRET_ROOT_KEY', '22'.repeat(32)); });
 afterAll(async () => { await cleanDb(db); vi.unstubAllEnvs(); });

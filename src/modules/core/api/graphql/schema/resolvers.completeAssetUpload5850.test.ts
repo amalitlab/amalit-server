@@ -28,7 +28,6 @@ vi.mock('../../../integrations/objectstore/index.js', async (importOriginal) => 
   readObjectPrefix: readObjectPrefixMock,
 }));
 vi.mock('../../../lib/scanClient.js', () => ({ isScanConfigured: vi.fn().mockReturnValue(false), scanUrl: vi.fn() }));
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let ownerId: string, appId: string, memoryId: string;
 beforeEach(async () => {

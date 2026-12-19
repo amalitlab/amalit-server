@@ -23,10 +23,6 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignat
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import * as workerGate from '../../../../platform/api/graphql/schema/resolvers.worker.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 const M = resolvers.Mutation as any;
 const MIN = 60_000;
 const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });

@@ -10,7 +10,7 @@
  * asserts what the agent's App key can actually do, over GraphQL and MCP, and
  * that a refused write leaves the node unchanged.
  */
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createServer } from '../../../../composition/server.js';
@@ -25,10 +25,6 @@ import { sessionScopedMemoryIds } from '../../lib/auth/sessionScopedMemoryIds.js
 import { resolveAssetTargetMemoryId } from '../../api/graphql/schema/resolvers.helpers.agentAsset.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { serveAgentBootPrompt } from '../servedBootPrompt.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 type Gql = { data: Record<string, any> | null | undefined; errors: Array<{ message: string }> | undefined };
 

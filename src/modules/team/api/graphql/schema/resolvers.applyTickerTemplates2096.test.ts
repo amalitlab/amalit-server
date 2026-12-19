@@ -8,8 +8,6 @@ import { waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js
 import { planGeneratedTickers } from '../../../lib/tickers/agentTickerTemplates.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn() }));
 const M = resolvers.Mutation as any;
 
 let admin: Context;

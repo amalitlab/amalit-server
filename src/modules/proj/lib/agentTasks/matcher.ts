@@ -571,15 +571,23 @@ export function freeFamiliesOf(w: {
   return w.families.filter((f) => w.availability.familyAvailable.get(f) === true);
 }
 
-/** The latest assignment event naming each worker (cor:agt:060:06's "assigned least recently"). */
+/**
+ * The latest assignment event naming each worker (cor:agt:060:06's "assigned least recently").
+ *
+ * #7092: one newest-first index probe per worker. A grouped maximum read every assignment ever made, and the planner chose
+ * to scan all of `agent_team_events` for it, once per App on every evaluator pass. The worker key is a range, as in
+ * `loadWorkersActivity` (#4397): with an equality the planner may drop it from the order and walk another index.
+ */
 async function loadLastAssignedAt(db: Db, appId: string, workerIds: string[]): Promise<Map<string, Date>> {
   if (workerIds.length === 0) return new Map();
-  const rows = await db.agentTeamEvent.groupBy({
-    by: ['subjectWorkerId'],
-    where: { appId, subjectWorkerId: { in: workerIds }, type: { in: [...ASSIGNED_EVENT_TYPES] } },
-    _max: { createdAt: true },
-  });
-  return new Map(rows.filter((r) => r.subjectWorkerId && r._max.createdAt).map((r) => [r.subjectWorkerId as string, r._max.createdAt as Date]));
+  const rows = await db.$queryRaw<{ id: string; at: Date }[]>(Prisma.sql`
+    SELECT w.id, l.at FROM unnest(${workerIds}::text[]) AS w(id)
+    CROSS JOIN LATERAL (
+      SELECT e.created_at AS at FROM agent_team_events e
+      WHERE e.subject_worker_id >= w.id AND e.subject_worker_id <= w.id AND e.app_id = ${appId}
+        AND e.type IN (${Prisma.join([...ASSIGNED_EVENT_TYPES])})
+      ORDER BY e.subject_worker_id DESC, e.created_at DESC LIMIT 1) l`);
+  return new Map(rows.map((r) => [r.id, r.at]));
 }
 
 /** The role, `usesTasks` and open-task limit of the agent each worker's newest open session was bound under (#2458). */
