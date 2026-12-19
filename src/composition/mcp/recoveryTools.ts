@@ -13,7 +13,7 @@ import { UrnNotQualifiedError } from '../../shared/lib/urn.js';
 import { MemoryNotFoundError } from '../../modules/core/lib/asset/gate.js';
 import { refusalText } from '../../shared/lib/refEcho.js';
 import { textResult } from '../../shared/mcp/textResult.js';
-import { toolErrorResult } from './toolError.js';
+import { toolErrorResult } from '../../modules/core/mcp/toolError.js';
 import { SHAPE_HADRON_GET_RECOVERY_NODE, SHAPE_HADRON_RESTORE_NODE } from '../../modules/core/mcp/coreToolShapes.js';
 
 const recoveryPageArgs = {

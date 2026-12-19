@@ -15,7 +15,7 @@ import { reloadOwnerDefaultLimitsForTests } from '../../../auth/lib/ownerLimits/
 import { OWNER_LIMIT_KEYS } from '../../../auth/lib/ownerLimits/keys.js';
 import { requireNodeHeadroom } from '../../../auth/lib/ownerLimits/nodes.js';
 import type { OwnerRef } from '../../../auth/lib/owner.js';
-import { formatGraphQLError } from '../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../api/graphql/formatError.js';
 import { mergeMemoryGraph } from '../../controller/operations/mergeMemories.js';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';

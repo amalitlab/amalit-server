@@ -22,7 +22,7 @@ import { cleanDb, chatNodeByLocOrThrow } from '../../../../../shared/test/helper
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 
 const M = resolvers.Mutation as any;
 let orgId: string, orgUrn: string, agentId: string, appA: string, appB: string, appAUrn: string, appBUrn: string;
