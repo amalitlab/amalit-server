@@ -31,6 +31,7 @@ src/composition/api/graphql/schema/derivedSlugRaceBarrier5617.test.ts	compositio
 src/composition/api/graphql/schema/docDescriptions3762.test.ts	composition
 src/composition/api/graphql/schema/moduleSchema.ts	composition
 src/composition/api/graphql/schema/mergeUsersPreview838.test.ts	composition
+src/composition/api/graphql/schema/mergeUsersPreview6915.test.ts	composition
 src/composition/api/graphql/schema/moduleSchema6153.test.ts	composition
 src/composition/api/graphql/schema/moduleSchema6362.test.ts	composition
 src/composition/api/graphql/schema/priceLeadWording5743.test.ts	composition
@@ -378,6 +379,7 @@ src/modules/auth/api/graphql/schema/resolvers.mergeConsent1770.test.ts	auth
 src/modules/platform/test/integration/resolvers.mergeUsers.test.ts	platform
 src/modules/auth/api/graphql/schema/resolvers.mergeUsersAccess1642.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.mergeUsersPreview838.test.ts	auth
+src/modules/auth/api/graphql/schema/resolvers.mergeUsersPreview6915.test.ts	auth
 src/modules/platform/test/integration/resolvers.mergeUsersAliasReroot5667.test.ts	platform
 src/modules/platform/test/integration/resolvers.mergeUsersDeadRows709.test.ts	platform
 src/modules/platform/test/integration/resolvers.mergeUsersOwnerUrn.test.ts	platform
@@ -669,6 +671,7 @@ src/modules/auth/lib/runAfterCommit.ts	auth
 src/modules/auth/lib/runAfterCommit6365.test.ts	auth
 src/modules/auth/lib/userHandle.ts	auth
 src/modules/auth/lib/userMergeConsent.ts	auth
+src/modules/auth/lib/userMergeEffects.ts	auth
 src/modules/auth/lib/userMerges.ts	auth
 src/modules/auth/mcp/authStoreBusy4471.test.ts	auth
 src/modules/auth/mcp/requestSession.ts	auth
@@ -1623,6 +1626,7 @@ src/modules/core/lib/urnMigration/planV2Urn.ts	core
 src/modules/core/lib/urnKinds.ts	core
 src/modules/core/lib/userRootedMemories.ts	core
 src/modules/core/lib/userMergeCollisions.ts	core
+src/modules/core/lib/userMergeCollisions6915.test.ts	core
 src/modules/platform/test/integration/userRootedMemoriesLock5890.test.ts	platform
 src/modules/core/lib/validateLoc.test.ts	core
 src/modules/core/lib/validateLoc.ts	core
@@ -3096,6 +3100,7 @@ src/modules/platform/lib/unicode/workerNameData.ts	platform
 src/modules/platform/lib/untrustedContent.ts	platform
 src/modules/platform/lib/urnKinds.ts	platform
 src/modules/platform/lib/userMergeCollisions.ts	platform
+src/modules/platform/lib/userMergeCollisions6915.test.ts	platform
 src/modules/platform/lib/webFetch.test.ts	platform
 src/modules/platform/lib/webFetch.ts	platform
 src/modules/platform/lib/webPolls.ts	platform
@@ -3576,6 +3581,7 @@ src/modules/specs/lib/specDocument/unterminatedHtml6105.test.ts	specs
 src/modules/specs/lib/specDocument/unterminatedHtml6580.test.ts	specs
 src/modules/specs/lib/specDocument/unterminatedHtml6714.test.ts	specs
 src/modules/specs/lib/specDocument/unterminatedHtml6733.test.ts	specs
+src/modules/specs/lib/specDocument/unterminatedHtml7042.test.ts	specs
 src/modules/specs/lib/specDocument/unterminatedHtmlBareCr6022.test.ts	specs
 src/modules/specs/lib/specDocument/unterminatedHtmlRender5151.test.ts	specs
 src/modules/specs/lib/specDocument/unterminatedHtmlTemplate5289.test.ts	specs
@@ -4168,6 +4174,7 @@ src/tools/gh/integrations/github/syncReport.ts	tools/gh
 src/tools/gh/integrations/github/syncRunLock.ts	tools/gh
 src/tools/gh/integrations/github/syncRunLock3571.test.ts	tools/gh
 src/tools/gh/integrations/github/twoRootPages7067.test.ts	tools/gh
+src/tools/gh/integrations/github/twoRootPagesFollowups7075.test.ts	tools/gh
 src/tools/gh/integrations/github/writeNodeToGit.ordering.test.ts	tools/gh
 src/tools/gh/integrations/github/writeNodeToGit.ts	tools/gh
 src/tools/gh/integrations/localFs/loadAllGraphsFromFs.test.ts	tools/gh
@@ -4276,6 +4283,13 @@ src/modules/auth/api/actConfirmationRoutes6560.test.ts	auth
 src/modules/auth/api/graphql/schema/createUserApiKey.ts	auth
 src/modules/auth/lib/actConfirmation/requests.ts	auth
 src/composition/test/mcpDeletedMemoryWrite6778.test.ts	composition
+src/composition/test/githubSignInEnv.ts	composition
+src/composition/api/signInSurfacesOneCheck7198.test.ts	composition
+src/modules/auth/auth/signInProviders.test.ts	auth
 src/composition/test/updateNodesAuthoredWith7040.test.ts	composition
 src/composition/test/updateNodesAuthoredWithMcp7040.test.ts	composition
+src/composition/requestMounts.ts	composition
+src/composition/requestMounts7162.test.ts	composition
+src/composition/api/graphql/requestTelemetryPlugin7162.test.ts	composition
+src/composition/test/supersededSession.ts	composition
 src/modules/platform/api/graphql/schema/resolvers.workerCensusSessionIdScan6955.test.ts	platform
