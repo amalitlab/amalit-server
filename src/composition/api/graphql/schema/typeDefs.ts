@@ -19566,7 +19566,7 @@ const restTypeDefs = `#graphql
     requestedAt: DateTime!
     "When the App's grace runs out (default 10 minutes after the request)."
     dueAt: DateTime!
-    "Null while open; else ENDED (the session ended), END_ISSUED (the platform issued worker.end through a live host) or NO_LIVE_HOST (nothing more happens)."
+    "Null while open; else ENDED (the session ended), END_ISSUED (the platform issued worker.end through a live host), NO_LIVE_HOST (nothing more happens) or WITHDRAWN (#7057: the short-lived worker was given a task; nothing more happens)."
     resolution: AgentTaskSessionEndResolution
     resolvedAt: DateTime
     "The worker.end operation the platform issued (END_ISSUED)."
@@ -19577,6 +19577,8 @@ const restTypeDefs = `#graphql
     ENDED
     END_ISSUED
     NO_LIVE_HOST
+    "#7057 (hrn:node:hadronmemory.com:specs:cor:agt:050:10, short-lived paragraph): the worker, short-lived and not marked leave-alone, was given a task while the request was open, so it no longer asks and no worker.end follows from it. When its last task ends it is asked again."
+    WITHDRAWN
   }
 
   "#2649 (hrn:node:hadronmemory.com:specs:cor:agt:050:01): what a task reference points at, which fixes the form its target takes."

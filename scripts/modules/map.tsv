@@ -3758,6 +3758,7 @@ src/modules/team/lib/hostOperations/settle.test.ts	team
 src/modules/team/lib/hostOperations/settle.ts	team
 src/modules/team/lib/hostOperations/shortLived4223.test.ts	team
 src/modules/team/lib/hostOperations/shortLivedHandBack4265.test.ts	team
+src/modules/team/lib/hostOperations/shortLivedWithdraw7057.test.ts	team
 src/modules/team/lib/hostOperations/teamHosts.ts	team
 src/modules/team/lib/hostOperations/types.ts	team
 src/modules/team/lib/hostOperations/types5785.test.ts	team

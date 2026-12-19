@@ -135,7 +135,7 @@ import { appKeyCaller, refuseSessionBound } from '../../../../platform/lib/appKe
 import { countListOrOne, keyHostId, recordedKeyCall, runAsSelfRecordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js';
 import { fieldReadHasOperation, operationFieldReadCall } from '../../../../core/api/graphql/schema/signingKeyUse5815.js';
 import { launchForAssignment } from '../../../../team/lib/hostOperations/launch.js';
-import { requestSessionEnd } from '../../../../team/lib/hostOperations/sessionEnd.js';
+import { requestSessionEnd, withdrawSessionEndRequests } from '../../../../team/lib/hostOperations/sessionEnd.js';
 import { lockWorkersForAssignment } from '../../../../platform/lib/agentTasks/workerLock.js';
 import { isWorkerResetting, requestContextResetSafely } from '../../../../team/lib/contextReset/contextReset.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
@@ -1678,6 +1678,11 @@ async function insertTask(
     }
     throw e;
   });
+  // #7057 (cor:agt:050:10, short-lived): a worker given an open task has its open session-end request withdrawn.
+  // Every caller holds the named assignee's per-worker lock (`lockWorkerIds: [lockedAssignee]`).
+  if (a.assignee?.workerId && (a.status ?? 'pending') !== 'backlog') {
+    await withdrawSessionEndRequests(tx, a.assignee.workerId, new Date());
+  }
   await appendTaskEvent(tx, {
     appId: a.app.id, taskId: created.id, actor: a.evActor, forParty: a.evFor,
     // The owner rides the event (#1757): a named owner is visible to the
@@ -2687,6 +2692,8 @@ export const agentTaskMutations = {
       if (n.count === 0) {
         throw taskError('TASK_INVALID_TRANSITION', 'This task already has an assignee; reassign it instead.', { taskId });
       }
+      // #7057 (cor:agt:050:10, short-lived): the new assignee's open session-end request is withdrawn (its lock is held).
+      await withdrawSessionEndRequests(tx, party.workerId, new Date());
       const evActor = eventActor(ctx.userId);
       if (fromBacklog) {
         // The uniform left-the-backlog signal (#1790 review, Emerson P3-1):
@@ -2831,6 +2838,8 @@ export const agentTaskMutations = {
       // away is asked to end its session, as on a finish or a cancel. `task` is the row before the move, so its
       // assignee is the worker that lost it; that worker's per-worker lock is held (`assignee: true`).
       await requestSessionEnd(tx, { appId: app.id, task, actor: eventActor(ctx.userId), now: new Date(), cause: 'reassigned' });
+      // #7057 (cor:agt:050:10, short-lived): the new assignee's open session-end request is withdrawn (its lock is held).
+      await withdrawSessionEndRequests(tx, party.workerId, new Date());
       await recordInstructedManagerAct(tx, app.id, actor, 'task.reassign', { taskId: task.id });
     }, { assignee: true, workers: async (appId) => [await partyWorkerForLock(ctx, appId, assignee)] }, instruction);
     await launchAssignee(ctx.db, reassigned);
