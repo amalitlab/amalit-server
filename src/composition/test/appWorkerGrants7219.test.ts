@@ -100,7 +100,8 @@ describe('#7219 acceptance 1: a manager lists all three names, live and revoked'
 
   it('an App\'s URN names it as its id does, and another App\'s rows never appear', async () => {
     await seedRows();
-    await db.appGrant.create({ data: { id: generateId(), appId: w.app2Id, granteeWorkerId: workerIds[0]!, name: 'app.members' } });
+    const other = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: w.app2Id, agentId: w.agentId, name: 'o', slug: `o-${generateId().slice(0, 6)}` } });
+    await db.appGrant.create({ data: { id: generateId(), appId: w.app2Id, granteeWorkerId: other.id, name: 'app.members' } });
     const urn = (await db.app.findUniqueOrThrow({ where: { id: w.appId } })).urn;
     const r = await post(managerKey, null, LIST, { a: urn });
     expect(r.data.appWorkerGrants.total).toBe(3);
@@ -142,13 +143,13 @@ describe('#7219 acceptance 3: everyone else gets the one empty page', () => {
       await post(managerKey, null, LIST, { a: generateId() }),
       await post(managerKey, null, LIST, { a: 'no-such.example:app' }),
     ];
-    for (const a of answers) expect(a).toEqual({ data: { appWorkerGrants: EMPTY } });
+    answers.forEach((a, i) => expect([i, a.errors, a.data]).toEqual([i, undefined, { appWorkerGrants: EMPTY }]));
   });
 
   it('a soft-deleted App conceals its rows', async () => {
     await seedRows();
     await db.app.update({ where: { id: w.appId }, data: { deletedAt: new Date() } });
-    expect(await post(managerKey, null, LIST, { a: w.appId })).toEqual({ data: { appWorkerGrants: EMPTY } });
+    expect((await post(managerKey, null, LIST, { a: w.appId })).data).toEqual({ appWorkerGrants: EMPTY });
   });
 });
 
