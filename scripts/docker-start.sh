@@ -10,6 +10,14 @@ if [ -z "${MIGRATE_DATABASE_URL:-}" ]; then
   echo 'db.runtime_role.owner_serving: MIGRATE_DATABASE_URL unset; legacy single-role boot' >&2
 fi
 migration_url=${MIGRATE_DATABASE_URL:-$DATABASE_URL}
+# #7157: a production deploy without its own addresses (#7110) must not apply its schema changes and only then refuse to
+# start, so the server's own check runs first. Its message names the missing variables and never a value.
+if ! address_check=$(node --import tsx -e "import('./src/shared/lib/ownAddresses.ts').then((m) => m.assertProductionAddresses())" 2>&1); then
+  echo 'db.boot.addresses_missing: no migration ran' >&2
+  # Anything but the address refusal (a broken toolchain) is shown whole: it carries no value of ours.
+  printf '%s\n' "$address_check" | grep 'not set:' >&2 || printf '%s\n' "$address_check" >&2
+  exit 1
+fi
 # Do not pass the owner credential to the serving process as a second env var.
 unset MIGRATE_DATABASE_URL
 

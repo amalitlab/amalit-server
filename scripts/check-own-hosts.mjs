@@ -8,8 +8,8 @@
  * ## What counts
  *
  * One of OWN_DOMAINS used as a HOST: after `//`, after `@`, as the parent of a subdomain (`${sub}.` too), as a quoted
- * string that is the domain or starts with it (a leading dot, a `:<port>`, a `/path` or a `${...}` may follow), or
- * escaped in a regular expression. Comments count too: an example is what the next author copies.
+ * string that is the domain or starts with it (a leading dot, a `:<port>`, a `/path`, a `?query`, a trailing dot or a `${...}` may follow), or
+ * escaped in a regular expression. Comments count too: an example is what the next author copies. Only the exact quoted domain is exempt on a comment line.
  *
  * An organization's root inside a URN (`hrn:node:<domain>:...`) is an identifier, not a host, and does not count; a URN in
  * the path of a link is read the same way, so only the link's own host decides.
@@ -35,8 +35,12 @@ const ESCAPED = domains('\\\\+\\.');
 const HOST = new RegExp(
   [
     `(?://|@|[a-z0-9}-]\\.)${DOMAIN}(?![a-z0-9-]|\\.[a-z0-9])`,
-    // Group 1 is the quote: the one shape a comment may hold, where a quoted domain is an organization's name.
-    `(['"\`])\\.?${DOMAIN}(?=\\1|:\\d|/|\\$\\{)`,
+    // Group 1 is the quote of the exact quoted domain: the one shape a comment may hold, where it is an organization's
+    // name (#7157). Anything more on it makes it a host, so it is group 2's, which a comment does not exempt: a leading
+    // dot, a port (`:<digits>` ending the string, so a slug that starts with a digit is a name), a `/path`, a `?query`,
+    // a trailing dot or a `${...}`.
+    `(['"\`])${DOMAIN}(?=\\1)`,
+    `(['"\`])\\.?${DOMAIN}(?=\\2|:\\d+(?:\\2|/|$)|/|\\.(?:\\2|$)|\\?|\\$\\{)`,
     `${ESCAPED}(?![a-z0-9-])`,
   ].join('|'),
   'gi',
