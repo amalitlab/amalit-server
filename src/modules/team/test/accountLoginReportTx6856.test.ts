@@ -32,14 +32,15 @@ const codeOf = (e: unknown) => (e instanceof GraphQLError ? e.extensions?.code :
  * Hold the App's authority anchor exclusively on a second transaction, run `change` under it, start the report, show
  * the report is still waiting, then commit. Resolves to the report's outcome.
  */
-type Kind = 'org' | 'app';
+type Kind = 'org' | 'app' | 'user';
 async function reportWhileRevoking(c: Context, change: (tx: any) => Promise<void>, kinds: Kind[] = ['org', 'app']): Promise<{ ok: true } | { ok: false; code: unknown }> {
+  const callerId = c.userId as string;
   let release!: () => void;
   let locked!: () => void;
   const held = new Promise<void>((r) => (locked = r));
   const gate = new Promise<void>((r) => (release = r));
   const revoker = db.$transaction(async (tx) => {
-    await lockAuthorityAnchors(tx, kinds.map((kind) => ({ kind, id: kind === 'org' ? org.id : app.id })), 'exclusive');
+    await lockAuthorityAnchors(tx, kinds.map((kind) => ({ kind, id: kind === 'org' ? org.id : kind === 'user' ? callerId : app.id })), 'exclusive');
     await change(tx);
     locked();
     await gate;
@@ -48,8 +49,16 @@ async function reportWhileRevoking(c: Context, change: (tx: any) => Promise<void
   let settled = false;
   const outcome = report(c).then(() => ({ ok: true as const }), (e: unknown) => ({ ok: false as const, code: codeOf(e) }));
   void outcome.then(() => { settled = true; });
-  await new Promise((r) => setTimeout(r, 400));
-  const waited = !settled;
+  // The report is waiting when a backend of this database waits on a lock (the anchor the revoker holds), not before.
+  let waited = false;
+  for (let i = 0; i < 100 && !settled && !waited; i++) {
+    const [{ n }] = await db.$queryRaw<Array<{ n: number }>>`
+      SELECT count(*)::int AS n FROM pg_stat_activity
+      WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`;
+    waited = n > 0;
+    if (!waited) await new Promise((r) => setTimeout(r, 50));
+  }
+  waited = waited && !settled;
   release();
   await revoker;
   const result = await outcome;
@@ -66,7 +75,7 @@ beforeEach(async () => {
   manager = await mkUser('mgr', 91_000_000);
   writer = await mkUser('wrt', 92_000_000);
   await db.orgMember.create({ data: { id: generateId(), organizationId: org.id, userId: manager.id, role: 'ADMIN' } });
-    app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Team App', urn: `${org.urn}:team` }, select: { id: true } });
+  app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Team App', urn: `${org.urn}:team` }, select: { id: true } });
   const agent = await M.createAgent({}, { orgRef: org.id, name: 'Team Agent' }, ctx(manager.id));
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
   await serveEveryAgent(db);
@@ -115,7 +124,7 @@ describe('#6856: the report judges access inside the storing transaction', () =>
   });
 
   it('a caller who lost access while the App is full still gets APP_NOT_FOUND, not the limit refusal', async () => {
-    for (let i = 0; i < 200; i++) await db.accountLogin.create({ data: { id: generateId(), appId: app.id, label: `l${i}`, host: 'h', family: 'claude' } });
+    await db.accountLogin.createMany({ data: Array.from({ length: 200 }, (_, i) => ({ id: generateId(), appId: app.id, label: `l${i}`, host: 'h', family: 'claude' })) });
     const out = await reportWhileRevoking(ctx(writer.id), async (tx) => {
       await tx.orgMember.deleteMany({ where: { organizationId: org.id, userId: writer.id } });
     });
@@ -136,7 +145,42 @@ describe('#6856: the report judges access inside the storing transaction', () =>
     const out = await reportWhileRevoking(ctx(manager.id), async (tx) => {
       await tx.app.update({ where: { id: app.id }, data: { uninstalledAt: new Date() } });
     }, ['app']);
-    expect(out.ok).toBe(false);
+    // The shared memory-write gate refuses an uninstalled App's team space, so the answer is the stranger's.
+    expect(out).toEqual({ ok: false, code: 'APP_NOT_FOUND' });
+    expect(await rows()).toBe(0);
+  });
+
+  it('the organization is deleted while the report waits: the anchor denial is a stranger\'s APP_NOT_FOUND, no row', async () => {
+    const out = await reportWhileRevoking(ctx(manager.id), async (tx) => {
+      await tx.organization.update({ where: { id: org.id }, data: { deletedAt: new Date() } });
+    }, ['org']);
+    expect(out).toEqual({ ok: false, code: 'APP_NOT_FOUND' });
+    expect(await rows()).toBe(0);
+  });
+
+  it('a report that waits on no revoker stores at once (a non-conflicting report is not delayed)', async () => {
+    await report(ctx(manager.id));
+    await report(ctx(writer.id), 22);
+    expect(await rows()).toBe(1);
+  });
+
+  it('the caller is deleted while the report waits (the user anchor): the denial is a stranger\'s APP_NOT_FOUND, no row', async () => {
+    const out = await reportWhileRevoking(ctx(writer.id), async (tx) => {
+      await tx.user.update({ where: { id: writer.id }, data: { deletedAt: new Date() } });
+    }, ['user']);
+    expect(out).toEqual({ ok: false, code: 'APP_NOT_FOUND' });
+    expect(await rows()).toBe(0);
+  });
+
+  it('the gate reads the transaction, not the request: a membership cached on the request context before the wait does not admit a revoked caller', async () => {
+    // The server's middleware gives each request a membership memo; the test context carries one the same way.
+    const c = { ...ctx(writer.id), membershipReadsCache: new Map() } as Context;
+    await report(c); // primes whatever the request context caches about the caller's access
+    await db.accountLogin.deleteMany({ where: { appId: app.id } });
+    const out = await reportWhileRevoking(c, async (tx) => {
+      await tx.orgMember.deleteMany({ where: { organizationId: org.id, userId: writer.id } });
+    });
+    expect(out).toEqual({ ok: false, code: 'APP_NOT_FOUND' });
     expect(await rows()).toBe(0);
   });
 });

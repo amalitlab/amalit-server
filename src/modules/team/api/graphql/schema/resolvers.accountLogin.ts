@@ -87,12 +87,11 @@ export const accountLoginMutations = {
     if (Number.isNaN(expiresAt.getTime())) throw badInput('expiresAt must be a date and time.');
     const app = await resolveApp(ctx, input.appRef);
     // #6856: the caller's access and the App's state are judged INSIDE the transaction that stores the report, under the
-    // App's authority anchors (a revoker or an uninstall holds them exclusively until it commits), on the
-    // transaction's own context (no request-cached decisions). The refusals keep their order: APP_NOT_FOUND for a
-    // caller with no write access (a stranger, a missing App, and a caller who lost access during the wait alike),
-    // then APP_UNINSTALLED, then the 200 limit (`lockAccountLoginsAndCheckRoom`, after the authority locks: the order
-    // of `setAccountOwner`). The gate is the report's own (write access to the team space, the usage collector's own
-    // gate, cor:agt:140 V10), not `asSetupManager`'s. The anchors are those of `inTaskWriteTx`.
+    // App's authority anchors (a revoker or an uninstall holds them exclusively until it commits), on the transaction's
+    // own context. The gate is the report's own (write access to the team space, cor:agt:140 V10), not
+    // `asSetupManager`'s. Refusals keep their order: APP_NOT_FOUND (a stranger, a missing App and a caller who lost
+    // access during the wait alike), APP_UNINSTALLED, then the limit of 200, taken after the authority locks as in
+    // `setAccountOwner`. The anchors are those of `inTaskWriteTx`.
     const anchors: AuthorityAnchor[] = [
       { kind: 'app', id: app.id },
       ...(app.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),
@@ -102,14 +101,15 @@ export const accountLoginMutations = {
     // A renewed login (an expiry beyond 24 hours) clears both warnings, so the new expiry can warn again. Any other
     // report leaves the state: a second report at 22 hours posts nothing.
     const renewed = expiresAt.getTime() - now.getTime() > WARN_24_MS;
-    let row;
+    let row: Prisma.AccountLoginGetPayload<object>;
     try {
       row = await withAuthorizedTx(
         ctx,
         anchors,
         async (txCtx) => {
-          const fresh = await txCtx.db.app.findUnique({ where: { id: app.id }, select: { deletedAt: true, uninstalledAt: true } });
-          if (!fresh || fresh.deletedAt) throw appNotFound();
+          const fresh = await txCtx.db.app.findUnique({ where: { id: app.id }, select: { deletedAt: true, uninstalledAt: true, organizationId: true, ownerUserId: true } });
+          // A gone App, or one whose owner moved since the anchors were taken (they are held for the old owner): refused as a stranger.
+          if (!fresh || fresh.deletedAt || fresh.organizationId !== app.organizationId || fresh.ownerUserId !== app.ownerUserId) throw appNotFound();
           // The team space is read again: a memory added or removed during the wait changes who may write.
           let may = false;
           for (const memoryId of await resolveAppTeamSpaceMemoryIds(txCtx.db, app.id)) {
