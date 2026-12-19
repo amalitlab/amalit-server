@@ -632,13 +632,19 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // database clock (a fast host clock; the host dropped the refused row, so the record lost the fact that accesses were missed). The row is stored with
 // `gapLastAt` lowered to the database's time, and `gapFirstAt` lowered with it when it would lie after. The count and the other refusals (a count outside
 // 1 to 1,000,000, a missing time, a first time after the last as sent) are unchanged. No SDL shape change, no migration.
-// 0.107.0 — BREAKING (behaviour; the SDL and MCP change in descriptions only) (#5452, Holger 2026-11-28 "By default, the search should only include `info`",
+// 0.107.0 — ADDITIVE (GraphQL) (#6915, cor:api:010:02): `mergeUsersPreview.entitlements` also lists the two collisions the merge
+// resolves by keeping the target's row that it left out, both with rule `target-wins`: `app-security-reviewer` (resourceId the App;
+// listed to whoever manages the App, only while both accounts are still eligible reviewers) and `app-memory-link` (resourceId the
+// memory, the new nullable `MergeEntitlementOutcome.appId` the App; listed under `App.attachedMemories`' gates). `appId` is null on
+// every other kind. The preview's credential counts, passkey blocker and alarm count now share their predicates with the merge.
+// No migration, no MCP change.
+// 0.108.0 — BREAKING (behaviour; the SDL and MCP change in descriptions only) (#5452, Holger 2026-11-28 "By default, the search should only include `info`",
 // cor:api:090:02): an unqualified `findNodes` and `hadron_find_nodes` (`appNodes` applies no node-type default and is unchanged) (no `nodeType`, `nodeTypes` or `allNodeTypes`) includes ONLY `info` nodes, in every mode;
 // `record`, `task`, `parent`, `system`, `chat-message` and every free-form type are reached by naming them. Unchanged: an explicit `nodeType` / `nodeTypes`, `allNodeTypes`,
 // an ask for instructions (`isRunnable: true`, or a role in an instruction family: every type but chat-message), the memory-class SYSTEM default, access, deleted rows and
 // comments. `findObjects` applies no node-type default (it is scoped by `objectType`), so it now also returns `system` and `chat-message` objects. The task matcher names no
 // node type. No migration.
-export const HADRON_SERVER_VERSION = '0.107.0';
+export const HADRON_SERVER_VERSION = '0.108.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
