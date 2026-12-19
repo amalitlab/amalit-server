@@ -3,7 +3,7 @@
  * (`fed`) and an `args` nesting past the limit (`platform`). `core`'s `toolErrorResult` and `withToolErrorBoundary`
  * (`core/mcp/toolError.ts`) ask them through the required slot `toolRefusal` (`core/needs.ts`), which the composition fills
  * with {@link moduleToolRefusal} (`src/composition/hooks.ts`, and the tests' twin). The answers are the ones those two
- * functions gave before the move, word for word and in the same order.
+ * functions gave before the move, word for word (the same answers; the three module refusals are now asked first, and the classes are disjoint).
  */
 import type { GraphQLError } from 'graphql';
 import { refusalResult, type ToolRefusalResult } from '../../modules/core/mcp/toolError.js';
