@@ -26,7 +26,7 @@ const keeps = (markdown: string) => READERS.filter((r) => {
 });
 
 const TAIL = '\n<div>text</div>\n\n- item';
-const closed = (body: string, eol = '\n') => `${body}${body.endsWith('\n') ? '' : eol}</textarea>`;
+const closed = (body: string, eol: string) => `${body}${body.endsWith('\n') ? '' : eol}</textarea>`;
 
 describe('#7033 V1: the start is one complete open tag', () => {
   it.each([
@@ -40,7 +40,7 @@ describe('#7033 V1: the start is one complete open tag', () => {
     const body = `<!\n\n${start}${TAIL}`;
     expect(losers(body)).toEqual(READERS);
     const out = neutraliseBodyEnd(body);
-    expect(out).toBe(closed(body));
+    expect(out).toBe(closed(body, '\n'));
     expect(losers(out)).toEqual([]);
     expect(neutraliseBodyEnd(out)).toBe(out);
   });
@@ -48,7 +48,7 @@ describe('#7033 V1: the start is one complete open tag', () => {
   it.each([
     '<!\n\n<textarea\nfoo\n\n- item',
     '<!\n\n<textarea\nfoo="a\n\n- item',
-  ])('a start that never completes gets no closer (main escapes it, every reader keeps the anchor): %j', (body) => {
+  ])('a start that never completes gets no closer (the first pass escapes it and every reader keeps the anchor): %j', (body) => {
     const out = neutraliseBodyEnd(body);
     expect(out.endsWith('</textarea>')).toBe(false);
     expect(losers(out)).toEqual([]);
@@ -75,12 +75,12 @@ describe('#7033 V2: complete blocks before the bare <!', () => {
     const body = `${before}\n\n${HEAD}`;
     expect(losers(body)).toEqual(READERS);
     const out = neutraliseBodyEnd(body);
-    expect(out).toBe(closed(body));
+    expect(out).toBe(closed(body, '\n'));
     expect(losers(out)).toEqual([]);
     expect(neutraliseBodyEnd(out)).toBe(out);
   });
 
-  it('an open fence before the <!: no textarea closer, every reader keeps the anchor (kept on main)', () => {
+  it('an open fence before the <!: no textarea closer, every reader keeps the anchor (the readers read the rest as code)', () => {
     const body = `\`\`\`\ncode\n\n${HEAD}`;
     const out = neutraliseBodyEnd(body);
     expect(out.endsWith('</textarea>')).toBe(false);
@@ -95,12 +95,12 @@ describe('#7033 V2: complete blocks before the bare <!', () => {
     expect(losers(out)).toEqual([]);
   });
 
-  it('a quote line directly above the <!: not built, as on main', () => {
+  it('a quote line directly above the <!: not built (listed in #7033), no closer', () => {
     const body = `> quote\n${HEAD}`;
     expect(neutraliseBodyEnd(body).endsWith('</textarea>')).toBe(false);
   });
 
-  it.each(['> <!\n\n<textarea\nfoo>' + TAIL, '- <!\n\n<textarea\nfoo>' + TAIL])('a quote or list item that carries the <!: no closer (main escapes it, every reader keeps the anchor), %j', (body) => {
+  it.each(['> <!\n\n<textarea\nfoo>' + TAIL, '- <!\n\n<textarea\nfoo>' + TAIL])('a quote or list item that carries the <!: no closer (the first pass escapes it and every reader keeps the anchor), %j', (body) => {
     const out = neutraliseBodyEnd(body);
     expect(out.endsWith('</textarea>')).toBe(false);
     expect(losers(out)).toEqual([]);
@@ -108,19 +108,58 @@ describe('#7033 V2: complete blocks before the bare <!', () => {
 });
 
 describe('#7033 V3: more than one blank line after the <!', () => {
-  it.each(['<!\n\n\n<textarea\nfoo>', '<!\n\n\n\n<textarea\nfoo>', '<!\n\n \n<textarea\nfoo>'])('closes behind %j', (head) => {
-    const body = `${head}${TAIL}`;
-    const out = neutraliseBodyEnd(body);
-    if (losers(body).length === 0) expect(out).toBe(body);
-    else {
-      expect(out).toBe(closed(body));
-      expect(losers(out)).toEqual([]);
-    }
-  });
-  it('three blank lines lose in every reader and close', () => {
-    const body = `<!\n\n\n<textarea\nfoo>${TAIL}`;
+  it.each([
+    ['two blank lines', '<!\n\n\n<textarea\nfoo>'],
+    ['three blank lines', '<!\n\n\n\n<textarea\nfoo>'],
+    ['a blank line, then a line of spaces', '<!\n\n \n<textarea\nfoo>'],
+    ['a line of spaces, then a blank line', '<!\n \n\n<textarea\nfoo>'],
+    ['CRLF blank lines', '<!\r\n\r\n\r\n<textarea\r\nfoo>'],
+  ])('%s: the anchor is lost and the textarea is closed', (_name, head) => {
+    const crlf = head.includes('\r');
+    const body = crlf ? `${head}\r\n<div>text</div>\r\n\r\n- item` : `${head}${TAIL}`;
     expect(losers(body)).toEqual(READERS);
-    expect(neutraliseBodyEnd(body)).toBe(closed(body));
+    const out = neutraliseBodyEnd(body);
+    expect(out).toBe(closed(body, crlf ? '\r\n' : '\n'));
+    expect(losers(out)).toEqual([]);
+  });
+  it('a bare CR as the blank line is a line break to the readers and not to the walk (#5336): no closer', () => {
+    const out = neutraliseBodyEnd(`<!\r\r<textarea\nfoo>${TAIL}`);
+    expect(out.endsWith('</textarea>')).toBe(false);
+  });
+});
+
+describe('#7033 where the <!  is tried: the body start, and a bound of eight line-head <!', () => {
+  const HEAD = `<!\n\n<textarea\nfoo>${TAIL}`;
+  it('a body that starts with a blank line then the <!', () => {
+    const body = `\n${HEAD}`;
+    expect(neutraliseBodyEnd(body)).toBe(closed(body, '\n'));
+  });
+  it('a body whose first line is the <!', () => {
+    expect(neutraliseBodyEnd(HEAD)).toBe(closed(HEAD, '\n'));
+  });
+  // Each filler is a closed bogus comment at a line head (no textarea behind it); the walk tries eight and then gives up, as closeFenceAtEnd does.
+  const filler = (n: number) => 'x\n\n<!\nplain>\n\n'.repeat(n);
+  it('the eighth line-head <! is still tried', () => {
+    const body = `${filler(7)}${HEAD}`;
+    expect(neutraliseBodyEnd(body).endsWith('</textarea>')).toBe(true);
+  });
+  it('the ninth is not: no closer (a stated limit, nothing is escaped or moved)', () => {
+    const body = `${filler(8)}${HEAD}`;
+    expect(neutraliseBodyEnd(body).endsWith('</textarea>')).toBe(false);
+  });
+});
+
+describe('#7033 adversarial input stays fast', () => {
+  it.each([
+    ['many attributes, no >', `<!\n\n<textarea\n${'a=b '.repeat(20000)}`],
+    ['a long run of blanks in the tag', `<!\n\n<textarea${' '.repeat(40000)}x`],
+    ['many equal signs', `<!\n\n<textarea a${' = '.repeat(15000)}`],
+    ['an unterminated quote', `<!\n\n<textarea a='${'b '.repeat(20000)}`],
+    ['many line-head <!', 'x\n\n<!\n'.repeat(8000)],
+  ])('%s', (_name, body) => {
+    const t = Date.now();
+    neutraliseBodyEnd(body);
+    expect(Date.now() - t).toBeLessThan(2000);
   });
 });
 
@@ -131,24 +170,27 @@ describe('#7033 minor items', () => {
     const lf = '<!\n\n<textarea\nfoo>\n<div>text</div>\n\n- item';
     expect(neutraliseBodyEnd(lf)).toBe(`${lf}\n</textarea>`);
   });
-  it.each([
-    ['a body already ending in a newline', '<!\n\n<textarea\nfoo>\n<div>text</div>\n\n- item\n', '</textarea>'],
-  ])('%s', (_n, body, closer) => {
-    expect(neutraliseBodyEnd(body)).toBe(`${body}${closer}`);
+  it('a body already ending in a newline gets the closer on the next line', () => {
+    const body = '<!\n\n<textarea\nfoo>\n<div>text</div>\n\n- item\n';
+    expect(neutraliseBodyEnd(body)).toBe(`${body}</textarea>`);
+  });
+  it('a mixed body (some line feeds without a CR) takes an LF closer', () => {
+    const body = '<!\r\n\r\n<textarea\r\nfoo>\n<div>text</div>\r\n\r\n- item';
+    expect(neutraliseBodyEnd(body)).toBe(`${body}\n</textarea>`);
   });
   it.each([
     ['a capitalised TEXTAREA', '<!\n\n<TEXTAREA\nfoo>\n<div>text</div>\n\n- item'],
     ['one to three leading spaces', '<!\n\n   <textarea\nfoo>\n<div>text</div>\n\n- item'],
     ['an attribute with a value', '<!\n\n<textarea\nfoo="bar">\n<div>text</div>\n\n- item'],
   ])('%s is closed', (_n, body) => {
-    expect(neutraliseBodyEnd(body)).toBe(closed(body));
+    expect(neutraliseBodyEnd(body)).toBe(closed(body, '\n'));
   });
   it.each(['</scripting>', '</prefix>', '</styles>', '</textareas>'])('a longer end-tag name %s no longer blocks the closer', (tag) => {
     const body = `<!\n\n<textarea\nfoo>\n<div>text</div>\n${tag}\n\n- item`;
-    expect(neutraliseBodyEnd(body)).toBe(closed(body));
+    expect(neutraliseBodyEnd(body)).toBe(closed(body, '\n'));
   });
-  it.each(['</pre>', '</script>', '</style>', '</textarea>', '</pre >', '</PRE>'])('a real %s still blocks it', (tag) => {
+  it.each(['</pre>', '</script>', '</style>', '</textarea>', '</pre >', '</PRE>', '</pre/>'])('a real %s still blocks it', (tag) => {
     const body = `<!\n\n<textarea\nfoo>\n<div>text</div>\n${tag}\n\n- item`;
-    expect(neutraliseBodyEnd(body)).not.toBe(closed(body));
+    expect(neutraliseBodyEnd(body)).not.toBe(closed(body, '\n'));
   });
 });

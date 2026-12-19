@@ -2363,6 +2363,8 @@ const HASH_FENCE_CONTINUATION = /^[ \t]*[\p{L}\p{N}]/u;
  * quoted, unquoted or bare and the tag may end in `/>`; a start that never completes does not match and stays as the first pass leaves it).
  */
 const TEXTAREA_OPEN = CM_OPEN_TAG_BASE.source.replace('^<[A-Za-z][A-Za-z0-9-]*', '<textarea');
+// A change to CM_OPEN_TAG_BASE's head must not leave the start matching nothing without a word: the head's `^` has to be gone (it would also be a hazard under the sticky flag).
+if (TEXTAREA_OPEN === CM_OPEN_TAG_BASE.source || !TEXTAREA_OPEN.startsWith('<textarea')) throw new Error('unterminatedHtml: TEXTAREA_OPEN is not derived from CM_OPEN_TAG_BASE');
 /** #7033 V3 — a bare `<!`, then one or more blank lines, then up to three spaces and the start. */
 const BARE_TEXTAREA_HEAD = `<!\\r?\\n(?:[ \\t]*\\r?\\n)+ {0,3}${TEXTAREA_OPEN}`;
 /** #6473 — the shape with only plain lines (if any) before the `<!`, anchored at the body's start. */
@@ -2408,6 +2410,16 @@ function bareTextareaEnd(text: string): number {
   return -1;
 }
 
+/** #7033 — the line ending the closer takes: CRLF when every line feed of the body follows a CR, else LF (an LF body, a mixed body, no line feed). */
+function bodyLineEnding(text: string): string {
+  let crlf = false;
+  for (let k = text.indexOf('\n'); k !== -1; k = text.indexOf('\n', k + 1)) {
+    if (text[k - 1] !== '\r') return '\n';
+    crlf = true;
+  }
+  return crlf ? '\r\n' : '\n';
+}
+
 /**
  * #6473 (cor:spc:030:02 (b)) — the textarea start {@link escapeUnterminatedHtml} leaves alone because escaping it would turn the blocks behind
  * it (a list, a heading, a quote) from the textarea's text into blocks of the page. It is closed instead: with no type 1 end tag after it, the
@@ -2417,8 +2429,7 @@ function bareTextareaEnd(text: string): number {
 function closeBareTextareaAtEnd(text: string): string {
   const end = bareTextareaEnd(text);
   if (end === -1 || TYPE1_END_TAG.test(text.slice(end))) return text;
-  const eol = text.includes('\r\n') && !/(?<!\r)\n/.test(text) ? '\r\n' : '\n';
-  return `${text}${text.endsWith('\n') ? '' : eol}</textarea>`;
+  return `${text}${text.endsWith('\n') ? '' : bodyLineEnding(text)}</textarea>`;
 }
 
 /**
