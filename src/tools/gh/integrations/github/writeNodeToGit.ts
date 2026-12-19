@@ -139,6 +139,13 @@ export function writeNodeFile(localPath: string, node: NodeForGit, memoryUrn?: s
     role: node.role,
     isRunnable: node.isRunnable,
     isPlaceholder: node.isPlaceholder,
+    // #7071 / #1328 — the verified authoring claim, as the bulk path writes it.
+    // Dropping these removed `authoredWith` from a file at the node's next
+    // single-node write, and a governed node's later repository edit was then
+    // refused as AUTHORING_ATTESTATION_MISSING.
+    authorshipKind: node.authorshipKind,
+    authoredByTask: node.authoredByTask,
+    authoredByRevision: node.authoredByRevision,
   }, node.outgoingEdges);
   preserveUnmanagedFrontmatter(frontmatter, mdPath);
 
