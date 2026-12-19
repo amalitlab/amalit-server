@@ -13158,6 +13158,10 @@ const restTypeDefs = `#graphql
     """
     appGrants(appRef: String!, limit: Int, offset: Int): GrantsPage!
     """
+    #7219 (hrn:node:hadronmemory.com:specs:cor:agt:080:24, hrn:node:hadronmemory.com:specs:cor:api:120:04): the AppGrant rows of one App, all three names, live and revoked, newest first (grantedAt, then id), for whoever manages the App as a person (the reach appGrants gives). name and state narrow the rows (absent = all). limit is clamped like every list (default 20, at most 200; 0 returns the count only), offset is floored at 0. Anyone else (a member who does not manage, an outsider, an App key, a run, an impersonation, a worker session) and an unknown or deleted App get the same empty page, never an error. Only revokedAt tells a live row from a revoked one: WORKERS_STAFF and APP_MEMBERS rows allow nothing whether live or not. The wider audience hrn:node:hadronmemory.com:specs:cor:agt:080:24 proposes (anyone who can see the App's workers) is not built; today only the manager reads.
+    """
+    appWorkerGrants(appRef: String!, name: AppGrantName, state: AppGrantState, limit: Int, offset: Int): AppGrantsPage!
+    """
     #3708 (hrn:node:hadronmemory.com:specs:cor:acl:140:02, ruling 0255 item 2): the registered actions, by name, for anyone in the named App: a participating person, or a bound worker session of that App. The App is named, never inferred. Every other caller (no credential, a non-participant, an unknown, malformed or deleted App, another App's or a retired worker, an App key, a headless run, an impersonated session even of a participant) gets an empty page, never an error. Read only; limit 0 returns the count only.
     """
     grantActions(appRef: String!, limit: Int, offset: Int): GrantActionsPage!
@@ -19210,6 +19214,18 @@ const restTypeDefs = `#graphql
     dailyWakeBudget: Int!
     "True when the budget is derived from the roster rather than set."
     dailyWakeBudgetDerived: Boolean!
+  }
+
+  "#7219 — which AppGrant rows appWorkerGrants returns: LIVE rows have no revokedAt, REVOKED rows have one."
+  enum AppGrantState {
+    LIVE
+    REVOKED
+  }
+
+  "#7219 — a page of AppGrant rows (hrn:node:hadronmemory.com:specs:cor:api:120:04); total counts every row the filters match."
+  type AppGrantsPage {
+    items: [AppGrant!]!
+    total: Int!
   }
 
   "#1747 — a narrow, named permission held by one worker (hrn:node:hadronmemory.com:specs:cor:agt:080:24)."
