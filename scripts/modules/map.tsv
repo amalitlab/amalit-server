@@ -4272,4 +4272,5 @@ src/modules/auth/api/actConfirmationRoutes.ts	auth
 src/modules/auth/api/actConfirmationRoutes6560.test.ts	auth
 src/modules/auth/api/graphql/schema/createUserApiKey.ts	auth
 src/modules/auth/lib/actConfirmation/requests.ts	auth
+src/composition/test/mcpDeletedMemoryRead7243.test.ts	composition
 src/composition/test/mcpDeletedMemoryWrite6778.test.ts	composition
