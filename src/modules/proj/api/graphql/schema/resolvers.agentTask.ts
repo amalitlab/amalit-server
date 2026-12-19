@@ -131,7 +131,8 @@ import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorized
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { touchSessionIfLive } from '../../../../platform/lib/sessionActivity.js';
 import { appKeyCaller, refuseSessionBound } from '../../../../platform/lib/appKeyScopes/scopes.js';
-import { countListOrOne, keyHostId, recordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js';
+import { countListOrOne, keyHostId, recordedKeyCall, runAsSelfRecordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js';
+import { fieldReadHasOperation, operationFieldReadCall } from '../../../../core/api/graphql/schema/signingKeyUse5815.js';
 import { launchForAssignment } from '../../../../team/lib/hostOperations/launch.js';
 import { requestSessionEnd } from '../../../../team/lib/hostOperations/sessionEnd.js';
 import { lockWorkersForAssignment } from '../../../../platform/lib/agentTasks/workerLock.js';
@@ -4668,7 +4669,12 @@ export const agentTaskFieldResolvers = {
      */
     clonedFrom: async (task: TaskRow, _: unknown, ctx: Context) => {
       if (!task.clonedFromId) return null;
-      return withReadableTask(ctx, task.clonedFromId, async (c, r) => (r.task.appId === task.appId ? r.task : null), true);
+      const source = () => withReadableTask(ctx, task.clonedFromId!, async (c, r) => (r.task.appId === task.appId ? r.task : null), true);
+      // #5989 (cor:agt:070:07, QCM): a host key's call is one use, and this nested read is part of the operation that selected
+      // it, not a call of its own: it joins the operation's per-request settlement (a door of the operation records its row;
+      // else the operation's one null-count row is written at its end), whichever of the two resolves first. Outside a GraphQL
+      // request there is no operation to join, so the read records for itself as any call does.
+      return fieldReadHasOperation() ? operationFieldReadCall(ctx, () => runAsSelfRecordedKeyCall(source)) : source();
     },
     /** #2553: the per-App handle. Never null in the database; the column is optional only in the client type. */
     handle: (t: TaskRow) => t.handle!,

@@ -4217,6 +4217,8 @@ src/modules/platform/lib/appLinkHandle.ts	platform
 src/modules/platform/lib/appLinkHandle.test.ts	platform
 src/shared/test/cleanDbDeadlockRetry2727.test.ts	shared
 src/shared/test/cleanDbNamesBlocker6926.test.ts	shared
+src/modules/team/api/graphql/schema/resolvers.hostKeyNestedUse5989.test.ts	team
+src/shared/lib/requestHostKeyUse.ts	shared
 src/composition/test/moduleManifestRouteNames6363.test.ts	composition
 src/composition/test/claimantPredicate6509.test.ts	composition
 src/composition/test/claimantPredicateInherited6509.test.ts	composition
