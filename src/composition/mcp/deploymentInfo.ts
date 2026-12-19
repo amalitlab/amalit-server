@@ -592,7 +592,13 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // reading one row, and throws `NoAiConfigAvailableError` where the old reads answered null; the two writers create
 // and update separately where `updateAgentAIConfig` did either. `clearAgentAIConfig` (cor:dmo:050:13), the
 // `updateApp` AI arguments and the Agent/App AI fields are unchanged. No migration.
-export const HADRON_SERVER_VERSION = '0.98.0';
+// 0.99.0 — ADDITIVE (MCP) (#7217, cor:api:120:04, cor:api:090:04): `hadron_find_nodes` takes an optional `offset` (truncated,
+// floored at 0, no ceiling, the GraphQL normalizer) and passes `FindNodesResult.hasMore` on as a note after a page from the
+// search: `[has_more]` (more results follow; the offset to send next) when true, `[has_more_unknown]` (the search does not
+// say: vector, hybrid, any minScore, passages) when null, none when false. The next offset is the offset sent plus the
+// page size used after the clamp. Pages that end for a stated reason (no_vector_index, stopped_early,
+// embedding_unavailable, empty_vector_query, a scope with no readable memory) are unchanged. No SDL change, no migration.
+export const HADRON_SERVER_VERSION = '0.99.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

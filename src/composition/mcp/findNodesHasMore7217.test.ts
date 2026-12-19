@@ -102,7 +102,7 @@ describe('#7217 hasMore true: [has_more] with the next offset', () => {
     expect(nextOffset(paged)).toBe(6);
     const surveyDefault = wrapFindNodes((r) => ({ ...r, hasMore: true }));
     const forced = await call({ query: '*', offset: 3 });
-    expect(surveyDefault.mock.calls[0][1].limit).toBe(20);
+    expect((surveyDefault.mock.calls[0] as any[])[1].limit).toBe(20);
     expect(nextOffset(forced)).toBe(23);
   });
 
@@ -210,7 +210,7 @@ describe('#7217 offset is normalized as on GraphQL (normalizeFindNodesPaging)', 
   it('is passed on to findNodes', async () => {
     const spy = wrapFindNodes((r) => r);
     await call({ query: 'pagerprobe', limit: 5, offset: 5 });
-    expect(spy.mock.calls[0][1].offset).toBe(5);
+    expect((spy.mock.calls[0] as any[])[1].offset).toBe(5);
   });
 
   it('a negative offset is 0', async () => {
