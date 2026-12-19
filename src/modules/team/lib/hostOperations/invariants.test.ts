@@ -54,13 +54,13 @@ describe('the invariants file', () => {
     const S14_KEYS = "    -- #4291 (S14): a start whose task names a generic tier carries the tier instead of a model.\n";
     const S14_CHECK = "    ELSIF op_type = 'worker.start' AND k = 'tier' THEN\n      IF (v #>> '{}') NOT IN ('high', 'mid', 'low') THEN RETURN false; END IF;\n";
     expect(current4291.includes(S14_KEYS) && current4291.includes(S14_CHECK) && current4291.includes("'lifecycle', 'tier']")).toBe(true);
-    // #7057: the session-end request CHECK gained 'withdrawn'. 20261217040000_session_end_request_withdrawn carries the
+    // #7057: the session-end request CHECK gained 'withdrawn'. 20261219030000_session_end_request_withdrawn carries the
     // block as it is now; every older copy is compared with the file as it was before (the #7057 lines taken back).
     const SESSION_END_BLOCK = (t: string) => t.slice(t.indexOf("-- cor:agt:050:10 — a request that a task's assignee end its session"), t.indexOf(');\n', t.indexOf('ADD CONSTRAINT chk_task_session_end_requests_shape')) + 3);
     const L7057_NOW = "-- (naming that operation), there was no live host, or (#7057) it was withdrawn\n-- because the short-lived worker was given a task. Its grace runs forward.\n";
     const L7057_BEFORE = "-- (naming that operation), or there was no live host. Its grace runs forward.\n";
     expect(current4291.includes(L7057_NOW) && current4291.includes(", 'no-live-host', 'withdrawn')")).toBe(true);
-    const withdrawn = readFileSync(new URL('../../../../../prisma/migrations/20261217040000_session_end_request_withdrawn/migration.sql', import.meta.url), 'utf8');
+    const withdrawn = readFileSync(new URL('../../../../../prisma/migrations/20261219030000_session_end_request_withdrawn/migration.sql', import.meta.url), 'utf8');
     expect(withdrawn.endsWith(`\n${SESSION_END_BLOCK(current4291)}`)).toBe(true);
     const before7057 = current4291.replace(L7057_NOW, L7057_BEFORE).replace(", 'no-live-host', 'withdrawn')", ", 'no-live-host')");
     const source = before7057.replace(S14_KEYS, '').replace("'lifecycle', 'tier']", "'lifecycle']").replace(S14_CHECK, '');
