@@ -35,6 +35,39 @@ describe('check-own-hosts (#7110)', () => {
     expect(flagged(line)).toBe(true);
   });
 
+  // #7157 item 1 (Joran F1, blind delta): on a comment line only the exact quoted domain is an organization's name;
+  // a leading dot, a port or a path makes it a host.
+  it.each([
+    ` * the cookie domain (\`.hadronmemory.com\`) is shared`,
+    ` * served on \`hadronmemory.com:443\``,
+    ` * the page at \`hadronmemory.com/app\``,
+    `// 'hadronmemory.com:443'`,
+    `// "hadronmemory.com/docs"`,
+    // #7157 item 2 (Jill N1): a trailing dot or a query after a quoted domain is still a host.
+    `const h = 'hadronmemory.com.';`,
+    `const u = 'hadronmemory.com?x=1';`,
+    `const u = 'hadronmemory.com:8080';`,
+    // Blind F1 (#7266): a port is flagged whatever follows it, unless a name continues.
+    `const u = 'hadronmemory.com:443?x=1';`,
+    `const u = 'hadronmemory.com:443#top';`,
+    'const u = `hadronmemory.com:${port}`;',
+    'const u = `hadronmemory.com:443${path}`;',
+    ` * served on \`hadronmemory.com:443 \` over TLS`,
+    `const u = 'hadronmemory.com:8080';`.replace("'hadronmemory.com:8080'","'hadronmemory.com:65535'"),
+  ])('flags %s', (line) => {
+    expect(flagged(line)).toBe(true);
+  });
+
+  it.each([
+    // #7157 item 2: a digit-first slug after the colon is a memory name, not a port.
+    `const memory = 'hadronmemory.com:2026-notes';`,
+    `const memory = 'hadronmemory.com:2026a';`,
+    `const memory = 'hadronmemory.com:7_notes';`,
+    ` * the memory \`hadronmemory.com:2026-notes\``,
+  ])('leaves %s alone', (line) => {
+    expect(flagged(line)).toBe(false);
+  });
+
   it.each([
     ` * hrn:node:hadronmemory.com:specs:cor:aut:040:06`,
     `const ref = 'hrn:mem:hadronmemory.com:specs';`,

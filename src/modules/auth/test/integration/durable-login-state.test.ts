@@ -26,6 +26,7 @@ import type { AddressInfo } from 'node:net';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
+import { configureGitHubSignInEnv } from '../../../../composition/test/githubSignInEnv.js';
 import {
   claimPendingLoginState,
   LOGIN_STATE_TTL_MS,
@@ -43,12 +44,11 @@ const APPLE_ENV_VARS = [
 const savedEnv: Partial<Record<(typeof APPLE_ENV_VARS)[number], string | undefined>> = {};
 
 // #7190: /auth/github answers 503 unless GitHub sign-in is configured (client id AND secret), so this file's GitHub
-// logins configure it. Restored, not deleted, in afterAll, like any runner-provided value.
-const GITHUB_SIGN_IN_ENV = { GITHUB_OAUTH_APP_CLIENT_ID: 'gh-client-7190', GITHUB_OAUTH_APP_CLIENT_SECRET: 'gh-secret-7190' } as const;
-const savedGitHubEnv: Record<string, string | undefined> = {};
+// logins configure it. The helper restores it in afterAll.
+let restoreGitHubEnv: () => void;
 
 beforeAll(async () => {
-  for (const [k, v] of Object.entries(GITHUB_SIGN_IN_ENV)) { savedGitHubEnv[k] = process.env[k]; process.env[k] = v; }
+  restoreGitHubEnv = configureGitHubSignInEnv();
   // Apple flow needs the four env vars to answer at all. The private key is a
   // deliberate non-PEM placeholder: the callback's code exchange then fails
   // INSIDE mintAppleClientSecret (importPKCS8), before any network I/O — so a
@@ -66,7 +66,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  for (const k of Object.keys(GITHUB_SIGN_IN_ENV)) { if (savedGitHubEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedGitHubEnv[k]; }
+  restoreGitHubEnv();
   for (const v of APPLE_ENV_VARS) {
     if (savedEnv[v] === undefined) delete process.env[v];
     else process.env[v] = savedEnv[v];
