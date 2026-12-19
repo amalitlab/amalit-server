@@ -173,16 +173,18 @@ what is in it; `--force` deletes it with no further check.
   head: a verified push receipt (`merge-train-push.json`) and the push-attempt marker
   (`merge-train-push-attempt.json`, which `push --push` writes just before it pushes). Either one makes it stop with
   "a push of this batch was attempted or finished". If the push was rejected and `main` never took the batch, the
-  marker is still there: rebuild the batch instead of retesting it. A valid marker can also be left by a push that
-  succeeded but was interrupted before the receipt was written, so do not rebuild at once: check whether the batch
-  head is on remote `main`. If it is, run `push --verify-only`; if it is not, rebuild.
+  marker is still there. A valid marker can also be left by a push that succeeded but was interrupted before the
+  receipt was written, so do not rebuild at once: first find out whether the batch head is on remote `main`, as set
+  out below. If it is, run `push --verify-only`; if it is not, rebuild the batch instead of retesting it.
   If one of those two files exists but cannot be used as a record (unreadable, not JSON, not a JSON object, or
   carrying no repository and batch head), `test` also refuses and names the file. It is then unknown whether the batch
-  was pushed: check whether the batch head is on remote `main` (the batch head is the `head` in
-  `merge-train-build.json`; after `git fetch origin main`, `git merge-base --is-ancestor <head> origin/main` exits 0
-  when it is on `main`; if it is not, the push did not land: rebuild the batch), and keep a copy of the file before you remove or
-  replace it, because it may be the only evidence. A push that did reach `main` is recorded with
-  `push --verify-only`, not retested.
+  was pushed, so find out the same way, and keep a copy of the file before you remove or replace it, because it may
+  be the only evidence. A push that did reach `main` is recorded with `push --verify-only`, not retested.
+  **Is the batch head on `main`?** The batch head is the `head` field at the top level of `merge-train-build.json`
+  (not a `head` inside `merged[]`). Run `git fetch origin main`, then
+  `git merge-base --is-ancestor <head> origin/main` and read its exit code: 0 means the head is on `main`; 1 means
+  it is not an ancestor, so the push did not land (rebuild); any other code, or an error from the fetch, means the
+  question is not answered (a missing object, a failed fetch): fix that and ask again, and rebuild only on a 1.
 - **Remove only what you created.** The scripts never touch a worktree they did not make, and neither should the
   operator: another worker's worktree is theirs.
 
