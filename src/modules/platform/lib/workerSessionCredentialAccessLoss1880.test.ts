@@ -5,7 +5,7 @@
  * Every door's case has the same shape: bind, lose access through the DOOR, regain it, and only then check. With no
  * check in between, S1's own stamp (made when a check runs) cannot be what ended it. A change that leaves the holder
  * able to hold the worker (hrn:node:hadronmemory.com:specs:cor:agt:020:09) leaves the credential live.
- * The gate's list: https://github.com/hadron-memory/hadron-server/issues/1880#issuecomment-7750786817
+ * The gate's list: https://github.com/amalitlab/hadron-server/issues/1880#issuecomment-7750786817
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';

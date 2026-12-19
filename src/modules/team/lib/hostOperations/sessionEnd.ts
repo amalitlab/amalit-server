@@ -37,6 +37,17 @@
  * its last open task (cor:agt:050:29) is asked the same way, by the hand-back's transaction. The task goes back to
  * the queue with no assignee, so the request is never read on the task: the worker is woken for it, although it made
  * the hand-back itself, and a later assignee of the re-queued task never reads it.
+ *
+ * #7057 — WITHDRAWN (cor:agt:050:10's short-lived paragraph: "while any task assigned to it has not finished or been
+ * cancelled, nothing asks it to end its session, the platform issues no end-session for it"; Vera's spec check: the
+ * request is withdrawn, the assignment is never refused). A short-lived worker not marked leave-alone that is given a
+ * task while its request is open has that request resolved `withdrawn` by the assignment's transaction
+ * ({@link withdrawSessionEndRequests}), so neither the END_SESSION wake nor the task text asks any more, and the
+ * matcher's hold lifts. When its last task later ends it is asked again, with its own full grace. The decision at
+ * `dueAt` is the fence for every other way a task reaches the worker: under the per-worker assignment lock it
+ * withdraws instead of ending when the worker holds an open task, or when a later request for it exists (that later
+ * ask carries its own grace, so the earlier one may not end the session first). A `worker.end` already issued before
+ * the assignment is out of scope (the spec says nothing of it).
  */
 
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
@@ -45,6 +56,7 @@ import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import type { EventActor } from '../../../proj/lib/agentTasks/events.js';
 import { HOST_LAPSE_CHECK_INS_DEFAULT, lockAppHostLapse } from '../agentTasks/hosts.js';
 import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js';
+import { lockWorkersForAssignment } from '../../../platform/lib/agentTasks/workerLock.js';
 import { OPEN_SESSION_PLACEMENT_JOIN } from '../../../platform/lib/sessionPlacement.js';
 
 /** cor:agt:050:10 — the default grace, in minutes, when the App has not set one. */
@@ -163,7 +175,31 @@ export async function requestSessionEnd(
   return { id, sessionId: session.id, dueAt };
 }
 
-export type SessionEndResolution = 'ended' | 'end-issued' | 'no-live-host';
+export type SessionEndResolution = 'ended' | 'end-issued' | 'no-live-host' | 'withdrawn';
+
+/** Does the short-lived rule govern this worker's session (#4223): its Agent is SHORT_LIVED and it is not leave-alone? */
+async function endsByLifecycle(tx: Prisma.TransactionClient, workerId: string): Promise<boolean> {
+  const { shortLived, leaveAlone } = await workerLifecycle(tx, workerId);
+  return shortLived && !leaveAlone;
+}
+
+/**
+ * #7057 (cor:agt:050:10, short-lived paragraph): in the transaction of an act that gives `workerId` an open task (a
+ * create naming it as the assignee, an assignment, a reassignment to it), with its per-worker assignment lock held,
+ * withdraw each of its open session-end requests: resolved `withdrawn`, no `worker.end` follows from them. Only for a
+ * worker the short-lived rule governs; a long-lived or leave-alone worker's request was asked by a task's
+ * `closeSessionWhenDone` and stands beside any other open task (the ordinary rule). Returns how many it withdrew.
+ */
+export async function withdrawSessionEndRequests(tx: Prisma.TransactionClient, workerId: string | null | undefined, now: Date): Promise<number> {
+  if (!workerId) return 0;
+  const open = await tx.taskSessionEndRequest.count({ where: { workerId, resolvedAt: null } });
+  if (open === 0 || !(await endsByLifecycle(tx, workerId))) return 0;
+  const { count } = await tx.taskSessionEndRequest.updateMany({
+    where: { workerId, resolvedAt: null },
+    data: { resolvedAt: now, resolution: 'withdrawn' },
+  });
+  return count;
+}
 
 /**
  * The sweep: resolve every open request whose grace has passed (at most 500
@@ -191,6 +227,11 @@ export async function sweepSessionEndRequests(db: PrismaClient, now = new Date()
 /**
  * Resolve one due request; null when it was already resolved, or is not yet due.
  *
+ * #7057 — WITHDRAWN AT dueAt: for a worker the short-lived rule governs, the decision reads the worker's tasks and
+ * requests under its per-worker assignment lock (workerLock.ts's order: after the authority anchors, before any row
+ * lock, as endAgentlessSession takes it), so an assignment either committed first and is seen, or waits until this
+ * decision is made. An open (pending or started) task, or a later request for the worker, resolves it `withdrawn`.
+ *
  * FENCED THROUGH THE INSERT (#1877 review, Colin P2-1; Greta P3): everything the
  * decision reads is held until the platform's `worker.end` is written, in the
  * host-registration lock order (registerHost, recordHostLost): the App's
@@ -203,7 +244,7 @@ export async function sweepSessionEndRequests(db: PrismaClient, now = new Date()
  * replacing; a separate statement after the lock cannot.
  */
 export async function resolveSessionEndRequest(db: PrismaClient, requestId: string, now: Date): Promise<SessionEndResolution | null> {
-  const head = await db.taskSessionEndRequest.findUnique({ where: { id: requestId }, select: { appId: true } });
+  const head = await db.taskSessionEndRequest.findUnique({ where: { id: requestId }, select: { appId: true, workerId: true } });
   if (!head) return null;
   const owner = await db.app.findUnique({ where: { id: head.appId }, select: { organizationId: true, ownerUserId: true } });
   return db.$transaction(async (tx) => {
@@ -212,12 +253,15 @@ export async function resolveSessionEndRequest(db: PrismaClient, requestId: stri
       ...(owner?.organizationId ? [{ kind: 'org' as const, id: owner.organizationId }] : []),
       ...(owner?.ownerUserId ? [{ kind: 'user' as const, id: owner.ownerUserId }] : []),
     ], 'shared');
+    // #7057: the per-worker assignment lock, before any row lock. A request's worker never changes, so the pre-read names it.
+    await lockWorkersForAssignment(tx, [head.workerId]);
     await lockAppHostLapse(tx, head.appId, 'shared');
     const [schedule] = await tx.$queryRaw<{ checkIns: number | null }[]>`
       SELECT host_lapse_check_ins AS "checkIns" FROM agent_task_stall_schedule WHERE app_id = ${head.appId} FOR SHARE`;
     const checkIns = schedule?.checkIns ?? HOST_LAPSE_CHECK_INS_DEFAULT;
-    const [req] = await tx.$queryRaw<{ id: string; appId: string; workerId: string; sessionId: string; dueAt: Date; resolvedAt: Date | null }[]>`
-      SELECT id, app_id AS "appId", worker_id AS "workerId", session_id AS "sessionId", due_at AS "dueAt", resolved_at AS "resolvedAt"
+    const [req] = await tx.$queryRaw<{ id: string; appId: string; workerId: string; sessionId: string; requestedAt: Date; dueAt: Date; resolvedAt: Date | null }[]>`
+      SELECT id, app_id AS "appId", worker_id AS "workerId", session_id AS "sessionId", requested_at AS "requestedAt",
+        due_at AS "dueAt", resolved_at AS "resolvedAt"
       FROM task_session_end_requests WHERE id = ${requestId} FOR UPDATE`;
     if (!req || req.resolvedAt || req.dueAt.getTime() > now.getTime()) return null;
     // The session, held: an end that commits first is seen, one that comes later waits for this decision.
@@ -228,6 +272,17 @@ export async function resolveSessionEndRequest(db: PrismaClient, requestId: stri
     if (!session || session.endedAt || session.deletedAt) {
       await finish('ended');
       return 'ended';
+    }
+    // #7057: a task the worker holds now, or a later ask with its own grace, withdraws this one (short-lived rule only).
+    if (await endsByLifecycle(tx, req.workerId)) {
+      const [openTask, laterAsk] = [
+        await tx.agentTask.findFirst({ where: { assigneeWorkerId: req.workerId, status: { in: ['pending', 'started'] } }, select: { id: true } }),
+        await tx.taskSessionEndRequest.findFirst({ where: { workerId: req.workerId, id: { not: req.id }, requestedAt: { gt: req.requestedAt } }, select: { id: true } }),
+      ];
+      if (openTask || laterAsk) {
+        await finish('withdrawn');
+        return 'withdrawn';
+      }
     }
     // The App, read under its anchor: live, or nothing is issued to its hosts.
     const app = await tx.app.findUnique({ where: { id: req.appId }, select: { deletedAt: true, uninstalledAt: true } });

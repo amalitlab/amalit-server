@@ -1,5 +1,5 @@
 {
-  "ruling": "https://github.com/hadron-memory/hadron-server/issues/3459#issuecomment-6696871831",
+  "ruling": "https://github.com/amalitlab/hadron-server/issues/3459#issuecomment-6696871831",
   "baselineCommit": "d3c2be02fa5a484842fe70efb4558f3ef497b941",
   "policy": "Upper ceilings without slack for cost metrics; exact semantic rows and operation count. Null bytes remain unmeasured. Original observed artifact retained separately.",
   "metrics": [
@@ -774,7 +774,7 @@
       "responseUtf8Bytes": 524
     }
   ],
-  "additionalRuling": "https://github.com/hadron-memory/hadron-server/issues/3459#issuecomment-6697041514",
+  "additionalRuling": "https://github.com/amalitlab/hadron-server/issues/3459#issuecomment-6697041514",
   "productionSource": "6ea55eec762dd8014351cb6a958cf6c7df439f00",
   "additionalBaselineCommit": "2d5e56f097"
 }

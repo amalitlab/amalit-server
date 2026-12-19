@@ -595,13 +595,20 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // 0.99.0 — ADDITIVE (migration; behaviour) (#6366, Holger QGD A, 2026-12-13): a task whose assignee's host lapsed or was removed is HELD (never
 // reassigned) and its owner chain gets ONE alarm per episode, `alarm.host-lapsed`, naming the host; when the host registers again the platform
 // starts the worker again. A valid `alarm:<event-type>` ticker reason. Table: `host_lapsed_episodes`. No existing field, type or code changes.
-// 0.100.0 — BREAKING (behaviour; the SDL and MCP change in descriptions only) (#5452, Holger 2026-11-28 "By default, the search should only include `info`",
+// 0.100.0 — ANSWER CHANGE (GraphQL; migration) (#6560, cor:aut:040, QJR = A, QLG = C): where passkey signing and
+// registration are both on, `createUserApiKey`, `deleteUser`, and every grant of an organization's OWNER role (`addOrgMember` and
+// `updateOrgMember` with role OWNER, `createUserInvitation` with memberRole OWNER) no longer act in the call. A person gets
+// PASSKEY_CONFIRMATION_REQUIRED with `requestId` and `ceremonyUrl` (a `/confirmations/<id>` server page, completed with their own
+// passkey, which shows a new key or an invitation's slug once); a person with no registered passkey gets PASSKEY_REGISTRATION_REQUIRED;
+// a worker session, App key, run or impersonation gets PASSKEY_CONFIRMATION_REQUIRED with no request. With either switch off, and for
+// the OAuth `/token` exchange, nothing changes. No MCP tool performs these acts. Table: `act_confirmation_requests`.
+// 0.101.0 — BREAKING (behaviour; the SDL and MCP change in descriptions only) (#5452, Holger 2026-11-28 "By default, the search should only include `info`",
 // cor:api:090:02): an unqualified `findNodes` and `hadron_find_nodes` (`appNodes` applies no node-type default and is unchanged) (no `nodeType`, `nodeTypes` or `allNodeTypes`) includes ONLY `info` nodes, in every mode;
 // `record`, `task`, `parent`, `system`, `chat-message` and every free-form type are reached by naming them. Unchanged: an explicit `nodeType` / `nodeTypes`, `allNodeTypes`,
 // an ask for instructions (`isRunnable: true`, or a role in an instruction family: every type but chat-message), the memory-class SYSTEM default, access, deleted rows and
 // comments. `findObjects` applies no node-type default (it is scoped by `objectType`), so it now also returns `system` and `chat-message` objects. The task matcher names no
 // node type. No migration.
-export const HADRON_SERVER_VERSION = '0.100.0';
+export const HADRON_SERVER_VERSION = '0.101.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

@@ -53,6 +53,40 @@ export async function sweepPasskeyCeremonies(
   return total;
 }
 
+/**
+ * #6560: a passkey-confirmed act's request ends completed, or stays open past its deadline; either way its record (whose terms
+ * may name an invitee) is deleted once the same retention has passed since it ended or expired. Same bounds as the ceremonies.
+ */
+export async function sweepActConfirmationRequests(
+  db: PrismaClient,
+  options: { batchSize?: number; maxPasses?: number } = {},
+): Promise<number> {
+  const retentionSeconds = passkeyCeremonyRetentionSeconds();
+  const batchSize = options.batchSize ?? BATCH_SIZE;
+  const maxPasses = options.maxPasses ?? MAX_PASSES;
+  if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > BATCH_SIZE ||
+      !Number.isInteger(maxPasses) || maxPasses < 1 || maxPasses > MAX_PASSES) {
+    throw new Error('invalid act confirmation sweep bounds');
+  }
+  let total = 0;
+  for (let pass = 0; pass < maxPasses; pass++) {
+    // A MATERIALIZED batch, scanned once, as above (#5381); the outer DELETE repeats the predicate.
+    const rows = await db.$queryRaw<Array<{ id: string }>>`
+      WITH cutoff AS MATERIALIZED (SELECT (clock_timestamp() AT TIME ZONE 'UTC') - make_interval(secs => ${retentionSeconds}) AS before),
+      batch AS MATERIALIZED (
+        SELECT r.id FROM act_confirmation_requests r CROSS JOIN cutoff
+        WHERE COALESCE(r.ended_at, r.expires_at) < cutoff.before
+        ORDER BY r.expires_at, r.id LIMIT ${batchSize} FOR UPDATE OF r SKIP LOCKED
+      )
+      DELETE FROM act_confirmation_requests r USING batch, cutoff
+      WHERE r.id = batch.id AND COALESCE(r.ended_at, r.expires_at) < cutoff.before
+      RETURNING r.id`;
+    total += rows.length;
+    if (rows.length < batchSize) break;
+  }
+  return total;
+}
+
 /** Serial, restart-safe schedule. Stop cancels the timer and drains the active run. */
 export function startPasskeyCeremonySweepLoop(
   db: PrismaClient,
@@ -71,6 +105,8 @@ export function startPasskeyCeremonySweepLoop(
       try {
         const count = await sweepPasskeyCeremonies(db);
         if (count) console.log(`[passkey-ceremony-sweep] deleted ${count} retired ceremonies`);
+        const requests = await sweepActConfirmationRequests(db);
+        if (requests) console.log(`[passkey-ceremony-sweep] deleted ${requests} ended act confirmation requests`);
       } catch (error) {
         // Bounded diagnostics only: never serialize error messages, queries or parameters.
         const record = error && typeof error === 'object' ? error as { code?: unknown; meta?: unknown } : undefined;

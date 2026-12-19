@@ -34,7 +34,7 @@ function realRunner(dir: string, onRerun?: () => void) {
 }
 
 const batchFor = (dir: string) => ({
-  repo: 'hadron-memory/hadron-server', base: 'a'.repeat(40), head: 'b'.repeat(40), worktree: dir, historical: false, diagnostic: false,
+  repo: 'amalitlab/hadron-server', base: 'a'.repeat(40), head: 'b'.repeat(40), worktree: dir, historical: false, diagnostic: false,
   merged: [{ number: 1, head: '1'.repeat(40) }], dropped: [],
 });
 

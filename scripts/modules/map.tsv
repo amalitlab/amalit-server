@@ -2225,6 +2225,7 @@ src/modules/platform/api/graphql/schema/resolvers.platformVariables2042.test.ts	
 src/modules/team/test/integration/resolvers.prWithdraw4441.test.ts	team
 src/modules/platform/api/graphql/schema/resolvers.privatePromotion4216.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.promptOrdinaryRoles5453.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.purgeCascades6616.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.purgeDeletedAgents5839.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.purgePointers6626.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.query.agent.ts	platform
@@ -3291,6 +3292,7 @@ src/modules/proj/api/graphql/schema/agentTaskExternalIdSdl5161.test.ts	proj
 src/modules/proj/api/graphql/schema/fixtures/agentTaskPhraseReport2665.test.ts	proj
 src/modules/proj/api/graphql/schema/fixtures/agentTaskPhraseReport2665.ts	proj
 src/modules/proj/api/graphql/schema/fixtures/agentTaskPhrases2421.ts	proj
+src/modules/proj/api/graphql/schema/resolvers.agentEditSettingOwner6551.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.agentMayEditAnyTask5902.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.agentTask.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.agentTask.ts	proj
@@ -3757,6 +3759,7 @@ src/modules/team/lib/hostOperations/settle.test.ts	team
 src/modules/team/lib/hostOperations/settle.ts	team
 src/modules/team/lib/hostOperations/shortLived4223.test.ts	team
 src/modules/team/lib/hostOperations/shortLivedHandBack4265.test.ts	team
+src/modules/team/lib/hostOperations/shortLivedWithdraw7057.test.ts	team
 src/modules/team/lib/hostOperations/teamHosts.ts	team
 src/modules/team/lib/hostOperations/types.ts	team
 src/modules/team/lib/hostOperations/types5785.test.ts	team
@@ -3871,6 +3874,7 @@ src/modules/team/test/integration/947-team-work-wire.test.ts	team
 src/modules/team/test/stopLanes.ts	team
 src/modules/team/test/tickRegister2733.ts	team
 src/modules/team/test/systemNoticeCallers6057.test.ts	team
+src/modules/team/test/hostKeyPredicateAgrees6256.test.ts	team
 src/modules/team/test/accountLoginExpiry6309.test.ts	team
 src/modules/team/test/accountLoginCap6688.test.ts	team
 src/shared/api/graphql/listTake.ts	shared
@@ -4241,6 +4245,7 @@ src/shared/lib/requestHostKeyUse.ts	shared
 src/composition/test/moduleManifestRouteNames6363.test.ts	composition
 src/composition/test/claimantPredicate6509.test.ts	composition
 src/composition/test/claimantPredicateInherited6509.test.ts	composition
+src/composition/test/edgeDeleteGovernedTrigger6835.test.ts	composition
 src/modules/core/lib/clientErrorMapping.ts	core
 src/shared/lib/telemetry/jobLine.ts	shared
 src/shared/lib/telemetry/jobLine7098.test.ts	shared
@@ -4249,4 +4254,10 @@ src/modules/proj/jobs/jobPass7098.test.ts	proj
 src/modules/proj/jobs/tickSteps6887.test.ts	proj
 src/shared/lib/bus/busLogLines7149.test.ts	shared
 src/modules/platform/test/integration/7149-mailbox-log-lines.test.ts	platform
+src/modules/auth/api/actConfirmation6560.test.ts	auth
+src/modules/auth/api/actConfirmationCeremony.ts	auth
+src/modules/auth/api/actConfirmationRoutes.ts	auth
+src/modules/auth/api/actConfirmationRoutes6560.test.ts	auth
+src/modules/auth/api/graphql/schema/createUserApiKey.ts	auth
+src/modules/auth/lib/actConfirmation/requests.ts	auth
 src/composition/test/mcpDeletedMemoryWrite6778.test.ts	composition

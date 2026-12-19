@@ -65,7 +65,9 @@ it('schedules, avoids overlapping runs, drains in-flight work on stop, then neve
  await vi.advanceTimersByTimeAsync(1);expect(query).toHaveBeenCalledTimes(1);
  await vi.advanceTimersByTimeAsync(30);expect(query).toHaveBeenCalledTimes(1);
  let stopped=false;const drain=loop.stop().then(()=>{stopped=true;});await Promise.resolve();expect(stopped).toBe(false);
- finish([]);await drain;await vi.advanceTimersByTimeAsync(100);expect(query).toHaveBeenCalledTimes(1);
+ // #6560: a run is two statements, the ceremonies and then the ended act confirmation requests; stop drains both.
+ finish([]);await vi.advanceTimersByTimeAsync(0);expect(query).toHaveBeenCalledTimes(2);expect(stopped).toBe(false);
+ finish([]);await drain;await vi.advanceTimersByTimeAsync(100);expect(query).toHaveBeenCalledTimes(2);
 });
 
 it('refuses larger work caps before any query and supports a smaller retention dial',async()=>{
@@ -89,7 +91,8 @@ it('a failed run logs no artifacts and schedules the next run',async()=>{
  try {
   await vi.advanceTimersByTimeAsync(1);expect(error.mock.calls).toEqual([['[passkey-ceremony-sweep] failed', { code: 'P2010', sqlState: '42501' }]]);
   expect(JSON.stringify(error.mock.calls)).not.toContain('private browser hash');
-  await vi.advanceTimersByTimeAsync(10);expect(query).toHaveBeenCalledTimes(2);
+  // #6560: the next run makes both statements (the ceremonies, then the ended act confirmation requests).
+  await vi.advanceTimersByTimeAsync(10);expect(query).toHaveBeenCalledTimes(3);
  } finally {await loop.stop();error.mockRestore();}
 });
 it.each([
