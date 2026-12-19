@@ -37,7 +37,7 @@
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { loadWorkersActivity } from '../../../platform/lib/workerActivity.js';
 import { isWorkerDormant, toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
-import { ASSIGNED_EVENT_TYPES, LEAD_CADENCE_EVENT_TYPES, PASSIVE_EVENT_TYPES, RELAUNCH_STUCK_EVENT_TYPE, WAKE_BUDGET_EVENT_TYPE, WAKE_CEILING_EVENT_TYPE } from './events.js';
+import { ASSIGNED_EVENT_TYPES, LEAD_CADENCE_EVENT_TYPES, PASSIVE_EVENT_TYPES, RELAUNCH_STUCK_EVENT_TYPE, WAKE_BUDGET_EVENT_TYPE, WAKE_CEILING_EVENT_TYPE } from '../../../platform/lib/agentTasks/events.js';
 import { alarmEpisodeKey, currentAlarmEpisodes } from './stall.js';
 import { SATURATION_EVENT_TYPE } from './saturation.js';
 import { SUBSCRIBABLE_ALARM_TYPES } from '../../../team/lib/tickers/alarmReasons.js';

@@ -8235,7 +8235,7 @@ model AgentTaskCounter {
 ///   what makes it one alarm per episode across concurrent evaluator passes. The index cannot do that for an
 ///   alarm with no task, which is why those have episode tables.
 /// - `txId` is the id of the writing transaction, set by the database, so a reader can page in commit order.
-/// - Most events are written by src/lib/agentTasks/events.ts. The modules that raise an alarm about no task
+/// - Most events are written by src/modules/platform/lib/agentTasks/events.ts. The modules that raise an alarm about no task
 ///   insert their own alarm rows (darkWorker.ts, hostDelivery.ts, leadCadence.ts, postLimit.ts and sweepRuns.ts in
 ///   src/lib/agentTasks, and src/lib/desiredState/desiredStart.ts), and src/lib/stopSignals/notices.ts,
 ///   src/lib/hostOperations/sessionEnd.ts and src/lib/contextReset/contextReset.ts write events of their own.

@@ -70,7 +70,7 @@ import {
   HOST_ID_PATTERN,
   HOST_LAPSE_CHECK_INS_DEFAULT,
 } from '../../../lib/agentTasks/hosts.js';
-import { appendAvailabilityEvent, appendHostOperationEvent, eventActor, PLATFORM_ACTOR, type ManagerAct } from '../../../../proj/lib/agentTasks/events.js';
+import { appendAvailabilityEvent, appendHostOperationEvent, eventActor, PLATFORM_ACTOR, type ManagerAct } from '../../../../platform/lib/agentTasks/events.js';
 import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { recordInEffect } from '../../../../proj/lib/agentTasks/availability.js';
 import { matchAfterChange } from '../../../../proj/lib/agentTasks/matcher.js';

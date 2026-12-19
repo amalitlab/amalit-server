@@ -36,7 +36,7 @@
 
 import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
-import { appendReportsToEvent, type EventActor, type ReportsToSetter } from '../../proj/lib/agentTasks/events.js';
+import { appendReportsToEvent, type EventActor, type ReportsToSetter } from './agentTasks/events.js';
 
 type Tx = Prisma.TransactionClient;
 type Db = Pick<PrismaClient, '$queryRaw'> | Tx;
