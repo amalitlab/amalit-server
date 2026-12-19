@@ -465,7 +465,7 @@ describe('#6352 QA on #6774: an admin grantee finds a share through node search 
     // Jake's LOCAL F2: the list surface, which takes the same accessible set.
     list: await call(auth, 'hadron_list_nodes', { memoryUrn: `hrn:mem:${freeR.urn}` }),
   });
-  const gqlIds = (auth: AuthContext) => getGraphqlAccessibleMemoryIds({ db, ...auth } as unknown as Context);
+  const gqlIds = (auth: AuthContext, onlyMemoryId?: string) => getGraphqlAccessibleMemoryIds({ db, ...auth } as unknown as Context, onlyMemoryId);
   // GraphQL findNodes itself, as the portal calls it: the memories of its hits.
   const gqlFind = async (auth: AuthContext) => new Set((await resolvers.Query.findNodes(null, { query: 'sentinel6352', limit: 50 }, { db, ...auth } as unknown as Context))
     .hits.map((hit) => hit.node.memoryId));
@@ -478,6 +478,8 @@ describe('#6352 QA on #6774: an admin grantee finds a share through node search 
     const ids = new Set(await gqlIds(admin));
     for (const m of [freeW, freeR, inA, inB]) expect(ids.has(m.id), m.urn).toBe(true);
     for (const m of [privateShared, departedShare]) expect(ids.has(m.id), m.urn).toBe(false);
+    // The point read (`node(ref:)`, `memory(ref:)`) asks the same branch scoped to one memory.
+    expect(await gqlIds(admin, freeR.id)).toEqual([freeR.id]);
     const hits = await gqlFind(admin);
     for (const m of [freeW, freeR]) expect(hits.has(m.id), m.urn).toBe(true);
   });
@@ -490,6 +492,7 @@ describe('#6352 QA on #6774: an admin grantee finds a share through node search 
     const r = await finds(adminOf(grantee));
     for (const [form, out] of Object.entries(r)) expect(out, form).not.toContain('free-r:probe');
     expect(new Set(await gqlIds(adminOf(grantee))).has(freeR.id)).toBe(false);
+    expect(await gqlIds(adminOf(grantee), freeR.id)).toEqual([]);
     expect((await gqlFind(adminOf(grantee))).has(freeR.id)).toBe(false);
   });
 

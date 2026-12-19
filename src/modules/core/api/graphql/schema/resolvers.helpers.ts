@@ -1575,8 +1575,12 @@ export async function getAccessibleMemoryIds(
     // caller comes in here exactly as in the branch for every other user (`liveSharesWithCaller`); without it an admin
     // grantee's findNodes, and the MCP find and search tools that delegate to it, left out a share they may read.
     // An impersonated session gains no share (as on MCP, where a share needs a caller acting as themselves).
+    // The fold only adds, so a point read that already admits its one memory skips it (#6715's cost pin: a manager's
+    // point read stays well under one access map).
+    const kept = candidates.filter((id) => readable.has(id));
+    if (onlyMemoryId && kept.includes(onlyMemoryId)) return kept;
     const shared = ctx.userId && !ctx.impersonation ? (await liveSharesWithCaller(ctx, ctx.userId, scope)).map((m) => m.id) : [];
-    return [...new Set([...candidates.filter((id) => readable.has(id)), ...shared])];
+    return [...new Set([...kept, ...shared])];
   }
 
   // App Key without an active session — the App's installed-agent reach:
