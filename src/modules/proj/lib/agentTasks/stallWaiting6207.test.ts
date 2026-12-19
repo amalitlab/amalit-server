@@ -169,7 +169,8 @@ describe('#6207 the no-progress rule skips a task waiting on a gate', () => {
     await tick('13:16');
     await tick('14:15');
     const all = await noProgress();
-    // Exactly the alarm raised before the clear: a second event, for the same episode or a new one, fails here (#6998).
+    // Exactly the alarm raised before the clear: one more, on any task, fails here (#6998). The database's unique index
+    // already refuses a second one for this task, type and episode start.
     expect(all.map((e) => e.id)).toEqual([raised!.id]);
     expect(await availability()).toMatchObject({ state: 'unavailable', reason: 'stalled' });
   });
