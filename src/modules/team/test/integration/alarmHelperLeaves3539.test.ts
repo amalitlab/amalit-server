@@ -14,10 +14,12 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { Prisma } from '../../../../generated/prisma/index.js';
-import { darkAlarmChain as viaDarkWorker } from '../../../team/lib/agentTasks/darkWorker.js';
-import { isSerializationFailure as viaStall } from './stall.js';
+import { darkAlarmChain as viaDarkWorker } from '../../lib/agentTasks/darkWorker.js';
+import { isSerializationFailure as viaStall } from '../../../proj/lib/agentTasks/stall.js';
 
-const here = (name: string) => fileURLToPath(new URL(name, import.meta.url));
+/** The oracle's paths and the source lines it overlays are relative to postLimit.ts's folder, where this test sat before #6895. */
+const AGENT_TASKS = new URL('../../../proj/lib/agentTasks/', import.meta.url);
+const here = (name: string) => fileURLToPath(new URL(name, AGENT_TASKS));
 const SRC = fileURLToPath(new URL('../../../../', import.meta.url));
 const POST_LIMIT = here('postLimit.ts');
 const ALARM_CHAIN = here('alarmChain.ts');
@@ -197,7 +199,7 @@ describe('#3539 the moved bodies are token-identical to main (sha256 of the decl
     expect(declarationHash(SERIALIZATION_FAILURE, 'isSerializationFailure')).toBe('87fae7d549f4079a4c6fbd9dcc762ffe2c979be0c06ab1805a1c40928cd6ae9b');
   });
   it('the old homes keep the names as compatibility re-exports of the very same functions', async () => {
-    const chain = await import('./alarmChain.js');
+    const chain = await import('../../../proj/lib/agentTasks/alarmChain.js');
     const failure = await import('../../../../shared/lib/agentTasks/serializationFailure.js');
     expect(viaDarkWorker).toBe(chain.darkAlarmChain);
     expect(viaStall).toBe(failure.isSerializationFailure);
@@ -237,7 +239,7 @@ describe('#3539 darkAlarmChain still runs on the exact client it is given', () =
   };
 
   it('an empty live line reads the line AND the managers through the passed client, managers via manager', async () => {
-    const { darkAlarmChain } = await import('./alarmChain.js');
+    const { darkAlarmChain } = await import('../../../proj/lib/agentTasks/alarmChain.js');
     const { client, calls } = stub([]);
     expect(await darkAlarmChain(client as never, app, 'w')).toEqual([
       { userId: 'owner-user', via: 'manager' }, { userId: 'member-owner', via: 'manager' },
@@ -246,7 +248,7 @@ describe('#3539 darkAlarmChain still runs on the exact client it is given', () =
   });
 
   it('a non-empty line is returned nearest first, drops the worker itself and duplicates, and adds NO manager', async () => {
-    const { darkAlarmChain } = await import('./alarmChain.js');
+    const { darkAlarmChain } = await import('../../../proj/lib/agentTasks/alarmChain.js');
     const { client, calls } = stub([{ id: 'head' }, { id: 'w' }, { id: 'head' }, { id: 'top' }]);
     expect(await darkAlarmChain(client as never, app, 'w')).toEqual([{ workerId: 'head' }, { workerId: 'top' }]);
     expect(calls).toEqual(['line']);

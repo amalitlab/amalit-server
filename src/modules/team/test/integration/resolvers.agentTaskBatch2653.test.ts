@@ -6,17 +6,17 @@
  */
 import { ApolloServer } from '@apollo/server';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
-import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
+import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 // #6153: the task-warning fields are declared by the module that reads them, on a context that extends core's.
-import type { TaskWarningsContext as Context } from './resolvers.taskWarnings.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { taskWarningsPlugin } from '../taskWarningsPlugin.js';
-import { setStopSignal } from '../../../../team/lib/stopSignals/lifecycle.js';
-import { lockStopFence } from '../../../../team/lib/stopSignals/state.js';
+import type { TaskWarningsContext as Context } from '../../../proj/api/graphql/schema/resolvers.taskWarnings.js';
+import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { taskWarningsPlugin } from '../../../proj/api/graphql/taskWarningsPlugin.js';
+import { setStopSignal } from '../../lib/stopSignals/lifecycle.js';
+import { lockStopFence } from '../../lib/stopSignals/state.js';
 
 const M = resolvers.Mutation as any;
 let appId: string, ownerId: string, memberId: string, outsiderId: string;

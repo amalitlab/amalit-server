@@ -15,9 +15,9 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { __matcherTesting, matchQueuedTasks, parseRequirements } from './matcher.js';
-import { anchorNow } from '../../../team/lib/stopSignals/state.js';
-import { modelInGroup, modelMatchesPattern } from './modelGroups.js';
+import { __matcherTesting, matchQueuedTasks, parseRequirements } from '../../../proj/lib/agentTasks/matcher.js';
+import { anchorNow } from '../../lib/stopSignals/state.js';
+import { modelInGroup, modelMatchesPattern } from '../../../proj/lib/agentTasks/modelGroups.js';
 
 const DAY = '2026-10-31';
 const at = (hhmm: string): Date => new Date(`${DAY}T${hhmm}:00Z`);

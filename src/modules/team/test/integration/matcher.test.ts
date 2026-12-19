@@ -1,5 +1,5 @@
-import { lockTaskGraph } from './blockers.js';
-import { anchorNow } from '../../../team/lib/stopSignals/state.js';
+import { lockTaskGraph } from '../../../proj/lib/agentTasks/blockers.js';
+import { anchorNow } from '../../lib/stopSignals/state.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 /**
  * #1707 (Task Management T3) — the matcher (cor:agt:060:05, :06): who is free
@@ -23,9 +23,9 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { taskMatcherTick } from '../../jobs/taskMatcher.js';
-import { __matcherTesting, compareRank, eligibleFamily, loadWorkerWorkStates, matchable, matchQueuedTasks, matchTaskNow, needsHostStart, parseRequirements } from './matcher.js';
-import { registerHost } from '../../../team/lib/agentTasks/hosts.js';
+import { taskMatcherTick } from '../../../proj/jobs/taskMatcher.js';
+import { __matcherTesting, compareRank, eligibleFamily, loadWorkerWorkStates, matchable, matchQueuedTasks, matchTaskNow, needsHostStart, parseRequirements } from '../../../proj/lib/agentTasks/matcher.js';
+import { registerHost } from '../../lib/agentTasks/hosts.js';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 
 const M = resolvers.Mutation as any;

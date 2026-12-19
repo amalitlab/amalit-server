@@ -11,8 +11,8 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 import { type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { computeDueWakes } from '../../../team/lib/tickers/dueWakes.js';
-import { pendingTaskWakes, recordUndeliverableTaskWakes } from './taskWakes.js';
+import { computeDueWakes } from '../../lib/tickers/dueWakes.js';
+import { pendingTaskWakes, recordUndeliverableTaskWakes } from '../../../proj/lib/agentTasks/taskWakes.js';
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
