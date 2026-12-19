@@ -262,7 +262,7 @@ function recording(answer: Partial<ContainerParents> = {}): { asked: Array<[stri
     parents: {
       missing: async (tx, memoryId, locs) => { asked.push(['missing', memoryId, [...locs]]); return (answer.missing ?? chatbotContainerParents.missing)(tx, memoryId, locs); },
       create: async (tx, memoryId, locs, createdBy) => { asked.push(['create', memoryId, [...locs]]); return (answer.create ?? chatbotContainerParents.create)(tx, memoryId, locs, createdBy); },
-      seed: answer.seed ?? chatbotContainerParents.seed,
+      seed: async (tx, memoryId, createdBy) => { asked.push(['seed', memoryId, []]); return (answer.seed ?? chatbotContainerParents.seed)(tx, memoryId, createdBy); },
     },
   };
 }

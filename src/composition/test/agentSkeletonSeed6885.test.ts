@@ -47,6 +47,11 @@ describe('#6885 the Agent retrofit seeds through core\'s containerParents slot',
     const created = (await retrofitAgentSkeletons(db)).find((r) => r.memoryId === memoryId)!.created;
     expect(asked).toEqual([memoryId]);
     expect(created).toEqual(['boot', 'boot:rules', 'processes', 'tasks', 'conversations', 'prompts', 'prompts:welcome']);
+    // The parent is a live row, and a second retrofit seeds nothing (idempotent): the slot is asked again and answers none.
+    expect(await db.node.count({ where: { memoryId, loc: 'prompts:welcome', deletedAt: null } })).toBe(1);
+    const second = (await retrofitAgentSkeletons(db)).find((r) => r.memoryId === memoryId)!.created;
+    expect(second).toEqual([]);
+    expect(asked).toEqual([memoryId, memoryId]);
   }, 60_000);
 
   it('with nothing filling the slot the retrofit seeds the skeleton and no chatbot parent, and does not fail', async () => {
@@ -63,16 +68,15 @@ describe('#6885 the Agent retrofit seeds through core\'s containerParents slot',
   });
 
   // The bare import is what the scripts rely on: in a module graph nobody has filled, loading `hooks.js` alone fills the
-  // slot with chatbot's record (BLIND delta on #7213: the regex above shows the import, this shows its effect).
+  // slot with chatbot's record. The pin above shows the import, this one shows its effect.
   it('a bare import of the composition fills the slot in a fresh module graph', async () => {
     vi.resetModules();
     try {
       const fresh = await import('../../modules/core/needs.js');
-      const before = fresh.coreNeeds.clearForTests();
-      try {
-        await import('../hooks.js'); // a new evaluation: resetModules dropped the earlier one
-        expect(fresh.coreNeeds.use('containerParents')()).not.toBe(fresh.NO_CONTAINER_PARENTS);
-      } finally { before(); }
+      // `fresh` is the register `hooks.js` fills below: after resetModules both resolve `core/needs.js` to this instance.
+      fresh.coreNeeds.clearForTests();
+      await import('../hooks.js'); // a new evaluation: resetModules dropped the earlier one
+      expect(fresh.coreNeeds.use('containerParents')()).not.toBe(fresh.NO_CONTAINER_PARENTS);
     } finally { vi.resetModules(); }
   }, 60_000);
 });
