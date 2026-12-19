@@ -356,6 +356,13 @@ function normalizeDirection(dir: SortDirection | undefined): 'ASC' | 'DESC' {
 }
 
 /**
+ * #7175 (cor:api:090:04): the tail of every non-relevance node order, after the sort key and `loc`: the memory, then the
+ * node id. `loc` is unique only inside one memory, so rows of different memories tie on it; with this tail the order is
+ * total, and a client paging by offset sees every row once.
+ */
+export const NODE_TIE_BREAK = ', memory_id ASC, id ASC';
+
+/**
  * Compile a property-path sort into a SQL ORDER BY fragment (no leading
  * `ORDER BY`). The typed LHS routes through the same guard functions as a
  * `where` leaf, so an unparseable number/datetime becomes NULL and — with the
@@ -381,7 +388,7 @@ export function compileNodePropertySort(
       : cast === 'datetime'
         ? `hadron_safe_timestamptz(${textExpr})`
         : textExpr; // text + boolean both order by the extracted text
-  return `${lhs} ${normalizeDirection(sort.direction)} NULLS LAST, loc ASC`;
+  return `${lhs} ${normalizeDirection(sort.direction)} NULLS LAST, loc ASC${NODE_TIE_BREAK}`;
 }
 
 /**
