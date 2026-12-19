@@ -2,7 +2,7 @@
  * #1880 (S1): the worker session credential. Issued at the hand bind and answered once, stored hashed, revoked with its
  * session, and live only while the hold it was issued under, the holder's standing in the App and the login it
  * descends from stand (QMH); still live after a login only expires. Accepted nowhere: presenting it authenticates nothing.
- * The gate's red-first list: https://github.com/hadron-memory/hadron-server/issues/1880#issuecomment-7738506093
+ * The gate's red-first list: https://github.com/amalitlab/hadron-server/issues/1880#issuecomment-7738506093
  */
 import { readFileSync } from 'fs';
 import { createHash, randomBytes } from 'crypto';

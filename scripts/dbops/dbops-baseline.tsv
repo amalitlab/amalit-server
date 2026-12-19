@@ -35,6 +35,6 @@ event read	platform-admin	AgentTeamEventsPage	10	-
 event read	member	AgentTeamEventsPage	10	-
 team roster	platform-admin	TeamRoster	58	-
 team roster	member	TeamRoster	60	-
-wake poll	host-key	DueWakes	238	3.8
-delivery-batch read	host-key	DeliveryBatches	111	-
+wake poll	host-key	DueWakes	240	3.8
+delivery-batch read	host-key	DeliveryBatches	113	-
 acknowledgement	host-key	AcknowledgeDeliveryBatches	46	-

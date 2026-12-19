@@ -28,8 +28,11 @@ const EXEMPT: Array<{ file: string; fn: string; fragment: string; why: string }>
   { file: 'src/modules/platform/lib/auth/isOrgExternalAppMember.ts', fn: 'isOrgExternalAppMember', fragment: 'userId: args.userId', why: 'classification, paired with Member.isOrgExternal' },
   { file: 'src/modules/auth/controller/operations/deleteUser.ts', fn: 'membershipScope', fragment: 'userId: targetUserId, deletedAt: null', why: 'account deletion pre-reads every membership to lock its org anchor' },
   { file: 'src/modules/auth/controller/operations/deleteUser.ts', fn: 'freshScope', fragment: 'userId: targetUserId, deletedAt: null', why: 'account deletion checks the anchored membership scope, then sweeps every membership' },
-  { file: 'src/modules/auth/controller/operations/deleteUser.ts', fn: 'freshScope', fragment: 'userId: { not: targetUserId }, deletedAt: null', why: 'account deletion: other members of an already verified live org' },
-  { file: 'src/modules/auth/controller/operations/deleteUser.ts', fn: 'freshScope', fragment: "role: 'OWNER'", why: 'account deletion: other owners of an already verified live org' },
+  // #7225: the sole-owner scan, shared by the deletion and by staging its passkey confirmation; it keeps only memberships
+  // whose organization is live (organization.deletedAt), then counts that org's other members and owners.
+  { file: 'src/modules/auth/controller/operations/deleteUser.ts', fn: 'soleOrgOwnerScan', fragment: 'userId: targetUserId, deletedAt: null', why: 'sole-owner scan: every membership, filtered to live orgs by organization.deletedAt' },
+  { file: 'src/modules/auth/controller/operations/deleteUser.ts', fn: 'soleOrgOwnerScan', fragment: 'userId: { not: targetUserId }, deletedAt: null', why: 'sole-owner scan: other members of a live org' },
+  { file: 'src/modules/auth/controller/operations/deleteUser.ts', fn: 'soleOrgOwnerScan', fragment: "role: 'OWNER'", why: 'sole-owner scan: other owners of a live org' },
 ];
 
 // Whitespace and newlines may separate the client property from the method

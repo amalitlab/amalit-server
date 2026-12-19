@@ -2,7 +2,7 @@
 import { decryptJson } from '../../../shared/lib/crypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
 import { Prisma } from '../../../generated/prisma/index.js';
-import { SELF_BOOKKEEPING_EVENT_TYPES, STAFFING_EVENT_TYPES } from '../../proj/lib/agentTasks/events.js';
+import { SELF_BOOKKEEPING_EVENT_TYPES, STAFFING_EVENT_TYPES } from './agentTasks/events.js';
 
 type Reader = Pick<Prisma.TransactionClient, '$queryRaw' | 'session' | 'node' | 'asset'>;
 const quoted = (name: string) => Prisma.raw(`"${name.replaceAll('"', '""')}"`);

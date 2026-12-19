@@ -113,7 +113,9 @@ import { hostname } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const DEFAULT_REPO = 'hadron-memory/hadron-server';
+import { DEFAULT_REPO, pullRequestUrls } from './merge-train-repo.mjs';
+
+export { DEFAULT_REPO };
 
 /** Every HELD reason `list` can give. Each one has a test that turns red when its check is removed. */
 export const HELD = Object.freeze({
@@ -440,14 +442,14 @@ export function buildTaskCandidacy(task) {
 
 /** Find the one open merge task using the same build/completion/creator invariant as list. */
 export function resolveRecordTask(run, repo, number, expectedHead, operator) {
-  const url = `https://github.com/${repo}/pull/${number}`;
+  const urls = pullRequestUrls(repo, number);
   const page = (args) => {
     const v = runJson(run, 'hadron', ['team', 'task', 'list', ...args, '--limit', '200', '--json']).value;
     if (!Array.isArray(v?.tasks) || v.hasMore !== false) throw new DataError(`task list for #${number} incomplete`);
     return v.tasks;
   };
   const byId = new Map();
-  for (const t of [...page(['--ref', url, '--ref-kind', 'pull-request']), ...page(['--source', url])]) {
+  for (const t of urls.flatMap((url) => [...page(['--ref', url, '--ref-kind', 'pull-request']), ...page(['--source', url])])) {
     if (typeof t?.id !== 'string' || !t.id) throw new DataError(`task identity for #${number} unavailable`);
     byId.set(t.id, t);
   }
@@ -457,7 +459,7 @@ export function resolveRecordTask(run, repo, number, expectedHead, operator) {
     const ev = runJson(run, 'hadron', ['team', 'events', '--task', t.id, '--type', 'pr.frozen', '--newest', '--limit', '1', '--json']).value;
     if (!Array.isArray(ev?.events)) throw new DataError(`frozen event for #${number} unavailable`);
     const payload = ev.events[0]?.payload;
-    if (payload?.pullRequest !== url) continue;
+    if (!urls.includes(payload?.pullRequest)) continue;
     const candidacy = buildTaskCandidacy(t);
     if (candidacy.unreadable) throw new DataError(`build task for #${number}: ${candidacy.unreadable}`);
     if (candidacy.excluded) excluded.push(t.handle ?? t.id);
@@ -820,7 +822,8 @@ export function collect(run, repo, number, operator, now = Date.now()) {
   collectMigrations(run, repo, facts, entries ?? [], step);
 
   const byId = new Map();
-  for (const t of [...page('tasks by reference', ['--ref', url, '--ref-kind', 'pull-request']), ...page('tasks by source', ['--source', url])]) byId.set(t.id, t);
+  const urls = pullRequestUrls(repo, number);
+  for (const u of urls) for (const t of [...page('tasks by reference', ['--ref', u, '--ref-kind', 'pull-request']), ...page('tasks by source', ['--source', u])]) byId.set(t.id, t);
   facts.tasks = [...byId.values()];
 
   facts.buildTasks = [];
@@ -828,7 +831,7 @@ export function collect(run, repo, number, operator, now = Date.now()) {
   for (const t of facts.tasks.filter((x) => !byId.has(x.parentTaskId))) {
     const ev = step(`pr.frozen of ${t.handle}`, () => runJson(run, 'hadron', ['team', 'events', '--task', t.id, '--type', 'pr.frozen', '--newest', '--limit', '1', '--json']).value);
     const last = ev?.events?.[0];
-    if (!last || last.payload?.pullRequest !== url) continue;
+    if (!last || !urls.includes(last.payload?.pullRequest)) continue;
     const candidacy = buildTaskCandidacy(t);
     if (candidacy.unreadable) facts.errors.push(`build task: ${candidacy.unreadable}`);
     if (candidacy.excluded) facts.excludedBuilds.push(t.handle ?? t.id);

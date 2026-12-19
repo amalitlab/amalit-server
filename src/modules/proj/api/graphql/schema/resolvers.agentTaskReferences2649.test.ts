@@ -10,15 +10,15 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { normalizeTaskReferences, referenceKind, TaskReferenceError } from '../../../lib/agentTasks/references.js';
+import { normalizeTaskReferences, referenceKind, TaskReferenceError } from '../../../../platform/lib/agentTasks/references.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 let org: any, app: any, other: any, owner: any, manager: any, member: any, assignee: any, outsider: any;
 const ctx = (userId: string = owner.id): Context => ({ db, userId, roles: ['READER'] });
 
-const ISSUE = 'https://github.com/hadron-memory/hadron-server/issues/2649';
-const PR = 'https://github.com/hadron-memory/hadron-server/pull/3104';
+const ISSUE = 'https://github.com/amalitlab/hadron-server/issues/2649';
+const PR = 'https://github.com/amalitlab/hadron-server/pull/3104';
 const NODE = 'hrn:node:hadronmemory.com:dev:preflight';
 const TASK = 'hrn:agenttask:hadronmemory.com:hadron-dev-team:AT0.3910';
 const URL_REF = 'http://example.com/a?b=c#d';
@@ -178,8 +178,8 @@ describe('references edit (#2649, cor:agt:050:09)', () => {
 
 describe('references refusals write nothing (#2649)', () => {
   const malformed: Array<[string, string]> = [
-    ['ISSUE', 'hadron-memory/hadron-server#2649'],
-    ['ISSUE', 'http://github.com/hadron-memory/hadron-server/issues/2649'],
+    ['ISSUE', 'amalitlab/hadron-server#2649'],
+    ['ISSUE', 'http://github.com/amalitlab/hadron-server/issues/2649'],
     ['ISSUE', '#2649'],
     ['PULL_REQUEST', 'http://github.com/x/y/pull/1'],
     ['PULL_REQUEST', 'https://'],
@@ -201,8 +201,8 @@ describe('references refusals write nothing (#2649)', () => {
     ['URL', 'https://example.com/a b'],
     ['URL', ''],
     // Joost's BLIND P2: shapes the URL parser silently repairs, so the stored string would not be what it accepted.
-    ['ISSUE', 'https:github.com/hadron-memory/hadron-server/issues/2649'],
-    ['PULL_REQUEST', 'https:///github.com/hadron-memory/hadron-server/pull/3104'],
+    ['ISSUE', 'https:github.com/amalitlab/hadron-server/issues/2649'],
+    ['PULL_REQUEST', 'https:///github.com/amalitlab/hadron-server/pull/3104'],
     ['URL', 'https:example.com/x'],
     ['URL', 'http:/example.com/x'],
     ['URL', 'https://example.com\\path'],

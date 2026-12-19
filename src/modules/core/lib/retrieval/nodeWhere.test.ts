@@ -234,37 +234,37 @@ describe('compileNodeWhere — validation & safety', () => {
 describe('compileNodePropertySort — SQL ORDER BY', () => {
   it('defaults to text extraction, ascending, NULLS LAST, loc tiebreak', () => {
     expect(compileNodePropertySort({ path: ['stage'] })).toBe(
-      `(properties #>> ARRAY['stage']::text[]) ASC NULLS LAST, loc ASC`,
+      `(properties #>> ARRAY['stage']::text[]) ASC NULLS LAST, loc ASC, memory_id ASC, id ASC`,
     );
   });
 
   it('descending direction', () => {
     expect(compileNodePropertySort({ path: ['stage'], direction: 'desc' })).toBe(
-      `(properties #>> ARRAY['stage']::text[]) DESC NULLS LAST, loc ASC`,
+      `(properties #>> ARRAY['stage']::text[]) DESC NULLS LAST, loc ASC, memory_id ASC, id ASC`,
     );
   });
 
   it('number cast routes through hadron_safe_numeric', () => {
     expect(compileNodePropertySort({ path: ['score'], as: 'number', direction: 'desc' })).toBe(
-      `hadron_safe_numeric((properties #>> ARRAY['score']::text[])) DESC NULLS LAST, loc ASC`,
+      `hadron_safe_numeric((properties #>> ARRAY['score']::text[])) DESC NULLS LAST, loc ASC, memory_id ASC, id ASC`,
     );
   });
 
   it('datetime cast routes through hadron_safe_timestamptz', () => {
     expect(compileNodePropertySort({ path: ['capturedAt'], as: 'datetime' })).toBe(
-      `hadron_safe_timestamptz((properties #>> ARRAY['capturedAt']::text[])) ASC NULLS LAST, loc ASC`,
+      `hadron_safe_timestamptz((properties #>> ARRAY['capturedAt']::text[])) ASC NULLS LAST, loc ASC, memory_id ASC, id ASC`,
     );
   });
 
   it('honors the data column and a nested path', () => {
     expect(compileNodePropertySort({ field: 'data', path: ['a', 'b'] })).toBe(
-      `(data #>> ARRAY['a', 'b']::text[]) ASC NULLS LAST, loc ASC`,
+      `(data #>> ARRAY['a', 'b']::text[]) ASC NULLS LAST, loc ASC, memory_id ASC, id ASC`,
     );
   });
 
   it('respects a data-defaulting compile option', () => {
     expect(compileNodePropertySort({ path: ['k'] }, { defaultColumn: 'data' })).toBe(
-      `(data #>> ARRAY['k']::text[]) ASC NULLS LAST, loc ASC`,
+      `(data #>> ARRAY['k']::text[]) ASC NULLS LAST, loc ASC, memory_id ASC, id ASC`,
     );
   });
 
