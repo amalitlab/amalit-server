@@ -5,7 +5,7 @@
  * the copy-out and transfer doors (cloneMemory, transferMemoryOwnership). Seeded through a real startChat under a seed App, reshaped to the row the retired
  * no-App route wrote (#5394); every admin is a REAL user row, since a context-only role gives a false null.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { cleanDb, chatNodeByLocOrThrow } from '../../../../../shared/test/helpers.js';
@@ -17,9 +17,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { getAccessibleMemoryIds, requireMemoryWriteAccess } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { foreignIdentityScopedMemoryFilter } from '../../../../core/lib/auth/memoryOwnership.js';
 import { isUserHolding } from '../../../../core/lib/auth/userHolding.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -169,7 +166,11 @@ describe('task discovery and run-by-reference never surface a per-user chat hold
     for (const [label, c] of [...principals(), ['creator', gql('creator')] as [string, Context]]) {
       const m = createTestableMcpServer(mcpOf(c) as never);
       for (const args of [{ task: ALIAS }, { task: 'go', memory: holding.name }, { task: ALIAS, memory: `hrn:mem:${holdingUrn}` }, { task: 'private chat' }]) {
-        const text = await m.callToolText('hadron_run_task', args as never);
+        const raw = await m.callToolText('hadron_run_task', args as never);
+        // #6715: the tool's echo of the caller's own query ("No runnable task matching "<task>" in <memory>.") is not the
+        // holding. A platform admin now reads one memory here and gets that echo, which names ALIAS because the caller
+        // typed it; only the echo is removed, so the alias anywhere else still fails the check.
+        const text = raw.split(`No runnable task matching "${args.task}"`).join('No runnable task matching ""');
         expect([label, JSON.stringify(args), LEAK.test(text) || text.includes(holding.name) || text.includes(holdingId) || text.includes(holdingUrn)]).toEqual([label, JSON.stringify(args), false]);
       }
     }

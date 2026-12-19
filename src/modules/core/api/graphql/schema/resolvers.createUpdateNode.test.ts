@@ -21,10 +21,6 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 // #476 — HTML→Markdown conversion is delegated to hadrontool-pdf; mock the
 // client so these tests pin the write-seam behavior without the service.
 vi.mock('../../../lib/pdfClient.js', async (importOriginal) => ({

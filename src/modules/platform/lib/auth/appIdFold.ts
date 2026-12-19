@@ -8,12 +8,15 @@
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { personalOrgAgentTextBatch } from './personalOrgAgentInstall.js';
 import { loadAppInstallationPage } from '../appInstallations.js';
-import { participantAppIds, userOwnedTeamSpaceIdsForMember } from './appParticipation.js';
+import { participantAppIds, participantAppWhere, userOwnedTeamSpaceIdsForMember } from './appParticipation.js';
+import { isPlatformAdmin } from '../../../auth/lib/auth/platformRole.js';
 import { activeAgentInstallLicenseIds, activeAgentInstallLicenseIdsAcross, isGrantedAgentMemoryRole } from '../appAgent.js';
 import { resolveUserApps } from '../../../auth/auth/user-app-resolution.js';
 import { independentUserItemAccess } from '../../../core/lib/auth/independentUserItemAccess.js';
 import { cappedLinkLevel, type LinkCapMemory } from './agentMemoryLinkCap.js';
+import type { MembershipReads } from '../../../auth/lib/auth/liveMemberships.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
+import { isPureAppKeyShape } from '../../../auth/lib/auth/pureAppKeyShape.js';
 import { grantReadReachFor } from '../grants/readGrant.js';
 import { ownAppMemoryIds } from '../appOwnMemory.js';
 import { appTenantRowFilter, isAppScopedRowOf } from '../../../core/lib/auth/appIdTenant.js';
@@ -476,6 +479,12 @@ export async function getPrincipalAppMemoryAccess(
     sessionId?: string | null;
     impersonation?: { orgId: string } | null;
     clientId?: string | null;
+    appKeyId?: string | null;
+    sessionBindingRefused?: boolean;
+    requestSession?: { sessionId?: string; refused: boolean } | null;
+    /** #7053: set only while a GraphQL query operation executes (`liveMemberships.ts`). */
+    membershipReadsCache?: MembershipReads;
+    roles?: readonly string[] | null;
   },
 ): Promise<Map<string, string>> {
   const folds: Array<{ appId: string; map: Map<string, string> }> = [];
@@ -489,7 +498,7 @@ export async function getPrincipalAppMemoryAccess(
     ? async (candidateIds) => {
       const missing = candidateIds.filter(id => !independentLevels.has(id));
       if (missing.length > 0) {
-        const batch = independentUserItemAccess(db, principal.userId!, missing);
+        const batch = independentUserItemAccess(db, principal.userId!, missing, principal.membershipReadsCache);
         for (const id of missing) independentLevels.set(id, batch.then(levels => levels.get(id) ?? null));
       }
       const levels = await Promise.all(candidateIds.map(id => independentLevels.get(id)!));
@@ -503,7 +512,7 @@ export async function getPrincipalAppMemoryAccess(
       appId: principal.appId,
       map: await getAppMemoryAccess(db, principal.appId, {
         includeTeamSpace: !sessionIsolated,
-        includeSystemMemories: !isRunPrincipal(principal),
+        includeSystemMemories: !isRunPrincipal(principal) && !(await platformRoleAloneInSelectedApp(db, principal)),
         callerUserId: principal.userId ?? null,
         memberAdmitted: !principal.impersonation,
         // #3278 / cor:dmo:050:09: an item never admits a userless principal, including an AppRun.
@@ -539,6 +548,15 @@ export async function getPrincipalAppMemoryAccess(
   // Reuse #2233's licence/own-definition fold; its maps still pass admissibleFoldRows below.
   if (isRunPrincipal(principal) && principal.appId && !principal.sessionId && !principal.impersonation) {
     folds.push(...(await installedSystemMemoryFolds(db, [principal.appId])));
+  }
+
+  // #6690 (cor:acl:010:01, Decided D-2026-11-26-003): the key of an ORGANIZATION's App, acting for nobody and outside a
+  // session, reads the system memory of EVERY Agent installed and licensed in it, not only the first-installed one
+  // (`getAppMemoryAccess`'s primary). The one shared fold, read-only. A session-bound key, an impersonation and a run
+  // are not this shape (`isPureAppKeyShape`, a run has its own arm above; a request that names a session, refused or bound, is not this shape either, as in `personalAppKeyRead`); a key that ever held `host:operate` gains
+  // nothing (cor:agt:070:04, a revoked scope never reopens it); the key of a person's App follows another rule.
+  if (isPureAppKeyShape(principal) && !isRunPrincipal(principal) && !principal.requestSession?.refused && !principal.requestSession?.sessionId && (await keyMayReadAllInstalledDefinitions(db, principal))) {
+    folds.push(...(await installedSystemMemoryFolds(db, [principal.appId!])));
   }
 
   const admitted = await admissibleFoldRows(db, principal.userId ?? null, folds, !principal.impersonation);
@@ -637,6 +655,26 @@ async function participantTeamSpaceFolds(
 }
 
 /**
+ * #6715 (QMT A, QMX A; cor:dmo:050:13; ruling on #7039, comment 7782280237): is this a platform ADMIN/OWNER, acting as a
+ * user, whose selected App they take no part in as the person they are? The MCP pins (`hadron_start_session`'s `app`
+ * and worker bind, `adoptAppFromSession`, `adoptAppFromWorker`) admit a caller `isAppParticipant` admits, which counts
+ * the platform role as a participant of every organization's App; the role opens no Agent's instructions, so for such
+ * a caller the selected App's fold carries no system memory. Participation is the shared set
+ * ({@link participantAppWhere}: a member, an org CONTRIBUTOR or higher, a user-owned App's owner), which never reads the
+ * platform role, as {@link participantSystemMemoryFolds} judges it. Anyone without the role: false, at no cost, so no
+ * other caller's answer moves. A manager of the Agent reads its instructions through `definitionManagers` instead.
+ */
+async function platformRoleAloneInSelectedApp(
+  db: PrismaClient,
+  principal: { userId?: string | null; appId?: string | null; roles?: readonly string[] | null; impersonation?: { orgId: string } | null },
+): Promise<boolean> {
+  if (!principal.userId || !principal.appId || !isPlatformAdmin({ roles: principal.roles as Parameters<typeof isPlatformAdmin>[0]['roles'] })) return false;
+  const where = await participantAppWhere(db, principal, { includeMemberships: true });
+  if (!where) return true;
+  return !(await db.app.findFirst({ where: { AND: [where, { id: principal.appId }] }, select: { id: true } }));
+}
+
+/**
  * #2206 case 3 (cor:acl:010:01, the `system` row; Vera 6319156558): an App's participants read, through that App,
  * the system memory of EVERY Agent installed and licensed in it, read-only. {@link getAppMemoryAccess} folds only the
  * first-installed Agent (its items carry roles, and `appNodes` alone widens to every install), so a member driving a
@@ -657,6 +695,21 @@ export async function participantSystemMemoryFolds(
   if (!principal.userId || isRunPrincipal(principal)) return [];
   const ids = await participantAppIds(db, principal, { includeMemberships: true });
   return installedSystemMemoryFolds(db, ids, principal.userId);
+}
+
+/**
+ * #6690: may this pure App key read every installed Agent's definition? Only the key of an organization's live,
+ * installed App that never held `host:operate`. Judged at the database on every call, never from the auth context.
+ */
+async function keyMayReadAllInstalledDefinitions(
+  db: PrismaClient,
+  principal: { appId?: string | null; appKeyId?: string | null },
+): Promise<boolean> {
+  if (!principal.appId || !principal.appKeyId) return false; // fail closed: no key id, no way to tell a host key
+  const app = await db.app.findUnique({ where: { id: principal.appId }, select: { organizationId: true, deletedAt: true, uninstalledAt: true } });
+  if (!app || app.deletedAt || app.uninstalledAt || !app.organizationId) return false;
+  if (await db.appKeyScope.findFirst({ where: { appKeyId: principal.appKeyId, scope: 'host:operate' }, select: { id: true } })) return false;
+  return true;
 }
 
 /** #2233/#3233: one licence + own-definition policy for participant and run system-memory reads. */

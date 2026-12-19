@@ -48,13 +48,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
-
 const M = resolvers.Mutation as any;
 
 function ctx(userId?: string, appId?: string): Context {

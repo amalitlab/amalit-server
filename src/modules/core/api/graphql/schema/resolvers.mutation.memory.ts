@@ -15,6 +15,7 @@ import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 import { AmbiguousLegacyUrnError } from '../../../../../shared/lib/entityRef/errors.js';
 import { mintMemoryUrnV2 } from '../../../lib/mintMemoryUrnV2.js';
 import { isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../../../lib/derivedSlug.js';
+import { isUniqueViolationOn } from '../../../../auth/auth/userProvision.js';
 import { memoryTakenAmong } from '../../../lib/memorySlugProbes.js';
 import { generateUniqueHandle, ensureUserHandle, userHandleRoot } from '../../../../auth/lib/userHandle.js';
 import { ensureUserPrincipal } from '../../../../auth/lib/principal/mintPrincipal.js';
@@ -51,6 +52,7 @@ import {
   updateMemoryShareRole,
   MemoryShareNotFoundError,
 } from '../../../controller/operations/updateMemoryShareRole.js';
+import { ShareEndTimeNotInFutureError, parseShareEnd } from '../../../lib/memoryShareEnd.js';
 import {
   addMemoryMemberInTx,
   InvalidMemoryClassForMemberError,
@@ -145,12 +147,12 @@ import {
   withoutRequestCaches,
   MEMORY_INCLUDE,
   ORG_INCLUDE,
-  requireMemoryMemberOwner,
+  requireMemoryMemberManager,
   requireMemoryMemberOwnerOrSelf,
   requireMemorySharePrincipal,
   isMemorySharePrincipal,
   memoryShareForbidden,
-  isMemoryMemberOwner,
+  isMemoryMemberManager,
   memoryMemberForbidden,
   resolveMemoryRefForMemberGate,
   resolveMemoryRefConcealed,
@@ -1079,6 +1081,7 @@ export const memoryMutations = {
       // the alias map a single memory rename orphaned every published node URN
       // beneath it — the platform's most-cited identifier, and the one this
       // project's own docs, specs and chat archives are written in.
+      const repairs = new PendingEdgeCountRepairs(); // #6474: a takeover removes the pending rows aimed at the tombstone; counts are repaired after commit
       const updated = await ctx.db.$transaction(async (tx) => {
         // Organization rename holds this row before cascading to memories. Take it first and
         // compose from its settled root under the lock, so neither order can restore an old root.
@@ -1086,7 +1089,8 @@ export const memoryMutations = {
         if (newSlug !== undefined && memory.organizationId) {
           const [org] = await tx.$queryRaw<Array<{ urn: string }>>`
             SELECT urn FROM organizations WHERE id = ${memory.organizationId} FOR SHARE`;
-          if (!org) throw new GraphQLError('Memory ownership changed during update; retry.', { extensions: { code: 'CONFLICT' } });
+          // Only a hard-deleted row is missing here: an ownership change or a soft delete leaves the organization row.
+          if (!org) throw new GraphQLError('The memory\'s organization no longer exists; retry.', { extensions: { code: 'CONFLICT' } });
           newUrn = `${org.urn}:${newSlug}`;
         }
         // Lock and RE-READ the urn inside the transaction (PR #1080 review,
@@ -1132,6 +1136,22 @@ export const memoryMutations = {
         // concurrent attach and log creation cannot both succeed. #6153: the
         // module that holds such a memory answers, through `core`'s register.
         if (source != null) await assertMemoryMayBeReconfigured(tx, id, 'git-mirror');
+        if (newUrn !== undefined && newUrn !== lockedRow?.urn) {
+          // #2822 (QIH = A, hrn:node:hadronmemory.com:specs:cor:dmo:010:04): a rename takes over the address of a soft-deleted
+          // memory exactly as create, clone and move do (same predicate, same authority, same #1468 refusal for a held
+          // corpus); a live holder, or another user's personal tombstone, is one CONFLICT. Under the memory's row lock and
+          // inside the rename's transaction, so the takeover and the rename commit or roll back together.
+          const holder = await tx.memory.findUnique({ where: { urn: newUrn } });
+          if (holder && holder.id !== id) {
+            if (holder.deletedAt && tombstoneReclaimableBy(holder, ctx.userId)) {
+              // Reusing an org-owned memory's address takes memory.create there (hadron-internal#78), as createMemory does. Load-bearing: the manage gate admits an org-anchored personal or private memory's own user with no organization membership check, so a user who is not in the org, or only a READER, reaches this line (#2822 security review).
+              if (holder.userId === null) await requireOrgAction(txCtx, memory.organizationId!, 'memory.create');
+              await reclaimTombstonedMemory(tx, holder.id, [ctx.userId], repairs);
+            } else {
+              throw new GraphQLError(`A memory with URN "${newUrn}" already exists`, { extensions: { code: 'CONFLICT' } });
+            }
+          }
+        }
         if (newUrn !== undefined) {
           await recordUrnRename(tx, {
             entityType: 'MEMORY',
@@ -1188,6 +1208,12 @@ export const memoryMutations = {
           ...(maxRevCount != null ? { maxRevCount } : {}),
         },
         include: MEMORY_INCLUDE,
+        }).catch((e: unknown) => {
+          // A holder that committed after the read above: the same refusal as the pre-check (#2822, as #6081 for create).
+          if (newUrn !== undefined && isUrnUniqueViolationOf(e, ['Memory'])) {
+            throw new GraphQLError(`A memory with URN "${newUrn}" already exists`, { extensions: { code: 'CONFLICT' } });
+          }
+          throw e;
         });
         // #1349 (@codex, PR #1357) — inside the SAME transaction as the
         // visibility write, so a memory can never be non-PUBLIC while the
@@ -1208,6 +1234,7 @@ export const memoryMutations = {
         }
         return row;
       });
+      await repairs.run(ctx.db);
 
       // 033 — react to vector-index config changes (FR-004/FR-008/FR-026):
       const nowEnabled = updated.vectorIndexEnabled;
@@ -1859,6 +1886,14 @@ export const memoryMutations = {
         (tx) => tx.memorySubscription.create({
           data: { id: generateId(), memoryId: resolvedMemoryId, organizationId: resolvedOrgId, role: role as Role, createdBy: ctx.userId ?? ctx.clientId ?? null },
           include: { memory: { include: MEMORY_INCLUDE }, organization: { include: ORG_INCLUDE } },
+        }).catch((e: unknown) => {
+          // #2822 (QII = A, hrn:node:hadronmemory.com:specs:cor:dmo:060:09): a repeat subscribe is refused, nothing written and
+          // the first subscription's role unchanged; a role change is updateMemorySubscription. Judged after every gate
+          // above, so only an ADMIN of the subscribing org who can open the memory learns the subscription exists.
+          if (isUniqueViolationOn(e, ['memory_id', 'organization_id', 'memory_subscriptions_memory_id_organization_id_key'])) {
+            throw new GraphQLError('This organization is already subscribed to this memory.', { extensions: { code: 'CONFLICT' } });
+          }
+          throw e;
         }),
       );
     },
@@ -2695,7 +2730,8 @@ export const memoryMutations = {
         memoryRef,
         granteeRef,
         role,
-      }: { memoryRef: string; granteeRef: string; role: MemoryShareRoleType },
+        endsAt,
+      }: { memoryRef: string; granteeRef: string; role: MemoryShareRoleType; endsAt?: Date | null },
       ctx: Context,
     ) => {
       requireCallerIdentity(ctx);
@@ -2721,6 +2757,7 @@ export const memoryMutations = {
             memoryId,
             granteeId: resolvedGranteeId,
             role,
+            endsAt: parseShareEnd(endsAt),
             actorId: ctx.userId!,
           }),
           {
@@ -2745,6 +2782,7 @@ export const memoryMutations = {
             extensions: { code: (e as Error).name },
           });
         }
+        if (e instanceof ShareEndTimeNotInFutureError) throw new GraphQLError(e.message, { extensions: { code: 'BAD_USER_INPUT' } });
         throw e;
       }
     },
@@ -2857,7 +2895,8 @@ export const memoryMutations = {
         memoryRef,
         granteeRef,
         role,
-      }: { memoryRef: string; granteeRef: string; role: MemoryShareRoleType },
+        endsAt,
+      }: { memoryRef: string; granteeRef: string; role: MemoryShareRoleType; endsAt?: Date | null },
       ctx: Context,
     ) => {
       requireCallerIdentity(ctx);
@@ -2881,6 +2920,7 @@ export const memoryMutations = {
             memoryId,
             granteeId: resolvedGranteeId,
             role,
+            endsAt: parseShareEnd(endsAt),
             actorId: ctx.userId!,
           }),
           {
@@ -2894,6 +2934,7 @@ export const memoryMutations = {
         );
         return { memoryShare };
       } catch (e: unknown) {
+        if (e instanceof ShareEndTimeNotInFutureError) throw new GraphQLError(e.message, { extensions: { code: 'BAD_USER_INPUT' } });
         if (e instanceof MemoryShareNotFoundError) {
           throw new GraphQLError(e.message, {
             extensions: { code: e.name },
@@ -2904,7 +2945,7 @@ export const memoryMutations = {
     },
 
     // 023-app-shape US4 — add a team member to a group-class memory.
-    // Caller MUST be an existing owner of the memory.
+    // Caller MUST be an owner member of the memory, or (#801) an organization OWNER while it has no owner member.
     addMemoryMember: async (
       _: unknown,
       {
@@ -2930,12 +2971,12 @@ export const memoryMutations = {
       // caller gets FORBIDDEN and can't use NOT_FOUND to enumerate memories or
       // users (mirrors createMemoryShare; #816 review).
       const resolvedMemoryId = await resolveMemoryRefForMemberGate(ctx, memoryRef);
-      await requireMemoryMemberOwner(ctx, resolvedMemoryId);
+      await requireMemoryMemberManager(ctx, resolvedMemoryId);
       const resolvedUserId = await resolveRequiredUserRef(ctx.db, userRef);
       try {
         const memoryMember = await retryOnSerializationFailure(() => withAuthorizedMemoryTx(
           ctx, resolvedMemoryId, [{ kind: 'user', id: resolvedUserId }],
-          (txCtx) => requireMemoryMemberOwner(txCtx, resolvedMemoryId),
+          (txCtx) => requireMemoryMemberManager(txCtx, resolvedMemoryId),
           (tx) => addMemoryMemberInTx(tx, {
             memoryId: resolvedMemoryId, userId: resolvedUserId, role, actorId: ctx.userId!,
           }),
@@ -2997,12 +3038,12 @@ export const memoryMutations = {
       // oracle) + owner-gate FIRST, then resolve the user (auth before
       // revealing user existence — #816 review).
       const resolvedMemoryId = await resolveMemoryRefForMemberGate(ctx, memoryRef);
-      await requireMemoryMemberOwner(ctx, resolvedMemoryId);
+      await requireMemoryMemberManager(ctx, resolvedMemoryId);
       const resolvedUserId = await resolveRequiredUserRef(ctx.db, userRef);
       try {
         const memoryMember = await retryOnSerializationFailure(() => withAuthorizedMemoryTx(
           ctx, resolvedMemoryId, [{ kind: 'user', id: resolvedUserId }],
-          (txCtx) => requireMemoryMemberOwner(txCtx, resolvedMemoryId),
+          (txCtx) => requireMemoryMemberManager(txCtx, resolvedMemoryId),
           (tx) => updateMemoryMemberRoleInTx(tx, {
             memoryId: resolvedMemoryId, userId: resolvedUserId, role, actorId: ctx.userId!,
           }),
@@ -3060,7 +3101,7 @@ export const memoryMutations = {
       // indistinguishable from a real user they can't act on.
       const resolvedMemoryId = await resolveMemoryRefForMemberGate(ctx, memoryRef);
       let resolvedUserId: string;
-      if (await isMemoryMemberOwner(ctx, resolvedMemoryId)) {
+      if (await isMemoryMemberManager(ctx, resolvedMemoryId)) {
         resolvedUserId = await resolveRequiredUserRef(ctx.db, userRef);
       } else {
         resolvedUserId = await resolveSelfUserRefForMemberGate(ctx, userRef);

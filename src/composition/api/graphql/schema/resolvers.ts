@@ -35,6 +35,7 @@ const auth = moduleManifests.auth.graphql.resolvers;
 
 import { nodeAuthoringCheckQueries } from '../../../../modules/core/api/graphql/schema/resolvers.nodeAuthoringCheck.js';
 import { nodeQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.node.js';
+import { matchPathsQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.matchPaths.js';
 import { recoveryQueries, recoveryMutations, recoveryFieldResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.recovery.js';
 import { skillQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.skill.js';
 import { edgeQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.edge.js';
@@ -45,6 +46,7 @@ import { effectiveAccessQueries } from '../../../../modules/platform/api/graphql
 import { globalSearchQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.globalSearch.js';
 import { agentQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.agent.js';
 import { appQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.app.js';
+import { serverInfoQueries } from './resolvers.serverInfo.js';
 import { chatQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.chat.js';
 import { sessionQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.session.js';
 import { sessionRecoveryMutations, sessionRecoveryQueries } from '../../../../modules/team/api/graphql/schema/resolvers.sessionRecovery5532.js';
@@ -106,7 +108,7 @@ import { hostOperationMutations, hostOperationQueries, hostOperationFieldResolve
 import { sessionRestartMutations } from '../../../../modules/team/api/graphql/schema/resolvers.sessionRestart4855.js';
 import { hostSweepRunMutations, hostSweepRunQueries } from '../../../../modules/team/api/graphql/schema/resolvers.hostSweepRuns.js';
 import { desiredStateMutations, desiredStateQueries, desiredStateWorkerFields } from '../../../../modules/team/api/graphql/schema/resolvers.desiredState.js';
-import { accountLoginMutations } from '../../../../modules/team/api/graphql/schema/resolvers.accountLogin.js';
+import { accountLoginMutations, accountLoginQueries } from '../../../../modules/team/api/graphql/schema/resolvers.accountLogin.js';
 import { hostAssignmentMutations, hostAssignmentQueries, hostAssignmentFieldResolvers } from '../../../../modules/team/api/graphql/schema/resolvers.hostAssignment.js';
 import { agentTeamHostMutations, agentTeamHostQueries } from '../../../../modules/team/api/graphql/schema/resolvers.agentTeamHost.js';
 import {
@@ -234,9 +236,11 @@ export const resolvers = {
   MemoryConfigTemplateRule: memoryConfigTemplateFieldResolvers.MemoryConfigTemplateRule,
   Query: {
     ...auth.Query,
+    ...accountLoginQueries,
     ...chatbotAiConfigQueries,
     ...recoveryQueries,
     ...nodeQueries,
+    ...matchPathsQueries,
     ...runNodeQueries,
     ...compiledPromptQueries,
     ...nodeAuthoringCheckQueries,
@@ -261,6 +265,7 @@ export const resolvers = {
     ...agentQueries,
     ...agentServedBootPromptQueries,
     ...orgBootPromptSigningQueries,
+    ...serverInfoQueries,
     ...appQueries,
     ...appKeyScopeQueries,
     ...chatQueries,

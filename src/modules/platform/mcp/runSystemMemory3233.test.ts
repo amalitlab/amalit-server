@@ -1,5 +1,5 @@
 /** #3233: runs reuse the installed/licensed own-definition fold, not install order or the user's participation. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../test/appWithKey.js';
@@ -9,9 +9,8 @@ import { canReadMemory, canWriteToMemory } from '../../core/mcp/access-control.j
 import { getPrincipalAppMemoryAccess } from '../lib/auth/appIdFold.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { getAccessibleMemoryIds } from '../../core/api/graphql/schema/resolvers.helpers.js';
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
-let org: { id: string }; let app: { id: string }; let member: { id: string }; let admin: { id: string };
+let org: { id: string }; let app: { id: string }; let appKey: { id: string }; let member: { id: string }; let admin: { id: string };
 let agents: Array<{ id: string; systemMemoryId: string }>;
 const makeUser = () => db.user.create({ data: { id: generateId(), handle: `run-${generateId().toLowerCase()}`, roles: ['READER'] } });
 const ctx = (userId: string) => ({ db, userId, roles: ['READER'] }) as unknown as Context;
@@ -23,7 +22,7 @@ beforeEach(async () => {
   await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
   agents = [];
   for (const name of ['First', 'Second']) agents.push(await M.createAgent({}, { orgRef: org.id, name }, ctx(admin.id)));
-  ({ app } = await createDbAppWithKey(db, 'run-fold', org.id));
+  ({ app, appKey } = await createDbAppWithKey(db, 'run-fold', org.id));
   for (const [i, a] of agents.entries()) await db.appAgent.create({ data: { appId: app.id, agentId: a.id, createdAt: new Date(1700000000000 + i * 1000) } });
   await createDbAppMember(db, app.id, member.id, 'member');
 });
@@ -103,9 +102,9 @@ describe.each([false, true])('#3233 run on-behalf-of=%s', onBehalf => {
     const item = await db.memory.create({ data: { class: 'knowledge', name: 'second item', urn: `item-${generateId().toLowerCase()}:second`, organizationId: org.id, appId: app.id } });
     await db.agentMemoryItem.create({ data: { agentId: a.id, memoryId: item.id, role: 'read-write' } });
     expect((await getPrincipalAppMemoryAccess(db, run(onBehalf))).has(item.id)).toBe(false);
-    for (const auth of [{ appId: app.id, roles: [], clientId: 'app' }, { appId: app.id, sessionId: generateId(), roles: [], clientId: 'app' }] as AuthContext[]) {
-      expect(await canReadMemory(db, auth, a.systemMemoryId)).toBe(false);
-    }
+    // #6690: an organization App's key reads every installed licensed Agent's system memory; a session-bound key does not.
+    expect(await canReadMemory(db, { appId: app.id, appKeyId: appKey.id, roles: [], clientId: 'app' } as AuthContext, a.systemMemoryId)).toBe(true);
+    expect(await canReadMemory(db, { appId: app.id, sessionId: generateId(), roles: [], clientId: 'app' } as AuthContext, a.systemMemoryId)).toBe(false);
     expect(await canReadMemory(db, { userId: member.id, roles: [], clientId: `user:${member.id}` } as AuthContext, a.systemMemoryId)).toBe(true);
   });
 });

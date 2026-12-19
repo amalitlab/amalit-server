@@ -16,8 +16,6 @@ import { chatbotContainerLocs, missingChatbotContainers } from '../../../lib/cha
 import { pickEntryConversation, topLevelConversations } from '../../../../platform/lib/chatConversationOrder.js';
 import { reloadOwnerDefaultLimitsForTests } from '../../../../auth/lib/ownerLimits/defaults.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const ORG = 'org-5390';

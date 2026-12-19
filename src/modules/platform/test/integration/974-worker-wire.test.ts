@@ -9,7 +9,7 @@
  * CLIENT sees it.
  */
 
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createServer } from '../../../../composition/server.js';
@@ -19,13 +19,6 @@ import { signJwt } from '../../../auth/auth/jwt.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { serveAgentBootPrompt } from '../servedBootPrompt.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 const M = resolvers.Mutation as any;
 
@@ -181,7 +174,8 @@ describe('the Worker surface on the wire (#974)', () => {
     expect(worker.memoryId).toBeTruthy();
     expect(worker.retiredAt).toBeNull();
     // The resolved prompt: the served template, bound.
-    expect(worker.prompt).toBe('You are Zoe, a backend-engineer.');
+    // #1620: the briefing always ends with the working-memory line (pinned in resolvers.workerMemory1620.test.ts).
+    expect(worker.prompt.replace(/\n\n## Working memory\n[^\n]*$/, '')).toBe('You are Zoe, a backend-engineer.');
     expect(worker.agent?.id).toBe(roleAgent.id);
     expect(worker.app?.id).toBe(app.id);
     zoeId = worker.id;

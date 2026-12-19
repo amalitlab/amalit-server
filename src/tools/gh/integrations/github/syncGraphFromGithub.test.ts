@@ -22,6 +22,7 @@ import { withMirrorCheckout } from './gitMirrorCheckout.js';
 import { mirrorCheckoutLockKey } from './mirrorCheckoutLock.js';
 import { Client } from 'pg';
 import * as fsLoader from '../localFs/loadGraphFromFs.js';
+import { INTERNAL_SYNC_FAILURE } from './syncErrorText.js';
 
 // The durable DTO must describe the actual source decisions, without row IDs.
 async function expectDurableEntry(memoryId: string, entry: Record<string, unknown>, forbiddenId?: string, outcome: 'partial' | 'unknown' = 'partial') {
@@ -1300,9 +1301,9 @@ describe('syncGraphFromGithub', () => {
     mkdirSync(targetDir, { recursive: true });
     writeNodeFiles(targetDir, { id: targetId, name: 'target' });
 
-    await expect(syncGraphFromGithub(makeGraph())).resolves.toMatchObject({
-      error: expect.stringContaining('already occupied'),
-    });
+    // #2808 (coordinator ruling): the pending-edge promotion error names ids that may belong to another memory, so it is
+    // stored and returned as fixed text; the log line keeps the detail.
+    await expect(syncGraphFromGithub(makeGraph())).resolves.toMatchObject({ error: INTERNAL_SYNC_FAILURE, fault: true });
     expect(await db.pendingEdge.findUnique({ where: { id: pending.id } })).toMatchObject({
       description: '', data: { weight: 3 },
     });

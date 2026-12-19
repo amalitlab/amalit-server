@@ -23,10 +23,6 @@ import { resetEmbeddingClientForTests, setEmbeddingClientForTests } from '../../
 import { embedNode } from '../../../jobs/embedNodes.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 const DIM = 768;
 // "far" text embeds off the query axis, so every plain node outranks it.
 const stub: EmbeddingClient = {
@@ -62,7 +58,7 @@ async function mk(loc: string, nodeType: string, extra: Record<string, unknown> 
 
 beforeEach(async () => {
   await cleanDb(db);
-  const { org, graph } = await createDbOrgAndGraph(db, { orgName: 'nt-org', graphName: 'nt/graph' });
+  const { org, graph } = await createDbOrgAndGraph(db, { orgName: 'nt-org', graphName: 'nt/graph', visibility: 'ORGANIZATION' });
   orgId = org.id;
   memoryId = graph.id;
   await mk('n.info', 'info');

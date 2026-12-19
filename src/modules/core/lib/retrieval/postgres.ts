@@ -48,6 +48,8 @@ function filterClause(f: NodeSqlFilter | undefined, bind: (v: unknown) => string
   // #5412 section 5: the branch arm first, so every leg (lexical, regex, browse, counts, vector) carries it.
   const branch = branchSqlClause(flt.branches, bind);
   if (branch) parts.push(branch);
+  // #1885: and what the effective memory leaves out of its bases, on every leg too.
+  if (flt.excludeNodeIds?.length) parts.push(`id <> ALL(${bind([...flt.excludeNodeIds])}::text[])`);
   if (flt.tombstoneMemoryIds !== undefined) {
     parts.push(`(deleted_at IS NULL OR (node_type <> 'comment' AND memory_id = ANY(${bind(flt.tombstoneMemoryIds)}::text[])))`);
   }

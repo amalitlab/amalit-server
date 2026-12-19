@@ -123,6 +123,8 @@ export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
   'Query.specUnresolvedReferencesPage',
   // #2817 (cor:api:120:04): the legacy list clamps through pageArgs too; pinned in resolvers.usageEventsScope2817.test.ts.
   'Query.usageEvents',
+  // #6784: pageArgs on the group-memory member list; pinned in resolvers.memoryMembers6784.test.ts (limit 0, offset walk).
+  'Query.memoryMembers',
 ]);
 
 /**

@@ -22,9 +22,6 @@ beforeAll(() => { graphsPath = mkdtempSync(join(process.env.GRAPHS_PATH!, 'rootl
 beforeEach(() => { rmSync(graphsPath, { recursive: true, force: true }); mkdirSync(graphsPath); });
 afterAll(() => rmSync(graphsPath, { recursive: true, force: true }));
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 afterEach(() => vi.restoreAllMocks());
 
 const M = resolvers.Mutation as any;

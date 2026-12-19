@@ -7,7 +7,7 @@ import { appendAppActionEvent } from '../../../lib/agentTasks/events.js';
 import { escapePrismaLikePattern } from '../../../../core/lib/literalLocPrefix.js';
 import { requireAppActionCode } from '../../../../team/lib/actionRegister/appCode.js';
 import { resolveActionAnswer } from '../../../../team/lib/actionRegister/answer.js';
-import { runMayReadTeam } from '../../../lib/auth/runTeamRead.js';
+import { runMayReadTeam } from '../../../../platform/lib/auth/runTeamRead.js';
 import { retryOnSerializationFailure } from '../../../../../shared/lib/serializableRetry.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { finishFindings, countFindings, type TaskFinding } from '../../../lib/agentTasks/findings.js';
@@ -96,7 +96,7 @@ import {
 import { GraphQLError } from 'graphql';
 import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
 import { lockWakeBudget } from '../../../../team/lib/tickers/dueWakes.js';
-import { tickBatch } from '../../../../team/api/graphql/schema/tickBatch.js';
+import { tickBatch } from '../../../../core/api/graphql/schema/tickBatch.js';
 import { type Context, withoutRequestCaches, pageArgs, pageEnvelope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
 import { createHash } from 'node:crypto';
@@ -113,9 +113,9 @@ import { parseTaskHandle, composeTaskHandle, handleDepth, MAX_HANDLE_DEPTH, MAX_
 import { UrnParseError, UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 import { composeAppEventUrn } from '../../../../platform/lib/entityRef/appEventRef.js';
 import { ensureProjectZero, PROJECT_ZERO_HANDLE, rootTaskWhere } from '../../../lib/agentTasks/projectZero.js';
-import { resolveWorkerRef as resolveWorkerRefId } from '../../../../platform/lib/entityRef/workerRef.js';
+import { resolveWorkerRef as resolveWorkerRefId, resolveWorkerRefsInApp } from '../../../../platform/lib/entityRef/workerRef.js';
 import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
-import { resolveWorkerIdByName } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
+import { resolveWorkerIdByName, resolveWorkerIdsByName } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { managesApp, type AppManagerAct } from '../../../../platform/lib/auth/appManagement.js';
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
@@ -225,18 +225,36 @@ const TASK_TEXT_FILTER_MAX = 200;
 export const badInput = (message: string): GraphQLError => taskError('BAD_USER_INPUT', message);
 /** #6207: a waiting mark's reason, trimmed (chk_agent_tasks_waiting_mark). */
 const TASK_WAITING_REASON_MAX = 2000;
+
+/** #6207 / #6591: judge `setAgentTaskWaiting`'s `reason` and `until` (trimmed text, parsed end or null); a bad one is BAD_USER_INPUT. */
+function taskWaitingInput(reason: unknown, until: Date | string | null | undefined): { text: string; askedUntil: Date | null } {
+  const text = typeof reason === 'string' ? reason.trim() : '';
+  if (text.length < 1 || text.length > TASK_WAITING_REASON_MAX) {
+    throw badInput(`reason is required: 1 to ${TASK_WAITING_REASON_MAX} characters, not blank.`);
+  }
+  // #6346 BLIND F4: a NUL (or a lone surrogate) cannot be stored in TEXT; refuse it as input, not as a storage error.
+  if (hasUnstorableJsonText(text)) throw badInput('reason holds a character that cannot be stored (NUL or a lone surrogate).');
+  const askedUntil = until == null ? null : new Date(until);
+  if (askedUntil && Number.isNaN(askedUntil.getTime())) throw badInput('until is not a valid time.');
+  return { text, askedUntil };
+}
 /** #6207: the task's waiting mark is set and its end has not passed (the evaluator's own reading, stall.ts). */
 const waitingInEffect = (t: Pick<TaskRow, 'waitingReason' | 'waitingUntil'>): boolean => waitingMarkInEffect(t, new Date());
 /**
  * #6207 (cor:agt:050:15, QEC B; #6346 BLIND F3): a lifecycle write that ends a started task's waiting mark (a finish, a
- * cancel, a hand-back, a reassignment, the platform's finish-with-child) clears it in its own update, stamped with that
- * write's instant ({@link waitingEndData}), and records one `task.waiting.cleared` naming that write's actor and cause, in
+ * cancel, a hand-back, a reassignment, the platform's finish-with-child) clears it in its own update, stamped with when
+ * the wait ended ({@link waitingEndData}), and records one `task.waiting.cleared` naming that write's actor and cause, in
  * the same transaction ({@link recordWaitingEnded}). `task` is the row read under the task's lock, so a mark set or cleared
  * concurrently is serialized with this write. trg_agent_tasks_waiting_mark_end stays as the fallback for a writer that does
  * not know the columns (the previous image); it records no event.
+ *
+ * The columns that end a waiting mark at `at`: `waitingEndedAt` is `at`, or the mark's own end if that had already passed.
+ * A wait that is over cannot end a second time, so a late clear never restarts the no-progress window (#6590; QEC B).
  */
-const waitingEndData = (task: Pick<TaskRow, 'waitingReason'>, at: Date) =>
-  task.waitingReason != null ? { waitingReason: null, waitingUntil: null, waitingEndedAt: at } : {};
+const waitingEndData = (task: Pick<TaskRow, 'waitingReason' | 'waitingUntil'>, at: Date) =>
+  task.waitingReason != null
+    ? { waitingReason: null, waitingUntil: null, waitingEndedAt: task.waitingUntil && task.waitingUntil < at ? task.waitingUntil : at }
+    : {};
 async function recordWaitingEnded(
   tx: Prisma.TransactionClient,
   task: Pick<TaskRow, 'id' | 'waitingReason'>,
@@ -1010,6 +1028,17 @@ export async function resolveTaskWorkerId(ctx: Context, appId: string, ref: stri
     }
   }
   return resolveWorkerIdByName(ctx.db, appId, ref);
+}
+
+/**
+ * #7063 — {@link resolveTaskWorkerId} for a batch, in a fixed number of queries when its URNs name one App. Every reference
+ * has an entry, in the order given. It answers for workers of `appId` only: another App's worker is null, like an absent one.
+ */
+export async function resolveTaskWorkerIds(ctx: Context, appId: string, refs: readonly string[]): Promise<Map<string, string | null>> {
+  const isRef = (ref: string) => isId(ref) || ref.startsWith('hrn:');
+  const byRef = await resolveWorkerRefsInApp(ctx.db, appId, refs.filter(isRef));
+  const byName = await resolveWorkerIdsByName(ctx.db, appId, refs.filter((ref) => !isRef(ref)));
+  return new Map(refs.map((ref) => [ref, byRef.get(ref) ?? byName.get(ref) ?? null]));
 }
 
 function partyColumns(prefix: 'owner' | 'assignee' | 'creator', p: TaskParty | null) {
@@ -2886,14 +2915,12 @@ export const agentTaskMutations = {
     { taskRef, reason, until }: { taskRef: string; reason: string; until?: Date | string | null },
     ctx: Context,
   ) => {
-    const text = typeof reason === 'string' ? reason.trim() : '';
-    if (text.length < 1 || text.length > TASK_WAITING_REASON_MAX) {
-      throw badInput(`reason is required: 1 to ${TASK_WAITING_REASON_MAX} characters, not blank.`);
-    }
-    // #6346 BLIND F4: a NUL (or a lone surrogate) cannot be stored in TEXT; refuse it as input, not as a storage error.
-    if (hasUnstorableJsonText(text)) throw badInput('reason holds a character that cannot be stored (NUL or a lone surrogate).');
-    const askedUntil = until == null ? null : new Date(until);
-    if (askedUntil && Number.isNaN(askedUntil.getTime())) throw badInput('until is not a valid time.');
+    // #6591 (cor:agt:070:07): the input refusal comes before `mutateTask`, where a host key's refused write is recorded, so it is
+    // recorded here (the code only, never the reason text); a refusal never reaches `mutateTask`, so one call stays one row.
+    const key = appKeyCaller(ctx);
+    const { text, askedUntil } = key
+      ? await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', async () => taskWaitingInput(reason, until), null)
+      : taskWaitingInput(reason, until);
     return mutateTask(ctx, taskRef, async (tx, task, actor, app, txCtx) => {
       if (!isAssignee(actor, task) && !(await mayDirectTask(tx, txCtx, app, actor, task))) {
         throw taskError('TASK_NOT_OWNER', "Only the task's assignee, or whoever may assign it, marks it waiting.", { taskId: task.id });
@@ -2924,7 +2951,8 @@ export const agentTaskMutations = {
 
   /**
    * #6207: clear a task's waiting mark: the same setters as {@link setAgentTaskWaiting}. The no-progress window then counts
-   * from this instant (`waitingEndedAt`, acceptance 3), even when the mark's own end had already passed (#6346 BLIND F2).
+   * from this instant (`waitingEndedAt`, acceptance 3), or still from the mark's own end if that had already passed (#6590,
+   * scenario S8): the clear is then no new end. A late clear by the assignee itself counts as its activity (cor:agt:050:12).
    * Idempotent: a clear of an unmarked task changes nothing and writes no event; otherwise one `task.waiting.cleared` event
    * naming the actor. Two clears serialize on the task's row lock (mutateTask), so only the first writes an event.
    */

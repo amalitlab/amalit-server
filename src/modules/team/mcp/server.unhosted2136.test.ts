@@ -16,7 +16,6 @@ import { lockAuthorityAnchors } from '../../auth/lib/auth/authorityAnchors.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 let server: Server, base: string, appId: string, orgId: string, managerId: string;
 let hosted: string, unhosted: string, rawKey: string, bareId: string, hostKeyId: string;
 let hostRawKey: string;

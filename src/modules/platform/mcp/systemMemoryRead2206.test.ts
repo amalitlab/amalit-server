@@ -3,7 +3,7 @@
  * licensed in the App, read-only, not only the first-installed one (cor:acl:010:01, Vera 6319156558). Nothing else
  * widens: no write, no item memories, no App-key reach (#3233 adds the run-only App fold), no unlicensed or uninstalled Agent.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../test/appWithKey.js';
@@ -14,12 +14,11 @@ import { resolvers, type Context } from '../../../composition/api/graphql/schema
 import { getAccessibleMemoryIds } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { systemMemoryReadGrants } from '../lib/auth/systemMemoryRead.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 type User = { id: string };
 let org: { id: string };
 let app: { id: string };
+let appKey: { id: string };
 let admin: User, member: User, contributor: User, reader: User, outsider: User;
 let primary: { id: string; systemMemoryId: string };
 let second: { id: string; systemMemoryId: string };
@@ -42,7 +41,7 @@ beforeEach(async () => {
   const b = await M.createAgent({}, { orgRef: org.id, name: 'Second' }, ctx);
   primary = { id: a.id, systemMemoryId: a.systemMemoryId };
   second = { id: b.id, systemMemoryId: b.systemMemoryId };
-  ({ app } = await createDbAppWithKey(db, 'sr-app', org.id));
+  ({ app, appKey } = await createDbAppWithKey(db, 'sr-app', org.id));
   await createDbAppAgent(db, app.id, primary.id);
   await createDbAppAgent(db, app.id, second.id);
   await createDbAppMember(db, app.id, member.id, 'member');
@@ -69,13 +68,13 @@ describe('#2206 case 3: the App participant read fold', () => {
     expect(await systemMemoryReadGrants(db, { userId: reader.id, roles: ['READER'] }, second.systemMemoryId)).toEqual([]);
   });
 
-  it('no reach for non-participants or App keys; runs read definitions only through their App (#3233)', async () => {
+  it('no reach for non-participants; an App key reads the system memory of an installed licensed Agent (#6690); runs read definitions only through their App (#3233)', async () => {
     for (const who of [reader, outsider]) expect(await canReadMemory(db, authOf(who.id), second.systemMemoryId)).toBe(false);
     const run = { userId: member.id, appId: app.id, roles: [], clientId: `run:${generateId()}` } as AuthContext;
     expect(await canReadMemory(db, run, second.systemMemoryId)).toBe(true);
     expect(await canWriteToMemory(db, run, second.systemMemoryId)).toBe(false);
-    const appKey = { appId: app.id, roles: [], clientId: 'app' } as AuthContext;
-    expect(await canReadMemory(db, appKey, second.systemMemoryId)).toBe(false);
+    const keyCtx = { appId: app.id, appKeyId: appKey.id, roles: [], clientId: 'app' } as AuthContext;
+    expect(await canReadMemory(db, keyCtx, second.systemMemoryId)).toBe(true);
     const contributorItem = await canReadMemory(db, authOf(contributor.id), item.id);
     expect(contributorItem).toBe(false);
   });

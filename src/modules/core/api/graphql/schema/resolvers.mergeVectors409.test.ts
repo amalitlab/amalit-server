@@ -10,7 +10,6 @@ import { upsertAbstractVector, upsertChunkVectors, vectorSearchChunks, vectorSea
 import { embedNode } from '../../../jobs/embedNodes.js';
 import { setEmbeddingClientForTests, resetEmbeddingClientForTests } from '../../../lib/embedding/index.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const q = [1, ...new Array(767).fill(0)];
 let source: { id: string }; let target: { id: string }; let actorId: string; let readerId: string;
 const oldStamp = new Date('2026-01-01T00:00:00.000Z');

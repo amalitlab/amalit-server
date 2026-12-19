@@ -13,7 +13,6 @@ vi.mock('../../core/integrations/objectstore/index.js', () => ({
   putObject: vi.fn().mockResolvedValue(undefined),
   deleteObject: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 import { db } from '../../../shared/integrations/db/client.js';
@@ -37,7 +36,7 @@ import { hadronRecordContentValidation } from '../lib/runner/tools/contentValida
 import { hadronSendSms } from '../lib/runner/tools/smsTools.js';
 import { hadronSendEmail } from '../lib/runner/tools/emailTools.js';
 import { webPollStart, webPollCancel, webPollList } from '../lib/runner/tools/webPollTools.js';
-import { githubIssueSnapshot } from '../../../tools/gh/lib/runner/tools/githubTools.js';
+import { githubIssueSnapshot } from '../../../composition/lib/runner/tools/githubTools.js';
 import { hadronTeamSnapshot } from '../../proj/lib/runner/tools/teamSnapshotTools.js';
 import { billableAccountOfRun } from '../../billing/lib/metering/billableAccount.js';
 import { hasAppRelationship } from '../lib/auth/appRelationship.js';

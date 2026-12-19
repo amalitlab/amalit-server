@@ -14,9 +14,6 @@ import { formatGraphQLError } from '../../../../../composition/api/graphql/forma
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
-
 const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
 let orgId: string;
 let appId: string;

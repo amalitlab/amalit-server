@@ -14,6 +14,7 @@ import {
 } from '../../../lib/userHandle.js';
 import { runOwnerRootRenamed } from '../../../lib/hooks/ownerRoot.js';
 import { mergeUsers } from '../../../controller/operations/mergeUsers.js';
+import { isEmailSenderConfigured, sendContactFormMessage } from '../../../auth/email.js';
 import { beginUserMergeConsent, approveUserMergeConsent } from '../../../lib/userMergeConsent.js';
 import {
   deleteUserAccount,
@@ -37,6 +38,7 @@ import {
 } from '../../../../../generated/prisma/index.js';
 import type { AuthRequest } from '../../../lib/auth/authRequest.js';
 import { isPlatformAdmin, requireRole } from '../../../lib/auth/platformRole.js';
+import { orgRoleAtLeast } from '../../../lib/auth/orgRole.js';
 import { requireOrgRole } from '../../../lib/auth/requireOrgRole.js';
 import { resolveRequiredOrgRef, resolveRequiredUserRef } from './refArgs.js';
 import { ORG_OWN_INCLUDE } from './orgInclude.js';
@@ -50,6 +52,17 @@ import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 import { assertInviteLimits, inviteExpiresAt, inviteMaxActivations } from '../../../lib/invitationLimits.js';
 import { authNeeds } from '../../../needs.js';
+
+/**
+ * #2822 (QIG = A): the `organizations.urn` unique is a second holder of an org root besides the principal pool: an org
+ * that never got a principal still holds its root here. Its violation is the same fact as the pool's, "that name is
+ * held", so it maps to the same `RootNameTakenError` and so the same `CONFLICT`, byte for byte, whoever holds it.
+ */
+const ORG_URN_TARGETS = ['urn', 'organizations_urn_key'] as const;
+function rethrowOrgUrnTaken(err: unknown, urn: string): never {
+  if (isUniqueViolationOn(err, ORG_URN_TARGETS)) throw new RootNameTakenError(urn);
+  throw err;
+}
 
 /** #2871: expected org-member refusals are typed so the boundary does not mask them. */
 const orgMemberRefusal = (code: 'CONFLICT' | 'NOT_FOUND', message: string) =>
@@ -167,10 +180,14 @@ export const orgMutations = {
           // Read under the FOR UPDATE afterLock took, so `before` is the row this write replaces.
           const prior = await tx.user.findUnique({ where: { id: userId }, select: { roles: true } });
           const updated = await tx.user.update({ where: { id: userId }, data: { roles: unique } });
+          // #1880 S2b: a platform role taken away can end what the person held through it, in any organization. No outside
+          // client: this transaction is READ COMMITTED (set below), so it has no snapshot to compare and needs no second connection.
+          if (prior?.roles.some((role) => !unique.includes(role))) await authNeeds.use('personAccessReduced')(tx, null, userId, null);
           return { user: updated, before: prior?.roles ?? [] };
         },
         {
           lockMode: 'exclusive',
+          isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
           afterLock: async (tx) => {
             // The actor's role was already read under FOR SHARE. Upgrade only
             // the target row: upgrading a shared actor row in two unrelated
@@ -322,14 +339,16 @@ export const orgMutations = {
       const org = await ctx.db
         .$transaction(async (tx) => {
           const principal = await mintPrincipal(tx, { kind: 'org', name: urn });
-          const created = await tx.organization.create({
-            data: {
-              name,
-              urn,
-              principalId: principal.id,
-              createdBy: ctx.userId ?? ctx.clientId ?? null,
-            },
-          });
+          const created = await tx.organization
+            .create({
+              data: {
+                name,
+                urn,
+                principalId: principal.id,
+                createdBy: ctx.userId ?? ctx.clientId ?? null,
+              },
+            })
+            .catch((err: unknown) => rethrowOrgUrnTaken(err, urn));
           if (ctx.userId) {
             await tx.orgMember.create({
               data: { organizationId: created.id, userId: ctx.userId, role: 'OWNER', canInvite: true, createdBy: ctx.userId },
@@ -418,11 +437,13 @@ export const orgMutations = {
             if (locked?.principal_id) await releasePrincipal(tx, locked.principal_id);
             updateData = { ...data, principalId: principal.id };
           }
-          const updated = await tx.organization.update({
-            where: { id: resolvedId },
-            data: updateData,
-            include: ORG_OWN_INCLUDE,
-          });
+          const updated = await tx.organization
+            .update({
+              where: { id: resolvedId },
+              data: updateData,
+              include: ORG_OWN_INCLUDE,
+            })
+            .catch((err: unknown) => (renaming ? rethrowOrgUrnTaken(err, urn) : Promise.reject(err)));
           if (renaming) {
             // The organization's own alias (#1079) and the cascade over its memories, Agents and Apps are recorded by
             // the hook's handlers, in this transaction; with none registered the hook refuses and the rename rolls back.
@@ -825,11 +846,14 @@ export const orgMutations = {
             tx, resolvedOrgId, resolvedUserId, ctx.userId ?? ctx.clientId ?? null,
           );
         }
-        return tx.orgMember.update({
+        const updated = await tx.orgMember.update({
           where: { organizationId_userId: { organizationId: resolvedOrgId, userId: resolvedUserId } },
           data: { role: role as Role },
           include: { user: true },
         });
+        // #1880 S2b: asked unless the new role covers the old one. BILLING has no rank to compare with, so it is asked.
+        if (existingRole === 'BILLING' || !orgRoleAtLeast(role, existingRole)) await authNeeds.use('personAccessReduced')(tx, ctx.db, resolvedUserId, resolvedOrgId);
+        return updated;
         },
         {
           afterLock: async (tx) => {
@@ -917,6 +941,8 @@ export const orgMutations = {
         await revokeOrgInvitationsByIssuer(
           tx, resolvedOrgId, resolvedUserId, ctx.userId ?? ctx.clientId ?? null,
         );
+        // #1880 S2b: before the grants, whose row locks are this transaction's last.
+        await authNeeds.use('personAccessReduced')(tx, ctx.db, resolvedUserId, resolvedOrgId);
         // #4171 (Holger ruling A, epic #1975): leaving the organization ends the person's grants in this organization's Apps, in
         // this transaction, AFTER the membership soft delete (the SQL guard admits the stamp only on proof the person is no longer
         // a live member). Not in the already-removed early return above; a rejoin revives nothing.
@@ -967,23 +993,10 @@ export const orgMutations = {
       _: unknown,
       { name, email, message }: { name: string; email: string; message: string },
     ) => {
-      const apiKey = process.env.RESEND_API_KEY;
-      if (!apiKey) throw new Error('Email service not configured');
-      const contactEmail = process.env.CONTACT_EMAIL ?? 'info@baragaun.com';
-
-      await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          from: 'Hadron <noreply@hadronmemory.com>',
-          to: contactEmail,
-          subject: `Contact from ${name}`,
-          text: `New contact form submission:\n\nFrom: ${name} <${email}>\n\n${message}`,
-        }),
-      });
+      const contactEmail = process.env.CONTACT_EMAIL?.trim();
+      if (!isEmailSenderConfigured() || !contactEmail) throw new Error('Email service not configured');
+      // #7110 (Joran, #7153): through the shared sender, so a message the provider refuses is an error, not `true`.
+      await sendContactFormMessage(contactEmail, { name, email, message });
       return true;
     },
 
