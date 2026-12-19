@@ -309,6 +309,17 @@ describe('#6248 whole-memory doors', () => {
     expect(await gql(M.extractParentNodeToMemory(null, { parentRef: p.id, targetUrn: memUrn('ex') }, ctx()))).toBe('ADMITTED');
   });
 
+  it.each(PERSONAL)('extractParentNodeToMemory from a %s memory judges the role as well as the tag', async (name) => {
+    const p = await seed(m[name], 'p');
+    const leaf = await seed(m[name], 'p:leaf');
+    const before = await db.memory.count();
+    for (const role of ['spec', 'spec.law']) {
+      await db.node.update({ where: { id: leaf.id }, data: { role, tags: [] } });
+      expect([role, await gql(M.extractParentNodeToMemory(null, { parentRef: p.id, targetUrn: memUrn('ex') }, ctx()))]).toEqual([role, CODE]);
+    }
+    expect([await db.memory.count(), await count(m[name])]).toEqual([before, 2]);
+  });
+
   it('a clone or an extract of an App\'s knowledge memory makes a free-standing one, which takes the spec', async () => {
     const made = async (slug: string) => {
       const x = await db.memory.findUniqueOrThrow({ where: { urn: `${ORG_URN}:${slug}` } });
