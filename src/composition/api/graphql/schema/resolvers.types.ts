@@ -1952,7 +1952,7 @@ export const typeResolvers = {
       // answer (condition 2: a state and a role, never maxMembers or a member count, and answering FULL would reveal that the count
       // reached the maximum), so a full App reads OPEN where joinApp refuses it with MaxMembersExceededError.
       if (facts.isMember) return { state: 'MEMBER', role: null };
-      if (app.uninstalledAt) return { state: 'CLOSED', role: null };
+      if (app.uninstalledAt || facts.closedToCaller) return { state: 'CLOSED', role: null };
       try { return { state: 'OPEN', role: await resolveSelfJoinRole(ctx.db, app.id) }; }
       catch (e) { if (e instanceof SelfJoinNotAllowedError) return { state: 'CLOSED', role: null }; throw e; } // any other failure is a real failure, never CLOSED
     },

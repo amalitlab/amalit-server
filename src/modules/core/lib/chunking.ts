@@ -17,8 +17,8 @@
  * the platform-fixed model; character offsets are stable across model
  * changes and round-trip cleanly through any text-rendering pipeline.
  * Tokens are approximated as 4 chars/token (rough average for English
- * + markdown; nomic-embed-text-v1.5 specifically uses BPE with this
- * approximate ratio). Exact token boundaries are NOT part of the
+ * + markdown; the embedding models in use tokenize with a BPE close
+ * to this ratio, and the model is configuration, not fixed here). Exact token boundaries are NOT part of the
  * retrieval contract — only the character span is.
  */
 

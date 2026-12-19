@@ -94,7 +94,7 @@ async function shiftKeys(threshold: bigint, shift: bigint): Promise<void> {
 const servingOrder = async () =>
   (await db.$queryRaw<{ id: string }[]>`SELECT id FROM agent_team_events ORDER BY tx_id, created_at, id`).map((r) => r.id);
 
-const X = (n: number) => `https://github.com/hadron-memory/hadron-server/issues/${7000 + n}`;
+const X = (n: number) => `https://github.com/amalitlab/hadron-server/issues/${7000 + n}`;
 const createTask = (app: any, n: number) =>
   M.createAgentTask({}, { input: { appRef: app.id, title: `T${n}`, externalId: X(n) } }, ctx());
 const release = (taskId: string) => M.releaseAgentTaskExternalId({}, { taskRef: taskId }, ctx());

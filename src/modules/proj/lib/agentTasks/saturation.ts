@@ -39,6 +39,7 @@ import { loadWorkerWorkStates } from './matcher.js';
 import { MATCH_OUTCOME_RETENTION_HOURS } from './matchOutcomes.js';
 import { combinationKey, groupWorkerCombinations } from '../../../team/lib/agentTasks/utilization.js';
 import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serializationFailure.js';
+import { createAlarmSchedule } from '../../../platform/lib/agentTasks/teamLogStore.js';
 
 export const SATURATION_EVENT_TYPE = 'alarm.saturation';
 
@@ -131,7 +132,7 @@ export async function raiseSaturation(db: PrismaClient, appId: string, combo: Sa
         VALUES (${eventId}, ${appId}, ${SATURATION_EVENT_TYPE}, NULL, NULL, 'alarm', ${JSON.stringify(chain)}::jsonb,
                 ${JSON.stringify(payload)}::jsonb, ${toNaiveUtc(now)}::timestamp, NULL)`;
       if (chain.length) {
-        await tx.agentTeamAlarmSchedule.createMany({ data: chain.map((_, i) => ({ eventId, chainIndex: i, dueAt: now, wokenAt: now })) });
+        await createAlarmSchedule(tx, { data: chain.map((_, i) => ({ eventId, chainIndex: i, dueAt: now, wokenAt: now })) });
       }
       // The one-open-episode-per-combination index decides a race: the loser's insert fails and this transaction rolls back.
       await tx.saturationEpisode.create({ data: { appId, family, tier, role, eventId, openedAt: now } });

@@ -5,6 +5,7 @@ import { assertRateReadiness, checkRateConfiguration, cleanupRateBuckets } from 
 import { assertEventKeysLocal } from '../modules/proj/lib/agentTasks/eventKeyRebase.js';
 import { deliveryPendingPlugin } from '../modules/team/api/graphql/deliveryPendingPlugin.js';
 import { requestReadCachesPlugin } from './api/graphql/requestReadCachesPlugin.js';
+import { requestHostKeyUseStorage } from '../shared/lib/requestHostKeyUse.js';
 import { signingFieldUsePlugin } from '../modules/core/api/graphql/signingFieldUsePlugin.js';
 import { verifiedLoginEvidence } from '../modules/auth/auth/loginEvidence.js';
 import crypto from 'crypto';
@@ -58,6 +59,7 @@ import { mintProviderNonce, nonceExpectation, refuseUnboundNonce } from '../modu
 import { failLoginCallback, type LoginFailureReason } from '../modules/auth/auth/login-error.template.js';
 import { mountDevLoginRoutes } from '../modules/auth/auth/devLogin.js';
 import { mountPasskeyCeremonyRoutes } from '../modules/auth/api/passkeyCeremonyRoutes.js';
+import { mountActConfirmationRoutes } from '../modules/auth/api/actConfirmationRoutes.js';
 import { mountSigningCeremonyRoutes } from '../modules/core/api/signingCeremonyRoutes.js';
 import { mountSecretChangeCeremonyRoutes } from '../modules/platform/api/secretChangeCeremonyRoutes.js';
 import { mountGrantSigningCeremonyRoutes } from '../modules/platform/api/grantSigningCeremonyRoutes.js';
@@ -1210,6 +1212,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   mountGrantSigningCeremonyRoutes(app);
   mountGrantSelectionSigningCeremonyRoutes(app);
   mountSecretChangeCeremonyRoutes(app);
+  // #6560: the passkey confirmation page for API-key minting, account deletion and OWNER grants.
+  mountActConfirmationRoutes(app);
   mountSecretRevealRoutes(app);
   mountPasskeySignInRoutes(app);
   mountFreshSignInRoutes(app, { emailSendPerIpRateLimit, emailRecipientRateLimit });
@@ -1421,6 +1425,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       (_req, _res, next) => requestKeyStorage.run(new Map(), next),
       (_req, _res, next) => requestFirstEncryptionStorage.run(new Map(), next),
       (_req, _res, next) => requestOperationKeyStorage.run({}, next),
+      // #5989: whether a door of this request recorded a host key's use, which the nested field reads consult.
+      (_req, _res, next) => requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [] }, next),
       // #1610: the Worker / Agent behind this request's writes, filled by
       // resolveAuthContext from the validated session binding.
       (_req, _res, next) => requestActorStorage.run(emptyActor(), next),

@@ -29,7 +29,7 @@
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serializationFailure.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
-import { HOST_LAPSED_EVENT_TYPE, appendHostLapsedAlarm } from '../../../proj/lib/agentTasks/events.js';
+import { HOST_LAPSED_EVENT_TYPE, appendHostLapsedAlarm } from '../../../platform/lib/agentTasks/events.js';
 import { effectiveWindows, ownerChain } from '../../../proj/lib/agentTasks/stall.js';
 import { launchForAssignment, liveRegistrationsFor } from '../hostOperations/launch.js';
 

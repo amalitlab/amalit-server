@@ -20,7 +20,7 @@
 
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
-import { appendHostOperationEvent } from '../../../proj/lib/agentTasks/events.js';
+import { appendHostOperationEvent } from '../../../platform/lib/agentTasks/events.js';
 import { lockAppHostLapse } from '../agentTasks/hosts.js';
 import { handoffSessionId, newestHandoff } from '../workerHandoff.js';
 

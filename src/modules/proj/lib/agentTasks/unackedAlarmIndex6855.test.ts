@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { Prisma } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { WAKE_BUDGET_EVENT_TYPE } from './events.js';
+import { WAKE_BUDGET_EVENT_TYPE } from '../../../platform/lib/agentTasks/events.js';
 import { pendingTaskWakes } from './taskWakes.js';
 
 const INDEX = 'agent_team_events_unacked_alarm_type_idx';

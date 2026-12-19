@@ -23,7 +23,7 @@ import { managesApp } from '../../../lib/auth/appManagement.js';
 import { actorManagesApp, recordInstructedManagerAct, resolveParticipatedApp, taskError, withInstruction } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { writeInApp } from '../../../../team/api/graphql/schema/resolvers.ticker.js';
-import { appendAppPropertiesChangedEvent, eventActor } from '../../../../proj/lib/agentTasks/events.js';
+import { appendAppPropertiesChangedEvent, eventActor } from '../../../lib/agentTasks/events.js';
 import {
   changedTopLevelKeys,
   checkAppPropertiesShape,

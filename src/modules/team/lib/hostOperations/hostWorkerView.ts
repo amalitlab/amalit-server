@@ -28,6 +28,8 @@
  */
 
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
+import { composeWorkerUrn } from '../../../../shared/lib/entityRef/workerUrn.js';
+import { normalizeUrnForLookup } from '../../../../shared/lib/urn.js';
 import { HOST_LAPSE_CHECK_INS_DEFAULT, isRegistrationLive } from '../agentTasks/hosts.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
@@ -59,6 +61,12 @@ export type HostWorkerViewRegisteredHost = {
 export type HostWorkerViewRow = {
   workerId: string;
   workerName: string;
+  /**
+   * #6922 (hrn:node:hadronmemory.com:specs:cor:urn:010:01): the worker's URN, composed from its stored slug (never its name).
+   * Null when the App's URN cannot be composed, as `Worker.urn` is. A string only: a nested Worker would open the worker's
+   * other fields to a host key.
+   */
+  workerUrn: string | null;
   placedHosts: HostWorkerViewPlacedHost[];
   placedHostsTotal: number;
   placedHostsTruncated: boolean;
@@ -66,6 +74,12 @@ export type HostWorkerViewRow = {
   registeredOnlyTotal: number;
   registeredOnlyTruncated: boolean;
 };
+
+/** Null, never a throw, when the App's URN is missing or malformed: one bad App must not fail the page. */
+function workerUrnOf(appUrn: string | null | undefined, slug: string): string | null {
+  if (!appUrn) return null;
+  try { return composeWorkerUrn(normalizeUrnForLookup(appUrn), slug); } catch { return null; }
+}
 
 type PlacedRaw = { workerId: string; hostId: string; workdir: string; family: string; total: number };
 type RegisteredRaw = { workerId: string; hostId: string; family: string; total: number };
@@ -87,9 +101,10 @@ export async function loadHostWorkerView(
 
   const total = await db.worker.count({ where });
   if (opts.take === 0 || total === 0) return { items: [], total };
-  const workers = await db.worker.findMany({ where, select: { id: true, name: true }, orderBy: { id: 'asc' }, take: opts.take, skip: opts.skip });
+  const workers = await db.worker.findMany({ where, select: { id: true, name: true, slug: true }, orderBy: { id: 'asc' }, take: opts.take, skip: opts.skip });
   if (workers.length === 0) return { items: [], total };
   const ids = workers.map((w) => w.id);
+  const appRow = await db.app.findUnique({ where: { id: appId }, select: { urn: true } });
 
   const placed = await db.$queryRaw<PlacedRaw[]>`
     SELECT "workerId", "hostId", workdir, family, total FROM (
@@ -141,6 +156,7 @@ export async function loadHostWorkerView(
     return {
       workerId: w.id,
       workerName: w.name,
+      workerUrn: workerUrnOf(appRow?.urn, w.slug),
       placedHosts: placedRows.map((p) => {
         const reg = registration.get(p.hostId);
         return {

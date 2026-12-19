@@ -98,7 +98,7 @@ beforeAll(async () => {
     data: {
       id: generateId(), organizationId: org.id, urn: `gs-mem-${generateId()}`,
       name: 'gs-mem', class: 'knowledge', createdBy: user.id,
-      source: 'https://github.com/hadron-memory/hadronmem-core',
+      source: 'https://github.com/amalitlab/hadronmem-core',
     },
   });
   memoryId = memory.id;
@@ -132,13 +132,13 @@ describe('#561 — updateMemory refuses a transport-selecting source', () => {
     // the clone reads the column, not the mutation.
     await graphql(UPDATE, { id: memoryId, source: 'ext::whoami' });
     const row = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
-    expect(row.source).toBe('https://github.com/hadron-memory/hadronmem-core');
+    expect(row.source).toBe('https://github.com/amalitlab/hadronmem-core');
   });
 
   it('still accepts the shapes every stored row uses', async () => {
     for (const source of [
-      'https://github.com/hadron-memory/hadronmem-core',
-      'https://github.com/hadron-memory/hadronmem-mcp.git',
+      'https://github.com/amalitlab/hadronmem-core',
+      'https://github.com/amalitlab/hadronmem-mcp.git',
       'git@github.com:owner/repo.git',
     ]) {
       const body = await graphql(UPDATE, { id: memoryId, source });

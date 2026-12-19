@@ -150,6 +150,51 @@ describe('attachMemoryToApp: the door', () => {
     expect(answers[2]).toEqual(answers[0]);
   });
 
+  describe('an app-class memory (#6562)', () => {
+    let own: { id: string };
+    let asAdmin: Context;
+    beforeEach(async () => {
+      own = await memory({ class: 'app', appId: orgApp.id, visibility: null });
+      const admin = await db.user.create({ data: { id: generateId(), githubId: 6_562_100, githubUsername: 'adm', roles: ['ADMIN'] } });
+      await db.appMember.create({ data: { appId: orgApp.id, userId: admin.id, role: 'member' } });
+      asAdmin = { db, userId: admin.id, roles: ['ADMIN'] } as Context;
+    });
+    const classRefusal = (p: Promise<unknown>) => p.then(() => null, (e: any) => e?.extensions);
+
+    it('is a miss for a caller who cannot read it, so the class never leaks', async () => {
+      expect(await refusal(attach(asUser(alice), own.id, orgApp.id))).toMatchObject({ code: 'MEMORY_NOT_FOUND' });
+    });
+
+    it('is refused UNSUPPORTED_MEMORY_CLASS for its own App and for another, and writes no link', async () => {
+      for (const target of [orgApp.id, userApp.id]) {
+        expect(await classRefusal(attach(asAdmin, own.id, target))).toMatchObject({ code: 'UNSUPPORTED_MEMORY_CLASS', memoryClass: 'app' });
+      }
+      expect(await links(own.id)).toEqual([]);
+    });
+
+    it('is judged before the App is resolved', async () => {
+      expect(await classRefusal(attach(asAdmin, own.id, generateId()))).toMatchObject({ code: 'UNSUPPORTED_MEMORY_CLASS', memoryClass: 'app' });
+    });
+
+    it('is refused again inside the transaction: a class that turned app while the attach waited writes no link', async () => {
+      const m = await memory({});
+      const holder = await hold([{ kind: 'memory', id: m.id }], (tx) =>
+        tx.memory.update({ where: { id: m.id }, data: { class: 'app', appId: orgApp.id, visibility: null } }));
+      const racing = classRefusal(attach(asAdmin, m.id, orgApp.id));
+      try { await waitForLockWaitersOfType(db, 'advisory', 1); } finally { holder.release(); await holder.done; }
+      expect(await racing).toMatchObject({ code: 'UNSUPPORTED_MEMORY_CLASS', memoryClass: 'app' });
+      expect(await links(m.id)).toEqual([]);
+    });
+
+    it('keeps a link written before the rule: re-attaching it is refused too, and detach removes it', async () => {
+      await db.appMemoryLink.create({ data: { appId: orgApp.id, memoryId: own.id, attachedBy: alice } });
+      expect(await classRefusal(attach(asAdmin, own.id, orgApp.id))).toMatchObject({ code: 'UNSUPPORTED_MEMORY_CLASS' });
+      expect(await links(own.id)).toHaveLength(1);
+      expect(await detach(asUser(alice), own.id, orgApp.id)).toBe(true);
+      expect(await links(own.id)).toEqual([]);
+    });
+  });
+
   it('person only: no user, an App key, a run, a worker session and an impersonation are refused', async () => {
     const m = await memory({});
     const noUser = await attach({ db, roles: [] } as Context, m.id, orgApp.id).then(() => null, (e: any) => e);
