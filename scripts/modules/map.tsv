@@ -242,6 +242,7 @@ src/composition/test/platformAdminActDoors1734.test.ts	composition
 src/composition/test/platformAdminAppLifecycle6717.test.ts	composition
 src/composition/test/platformAdminGateCost6715.test.ts	composition
 src/composition/test/platformAdminInstructions6715.test.ts	composition
+src/composition/test/platformAdminOrgApp7044.test.ts	composition
 src/composition/test/platformAdminUserOwned1734.test.ts	composition
 src/composition/test/postPushManifest.test.ts	composition
 src/composition/test/postPushTextArrayNotNull4336.test.ts	composition
