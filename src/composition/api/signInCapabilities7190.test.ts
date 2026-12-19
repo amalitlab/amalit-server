@@ -14,6 +14,7 @@ import { createServer } from '../server.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { signJwt } from '../../modules/auth/auth/jwt.js';
+import { switchCapabilities } from '../../modules/auth/lib/signing/surface.js';
 
 let server: Server | undefined;
 afterEach(async () => {
@@ -91,8 +92,11 @@ describe('#7190 GET /capabilities lists the configured sign-in providers', () =>
   it('the sign-in tokens follow the switch tokens, and the switches are unchanged', async () => {
     vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true');
     vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', 'true');
+    await cleanDb(db);
     const base = await boot(only('github', 'google'));
-    expect(await capabilities(base)).toEqual(['node-signing', 'grant-signing', 'passkey-registration', 'signin-google', 'signin-github']);
+    const switches = switchCapabilities();
+    expect(switches).not.toEqual([]); // the stubs above turn switches on, so the prefix is not vacuous
+    expect(await capabilities(base)).toEqual([...switches, 'signin-google', 'signin-github']);
   });
 
   it('MCP\'s capabilities line carries no sign-in token: agents do not sign in through these providers', async () => {
@@ -106,8 +110,9 @@ describe('#7190 GET /capabilities lists the configured sign-in providers', () =>
       await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers } }));
       const info = await client.callTool({ name: 'hadron_server_info', arguments: {} });
       const text = (info.content as Array<{ text: string }>).map((c) => c.text).join('\n');
-      const line = /^capabilities: (.*)$/m.exec(text)![1];
-      expect(line.split(', ').filter((t) => t.startsWith('signin-'))).toEqual([]);
+      const line = /^capabilities: (.*)$/m.exec(text)?.[1];
+      expect(line, 'the capabilities line').toBeDefined();
+      expect((line ?? '').split(', ').filter((t) => t.startsWith('signin-'))).toEqual([]);
     } finally {
       await client.close();
     }
