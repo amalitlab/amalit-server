@@ -1470,6 +1470,29 @@ async function appDerivedMemoryIds(ctx: Context, onlyMemoryId?: string): Promise
 }
 
 /**
+ * #778 — personal memories shared WITH the caller (they are a grantee). Only `personal` is shareable, App personal memories
+ * included (#5389, see granteeShareAccess). Org-owned shares are additionally membership-gated so a legacy/revoked cross-org
+ * share can't admit a non-member — mirrors the create rule and keeps this node-read gate in lockstep with Query.memory.
+ * #6561: only a share that has not ended. This path runs once per grant giver in a batch, so it reads the share's end time
+ * with the row and asks the database clock only when one is set (keepLiveShared), never a round trip per call.
+ * #6352: one fold for both of getAccessibleMemoryIds' user branches, the platform admin's and every other user's.
+ */
+async function liveSharesWithCaller(ctx: Context, userId: string, scope: { id?: string }): Promise<Array<{ id: string }>> {
+  const memberOrgIds = await getMemberOrgIds(ctx.db, userId, undefined, ctx.membershipReadsCache);
+  const sharedCandidates = await ctx.db.memory.findMany({
+    where: {
+      ...scope,
+      deletedAt: null,
+      class: 'personal',
+      shares: { some: { granteeId: userId } },
+      OR: [{ organizationId: null }, { organizationId: { in: memberOrgIds } }],
+    },
+    select: { id: true, shares: { where: { granteeId: userId }, select: { endsAt: true } } },
+  });
+  return keepLiveShared(ctx.db, sharedCandidates);
+}
+
+/**
  * Returns the memory IDs accessible to the current caller: always a materialised list, never an "unrestricted"
  * sentinel (hrn:node:hadronmemory.com:specs:cor:acl:120:01, "A lens never grants"). A platform ADMIN/OWNER gets a
  * list too, which still leaves out another user's owner-owned memories. #3921 narrowed the type from
@@ -1548,7 +1571,12 @@ export async function getAccessibleMemoryIds(
       .filter((id) => !onlyMemoryId || id === onlyMemoryId);
     const candidates = [...new Set([...all.map((memory) => memory.id), ...workerIds])];
     const readable = await filterReadableMemoryIds(ctx.db, ctx, candidates);
-    return candidates.filter((id) => readable.has(id));
+    // #6352 (Colin's QA F1 on #6774): the filter above leaves out other people's personal memories, so a share with this
+    // caller comes in here exactly as in the branch for every other user (`liveSharesWithCaller`); without it an admin
+    // grantee's findNodes, and the MCP find and search tools that delegate to it, left out a share they may read.
+    // An impersonated session gains no share (as on MCP, where a share needs a caller acting as themselves).
+    const shared = ctx.userId && !ctx.impersonation ? (await liveSharesWithCaller(ctx, ctx.userId, scope)).map((m) => m.id) : [];
+    return [...new Set([...candidates.filter((id) => readable.has(id)), ...shared])];
   }
 
   // App Key without an active session — the App's installed-agent reach:
@@ -1671,25 +1699,7 @@ export async function getAccessibleMemoryIds(
       },
       select: { id: true },
     });
-    // #778 — personal memories shared WITH the caller (they are a grantee).
-    // Only `personal` is shareable, App personal memories included (#5389, see
-    // granteeShareAccess). Org-owned shares are additionally membership-gated so
-    // a legacy/revoked cross-org share can't admit a non-member — mirrors the
-    // create rule and keeps this node-read gate in lockstep with Query.memory.
-    const memberOrgIds = await getMemberOrgIds(ctx.db, ctx.userId, undefined, ctx.membershipReadsCache);
-    // #6561: only a share that has not ended. This path runs once per grant giver in a batch, so it reads the share's end time
-    // with the row and asks the database clock only when one is set (keepLiveShared), never a round trip per call.
-    const sharedCandidates = await ctx.db.memory.findMany({
-      where: {
-        ...scope,
-        deletedAt: null,
-        class: 'personal',
-        shares: { some: { granteeId: ctx.userId } },
-        OR: [{ organizationId: null }, { organizationId: { in: memberOrgIds } }],
-      },
-      select: { id: true, shares: { where: { granteeId: ctx.userId }, select: { endsAt: true } } },
-    });
-    const sharedWithMe = await keepLiveShared(ctx.db, sharedCandidates);
+    const sharedWithMe = await liveSharesWithCaller(ctx, ctx.userId, scope);
     const accessibleIds = new Set(orgPublicIds);
     for (const g of ownAndHoldings as { id: string }[]) accessibleIds.add(g.id);
     for (const g of sharedWithMe as { id: string }[]) accessibleIds.add(g.id);
