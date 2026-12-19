@@ -699,6 +699,14 @@ describe('#7039 BLIND (Jamir, AT0.14574.3.2) P2-3 sweep: a worker\'s boot prompt
   });
 });
 
+/**
+ * The pin test below is one chain of about fifty sequential MCP and database calls (two callers, two ways of pinning, a
+ * dozen reads and writes each, then the controls). It took 3.5 s on a host at load ~39 and failed at ~5.4 s in train 128 (load
+ * ~60) with a bare STACK_TRACE_ERROR: vitest's default 5 s test timeout, not an assertion. No single await is slow, so there is no
+ * wait to name; the test gets a budget that a loaded runner cannot reach.
+ */
+const PIN_CHAIN_TEST_MS = 60_000;
+
 describe('#7039 BLIND (Jamir, AT0.14574.3.2) P1-2, ruling 7782280237: an App pinned for the platform role is no door', () => {
   // The MCP pins (`hadron_start_session`'s `app`, and adoptAppFromSession / adoptAppFromWorker in
   // composition/mcp/server.ts) admit a caller `isAppParticipant` admits, and that counts a platform ADMIN/OWNER as a
@@ -761,7 +769,7 @@ describe('#7039 BLIND (Jamir, AT0.14574.3.2) P1-2, ruling 7782280237: an App pin
     // Pat made a member of the App: that membership's answer.
     await db.appMember.create({ data: { appId: app.id, userId: pat.id, role: 'member' } });
     expect(await canReadMemory(db, (await pinned(pat, 'app')).auth, agentR.systemMemoryId)).toBe(true);
-  });
+  }, PIN_CHAIN_TEST_MS);
 });
 
 describe('#7039 (ruling 7782280237, P3; Jamir BLIND P3): the access-map memo lives for one MCP tool call', () => {
