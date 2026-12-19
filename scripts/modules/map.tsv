@@ -4282,4 +4282,8 @@ src/composition/api/signInSurfacesOneCheck7198.test.ts	composition
 src/modules/auth/auth/signInProviders.test.ts	auth
 src/composition/test/updateNodesAuthoredWith7040.test.ts	composition
 src/composition/test/updateNodesAuthoredWithMcp7040.test.ts	composition
+src/composition/requestMounts.ts	composition
+src/composition/requestMounts7162.test.ts	composition
+src/composition/api/graphql/requestTelemetryPlugin7162.test.ts	composition
+src/composition/test/supersededSession.ts	composition
 src/modules/platform/api/graphql/schema/resolvers.workerCensusSessionIdScan6955.test.ts	platform
