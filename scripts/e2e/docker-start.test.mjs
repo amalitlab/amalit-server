@@ -11,7 +11,7 @@ const entrypoint = fileURLToPath(new URL('../docker-start.sh', import.meta.url))
 const jemallocPath = '/usr/lib/libjemalloc.so.2';
 const serve = 'postgresql://hadron_app:serve-fixture-password@db/app';
 const owner = 'postgresql://hadron:migrate-fixture-password@db/app';
-function boot(t, { migrate = owner, fail = '', noise = false, serving = serve, shell = 'sh', failLine = '', failCode = 'P1001', helperOut = '', helperFailed = '', jemalloc = false, allocator } = {}) {
+function boot(t, { migrate = owner, fail = '', noise = false, serving = serve, shell = 'sh', failLine = '', failCode = 'P1001', helperOut = '', helperFailed = '', jemalloc = false, allocator, extraEnv = {} } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'docker-start-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const log = join(dir, 'calls');
@@ -37,10 +37,15 @@ if [ "$NOISE" = yes ]; then printf '%s\\n' "$DATABASE_URL"; fi
 if [ "$*" = "--import tsx src/composition/index.ts" ]; then
   printf 'node %s|%s|%s|%s|%s\\n' "$*" "$DATABASE_URL" "\${MIGRATE_DATABASE_URL-unset}" "\${HADRON_MIGRATIONS_REFUSED-unset}" "\${LD_PRELOAD-unset}" >> "$CALL_LOG"; exit 0
 fi
+# #7157: the address check imports a .ts file through tsx, which the workflow running this test has not installed;
+# Node strips the types itself, so the real check runs unchanged.
+if [ "$1 $2 $3" = "--import tsx -e" ]; then : > "$CHECK_LOG"; exec ${process.execPath} --experimental-strip-types --disable-warning=ExperimentalWarning -e "$4"; fi
 exec ${process.execPath} "$@"
 `, { mode: 0o700 });
   const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, DATABASE_URL: serving,
-    TMPDIR: dir, CALL_LOG: log, FAIL_STEP: fail, FAIL_LINE: failLine, FAIL_CODE: failCode, HELPER_OUT: helperOut, HELPER_FAILED: helperFailed, NOISE: noise ? 'yes' : 'no' };
+    TMPDIR: dir, CALL_LOG: log, CHECK_LOG: join(dir, 'address-check'), FAIL_STEP: fail, FAIL_LINE: failLine, FAIL_CODE: failCode, HELPER_OUT: helperOut, HELPER_FAILED: helperFailed, NOISE: noise ? 'yes' : 'no' };
+  for (const name of ['NODE_ENV', 'BASE_URL', 'FRONTEND_URL', 'RESEND_API_KEY', 'EMAIL_FROM', 'CONTACT_EMAIL']) delete env[name];
+  Object.assign(env, extraEnv);
   delete env.MIGRATE_DATABASE_URL;
   delete env.LD_PRELOAD;
   delete env.SERVER_ALLOCATOR;
@@ -56,7 +61,7 @@ exec ${process.execPath} "$@"
   const run = spawnSync(shell, [script], { encoding: 'utf8', env });
   assert(!readdirSync(dir).some(name => name.startsWith('hadron-start.') || name.startsWith('hadron-failed.') || name.startsWith('hadron-refused.')), 'private startup output was not cleaned up');
   const calls = (() => { try { return readFileSync(log, 'utf8').trim().split('\n').map(row => row.split('|')); } catch { return []; } })();
-  return { ...run, calls, lib };
+  return { ...run, calls, lib, addressChecked: existsSync(join(dir, 'address-check')) };
 }
 function noSecrets(run) {
   for (const secret of [serve, owner, 'serve-fixture-password', 'migrate-fixture-password']) {
@@ -284,4 +289,27 @@ while [ ! -e "$RELEASE" ] && [ "$n" -lt 400 ]; do sleep 0.05; n=$((n + 1)); done
 }
 test('the signal lifecycle tests ran under at least dash', () => {
   assert(shells.some(([name]) => name === 'dash'), 'dash is required for the entrypoint shell checks');
+});
+
+// #7157: a production deploy missing its own addresses stops before it touches the schema (the same check the server runs at start, #7110).
+test('production without its addresses stops before any step, migrations included, and names what is missing', t => {
+  const run = boot(t, { extraEnv: { NODE_ENV: 'production', RESEND_API_KEY: 'fixture-key', FRONTEND_URL: 'https://portal.example.test' } });
+  assert.notEqual(run.status, 0);
+  assert.deepEqual(run.calls, [], 'a step ran before the address check');
+  assert.match(run.stderr, /not set: BASE_URL, EMAIL_FROM, CONTACT_EMAIL\b/);
+  assert.match(run.stderr, /^db\.boot\.addresses_missing: no migration ran$/m);
+  assert(!run.stderr.includes('fixture-key'), 'the check printed a value');
+  noSecrets(run);
+});
+test('production with its addresses migrates and serves as before', t => {
+  const run = boot(t, { extraEnv: { NODE_ENV: 'production', BASE_URL: 'https://api.example.test', FRONTEND_URL: 'https://portal.example.test' } });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.calls[0][0], 'prisma generate');
+  assert(run.calls.some(row => row[0] === 'prisma migrate deploy'));
+  assert.equal(run.addressChecked, true, 'production ran no address check');
+});
+test('outside production the address check asks for nothing', t => {
+  const run = boot(t);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.addressChecked, false, 'the address check ran outside production');
 });
