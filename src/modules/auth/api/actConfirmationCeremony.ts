@@ -77,24 +77,30 @@ async function summarize(db: Pick<PrismaClient, 'user' | 'organization'>, r: Act
     return o ? `${o.name} (${o.urn})` : 'an unknown organization';
   };
   const details: Array<[string, string]> = [];
-  let change: string;
+  // `change` is what is asked, before approval; `done` says what happened, after it (#7225 UX P2 3).
+  let change: string, done: string;
   if (r.act === 'API_KEY_MINT') {
     const label = text(t.label);
     change = label ? `Create a new API key labelled "${label}"` : 'Create a new API key with no label';
+    done = label ? `The API key labelled "${label}" was created.` : 'The API key was created.';
   } else if (r.act === 'ACCOUNT_DELETE') {
     const who = await handle(t.targetUserId);
-    if (t.targetUserId === r.requester_id) change = `Delete your own account (${who})`;
-    else { change = `Delete the account of ${who}`; details.push(['Reason', text(t.reason) ?? '']); }
+    if (t.targetUserId === r.requester_id) { change = `Delete your own account (${who})`; done = `Your account (${who}) was deleted.`; }
+    else { change = `Delete the account of ${who}`; done = `The account of ${who} was deleted.`; details.push(['Reason', text(t.reason) ?? '']); }
   } else if (t.door === 'createUserInvitation') {
-    change = `Create an invitation to become an OWNER of ${await org(t.organizationId)}`;
+    const o = await org(t.organizationId);
+    change = `Create an invitation to become an OWNER of ${o}`;
+    done = `The invitation to become an OWNER of ${o} was created.`;
     for (const [label, key] of [['Invitee name', 'name'], ['Invitee email', 'email'], ['Invitee GitHub user', 'githubUsername']] as const) {
       const v = text(t[key]); if (v) details.push([label, v]);
     }
   } else {
-    change = `Make ${await handle(t.userId)} an OWNER of ${await org(t.organizationId)}`;
+    const who = await handle(t.userId), o = await org(t.organizationId);
+    change = `Make ${who} an OWNER of ${o}`;
+    done = `${who} is now an OWNER of ${o}.`;
     if (t.door === 'updateOrgMember') details.push(['Current role', text(t.fromRole) ?? '']);
   }
-  return { act: r.act, change, details, expiresAt: r.expires_at.toISOString() };
+  return { act: r.act, change, done, details, expiresAt: r.expires_at.toISOString() };
 }
 
 /** Prove the requester's own passkey before returning any request detail; rotate the nonce for the completion ceremony. */

@@ -19,7 +19,9 @@ const COOKIE = 'hadron_act_confirmation';
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 const HEADERS = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'same-origin', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY',
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" };
+// A single-use secret wraps inside the card at any width and selects whole (#7225 UX P2 2).
 const SHELL = ceremonyShell({ title: 'Confirm with your passkey', scriptSrc: `${PATH}/ceremony.js`,
+  extraCss: '#once{display:block;overflow-wrap:anywhere;word-break:break-all;user-select:all}',
   body: '<h1 id="title" tabindex="-1">Confirm with your passkey</h1><p>Confirm it is you with your passkey to see what you asked to do. Nothing happens until you approve it.</p><noscript>This page needs JavaScript to use your passkey.</noscript><button id="start">Use passkey</button><div id="review" hidden></div><div id="result" hidden></div><p id="status" role="status" aria-live="polite"></p>' });
 
 /** The page's codes and its words for them; any other refusal reads as the generic line. */
@@ -28,13 +30,15 @@ const $=id=>document.getElementById(id),status=$('status'),review=$('review'),re
 const id=location.pathname.split('/').filter(Boolean).pop();
 const b64=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');
 const bytes=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
-const messages={PASSKEY_COOLING_OFF:'This passkey is still in its cooling-off period. Try again when it ends.',ACT_CONFIRMATION_EXPIRED:'This request expired. Ask again where you started.',ACT_CONFIRMATION_STALE:'Something changed since you asked. Ask again where you started.',SOLE_ORG_OWNER:'You are the only owner of an organization. Make someone else an owner first, then ask again.',CONFLICT:'This can no longer be done as asked. Ask again where you started.',FORBIDDEN:'You can no longer do this.',NOT_FOUND:'This can no longer be done as asked. Ask again where you started.'};
+const when=iso=>new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'long'}).format(new Date(iso));
+const messages={PASSKEY_COOLING_OFF:'This passkey was added recently and is still in its waiting period. Nothing was changed. Approve again once the waiting period ends.',ACT_CONFIRMATION_EXPIRED:'This request expired. Ask again where you started.',ACT_CONFIRMATION_STALE:'Something changed since you asked. Ask again where you started.',SOLE_ORG_OWNER:'You are the only owner of an organization. Make someone else an owner first, then ask again.',CONFLICT:'This can no longer be done as asked. Ask again where you started.',FORBIDDEN:'You can no longer do this.',NOT_FOUND:'This can no longer be done as asked. Ask again where you started.'};
 const terminal=e=>['ACT_CONFIRMATION_EXPIRED','ACT_CONFIRMATION_STALE','SOLE_ORG_OWNER','CONFLICT','NOT_FOUND'].includes(e.code);
 const cancelled=e=>e.name==='NotAllowedError'||e.name==='AbortError';
-const errorText=e=>cancelled(e)?'The passkey step was cancelled or did not complete. Try again when you are ready.':messages[e.code]||'This could not be confirmed. Try again, or ask again where you started.';
+const coolingOff=e=>'This passkey was added recently and is still in its waiting period, which ends '+when(e.windowEndsAt)+'. Nothing was changed. Approve again after that; if this request has expired by then, ask again where you started.';
+const errorText=e=>cancelled(e)?'The passkey step was cancelled or did not complete. Try again when you are ready.':e.code==='PASSKEY_COOLING_OFF'&&e.windowEndsAt?coolingOff(e):messages[e.code]||'This could not be confirmed. Try again, or ask again where you started.';
 const post=async(p,body)=>{
  const r=await fetch('${PATH}/'+encodeURIComponent(id)+'/'+p,{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(body||{})});
- const out=await r.json();if(!r.ok){const e=new Error('Refused');e.code=out.code;throw e;}return out;
+ const out=await r.json();if(!r.ok){const e=new Error('Refused');e.code=out.code;e.windowEndsAt=out.windowEndsAt;throw e;}return out;
 };
 const assert=async opt=>{
  const c=await navigator.credentials.get({publicKey:{challenge:bytes(opt.challenge),rpId:opt.rpId,userVerification:'required',timeout:120000}});
@@ -46,28 +50,30 @@ const showOnce=(label,value,note)=>{
  result.hidden=false;result.replaceChildren();
  const p=document.createElement('p');p.textContent=label;const code=document.createElement('code');code.id='once';code.textContent=value;
  const n=document.createElement('p');n.textContent=note;result.append(p,code,n);
+ if(navigator.clipboard){const copy=document.createElement('button');copy.textContent='Copy';copy.onclick=async()=>{try{await navigator.clipboard.writeText(value);status.textContent='Copied.';}catch{status.textContent='Could not copy. Select the text and copy it.';}};result.append(copy);}
 };
 start.onclick=async()=>{
  start.disabled=true;status.textContent='';
  try{
   const p=await post('proof/challenge');const out=await post('proof',await assert(p));
-  if(out.outcome==='ended'){status.textContent=endedText(out.state);return;}
-  start.hidden=true;review.hidden=false;review.replaceChildren();
+  if(out.outcome==='ended'){start.hidden=true;status.textContent=endedText(out.state);return;}
+  start.hidden=true;review.hidden=false;review.replaceChildren();review.tabIndex=-1;
+  const h=document.createElement('h2');h.textContent='Review before you approve';review.append(h);
   const dl=document.createElement('dl');
   const row=(label,value)=>{const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dd.textContent=String(value);dl.append(dt,dd);};
   row('You asked to',out.summary.change);
   for(const [label,value] of out.summary.details)row(label,value);
-  row('Request expires',new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'long'}).format(new Date(out.summary.expiresAt)));
+  row('Request expires',when(out.summary.expiresAt));
   review.append(dl);
   if(out.summary.act==='ACCOUNT_DELETE'){const w=document.createElement('p');w.textContent='Deleting an account cannot be undone.';review.append(w);}
-  const approve=document.createElement('button');approve.textContent='Approve with my passkey';review.append(approve);approve.focus();
+  const approve=document.createElement('button');approve.textContent='Approve with my passkey';review.append(approve);review.focus();
   approve.onclick=async()=>{
    approve.disabled=true;
    try{
     const done=await post('complete',await assert(out));review.replaceChildren();review.hidden=true;
     if(done.rawKey)showOnce('Your new API key:',done.rawKey,'Copy it now: it is shown only once and cannot be shown again.');
     else if(done.invitationSlug)showOnce('The invitation code:',done.invitationSlug,'Copy it now and send it to the person you invite: it is shown only once here.');
-    status.textContent=done.act==='ACCOUNT_DELETE'?'The account was deleted.':'Done.';$('title').focus();
+    status.textContent=out.summary.done||(done.act==='ACCOUNT_DELETE'?'The account was deleted.':'Done.');$('title').focus();
    }catch(e){status.textContent=errorText(e);approve.disabled=terminal(e);}
   };
  }catch(e){status.textContent=cancelled(e)?errorText(e):'The request is unavailable, or the passkey proof did not succeed.';start.disabled=false;}
@@ -108,7 +114,9 @@ export function mountActConfirmationRoutes(app: Express) {
       if (e instanceof ActConfirmationRefused) { res.status(403).json({ code: 'FORBIDDEN' }); return; }
       // A door's own typed refusal (expired, stale, cooling-off, the sole-owner block, a role gate): its code only, never its text.
       if (e instanceof GraphQLError && typeof e.extensions.code === 'string' && e.extensions.code !== 'INTERNAL_SERVER_ERROR') {
-        res.status(403).json({ code: e.extensions.code }); return;
+        // Cooling-off also says when the window ends: it is the requester's own passkey, proved on this page.
+        const windowEndsAt = e.extensions.code === 'PASSKEY_COOLING_OFF' && typeof e.extensions.windowEndsAt === 'string' ? e.extensions.windowEndsAt : undefined;
+        res.status(403).json(windowEndsAt ? { code: e.extensions.code, windowEndsAt } : { code: e.extensions.code }); return;
       }
       respondInternalFault(res, 'act-confirmation-ceremony', new Error('Act confirmation failed.'));
     }

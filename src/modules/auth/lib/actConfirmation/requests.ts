@@ -101,8 +101,9 @@ export interface ActConfirmationRequestRow {
 export function confirmationEnded(code: 'ACT_CONFIRMATION_EXPIRED' | 'ACT_CONFIRMATION_STALE'): GraphQLError {
   return new GraphQLError('This confirmation is no longer available.', { extensions: { code } });
 }
-export function passkeyCoolingOff(): GraphQLError {
-  return new GraphQLError('This passkey is still in its cooling-off period.', { extensions: { code: 'PASSKEY_COOLING_OFF' } });
+/** Carries when the window ends, so the page can say when the person may approve (the requester's own passkey). */
+export function passkeyCoolingOff(windowEndsAt: Date): GraphQLError {
+  return new GraphQLError('This passkey is still in its cooling-off period.', { extensions: { code: 'PASSKEY_COOLING_OFF', windowEndsAt: windowEndsAt.toISOString() } });
 }
 /** The completion's uniform refusal: wrong person, wrong browser, a consumed request, a ceremony that does not match. */
 export class ActConfirmationRefused extends Error { constructor() { super('Confirmation refused.'); } }
@@ -185,7 +186,7 @@ async function consumeConfirmation(
   // a parent key that changed) makes the request stale rather than doing an act the person did not see.
   if (!isDeepStrictEqual(JSON.parse(JSON.stringify(terms)), r.terms)) throw confirmationEnded('ACT_CONFIRMATION_STALE');
   if (!cred) throw new ActConfirmationRefused();
-  if (cred.window_outcome === null && cred.window_ends_at !== null && cred.window_ends_at > now) throw passkeyCoolingOff();
+  if (cred.window_outcome === null && cred.window_ends_at !== null && cred.window_ends_at > now) throw passkeyCoolingOff(cred.window_ends_at);
   const decided = await decideCeremonyAssertion(tx, { ceremonyId: c.ceremonyId, browserNonceHash: c.browserNonceHash, purpose: 'ACT_CONFIRM', verified: c.verified });
   if (!decided || decided.ownerId !== r.requester_id) throw new ActConfirmationRefused();
   const moved = await tx.$executeRaw`UPDATE act_confirmation_requests SET state = 'completed', ended_at = (clock_timestamp() AT TIME ZONE 'UTC')
