@@ -606,7 +606,13 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // `UNSUPPORTED_MEMORY_CLASS` (`memoryClass: app`), as it already refused `system`, judged after MEMORY_NOT_FOUND and before the App. An App's
 // own app memories are already in its scope, and an attachment gives no access. A call that used to succeed now fails; a link written
 // before this stays and `detachMemoryFromApp` still removes it. No SDL shape change, no migration.
-export const HADRON_SERVER_VERSION = '0.101.0';
+// 0.102.0 — ADDITIVE (MCP) (#7217, cor:api:120:04, cor:api:090:04): `hadron_find_nodes` takes an optional `offset` (truncated,
+// floored at 0, at most 2147483647 (the GraphQL Int bound; larger is refused)) and passes `FindNodesResult.hasMore` on as a note after a page from the
+// search: `[has_more]` (more results follow; the offset to send next) when true, `[has_more_unknown]` (the search does not
+// say: vector, hybrid, any minScore, passages) when null, none when false. The next offset is the offset sent plus the
+// page size used after the clamp. Pages that end for a stated reason (no_vector_index, stopped_early,
+// embedding_unavailable, empty_vector_query, a scope with no readable memory) are unchanged. No SDL change, no migration.
+export const HADRON_SERVER_VERSION = '0.102.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
