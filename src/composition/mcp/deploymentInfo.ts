@@ -628,7 +628,6 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // node whose role rule names the claimed task is written and stamped TASK, any other governed node is SKIPPED, and the claim is
 // recorded as `updatedUsing` on every node it reaches, an UNCHANGED one included. Before, a batch could pass no claim, so a worker
 // was warned on every call. No migration.
-export const HADRON_SERVER_VERSION = '0.106.0';
 // 0.106.0 — BEHAVIOR CHANGE (hadron-cli#4001): `recordPiiAccess` no longer refuses a GAP row whose `gapLastAt` is more than 5 minutes ahead of the
 // database clock (a fast host clock; the host dropped the refused row, so the record lost the fact that accesses were missed). The row is stored with
 // `gapLastAt` lowered to the database's time, and `gapFirstAt` lowered with it when it would lie after. The count and the other refusals (a count outside
