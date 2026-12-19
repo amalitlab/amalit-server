@@ -37,6 +37,9 @@ it('pins the task final fetch to the authorized memory across a real move', asyn
   expect(JSON.stringify(out)).not.toContain(foreign.memory.urn);
 });
 
+/** #7001: a move that outlasts REGISTER_TOTAL_BUDGET_MS (1000 ms), as one on a loaded host does. */
+const SLOW_MOVE_MS = 1100;
+
 it.each(['entry', 'task'])('keeps warning %s resolution inside its gated memory during a move', async kind => {
   const f = await tickFixture2733();
   const org = await db.organization.create({ data: { name: 'Private destination', urn: f.org.urn + '-hidden' } });
@@ -50,7 +53,10 @@ it.each(['entry', 'task'])('keeps warning %s resolution inside its gated memory 
   const selected = kind === 'entry' ? entry : task;
   const memory = kind === 'entry' ? f.team.systemMemoryId : f.roleA.systemMemoryId;
   const loc = kind === 'entry' ? 'register:' + code : tickTaskLoc2733;
-  const move = () => runAsActor({ workerId: null, agentId: null, userId: f.admin.id }, () => (resolvers.Mutation as any).moveNode(null, { sourceRef: selected.id, targetMemoryRef: foreign.systemMemoryId }, f.context()));
+  const move = async () => {
+    await runAsActor({ workerId: null, agentId: null, userId: f.admin.id }, () => (resolvers.Mutation as any).moveNode(null, { sourceRef: selected.id, targetMemoryRef: foreign.systemMemoryId }, f.context()));
+    await new Promise(r => setTimeout(r, SLOW_MOVE_MS));
+  };
   let moved = false;
   if (kind === 'entry') {
     // #3491: the entry is read through the shared lookup's rows, after the whole-chain gate. Move it into the hidden
@@ -73,4 +79,4 @@ it.each(['entry', 'task'])('keeps warning %s resolution inside its gated memory 
   expect((await db.node.findUniqueOrThrow({ where: { id: selected.id } })).memoryId).toBe(foreign.systemMemoryId);
   expect(out.get(code)).toEqual({ state: kind === 'entry' ? 'unmapped' : 'unresolved' });
   expect(JSON.stringify([...out])).not.toContain(foreign.memory.urn);
-});
+}, 30_000);
