@@ -10,7 +10,7 @@
  * the comment path.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
@@ -18,13 +18,6 @@ import { createTestableMcpServer } from '../../../../../composition/mcp/server.j
 import {
   descendantMemoriesInheriting, effectiveScope, findEffectiveNodeIdByLoc, inheritedNodeIds, systemMemoryChain,
 } from '../../../lib/effectiveSystemMemory.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;

@@ -24,13 +24,6 @@ import { getDeploymentInfo, HADRON_SERVER_VERSION } from '../../../composition/m
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { generateId } from '../../../shared/lib/id.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
-
 // All env mutations in this file route through vi.stubEnv so a single
 // vi.unstubAllEnvs() restores everything cleanly — direct
 // `process.env.X = ...` / `delete process.env.X` would leak state to

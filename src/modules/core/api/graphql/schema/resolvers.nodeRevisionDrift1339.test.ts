@@ -20,10 +20,6 @@ import { resolvers } from '../../../../../composition/api/graphql/schema/resolve
 import { createNode as controllerCreateNode } from '../../../controller/operations/createNode.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 let admin: { id: string };
 let memoryId: string;
 const ctx = (): Context => ({ db, roles: ['ADMIN'], userId: admin.id }) as Context;

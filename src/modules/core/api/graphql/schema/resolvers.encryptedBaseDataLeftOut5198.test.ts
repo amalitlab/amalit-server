@@ -3,13 +3,10 @@
  * `data` where/sort like any other encrypted memory: its nodes are not served, its URN is named in `encryptedLeftOut`, and a
  * `properties` where over the same scope keeps serving the inherited nodes with no notice.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 /** The emitted value from the Memory.urn field resolver, including its stored-form fallback. */
 async function memoryUrnFieldOf(memoryId: string): Promise<string> {

@@ -4,7 +4,7 @@ import { settledTeamEventQueries, useTeamEventHorizonTimeout } from '../../../..
  * `castWorker` (GraphQL and MCP), `retireWorker`, `deleteWorker`. One `AgentTeamEvent` per successful act, written
  * in the act's own transaction, ids and role words only. No admission changes: the existing door tests pass untouched.
  */
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent } from '../../../../../shared/test/helpers.js';
@@ -14,9 +14,6 @@ import { currentActor, runAsActor } from '../../../../../shared/lib/requestActor
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 useTeamEventHorizonTimeout(); // #4316: this file waits on the horizon; its own 30 s timeout, not an import side effect.
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 
 async function grantStaffAction(appId: string, workerId: string, userId: string, action: string) {

@@ -3,15 +3,13 @@
  * wrappers were disabled by #3082; the GraphQL tests below pin the same rules). A name no effective group of the App carries is refused at create and at update with
  * MODEL_GROUP_NOT_FOUND naming it, and a refusal leaves the task and its events as they were.
  */
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mintUserApiKey } from '../../../../auth/middleware/auth.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let server: Server;
 let url: string;

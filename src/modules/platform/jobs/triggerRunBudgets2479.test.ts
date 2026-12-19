@@ -10,7 +10,6 @@ import express from 'express';
 import { mountWebhookRoutes } from '../api/webhooks.js';
 import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 beforeEach(async () => {
   await cleanDb(db);
   vi.stubEnv('RUN_DEFAULT_TOKEN_BUDGET', '100000');

@@ -18,7 +18,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { workerHasRole } from '../../../../team/lib/agentTasks/workerRole.js';
 
 useTeamEventHorizonTimeout();
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 // #5804: the real role check, wrapped so a pin can see whether, and with which arguments, it ran.
 vi.mock('../../../../team/lib/agentTasks/workerRole.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../../team/lib/agentTasks/workerRole.js')>();
