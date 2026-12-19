@@ -28,8 +28,6 @@ __be(() => {
 });
 __ae(() => __smallScope(null));
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 const DIM = 768;
 const NEAR_N = 2600;
 const SPEC_N = 8;

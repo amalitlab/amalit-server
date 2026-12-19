@@ -14,7 +14,7 @@
  * connection: whatever runs next necessarily runs on the connection that just
  * committed or timed out.
  */
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { Client } from 'pg';
 import { ApolloServer } from '@apollo/server';
 import { PrismaClient } from '../../../../generated/prisma/index.js';
@@ -28,10 +28,6 @@ import { RateLimited } from '../../../auth/lib/rateLimit/index.js';
 import { formatGraphQLError } from '../../api/graphql/formatError.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import { regexSearchTimeoutMs, REGEX_SEARCH_TIMEOUT_DEFAULT_MS } from './regexTimeout.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const BUDGET_MS = 250;
 /** Scheduling tolerance on top of the budget: CI runners are shared and slow. */

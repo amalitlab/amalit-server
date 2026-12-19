@@ -20,7 +20,6 @@ import { createServer } from '../../../server.js';
 import { APP_KEY_PREFIX, hashAppKey, mintUserApiKey } from '../../../../modules/auth/middleware/auth.js';
 import { resolvers, type Context } from './resolvers.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const F = resolvers as any;

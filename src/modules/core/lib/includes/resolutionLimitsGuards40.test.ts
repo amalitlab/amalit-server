@@ -3,7 +3,7 @@
  * The includes-only reads matter: a full read also renders, and the render's own byte charge can hide a missing
  * splice charge, so the splice charges are pinned where nothing renders after them.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -17,10 +17,6 @@ import {
   CONTENT_RESOLUTION_LIMIT_EXCEEDED, ContentResolutionLimitError, RequestResolutionBudget, ResolutionBudget,
   setResolutionLimits, utf8Bytes, type ResolutionLimits,
 } from './resolutionBudget.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 let memoryId: string;
 let reader: { id: string };

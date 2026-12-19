@@ -18,11 +18,6 @@ import { generateId } from '../../../shared/lib/id.js';
 import { createTestableMcpServer, GOVERNED_MCP_DOOR_FIELDS, mcpDoorCanReplay } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 
-// #3754: a factory whose function carries its own implementation, so neither clearAllMocks nor a Vitest version's reset can strip it.
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn(async () => undefined),
-}));
-
 let admin: { id: string };
 let memory: { id: string; urn: string };
 const auth = (): AuthContext => ({

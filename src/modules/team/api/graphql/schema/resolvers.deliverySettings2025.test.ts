@@ -1,6 +1,6 @@
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 /** #2025 / cor:agt:080:05,:19 — settings and the real S1/S5 typed timing seams. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -9,7 +9,6 @@ import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors
 import { waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const Q = resolvers.Query as any, M = resolvers.Mutation as any;
 let orgId: string, appId: string, foreignAppId: string, agentId: string, workerId: string;
 let manager: { id: string }, owner: { id: string }, member: { id: string }, outsider: { id: string };

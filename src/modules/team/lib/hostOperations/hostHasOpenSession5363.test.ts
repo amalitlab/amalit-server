@@ -25,7 +25,6 @@ vi.mock('./agentlessEnd.js', async (importOriginal) => {
   return { ...real, sessionRunsOn: vi.fn(real.sessionRunsOn) };
 });
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const HOST = 'mac1', OTHER = 'mac2';

@@ -104,8 +104,10 @@ describe('#5045 — the App\'s own key reads its own App\'s teamHealth', () => {
     const asMember = await health(appX.id, userCtx());
     expect(byId).toMatchObject({ appId: appX.id, dark: false, episodeStart: null, windowSeconds: 1800 });
     expect(byId.workers.map((w: { workerId: string }) => w.workerId)).toEqual([anne.id]);
-    expect(byUrn).toEqual(byId);
-    expect(byId).toEqual(asMember);
+    // #7107: with no evaluator pass each read is derived for itself (live), so its asOf is its own read time.
+    const view = ({ asOf: _asOf, ...rest }: { asOf: Date }) => rest;
+    expect(view(byUrn)).toEqual(view(byId));
+    expect(view(byId)).toEqual(view(asMember));
   });
 
   it('shows an open episode to the key', async () => {

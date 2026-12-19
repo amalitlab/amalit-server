@@ -26,10 +26,6 @@ import { getPrincipalAppMemoryAccess } from '../../lib/auth/appIdFold.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { mintUserApiKey } from '../../../auth/middleware/auth.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 type GqlError = { message: string; extensions?: Record<string, unknown> };
 type Gql = { status: number; data: Record<string, any> | null | undefined; errors: GqlError[] | undefined };
 

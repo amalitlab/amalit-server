@@ -7,7 +7,7 @@
  * `orgRef` was resolved but its `scopedOrgId` never reached the key arm; `sharedWithMe` / `ownedByMe` answer empty through
  * the early returns ahead of the key arm.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -15,10 +15,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../lib/grants/grantFixtures3668.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 type Filter = { memoryClasses?: string[]; visibility?: string; sharedWithMe?: boolean; ownedByMe?: boolean };
 type Page = { items: Array<{ id: string }>; total: number };

@@ -10,7 +10,7 @@
  */
 
 import { readFileSync } from 'node:fs';
-import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterAll } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
@@ -23,13 +23,6 @@ import { emitEntityUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { canReadMemory, canWriteToMemory } from '../../../../core/mcp/access-control.js';
 import { encryptToken } from '../../../../../shared/lib/tokenCrypto.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 function ctx(over: Partial<Context> = {}): Context {
   return { db, ...over };

@@ -681,6 +681,7 @@ import type { EncryptionKey } from '../../shared/lib/crypto.js';
 import type { V2UrnType } from '../../shared/lib/urn.js';
 import type { AppKeyCaller } from '../auth/lib/auth/appKeyCaller.js';
 import type { AuthContext } from '../auth/middleware/auth.js';
+import type { MembershipReads } from '../auth/lib/auth/liveMemberships.js';
 import type { AuthorityAnchor } from '../auth/lib/auth/authorityAnchors.js';
 import type { Context } from './api/graphql/schema/resolvers.helpers.js';
 import type { DataHostMemory } from './lib/memoryDataView.js';
@@ -1084,7 +1085,11 @@ export interface MemoryAccessRules {
     /** Write: may this caller write the row as whoever manages its definition? Re-reads the caller's live roles. */
     manages(ask: AccessAsk & { caller: AccessCaller; memoryId: string }): Promise<boolean>;
     /** Read: the `system` rows whose definition this user manages, narrowed as `onlyMemoryId` says (an empty string matches none). */
-    managed(ask: AccessAsk & { userId: string; onlyMemoryId?: OnlyMemoryIds; restrictToOrgId?: string }): Promise<readonly string[]>;
+    managed(ask: AccessAsk & {
+      userId: string; onlyMemoryId?: OnlyMemoryIds; restrictToOrgId?: string;
+      /** #7053: the request's own membership memo (`core` keeps it; the filler only reads memberships through it). */
+      memberships?: MembershipReads;
+    }): Promise<readonly string[]>;
     /**
      * #6715 (QMT A, QMX A; cor:dmo:050:13): which of these `system` rows hold an Agent's instructions, i.e. a live
      * Agent points at them, whoever owns it and whatever its tenant. The platform role's shortcut skips exactly these

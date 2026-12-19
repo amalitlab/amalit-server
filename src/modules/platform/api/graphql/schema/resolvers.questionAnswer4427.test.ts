@@ -3,7 +3,7 @@
  * `viewerMayAnswer`. Spec: cor:dmo:140:05 (who may act on a question), cor:dmo:140:09 (how
  * questions show: refusals typed). Every pin drives the resolvers, as the portal, CLI and MCP do.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -17,8 +17,6 @@ import { ApolloServer } from '@apollo/server';
 import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let admin: { id: string };
 let writer: { id: string };

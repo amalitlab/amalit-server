@@ -12,7 +12,7 @@
  *
  * Asserted through a real ApolloServer (formatError runs), apart from the direct resolver check of the nested-reach gate.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { buildSchema, type GraphQLObjectType } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -21,8 +21,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
 async function ask(contextValue: Context, query: string, variables: Record<string, unknown> = {}) {

@@ -48,13 +48,6 @@ import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { AmbiguousLegacyUrnError } from '../../../shared/lib/entityRef/errors.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
-
 const PORTAL = 'https://hadronmemory.com';
 const M = resolvers.Mutation as any;
 

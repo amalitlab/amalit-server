@@ -2,12 +2,12 @@ import { beforeEach, afterEach, afterAll, describe, it, expect, vi } from 'vites
 import { PrismaClient } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { FORCED_PHASE_HOOK_TIMEOUT_MS, RATE_WINDOW_TEST_TIMEOUT_MS, forceRateWindowSleepZone, withinOneRateWindow } from '../../../../shared/test/rateWindow.js';
+import { FORCED_PHASE_HOOK_TIMEOUT_MS, RATE_WINDOW_TEST_TIMEOUT_MS, forceRateWindowSleepZone, untilBeforeRateBoundary, withinOneRateWindow } from '../../../../shared/test/rateWindow.js';
 import { admitRate, admitRateInTx, assertRateReadiness, cleanupRateBuckets, configFence, RateLimited } from '../../../auth/lib/rateLimit/index.js';
 import { beginRateKeyOverlap, retireRateKey } from '../../../auth/lib/rateLimit/lifecycle.js';
 import { DEFAULTS, readRateKeys } from '../../../auth/lib/rateLimit/config.js';
 import { transportRateIdentity, internalRateIdentity } from '../../../auth/lib/rateLimit/identity.js';
-import { toolErrorResult } from '../../mcp/toolError.js';
+import { toolErrorResult } from '../../../../composition/mcp/toolError.js';
 
 const ring = { current:'old',keys:{old:'1'.repeat(64),new:'2'.repeat(64)} };
 const id = { principal:'USER:a',key:'USER_KEY:a',ip:'192.0.2.1',internal:false };
@@ -169,23 +169,39 @@ it('#1793 subject lock wait crossing UTC window charges the post-wait window', a
   let release!:()=>void,entered!:()=>void;
   const gate=new Promise<void>(r=>release=r),ready=new Promise<void>(r=>entered=r);
   let oldStart:Date;
+  // Sleep towards the boundary BEFORE the transactions open. An open transaction anywhere on the instance holds back
+  // the team event horizon for every test file that waits on it (20 s at most), and this pair used to stay open for
+  // up to a minute. The lead is what the two need to open and queue.
+  await untilBeforeRateBoundary(db,60,5_000);
   const holder=db.$transaction(async tx=>{
     await admitRateInTx(tx,'FAN_OUT_READS',id);
     oldStart=(await tx.rateLimitBucket.findFirstOrThrow()).windowStart;
     entered();await gate;
   },{timeout:85_000});
   await ready;
-  const waiter=db.$transaction(tx=>admitRateInTx(tx,'FAN_OUT_READS',id),{timeout:85_000});
-  // The holder owns this subject's real advisory locks until after the next DB-clock boundary.
-  const [{now}]=await db.$queryRaw<Array<{now:Date}>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
-  const delay=60_000-(now.getTime()%60_000)+30;
-  await new Promise(r=>setTimeout(r,delay));release();await holder;await waiter;
+  let waiterPid=0;
+  const waiter=db.$transaction(async tx=>{
+    waiterPid=(await tx.$queryRaw<Array<{pid:number}>>`SELECT pg_backend_pid() AS pid`)[0].pid;
+    return admitRateInTx(tx,'FAN_OUT_READS',id);
+  },{timeout:85_000});
+  try {
+    // With a short lead the waiter must be seen queued before the clock is read, or it could start after the boundary.
+    await vi.waitFor(async()=>{
+      const [row]=await db.$queryRaw<Array<{wait:string|null}>>`SELECT wait_event AS wait FROM pg_stat_activity WHERE pid=${waiterPid}`;
+      expect(row?.wait).toBe('advisory');
+    },{timeout:20_000,interval:20});
+    // The holder owns this subject's real advisory locks until after the next DB-clock boundary.
+    const [{now}]=await db.$queryRaw<Array<{now:Date}>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
+    const delay=60_000-(now.getTime()%60_000)+30;
+    await new Promise(r=>setTimeout(r,delay));
+  } finally {release();await Promise.allSettled([holder,waiter]);}
+  await holder;await waiter;
   const windows=await db.rateLimitBucket.findMany({where:{dimension:'principal'},orderBy:{windowStart:'asc'}});
   expect(windows).toHaveLength(2);
   expect(windows[0].windowStart).toEqual(oldStart!);
   expect(windows[1].windowStart.getTime()).toBeGreaterThan(oldStart!.getTime());
   expect(windows.every(r=>r.used===1n)).toBe(true);
-},90_000);
+},150_000);
 
 it('#1793 unequal overlap aliases count max not sum, on one common window', async () => {
   await policy('FAN_OUT_READS',{principalLimit:10});await withinOneRateWindow(db,'FAN_OUT_READS');await admitRate(db,'FAN_OUT_READS',id);

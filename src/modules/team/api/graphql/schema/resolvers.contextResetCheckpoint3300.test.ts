@@ -10,7 +10,6 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn(async () => {}) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError, includeStacktraceInErrorResponses: false });
 afterAll(() => server.stop());

@@ -86,6 +86,8 @@ import {
   UrnParseError,
 } from '../../shared/lib/urn.js';
 import { composeWorkerUrn } from '../../shared/lib/entityRef/workerUrn.js';
+import { nameWork, runInChildWorkScope, setWorkOutcome } from '../../shared/lib/telemetry/workScope.js';
+import { jsonRpcErrorOutcome, noteJsonRpcSent, noteToolCallReached, toolResultOutcome } from './requestWorkName.js';
 import { currentActorAmbiguity, publishActor, publishUser, runInChildActorScope } from '../../shared/lib/requestActor.js';
 import { runInFlightCall } from './sessionlessInFlight.js';
 import {
@@ -237,22 +239,20 @@ import {
 } from '../../modules/platform/mcp/platformToolShapes.js';
 export { EDGE_DESCRIPTION_DOC };
 
-// Spec 025-oauth-for-mcp / research §R-6: error_description in the
-// 409 multi-App response links to a docs page that explains the
-// situation + (eventually) lists the App-identification regimes
-// added by the sibling spec 02X-app-identification-regimes. The
-// page doesn't exist yet (T056 in Polish phase); the URL is
-// env-overrideable so docs reorganization doesn't require a code
-// change.
 /**
  * #6070: `hadron_start_session`'s refusal when its `app` argument and the session the request names (X-Hadron-Session,
  * sessionless) are in different Apps (cor:acl:020:01: two references that disagree are refused with both named).
  */
 export const SESSION_APP_CONFLICT = 'session_app_conflict';
 
-const MULTIPLE_APPS_DOCS_URL =
-  process.env.HADRON_MULTIPLE_APPS_DOCS_URL ??
-  'https://hadronmemory.com/docs/auth/multiple-apps-resolved';
+/**
+ * The way out that the more-than-one-App refusal names. It links a page about App selection only where the operator has
+ * configured one (`HADRON_MULTIPLE_APPS_DOCS_URL`); the server knows no docs host of its own (#7110).
+ */
+function multipleAppsWayOut(): string {
+  const docsUrl = process.env.HADRON_MULTIPLE_APPS_DOCS_URL?.trim();
+  return `${docsUrl ? `See ${docsUrl} for guidance. Or call` : 'Call'} hadron_list_apps to see your accessible Apps and hadron_set_active_app to pick one.`;
+}
 import {
   canReadMemory,
   canWriteToMemory,
@@ -1279,13 +1279,40 @@ export function createMcpServerInstance(
     // (a throw from inside the tool's callback would become a tool result). The tool sees the combined abort signal in
     // place of the SDK's own.
     const inFlight = opts.inFlight;
-    mcp.server.setRequestHandler = (method, handler) => setHandler(method, method !== 'tools/call' ? handler : async (request, ctx) => {
-      if (!inFlight) return serveCall(handler, request, ctx);
+    // #7097: each call is a child work scope of its request (batch siblings run concurrently), named after the tool only
+    // when it is registered, with the call's outcome; the request line is written when the response closes.
+    const registeredTools = (server as unknown as { _registeredTools?: Record<string, unknown> })._registeredTools;
+    if (!registeredTools || typeof registeredTools !== 'object') throw new Error('#7097: the MCP SDK no longer exposes _registeredTools; the request line cannot name tool calls');
+    mcp.server.setRequestHandler = (method, handler) => setHandler(method, method !== 'tools/call' ? handler : async (request, ctx) => runInChildWorkScope(async () => {
       const name = (request as { params?: { name?: unknown } } | null)?.params?.name;
-      const mcpReq = (ctx as { mcpReq?: { signal?: AbortSignal } } | null)?.mcpReq;
-      return runInFlightCall(inFlight, typeof name === 'string' ? name : '(unnamed)', mcpReq?.signal, (signal) =>
-        serveCall(handler, request, mcpReq ? { ...(ctx as object), mcpReq: { ...mcpReq, signal } } : ctx));
-    });
+      noteToolCallReached((ctx as { mcpReq?: { id?: unknown } } | null)?.mcpReq?.id);
+      nameWork(typeof name === 'string' && Object.hasOwn(registeredTools, name) ? name : 'tools/call (unknown tool)', 'tools/call');
+      try {
+        const result = !inFlight ? await serveCall(handler, request, ctx) : await (() => {
+          const mcpReq = (ctx as { mcpReq?: { signal?: AbortSignal } } | null)?.mcpReq;
+          return runInFlightCall(inFlight, typeof name === 'string' ? name : '(unnamed)', mcpReq?.signal, (signal) =>
+            serveCall(handler, request, mcpReq ? { ...(ctx as object), mcpReq: { ...mcpReq, signal } } : ctx));
+        })();
+        setWorkOutcome(toolResultOutcome(result));
+        return result;
+      } catch (e) {
+        setWorkOutcome(jsonRpcErrorOutcome(e));
+        throw e;
+      }
+    }));
+    // #7097: every answer goes out through the transport's `send`, refusals the SDK makes before any handler included;
+    // each is noted (its error code only) for the request line. Wrapped at connect, for both serving modes.
+    const protocol = mcp.server as unknown as { connect: (transport: { send: (message: unknown, options?: unknown) => Promise<void> }) => Promise<void> };
+    if (typeof protocol.connect !== 'function') throw new Error('#7097: the MCP SDK no longer exposes connect; the request line cannot see refused calls');
+    const connectProtocol = protocol.connect.bind(protocol);
+    protocol.connect = async (transport) => {
+      const send = transport.send.bind(transport);
+      transport.send = async (message, options) => {
+        try { noteJsonRpcSent(message); } catch { /* the line only: the answer goes out whatever happens here */ }
+        return send(message, options);
+      };
+      return connectProtocol(transport);
+    };
     mcp.server.removeRequestHandler('tools/list');
     mcp.server.removeRequestHandler('tools/call');
     mcp._toolHandlersInitialized = false;
@@ -1494,7 +1521,7 @@ export function createMcpServerInstance(
       // continues to work even when the legacy spec-025 HTTP 409 path is
       // gone.
       const message =
-        `User has more than one Hadron App; this MCP client does not support App selection. See ${MULTIPLE_APPS_DOCS_URL} for guidance. Or call hadron_list_apps to see your accessible Apps and hadron_set_active_app to pick one.` +
+        `User has more than one Hadron App; this MCP client does not support App selection. ${multipleAppsWayOut()}` +
         (isReconnect ? RECONNECT_NOTE : '');
       mcpLog('warn', 'multiple_apps_resolved_fallthrough', {
         userId: auth.userId,

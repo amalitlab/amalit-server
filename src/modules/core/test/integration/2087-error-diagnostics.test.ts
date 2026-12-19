@@ -17,7 +17,6 @@ vi.mock('../../api/graphql/formatError.js', async (original) => {
   const actual = await original<typeof import('../../api/graphql/formatError.js')>();
   return { ...actual, formatGraphQLError: vi.fn(actual.formatGraphQLError) };
 });
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 let server: Server, origin: string, token: string, appId: string, sid: string;
 const absent = 'hrn:app:diagnostics2087.example:absent';
 const foreign = 'hrn:app:diagnostics2087.example:foreign';

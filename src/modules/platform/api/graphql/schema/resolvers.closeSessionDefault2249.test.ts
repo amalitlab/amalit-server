@@ -18,10 +18,6 @@ import { hadronTaskCreate } from '../../../../../composition/lib/runner/tools/in
 import { taskMatcherTick } from '../../../../proj/jobs/taskMatcher.js';
 import { testRunAgentId } from '../../../test/runAgent.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 const M = resolvers.Mutation as any;
 
 let org: { id: string; urn: string };

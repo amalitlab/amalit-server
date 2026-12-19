@@ -22,7 +22,6 @@ import { APP_KEY_PREFIX, hashAppKey } from '../../../auth/middleware/auth.js';
 import { randomBytes } from 'node:crypto';
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;

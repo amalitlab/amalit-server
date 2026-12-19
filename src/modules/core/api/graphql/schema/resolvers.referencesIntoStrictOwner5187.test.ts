@@ -19,7 +19,7 @@
  * No behaviour changes in this slice. One difference between the GraphQL and MCP edge listings is tracked privately as
  * hadron-internal#74; nothing here asserts it as correct (see the `it.todo`).
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -28,9 +28,6 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { BROKEN_INCLUDE_NOTICE } from '../../../lib/includes/resolveNodeContent.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const gql = new ApolloServer<Context>({ typeDefs, resolvers });
 async function run(query: string, ctx: Context, variables?: Record<string, unknown>) {

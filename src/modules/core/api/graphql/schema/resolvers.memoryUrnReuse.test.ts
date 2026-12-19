@@ -3,15 +3,11 @@
  * A personal/private memory's URN is reused by its owner (cor:dmo:010:04, cor:acl:010:02); any other caller gets
  * the answer a live holder of the URN gets (CONFLICT, the same message). Org-shared memories keep the doors' gates.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const orgUrn = 'urn-reuse-70';
 let orgId: string;

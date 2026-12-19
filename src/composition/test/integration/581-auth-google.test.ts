@@ -17,7 +17,13 @@ import { closeServerIfStarted, createServerOnCleanDb } from '../startServerFixtu
 let server: Server;
 let baseUrl: string;
 
+// #7190: /auth/github answers 503 unless GitHub sign-in is configured (client id AND secret), so this file's GitHub
+// logins configure it. Restored, not deleted, in afterAll, like any runner-provided value.
+const GITHUB_SIGN_IN_ENV = { GITHUB_OAUTH_APP_CLIENT_ID: 'gh-client-7190', GITHUB_OAUTH_APP_CLIENT_SECRET: 'gh-secret-7190' } as const;
+const savedGitHubEnv: Record<string, string | undefined> = {};
+
 beforeAll(async () => {
+  for (const [k, v] of Object.entries(GITHUB_SIGN_IN_ENV)) { savedGitHubEnv[k] = process.env[k]; process.env[k] = v; }
   // The route reads the env at request time; set it before driving requests.
   process.env.GOOGLE_CLIENT_ID = 'test-client-id.apps.googleusercontent.com';
   process.env.GOOGLE_CLIENT_SECRET = 'test-client-secret';
@@ -29,6 +35,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  for (const k of Object.keys(GITHUB_SIGN_IN_ENV)) { if (savedGitHubEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedGitHubEnv[k]; }
   delete process.env.GOOGLE_CLIENT_ID;
   delete process.env.GOOGLE_CLIENT_SECRET;
   await closeServerIfStarted(server);

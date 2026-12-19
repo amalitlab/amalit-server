@@ -31,10 +31,6 @@ import { formatGraphQLError, isExpectedClientError, isTrustedRefusal } from '../
 import { INTERNAL_ERROR_CODE } from '../../../../../shared/lib/internalFault.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000);

@@ -2,7 +2,7 @@
  * #5598 (cor:api:140:03) — `skillPlan(input: { memories })` answers a memory the caller cannot open exactly as a
  * missing one. Driven through Apollo with the platform's `formatError`, so what is compared is the wire answer.
  */
-import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
@@ -10,8 +10,6 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import type { Context as Ctx } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const { resolvers } = await import('../../../../../composition/api/graphql/schema/resolvers.js');
 
