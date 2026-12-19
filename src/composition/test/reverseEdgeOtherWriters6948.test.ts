@@ -13,6 +13,7 @@ import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { mergeMemoryGraph } from '../../modules/core/controller/operations/mergeMemories.js';
 
 const M = resolvers.Mutation as unknown as Record<string, (...a: unknown[]) => Promise<any>>;
 type Warning = { path?: string; code: string; text: string; edgeUrn?: string };
@@ -264,5 +265,56 @@ describe('#6948 no false, failed or refused advice', () => {
     const r = await gql(UPDATE, { ref: bId, edges: [{ targetRef: self ? bId : aId, name }] });
     expect(r.errors).toBeUndefined();
     expect(reverseWarnings(r)).toEqual([]);
+  });
+});
+
+describe('#6948 blind seat AT0.15728.1.2: keys, bounds and logged faults', () => {
+  it('2 a new link named "null" is new beside an unnamed link to the same target, and warns', async () => {
+    const first = await link(aId, bId, 'null');
+    await link(bId, aId, null);
+    const r = await gql(UPDATE, { ref: bId, edges: [{ targetRef: aId, name: null }, { targetRef: aId, name: 'null' }] });
+    expect(r.errors).toBeUndefined();
+    expect(reverseWarnings(r)).toEqual([expect.objectContaining({ code: 'edge.create.reverse-exists', edgeUrn: edgeUrnOf(first.loc) })]);
+  });
+
+  it('7 a call with more new links than the limit skips the lookup, logs its fixed event and gives no advice', async () => {
+    const { reverseEdgeWarnings, REVERSE_EDGE_LINK_LIMIT } = await import('../../modules/core/lib/reverseEdgeWarning.js');
+    const links = Array.from({ length: REVERSE_EDGE_LINK_LIMIT + 1 }, (_, i) => ({ sourceId: bId, targetId: `t${i}`, name: 'r', memoryId, loc: `l${i}` }));
+    const readable = vi.fn(async () => [memoryId]);
+    const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(await reverseEdgeWarnings(db, links, readable, async () => true)).toEqual([]);
+      expect(readable).not.toHaveBeenCalled();
+      expect(log).toHaveBeenCalledWith(JSON.stringify({ event: 'edge.create.reverse_warning.skipped' }));
+    } finally { log.mockRestore(); }
+  });
+
+  it('7 the post-merge re-read: too many ids skip it, a fault is logged, neither throws', async () => {
+    const { movedLinksAfterMerge, REVERSE_EDGE_LINK_LIMIT } = await import('../../modules/core/lib/reverseEdgeWarning.js');
+    const findMany = vi.fn(async () => { throw new Error('private'); });
+    const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const many = Array.from({ length: REVERSE_EDGE_LINK_LIMIT + 1 }, (_, i) => `e${i}`);
+      expect(await movedLinksAfterMerge({ edge: { findMany } } as never, many)).toEqual([]);
+      expect(findMany).not.toHaveBeenCalled();
+      expect(log).toHaveBeenLastCalledWith(JSON.stringify({ event: 'edge.create.reverse_warning.skipped' }));
+      expect(await movedLinksAfterMerge({ edge: { findMany } } as never, ['e1'])).toEqual([]);
+      expect(log).toHaveBeenLastCalledWith(JSON.stringify({ event: 'edge.create.reverse_warning.unavailable' }));
+      expect(JSON.stringify(log.mock.calls)).not.toContain('private');
+    } finally { log.mockRestore(); }
+  });
+
+  it('4 mergeMemories collects at most limit + 1 moved edge ids', async () => {
+    const src = await M.createMemory({}, { orgRef: orgId, name: `m6948-cap-${generateId()}` }, await ownerCtx());
+    const sa = await node('n:a', src.id);
+    const sb = await node('n:b', src.id);
+    for (const name of ['r1', 'r2', 'r3']) await link(sa, sb, name);
+    const movedEdgeIds: string[] = [];
+    await mergeMemoryGraph(db, {
+      ownerLimitCaller: null, sourceMemoryId: src.id, targetMemoryId: memoryId, fields: new Set(['EDGES']),
+      deleteSourceMem: false, editor: { userId: ownerId }, movedEdgeIds, movedEdgeIdLimit: 1,
+    });
+    expect(await db.edge.count({ where: { sourceId: aId, targetId: bId, deletedAt: null } })).toBe(3);
+    expect(movedEdgeIds).toHaveLength(2);
   });
 });
