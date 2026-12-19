@@ -17,9 +17,7 @@ import { mintUserApiKey } from '../../modules/auth/middleware/auth.js';
 import { signJwt } from '../../modules/auth/auth/jwt.js';
 import { createDbAppWithKey } from '../../modules/platform/test/appWithKey.js';
 import { requestTelemetryPlugin } from '../api/graphql/requestTelemetryPlugin.js';
-import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
-import { serveAgentBootPrompt } from '../../modules/platform/test/servedBootPrompt.js';
+import { supersededSession } from './supersededSession.js';
 
 const MARK = {
   variable: 'mk7097variable',
@@ -63,23 +61,6 @@ beforeEach(async () => {
   mcpOnlyKey = (await mintUserApiKey(db, { userId: user.id, label: 'rl-mcp', createdBy: user.id, issuedVia: 'portal', oauthScopes: ['mcp'] })).rawKey;
   userId = user.id;
 });
-
-/** A session of the user that a newer one has superseded (#3818), for the refused-session lines. */
-async function supersededSession(): Promise<string> {
-  const M = resolvers.Mutation as Record<string, (...args: unknown[]) => Promise<{ id: string }>>;
-  const ctx = { db, userId, roles: ['READER'] } as unknown as Context;
-  const app = await db.app.create({ data: { ownerUserId: userId, name: 'rl-sup', urn: `hrn:app:test:rl-sup-${generateId()}` } });
-  const agent = await db.agent.create({ data: { ownerUserId: userId, name: 'rl-role', urn: `hrn:agent:test:rl-role-${generateId()}` } });
-  await serveAgentBootPrompt(db, agent.id, 'Synthetic boot prompt.');
-  await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
-  const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name: 'rl', slug: 'rl', heldByUserId: userId } });
-  const bind = () => M.startSession({}, { input: { id: generateId(), workerRef: worker.id, tool: 'codex', force: false } }, ctx);
-  const a = await bind();
-  const old = new Date(Date.now() - 72 * 3600000);
-  await db.session.update({ where: { id: a.id }, data: { startedAt: old, updatedAt: old } });
-  await bind();
-  return a.id;
-}
 
 afterEach(() => {
   restoreLog();
@@ -211,7 +192,7 @@ describe('#7097 MCP: one line per tool call', () => {
   });
 });
 
-describe('#7097 requests refused before any handler still write their line (#7151 LOCAL F1, F2)', () => {
+describe('#7097 requests refused before any handler still write their line', () => {
   it('GraphQL: malformed JSON and a query over the source cap', async () => {
     const malformed = await graphql(`{"query": "{ me { id } }", "variables": {"v": "${MARK.variable}"`, userKey);
     expect(malformed.status).toBe(400);
@@ -263,7 +244,7 @@ describe('#7097 requests refused before any handler still write their line (#715
   });
 });
 
-describe('#7097 refusals record their code, caller and session (#7151 LOCAL F3, F4)', () => {
+describe('#7097 refusals record their code, caller and session', () => {
   it('GraphQL: a context refusal keeps its code and names the caller read before it', async () => {
     const r = await graphql({ query: '{ me { id } }' }, mcpOnlyKey);
     expect(r.status).toBe(403);
@@ -272,7 +253,7 @@ describe('#7097 refusals record their code, caller and session (#7151 LOCAL F3, 
   });
 
   it('GraphQL and MCP: a superseded session is refused, with its code', async () => {
-    const stale = await supersededSession();
+    const stale = await supersededSession(userId);
     const g = await graphql({ query: '{ __typename }' }, jwt, { 'x-hadron-session': stale });
     expect(g.status).toBe(409);
     expect(await linesOf(g.requestId, 1)).toEqual([expect.objectContaining({ session: 'refused', outcome: 'SESSION_SUPERSEDED', status: 409 })]);
@@ -346,7 +327,7 @@ describe('#7162 which paths open a request scope, and which get the large-body l
   });
 });
 
-describe('#7162 a tool handler that throws writes exactly one line, named for the tool', () => {
+describe('#7162 a tool call that fails in its handler writes exactly one line, named for the tool', () => {
   it.each(['sessionless', 'sessionful'])('%s', async (mode) => {
     let headers: Record<string, string> = {};
     if (mode === 'sessionless') process.env.MCP_SERVING_MODE = 'sessionless';
@@ -365,6 +346,12 @@ describe('#7162 a tool handler that throws writes exactly one line, named for th
     expect(r.text).toContain('isError');
     const [line] = await linesOf(r.requestId, 1);
     expect(line).toMatchObject({ surface: 'mcp', name: 'hadron_whoami', op_type: 'tools/call', outcome: 'TOOL_ERROR', status: 200 });
+    expectNothingPlanted([userKey]);
+
+    // A call the handler wrapper itself refuses (the SDK answers a JSON-RPC error, as for a refusal before any handler)
+    // reached the handler: one line of its own, never a second `tools/call (refused)` line for the same id.
+    const unknown = await mcp(toolCall(MARK.tool, {}, 10), userKey, headers);
+    expect(await linesOf(unknown.requestId, 1)).toEqual([expect.objectContaining({ name: 'tools/call (unknown tool)', outcome: 'INVALID_PARAMS' })]);
     expectNothingPlanted([userKey]);
   });
 

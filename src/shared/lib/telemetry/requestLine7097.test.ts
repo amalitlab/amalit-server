@@ -118,12 +118,12 @@ describe('#7097 request lines', () => {
     expect(() => writeRequestLines(newWorkScope('graphql'), done, 'x')).not.toThrow();
   });
 
-  it('a destination that throws loses the line and nothing else (#7151 BLIND F11)', () => {
+  it('a destination that throws loses the line and nothing else', () => {
     restore = redirectLogOutput(() => { throw new Error('stdout gone'); }, 'info');
     expect(() => writeRequestLines(newWorkScope('graphql'), done, 'x')).not.toThrow();
   });
 
-  it('a call that finished ok inside a response that failed takes the response outcome (#7151 BLIND F1)', async () => {
+  it('a call that finished ok inside a response that failed takes the response outcome', async () => {
     const scope = newWorkScope('mcp');
     await runInWorkScope(scope, () => runInChildWorkScope(async () => { nameWork('hadron_whoami', 'tools/call'); setWorkOutcome('ok'); }));
     expect(requestLineFields(scope, { statusCode: 500, writableFinished: true }, null)[0]).toMatchObject({ name: 'hadron_whoami', outcome: 'HTTP_500' });

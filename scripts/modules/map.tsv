@@ -4275,3 +4275,7 @@ src/modules/auth/lib/actConfirmation/requests.ts	auth
 src/composition/test/mcpDeletedMemoryWrite6778.test.ts	composition
 src/composition/test/updateNodesAuthoredWith7040.test.ts	composition
 src/composition/test/updateNodesAuthoredWithMcp7040.test.ts	composition
+src/composition/requestMounts.ts	composition
+src/composition/requestMounts7162.test.ts	composition
+src/composition/api/graphql/requestTelemetryPlugin7162.test.ts	composition
+src/composition/test/supersededSession.ts	composition

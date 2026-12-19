@@ -87,7 +87,7 @@ import {
 } from '../../shared/lib/urn.js';
 import { composeWorkerUrn } from '../../shared/lib/entityRef/workerUrn.js';
 import { nameWork, runInChildWorkScope, setWorkOutcome } from '../../shared/lib/telemetry/workScope.js';
-import { jsonRpcErrorOutcome, noteJsonRpcSent, noteToolCallReached, toolResultOutcome } from './requestWorkName.js';
+import { jsonRpcErrorOutcome, noteJsonRpcSent, noteToolCallReached, observeTransportSends, toolResultOutcome } from './requestWorkName.js';
 import { currentActorAmbiguity, publishActor, publishUser, runInChildActorScope } from '../../shared/lib/requestActor.js';
 import { runInFlightCall } from './sessionlessInFlight.js';
 import {
@@ -1311,11 +1311,7 @@ export function createMcpServerInstance(
     if (typeof protocol.connect !== 'function') throw new Error('#7097: the MCP SDK no longer exposes connect; the request line cannot see refused calls');
     const connectProtocol = protocol.connect.bind(protocol);
     protocol.connect = async (transport) => {
-      const send = transport.send.bind(transport);
-      transport.send = async (message, options) => {
-        try { noteJsonRpcSent(message); } catch { /* the line only: the answer goes out whatever happens here */ }
-        return send(message, options);
-      };
+      observeTransportSends(transport, noteJsonRpcSent);
       return connectProtocol(transport);
     };
     mcp.server.removeRequestHandler('tools/list');
