@@ -974,9 +974,9 @@ describe('#6531 — a turn refused for quota leaves no new message', () => {
     const chatId = await startChat(alice.id);
     // A prompt over the pre-write estimate, so the reserved amount is the size of the admitted request.
     await bigPrompt();
-    // The chat root is updated right after the user message is written: carol's send lands in between.
+    // A turn that carries a config choice writes the chat root right after the user message (#3965): carol's send lands in between.
     chatRootFault.beforeRootUpdate = async () => { await M.sendChatMessage({}, { chatId, userMessage: 'from carol, after the write' }, ctxFor(carol.id)); };
-    expect((await turn(ctxFor(alice.id), chatId, 'from alice', 'ad-1')).state).toBe('APPLIED');
+    expect((await M.runChatTurn({}, { chatId, userMessage: 'from alice', clientKey: 'ad-1', aiConfigChoice: config.id }, ctxFor(alice.id))).state).toBe('APPLIED');
     const req = turnCalls[0];
     expect(req.messages.at(-1)).toEqual({ role: 'user', content: 'from alice' });
     expect(req.messages.some((m) => m.content === 'from carol, after the write')).toBe(false);
@@ -1000,6 +1000,12 @@ describe('#6531 — a turn refused for quota leaves no new message', () => {
     } finally {
       setResolutionLimits(null);
     }
+  });
+
+  it('the runChatTurn description names the three-attempt CHAT_TURN_BUSY and the spent key of a refused top-up (#7020)', () => {
+    const field = buildSchema(typeDefs, { assumeValidSDL: true }).getMutationType()!.getFields().runChatTurn;
+    expect(field.description).toMatch(/CHAT_TURN_BUSY[\s\S]*three attempts/);
+    expect(field.description).toMatch(/top-up is refused[\s\S]*FAILED[\s\S]*QUOTA_EXCEEDED[\s\S]*no message is written[\s\S]*clientKey is spent/);
   });
 
   it('a history read that fails, now before the write, writes nothing and gives the key back', async () => {
