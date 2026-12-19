@@ -14,8 +14,8 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature
 import { ensureChannelWithRoot } from '../../../platform/lib/channels.js';
 import { appendChatMessage } from '../../../platform/lib/chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../../core/lib/nodeCrypto.js';
-import { darkAlarmChain, evaluateDarkWorkers } from '../../../team/lib/agentTasks/darkWorker.js';
-import { pendingTaskWakes } from './taskWakes.js';
+import { darkAlarmChain, evaluateDarkWorkers } from '../../lib/agentTasks/darkWorker.js';
+import { pendingTaskWakes } from '../../../proj/lib/agentTasks/taskWakes.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { runAsActor } from '../../../../shared/lib/requestActor.js';
 

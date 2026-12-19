@@ -1,4 +1,4 @@
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 /**
  * #2198 — typed WARNINGS on task create / assign / reassign / finish, resolved through the App's register.
  *
@@ -7,28 +7,28 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignat
  */
 import { ApolloServer } from '@apollo/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { runAsActor } from '../../../../../shared/lib/requestActor.js';
-import { RegisterLookup } from '../../../../team/lib/actionRegister/lookup.js';
-import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { runAsActor } from '../../../../shared/lib/requestActor.js';
+import { RegisterLookup } from '../../lib/actionRegister/lookup.js';
+import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 // #6153: the task-warning fields are declared by the module that reads them, on a context that extends core's.
-import type { TaskWarningsContext as Context } from './resolvers.taskWarnings.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { taskWarningsPlugin } from '../taskWarningsPlugin.js';
-import { finishableParents, finishField } from '../../../../../shared/test/finishWarningCarrier.js';
+import type { TaskWarningsContext as Context } from '../../../proj/api/graphql/schema/resolvers.taskWarnings.js';
+import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { taskWarningsPlugin } from '../../../proj/api/graphql/taskWarningsPlugin.js';
+import { finishableParents, finishField } from '../../../../shared/test/finishWarningCarrier.js';
 import {
   boundedRead, emitTaskWarnings, renderTaskWarnings, resolveRegisters, shapeResponseWarnings,
   MAX_WARNINGS_PER_OPERATION, MAX_WARNINGS_PER_RESPONSE, type TaskWarning, type TaskWarningCode,
-} from './resolvers.taskWarnings.js';
+} from '../../../proj/api/graphql/schema/resolvers.taskWarnings.js';
 
 const hooks: { afterCommit: (() => Promise<void>) | null } = { afterCommit: null };
-vi.mock('../../../../team/lib/hostOperations/launch.js', async (orig) => ({
-  ...(await orig<typeof import('../../../../team/lib/hostOperations/launch.js')>()),
+vi.mock('../../lib/hostOperations/launch.js', async (orig) => ({
+  ...(await orig<typeof import('../../lib/hostOperations/launch.js')>()),
   launchForAssignment: async (...a: unknown[]) => {
     await hooks.afterCommit?.();
-    return (await orig<typeof import('../../../../team/lib/hostOperations/launch.js')>()).launchForAssignment(...(a as [never, never]));
+    return (await orig<typeof import('../../lib/hostOperations/launch.js')>()).launchForAssignment(...(a as [never, never]));
   },
 }));
 
@@ -246,7 +246,7 @@ describe('#4855 an assignment that cannot start its worker because a session is 
   });
 
   it('the text is fixed: the same for every worker, naming no worker, id or session', async () => {
-    const { TASK_WARNING_TEXT } = await import('./resolvers.taskWarnings.js');
+    const { TASK_WARNING_TEXT } = await import('../../../proj/api/graphql/schema/resolvers.taskWarnings.js');
     const text = TASK_WARNING_TEXT['task.assign.session-open'];
     expect(text).toBe('The assignee has an open session, so the platform does not start it over that session; the assignment reaches it through that session.');
     for (const w of [anne, liam, rook]) expect(text).not.toContain(w.id);

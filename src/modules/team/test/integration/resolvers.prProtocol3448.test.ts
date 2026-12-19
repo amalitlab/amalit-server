@@ -1,18 +1,18 @@
-import { settledTeamEventQueries, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
-import { canReadMemory } from '../../../../core/mcp/access-control.js';
+import { settledTeamEventQueries, useTeamEventHorizonTimeout } from '../../../../shared/test/teamEventHorizon.js';
+import { canReadMemory } from '../../../core/mcp/access-control.js';
 /** #3448: PR protocol facts are typed events, never opaque properties (cor:agt:050:28). */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import * as taskProperties from '../../../lib/agentTasks/properties.js';
-import { runAsActor } from '../../../../../shared/lib/requestActor.js';
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
-import * as taskGraphLocks from '../../../lib/agentTasks/blockers.js';
-import { RegisterLookup } from '../../../../team/lib/actionRegister/lookup.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import * as taskProperties from '../../../proj/lib/agentTasks/properties.js';
+import { runAsActor } from '../../../../shared/lib/requestActor.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
+import * as taskGraphLocks from '../../../proj/lib/agentTasks/blockers.js';
+import { RegisterLookup } from '../../lib/actionRegister/lookup.js';
 useTeamEventHorizonTimeout(); // #4316: this file waits on the horizon; its own 30 s timeout, not an import side effect.
 
 const M = resolvers.Mutation as Record<string, (...args: any[]) => Promise<any>>;

@@ -15,11 +15,11 @@ import type { Prisma } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { anchorNow, lockStopFence } from '../../../team/lib/stopSignals/state.js';
-import { setStopSignal } from '../../../team/lib/stopSignals/lifecycle.js';
+import { anchorNow, lockStopFence } from '../../lib/stopSignals/state.js';
+import { setStopSignal } from '../../lib/stopSignals/lifecycle.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { __matcherTesting, matchQueuedTasks, parseRequirements, recordStopHolds } from './matcher.js';
-import { registerHost } from '../../../team/lib/agentTasks/hosts.js';
+import { __matcherTesting, matchQueuedTasks, parseRequirements, recordStopHolds } from '../../../proj/lib/agentTasks/matcher.js';
+import { registerHost } from '../../lib/agentTasks/hosts.js';
 
 const M = resolvers.Mutation as any;
 

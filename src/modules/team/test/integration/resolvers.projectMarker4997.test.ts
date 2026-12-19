@@ -14,12 +14,12 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { GraphQLError, buildASTSchema, parse } from 'graphql';
 import { readFileSync } from 'node:fs';
 import pg from 'pg';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { loadStartedOwned, loadStartedProjects } from '../../../../team/lib/agentTasks/teamMetrics.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { loadStartedOwned, loadStartedProjects } from '../../lib/agentTasks/teamMetrics.js';
 
 const M = resolvers.Mutation as any;
 
@@ -167,8 +167,8 @@ describe('#4997 the database keeps the marker permanent and AT0 unmarked', () =>
 });
 
 describe('#4997 the migration', () => {
-  const migrationSql = () => readFileSync(new URL('../../../../../../prisma/migrations/20261124150000_agent_task_is_project/migration.sql', import.meta.url), 'utf8');
-  const invariants = () => readFileSync(new URL('../../../../../../prisma/agent-task-project-marker-invariants.sql', import.meta.url), 'utf8');
+  const migrationSql = () => readFileSync(new URL('../../../../../prisma/migrations/20261124150000_agent_task_is_project/migration.sql', import.meta.url), 'utf8');
+  const invariants = () => readFileSync(new URL('../../../../../prisma/agent-task-project-marker-invariants.sql', import.meta.url), 'utf8');
 
   it('carries a byte-identical copy of the invariants file, after the column and the backfill', () => {
     expect(migrationSql().endsWith(invariants())).toBe(true);

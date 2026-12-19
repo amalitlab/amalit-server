@@ -1,6 +1,6 @@
 import { lockWorkersForAssignment } from '../../../platform/lib/agentTasks/workerLock.js';
-import { matchQueuedTasks } from './matcher.js';
-import * as launchModule from '../../../team/lib/hostOperations/launch.js';
+import { matchQueuedTasks } from '../../../proj/lib/agentTasks/matcher.js';
+import * as launchModule from '../../lib/hostOperations/launch.js';
 /** #3243, ruling0084 A: distinct batch matching is all-or-none, named workers count. */
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';

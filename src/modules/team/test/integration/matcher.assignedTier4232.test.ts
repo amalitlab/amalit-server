@@ -15,11 +15,11 @@ import type { Prisma } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { anchorNow } from '../../../team/lib/stopSignals/state.js';
+import { anchorNow } from '../../lib/stopSignals/state.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { __matcherTesting, matchQueuedTasks, workerTier } from './matcher.js';
+import { __matcherTesting, matchQueuedTasks, workerTier } from '../../../proj/lib/agentTasks/matcher.js';
 import { tierOfAssignedModel } from '../../../platform/lib/family.js';
-import { loadLaunchableModels, registerHost } from '../../../team/lib/agentTasks/hosts.js';
+import { loadLaunchableModels, registerHost } from '../../lib/agentTasks/hosts.js';
 
 const M = resolvers.Mutation as any;
 const at = (hhmm: string): Date => new Date(`2026-10-31T${hhmm}:00Z`);

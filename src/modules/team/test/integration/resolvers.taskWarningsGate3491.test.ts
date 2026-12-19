@@ -4,16 +4,16 @@
  * `{ state: 'withheld' }`, never a different answer for "this unreadable memory holds the entry" and "it does not".
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { runAsActor } from '../../../../../shared/lib/requestActor.js';
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
-import { RegisterLookup } from '../../../../team/lib/actionRegister/lookup.js';
-import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { runAsActor } from '../../../../shared/lib/requestActor.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
+import { RegisterLookup } from '../../lib/actionRegister/lookup.js';
+import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 // #6153: the task-warning fields are declared by the module that reads them, on a context that extends core's.
-import type { TaskWarningsContext as Context } from './resolvers.taskWarnings.js';
-import { emitTaskWarnings, resolveRegisters, type TaskWarningCode } from './resolvers.taskWarnings.js';
+import type { TaskWarningsContext as Context } from '../../../proj/api/graphql/schema/resolvers.taskWarnings.js';
+import { emitTaskWarnings, resolveRegisters, type TaskWarningCode } from '../../../proj/api/graphql/schema/resolvers.taskWarnings.js';
 
 const M = resolvers.Mutation as any;
 const CODE: TaskWarningCode = 'task.finish.open-children';

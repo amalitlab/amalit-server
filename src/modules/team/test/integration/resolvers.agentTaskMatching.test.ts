@@ -1,4 +1,4 @@
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 /**
  * #1707 — the team roster (plan design:agent-tasks §7.4), on GraphQL and MCP:
  * each derived state on its own, the order when several hold, the read
@@ -10,14 +10,14 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignat
 
 import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { serveEveryAgent } from '../../../../platform/test/servedBootPrompt.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { taskStallTick } from '../../../jobs/taskStallEvaluator.js';
-import { registerHost } from '../../../../team/lib/agentTasks/hosts.js';
-import { rosterState } from '../../../lib/agentTasks/roster.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { serveEveryAgent } from '../../../platform/test/servedBootPrompt.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { taskStallTick } from '../../../proj/jobs/taskStallEvaluator.js';
+import { registerHost } from '../../lib/agentTasks/hosts.js';
+import { rosterState } from '../../../proj/lib/agentTasks/roster.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
