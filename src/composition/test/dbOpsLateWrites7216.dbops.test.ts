@@ -2,15 +2,17 @@
  * hadron-server#7216 — a request's count includes the work it starts without awaiting, however late that work finishes.
  *
  * An operation counts in the request's work scope when it FINISHES (`recordDbOperation` in the `finally` of the client's
- * `$allOperations`). Three writes on the measured requests are started and not awaited: the credential path's `lastUsedAt`
- * stamp on the user or App key (every request), the usage-event insert (node reads) and `DueWakes`' wake-ceiling sweep. They are the only commits in
+ * `$allOperations`). Four writes on the measured requests are started and not awaited: the credential path's `lastUsedAt`
+ * stamp on the user or App key (every request), the usage-event insert (node reads) and `DueWakes`' wake-ceiling sweep and
+ * wake-budget alarm. They are the only commits in
  * otherwise read-only requests, so on a slow runner they are what finishes last, and `ask` used to read the count once it had
  * stood still for 150 ms: a commit slower than that was missed, and one of three asks came out one or two low (the CI
  * failures of #7216: `LiveRevisions` 46, 48, 48; `AgentTeamEventsPage` 10, 9, 10). Since #7223 each of them is registered
  * with the usage-write tracker and `ask` drains it.
  *
  * Each pin makes one of those writes slow on purpose: another connection holds the lock the write needs for HOLD_MS, well past
- * any settle wait, and releases it. The ask must count the same as an ask without the hold. A count read on a timer misses
+ * any settle wait, and releases it. Before it commits, the holder proves that the write really waited on it (its backend is
+ * listed by `pg_blocking_pids` of another backend), so a pin cannot pass without having tested anything. The ask must count the same as an ask without the hold. A count read on a timer misses
  * the held write; a count read after the request's own work has finished does not.
  *
  * In the db-ops workflow with the budget file (*.dbops.test.ts, `pnpm test:dbops`): it needs the same world.
@@ -46,28 +48,44 @@ async function stepOf(request: string, caller: Caller, step: string) {
  */
 async function hold(lockSql: string, params: unknown[] = []): Promise<{ released: Promise<void> }> {
   const pg = new Client({ connectionString: process.env.DATABASE_URL });
-  await pg.connect();
-  await pg.query('BEGIN');
-  await pg.query(lockSql, params);
+  try {
+    await pg.connect();
+    await pg.query('BEGIN');
+    await pg.query(lockSql, params);
+  } catch (err) {
+    await pg.end().catch(() => undefined);
+    throw err;
+  }
   const released = (async () => {
     try {
       await new Promise((r) => setTimeout(r, HOLD_MS));
+      // The positive control: some other backend is waiting on this transaction's lock, so the write under test was held by it.
+      const { rows } = await pg.query<{ waiting: string }>(
+        'SELECT count(*) AS waiting FROM pg_stat_activity WHERE pg_backend_pid() = ANY (pg_blocking_pids(pid))');
+      if (Number(rows[0]!.waiting) < 1) throw new Error('the hold blocked nobody: the write under test never waited on the lock');
       await pg.query('COMMIT');
     } finally {
-      await pg.end();
+      await pg.end().catch(() => undefined);
     }
   })();
+  // A hold that fails before the ask awaits it must not surface as an unhandled rejection; the ask's `finally` awaits it.
+  released.catch(() => undefined);
   return { released };
 }
 
 /** The step's count without a hold (after a warm-up ask), then with `lockSql` held while it runs: the two must agree. */
-async function countsWithAndWithoutHold(request: string, caller: Caller, step: string, lockSql: string, params: () => Promise<unknown[]>) {
+async function countsWithAndWithoutHold(request: string, caller: Caller, step: string, lockSql: string, params: () => Promise<unknown[]>, beforeAsk: () => Promise<void> = async () => undefined) {
   const s = await stepOf(request, caller, step);
-  await ask(world.keys[caller], s.query, s.variables);
-  const free = (await ask(world.keys[caller], s.query, s.variables)).ops;
+  const go = async () => { await beforeAsk(); return (await ask(world.keys[caller], s.query, s.variables)).ops; };
+  await go();
+  const free = await go();
   const { released } = await hold(lockSql, await params());
-  const held = (await ask(world.keys[caller], s.query, s.variables)).ops;
-  await released;
+  let held: number;
+  try {
+    held = await go();
+  } finally {
+    await released;
+  }
   return { free, held };
 }
 
@@ -96,5 +114,25 @@ describe('#7216 a request counts the work it does not await', () => {
     const { free, held } = await countsWithAndWithoutHold('wake poll', 'host-key', 'DueWakes',
       'LOCK TABLE wake_ceiling_episodes IN SHARE MODE', async () => []);
     expect(held).toBe(free);
+  }, SLOW_MS);
+
+  it("counts DueWakes' wake-budget alarm when it is slow", async () => {
+    // A spent budget makes the poll withhold its wakes, and the day's one alarm is claimed apart from the notice. The claim
+    // is per UTC day, and a wake reserved by an earlier poll is shown again, not withheld, so every ask starts from a day with
+    // nothing claimed and nothing reserved; the hold is on the alarm's own event insert.
+    const resetBudgetDay = async () => {
+      await db.appWakeDay.deleteMany({ where: { appId: world.appId } });
+      await db.$executeRaw`DELETE FROM app_wake_reservations WHERE app_id = ${world.appId}`;
+    };
+    await db.app.update({ where: { id: world.appId }, data: { wakeDailyBudget: 0 } });
+    try {
+      const { free, held } = await countsWithAndWithoutHold('wake poll', 'host-key', 'DueWakes',
+        'LOCK TABLE agent_team_events IN SHARE MODE', async () => [],
+        resetBudgetDay);
+      expect(held).toBe(free);
+    } finally {
+      await resetBudgetDay();
+      await db.app.update({ where: { id: world.appId }, data: { wakeDailyBudget: null } });
+    }
   }, SLOW_MS);
 });

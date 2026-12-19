@@ -149,7 +149,7 @@ src/composition/test/agentShapingDoors6902.test.ts	composition
 src/composition/test/dbOpsBudget7101.dbops.test.ts	composition
 src/composition/test/dbOpsBudget7101.documents.ts	composition
 src/composition/test/dbOpsBudget7101.fixture.ts	composition
-src/composition/test/dbOpsSettle7216.dbops.test.ts	composition
+src/composition/test/dbOpsLateWrites7216.dbops.test.ts	composition
 src/composition/test/dbOpsCount7097.test.ts	composition
 src/composition/test/edgeType721.test.ts	composition
 src/composition/test/findNodesPage7093.test.ts	composition
