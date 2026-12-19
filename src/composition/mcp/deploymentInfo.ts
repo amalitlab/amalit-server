@@ -616,7 +616,12 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // on `hadron_server_info`, the 40-hex SHA the image was built from (the `HADRON_COMMIT_SHA` build argument), for a signed-in
 // caller (a person or a key) only; anonymous, unset or malformed answers null (MCP: `none`). Identifies a build, never a feature:
 // test capability tokens, not the commit. No migration.
-export const HADRON_SERVER_VERSION = '0.103.0';
+// 0.104.0 — BEHAVIOUR (#3464 Q2, Holger's ruling B): `Agent.appCount` counts
+// usable installs only: installed, licensed and live. The field, its type and who may read it are unchanged; the number
+// can now be smaller than the list of Apps, which keeps installs that are not usable.
+// Newly left out: a foreign organization's or user's direct install without a live licence, an uninstalled App and
+// a deleted organization's App.
+export const HADRON_SERVER_VERSION = '0.104.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
