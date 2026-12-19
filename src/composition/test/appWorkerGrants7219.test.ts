@@ -14,6 +14,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSign
 import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../modules/auth/middleware/auth.js';
 import { seedWorld, type World } from '../../modules/platform/lib/grants/grantFixtures3668.js';
 import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixture.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 
 vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -96,15 +97,31 @@ describe('#7219 acceptance 1: a manager lists all three names, live and revoked'
     expect(page.data.appWorkerGrants.total).toBe(3);
     expect(page.data.appWorkerGrants.items.map((i: any) => i.id)).toEqual([b]);
     expect((await post(managerKey, null, LIST, { a: w.appId, o: -5 })).data.appWorkerGrants.items).toHaveLength(3);
+    // The bound is clampListTake's: a negative limit is the count-only page (the cap above 200 is pinned on the resolver below, since the
+    // query-cost admission refuses an absurd limit before it gets here).
+    expect((await post(managerKey, null, LIST, { a: w.appId, l: -1 })).data.appWorkerGrants).toEqual({ total: 3, items: [] });
+  });
+
+  it('rows granted at the same instant come in id descending order', async () => {
+    const at = new Date(Date.UTC(2026, 11, 3));
+    const ids: string[] = [];
+    for (const i of [0, 1, 2]) {
+      ids.push((await db.appGrant.create({ data: { id: generateId(), appId: w.appId, granteeWorkerId: workerIds[i]!, name: NAMES[i]!, grantedAt: at } })).id);
+    }
+    const r = await post(managerKey, null, LIST, { a: w.appId });
+    expect(r.data.appWorkerGrants.items.map((i: any) => i.id)).toEqual([...ids].sort().reverse());
+    const second = await post(managerKey, null, LIST, { a: w.appId, l: 1, o: 1 });
+    expect(second.data.appWorkerGrants.items.map((i: any) => i.id)).toEqual([[...ids].sort().reverse()[1]]);
   });
 
   it('an App\'s URN names it as its id does, and another App\'s rows never appear', async () => {
-    await seedRows();
+    const ids = await seedRows();
     const other = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: w.app2Id, agentId: w.agentId, name: 'o', slug: `o-${generateId().slice(0, 6)}` } });
     await db.appGrant.create({ data: { id: generateId(), appId: w.app2Id, granteeWorkerId: other.id, name: 'app.members' } });
     const urn = (await db.app.findUniqueOrThrow({ where: { id: w.appId } })).urn;
     const r = await post(managerKey, null, LIST, { a: urn });
     expect(r.data.appWorkerGrants.total).toBe(3);
+    expect(r.data.appWorkerGrants.items.map((i: any) => i.id).sort()).toEqual([...ids].sort());
   });
 });
 
@@ -127,8 +144,8 @@ describe('#7219 acceptance 2: the filters narrow; a legacy row carries no field 
     expect(r.data.appWorkerGrants.items).toHaveLength(1);
     const t = await post(managerKey, null, '{ __type(name:"AppGrant"){ fields{ name } } }');
     const fields = t.data.__type.fields.map((f: any) => f.name);
-    expect(fields).toEqual(expect.arrayContaining(['id', 'name', 'grantedAt', 'revokedAt', 'worker']));
-    expect(fields.filter((f: string) => /active|allow|live|state/i.test(f))).toEqual([]);
+    // The exact set: a new field here (an "active" or "allows" one reads true for the legacy names) must be a deliberate change.
+    expect([...fields].sort()).toEqual(['app', 'grantedAt', 'id', 'name', 'revokedAt', 'worker']);
   });
 });
 
@@ -162,5 +179,40 @@ describe('#7219 acceptance 4: a row revoked between two reads is shown as revoke
     const after = await post(managerKey, null, LIST, { a: w.appId, n: 'TICKER_SUBSCRIBE_WORKERS' });
     expect(after.data.appWorkerGrants.items[0].revokedAt).not.toBeNull();
     expect((await post(managerKey, null, LIST, { a: w.appId, s: 'LIVE', n: 'TICKER_SUBSCRIBE_WORKERS' })).data.appWorkerGrants).toEqual(EMPTY);
+  });
+});
+
+describe('#7219 the callers the HTTP door cannot send, judged on the resolver with the same App and rows', () => {
+  const Q = resolvers.Query as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
+  let managerId: string;
+  const call = (c: Partial<Context>, args: Record<string, unknown> = {}) =>
+    Q.appWorkerGrants!(null, { appRef: w.appId, ...args }, { db, roles: [], ...c } as unknown as Context);
+
+  beforeEach(async () => { managerId = w.user2Id; await seedRows(); });
+
+  it('the manager as themselves is the control: all three rows', async () => {
+    expect((await call({ userId: managerId, clientId: `user:${managerId}` })).total).toBe(3);
+  });
+
+  it('an impersonated manager, a run whose user is the manager, and an App key of the App get the empty page', async () => {
+    expect(await call({ userId: managerId, clientId: `user:${managerId}`, impersonation: { actorUserId: w.userId } as never })).toEqual(EMPTY);
+    expect(await call({ userId: managerId, clientId: 'run:7219-run' })).toEqual(EMPTY);
+    expect(await call({ appId: w.appId, appKeyId: 'key-7219', clientId: 'app-key:7219' } as never)).toEqual(EMPTY);
+  });
+
+  it('limit is clamped like every list: negative is count-only, above 200 is capped, never an error', async () => {
+    const asManager = { userId: managerId, clientId: `user:${managerId}` };
+    expect(await call(asManager, { limit: -1 })).toMatchObject({ total: 3, items: [] });
+    expect((await call(asManager, { limit: 100000 })).items).toHaveLength(3);
+    for (let i = 0; i < 205; i++) {
+      await db.appGrant.create({ data: { id: generateId(), appId: w.appId, granteeWorkerId: workerIds[0]!, name: 'app.members', revokedAt: new Date(), grantedAt: new Date(Date.UTC(2026, 10, 1, 0, 0, i)) } });
+    }
+    const capped = await call(asManager, { limit: 100000 });
+    expect(capped.total).toBe(208);
+    expect(capped.items).toHaveLength(200);
+  });
+
+  it('a name the enum does not map is refused, never read as "no name filter"', async () => {
+    await expect(call({ userId: managerId, clientId: `user:${managerId}` }, { name: 'NOT_A_NAME' })).rejects.toThrow(/name/i);
   });
 });
