@@ -35,11 +35,32 @@ function recorder<T extends object>(members: readonly (keyof T & string)[], answ
   return Object.freeze(record) as T;
 }
 
-const MATCHER_MEMBERS = ['sweepLostHosts', 'sweepExpiredStopSignals', 'contextCapTick', 'startDesiredWorkers'] as const satisfies readonly (keyof MatcherTickSteps)[];
-const STALL_MEMBERS = [
-  'evaluateHostDelivery', 'evaluateDarkWorkers', 'evaluateStaleSweeps', 'evaluateTeamDark', 'evaluateRelaunchStuck',
-  'sweepSessionEndRequests', 'sweepUnreportedHostOperations', 'sweepContextResets',
-] as const satisfies readonly (keyof StallTickSteps)[];
+/**
+ * Every member of the slot's interface, as a `Record<keyof T, true>`: a member added to `MatcherTickSteps` or
+ * `StallTickSteps` fails to compile here until the recorder lists it (#7247), which a `satisfies readonly (keyof T)[]`
+ * list does not do (it allows a member to be missing).
+ */
+const MATCHER_RECORD: Record<keyof MatcherTickSteps, true> = {
+  sweepLostHosts: true, sweepExpiredStopSignals: true, contextCapTick: true, startDesiredWorkers: true,
+};
+const STALL_RECORD: Record<keyof StallTickSteps, true> = {
+  evaluateHostDelivery: true, evaluateDarkWorkers: true, evaluateStaleSweeps: true, evaluateTeamDark: true,
+  evaluateRelaunchStuck: true, sweepSessionEndRequests: true, sweepUnreportedHostOperations: true, sweepContextResets: true,
+};
+const MATCHER_MEMBERS = Object.keys(MATCHER_RECORD) as (keyof MatcherTickSteps & string)[];
+const STALL_MEMBERS = Object.keys(STALL_RECORD) as (keyof StallTickSteps & string)[];
+
+/** The failure line each team step logs when it throws (`taskMatcher.ts`, `taskStallEvaluator.ts`): proj's own steps log others. */
+const MATCHER_TEAM_FAILURE_LINES = [
+  '[task-matcher] host lapse sweep failed:', '[task-matcher] stop signal expiry sweep failed:',
+  '[task-matcher] context cap pass failed:', '[task-matcher] desired-state starts failed:',
+];
+const STALL_TEAM_FAILURE_LINES = [
+  '[task-stall] host-delivery evaluation failed:', '[task-stall] dark-worker evaluation failed:',
+  '[task-stall] stale-sweep evaluation failed:', '[task-stall] team-dark evaluation failed:',
+  '[task-stall] relaunch-stuck evaluation failed:', '[task-stall] resolving session-end requests failed:',
+  '[task-stall] settling unreported host operations failed:', '[task-stall] sweeping context resets failed:',
+];
 
 /** The step of the pass each member runs in, in run order: the places the steps held before the slot. */
 const MATCHER_PLACES = [
@@ -137,7 +158,8 @@ describe("#6887 the ticks run team's steps through proj's slots, at their places
     await expect(taskMatcherTick(db, NOW)).resolves.toEqual({ lost: 0, lapsed: 0, expired: 0, recovered: 0, matched: 0, desiredStarts: 0 });
     await expect(taskStallTick(db, NOW)).resolves.toMatchObject({ darkRaised: 0, contextResetsEnded: 0 });
     const logged = errors.mock.calls.map((c) => String(c[0]));
-    expect(logged.filter((l) => l.startsWith('[task-matcher]'))).toHaveLength(4);
-    expect(logged.filter((l) => l.startsWith('[task-stall]'))).toHaveLength(8);
+    // Only the team steps' own failure lines are counted, so a log from one of proj's own steps breaks nothing here.
+    expect(logged.filter((l) => MATCHER_TEAM_FAILURE_LINES.includes(l))).toEqual(MATCHER_TEAM_FAILURE_LINES);
+    expect(logged.filter((l) => STALL_TEAM_FAILURE_LINES.includes(l))).toEqual(STALL_TEAM_FAILURE_LINES);
   });
 });

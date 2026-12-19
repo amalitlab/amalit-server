@@ -65,7 +65,9 @@ export function requestLineFields(scope: WorkScope, response: ClosedResponse, re
   const requestMs = now - scope.startedAt;
   const fallbackOutcome = !response.writableFinished ? 'CLIENT_CLOSED' : response.statusCode >= 400 ? `HTTP_${response.statusCode}` : 'ok';
   // A call that finished `ok` inside a response that failed as a whole (a 5xx after the call, a client that left) says
-  // how the response ended; a child that never finished did not get to answer.
+  // how the response ended; a child that never finished did not get to answer. The rule is for children only: a
+  // child's `ok` says the call finished, which a later failure of the response contradicts. The request's own outcome
+  // was set by whoever judged the whole request (the GraphQL plugin reads the response body), so it is never overridden.
   const outcomeOf = (work: WorkScope): string => {
     if (work === scope) return work.outcome ?? fallbackOutcome;
     if (work.durationMs === null) return work.outcome ?? 'CLIENT_CLOSED';

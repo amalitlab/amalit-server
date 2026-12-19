@@ -27,17 +27,18 @@ export type AgentFkOnDelete = 'Cascade' | 'Restrict' | 'SetNull' | 'NoAction' | 
  */
 export interface AgentFkDisposition {
   onDelete: AgentFkOnDelete;
-  blocks?: { kind: string; when: string };
+  blocks?: { kind: string; when: string; clearedInSameCall?: true };
   removes?: { kind: string; when: string };
   retained?: { when: string };
 }
 
 const SAME_CALL = 'any row, unless the referencing Agent is purged in the same call';
+const SAME_CALL_IMPORT = 'any row, unless its parent Agent is purged in the same call';
 
 export const AGENT_FK_DISPOSITIONS: Readonly<Record<string, AgentFkDisposition>> = {
   // Refuse the purge.
-  'Agent.extendsAgentId': { onDelete: 'Restrict', blocks: { kind: 'BASE_OF_AGENT', when: SAME_CALL } },
-  'AgentImport.importedAgentId': { onDelete: 'Restrict', blocks: { kind: 'AGENT_IMPORT', when: 'any row, unless its parent Agent is purged in the same call' } },
+  'Agent.extendsAgentId': { onDelete: 'Restrict', blocks: { kind: 'BASE_OF_AGENT', when: SAME_CALL, clearedInSameCall: true } },
+  'AgentImport.importedAgentId': { onDelete: 'Restrict', blocks: { kind: 'AGENT_IMPORT', when: SAME_CALL_IMPORT, clearedInSameCall: true } },
   'Worker.agentId': { onDelete: 'Restrict', blocks: { kind: 'WORKER', when: 'any row' } },
   'AppAgent.agentId': { onDelete: 'Cascade', blocks: { kind: 'APP_INSTALL', when: 'any row' } },
   'AppRun.agentId': { onDelete: 'Cascade', blocks: { kind: 'APP_RUN', when: 'any row' } },
@@ -117,7 +118,10 @@ const ANY = 'any row';
  * Where an entry states a disposition its `onDelete` cannot carry out, or a conditional one that leaves rows unaccounted
  * for. Only Cascade removes rows; only SetNull leaves them with the Agent cleared; any other action can only refuse. A
  * Cascade key with no removal, or a SetNull key with nothing retained, must refuse every row; a removal or retention
- * that covers only some rows must come with a refusal for the others. Empty means every entry is consistent.
+ * that covers only some rows must come with a refusal for the others. A refuse-only key (Restrict, NoAction) must refuse
+ * `any row`, unless it carries `clearedInSameCall`: the purge itself removes the rows that would refuse it, in the same
+ * call, before the foreign key is checked (`Agent.extendsAgentId` through `deleteOrder`, `AgentImport.importedAgentId`
+ * through the same-call `agentImport.deleteMany`). Empty means every entry is consistent.
  */
 export function agentFkDispositionProblems(table: Readonly<Record<string, AgentFkDisposition>>): string[] {
   const problems: string[] = [];
@@ -128,6 +132,9 @@ export function agentFkDispositionProblems(table: Readonly<Record<string, AgentF
     }
     if (d.onDelete !== 'Cascade' && d.onDelete !== 'SetNull') {
       if (d.removes || d.retained || !d.blocks) problems.push(`${key}: onDelete ${d.onDelete} can only refuse`);
+      else if (d.blocks.when !== ANY && !d.blocks.clearedInSameCall) {
+        problems.push(`${key}: onDelete ${d.onDelete} can only refuse, so it must refuse every row (${d.blocks.when}), unless the purge clears the rows in the same call (clearedInSameCall)`);
+      }
       continue;
     }
     if (d.removes && d.onDelete !== 'Cascade') problems.push(`${key}: removes rows, but onDelete is ${d.onDelete}, not Cascade`);
