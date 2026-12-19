@@ -4166,9 +4166,9 @@ src/tools/gh/integrations/github/syncReport.ts	tools/gh
 src/tools/gh/integrations/github/syncRunLock.ts	tools/gh
 src/tools/gh/integrations/github/syncRunLock3571.test.ts	tools/gh
 src/tools/gh/integrations/github/twoRootPages7067.test.ts	tools/gh
+src/tools/gh/integrations/github/writeNodeAuthoredWith7071.test.ts	tools/gh
 src/tools/gh/integrations/github/writeNodeToGit.ordering.test.ts	tools/gh
 src/tools/gh/integrations/github/writeNodeToGit.ts	tools/gh
-src/tools/gh/integrations/github/writeNodeAuthoredWith7071.test.ts	tools/gh
 src/tools/gh/integrations/localFs/loadAllGraphsFromFs.test.ts	tools/gh
 src/tools/gh/integrations/localFs/loadAllGraphsFromFs.ts	tools/gh
 src/tools/gh/integrations/localFs/loadGraphFromFs.test.ts	tools/gh
