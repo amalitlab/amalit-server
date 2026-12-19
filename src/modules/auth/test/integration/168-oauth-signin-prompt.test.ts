@@ -15,6 +15,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { signJwt } from '../../auth/jwt.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
+import { configureGitHubSignInEnv } from '../../../../composition/test/githubSignInEnv.js';
 
 // Only the identity-provider boundary is synthetic. Login state, callback,
 // JWT cookie and the authorize/consent handlers run locally for real (#2625).
@@ -78,12 +79,11 @@ const clientId = `dcr_${'b'.repeat(32)}`;
 let mcpResource: string;
 
 // #7190: /auth/github answers 503 unless GitHub sign-in is configured (client id AND secret), so this file's GitHub
-// logins configure it. Restored, not deleted, in afterAll, like any runner-provided value.
-const GITHUB_SIGN_IN_ENV = { GITHUB_OAUTH_APP_CLIENT_ID: 'gh-client-7190', GITHUB_OAUTH_APP_CLIENT_SECRET: 'gh-secret-7190' } as const;
-const savedGitHubEnv: Record<string, string | undefined> = {};
+// logins configure it. The helper restores it in afterAll.
+let restoreGitHubEnv: () => void;
 
 beforeAll(async () => {
-  for (const [k, v] of Object.entries(GITHUB_SIGN_IN_ENV)) { savedGitHubEnv[k] = process.env[k]; process.env[k] = v; }
+  restoreGitHubEnv = configureGitHubSignInEnv();
   const app = await createServerOnCleanDb();
   server = createHttpServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -92,7 +92,7 @@ beforeAll(async () => {
   mcpResource = `${baseUrl}/mcp`;
 });
 afterAll(async () => {
-  for (const k of Object.keys(GITHUB_SIGN_IN_ENV)) { if (savedGitHubEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedGitHubEnv[k]; }
+  restoreGitHubEnv();
   await closeServerIfStarted(server);
 });
 beforeEach(async () => {

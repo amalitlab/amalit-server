@@ -17,17 +17,17 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
+import { configureGitHubSignInEnv } from '../../../../composition/test/githubSignInEnv.js';
 
 let server: Server;
 let baseUrl: string;
 
 // #7190: /auth/github answers 503 unless GitHub sign-in is configured (client id AND secret), so this file's GitHub
-// logins configure it. Restored, not deleted, in afterAll, like any runner-provided value.
-const GITHUB_SIGN_IN_ENV = { GITHUB_OAUTH_APP_CLIENT_ID: 'gh-client-7190', GITHUB_OAUTH_APP_CLIENT_SECRET: 'gh-secret-7190' } as const;
-const savedGitHubEnv: Record<string, string | undefined> = {};
+// logins configure it. The helper restores it in afterAll.
+let restoreGitHubEnv: () => void;
 
 beforeAll(async () => {
-  for (const [k, v] of Object.entries(GITHUB_SIGN_IN_ENV)) { savedGitHubEnv[k] = process.env[k]; process.env[k] = v; }
+  restoreGitHubEnv = configureGitHubSignInEnv();
   // createServer() returns the Express app. Wrap it in a Node HTTP
   // server so we can bind a random port and tear down cleanly.
   const app = await createServerOnCleanDb();
@@ -38,7 +38,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  for (const k of Object.keys(GITHUB_SIGN_IN_ENV)) { if (savedGitHubEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedGitHubEnv[k]; }
+  restoreGitHubEnv();
   await closeServerIfStarted(server);
 });
 

@@ -828,16 +828,6 @@ const syncGraphFromGithubAsSystem = async (
           ORDER BY r."id" FOR UPDATE OF r`;
         await lockMemoryConfigShared(tx, graph.id);
       }
-      // #7067: free the slug loc, keeping the deleted node, its text and its edges (`<slug>__deleted-<id>`, the address every
-      // other door that reuses a deleted node's loc archives it at). Here, not at the check above: the prelock takes node
-      // rows in id order, so no row may be written before it.
-      if (slugTombstone && slugPlan) {
-        try { await validateArchivePlan(tx, slugPlan); } catch (err) {
-          if (err instanceof ArchivePlanStaleError) throw new EdgeEndpointPreflightStale('The root slug changed after preflight');
-          throw err;
-        }
-        await archiveTombstone(tx, slugTombstone, slugPlan);
-      }
       // #3516 / ruling0231: positively identify live P/P:README pairs after
       // the plaintext and prelock fences, before any loc-keyed overlay or move.
       // Refuse only the child SOURCE; it remains present and keeps its row and
@@ -895,6 +885,18 @@ const syncGraphFromGithubAsSystem = async (
         // duplicate-loc imports retain their existing loc-keyed semantics.
         readmeSourceRows.set(candidate.source, child.id);
         readmeSourceRows.set(parentSources[0].source, parent.id);
+      }
+      // #7067: free the slug loc, keeping the deleted node, its text and its edges (`<slug>__deleted-<id>`, the address every
+      // other door that reuses a deleted node's loc archives it at). Here, not at the check above: the archive is the
+      // sync's first row write, and every scan that takes node rows in id order comes before it, the prelock above when a
+      // file carries a role and the README candidates' scan when none does (#7075). The scan reads live rows only, so
+      // it sees the same rows whichever side of the archive it runs on.
+      if (slugTombstone && slugPlan) {
+        try { await validateArchivePlan(tx, slugPlan); } catch (err) {
+          if (err instanceof ArchivePlanStaleError) throw new EdgeEndpointPreflightStale('The root slug changed after preflight');
+          throw err;
+        }
+        await archiveTombstone(tx, slugTombstone, slugPlan);
       }
 
       // Locs of files refused for their role: nothing of theirs is written,
