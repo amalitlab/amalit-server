@@ -41,7 +41,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { encryptWithSecret } from '../../../test/encryptMemoryWithSecret.js';

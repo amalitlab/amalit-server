@@ -680,4 +680,37 @@ describe('#6360 hadron_move_node is outside the slice (Jamir P2)', () => {
     expect(r.isError, r.content.map((c) => c.text).join()).not.toBe(true);
     expect((await stored('mv2'))!.updatedUsing).toBeNull();
   });
+
+  /**
+   * #7023: `loc` is an attributed field, so a move is an authored write; the claim is per write and never carried
+   * (`stampTaskUsed`, `shared/integrations/db/client.ts`), so it clears `updatedUsing` on the node AND on the child whose
+   * address follows it. The authorship stamp (`authorshipKind`, `authoredBy*`, `authoredAt`) is not an attributed field and
+   * stays. The test above starts from no stored claim, so it cannot tell clearing from never storing.
+   */
+  it('#7023: an address-only move clears a stored updatedUsing on the node and its child and keeps both authorship stamps', async () => {
+    const stampedAt = new Date('2026-01-02T03:04:05.000Z');
+    const withClaim = (loc: string) => db.node.create({ data: {
+      id: generateId(), memoryId: notesId, loc, name: loc, content: 'cat',
+      updatedUsing: listedId, updatedUsingRevision: 1, updatedUsingReason: 'followed it',
+      authorshipKind: 'TASK', authoredByTask: listedId, authoredByRevision: 1, authoredAt: stampedAt,
+    } });
+    await withClaim('top');
+    await withClaim('top:kid');
+    const before = [await stored('top'), await stored('top:kid')];
+    expect(before.map((n) => n!.updatedUsing)).toEqual([listedId, listedId]);
+
+    const r = await move('top', 'moved', { authoredWith: { task: listedId, revision: 1 } });
+    expect(r.isError, r.text).toBe(false);
+
+    for (const [loc, old] of [['moved', before[0]], ['moved:kid', before[1]]] as const) {
+      const after = await stored(loc);
+      expect(after, loc).toMatchObject({
+        id: old!.id, updatedUsing: null, updatedUsingRevision: null, updatedUsingReason: null,
+        authorshipKind: 'TASK', authoredByTask: listedId, authoredByRevision: 1,
+      });
+      expect(after!.authoredAt, loc).toEqual(stampedAt);
+    }
+    expect(await stored('top')).toBeNull();
+    expect(await stored('top:kid')).toBeNull();
+  });
 });

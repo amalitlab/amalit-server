@@ -148,8 +148,8 @@ export function afterWaits(now: Date, anchor: number): Date {
   return new Date(now.getTime() + Math.max(0, performance.now() - anchor));
 }
 
-/** The monotonic half of a clock sample, taken where its `now` is taken (see `afterWaits`). */
-export const anchorNow = (): number => performance.now();
+/** The monotonic half of a clock sample, taken where its `now` is taken (see `afterWaits`). It lives in `shared` (#6887). */
+export { anchorNow } from '../../../../shared/lib/clockAnchor.js';
 
 /** The strongest level among `signals` (R69: every live one applies, so the worker is stopped as the highest says). */
 export function strongestLevel(signals: Pick<StopSignal, 'level'>[]): StopLevel | null {

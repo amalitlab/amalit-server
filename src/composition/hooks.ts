@@ -8,8 +8,8 @@
  *
  * | Hook | Declared by | Handlers, in run order |
  * |---|---|---|
- * | `ownerRootRenamed` | `auth` (`lib/hooks/ownerRoot.ts`) | `platform` |
- * | `usersMerged` | `auth` (`lib/hooks/ownerRoot.ts`) | `platform` |
+ * | `ownerRootRenamed` | `auth` (`lib/hooks/ownerRoot.ts`) | `core`, then `platform` |
+ * | `usersMerged` | `auth` (`lib/hooks/ownerRoot.ts`) | `core`, then `platform` |
  *
  * The same holds for a module's typed register (`needs.ts`, decision D2 of the design discussion of #6153): the
  * lower module declares slots, and this file fills them. `auth`'s register is the first; the hook files above
@@ -50,6 +50,7 @@
  * | `agentListsTask` (an answer, required) | `platform` (whether an Agent's task list holds the task a worker's write names) |
  * | `installTarget` (a record, optional) | `platform` (where a write that names an App's install memory runs: the App's gates and authority, the installed and licensed Agent, the memory's creation on the first customisation; without it a write that names `install` is refused) |
  * | `memoryGitFields` (an answer, required) | `tools/gh` (whether a value may be stored in a memory's Git source or one of its two branches: a GitHub repository address; a branch name `git` cannot read as an option) |
+ * | `clientErrorMappings`, `toolRefusal` (answers, required) | the composition (`api/graphql/clientErrorMappings.ts`: the ordered classes of error that are a caller's refusal, whose classes every module raises; `mcp/toolRefusals.ts`: the MCP refusals `platform` and `fed` build) |
  *
  * One registration is neither a hook nor a slot: `platform`'s App-link judge and read-grant judge
  * (`platform/lib/appMemoryLinks.ts`) ask whether a person reads a memory in their own right
@@ -74,6 +75,10 @@
  * | `teamHosts`, `hostKeyUseReads`, `postStamps`, `actionAnswers`, `pendingChecks`, all required | `team` (its own functions, for App key scopes, a team-chat post, the task-match instruction and the worker check status) |
  * | `hostKeys`, required | `team` (which App keys are host keys, and the record of a host key's use; for the session write gate and `updateApp`) |
  *
+ * | Slot of `proj` (`needs.ts`) | Filled by |
+ * |---|---|
+ * | `matcherTickSteps`, `stallTickSteps`, both required | `team` (its steps of the matcher tick and the stall tick, its own functions, each run by `proj` at its place in the pass) |
+ *
  * **Counted beside the transaction inventory.** `pnpm modules:transactions` does not follow a call through a slot
  * (hadron-server#7128), so it no longer shows what these members of `platform`'s slots write in their CALLER's
  * transaction. They write it all the same, in one transaction with `platform`'s own rows:
@@ -89,6 +94,7 @@
  * Importing this module registers them. `registerOwnerRootHooks` is exported for a test that cleared them.
  */
 import { registerOwnerRootRenamedHandler, registerUsersMergedHandler } from '../modules/auth/lib/hooks/ownerRoot.js';
+import { coreOwnerRootRenamed, coreUsersMerged } from '../modules/core/lib/ownerRootHandlers.js';
 import { platformOwnerRootRenamed, platformUsersMerged } from '../modules/platform/lib/ownerRootHandlers.js';
 import { authNeeds } from '../modules/auth/needs.js';
 import { readableUserMergeCollisions } from '../modules/platform/lib/userMergeCollisions.js';
@@ -121,6 +127,19 @@ import { askingAgentId } from '../modules/team/api/graphql/schema/resolvers.acti
 import { resolveActionAnswer } from '../modules/team/lib/actionRegister/answer.js';
 import { loadPendingReasons } from '../modules/team/lib/tickers/checkPending.js';
 import { analyticsNeeds } from '../modules/analytics/needs.js';
+import { projNeeds, type MatcherTickSteps, type StallTickSteps } from '../modules/proj/needs.js';
+import { sweepLostHosts } from '../modules/team/lib/agentTasks/hosts.js';
+import { sweepExpiredStopSignals } from '../modules/team/lib/stopSignals/sweep.js';
+import { contextCapTick } from '../modules/team/lib/contextReset/capSweep.js';
+import { startDesiredWorkers } from '../modules/team/lib/desiredState/desiredStart.js';
+import { evaluateHostDelivery } from '../modules/team/lib/agentTasks/hostDelivery.js';
+import { evaluateDarkWorkers } from '../modules/team/lib/agentTasks/darkWorker.js';
+import { evaluateStaleSweeps } from '../modules/team/lib/agentTasks/sweepRuns.js';
+import { evaluateTeamDark } from '../modules/team/lib/agentTasks/teamDark.js';
+import { evaluateRelaunchStuck } from '../modules/team/lib/agentTasks/relaunchStuck.js';
+import { sweepSessionEndRequests } from '../modules/team/lib/hostOperations/sessionEnd.js';
+import { sweepUnreportedHostOperations } from '../modules/team/lib/hostOperations/settle.js';
+import { sweepContextResets } from '../modules/team/lib/contextReset/contextReset.js';
 import { attributedRequestActivity } from '../modules/platform/lib/requestActivity.js';
 import { resolveRunTools } from './lib/runner/tools/index.js';
 import { usageQueries } from '../modules/analytics/api/graphql/schema/resolvers.query.usage.js';
@@ -148,6 +167,8 @@ import { ownerKindsByWord } from '../modules/core/lib/ownerKinds.js';
 import { declaredMemoryWideFields } from '../modules/platform/lib/declaredMemoryWideFields.js';
 import { platformAccessRules } from '../modules/platform/lib/auth/memoryAccessRules.js';
 import { chatEncryptionHeldBack, chatOfNodeEncrypted, chatsEncryptedOnPromotion } from '../modules/platform/lib/chatEncryption.js';
+import { CLIENT_ERROR_MAPPINGS } from './api/graphql/clientErrorMappings.js';
+import { moduleToolRefusal } from './mcp/toolRefusals.js';
 import { agentLinksBeforeVisibilityChange, agentLinksOnVisibilityChanged } from '../modules/platform/lib/agentPublicCongruence.js';
 import { registerOwnRightReader } from '../modules/platform/lib/appMemoryLinks.js';
 import { APP_ROW_ACTS_PROVIDER, fullAppRowActs } from './appRowActs.js';
@@ -162,6 +183,8 @@ import {
 } from '../modules/platform/controller/operations/erasePersonData.js';
 
 export function registerOwnerRootHooks(): void {
+  registerOwnerRootRenamedHandler('core', coreOwnerRootRenamed);
+  registerUsersMergedHandler('core', coreUsersMerged);
   registerOwnerRootRenamedHandler('platform', platformOwnerRootRenamed);
   registerUsersMergedHandler('platform', platformUsersMerged);
 }
@@ -234,6 +257,9 @@ export function provideCoreNeeds(): void {
   coreNeeds.provide('appRowActs', APP_ROW_ACTS_PROVIDER, fullAppRowActs);
   // Which Git source and branches a memory may be given: the integration's own check (required).
   coreNeeds.provide('memoryGitFields', 'tools/gh', gitHubMemoryGitFields);
+  // Which errors are a caller's refusal, and the MCP refusals a module above builds (required; `core/needs.ts`, #6871).
+  coreNeeds.provide('clientErrorMappings', 'composition', () => CLIENT_ERROR_MAPPINGS);
+  coreNeeds.provide('toolRefusal', 'composition', moduleToolRefusal);
   // What a memory inherits: an Agent's base chain (optional; without it a read sees the memory's own nodes).
   coreNeeds.provide('memoryInheritance', 'platform', () => agentBaseInheritance);
   // Which keys of a node's `properties` merge member by member: the skill exports' key (optional; without it, none).
@@ -320,6 +346,28 @@ export function provideAnalyticsNeeds(): void {
 }
 
 provideAnalyticsNeeds();
+
+/** `team`'s steps of the matcher tick, its own functions as they are (`proj/needs.ts`). */
+const teamMatcherTickSteps: MatcherTickSteps = Object.freeze<MatcherTickSteps>({
+  sweepLostHosts, sweepExpiredStopSignals, contextCapTick, startDesiredWorkers,
+});
+/** `team`'s steps of the stall tick, its own functions as they are (`proj/needs.ts`). */
+const teamStallTickSteps: StallTickSteps = Object.freeze<StallTickSteps>({
+  evaluateHostDelivery, evaluateDarkWorkers, evaluateStaleSweeps, evaluateTeamDark, evaluateRelaunchStuck,
+  sweepSessionEndRequests, sweepUnreportedHostOperations, sweepContextResets,
+});
+
+/**
+ * `proj`'s two slots (`proj/needs.ts`), required: the steps of `team` that `proj`'s matcher tick and stall tick run,
+ * each at its place in the pass (hadron-server#6887). The test setup fills them under the same name
+ * (`test/registerHooks.ts`).
+ */
+export function provideProjNeeds(): void {
+  projNeeds.provide('matcherTickSteps', 'team', async () => teamMatcherTickSteps);
+  projNeeds.provide('stallTickSteps', 'team', async () => teamStallTickSteps);
+}
+
+provideProjNeeds();
 
 /** The database client's two required slots (`shared/integrations/db/needs.ts`): what it does for a module on every write. */
 export function provideDbClientNeeds(): void {

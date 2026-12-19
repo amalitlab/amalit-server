@@ -33,7 +33,7 @@ import {
 } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { hostKeyEntry, recordingRefusal } from './resolvers.hostOperation.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
-import { eventActor } from '../../../../proj/lib/agentTasks/events.js';
+import { eventActor } from '../../../../platform/lib/agentTasks/events.js';
 import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { matchAfterChange } from '../../../../proj/lib/agentTasks/matcher.js';
 import { keyHostId, recordHostKeyUse } from '../../../lib/hostOperations/hostKey.js';

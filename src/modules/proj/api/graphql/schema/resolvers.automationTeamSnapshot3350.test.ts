@@ -15,7 +15,7 @@ import { resolveRunTools } from '../../../../../composition/lib/runner/tools/ind
 import { inRunTeamReadTx, loadApp, mayReadAppTasks, resolveTaskActor, withReadableApp } from './resolvers.agentTask.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import type { AppRun } from '../../../../../generated/prisma/index.js';
 import { testRunAgentId } from '../../../../platform/test/runAgent.js';
 

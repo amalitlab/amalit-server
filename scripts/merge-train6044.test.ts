@@ -75,7 +75,7 @@ describe('#6044: push refuses a historical or diagnostic build receipt before an
     ['historical', 'push', false], ['diagnostic', 'verify-only', false],
   ])('%s: true in the build receipt is refused under --%s (result present: %s)', async (flag, mode, withResult) => {
     const dir = mkdtempSync(join(tmpdir(), 'mt6044-')); roots.push(dir);
-    const state = { repo: 'hadron-memory/hadron-server', base, head, worktree: dir, historical: false, diagnostic: false,
+    const state = { repo: 'amalitlab/hadron-server', base, head, worktree: dir, historical: false, diagnostic: false,
       merged: [{ number: 42, head: prHead, ref: 'worker/feature', commit: head }], dropped: [], [flag]: true };
     // The result alone would pass assertGreenResult: only the build receipt carries the flag.
     const result = { version: 1, repo: state.repo, baseMain: base, batchHead: head, historical: false, diagnostic: false, suite: 'PASS',
@@ -107,7 +107,7 @@ describe('#6044: a build receipt without both mode flags as booleans is refused 
     ['diagnostic not a boolean', (s: Record<string, unknown>) => { s.diagnostic = 0; }],
   ])('%s: push refuses before any further command', async (_label, mutate) => {
     const dir = mkdtempSync(join(tmpdir(), 'mt6044m-')); roots.push(dir);
-    const state: Record<string, unknown> = { repo: 'hadron-memory/hadron-server', base: 'a'.repeat(40), head: 'b'.repeat(40), worktree: dir,
+    const state: Record<string, unknown> = { repo: 'amalitlab/hadron-server', base: 'a'.repeat(40), head: 'b'.repeat(40), worktree: dir,
       historical: false, diagnostic: false, merged: [{ number: 42, head: 'c'.repeat(40), ref: 'worker/feature', commit: 'b'.repeat(40) }], dropped: [] };
     mutate(state);
     writeFileSync(join(dir, train.BUILD_STATE_FILE), JSON.stringify(state));

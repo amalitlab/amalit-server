@@ -13,7 +13,7 @@
  */
 
 import type { Prisma } from '../../../../generated/prisma/index.js';
-import type { EventActor } from '../../../proj/lib/agentTasks/events.js';
+import type { EventActor } from '../../../platform/lib/agentTasks/events.js';
 import type { StopLevel, StopSignal } from './state.js';
 
 export const STOP_NOTICE_EVENT = 'stop.notice';

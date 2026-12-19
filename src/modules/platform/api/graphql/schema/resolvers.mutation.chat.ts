@@ -98,7 +98,7 @@ import {
 import { buildRespondToolSchema } from './resolvers.helpers.chat.js';
 import { appendRouteEntry } from '../../../lib/chatRouting.js';
 import { rethrowAiConfigTyped } from './resolvers.helpers.aiConfig.js';
-import { normalizeChatAiConfigChoice } from '../../../../chatbot/lib/chatbotAiConfig.js';
+import { normalizeChatAiConfigChoice } from '../../../lib/chatbotAiConfig.js';
 import { escapePrismaLikePattern } from '../../../../core/lib/literalLocPrefix.js';
 import { refuseQuestionFamily } from '../../../lib/questions/index.js';
 import { assertBatchMutable } from '../../../../core/lib/bulkMutationGate.js';
@@ -423,6 +423,17 @@ export const chatMutations = {
         }
       }
       const effectiveUserId = actingUserId ?? ctx.userId ?? 'anonymous';
+
+      // hadron-internal#101 (hrn:node:hadronmemory.com:specs:cor:acl:010:01): a user-owned App has no anonymous visitors.
+      // A start with no acting user is refused before anything is written.
+      if (effectiveUserId === 'anonymous') {
+        const app = await ctx.db.app.findUnique({ where: { id: chatAppId }, select: { organizationId: true } });
+        if (app?.organizationId === null) {
+          throw new GraphQLError('A user-owned App has no anonymous chats; pass userId for a user of this App.', {
+            extensions: { code: 'BAD_USER_INPUT' },
+          });
+        }
+      }
 
       // Load agent with system memory
       const agent = await ctx.db.agent.findUniqueOrThrow({

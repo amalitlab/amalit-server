@@ -3,7 +3,7 @@
 ## Reporting a Vulnerability
 
 Please report security vulnerabilities **privately** through GitHub's
-[private vulnerability reporting](https://github.com/hadron-memory/hadron-server/security/advisories/new):
+[private vulnerability reporting](https://github.com/amalitlab/hadron-server/security/advisories/new):
 use **Security → Report a vulnerability** on this repository. Do not open a
 public issue, discussion, or pull request for a vulnerability report.
 

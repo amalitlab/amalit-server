@@ -58,7 +58,7 @@ import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js
 import { loadWorkersActivity } from '../../../platform/lib/workerActivity.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { loadLastGapEnd } from './stallGap.js';
-import { ASSIGNED_EVENT_TYPES, ASSIGNEE_CLEARED_EVENT_TYPES, LEAD_CADENCE_EVENT_TYPES, PASSIVE_EVENT_TYPES, RELAUNCH_STUCK_EVENT_TYPE, appendAlarmEvent, type AlarmChain, type AlarmEventType, type TaskParty } from './events.js';
+import { ASSIGNED_EVENT_TYPES, ASSIGNEE_CLEARED_EVENT_TYPES, LEAD_CADENCE_EVENT_TYPES, PASSIVE_EVENT_TYPES, HOST_LAPSED_EVENT_TYPE, RELAUNCH_STUCK_EVENT_TYPE, appendAlarmEvent, type AlarmChain, type AlarmEventType, type TaskParty } from '../../../platform/lib/agentTasks/events.js';
 import { heldWorkerSql } from '../../../team/lib/agentTasks/hostDelivery.js';
 import { markStalled } from './availability.js';
 import { ACTIVITY_ENDED_ALARM_TYPES } from './activityMarks.js';
@@ -139,6 +139,7 @@ async function loadWindows(db: Db, appIds: string[]): Promise<Map<string, StallW
 // ── Inputs ────────────────────────────────────────────────────────────────
 
 import { afterWaits, anchorNow, lockStopFence } from '../../../team/lib/stopSignals/state.js';
+import { createAlarmSchedule, updateAlarmSchedule } from '../../../platform/lib/agentTasks/teamLogStore.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -722,7 +723,7 @@ export async function raiseStallAlarm(
 
     // cor:agt:050:19 — the nearest owner is woken now; owner i falls due i
     // windows later (Proposed), unless the alarm is acknowledged first.
-    await tx.agentTeamAlarmSchedule.createMany({
+    await createAlarmSchedule(tx, {
       data: chain.map((_, i) => ({
         eventId,
         chainIndex: i,
@@ -826,6 +827,13 @@ async function loadRaisedEpisodeKeys(db: Db, candidates: StallCandidate[]): Prom
   return out;
 }
 
+/**
+ * #7177 (#7108, cor:agt:050:20): the one SQL answer to "this alarm has a recorded escalation end", for a raw read that
+ * aliases `agent_team_events` as `e`. Every reader of "in effect" embeds this fragment, so none copies the clause or
+ * forgets it. The end is written once and never moves, so it takes the alarm out of effect for good.
+ */
+export const ALARM_HAS_RECORDED_END_SQL = Prisma.sql`EXISTS (SELECT 1 FROM alarm_escalation_ends recorded_end WHERE recorded_end.event_id = e.id)`;
+
 /** An alarm's episode key: its task, its type (the rule) and its episode start. */
 export const alarmEpisodeKey = (taskId: string, type: string, episodeStart: Date): string =>
   `${taskId}|${type}|${episodeStart.getTime()}`;
@@ -845,6 +853,13 @@ export async function currentAlarmEpisodes(
   const out = new Set<string>();
   const taskIds = [...new Set(alarms.filter((a) => a.episodeStart).map((a) => a.taskId))];
   if (taskIds.length === 0) return out;
+  // #6366: a lapsed-host alarm's episode is current while its own row is open (the key is its task and the instant it opened,
+  // which is the alarm's `episode_start`); the stall rules know nothing of it.
+  if (alarms.some((a) => a.type === HOST_LAPSED_EVENT_TYPE)) {
+    for (const e of await db.hostLapsedEpisode.findMany({ where: { taskId: { in: taskIds }, endedAt: null }, select: { taskId: true, openedAt: true } })) {
+      out.add(alarmEpisodeKey(e.taskId, HOST_LAPSED_EVENT_TYPE, e.openedAt));
+    }
+  }
   const inputs = await loadStallInputs(db, { id: { in: taskIds } }, now);
   const windows = await loadWindows(db, [...new Set(inputs.map((i) => i.task.appId))]);
   for (const i of inputs) {
@@ -927,7 +942,32 @@ async function classifyEndedAlarms<A extends AlarmRef>(
  */
 export async function endedAlarmEpisodes(db: Db, alarms: AlarmRef[], now: Date): Promise<Set<string>> {
   const { ended } = await classifyEndedAlarms(db, alarms, now);
-  return new Set(ended.map((a) => alarmEpisodeKey(a.taskId, a.type, a.episodeStart)));
+  const out = new Set(ended.map((a) => alarmEpisodeKey(a.taskId, a.type, a.episodeStart)));
+  for (const key of (await endedHostLapsedEpisodes(db, alarms)).keys()) out.add(key);
+  return out;
+}
+
+/**
+ * #6366 (cor:agt:050:20, V77) — the instant each of these lapsed-host alarms' own episode ended, by `alarmEpisodeKey`: the
+ * end is the `host_lapsed_episodes` row's (the task ended or was reassigned, a session bound, another host, the host's
+ * return, the App gone), never a stall rule's. Alarms of other types are ignored. Keyed by the task and the instant the
+ * episode opened, which is the alarm's `episode_start`.
+ */
+async function endedHostLapsedEpisodes(db: Db, alarms: AlarmRef[]): Promise<Map<string, Date>> {
+  const out = new Map<string, Date>();
+  const lapsed = alarms.filter((a): a is AlarmRef & { taskId: string; episodeStart: Date } =>
+    !!a.taskId && !!a.episodeStart && a.type === HOST_LAPSED_EVENT_TYPE);
+  if (lapsed.length === 0) return out;
+  const over = await db.hostLapsedEpisode.findMany({
+    where: { taskId: { in: [...new Set(lapsed.map((a) => a.taskId))] }, endedAt: { not: null } }, select: { taskId: true, openedAt: true, endedAt: true },
+  });
+  const overAt = new Map(over.map((e) => [alarmEpisodeKey(e.taskId, HOST_LAPSED_EVENT_TYPE, e.openedAt), e.endedAt as Date]));
+  for (const a of lapsed) {
+    const key = alarmEpisodeKey(a.taskId, a.type, a.episodeStart);
+    const at = overAt.get(key);
+    if (at) out.set(key, at);
+  }
+  return out;
 }
 
 /**
@@ -977,6 +1017,8 @@ export async function endedAlarmEpisodeInstants(
   const fromOf = (a: { type: string; episodeStart: Date; raisedAt?: Date | null }): Date =>
     RAISE_BOUNDED_ALARM_TYPES.has(a.type) && a.raisedAt && a.raisedAt.getTime() > a.episodeStart.getTime()
       ? new Date(a.raisedAt.getTime() - 1) : a.episodeStart;
+  // #6366: a lapsed-host alarm's episode ended when its own row says so; the classification below sees only the stall types.
+  for (const [key, at] of await endedHostLapsedEpisodes(db, alarms)) out.set(key, at);
   // Which of the alarms ended, before any history is read.
   const { ended: endedSubject, rowOf } = await classifyEndedAlarms(db, alarms, now);
   if (endedSubject.length === 0) return out;
@@ -1225,7 +1267,7 @@ export async function recordEndedEscalations(db: Db, now: Date): Promise<number>
       // re-asked every pass for ever.
       where: {
         severity: 'alarm', acknowledgedAt: null, escalationEnd: { is: null }, id: { gt: after },
-        type: { in: [...STALL_ALARM_TYPES, 'alarm.dark-worker', ...LEAD_CADENCE_EVENT_TYPES, 'alarm.stale-sweep', RELAUNCH_STUCK_EVENT_TYPE, 'alarm.host-delivery', SATURATION_EVENT_TYPE] },
+        type: { in: [...STALL_ALARM_TYPES, 'alarm.dark-worker', ...LEAD_CADENCE_EVENT_TYPES, 'alarm.stale-sweep', RELAUNCH_STUCK_EVENT_TYPE, 'alarm.host-delivery', SATURATION_EVENT_TYPE, HOST_LAPSED_EVENT_TYPE] },
         app: { deletedAt: null, uninstalledAt: null },
       },
       select: { id: true, appId: true, taskId: true, type: true, episodeStart: true, createdAt: true },
@@ -1330,7 +1372,7 @@ export async function wakeDueOwners(db: PrismaClient, now = new Date()): Promise
         ORDER BY event_id, chain_index
         FOR NO KEY UPDATE SKIP LOCKED`;
       for (const r of rows) {
-        await tx.agentTeamAlarmSchedule.updateMany({
+        await updateAlarmSchedule(tx, {
           where: { eventId: r.eventId, chainIndex: r.chainIndex, wokenAt: null, endedAt: null },
           data: { endedAt: now },
         });
@@ -1339,7 +1381,7 @@ export async function wakeDueOwners(db: PrismaClient, now = new Date()): Promise
     let woken = 0;
     for (const d of due) {
       if (endedEvents.has(d.eventId)) continue;
-      const n = await tx.agentTeamAlarmSchedule.updateMany({
+      const n = await updateAlarmSchedule(tx, {
         where: { eventId: d.eventId, chainIndex: d.chainIndex, wokenAt: null, endedAt: null },
         data: { wokenAt: now },
       });
