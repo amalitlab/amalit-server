@@ -4,16 +4,16 @@
  * race refuses instead of becoming a success. Every pin goes through the real changeWorkerAgent.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { sha256Hex } from '../../../lib/bootCompile/provenance.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { sha256Hex } from '../../../platform/lib/bootCompile/provenance.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 
 // A deterministic post-provision failure: the cast event is written after the grants, so a throw here must undo them.
 const fail = vi.hoisted(() => ({ castEvent: false }));
-vi.mock('../../../../proj/lib/agentTasks/events.js', async importOriginal => {
-  const real = await importOriginal<typeof import('../../../../proj/lib/agentTasks/events.js')>();
+vi.mock('../../lib/agentTasks/events.js', async importOriginal => {
+  const real = await importOriginal<typeof import('../../lib/agentTasks/events.js')>();
   return { ...real, appendWorkerCastingEvent: (...a: Parameters<typeof real.appendWorkerCastingEvent>) => {
     if (fail.castEvent) throw new Error('injected casting-event failure');
     return real.appendWorkerCastingEvent(...a);

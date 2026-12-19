@@ -22,23 +22,23 @@
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { drainNodeUsage } from '../../../../../shared/lib/pendingUsageWrites.js';
-import { generateDataKey } from '../../../../../shared/lib/crypto.js';
-import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
-import { encryptNodeFieldsWithKey, getMemoryEncryptionInfo } from '../../../../core/lib/nodeCrypto.js';
-import { ensureChannelWithRoot } from '../../../lib/channels.js';
-import { appendChatMessage } from '../../../lib/chatRoot.js';
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
-import { workerSlugBase } from '../../../lib/workerSlug.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { TEAM_CHAT_LOC } from './resolvers.teamChat.js';
-import { effectiveWindows, loadStallInputs, stallCandidates } from '../../../../proj/lib/agentTasks/stall.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { serveEveryAgent } from '../../../platform/test/servedBootPrompt.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { drainNodeUsage } from '../../../../shared/lib/pendingUsageWrites.js';
+import { generateDataKey } from '../../../../shared/lib/crypto.js';
+import { sessionKeyCache } from '../../../core/lib/sessionKeyCache.js';
+import { encryptNodeFieldsWithKey, getMemoryEncryptionInfo } from '../../../core/lib/nodeCrypto.js';
+import { ensureChannelWithRoot } from '../../../platform/lib/channels.js';
+import { appendChatMessage } from '../../../platform/lib/chatRoot.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
+import { workerSlugBase } from '../../../platform/lib/workerSlug.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { TEAM_CHAT_LOC } from '../../../platform/api/graphql/schema/resolvers.teamChat.js';
+import { effectiveWindows, loadStallInputs, stallCandidates } from '../../lib/agentTasks/stall.js';
 
-vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;

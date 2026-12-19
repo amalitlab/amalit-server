@@ -1,4 +1,4 @@
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 /**
  * #2249 / R182 (cor:agt:050:10) — a task ends its assignee's session only when whoever assigns it asks.
  *
@@ -8,15 +8,15 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
  * omitted flag on assign/reassign keeps the stored value, and the matcher consumes the stored value unchanged.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { runAsActor } from '../../../../../shared/lib/requestActor.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { runContext } from '../../../jobs/appRunDeps.js';
-import { hadronTaskCreate } from '../../../../../composition/lib/runner/tools/index.js';
-import { taskMatcherTick } from '../../../../proj/jobs/taskMatcher.js';
-import { testRunAgentId } from '../../../test/runAgent.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { runAsActor } from '../../../../shared/lib/requestActor.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { runContext } from '../../../platform/jobs/appRunDeps.js';
+import { hadronTaskCreate } from '../../../../composition/lib/runner/tools/index.js';
+import { taskMatcherTick } from '../../jobs/taskMatcher.js';
+import { testRunAgentId } from '../../../platform/test/runAgent.js';
 
 const M = resolvers.Mutation as any;
 
