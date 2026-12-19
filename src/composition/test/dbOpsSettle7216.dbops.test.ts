@@ -3,10 +3,11 @@
  *
  * An operation counts in the request's work scope when it FINISHES (`recordDbOperation` in the `finally` of the client's
  * `$allOperations`). Three writes on the measured requests are started and not awaited: the credential path's `lastUsedAt`
- * stamp (every request), the usage-event insert (node reads) and `DueWakes`' wake-ceiling sweep. They are the only commits in
+ * stamp on the user or App key (every request), the usage-event insert (node reads) and `DueWakes`' wake-ceiling sweep. They are the only commits in
  * otherwise read-only requests, so on a slow runner they are what finishes last, and `ask` used to read the count once it had
- * stood still for SETTLE_MS: a commit slower than that was missed, and one of three asks came out one or two low (the CI
- * failures of #7216: `LiveRevisions` 46, 48, 48; `AgentTeamEventsPage` 10, 9, 10).
+ * stood still for 150 ms: a commit slower than that was missed, and one of three asks came out one or two low (the CI
+ * failures of #7216: `LiveRevisions` 46, 48, 48; `AgentTeamEventsPage` 10, 9, 10). Since #7223 each of them is registered
+ * with the usage-write tracker and `ask` drains it.
  *
  * Each pin makes one of those writes slow on purpose: another connection holds the lock the write needs for HOLD_MS, well past
  * any settle wait, and releases it. The ask must count the same as an ask without the hold. A count read on a timer misses
@@ -75,6 +76,13 @@ describe('#7216 a request counts the work it does not await', () => {
     const key = await db.userApiKey.findFirstOrThrow({ where: { user: { handle: 'u7101-member' } }, select: { id: true } });
     const { free, held } = await countsWithAndWithoutHold('task list', 'member', 'AgentTaskList',
       'SELECT 1 FROM user_api_keys WHERE id = $1 FOR UPDATE', async () => [key.id]);
+    expect(held).toBe(free);
+  }, SLOW_MS);
+
+  it("counts the App key's lastUsedAt stamp when its commit is slow", async () => {
+    const key = await db.appKey.findFirstOrThrow({ where: { appId: world.appId, label: 'orca1' }, select: { id: true } });
+    const { free, held } = await countsWithAndWithoutHold('delivery-batch read', 'host-key', 'DeliveryBatches',
+      'SELECT 1 FROM app_keys WHERE id = $1 FOR UPDATE', async () => [key.id]);
     expect(held).toBe(free);
   }, SLOW_MS);
 
