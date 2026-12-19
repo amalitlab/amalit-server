@@ -4213,6 +4213,10 @@ src/modules/proj/api/graphql/schema/resolvers.globalSearchTaskHandleLiteral6704.
 src/modules/platform/test/integration/resolvers.ownerLeavesOrg6516.test.ts	platform
 src/modules/platform/lib/global-search/globalSearch.leaveOutUnrelatedPublic470.test.ts	platform
 src/modules/platform/test/integration/2620-connection-delete-reconnect.test.ts	platform
+src/shared/lib/listSort.ts	shared
+src/modules/core/lib/asset/assetSort.ts	core
+src/modules/team/api/graphql/schema/resolvers.teamWorkSort603.test.ts	team
+src/modules/team/test/listSort603.test.ts	team
 src/modules/platform/api/graphql/schema/resolvers.memoryAppLinks.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.memoryAppLinks5276.test.ts	platform
 src/modules/platform/lib/appLinkHandle.ts	platform
