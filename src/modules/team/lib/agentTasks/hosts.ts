@@ -255,7 +255,11 @@ export async function registerHost(
     return { registrationId: cur.id, registered, notAssigned };
   });
   // After the commit, through launchForAssignment (never throws), so every start guard applies and a failure never undoes the registration.
-  await restartHeldTasks(db, input.appId, held, now);
+  try {
+    await restartHeldTasks(db, input.appId, held, now);
+  } catch (err) {
+    console.error('[host-lapsed] restarting held tasks failed:', err);
+  }
   return result;
 }
 

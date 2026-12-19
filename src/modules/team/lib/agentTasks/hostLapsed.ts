@@ -31,7 +31,7 @@ import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serial
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { HOST_LAPSED_EVENT_TYPE, appendHostLapsedAlarm } from '../../../proj/lib/agentTasks/events.js';
 import { effectiveWindows, ownerChain } from '../../../proj/lib/agentTasks/stall.js';
-import { liveRegistrationsFor } from '../hostOperations/launch.js';
+import { launchForAssignment, liveRegistrationsFor } from '../hostOperations/launch.js';
 
 export { HOST_LAPSED_EVENT_TYPE };
 
@@ -40,8 +40,10 @@ type Db = PrismaClient | Prisma.TransactionClient;
 /** The closed set of reasons an episode ends (`chk_host_lapsed_episodes_shape`). */
 export type HostLapsedEndReason = 'task-ended' | 'reassigned' | 'session' | 'launchable' | 'host-returned' | 'app-gone';
 
-/** Tasks judged per pass: the rest wait for the next tick (the sweep runs every minute). */
-const PASS_LIMIT = 500;
+/** Rows read per page: every pass pages through ALL open episodes and candidates by keyset, so none starves behind a full page. */
+const PAGE = 500;
+/** Alarms raised per pass: a deploy-time backlog (every held task on a long-lost host) is spread over the next ticks, one minute apart. */
+const RAISE_LIMIT = 100;
 
 /** A session with no `ended_at`, never soft-deleted: "open" as everywhere in the host rules, never the 24-hour liveness (#1114). */
 const hasOpenSession = (workerCol: string) => Prisma.sql`EXISTS (
@@ -58,8 +60,8 @@ type OpenEpisode = {
   status: string | null; assigneeWorkerId: string | null; appLive: boolean; open: boolean; removed: boolean;
 };
 
-/** Every open episode with what decides its end, in one read (never a loop of reads per row). */
-async function loadOpenEpisodes(db: Db): Promise<OpenEpisode[]> {
+/** One page of the open episodes after `after` (a keyset on the episode id), with what decides each one's end. */
+async function loadOpenEpisodes(db: Db, after: string): Promise<OpenEpisode[]> {
   return db.$queryRaw<OpenEpisode[]>`
     SELECT ep.id, ep.app_id AS "appId", ep.task_id AS "taskId", ep.host_id AS "hostId", ep.opened_at AS "openedAt",
            e.subject_worker_id AS "subjectWorkerId", t.status, t.assignee_worker_id AS "assigneeWorkerId",
@@ -70,9 +72,9 @@ async function loadOpenEpisodes(db: Db): Promise<OpenEpisode[]> {
     JOIN agent_team_events e ON e.id = ep.event_id
     LEFT JOIN agent_tasks t ON t.id = ep.task_id
     LEFT JOIN apps a ON a.id = ep.app_id
-    WHERE ep.ended_at IS NULL
+    WHERE ep.ended_at IS NULL AND ep.id > ${after}
     ORDER BY ep.id
-    LIMIT ${PASS_LIMIT}`;
+    LIMIT ${PAGE}`;
 }
 
 async function endEpisode(db: Db, id: string, reason: HostLapsedEndReason, now: Date): Promise<boolean> {
@@ -88,22 +90,26 @@ async function endEpisode(db: Db, id: string, reason: HostLapsedEndReason, now: 
  */
 export async function endHostLapsedEpisodes(db: Db, now: Date): Promise<number> {
   let ended = 0;
-  for (const ep of await loadOpenEpisodes(db)) {
-    let reason: HostLapsedEndReason | null = null;
-    if (!ep.appLive) reason = 'app-gone';
-    else if (!ep.status || !['pending', 'started'].includes(ep.status)) reason = 'task-ended';
-    else if (ep.assigneeWorkerId !== ep.subjectWorkerId) reason = 'reassigned';
-    else if (ep.open) reason = 'session';
-    else if (ep.subjectWorkerId && (await launchableElsewhere(db, ep.appId, ep.subjectWorkerId, now, ep.removed ? ep.hostId : null))) reason = 'launchable';
-    if (reason && (await endEpisode(db, ep.id, reason, now))) ended += 1;
+  for (let after = '', page = await loadOpenEpisodes(db, after); page.length > 0; page = await loadOpenEpisodes(db, after)) {
+    for (const ep of page) {
+      let reason: HostLapsedEndReason | null = null;
+      if (!ep.appLive) reason = 'app-gone';
+      else if (!ep.status || !['pending', 'started'].includes(ep.status)) reason = 'task-ended';
+      else if (ep.assigneeWorkerId !== ep.subjectWorkerId) reason = 'reassigned';
+      else if (ep.open) reason = 'session';
+      else if (ep.subjectWorkerId && (await launchableElsewhere(db, ep.appId, ep.subjectWorkerId, now, ep.removed ? ep.hostId : null))) reason = 'launchable';
+      if (reason && (await endEpisode(db, ep.id, reason, now))) ended += 1;
+    }
+    after = page[page.length - 1]!.id;
+    if (page.length < PAGE) break;
   }
   return ended;
 }
 
 type Candidate = { taskId: string; appId: string; workerId: string; hostId: string; label: string };
 
-/** The tasks that qualify now and have no open episode for the host that lapsed: one (task, host) per task per pass. */
-async function readCandidates(db: Db): Promise<Candidate[]> {
+/** One page of the tasks (after `after`, a keyset on the task id) that qualify now and hold NO open episode at all: one (task, host) per task. */
+async function readCandidates(db: Db, after: string): Promise<Candidate[]> {
   return db.$queryRaw<Candidate[]>`
     SELECT DISTINCT ON (t.id) t.id AS "taskId", t.app_id AS "appId", t.assignee_worker_id AS "workerId", r.host_id AS "hostId", r.label
     FROM agent_tasks t
@@ -112,14 +118,15 @@ async function readCandidates(db: Db): Promise<Candidate[]> {
     JOIN host_registrations r ON r.id = hw.registration_id AND r.app_id = t.app_id AND r.lost_at IS NOT NULL
     WHERE t.status IN ('pending', 'started') AND t.assignee_worker_id IS NOT NULL
       AND NOT ${hasOpenSession('t.assignee_worker_id')}
-      AND NOT EXISTS (SELECT 1 FROM host_lapsed_episodes ep WHERE ep.task_id = t.id AND ep.host_id = r.host_id AND ep.ended_at IS NULL)
+      AND t.id > ${after}
+      AND NOT EXISTS (SELECT 1 FROM host_lapsed_episodes ep WHERE ep.task_id = t.id AND ep.ended_at IS NULL)
     ORDER BY t.id, r.lost_at DESC, r.host_id
-    LIMIT ${PASS_LIMIT}`;
+    LIMIT ${PAGE}`;
 }
 
 /**
  * Raise the alarm and open the episode for one candidate, once. Re-decided under the task's lock: the task still the worker's
- * open task, no session, the host's registration still stamped lost, no open episode for it. SERIALIZABLE like every alarm
+ * open task, no session, the host's registration still stamped lost, no open episode for the task (one alarm per task, whichever host it names). SERIALIZABLE like every alarm
  * that names owner users (a merge of an account named in an open alarm is refused, so a raise racing one aborts on one
  * side); the next pass decides again. Returns the alarm's id, or null.
  */
@@ -135,9 +142,10 @@ async function raiseFor(db: PrismaClient, c: Candidate, now: Date): Promise<stri
         SELECT (NOT EXISTS (SELECT 1 FROM sessions s WHERE s.worker_id = ${c.workerId} AND s.ended_at IS NULL AND s.deleted_at IS NULL)
                 AND EXISTS (SELECT 1 FROM host_registrations r JOIN host_registration_workers hw ON hw.registration_id = r.id
                             WHERE r.app_id = ${c.appId} AND r.host_id = ${c.hostId} AND r.lost_at IS NOT NULL AND hw.worker_id = ${c.workerId})
-                AND NOT EXISTS (SELECT 1 FROM host_lapsed_episodes ep WHERE ep.task_id = ${c.taskId} AND ep.host_id = ${c.hostId} AND ep.ended_at IS NULL)) AS ok`;
+                AND NOT EXISTS (SELECT 1 FROM host_lapsed_episodes ep WHERE ep.task_id = ${c.taskId} AND ep.ended_at IS NULL)) AS ok`;
       if (!still?.ok) return null;
       const chain = await ownerChain(tx, c.taskId);
+      if (chain.length === 0) return null; // nobody to tell: no alarm, no episode (the next pass decides again)
       // The escalation step is the App's not-started window (cor:agt:050:19: "as the other stall alarms do").
       const sched = await tx.agentTaskStallSchedule.findUnique({ where: { appId: c.appId } });
       const windowMinutes = effectiveWindows(sched).notStartedMinutes;
@@ -158,15 +166,24 @@ async function raiseFor(db: PrismaClient, c: Candidate, now: Date): Promise<stri
 export async function evaluateHostLapsed(db: PrismaClient, now: Date): Promise<string[]> {
   await endHostLapsedEpisodes(db, now);
   const raised: string[] = [];
-  for (const c of await readCandidates(db)) {
-    // Launchable through a live host after all (the same predicate the start uses): nothing is held, nothing to say.
-    if (await launchableElsewhere(db, c.appId, c.workerId, now, null)) continue;
-    try {
-      const id = await raiseFor(db, c, now);
-      if (id) raised.push(id);
-    } catch (err) {
-      console.error(`[host-lapsed] raising the alarm for task ${c.taskId} failed:`, err);
+  // Launchability is read once per (App, worker) in a pass, not once per task.
+  const launchable = new Map<string, boolean>();
+  for (let after = '', page = await readCandidates(db, after); page.length > 0; page = await readCandidates(db, after)) {
+    for (const c of page) {
+      if (raised.length >= RAISE_LIMIT) return raised;
+      const key = `${c.appId}:${c.workerId}`;
+      // Launchable through a live host after all (the same predicate the start uses): nothing is held, nothing to say.
+      if (!launchable.has(key)) launchable.set(key, await launchableElsewhere(db, c.appId, c.workerId, now, null));
+      if (launchable.get(key)) continue;
+      try {
+        const id = await raiseFor(db, c, now);
+        if (id) raised.push(id);
+      } catch (err) {
+        console.error(`[host-lapsed] raising the alarm for task ${c.taskId} failed:`, err);
+      }
     }
+    after = page[page.length - 1]!.taskId;
+    if (page.length < PAGE) break;
   }
   return raised;
 }
@@ -180,32 +197,60 @@ export async function endEpisodesOfReturnedHost(
   tx: Prisma.TransactionClient,
   a: { appId: string; hostId: string; now: Date },
 ): Promise<{ taskId: string; workerId: string }[]> {
-  const rows = await tx.$queryRaw<{ taskId: string; workerId: string; pending: boolean; assignedAt: Date | null }[]>`
-    UPDATE host_lapsed_episodes ep SET ended_at = GREATEST(ep.opened_at, ${toNaiveUtc(a.now)}::timestamp), ended_reason = 'host-returned'
-    FROM agent_team_events e
-    LEFT JOIN agent_tasks t ON t.id = e.task_id
-    WHERE e.id = ep.event_id AND ep.app_id = ${a.appId} AND ep.host_id = ${a.hostId} AND ep.ended_at IS NULL
+  // Only a worker the returned host can START again (listed, with a worktree, by the platform's own predicate) is released:
+  // a host that returns without it, or without a worktree for it, leaves the task held WITH its alarm and its episode, which
+  // the sweep ends by the usual rules (a session, another host, the task's end).
+  const open = await tx.$queryRaw<{ id: string; taskId: string; workerId: string | null; live: boolean; pending: boolean; assignedAt: Date | null }[]>`
+    SELECT ep.id, ep.task_id AS "taskId", e.subject_worker_id AS "workerId",
+           (t.status IN ('pending', 'started') AND t.assignee_worker_id = e.subject_worker_id) AS live,
+           COALESCE(t.status = 'pending', false) AS pending, t.assigned_at AS "assignedAt"
+    FROM host_lapsed_episodes ep
+    JOIN agent_team_events e ON e.id = ep.event_id
+    LEFT JOIN agent_tasks t ON t.id = ep.task_id
+    WHERE ep.app_id = ${a.appId} AND ep.host_id = ${a.hostId} AND ep.ended_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM agent_team_hosts h WHERE h.app_id = ep.app_id AND h.host_id = ep.host_id AND h.removed_at IS NOT NULL)
-    RETURNING ep.task_id AS "taskId", e.subject_worker_id AS "workerId", COALESCE(t.status = 'pending', false) AS pending, t.assigned_at AS "assignedAt"`;
-  const byWorker = new Map<string, (typeof rows)[number]>();
-  for (const r of rows.filter((x) => x.workerId).sort((x, y) => Number(y.pending) - Number(x.pending) || (x.assignedAt?.getTime() ?? 0) - (y.assignedAt?.getTime() ?? 0))) {
-    if (!byWorker.has(r.workerId)) byWorker.set(r.workerId, r);
+    ORDER BY ep.id
+    FOR UPDATE OF ep`;
+  const startable = new Map<string, boolean>();
+  const rows: typeof open = [];
+  for (const r of open) {
+    if (!r.workerId) continue;
+    if (!r.live) {
+      // The task ended or moved on: nothing to start, and the episode is over (the sweep would end it the same way).
+      await tx.$executeRaw`UPDATE host_lapsed_episodes SET ended_at = GREATEST(opened_at, ${toNaiveUtc(a.now)}::timestamp), ended_reason = 'task-ended' WHERE id = ${r.id} AND ended_at IS NULL`;
+      continue;
+    }
+    if (!startable.has(r.workerId)) {
+      const regs = await liveRegistrationsFor(tx, a.appId, r.workerId, a.now, a.hostId);
+      startable.set(r.workerId, regs.some((x) => x.worktrees.length > 0));
+    }
+    if (!startable.get(r.workerId)) continue;
+    await tx.$executeRaw`UPDATE host_lapsed_episodes SET ended_at = GREATEST(opened_at, ${toNaiveUtc(a.now)}::timestamp), ended_reason = 'host-returned' WHERE id = ${r.id} AND ended_at IS NULL`;
+    rows.push(r);
   }
-  return [...byWorker.values()].map((r) => ({ taskId: r.taskId, workerId: r.workerId }));
+  const byWorker = new Map<string, (typeof rows)[number]>();
+  for (const r of rows.sort((x, y) => Number(y.pending) - Number(x.pending) || (x.assignedAt?.getTime() ?? 0) - (y.assignedAt?.getTime() ?? 0))) {
+    if (!byWorker.has(r.workerId!)) byWorker.set(r.workerId!, r);
+  }
+  return [...byWorker.values()].map((r) => ({ taskId: r.taskId, workerId: r.workerId! }));
 }
 
 /**
  * After the registration committed: start each held task's worker again, once, through `launchForAssignment` (held, no open
  * session, no start in flight, no stop signal, a live host with the worktree, the team not paused). It never throws, so one
- * task cannot stop the rest. Lazy import: launch.ts imports hosts.ts, which imports this file.
+ * task cannot stop the rest. (launch.ts imports hosts.ts, which imports this file: a cycle of function references only, read
+ * at call time, never at load.)
  */
 export async function restartHeldTasks(db: PrismaClient, appId: string, held: { taskId: string; workerId: string }[], now: Date): Promise<string[]> {
   if (held.length === 0) return [];
-  const { launchForAssignment } = await import('../hostOperations/launch.js');
   const issued: string[] = [];
   for (const h of held) {
-    const op = await launchForAssignment(db, { appId, taskId: h.taskId, workerId: h.workerId }, now);
-    if (op) issued.push(op);
+    try {
+      const op = await launchForAssignment(db, { appId, taskId: h.taskId, workerId: h.workerId }, now);
+      if (op) issued.push(op);
+    } catch (err) {
+      console.error(`[host-lapsed] restarting the worker of task ${h.taskId} failed:`, err);
+    }
   }
   return issued;
 }

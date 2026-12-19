@@ -451,8 +451,8 @@ export async function appendAlarmEvent(
 /**
  * #6366 (Holger QGD A) — raise the lapsed-host alarm and open its episode, in the caller's transaction: the task-bound
  * `alarm.host-lapsed` event, its `host_lapsed_episodes` row and the wake schedule (the nearest owner now; owner i falls due
- * i windows later, cor:agt:050:19). One event per (app, task, type, episode start) under the same unique index as every
- * task alarm, so a second insert of the episode does nothing. The payload is closed words and ids: the host's id and label.
+ * i windows later, cor:agt:050:19). One open episode per (task, host) is the partial unique index on `host_lapsed_episodes` (a
+ * second opener loses there and rolls back); the conflict clause below only covers the event's own key. The payload is closed words and ids: the host's id and label.
  * Returns the alarm's id, or null when the episode already has its alarm. The caller (the host sweep,
  * src/modules/team/lib/agentTasks/hostLapsed.ts) decided the trigger; this only writes.
  */

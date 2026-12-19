@@ -266,6 +266,52 @@ describe('the restart when the host registers again (QGD A)', () => {
     await reg('orca1', [kit], 3);
     expect(await starts()).toHaveLength(0);
   });
+
+  it('a host that returns WITHOUT the worker leaves the task held, its episode open and no start (blind F1)', async () => {
+    await task(kit);
+    await sweep(5);
+    await reg('orca1', [ada], 6);
+    expect((await episodes())[0]!.endedAt).toBeNull();
+    expect(await starts()).toHaveLength(0);
+    // The worker listed later releases it.
+    await reg('orca1', [kit, ada], 7);
+    expect((await episodes())[0]).toMatchObject({ endedReason: 'host-returned' });
+    expect(await starts()).toHaveLength(1);
+  });
+
+  it('gives the one restart to a LIVE task, never to a cancelled one (blind F2)', async () => {
+    const dead = await task(kit, 0, 'Dead');
+    const live = await task(kit, 1, 'Live');
+    await sweep(5);
+    await db.agentTask.update({ where: { id: dead.id }, data: { status: 'cancelled', cancelledAt: at(5) } });
+    await reg('orca1', [kit, ada], 6);
+    const ops = await starts();
+    expect(ops).toHaveLength(1);
+    expect(ops[0]).toMatchObject({ args: expect.objectContaining({ taskId: live.id }) });
+  });
+
+  it('a failing start never rejects the committed registration (blind F3)', async () => {
+    await task(kit);
+    await sweep(5);
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const launch = await import('../hostOperations/launch.js');
+    const boom = vi.spyOn(launch, 'launchForAssignment').mockRejectedValue(new Error('boom'));
+    try {
+      await expect(reg('orca1', [kit, ada], 6)).resolves.toMatchObject({ registered: expect.anything() });
+    } finally {
+      boom.mockRestore();
+      spy.mockRestore();
+    }
+    expect((await episodes())[0]).toMatchObject({ endedReason: 'host-returned' });
+  });
+
+  it('one alarm per task even when its worker is on two lost hosts (blind F8)', async () => {
+    await reg('orca2', [kit], 0);
+    await task(kit);
+    await sweep(5);
+    await sweep(6);
+    expect(await alarms()).toHaveLength(1);
+  });
 });
 
 describe('who reads it', () => {
