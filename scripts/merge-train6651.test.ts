@@ -23,7 +23,7 @@ import { join } from 'node:path';
 // @ts-expect-error — plain .mjs script, no type declarations by design
 import * as train from './merge-train.mjs';
 
-const REPO = 'hadron-memory/hadron-server';
+const REPO = 'amalitlab/hadron-server';
 
 vi.setConfig({ testTimeout: 120_000 });
 

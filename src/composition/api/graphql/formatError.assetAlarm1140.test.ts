@@ -19,7 +19,7 @@ import { AssetUploadError } from '../../../modules/core/controller/operations/be
 import { restoreAsset } from '../../../modules/core/controller/operations/restoreAsset.js';
 import { sweepAssetBytes } from '../../../modules/core/jobs/sweepAssetBytes.js';
 import { isOrgAdminFor } from '../../../modules/core/api/graphql/schema/resolvers.helpers.js';
-import { formatGraphQLError, isExpectedClientError } from './formatError.js';
+import { formatGraphQLError, isExpectedClientError } from '../../../modules/core/api/graphql/formatError.js';
 
 const headObjectMock = vi.hoisted(() => vi.fn());
 const captureMock = vi.hoisted(() => vi.fn());

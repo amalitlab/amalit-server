@@ -16,3 +16,10 @@ import type { Prisma } from '../../../generated/prisma/index.js';
  */
 export const edgeDisplayOrder = (): Prisma.EdgeOrderByWithRelationInput[] => [{ loc: 'asc' }, { id: 'asc' }];
 export const edgeRunOrder = (): Prisma.EdgeOrderByWithRelationInput[] => [{ priority: 'asc' }, { loc: 'asc' }, { id: 'asc' }];
+
+/**
+ * #6483 — the outgoing edge rows a node read loads: every edge of the source with its `target`, in display order. The node
+ * reads and the re-read after the `edgeSetSeq` marker (edgeSetMarkRead.ts) share it, so the edge list is the same whether or
+ * not the marker is selected. A function for the same reason as above.
+ */
+export const outgoingEdgeRows = () => ({ include: { target: true as const }, orderBy: edgeDisplayOrder() });

@@ -121,7 +121,8 @@ describe('#5345 a user-owned non-personal linked memory reaches no surface of th
     const otherApp = await db.app.create({ data: { id: generateId(), ownerUserId: otto, name: 'Other', urn: `otto-${generateId().slice(-6)}:other` } as never });
     const team = await userOwned('app', { appId: otherApp.id });
     const doc = await db.node.create({ data: { id: generateId(), memoryId: team.id, loc: 'teamdoc', name: 'T', content: 'app-class body' } });
-    await attach(asUser(otto), team.id, userApp.id);
+    // #6562: attach now refuses class app, so the link is a row written before that rule (it stays; detach removes it).
+    await db.appMemoryLink.create({ data: { appId: userApp.id, memoryId: team.id, attachedBy: otto } as never });
     expect(await mcpIds(userApp.id)).toEqual([]); // #5321: was linkedReachFor, removed with the link reach
     expect(await canReadMemory(db as never, keyAuth(userApp.id), team.id)).toBe(false);
     expect(await recordRead(keyCtx(userApp.id), team.id)).toBe(false);
@@ -241,7 +242,12 @@ describe('#5375 the inert link is listed with active: false, and detach / re-att
       const inert = await userOwned(klass, extra);
       const own = await ownPersonal();
       // Keep silent (cor:dmo:060:22): the attach of a memory the key can never reach succeeds and returns the memory.
-      expect((await attach(asUser(otto), inert.id, userApp.id)).id).toBe(inert.id);
+      if (klass === 'app') {
+        // #6562: attach refuses class app now; the link here is a row written before that rule.
+        await db.appMemoryLink.create({ data: { appId: userApp.id, memoryId: inert.id, attachedBy: otto } as never });
+      } else {
+        expect((await attach(asUser(otto), inert.id, userApp.id)).id).toBe(inert.id);
+      }
       await attach(asUser(otto), own.id, userApp.id);
       expect(await listed(userApp.id, asUser(otto))).toEqual(
         [

@@ -1,6 +1,6 @@
 # Operator mapping for #1931
 
-Source: https://github.com/hadron-memory/hadron-server/issues/1931#issuecomment-6177957159 (Yuri, operator-supplied; 2026-10-14).
+Source: https://github.com/amalitlab/hadron-server/issues/1931#issuecomment-6177957159 (Yuri, operator-supplied; 2026-10-14).
 
 The companion JSON pins 61 verified worker/family pairs. Exact worker IDs were verified against the live hadron-dev-team roster, including retired workers; suffixed worktree aliases were resolved from existing per-worktree CLI bindings. No suffix stripping or family inference from tool spelling. Extra worktreeSlug/workerUrn fields are audit metadata; the backfill consumes workerId/family.
 
