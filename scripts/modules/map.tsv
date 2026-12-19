@@ -153,6 +153,7 @@ src/composition/test/dbOpsSettle7216.dbops.test.ts	composition
 src/composition/test/dbOpsCount7097.test.ts	composition
 src/composition/test/edgeType721.test.ts	composition
 src/composition/test/findNodesPage7093.test.ts	composition
+src/composition/test/logDetail7184.test.ts	composition
 src/composition/test/mcpSyncAccess140.test.ts	composition
 src/composition/test/mcpSyncShareGrantee6352.test.ts	composition
 src/composition/test/nodeMemoryRecordBatch7093.test.ts	composition
@@ -4231,6 +4232,7 @@ src/composition/test/batchLinkCapShown2854.test.ts	composition
 src/modules/platform/lib/global-search/globalSearch.likeLiteral6385.test.ts	platform
 src/modules/proj/api/graphql/schema/resolvers.globalSearchAgentTaskLiteral6385.test.ts	proj
 src/modules/core/api/graphql/schema/resolvers.updateNodes332.test.ts	core
+src/modules/core/api/graphql/schema/resolvers.updateNodes6972.test.ts	core
 src/modules/core/lib/batchUpdate.ts	core
 src/modules/core/lib/updateNodesMcp332.test.ts	core
 src/modules/platform/api/graphql/schema/resolvers.updateNodesChannel332.test.ts	platform
