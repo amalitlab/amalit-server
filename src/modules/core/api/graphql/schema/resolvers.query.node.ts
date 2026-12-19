@@ -1463,10 +1463,12 @@ export const nodeQueries = {
           await recordSearchHits(browseHits);
           return { hits: browseHits, passages: [], total, hasMore, reason: null, degraded: null };
         }
-        const orderBy =
-          sort === 'seq' ? { seq: 'asc' as const }
-          : sort === 'updatedAt' ? { updatedAt: 'desc' as const }
-          : { loc: 'asc' as const }; // relevance is meaningless without a query → deterministic browse order
+        // #7175 (cor:api:090:04): a TOTAL order: the sort key, then loc, then the memory, then the node id, the order the SQL
+        // browse path takes. loc is unique only inside one memory, so rows of different memories tie on it.
+        const orderBy = [
+          ...(sort === 'seq' ? [{ seq: 'asc' as const }] : sort === 'updatedAt' ? [{ updatedAt: 'desc' as const }] : []),
+          { loc: 'asc' as const }, { memoryId: 'asc' as const }, { id: 'asc' as const },
+        ]; // relevance is meaningless without a query → deterministic browse order
         // #7093: one row past the page says whether more exist; it is dropped before anything reads it.
         const { page: rows, hasMore } = pageOf(await findRows({
           where: { memoryId: { in: scopeIds }, ...structuredWhere },

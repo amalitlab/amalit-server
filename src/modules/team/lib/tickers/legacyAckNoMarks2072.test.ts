@@ -9,6 +9,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
+import { pinClockToUtcMidday } from '../../../../shared/test/pinUtcMidday.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { ensureChannelWithRoot } from '../../../platform/lib/channels.js';
 import { appendChatMessage } from '../../../platform/lib/chatRoot.js';
@@ -21,6 +22,9 @@ import { computeDueWakes } from './dueWakes.js';
 import { isSessionDormant, isWorkerDormant } from '../../../platform/lib/sessionActivity.js';
 import { wakeStampsFor } from './postStamp.js';
 import { signWakeProof, verifyWakeProof } from './wakeProof.js';
+
+// #7013: the daily buckets this file asserts on roll at 00:00 UTC; keep the run away from it.
+pinClockToUtcMidday();
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 

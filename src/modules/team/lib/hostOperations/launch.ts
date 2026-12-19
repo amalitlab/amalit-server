@@ -471,7 +471,7 @@ export async function failOperation(tx: Prisma.TransactionClient, operationId: s
   });
   if (n.count === 0) return false;
   const op = await tx.hostOperation.findUniqueOrThrow({ where: { id: operationId }, select: { appId: true, hostId: true, type: true, workerId: true } });
-  const { appendHostOperationEvent } = await import('../../../proj/lib/agentTasks/events.js');
+  const { appendHostOperationEvent } = await import('../../../platform/lib/agentTasks/events.js');
   await appendHostOperationEvent(tx, {
     appId: op.appId, type: 'host.operation.failed', operationId, hostId: op.hostId, operationType: op.type, workerId: op.workerId, createdAt: now,
   });

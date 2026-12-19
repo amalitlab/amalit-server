@@ -27,8 +27,9 @@
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { loadWorkersActivity } from '../../../platform/lib/workerActivity.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
-import { appendAvailabilityEvent, PLATFORM_ACTOR, type AvailabilityReason } from './events.js';
+import { appendAvailabilityEvent, PLATFORM_ACTOR, type AvailabilityReason } from '../../../platform/lib/agentTasks/events.js';
 import { familySpellings, normalizeFamily } from '../../../platform/lib/family.js';
+import { updateWorkerAvailabilities, updateWorkerAvailability } from '../../../platform/lib/agentTasks/teamLogStore.js';
 
 export const AVAILABILITY_REASONS: readonly AvailabilityReason[] = ['stalled', 'out-of-tokens', 'host-down', 'other'];
 
@@ -183,7 +184,7 @@ export async function markStalled(
       WHERE worker_id = ${args.workerId} FOR UPDATE`;
     const stalled = cur.state === 'unavailable' && cur.reason === 'stalled';
     if (!stalled && recordInEffect(cur, args.now)) return false;
-    await tx.workerAvailability.update({
+    await updateWorkerAvailability(tx, {
       where: { workerId: args.workerId },
       data: {
         state: 'unavailable', reason: 'stalled', until: null, setAt: args.now, setBy: 'stall-rule',
@@ -236,7 +237,7 @@ export async function clearStalledMarks(db: PrismaClient, now: Date): Promise<nu
       const at = activity.get(r.workerId)?.lastActiveAt;
       if (!at || at.getTime() <= r.setAt.getTime()) continue;
       const done = await db.$transaction(async (tx) => {
-        const n = await tx.workerAvailability.updateMany({
+        const n = await updateWorkerAvailabilities(tx, {
           where: { workerId: r.workerId, state: 'unavailable', reason: 'stalled', setAt: r.setAt },
           data: {
             state: 'available', reason: null, until: null, setAt: now, setBy: 'stall-rule',
@@ -315,7 +316,7 @@ async function readLapsed(db: PrismaClient, now: Date, after: string | null): Pr
  */
 async function recordLapse(db: PrismaClient, r: LapsedRecord, now: Date): Promise<boolean> {
   return db.$transaction(async (tx) => {
-    const n = await tx.workerAvailability.updateMany({
+    const n = await updateWorkerAvailabilities(tx, {
       where: { workerId: r.workerId, state: 'unavailable', until: r.until, setAt: r.setAt },
       data: {
         state: 'available', reason: null, until: null, setAt: r.until, setBy: 'lapse',

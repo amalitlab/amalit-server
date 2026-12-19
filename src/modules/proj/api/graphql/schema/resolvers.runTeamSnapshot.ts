@@ -12,7 +12,7 @@ import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorized
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { automationGrantAdmission, finalAutomationGrantAdmission, lockAutomationGrantActor, refuseAutomationGrantPrincipal } from '../../../../platform/api/graphql/schema/automationGrantInstruction.js';
-import { appendCredentialInstructionEvent } from '../../../lib/agentTasks/events.js';
+import { appendCredentialInstructionEvent } from '../../../../platform/lib/agentTasks/events.js';
 
 const denied = () => authorizationDenied();
 const APP_SELECT = { id: true, organizationId: true, ownerUserId: true } as const;

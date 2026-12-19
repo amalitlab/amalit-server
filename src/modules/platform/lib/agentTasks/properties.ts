@@ -19,8 +19,8 @@ import { GraphQLError } from 'graphql';
 import Ajv from 'ajv';
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { locateTeamAgent } from '../../../platform/api/graphql/schema/resolvers.worker.js';
-import { findEffectiveNodeIdByLoc } from '../../../platform/lib/effectiveSystemMemory.js';
+import { locateTeamAgent } from '../../api/graphql/schema/resolvers.worker.js';
+import { findEffectiveNodeIdByLoc } from '../effectiveSystemMemory.js';
 
 /** The bound on a task's canonical-JSON `properties` (cor:agt:050:28, Proposed: engineering may adjust). */
 export const TASK_PROPERTIES_MAX_BYTES = 16 * 1024;

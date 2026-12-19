@@ -17,7 +17,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { teamChatMutations } from '../../../../platform/api/graphql/schema/resolvers.teamChat.js';
 import { mcpTickerInput } from '../../../mcp/tickerTools.js';
-import { ALARM_EVENT_TYPES } from '../../../../proj/lib/agentTasks/events.js';
+import { ALARM_EVENT_TYPES } from '../../../../platform/lib/agentTasks/events.js';
 
 const M = resolvers.Mutation as any;
 const F = resolvers as any;

@@ -25,7 +25,7 @@ import { HOST_ID_PATTERN } from '../../../lib/hostId.js';
 import { appKeyHostUses, appKeyHostUsesPage, isLiveTeamHost } from '../../../lib/needsCalls.js';
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { admitAppManagement, requireInstructedActKeepingRuns, readActInstruction, callerIsWorkerSession, lockCallerSession } from './resolvers.instruction.js';
-import { appendCredentialInstructionEvent } from '../../../../proj/lib/agentTasks/events.js';
+import { appendCredentialInstructionEvent } from '../../../lib/agentTasks/events.js';
 import { tickBatch } from '../../../../core/api/graphql/schema/tickBatch.js';
 import { composeAppKeyUrn } from '../../../lib/entityRef/appKeyRef.js';
 

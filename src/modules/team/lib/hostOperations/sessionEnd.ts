@@ -53,7 +53,7 @@
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
-import type { EventActor } from '../../../proj/lib/agentTasks/events.js';
+import type { EventActor } from '../../../platform/lib/agentTasks/events.js';
 import { HOST_LAPSE_CHECK_INS_DEFAULT, lockAppHostLapse } from '../agentTasks/hosts.js';
 import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js';
 import { lockWorkersForAssignment } from '../../../platform/lib/agentTasks/workerLock.js';
