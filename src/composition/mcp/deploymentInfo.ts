@@ -592,7 +592,10 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // reading one row, and throws `NoAiConfigAvailableError` where the old reads answered null; the two writers create
 // and update separately where `updateAgentAIConfig` did either. `clearAgentAIConfig` (cor:dmo:050:13), the
 // `updateApp` AI arguments and the Agent/App AI fields are unchanged. No migration.
-export const HADRON_SERVER_VERSION = '0.98.0';
+// 0.99.0 — ADDITIVE (migration; behaviour) (#6366, Holger QGD A, 2026-12-13): a task whose assignee's host lapsed or was removed is HELD (never
+// reassigned) and its owner chain gets ONE alarm per episode, `alarm.host-lapsed`, naming the host; when the host registers again the platform
+// starts the worker again. A valid `alarm:<event-type>` ticker reason. Table: `host_lapsed_episodes`. No existing field, type or code changes.
+export const HADRON_SERVER_VERSION = '0.99.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

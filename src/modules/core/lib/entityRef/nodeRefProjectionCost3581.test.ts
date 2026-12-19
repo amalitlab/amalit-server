@@ -10,7 +10,7 @@
  * Also the end-to-end plan time for a subtree of N nodes whose contents link to N distinct unresolved targets.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -18,7 +18,6 @@ import { NodeNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
 import { resolveNodeRef, type NodeRefProjection } from './nodeRef.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 /** CI runs a small smoke so the harness cannot rot; the full measurement is `HADRON_MEASURE_3581=1 pnpm vitest run <this file>`. */
 const FULL = process.env.HADRON_MEASURE_3581 === '1';

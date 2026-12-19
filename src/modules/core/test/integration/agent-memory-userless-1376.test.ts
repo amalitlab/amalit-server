@@ -6,7 +6,7 @@
  * Agent's own tenant; this pins the other half, that the tenant's own memory is not reached by a key through the
  * fold either. Every case seeds the item directly, as a row minted before any attach gate.
  */
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createServer } from '../../../../composition/server.js';
@@ -21,10 +21,6 @@ import type { AppIdCaller } from '../../needs.js';
 
 /** The App fold as `core`'s gate asks it: the register's `appIdReach` (#6153 S4), which `platform` fills. */
 const appIdReach = (caller: AppIdCaller) => memoryAccessRules().appIdReach.reach({ db, caller });
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 type Gql = { data: Record<string, any> | null | undefined; errors: Array<{ message: string }> | undefined };
 

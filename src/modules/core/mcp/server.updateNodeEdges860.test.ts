@@ -20,12 +20,6 @@ import type { AuthContext } from '../../auth/middleware/auth.js';
 import { publishNodeWritten } from '../lib/events/nodeWritten.js';
 import { deleteEdgeInDoorTx, nodeDoorTxContext } from '../api/graphql/schema/resolvers.mutation.node.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 vi.mock('../lib/events/nodeWritten.js', async (orig) => ({
   ...(await orig<typeof import('../lib/events/nodeWritten.js')>()),
   publishNodeWritten: vi.fn().mockResolvedValue(undefined),

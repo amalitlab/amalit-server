@@ -23,6 +23,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { safeEqual } from '../../../shared/lib/constantTime.js';
 import type { ToolEmailMessage } from '../lib/emailClient.js';
 import { respondInternalFault } from '../../../shared/lib/internalFault.js';
+import { log } from '../../../shared/lib/log/index.js';
 
 /**
  * Normalized event payload the tools send. The message is the SAME
@@ -62,15 +63,18 @@ export async function dispatchEmailEvent(event: InboundEmailEvent): Promise<void
   // dropped here so future consumers can never inherit a missing gate.
   const connection = await db.exchangeConnection.findFirst({
     where: { toolConnectionId: event.connectionId, deletedAt: null, syncEnabled: true },
-    select: { id: true, organizationId: true, userId: true, mailboxEmail: true },
+    select: { id: true, provider: true },
   });
   if (!connection) {
     console.log(`[email-events] ${event.event} for unknown or paused tool connection ${event.connectionId} — dropped`);
     return;
   }
-  console.log(
-    `[email-events] ${event.event} in ${connection.mailboxEmail} (connection ${connection.id}, folder ${event.folder}): "${event.message.subject ?? ''}"`,
-  );
+  // #7149: the event, the provider and the connection, never the mailbox address, the subject or the folder (a
+  // folder name is the mailbox owner's own text).
+  log.info({
+    event: 'email_event.dispatched', email_event: event.event, provider: connection.provider,
+    connection_id: connection.id, tool_connection_id: event.connectionId,
+  }, 'email event dispatched');
   // Future consumers attach here (per-connection AgentWebhook delivery /
   // spec-039 bus publish) — consumer roadmap on hadron-server#396.
 }

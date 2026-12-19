@@ -11,7 +11,7 @@
  * Controls: the same user stays fully authorized in a SECOND, live org (the
  * fix is per org, not per user), and the membership rows are untouched.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
@@ -22,10 +22,6 @@ import { getOrgReadableMemoryIds } from '../../lib/auth/orgReadableMemory.js';
 import { requireOrgAction } from '../../../auth/lib/auth/orgAction.js';
 import { canReadMemory } from '../../mcp/access-control.js';
 import { generateId } from '../../../../shared/lib/id.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 let dead: { id: string };
 let live: { id: string };

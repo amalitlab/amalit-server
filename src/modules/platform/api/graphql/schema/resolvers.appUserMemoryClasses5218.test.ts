@@ -8,7 +8,7 @@
  * exactly the set of classes `createMemoryInApp` does not refuse for that same
  * caller. Nothing here restates the door's rules.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAgentImport, createDbAgentOrgGrant, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
@@ -17,9 +17,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { requestActorStorage, emptyActor, publishAmbiguousActor } from '../../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const server = new ApolloServer({ typeDefs, resolvers });
 const createMemoryInApp = resolvers.Mutation.createMemoryInApp as (

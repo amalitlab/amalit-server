@@ -9,7 +9,6 @@ import { __matcherTesting, matchQueuedTasks, matchTaskNow } from './matcher.js';
 import { lockWorkersForAssignment } from '../../../platform/lib/agentTasks/workerLock.js';
 import { declareAllStopLanes } from '../../../team/test/stopLanes.js';
 import { combinationsOf, decisionClock, latestMatchOutcomes, purgeMatchOutcomes, recordMatchOutcome } from './matchOutcomes.js';
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 let app: any, other: any, owner: any, agent: any, ctx: any;
 beforeEach(async () => {

@@ -11,7 +11,7 @@
  * parent once; zero children never; the flag off on every existing row; the review-seat rule not bypassed; the flag
  * refused to a properties-only assignee; an automatic finish ends no session; no owner-didn't-react alarm.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -22,9 +22,6 @@ import { pendingTaskWakes } from '../../../lib/agentTasks/taskWakes.js';
 import { taskStallTick } from '../../../jobs/taskStallEvaluator.js';
 import { finishParentsWithChildren, FINISHED_BY_CHILDREN_NOTE, TASK_SUMMARY_MAX } from './resolvers.agentTask.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const M = resolvers.Mutation as any;
 const MIN = 60_000;

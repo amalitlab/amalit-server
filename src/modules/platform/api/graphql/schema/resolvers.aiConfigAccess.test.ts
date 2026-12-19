@@ -1,6 +1,6 @@
 import { ApolloServer } from '@apollo/server';
 import type { Organization, User, Agent, App, AiServiceConfig } from '../../../../../generated/prisma/index.js';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAgentOrgGrant } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -8,9 +8,7 @@ import { encryptToken } from '../../../../../shared/lib/tokenCrypto.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { requireAiConfigPickerAccess } from './resolvers.helpers.aiConfig.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 
 const api = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
 const KEY = 'fixture-provider-key';

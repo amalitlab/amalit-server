@@ -17,10 +17,6 @@ import { encryptNodeFieldsWithKey } from '../../../lib/nodeCrypto.js';
 import * as nodeCrypto from '../../../lib/nodeCrypto.js';
 import * as enqueue from '../../../services/embedding/enqueue.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 let admin: { id: string };
 let other: { id: string };
 let orgId: string;
