@@ -109,21 +109,21 @@ async function signedNode(memoryId: string, sign: boolean, mark: () => Promise<v
   return { requestId, signatureId: sig.id };
 }
 
+/**
+ * Plant the rows; return their keys. A plant that needs parent rows of its own (a node, a channel, a config) creates
+ * them first and then calls `mark()`, which retakes the report's baseline, so only the keyed rows move it.
+ */
+type Plant = (t: Tomb, live: Live, mark: () => Promise<void>) => Promise<string[]>;
 /** A row of `table`, named by `key` (a SQL expression over its columns), that the purge of `t` must remove. */
 interface Removes {
-  removes: true; table: string; key: string; via?: string;
-  /**
-   * Plant the rows; return their keys. A plant that needs parent rows of its own (a node, a channel, a config) creates
-   * them first and then calls `mark()`, which retakes the baseline, so only the keyed rows move the report.
-   */
-  plant: (t: Tomb, live: Live, mark: () => Promise<void>) => Promise<string[]>;
+  removes: true; table: string; key: string; via?: string; plant: Plant;
   /** The memory's one row of this table exists before the plant (a trigger keeps it): its whole count is the planted row. */
   oneRowPerMemory?: true;
   /** Other kinds the plant must move with the keyed row, written in the same transaction (a comment's own node and edge). */
   alsoMoves?: Record<string, number>;
 }
 /** A row through this key that must refuse the purge with `blocker`. */
-interface Blocks { blocks: PurgeBlockerKind; table: string; key: string; plant: (t: Tomb, live: Live) => Promise<string[]>; via?: string }
+interface Blocks { blocks: PurgeBlockerKind; table: string; key: string; plant: Plant; via?: string }
 /** No row is reachable through this key alone: `invariant` forbids it, and the case of `coveredBy` plants the row. */
 interface Unreachable { unreachableAlone: string; coveredBy: string }
 type KeyCase = Removes | Blocks | Unreachable;
@@ -560,7 +560,7 @@ describe('#7076: each cascade key answers as AGENT_PURGE_CASCADE_KEYS says, on a
       it(`${key} → blocker ${c.blocks}${label(c)}: the dry run names it, the apply refuses, and the row stays`, async () => {
         const live = await liveAgent();
         const t = await tombstone();
-        const planted = await c.plant(t, live);
+        const planted = await c.plant(t, live, async () => undefined);
         const dry = await purge([t.id]);
         expect(dry.targets[0].purgeable).toBe(false);
         expect(kinds(dry.targets[0].blockers)[c.blocks] ?? 0).toBeGreaterThanOrEqual(1);
