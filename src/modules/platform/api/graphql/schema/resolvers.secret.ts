@@ -61,7 +61,7 @@ import {
   secretActorOf,
 } from '../../../lib/secrets/appSecrets.js';
 import { stageSecretChange, requireStagingPerson, changeSnapshot, changeSnapshotFor, needsPasskey, deliverStaged } from '../../../lib/secrets/changeRequests.js';
-import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
+import { withAuthorizedTx, assertAuthorityAnchorsLive } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { createPendingGrant, GrantCreateRefusal } from '../../../lib/grants/create.js';
 import { requireSecretReadClientIssuer } from '../../../lib/secrets/readClientIssuer.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -647,6 +647,17 @@ async function issueSecretReadClient(ctx: Context, input: IssueReadClientInput) 
           data: { id: clientId, grantId, appId: app.id, secretId: found.id, secretName: issuance.secretName, issuerUserId: userId, selfIssued },
         });
         return { clientId, grantId, secretName: issuance.secretName, selfIssued, issuedToOwnWorker:null };
+      },
+      {
+        // #6781: an App deleted or uninstalled between the lookup and the anchor check is a missing App: the same uniform refusal
+        // `denied()` gives (marked SECRET_AUTO_DELETE_NOT_ALLOWED, unmarked FORBIDDEN; cor:sec:060:01), never the generic anchor FORBIDDEN
+        // only a marked request could tell apart. Judged under the anchors' row locks, just before the shared liveness check.
+        afterLock: async (tx) => {
+          try { await assertAuthorityAnchorsLive(tx, appAnchors(app)); } catch (e) {
+            if (e instanceof GraphQLError && e.extensions?.code === 'FORBIDDEN') throw denied();
+            throw e;
+          }
+        },
       },
     );
   } catch (error) {
