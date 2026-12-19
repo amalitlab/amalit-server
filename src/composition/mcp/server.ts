@@ -1943,7 +1943,8 @@ export function createMcpServerInstance(
         orgIds: scopeRes?.kind === 'global' && scopeRes.orgScopeId ? [scopeRes.orgScopeId] : orgIds,
         viewerOrgIds: memberOrgIds,
         orgScopeId: scopeRes?.kind === 'global' ? scopeRes.orgScopeId : null,
-        // #470: the same leave-out as the GraphQL surface; this path's admin holds `null`, so the engine applies it.
+        // #470: the same leave-out as the GraphQL surface; with no scope the set above is the whole accessible list (an admin's
+        // too, since #6715 it is never `null`), so the engine applies it.
         leaveOutWhere: scopeRes?.memoryIds ? null : await unrelatedPublicWhere(db, auth),
         // Same bound as the GraphQL surface: an impersonated session reads only its one org.
         impersonationOrgId: auth.impersonation?.orgId ?? null,

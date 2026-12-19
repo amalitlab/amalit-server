@@ -462,13 +462,15 @@ describe('#6352 QA on #6774: an admin grantee finds a share through node search 
     findOne: await call(auth, 'hadron_find_nodes', { query: 'sentinel6352', memoryUrn: `hrn:mem:${freeR.urn}` }),
     // hadron_search matches literal substrings of names and locs, not body text: the fixture's nodes are named 'probe'.
     search: await call(auth, 'hadron_search', { query: 'probe', limit: 50 }),
+    // Jake's LOCAL F2: the list surface, which takes the same accessible set.
+    list: await call(auth, 'hadron_list_nodes', { memoryUrn: `hrn:mem:${freeR.urn}` }),
   });
   const gqlIds = (auth: AuthContext) => getGraphqlAccessibleMemoryIds({ db, ...auth } as unknown as Context);
   // GraphQL findNodes itself, as the portal calls it: the memories of its hits.
   const gqlFind = async (auth: AuthContext) => new Set((await resolvers.Query.findNodes(null, { query: 'sentinel6352', limit: 50 }, { db, ...auth } as unknown as Context))
     .hits.map((hit) => hit.node.memoryId));
 
-  it('an admin grantee finds the shared node in all three forms; the GraphQL set holds every live share and nothing else', async () => {
+  it('an admin grantee finds the shared node in every form; the GraphQL set holds every live share and nothing else', async () => {
     const admin = adminOf(grantee);
     const r = await finds(admin);
     for (const [form, out] of Object.entries(r)) expect(out, form).toContain('free-r:probe');
