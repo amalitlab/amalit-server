@@ -81,6 +81,10 @@ for (const role of ['ADMIN', 'OWNER'] as const) {
         expect(toAna).toMatchObject({ applied: !dryRun });
         const toGamma = await run({ memoryRef: l.id, orgRef: gamma.id, targetClass: 'knowledge' });
         expect(toGamma).toMatchObject({ applied: !dryRun });
+        // The organization's own memory to an organization the caller is not in, as knowledge (the Acme-owned path).
+        const k2 = await mk({ urn: 'acme7046:k-gamma', organizationId: acme.id });
+        const kToGamma = await run({ memoryRef: k2.id, orgRef: gamma.id, targetClass: 'knowledge' });
+        expect(kToGamma).toMatchObject({ applied: !dryRun });
         if (!dryRun) {
           expect(await db.memoryMember.count({ where: { userId: pat.id } })).toBe(0);
           expect(await db.memory.findUniqueOrThrow({ where: { id: l.id } })).toMatchObject({ organizationId: gamma.id });
@@ -91,8 +95,10 @@ for (const role of ['ADMIN', 'OWNER'] as const) {
         for (const memoryClass of ['personal', 'private']) {
           const p = await mk({ urn: `lee7046:${memoryClass}`, userId: lee.id, ownerUserId: lee.id, class: memoryClass, visibility: null });
           const before = await snapshot(p.id);
-          // Refused as today: FORBIDDEN, or the concealing MEMORY_NOT_FOUND for a memory the caller cannot read.
-          await expect(run({ memoryRef: p.id, orgRef: gamma.id, targetClass: 'knowledge' })).rejects.toThrow(/FORBIDDEN|MEMORY_NOT_FOUND|forbidden|not found/i);
+          // Refused as today, by the source gate this change does not touch: the platform role cannot read Lee's strict-owned
+          // memory, so the answer is the concealing MEMORY_NOT_FOUND, to an organization and to the caller alike.
+          await expect(run({ memoryRef: p.id, orgRef: gamma.id, targetClass: 'knowledge' })).rejects.toThrow(/^MEMORY_NOT_FOUND/);
+          await expect(run({ memoryRef: p.id, userRef: pat.id, targetClass: memoryClass })).rejects.toThrow(/^MEMORY_NOT_FOUND/);
           expect(await snapshot(p.id)).toEqual(before);
         }
       });
