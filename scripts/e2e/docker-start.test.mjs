@@ -39,11 +39,11 @@ if [ "$*" = "--import tsx src/composition/index.ts" ]; then
 fi
 # #7157: the address check imports a .ts file through tsx, which the workflow running this test has not installed;
 # Node strips the types itself, so the real check runs unchanged.
-if [ "$1 $2 $3" = "--import tsx -e" ]; then exec ${process.execPath} --experimental-strip-types --disable-warning=ExperimentalWarning -e "$4"; fi
+if [ "$1 $2 $3" = "--import tsx -e" ]; then : > "$CHECK_LOG"; exec ${process.execPath} --experimental-strip-types --disable-warning=ExperimentalWarning -e "$4"; fi
 exec ${process.execPath} "$@"
 `, { mode: 0o700 });
   const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, DATABASE_URL: serving,
-    TMPDIR: dir, CALL_LOG: log, FAIL_STEP: fail, FAIL_LINE: failLine, FAIL_CODE: failCode, HELPER_OUT: helperOut, HELPER_FAILED: helperFailed, NOISE: noise ? 'yes' : 'no' };
+    TMPDIR: dir, CALL_LOG: log, CHECK_LOG: join(dir, 'address-check'), FAIL_STEP: fail, FAIL_LINE: failLine, FAIL_CODE: failCode, HELPER_OUT: helperOut, HELPER_FAILED: helperFailed, NOISE: noise ? 'yes' : 'no' };
   for (const name of ['NODE_ENV', 'BASE_URL', 'FRONTEND_URL', 'RESEND_API_KEY', 'EMAIL_FROM', 'CONTACT_EMAIL']) delete env[name];
   Object.assign(env, extraEnv);
   delete env.MIGRATE_DATABASE_URL;
@@ -61,7 +61,7 @@ exec ${process.execPath} "$@"
   const run = spawnSync(shell, [script], { encoding: 'utf8', env });
   assert(!readdirSync(dir).some(name => name.startsWith('hadron-start.') || name.startsWith('hadron-failed.') || name.startsWith('hadron-refused.')), 'private startup output was not cleaned up');
   const calls = (() => { try { return readFileSync(log, 'utf8').trim().split('\n').map(row => row.split('|')); } catch { return []; } })();
-  return { ...run, calls, lib };
+  return { ...run, calls, lib, addressChecked: existsSync(join(dir, 'address-check')) };
 }
 function noSecrets(run) {
   for (const secret of [serve, owner, 'serve-fixture-password', 'migrate-fixture-password']) {
@@ -297,6 +297,7 @@ test('production without its addresses stops before any step, migrations include
   assert.notEqual(run.status, 0);
   assert.deepEqual(run.calls, [], 'a step ran before the address check');
   assert.match(run.stderr, /not set: BASE_URL, EMAIL_FROM, CONTACT_EMAIL\b/);
+  assert.match(run.stderr, /^db\.boot\.addresses_missing: no migration ran$/m);
   assert(!run.stderr.includes('fixture-key'), 'the check printed a value');
   noSecrets(run);
 });
@@ -305,8 +306,10 @@ test('production with its addresses migrates and serves as before', t => {
   assert.equal(run.status, 0, run.stderr);
   assert.equal(run.calls[0][0], 'prisma generate');
   assert(run.calls.some(row => row[0] === 'prisma migrate deploy'));
+  assert.equal(run.addressChecked, true, 'production ran no address check');
 });
 test('outside production the address check asks for nothing', t => {
   const run = boot(t);
   assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.addressChecked, false, 'the address check ran outside production');
 });
