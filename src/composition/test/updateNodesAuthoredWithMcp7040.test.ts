@@ -39,4 +39,39 @@ describe('hadron_update_nodes authoredWith (#7040)', () => {
     expect(text).toMatch(/authoredWith names no role task/);
     expect((await db.node.findUniqueOrThrow({ where: { id: a.id } })).nodeType).toBe('note');
   });
+
+  // #7267 item 3 — clients branch on the code, so it is pinned beside the message.
+  it('the refusal carries the TASK_USED_NOT_IN_LIST code, not only its message', async () => {
+    await mk('a');
+    const res = await mcp().callTool('hadron_update_nodes', {
+      urns: [urn('a')], nodeType: 'info', reason: 'retype', authoredWith: { task: generateId(), revision: 1 },
+    }) as { isError?: boolean; content: Array<{ text: string }>; structuredContent?: { error?: { code?: string } } };
+    expect(res.isError).toBe(true);
+    expect(res.content[0]!.text).toMatch(/^\[task_used_not_in_list\]/);
+    expect(res.structuredContent?.error?.code).toBe('TASK_USED_NOT_IN_LIST');
+  });
+
+  // #7267 item 5 — a NUL byte in the claim is the caller's malformed text: a typed refusal on both tools, nothing written.
+  // `hadron_update_nodes` answers an error result naming the fault; `hadron_update_node` throws the resolver's BAD_USER_INPUT.
+  const NUL_CLAIMS = [
+    [{ task: 'none', reason: 'triage\u0000' }, 'authoredWith.reason'],
+    [{ task: 'x\u0000y', revision: 1 }, 'authoredWith.task'],
+  ] as const;
+
+  it.each(NUL_CLAIMS)('hadron_update_nodes refuses a NUL byte in %j as a shape fault, naming %s', async (authoredWith, field) => {
+    const a = await mk('a');
+    const res = await mcp().callTool('hadron_update_nodes', {
+      urns: [urn('a')], nodeType: 'info', reason: 'retype', authoredWith,
+    }) as { isError?: boolean; content: Array<{ text: string }> };
+    expect(res.isError).toBe(true);
+    expect(res.content[0]!.text).toBe(`Error: ${field} holds no NUL byte.`);
+    expect((await db.node.findUniqueOrThrow({ where: { id: a.id } })).nodeType).toBe('note');
+  });
+
+  it.each(NUL_CLAIMS)('hadron_update_node refuses a NUL byte in %j with BAD_USER_INPUT (%s)', async (authoredWith) => {
+    const a = await mk('a');
+    await expect(mcp().callTool('hadron_update_node', { urn: urn('a'), content: 'changed', reason: 'edit', authoredWith }))
+      .rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
+    expect((await db.node.findUniqueOrThrow({ where: { id: a.id } })).content).toBe('c a');
+  });
 });
