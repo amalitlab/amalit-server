@@ -42,6 +42,22 @@ export async function settleEdgeSetMark(tx: Tx, sourceId: string, edgeMemoryId: 
   return row.seq ?? 0;
 }
 
+/**
+ * The marker rows of the nodes of these memories, for a purge (#6592). `node_edge_marks` has no foreign key to `nodes`
+ * (#6483), so no cascade removes them: a purge deletes them itself, BEFORE it removes the nodes. With the row gone the
+ * node's delete records nothing, and the fold at commit finds no node to start a new row for.
+ */
+export async function countEdgeSetMarksOfMemory(tx: Tx, memoryId: string): Promise<number> {
+  const [row] = await tx.$queryRaw<Array<{ count: number }>>`
+    SELECT count(*)::int AS count FROM node_edge_marks m JOIN nodes n ON n.id = m.node_id WHERE n.memory_id = ${memoryId}`;
+  return row!.count;
+}
+
+export async function deleteEdgeSetMarksOfMemories(tx: Tx, memoryIds: string[]): Promise<void> {
+  await tx.$executeRaw`
+    DELETE FROM node_edge_marks m USING nodes n WHERE n.id = m.node_id AND n.memory_id = ANY(${memoryIds}::text[])`;
+}
+
 /** The committed marker of each of `nodeIds` (0 for a node with no recorded edge write). No access check: callers gate. */
 export async function readEdgeSetMarks(db: Reader, nodeIds: string[]): Promise<Map<string, number>> {
   if (nodeIds.length === 0) return new Map();

@@ -293,6 +293,8 @@ interface EdgeEntry {
   condition?: unknown;
   /** Edge resolution-order hook (lower fires first). Default 0. */
   priority?: number;
+  /** #721: the edge's type (`type:` beside `rel:`); absent reads as `relation`. */
+  type?: string;
   [key: string]: unknown;
 }
 
@@ -316,6 +318,8 @@ export interface LoadedEdge {
   isRunnable?: boolean | null;
   condition?: unknown;
   priority?: number;
+  /** #721: only when the entry names one (a non-blank string); absent leaves the default `relation` to the writer. */
+  type?: string;
 }
 
 export const loadNodeFromFs = async (
@@ -692,6 +696,9 @@ function normalizeEdgeEntry(e: EdgeEntry): LoadedEdge {
   }
   if (typeof e.priority === 'number') {
     out.priority = e.priority;
+  }
+  if (typeof e.type === 'string' && e.type.trim() !== '') {
+    out.type = e.type.trim();
   }
   return out;
 }

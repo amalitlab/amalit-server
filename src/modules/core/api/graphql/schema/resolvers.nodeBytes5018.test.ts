@@ -12,7 +12,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { createNodeRevision } from '../../../lib/nodeRevisionSnapshot.js';
 import { reloadOwnerDefaultLimitsForTests, parseOwnerDefaultLimits, OWNER_DEFAULT_LIMITS_ERROR } from '../../../../auth/lib/ownerLimits/defaults.js';
 import { OWNER_LIMIT_KEYS } from '../../../../auth/lib/ownerLimits/keys.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../formatError.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 

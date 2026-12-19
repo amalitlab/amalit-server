@@ -592,13 +592,16 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // reading one row, and throws `NoAiConfigAvailableError` where the old reads answered null; the two writers create
 // and update separately where `updateAgentAIConfig` did either. `clearAgentAIConfig` (cor:dmo:050:13), the
 // `updateApp` AI arguments and the Agent/App AI fields are unchanged. No migration.
-// 0.99.0 — BREAKING (behaviour; the SDL and MCP change in descriptions only) (#5452, Holger 2026-11-28 "By default, the search should only include `info`",
+// 0.99.0 — ADDITIVE (migration; behaviour) (#6366, Holger QGD A, 2026-12-13): a task whose assignee's host lapsed or was removed is HELD (never
+// reassigned) and its owner chain gets ONE alarm per episode, `alarm.host-lapsed`, naming the host; when the host registers again the platform
+// starts the worker again. A valid `alarm:<event-type>` ticker reason. Table: `host_lapsed_episodes`. No existing field, type or code changes.
+// 0.100.0 — BREAKING (behaviour; the SDL and MCP change in descriptions only) (#5452, Holger 2026-11-28 "By default, the search should only include `info`",
 // cor:api:090:02): an unqualified `findNodes` and `hadron_find_nodes` (`appNodes` applies no node-type default and is unchanged) (no `nodeType`, `nodeTypes` or `allNodeTypes`) includes ONLY `info` nodes, in every mode;
 // `record`, `task`, `parent`, `system`, `chat-message` and every free-form type are reached by naming them. Unchanged: an explicit `nodeType` / `nodeTypes`, `allNodeTypes`,
 // an ask for instructions (`isRunnable: true`, or a role in an instruction family: every type but chat-message), the memory-class SYSTEM default, access, deleted rows and
 // comments. `findObjects` applies no node-type default (it is scoped by `objectType`), so it now also returns `system` and `chat-message` objects. The task matcher names no
-// node type. No migration. MERGE HOLD (Xan): not before the CLI (hadron-cli#3328) and the portal (hadron-portal#2695) can name any node type.
-export const HADRON_SERVER_VERSION = '0.99.0';
+// node type. No migration.
+export const HADRON_SERVER_VERSION = '0.100.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
