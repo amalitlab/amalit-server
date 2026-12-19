@@ -17,6 +17,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
+import { pinClockToUtcMidday } from '../../../shared/test/pinUtcMidday.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 
@@ -47,6 +48,9 @@ import { testRunAgentId } from '../test/runAgent.js';
 // Loads the runner's module graph while the file is collected (#6501). Several tests below import parts of it inside
 // their own body; without this the first of them pays the cold load out of its 5 s, which a loaded host can use up.
 import './appRunDeps.js';
+
+// #7013: the daily buckets this file asserts on roll at 00:00 UTC; keep the run away from it.
+pinClockToUtcMidday();
 
 let orgId: string;
 let appId: string;
