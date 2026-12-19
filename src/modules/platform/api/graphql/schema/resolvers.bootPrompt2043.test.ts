@@ -21,10 +21,6 @@ import { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_NODE_TYPE, withCompileWrite } fr
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 // Pierces the fail-fast merge preflights so a test can reach the in-transaction recheck.
 const preflight = vi.hoisted(() => ({ off: false }));
 vi.mock('../../../lib/bootPrompt.js', async (importOriginal) => {

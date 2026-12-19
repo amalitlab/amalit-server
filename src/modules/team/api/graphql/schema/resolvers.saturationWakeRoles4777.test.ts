@@ -7,7 +7,7 @@
  * (slice 1's `raiseSaturation`), with the alarm's chain naming those workers. Delivery is the shared due-wake path, so
  * cor:agt:080:11 (who is never due) applies as for any alarm.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -21,8 +21,6 @@ import { computeDueWakes } from '../../../lib/tickers/dueWakes.js';
 import { DISABLED_TEAM_TOOLS } from '../../../../../shared/mcp/disabledTools.js';
 import { mcpWakeRolesArgs, registerAgentTaskTools } from '../../../../proj/mcp/agentTaskTools.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;

@@ -2,7 +2,7 @@
  * #2736 (Holger R2, cor:agt:040:03): a bind's served-prompt record of an empty, ended binding is not a reference to
  * the miscast worker, and goes with the stint. A session that did work still blocks the repair, record or not.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -10,8 +10,6 @@ import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn() }));
 const M = resolvers.Mutation as any;
 let ctx: Context;
 let appId: string;

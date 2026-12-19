@@ -11,7 +11,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { IN_TEST_DIR, REPO_ROOT } from '../../../../../shared/test/layout.js';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -30,10 +30,6 @@ import { createPendingGrant, GrantCreateRefusal } from '../../../lib/grants/crea
 import { activeMemoryWriteGrant } from '../../../test/appGrants5404.js';
 import { testRunAgentId } from '../../../test/runAgent.js';
 import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
@@ -372,7 +368,7 @@ const GATE_CALLS: Record<string, number> = {
   'src/modules/platform/controller/operations/chatTurn.ts': 1, // #1418: the chat's host memory, as sendChatMessage gates it
   'src/modules/core/controller/operations/createAssetReferenceNode.ts': 1,
   'src/modules/platform/jobs/appRunDeps.ts': 1,
-  'src/modules/team/lib/resolveRegister.ts': 1,
+  'src/modules/platform/lib/resolveRegister.ts': 1,
   'src/modules/platform/lib/runner/tools/storeTools.ts': 1,
   'src/modules/core/lib/signing/requestCeremony.ts': 1,
   'src/modules/core/mcp/access-control.ts': 1,

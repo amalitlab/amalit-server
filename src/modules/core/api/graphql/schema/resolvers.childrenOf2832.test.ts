@@ -6,7 +6,7 @@
  * access gate and default exclusions are the existing ones), and page and count like any findNodes read.
  */
 import { randomUUID } from 'node:crypto';
-import { describe, it, expect, beforeEach, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeEach, beforeAll, afterAll } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -16,10 +16,6 @@ import { embedNode } from '../../../jobs/embedNodes.js';
 import { isDirectChildLoc } from '../../../lib/childLoc.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const admin = (): Context => ({ db, roles: ['ADMIN'], userId: 'admin-2832' } as Context);
 const findNodes = (args: Record<string, unknown>, ctx: Context = admin()) => (resolvers.Query as any).findNodes(null, args, ctx);

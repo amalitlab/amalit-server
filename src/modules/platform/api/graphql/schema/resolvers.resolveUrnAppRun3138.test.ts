@@ -9,8 +9,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { mintUserApiKey } from '../../../../auth/middleware/auth.js';
 import { testRunAgentId } from '../../../test/runAgent.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null, writtenNodes: [] }) }));
 vi.mock('../../../../../tools/gh/integrations/github/pushMemoryToGit.js', () => ({ pushMemoryToGit: vi.fn().mockResolvedValue({ error: null }) }));
 
 let server: Server | undefined;

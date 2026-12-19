@@ -29,10 +29,6 @@ import { beforeEach as __be, afterEach as __ae } from 'vitest';
 __be(() => __smallScope(0));
 __ae(() => __smallScope(null));
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 const DIM = 768;
 // "near" text embeds exactly on the query's axis; "far" text is tilted off it.
 const stub: EmbeddingClient = {

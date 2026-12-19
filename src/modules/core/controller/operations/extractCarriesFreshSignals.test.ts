@@ -27,10 +27,6 @@ vi.mock('../../lib/bulkMutationGate.js', async (importOriginal) => {
   return { ...real, assertBatchMutable: vi.fn(async () => fakeSnapshot) };
 });
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 const { resolvers } = await import('../../../../composition/api/graphql/schema/resolvers.js');
 type Context = Parameters<typeof resolvers.Mutation.createMemory>[2];
 

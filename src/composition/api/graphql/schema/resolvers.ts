@@ -46,6 +46,7 @@ import { effectiveAccessQueries } from '../../../../modules/platform/api/graphql
 import { globalSearchQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.globalSearch.js';
 import { agentQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.agent.js';
 import { appQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.app.js';
+import { serverInfoQueries } from './resolvers.serverInfo.js';
 import { chatQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.chat.js';
 import { sessionQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.session.js';
 import { sessionRecoveryMutations, sessionRecoveryQueries } from '../../../../modules/team/api/graphql/schema/resolvers.sessionRecovery5532.js';
@@ -264,6 +265,7 @@ export const resolvers = {
     ...agentQueries,
     ...agentServedBootPromptQueries,
     ...orgBootPromptSigningQueries,
+    ...serverInfoQueries,
     ...appQueries,
     ...appKeyScopeQueries,
     ...chatQueries,

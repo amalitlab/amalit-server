@@ -14,6 +14,8 @@ const sent = vi.hoisted(() => [] as Array<{ to: string; url: string }>);
 vi.mock('../auth/email.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../auth/email.js')>()),
   sendCeremonySignInLink: async (to: string, url: string) => { sent.push({ to, url }); },
+  // #7110: the route checks for a sender before it writes the leg; the stub above is that sender.
+  isEmailSenderConfigured: () => true,
 }));
 
 const { createServer } = await import('../../../composition/server.js');
@@ -157,6 +159,14 @@ describe('GitHub leg', () => {
   it('refuses a start from an unlisted or absent Origin', async () => {
     expect((await startGithub('https://evil.example')).status).toBe(403);
     expect((await startGithub(null)).status).toBe(403);
+    expect(await db.pendingLoginState.count()).toBe(0);
+  });
+
+  it('#7190: refuses a start while GitHub has its client id but no secret, as /auth/github does (one definition)', async () => {
+    vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_SECRET', undefined);
+    expect((await startGithub()).status).toBe(403);
+    const route = await realFetch(`${base}/auth/github?client_state=${'d'.repeat(64)}`, { redirect: 'manual' });
+    expect(route.status).toBe(503);
     expect(await db.pendingLoginState.count()).toBe(0);
   });
 

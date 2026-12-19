@@ -11,16 +11,12 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
  * so a key that is not in the tool's shape (even one that names a real Node
  * column) must be dropped, not written.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { createMcpServerInstance, createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 let mcp: ReturnType<typeof createTestableMcpServer>;
 let userId: string;

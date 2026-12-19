@@ -105,6 +105,24 @@ fi
 rm -f "$startup_log" "$refused_file" "$failed_file"
 trap - EXIT INT TERM HUP QUIT
 unset migration_url setup_url startup_log startup_umask refused_file failed_file
+# Epic #7095: run the server, and none of the steps above, on jemalloc: musl's allocator doubles the CPU of Prisma's engine
+# threads. SERVER_ALLOCATOR=system (a restart, no rebuild) goes back to musl's. A missing library never stops boot.
+server_allocator=jemalloc
+case ${SERVER_ALLOCATOR:-} in
+  ''|jemalloc) ;;
+  system) server_allocator=system ;;
+  *) echo 'server.allocator.unknown_value: SERVER_ALLOCATOR takes jemalloc or system; using jemalloc' >&2 ;;
+esac
+if [ "$server_allocator" = jemalloc ] && [ ! -r /usr/lib/libjemalloc.so.2 ]; then
+  echo 'server.allocator.jemalloc_missing: /usr/lib/libjemalloc.so.2 is not readable; using the system allocator' >&2
+  server_allocator=system
+fi
+echo "server.allocator=$server_allocator"
+if [ "$server_allocator" = jemalloc ]; then
+  LD_PRELOAD=/usr/lib/libjemalloc.so.2
+  export LD_PRELOAD
+fi
+unset server_allocator
 # #3021: exec node itself, not `pnpm tsx`. Under the pnpm and tsx CLI wrappers a SIGTERM ended the whole
 # container in about 0.36 s (exit 143) and src/composition/index.ts's graceful path (stopping drain window, request drain,
 # disconnect) never ran; `node --import tsx` leaves node as PID 1 to handle the signal itself.

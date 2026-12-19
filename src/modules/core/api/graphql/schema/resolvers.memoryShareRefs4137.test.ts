@@ -13,7 +13,7 @@
  * existence-hiding set): memory resolved → principal gate → counterparty
  * resolved. A resolution miss folds into the gate's uniform FORBIDDEN.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -26,13 +26,6 @@ import { resolveUserRefOrEmail } from '../../../../auth/lib/entityRef/userRef.js
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { AmbiguousLegacyUrnError, AmbiguousUserRefError, UserNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 const schema = buildSchema(typeDefs);
 const run = (source: string, userId: string) =>

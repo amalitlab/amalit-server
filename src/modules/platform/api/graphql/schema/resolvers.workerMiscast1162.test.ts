@@ -1,5 +1,5 @@
 /** #1162: empty ended stints are repairable; persisted attribution is not. */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -12,8 +12,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { deleteUserAccount } from '../../../../auth/controller/operations/deleteUser.js';
 import { miscastHasReferences } from '../../../lib/workerMiscastRepair.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn() }));
 const M = resolvers.Mutation as any;
 let ctx: Context;
 let appId: string;
