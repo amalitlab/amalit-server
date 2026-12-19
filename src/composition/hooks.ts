@@ -8,8 +8,8 @@
  *
  * | Hook | Declared by | Handlers, in run order |
  * |---|---|---|
- * | `ownerRootRenamed` | `auth` (`lib/hooks/ownerRoot.ts`) | `platform` |
- * | `usersMerged` | `auth` (`lib/hooks/ownerRoot.ts`) | `platform` |
+ * | `ownerRootRenamed` | `auth` (`lib/hooks/ownerRoot.ts`) | `core`, then `platform` |
+ * | `usersMerged` | `auth` (`lib/hooks/ownerRoot.ts`) | `core`, then `platform` |
  *
  * The same holds for a module's typed register (`needs.ts`, decision D2 of the design discussion of #6153): the
  * lower module declares slots, and this file fills them. `auth`'s register is the first; the hook files above
@@ -90,6 +90,7 @@
  * Importing this module registers them. `registerOwnerRootHooks` is exported for a test that cleared them.
  */
 import { registerOwnerRootRenamedHandler, registerUsersMergedHandler } from '../modules/auth/lib/hooks/ownerRoot.js';
+import { coreOwnerRootRenamed, coreUsersMerged } from '../modules/core/lib/ownerRootHandlers.js';
 import { platformOwnerRootRenamed, platformUsersMerged } from '../modules/platform/lib/ownerRootHandlers.js';
 import { authNeeds } from '../modules/auth/needs.js';
 import { readableUserMergeCollisions } from '../modules/platform/lib/userMergeCollisions.js';
@@ -165,6 +166,8 @@ import {
 } from '../modules/platform/controller/operations/erasePersonData.js';
 
 export function registerOwnerRootHooks(): void {
+  registerOwnerRootRenamedHandler('core', coreOwnerRootRenamed);
+  registerUsersMergedHandler('core', coreUsersMerged);
   registerOwnerRootRenamedHandler('platform', platformOwnerRootRenamed);
   registerUsersMergedHandler('platform', platformUsersMerged);
 }

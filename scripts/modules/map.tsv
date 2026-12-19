@@ -151,6 +151,7 @@ src/composition/test/dbOpsCount7097.test.ts	composition
 src/composition/test/findNodesPage7093.test.ts	composition
 src/composition/test/mcpSyncAccess140.test.ts	composition
 src/composition/test/nodeMemoryRecordBatch7093.test.ts	composition
+src/composition/test/ownerRootCore6161.test.ts	composition
 src/composition/test/passkeyRevokeUrl4051.test.ts	composition
 src/composition/test/platformNeeds6879.test.ts	composition
 src/composition/test/platformNeedsSetup6879.test.ts	composition
@@ -329,6 +330,9 @@ src/modules/core/api/graphql/schema/resolvers.batchAmbiguity6059.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.query.matchPaths.ts	core
 src/modules/core/api/graphql/schema/resolvers.usageProjection.ts	core
 src/modules/core/lib/memoryChangeHooks.ts	core
+src/modules/core/lib/mergeMemoryOwnerUrns.ts	core
+src/modules/core/lib/ownerRootHandlers.ts	core
+src/modules/core/lib/ownerRootRename.ts	core
 src/modules/core/lib/pathGlob.test.ts	core
 src/modules/core/lib/pathGlob.ts	core
 src/modules/core/lib/pruneMatchedRevision6235.test.ts	core

@@ -39,6 +39,9 @@ import { chatbotContainerParents } from '../../modules/chatbot/lib/containerPare
 import { appInstallTargetWrites } from '../../modules/platform/lib/installTarget.js';
 
 const handlers = () => import('../../modules/platform/lib/ownerRootHandlers.js');
+const coreHandlers = () => import('../../modules/core/lib/ownerRootHandlers.js');
+registerOwnerRootRenamedHandler('core', async (tx, fact) => (await coreHandlers()).coreOwnerRootRenamed(tx, fact));
+registerUsersMergedHandler('core', async (tx, fact) => (await coreHandlers()).coreUsersMerged(tx, fact));
 
 registerOwnerRootRenamedHandler('platform', async (tx, fact) => (await handlers()).platformOwnerRootRenamed(tx, fact));
 registerUsersMergedHandler('platform', async (tx, fact) => (await handlers()).platformUsersMerged(tx, fact));

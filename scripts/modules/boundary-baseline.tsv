@@ -275,7 +275,6 @@ table-write	src/modules/platform/lib/chatRoot.ts	1
 table-write	src/modules/platform/lib/grants/branchReadFixtures5982.ts	5
 table-write	src/modules/platform/lib/grants/grantFixtures3668.ts	4
 table-write	src/modules/platform/lib/grants/triggerGrantFixtures3483.ts	3
-table-write	src/modules/platform/lib/mergeOwnerNamespacedUrns.ts	1
 table-write	src/modules/platform/lib/runner/tools/storeTools.ts	1
 table-write	src/modules/platform/lib/sharedMemoryAdoption.ts	1
 table-write	src/modules/platform/lib/workerMiscastRepair.ts	1
