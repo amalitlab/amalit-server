@@ -64,8 +64,8 @@ import { isServerLocalPath } from './server-local-path.js';
 import { SIGNIN_PROMPT_EMAIL_FALLBACK, SIGNIN_PROMPT_TEMPLATE } from './signin-prompt.template.js';
 import {
   DEFAULT_SIGN_IN_ORDER,
-  SIGN_IN_PROVIDER_LABELS,
   defaultLoginProvider,
+  signInProviderLabel,
   isSignInProviderConfigured,
 } from './signInProviders.js';
 import { redirectAnchor } from './redirectAnchor.js';
@@ -1096,7 +1096,7 @@ function buildHandleAuthorizeGet(
           const providerLinks = DEFAULT_SIGN_IN_ORDER
             // #7190: the shared check, the one /capabilities reports.
             .filter((id) => id !== loginProvider && isSignInProviderConfigured(id))
-            .map((id) => `<a class="button" href="${escapeHtml(`/auth/${id}?return_to=${returnTo}`)}">Continue with ${SIGN_IN_PROVIDER_LABELS[id]}</a>`)
+            .map((id) => `<a class="button" href="${escapeHtml(`/auth/${id}?return_to=${returnTo}`)}">Continue with ${signInProviderLabel(id)}</a>`)
             .join('\n    ');
           // #7191: with no provider configured, the default and so the main
           // button is email, and the "Use email instead" line is left out.
@@ -1104,12 +1104,13 @@ function buildHandleAuthorizeGet(
           res.type('html').send(
             renderTemplate(
               SIGNIN_PROMPT_TEMPLATE
+                // Function replacements (#7201): a `$` in either fragment is never read as a replacement pattern.
                 .replace('{{providerLinks}}', () => providerLinks)
-                .replace('{{emailFallback}}', isEmail ? '' : SIGNIN_PROMPT_EMAIL_FALLBACK),
+                .replace('{{emailFallback}}', () => (isEmail ? '' : SIGNIN_PROMPT_EMAIL_FALLBACK)),
               {
                 clientName,
                 redirectAnchor: redirectAnchor(redirectUri),
-                signInLabel: isEmail ? 'email' : SIGN_IN_PROVIDER_LABELS[loginProvider as keyof typeof SIGN_IN_PROVIDER_LABELS],
+                signInLabel: isEmail ? 'email' : signInProviderLabel(loginProvider),
                 signInUrl: isEmail ? emailUrl : `/auth/${loginProvider}?return_to=${returnTo}`,
                 emailUrl,
               },
