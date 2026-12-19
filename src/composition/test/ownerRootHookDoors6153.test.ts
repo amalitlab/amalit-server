@@ -106,7 +106,7 @@ describe('a handler that throws rolls the door back with it', () => {
     const actor = await db.user.create({ data: { roles: ['ADMIN'] } });
     const consentProof = await approvedMergeProof(db, source.id, target.id, actor.id);
     let handlerRan = false;
-    registerUsersMergedHandler('writes', async (tx) => {
+    registerUsersMergedHandler('core', async (tx) => {
       handlerRan = true;
       expect((await tx.user.findUniqueOrThrow({ where: { id: source.id } })).handle).not.toBe('source6166');
       expect((await tx.user.findUniqueOrThrow({ where: { id: target.id } })).email).toBe(source.email);
