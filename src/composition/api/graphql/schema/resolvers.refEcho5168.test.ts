@@ -33,7 +33,7 @@ import {
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { formatGraphQLError } from '../formatError.js';
+import { formatGraphQLError } from '../../../../modules/core/api/graphql/formatError.js';
 import { typeDefs } from './typeDefs.js';
 import { resolvers, type Context } from './resolvers.js';
 

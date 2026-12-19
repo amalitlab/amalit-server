@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
 import { describe, it, expect, beforeEach, afterAll } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { Prisma } from '../../../../../generated/prisma/index.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';

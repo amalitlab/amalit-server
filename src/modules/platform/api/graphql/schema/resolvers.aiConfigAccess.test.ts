@@ -8,7 +8,7 @@ import { encryptToken } from '../../../../../shared/lib/tokenCrypto.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { requireAiConfigPickerAccess } from './resolvers.helpers.aiConfig.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 
 const api = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
 const KEY = 'fixture-provider-key';

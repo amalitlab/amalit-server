@@ -18,7 +18,7 @@ import { buildSchema, type GraphQLObjectType } from 'graphql';
 import { describe, expect, it } from 'vitest';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import { formatGraphQLError } from '../api/graphql/formatError.js';
+import { formatGraphQLError } from '../../modules/core/api/graphql/formatError.js';
 
 const OLD_BEGIN = `mutation { beginAssetUpload(input: { agentUrn: "acme:buno", filename: "a.png", mimeType: "image/png",
   sizeBytes: 10, uploadIntent: USER }) { uploadId putUrl } }`;
