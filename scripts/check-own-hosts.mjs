@@ -37,10 +37,10 @@ const HOST = new RegExp(
     `(?://|@|[a-z0-9}-]\\.)${DOMAIN}(?![a-z0-9-]|\\.[a-z0-9])`,
     // Group 1 is the quote of the exact quoted domain: the one shape a comment may hold, where it is an organization's
     // name (#7157). Anything more on it makes it a host, so it is group 2's, which a comment does not exempt: a leading
-    // dot, a port (`:<digits>` ending the string, so a slug that starts with a digit is a name), a `/path`, a `?query`,
-    // a trailing dot or a `${...}`.
+    // dot, a port (`:<digits>` that no name continues: `:443?x`, `:443 ` and `:${port}` are hosts, `:2026-notes` is a
+    // memory), a `/path`, a `?query`, a trailing dot or a `${...}`.
     `(['"\`])${DOMAIN}(?=\\1)`,
-    `(['"\`])\\.?${DOMAIN}(?=\\2|:\\d+(?:\\2|/|$)|/|\\.(?:\\2|$)|\\?|\\$\\{)`,
+    `(['"\`])\\.?${DOMAIN}(?=\\2|:\\d+(?![a-z0-9_-])|:\\$\\{|/|\\.(?:\\2|$)|\\?|\\$\\{)`,
     `${ESCAPED}(?![a-z0-9-])`,
   ].join('|'),
   'gi',
