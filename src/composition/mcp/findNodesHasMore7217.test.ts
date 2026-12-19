@@ -275,6 +275,20 @@ describe('#7217 empty pages that are terminal for a stated reason are unchanged'
     expect(text).not.toContain('[has_more');
   });
 
+  it.each(['no_vector_index', 'stopped_early', 'embedding_unavailable'])('a passage search ended by %s prints no paging note', async (reason) => {
+    vi.spyOn(resolvers.Query as any, 'findNodes').mockResolvedValue({
+      hits: [], passages: [], total: null, hasMore: null, reason, degraded: null,
+    });
+    const text = await call({ query: 'pagerprobe', mode: 'vector', granularity: 'chunk' });
+    expect(text).toBe('Found 0 passage(s).');
+  });
+
+  it('a passage search on a memory with no vector index (real resolver) prints no paging note', async () => {
+    const text = await call({ query: 'pagerprobe', mode: 'vector', granularity: 'chunk' });
+    expect(text).toContain('Found 0 passage(s).');
+    expect(text).not.toContain('[has_more');
+  });
+
   it('an empty vector query prints no paging note', async () => {
     const text = await call({ query: '*', mode: 'vector' });
     expect(text).toContain('[empty_vector_query]');

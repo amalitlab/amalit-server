@@ -3249,7 +3249,7 @@ export function createMcpServerInstance(
           ? null
           : hasMore === true
             ? `Note: more results follow this page; send offset: ${nextOffset} for the next page. [has_more]`
-            : `Note: this search does not say whether more results follow (vector, hybrid, minScore and passage searches do not count past the page); send offset: ${nextOffset} to look at the next page. [has_more_unknown]`;
+            : `Note: this search does not say whether more results follow; send offset: ${nextOffset} to look at the next page. [has_more_unknown]`;
       const withPagingNote = (text: string, hasMore: boolean | null | undefined): string => {
         const line = pagingNote(hasMore);
         return line ? `${text}\n\n${line}` : text;
@@ -3311,7 +3311,12 @@ export function createMcpServerInstance(
       // name is shown, matching the pre-delegation output.
       if (granularity === 'chunk') {
         const passages = result.passages ?? [];
-        if (passages.length === 0) return textResult(withPagingNote(`${scopePrefix}Found 0 passage(s).`, result.hasMore));
+        // #7217 (local seat P2): a passage search that ended for a stated reason (no_vector_index, stopped_early,
+        // embedding_unavailable) ran no page to continue from, so it keeps its output with no paging note (issue item 4).
+        if (passages.length === 0) {
+          const empty = `${scopePrefix}Found 0 passage(s).`;
+          return textResult(result.reason ? empty : withPagingNote(empty, result.hasMore));
+        }
         const parentIds = [...new Set(passages.map((p) => p.parentNodeId))];
         const parentNodes = await db.node.findMany({
           where: { id: { in: parentIds } },
