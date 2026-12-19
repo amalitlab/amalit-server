@@ -37,6 +37,9 @@ if [ "$NOISE" = yes ]; then printf '%s\\n' "$DATABASE_URL"; fi
 if [ "$*" = "--import tsx src/composition/index.ts" ]; then
   printf 'node %s|%s|%s|%s|%s\\n' "$*" "$DATABASE_URL" "\${MIGRATE_DATABASE_URL-unset}" "\${HADRON_MIGRATIONS_REFUSED-unset}" "\${LD_PRELOAD-unset}" >> "$CALL_LOG"; exit 0
 fi
+# #7157: the address check imports a .ts file through tsx, which the workflow running this test has not installed;
+# Node strips the types itself, so the real check runs unchanged.
+if [ "$1 $2 $3" = "--import tsx -e" ]; then exec ${process.execPath} --experimental-strip-types --disable-warning=ExperimentalWarning -e "$4"; fi
 exec ${process.execPath} "$@"
 `, { mode: 0o700 });
   const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, DATABASE_URL: serving,
