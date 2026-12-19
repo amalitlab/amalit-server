@@ -25,8 +25,6 @@ import { resetEmbeddingClientForTests, setEmbeddingClientForTests, type Embeddin
 import { getRetrievalProvider } from '../../../lib/retrieval/postgres.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 const DIM = 768;
 const queryClient: EmbeddingClient = {
   provider: 'test', model: 'stub-model', dim: DIM,

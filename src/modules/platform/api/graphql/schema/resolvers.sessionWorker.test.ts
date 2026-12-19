@@ -16,7 +16,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
  *   3. the #552 nested-gate audit: Worker.app / Worker.agent self-guard
  *      behind their own read gates and mask to null, per principal shape.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { buildSchema, type GraphQLObjectType } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -24,13 +24,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 const Q = resolvers.Query as any;
 const S = (resolvers as any).Session;

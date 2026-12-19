@@ -4,7 +4,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
  * per-request holder opened on `/graphql` and `/mcp` and filled from the
  * X-Hadron-Session binding — not only in direct resolver calls.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { db } from '../../../shared/integrations/db/client.js';
@@ -15,10 +15,6 @@ import { mintUserApiKey } from '../../auth/middleware/auth.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { startWorkerSessionGql } from '../test/startWorkerSessionGql.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 let server: Server;
 let baseUrl: string;

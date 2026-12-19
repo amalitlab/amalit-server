@@ -13,8 +13,6 @@ import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
-
 const M = resolvers.Mutation as Record<string, (...args: any[]) => Promise<any>>;
 const T = (resolvers as any).AgentTask as Record<string, (t: any) => any>;
 const H = 'a'.repeat(40), H2 = 'b'.repeat(40);

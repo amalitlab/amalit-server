@@ -3,7 +3,7 @@
  * back whole, an approved one is served as-is and recorded in the bind's transaction, the retired columns are not read,
  * and an open session finishes under the revision it was bound with. #2712 retired the serving switch.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -13,7 +13,6 @@ import { sha256Hex, type CompiledProvenance } from '../../../lib/bootCompile/pro
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { composeWorkerPrompt, describeServedWorker } from './resolvers.worker.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 let org: any, app: any, agent: any, admin: any, worker: any, memoryId: string;
 const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: admin.id, roles: ['READER'], ...extra });

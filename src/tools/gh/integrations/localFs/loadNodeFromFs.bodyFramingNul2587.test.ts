@@ -4,14 +4,12 @@
  * and the server's store write refuses it, so a later codec change cannot drift
  * between server and CLI unnoticed.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import fixture from './markdownBodyFraming.fixture.json' with { type: 'json' };
-
-vi.mock('../github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 type Case = { name: string; kind: string; stored?: string | null; store?: string };
 const cases = fixture.cases as Case[];

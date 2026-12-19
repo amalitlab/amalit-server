@@ -132,6 +132,11 @@ async function loadWokenAlarms(db: Db, appId: string, now: Date): Promise<Map<st
     JOIN agent_team_alarm_schedule s ON s.event_id = e.id
     WHERE e.app_id = ${appId} AND e.severity = 'alarm' AND e.acknowledged_at IS NULL
       AND s.woken_at IS NOT NULL
+      -- #7108 (cor:agt:050:20, :22): only an alarm in effect is anyone's move, and an alarm with a recorded escalation end
+      -- is out of effect for good (the end is written once and never moves). This is the only out-of-effect answer the
+      -- task-less alarms (dark worker, lead cadence, ...) have here; the task alarms still go through the live
+      -- classification below, which also catches an end no pass has recorded yet.
+      AND NOT EXISTS (SELECT 1 FROM alarm_escalation_ends z WHERE z.event_id = e.id)
       -- #4777 (cor:agt:060:16): a saturation alarm's wake is an offer to the listed workers, not a move they owe: only a
       -- manager acknowledges it, so it would hold them YOUR_MOVE with nothing they could do to clear it.
       AND e.type NOT IN (${SATURATION_EVENT_TYPE}, ${WAKE_BUDGET_EVENT_TYPE})

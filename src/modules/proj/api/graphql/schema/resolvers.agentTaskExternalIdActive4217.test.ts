@@ -4,14 +4,13 @@
  * longer blocks a new claim, so an item can have a history of tasks. Reopening is refused for good (cor:agt:050:02) and the
  * id is set only at create, so create is the only write that can meet the index. Readers may now get several tasks per id.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { readFileSync } from 'node:fs';
 import { Client } from 'pg';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;

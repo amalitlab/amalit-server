@@ -17,7 +17,6 @@ import * as memoryRef from '../../../../core/lib/entityRef/memoryRef.js';
 import { hadronFindNodes, truncateCodePoints, NAME_MAX_LENGTH, DESCRIPTION_MAX_LENGTH, SNIPPET_MAX_LENGTH } from './memorySearchTools.js';
 import type { RunToolContext } from './types.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 // The map the tool calls (core's own, #6877): a stand-in for the engine goes on it, not on the composed map.

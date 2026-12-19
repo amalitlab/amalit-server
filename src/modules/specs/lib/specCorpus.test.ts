@@ -7,9 +7,6 @@ import { resolveNodeRef } from '../../core/lib/entityRef/nodeRef.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { mergeMemoryGraph } from '../../core/controller/operations/mergeMemories.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 vi.mock('../../../tools/gh/integrations/github/mirrorNodeMove.js', () => ({
   mirrorNodeMoveToGit: vi.fn().mockResolvedValue(undefined),
 }));
