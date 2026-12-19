@@ -105,11 +105,11 @@ describe('#1329 the MCP refusal and the MCP read', () => {
       }
     }
     expect(differ).toEqual([]);
-    // The declared surface difference, by name (#5807; measured at main fa4f8d2f19, 13 pairs then, 11 now, the list below): where
-    // GraphQL tells READABLE and the MCP read gate refuses. #5669 aligns four direct-owner reads. A pair added or dropped
-    // fails here BY NAME instead of moving a bare count. #6352 aligns two more: a signed-in grantee reads a MemoryShare over MCP
-    // (user/sharedV, hybridA/sharedV); a worker-bound session of the grantee gets no share arm on either surface (Wolfgang's
-    // ruling on Rook's SECURITY P2: GraphQL's share fold asks MCP's principal rule), so hybridASess/sharedV leaves too.
+    // The declared surface difference, by name (#5807): where GraphQL tells READABLE and the MCP read gate refuses. The list
+    // below is the whole of it; a pair added or dropped fails here BY NAME instead of moving a bare count. #5669 aligned four
+    // direct-owner reads. #6352 aligns three more: a signed-in grantee reads a MemoryShare over MCP (user/sharedV,
+    // hybridA/sharedV), and a worker-bound session of the grantee gets no share arm on either surface (GraphQL's share fold
+    // asks MCP's refusal rule), so hybridASess/sharedV leaves too.
     expect(surface.sort()).toEqual([
       'hybridA/holdingB', 'hybridA/holdingC',
       'hybridASess/holdingB', 'hybridASess/holdingC', 'hybridASess/personalA', 'hybridASess/personalB',

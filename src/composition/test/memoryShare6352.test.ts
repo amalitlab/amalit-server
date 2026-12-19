@@ -22,7 +22,7 @@ import { mintUserApiKey } from '../../modules/auth/middleware/auth.js';
 import { runAuthContext } from '../../modules/auth/lib/auth/runPrincipal.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import { getAccessibleMemoryIds as getGraphqlAccessibleMemoryIds, requireMemoryWriteAccess } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { getAccessibleMemoryIds as getGraphqlAccessibleMemoryIds, requireMemoryWriteAccess, userPrincipalOnly } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { isShareMoveOut } from '../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
 import {
   canReadMemory, canWriteToMemory, EXPLICIT_REF, filterReadableMemoryIds, getAccessibleMemoryIds,
@@ -542,6 +542,10 @@ describe('#6352 SECURITY on #6774: a bound or refused session finds no share thr
       const worker = userKey(grantee, { roles: [...roles], ...session });
       const r = await finds(worker);
       for (const [form, out] of Object.entries(r)) for (const m of ['free-r', 'free-w', 'in-a', 'in-b']) expect(out, form).not.toContain(`${m}:probe`);
+      // BLIND F4: each form answered, and answered empty or not found, so the absences above are not a failed call.
+      expect(r.findAll).toContain('No nodes found matching "sentinel6352"');
+      expect(r.findOne).toContain('Memory not found or invalid');
+      expect(r.search).toContain('No results for "probe"');
       const ids = new Set(await gqlIds(worker));
       for (const m of shared()) expect(ids.has(m.id), m.urn).toBe(false);
       expect(await gqlIds(worker, freeR.id)).toEqual([]);
@@ -565,4 +569,72 @@ describe('#6352 SECURITY on #6774: a bound or refused session finds no share thr
     expect(await gqlIds(gone, departedShare.id)).toEqual([]);
     expect((await gqlFind(gone)).has(departedShare.id)).toBe(false);
   });
+});
+
+// SECURITY (Rook) P3-A and P3-B on #6774 at 1e9b1287, Wolfgang's fold ruling (comment 7863352699). P3-B: `userPrincipalOnly`
+// dropped the session binding, so a bound or refused session regained the share in the own-right reads
+// (`memoryIdsHeldIndependently`, `holdsContentReadIndependently`), and `App.attachedMemories` and `appMemoryScope`'s attached
+// rows listed the link entry of a shared personal memory to the holder's worker. The narrowed context now carries the
+// refusal (`shareArmRefused`). P3-A and BLIND F3: the GraphQL set refuses a run, an impersonation and an App key, each pinned.
+describe('#6352 SECURITY P3-A/P3-B on #6774: own-right reads and every refused principal through the GraphQL set', { timeout: CASE_TIMEOUT }, () => {
+  const Q = resolvers.Query as any;
+  const ctxOf = (auth: AuthContext) => ({ db, ...auth } as unknown as Context);
+  const gqlIds = (auth: AuthContext, onlyMemoryId?: string) => getGraphqlAccessibleMemoryIds(ctxOf(auth), onlyMemoryId);
+  const attached = async (auth: AuthContext): Promise<string[]> =>
+    (((await (resolvers as any).App.attachedMemories({ id: ownApp }, {}, ctxOf(auth))) ?? []) as Array<{ memory: { id: string } }>)
+      .map((e) => e.memory.id);
+  const scoped = async (auth: AuthContext): Promise<string[]> =>
+    ((await Q.appMemoryScope({}, { appRef: ownApp, limit: 200 }, ctxOf(auth))) as { items: Array<{ memoryId: string }> }).items
+      .map((r) => r.memoryId);
+  const holders = [['a non-admin', [] as NonNullable<AuthContext['roles']>], ['a platform admin', ['ADMIN'] as NonNullable<AuthContext['roles']>]] as const;
+  const bound: ReadonlyArray<readonly [string, Partial<AuthContext>]> = [
+    ['bound', { sessionId: generateId() }],
+    ['a refused binding', { sessionBindingRefused: true }],
+  ];
+
+  let ownApp: string;
+  beforeEach(async () => {
+    // A personal memory's link counts only on an App its owner owns, attached by that owner (appMemoryLinks.ts), so the
+    // owner attaches the shared memory to their own App: an active link. The grantee is an owner-role member of it, so
+    // `attachedMemories` is not the plain member's withheld projection (#5636) and the link entry reaches them.
+    ownApp = (await db.app.create({ data: { ownerUserId: owner, name: 'own', urn: 'owner6352:own' } })).id;
+    await db.appMember.create({ data: { appId: ownApp, userId: grantee, role: 'owner' } });
+    await db.appMemoryLink.create({ data: { appId: ownApp, memoryId: freeR.id, attachedBy: owner } });
+  }, HOOK_TIMEOUT);
+
+  it.each(holders)('%s grantee acting as themselves sees the attached share in attachedMemories and appMemoryScope (control)', async (_n, roles) => {
+    const person = userKey(grantee, { roles: [...roles] });
+    expect(await attached(person)).toContain(freeR.id);
+    expect(await scoped(person)).toContain(freeR.id);
+  });
+
+  for (const [holder, roles] of holders) {
+    it.each(bound)(`${holder} holder's worker session, %s, sees no attached share in attachedMemories or appMemoryScope`, async (_n, session) => {
+      const worker = userKey(grantee, { roles: [...roles], ...session });
+      expect(await attached(worker)).not.toContain(freeR.id);
+      expect(await scoped(worker)).not.toContain(freeR.id);
+    });
+  }
+
+  it('a context narrowed twice keeps the refusal (userPrincipalOnly of its own result)', () => {
+    const worker = ctxOf(userKey(grantee, { sessionId: generateId() }));
+    expect(userPrincipalOnly(userPrincipalOnly(worker)).shareArmRefused).toBe(true);
+    expect(userPrincipalOnly(ctxOf(userKey(grantee))).shareArmRefused).toBeUndefined();
+  });
+
+  const refused: ReadonlyArray<readonly [string, (roles: NonNullable<AuthContext['roles']>) => AuthContext]> = [
+    ['a run for the grantee', (roles) => ({ ...runAuthContext({ id: generateId(), appId: appA, userId: grantee, organizationId: orgId }), roles })],
+    ['an impersonation of the grantee', (roles) => userKey(grantee, {
+      roles, impersonation: { sessionId: generateId(), adminUserId: stranger, orgId } as unknown as AuthContext['impersonation'],
+    })],
+    ['an App key carrying the grantee', (roles) => userKey(grantee, { roles, appId: appA, appKeyId: generateId() })],
+  ];
+  for (const [holder, roles] of holders) {
+    it.each(refused)(`%s (${holder}) gets no share through the GraphQL set`, async (_n, make) => {
+      const auth = make([...roles]);
+      const ids = new Set(await gqlIds(auth));
+      for (const m of [freeW, freeR, inA, inB]) expect(ids.has(m.id), m.urn).toBe(false);
+      expect(await gqlIds(auth, freeR.id)).toEqual([]);
+    });
+  }
 });

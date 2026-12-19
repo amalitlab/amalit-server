@@ -113,6 +113,14 @@ export const recordedKeyRead = <P, A, R>(door: (p: P, a: A, ctx: Context) => Pro
  */
 export interface Context extends AuthRequest {
   /**
+   * #6352 (Rook's SECURITY P3-B on #6774): set only by {@link userPrincipalOnly}, when the wider context it narrows was
+   * refused the share arm ({@link refusedShareArm}: a bound or refused session, an App key, a run, an impersonation). The
+   * narrowed context drops the session binding (#1349), so without this marker a worker's own-right reads
+   * (`memoryIdsHeldIndependently`, `holdsContentReadIndependently`) would take its holder's shares back. Only the share
+   * fold reads it; it never stands for a session anywhere else.
+   */
+  shareArmRefused?: true;
+  /**
    * #2044: set ONLY by a door that re-runs its write gate on a transaction client holding the
    * install memory's authority fence (writeNodeCore and the #2734 node-write doors). On the pooled client an install memory's
    * write gate otherwise answers NO: a writer that never rechecks in its own transaction
@@ -539,6 +547,8 @@ export function userPrincipalOnly(ctx: Context): Context {
     signInId: ctx.signInId,
     oauthScopes: ctx.oauthScopes,
     impersonation: ctx.impersonation,
+    // #6352: the binding is dropped, its share refusal is not (Rook's P3-B on #6774).
+    ...(ctx.shareArmRefused || refusedShareArm(ctx) ? { shareArmRefused: true as const } : {}),
   };
 }
 
@@ -1481,7 +1491,7 @@ async function appDerivedMemoryIds(ctx: Context, onlyMemoryId?: string): Promise
  * credential half stays MCP's: here a context the server builds for a person ({ db, userId, roles }) means that person.
  */
 async function liveSharesWithCaller(ctx: Context, scope: { id?: string }): Promise<Array<{ id: string }>> {
-  if (!ctx.userId || refusedShareArm(ctx)) return [];
+  if (!ctx.userId || ctx.shareArmRefused || refusedShareArm(ctx)) return [];
   const userId = ctx.userId!;
   const memberOrgIds = await getMemberOrgIds(ctx.db, userId, undefined, ctx.membershipReadsCache);
   const sharedCandidates = await ctx.db.memory.findMany({
