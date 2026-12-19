@@ -4,7 +4,7 @@
  * the AI configuration and every unruled field answer `null` = withheld (never [] / 0 / false). Every "may this caller read
  * this App" surface agrees. Org Apps are unchanged.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
@@ -12,8 +12,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { appFieldInventory, classifyAppFieldProbe, REQUIRED_ARG_FIXTURES, type ProbeResult } from '../../../test/appFieldInventory.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const Q = resolvers.Query as any;
 const App = (resolvers as any).App;

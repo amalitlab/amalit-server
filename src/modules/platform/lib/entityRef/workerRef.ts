@@ -45,27 +45,8 @@ export async function resolveWorkerRef(
     return { id: worker.id };
   }
 
-  // hrn:worker:<root>:<app-slug>:<worker-slug> — greenfield v2-only shape.
-  let root: string;
-  let appSlug: string;
-  let workerSlug: string;
-  try {
-    const p = parseUrnV2(trimmed);
-    if (p.type !== 'worker') throw new WorkerNotFoundError(ref);
-    root = p.root;
-    [appSlug, workerSlug] = p.segments as [string, string];
-  } catch (err) {
-    if (err instanceof WorkerNotFoundError) throw err;
-    throw new WorkerNotFoundError(ref);
-  }
-
-  let appId: string;
-  try {
-    ({ id: appId } = await resolveAppRef(db, composeUrnV2('app', root, appSlug), { scope: options?.appScope }));
-  } catch (err) {
-    if (err instanceof AppNotFoundError) throw new WorkerNotFoundError(ref);
-    throw err;
-  }
+  const { appUrn, slug: workerSlug } = parseWorkerUrn(ref);
+  const appId = await resolveWorkerUrnApp(db, ref, appUrn, options?.appScope);
 
   const worker = await db.worker.findFirst({
     where: options?.scope ? { AND: [{ appId, slug: workerSlug }, options.scope] } : { appId, slug: workerSlug },
@@ -73,4 +54,80 @@ export async function resolveWorkerRef(
   });
   if (!worker) throw new WorkerNotFoundError(ref);
   return { id: worker.id };
+}
+
+/** `hrn:worker:<root>:<app-slug>:<worker-slug>` as its App's URN and the slug (greenfield v2-only shape). */
+function parseWorkerUrn(ref: string): { appUrn: string; slug: string } {
+  try {
+    const p = parseUrnV2(ref.trim());
+    if (p.type !== 'worker') throw new WorkerNotFoundError(ref);
+    const [appSlug, slug] = p.segments as [string, string];
+    return { appUrn: composeUrnV2('app', p.root, appSlug), slug };
+  } catch (err) {
+    if (err instanceof WorkerNotFoundError) throw err;
+    throw new WorkerNotFoundError(ref);
+  }
+}
+
+/** The App a worker URN names. An App that is not there is a worker that is not there. */
+async function resolveWorkerUrnApp(
+  db: Pick<PrismaClient, 'app' | 'urnAlias'>,
+  ref: string,
+  appUrn: string,
+  scope?: Prisma.AppWhereInput,
+): Promise<string> {
+  try {
+    return (await resolveAppRef(db, appUrn, { scope })).id;
+  } catch (err) {
+    if (err instanceof AppNotFoundError) throw new WorkerNotFoundError(ref);
+    throw err;
+  }
+}
+
+/**
+ * #7063 — {@link resolveWorkerRef} for many references at once, answering for ONE App: each id or URN that names a worker
+ * of `appId`, by its reference. One that names nothing, or another App's worker, is left out, so the two read alike. The
+ * workers are read in one query; each distinct App named by a URN is resolved once (a host names its own).
+ */
+export async function resolveWorkerRefsInApp(
+  db: Pick<PrismaClient, 'worker' | 'app' | 'urnAlias'>,
+  appId: string,
+  refs: readonly string[],
+): Promise<Map<string, string>> {
+  const ids = new Map<string, string>();
+  const slugs = new Map<string, string>();
+  const ours = new Map<string, boolean>();
+  for (const ref of refs) {
+    if (isIdFunc(ref.trim())) {
+      ids.set(ref, ref.trim());
+      continue;
+    }
+    try {
+      const { appUrn, slug } = parseWorkerUrn(ref);
+      let own = ours.get(appUrn);
+      if (own === undefined) {
+        own = false; // also when the App is not there: the next reference to it asks nothing again
+        ours.set(appUrn, own);
+        own = (await resolveWorkerUrnApp(db, ref, appUrn)) === appId;
+        ours.set(appUrn, own);
+      }
+      if (own) slugs.set(ref, slug);
+    } catch (err) {
+      if (!(err instanceof WorkerNotFoundError)) throw err;
+    }
+  }
+  const out = new Map<string, string>();
+  if (ids.size === 0 && slugs.size === 0) return out;
+  const workers = await db.worker.findMany({
+    where: { appId, OR: [{ id: { in: [...new Set(ids.values())] } }, { slug: { in: [...new Set(slugs.values())] } }] },
+    select: { id: true, slug: true },
+  });
+  const known = new Set(workers.map((w) => w.id));
+  const bySlug = new Map(workers.map((w) => [w.slug, w.id]));
+  for (const [ref, id] of ids) if (known.has(id)) out.set(ref, id);
+  for (const [ref, slug] of slugs) {
+    const id = bySlug.get(slug);
+    if (id !== undefined) out.set(ref, id);
+  }
+  return out;
 }

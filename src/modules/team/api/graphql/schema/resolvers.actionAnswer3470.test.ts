@@ -14,8 +14,6 @@ import { RegisterLookup } from '../../../lib/actionRegister/lookup.js';
 import { resolveActionAnswer } from '../../../lib/actionRegister/answer.js';
 import { enrichTickWakes } from '../../../lib/tickers/tickActions.js';
 import type { WorkerWake } from '../../../lib/tickers/wakeRule.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const M = resolvers.Mutation as Record<string, (...args: any[]) => Promise<any>>;
 const H = 'c'.repeat(40), APP_CODE = 'app.team.frozen';

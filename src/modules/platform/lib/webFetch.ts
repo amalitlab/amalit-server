@@ -31,6 +31,7 @@ import type { LookupFunction } from 'node:net';
 import { Agent } from 'undici';
 import { GraphQLError } from 'graphql';
 import { MAX_HTML_CHARS } from '../../core/lib/pdfClient.js';
+import { getPortalBaseUrl } from '../../../shared/lib/portalUrl.js';
 
 const MAX_URL_CHARS = 2_000;
 const MAX_REDIRECTS = 3;
@@ -311,6 +312,12 @@ async function readCapped(res: Response): Promise<string> {
   return out;
 }
 
+/** Names this server to the site it reads, with the portal as the contact link where one is configured (#7110). */
+function importUserAgent(): string {
+  const portal = getPortalBaseUrl();
+  return `hadron-server-import/1.0${portal ? ` (+${portal})` : ''}`;
+}
+
 /**
  * Fetch an HTML page under the egress policy above. Follows up to
  * MAX_REDIRECTS manually, re-validating every hop.
@@ -334,7 +341,7 @@ export async function fetchWebPage(rawUrl: string): Promise<WebFetchResult> {
             dispatcher,
             headers: {
               accept: 'text/html,application/xhtml+xml',
-              'user-agent': 'hadron-server-import/1.0 (+https://hadronmemory.com)',
+              'user-agent': importUserAgent(),
             },
           } as RequestInit & { dispatcher: Agent });
         } catch (err) {

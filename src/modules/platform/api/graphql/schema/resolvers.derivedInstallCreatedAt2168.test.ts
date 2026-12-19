@@ -1,12 +1,11 @@
 /** Xan A3 (6640310106): a withheld install date is one App date, not a discriminator. */
-import {afterAll,beforeEach,expect,it,vi} from 'vitest';
+import { afterAll, beforeEach, expect, it } from 'vitest';
 import {ApolloServer} from '@apollo/server';
 import {db} from '../../../../../shared/integrations/db/client.js';
 import {cleanDb,createDbAgentOrgGrant} from '../../../../../shared/test/helpers.js';
 import {generateId} from '../../../../../shared/lib/id.js';
 import {resolvers,type Context} from '../../../../../composition/api/graphql/schema/resolvers.js';
 import {typeDefs} from '../../../../../composition/api/graphql/schema/typeDefs.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js',()=>({writeNodeToGit:vi.fn().mockResolvedValue(undefined)}));
 const server=new ApolloServer<Context>({typeDefs,resolvers});
 const T=(day:number)=>new Date(Date.UTC(2026,0,day));
 const BETA='00000000000000000000000000000001';

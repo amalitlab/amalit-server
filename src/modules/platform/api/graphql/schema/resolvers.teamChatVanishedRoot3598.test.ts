@@ -15,7 +15,6 @@ import { type Context } from '../../../../../composition/api/graphql/schema/reso
 import { teamChatMutations } from './resolvers.teamChat.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 /** Armed with a root, the post's encryption-info read for that root's memory deletes the root first. */
 const hook = vi.hoisted(() => ({ vanish: null as null | { rootId: string; memoryId: string } }));

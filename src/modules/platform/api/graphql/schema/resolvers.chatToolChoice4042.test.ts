@@ -18,8 +18,6 @@ import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { resolveAiConfig, resolveAiConfigs, resolveAiConfigWithFallback, resolveDefaultAiConfig } from '../../../lib/aiConfig.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
-
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 const AUTO_ANTHROPIC = ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-2'];

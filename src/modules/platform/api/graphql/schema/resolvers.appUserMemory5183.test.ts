@@ -3,7 +3,7 @@
  * (`<app>-<handle>-<class>`), limits a user to one per class per App, makes the person the tenant, and refuses every
  * principal but the signed-in member.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
@@ -43,8 +43,6 @@ async function withReclaimFault(code: string, fn: () => Promise<void>): Promise<
   try { await fn(); } finally { restore(); }
   return raised;
 }
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 type Fn = (_: unknown, a: Record<string, unknown>, c: Context) => Promise<any>;
 const create = resolvers.Mutation.createMemoryInApp as Fn;

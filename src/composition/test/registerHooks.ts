@@ -20,6 +20,9 @@ import { markNeedsComposed, type SlotFunction } from '../../shared/lib/needs.js'
 import { refuseReservedTeamHandle } from '../../modules/platform/lib/teamTagSnapshot.js';
 import { testCleanupNeeds } from '../../shared/test/cleanupSteps.js';
 import { dbClientNeeds } from '../../shared/integrations/db/needs.js';
+import { platformNeeds, type UsageActivityRead, type WorkerTerminalNeed } from '../../modules/platform/needs.js';
+import { analyticsNeeds } from '../../modules/analytics/needs.js';
+import { isUsageActivityBucketSize } from '../../modules/analytics/lib/usageActivity.js';
 import { authoredNodeFields } from '../../modules/core/lib/nodeTrackedFields.js';
 import { workerReferenceError } from '../../modules/platform/lib/workerReferenceError.js';
 import { platformUrnKindList } from '../../modules/platform/lib/urnKinds.js';
@@ -275,6 +278,101 @@ coreNeeds.provide('installTarget', 'platform', () => appInstallTargetWrites);
 // loads the composition's resolver map, or the composition itself, registers the helpers' function directly.
 registerOwnRightReader(async (ctx, memoryId) =>
   (await import('../../modules/core/api/graphql/schema/resolvers.helpers.js')).holdsContentReadIndependently(ctx as never, memoryId));
+
+// `platform`'s slot `runTools` (`platform/needs.ts`), under the composition's name. It loads the run tools on the call,
+// never here: the list imports the run tools of every module (about two seconds for a test file that would not
+// otherwise load them), and a test's `vi.mock` of any of them must still apply (the header above). The slot answers
+// with a promise for this reason. A test that loads the composition gets the composition's own filler.
+platformNeeds.provide('runTools', 'composition', async (names) => (await import('../lib/runner/tools/index.js')).resolveRunTools(names));
+
+// `platform`'s slot `usageActivity` (`platform/needs.ts`), under the composition's name. The query loads on the call,
+// as every filler here does; the bucket-size guard answers at once, so its file is imported: it imports nothing but
+// the generated client, and no test mocks it.
+platformNeeds.provide('usageActivity', 'analytics', () => Object.freeze<UsageActivityRead>({
+  query: async (args, ctx) =>
+    (await import('../../modules/analytics/api/graphql/schema/resolvers.query.usage.js')).usageQueries.usageActivity(null, args, ctx),
+  isBucketSize: isUsageActivityBucketSize,
+}));
+
+// `platform`'s six slots of `team` (`platform/needs.ts`, "The six slots of `team`"), under the composition's name.
+// Every record the setup hands to a slot of `platform` is frozen, as the composition's are: a test that changed one
+// would pass here and throw on a server.
+// Each loads `team`'s file on the call and hands over its functions as they are, as the composition does
+// (`hooks.ts`, `providePlatformNeeds`); the slots answer with a promise for this reason.
+platformNeeds.provide('stopSignals', 'team', async () => {
+  const state = await import('../../modules/team/lib/stopSignals/state.js');
+  const lifecycle = await import('../../modules/team/lib/stopSignals/lifecycle.js');
+  return Object.freeze({
+    lockStopFence: state.lockStopFence, appStopSignalLive: state.appStopSignalLive,
+    reconcileStopCoverage: lifecycle.reconcileStopCoverage,
+  });
+});
+platformNeeds.provide('workerResets', 'team', async () => {
+  const m = await import('../../modules/team/lib/contextReset/contextReset.js');
+  return Object.freeze({ isWorkerResetting: m.isWorkerResetting });
+});
+platformNeeds.provide('launchGrants', 'team', async () => {
+  const m = await import('../../modules/team/lib/hostOperations/launch.js');
+  return Object.freeze({ loadLiveGrant: m.loadLiveGrant, sameHold: m.sameHold, consumeGrant: m.consumeGrant, failOperation: m.failOperation });
+});
+platformNeeds.provide('generatedTickers', 'team', async () => {
+  const templates = await import('../../modules/team/lib/tickers/agentTickerTemplates.js');
+  const ticker = await import('../../modules/team/api/graphql/schema/resolvers.ticker.js');
+  return Object.freeze({
+    lockAppTickers: ticker.lockAppTickers, lockAgentTemplates: templates.lockAgentTemplates,
+    planGeneratedTickers: templates.planGeneratedTickers,
+    instantiateAgentTickerTemplates: templates.instantiateAgentTickerTemplates,
+    endGeneratedTickersForWorker: templates.endGeneratedTickersForWorker,
+    enumReasons: ticker.enumReasons, alarmReasonsOf: ticker.alarmReasonsOf,
+    GeneratedTickerLimitError: templates.GeneratedTickerLimitError,
+    GeneratedAgentNotInstalledError: templates.GeneratedAgentNotInstalledError,
+    GeneratedTickerNameTakenError: templates.GeneratedTickerNameTakenError,
+    GeneratedNameTooLongError: templates.GeneratedNameTooLongError,
+  });
+});
+platformNeeds.provide('roleRepoAffinity', 'team', async () => {
+  const m = await import('../../modules/team/api/graphql/schema/resolvers.teamRole.js');
+  return Object.freeze({ loadAppRepoAffinity: m.loadAppRepoAffinity });
+});
+platformNeeds.provide('workerTerminal', 'team', async () => {
+  const m = await import('../../modules/team/lib/workerTerminal.js');
+  return Object.freeze<WorkerTerminalNeed>({ workerTerminalView: (stored) => m.workerTerminalView(stored as Parameters<typeof m.workerTerminalView>[0]) });
+});
+
+// `platform`'s five more slots of `team` (`platform/needs.ts`, "Five more slots of `team`"), the same way.
+platformNeeds.provide('teamHosts', 'team', async () => {
+  const m = await import('../../modules/team/lib/hostOperations/teamHosts.js');
+  return Object.freeze({ isLiveTeamHost: m.isLiveTeamHost });
+});
+platformNeeds.provide('hostKeyUseReads', 'team', async () => {
+  const m = await import('../../modules/team/api/graphql/schema/resolvers.hostOperation.js');
+  return Object.freeze({ appKeyHostUses: m.appKeyHostUses, appKeyHostUsesPage: m.appKeyHostUsesPage });
+});
+platformNeeds.provide('postStamps', 'team', async () => {
+  const m = await import('../../modules/team/lib/tickers/postStamp.js');
+  return Object.freeze({ lockStampAuthority: m.lockStampAuthority, wakeStampsFor: m.wakeStampsFor });
+});
+platformNeeds.provide('actionAnswers', 'team', async () => {
+  const index = await import('../../modules/team/api/graphql/schema/resolvers.actionRegisterIndex.js');
+  const answer = await import('../../modules/team/lib/actionRegister/answer.js');
+  return Object.freeze({ askingAgentId: index.askingAgentId, resolveActionAnswer: answer.resolveActionAnswer });
+});
+platformNeeds.provide('pendingChecks', 'team', async () => {
+  const m = await import('../../modules/team/lib/tickers/checkPending.js');
+  return Object.freeze({ loadPendingReasons: m.loadPendingReasons });
+});
+
+// `platform`'s slot `hostKeys` (`platform/needs.ts`, "`hostKeys`"), the same way: `team`'s own three functions.
+platformNeeds.provide('hostKeys', 'team', async () => {
+  const m = await import('../../modules/team/lib/hostOperations/hostKey.js');
+  return Object.freeze({ keyEverHeldHostOperate: m.keyEverHeldHostOperate, recordHostKeyUseApart: m.recordHostKeyUseApart, recordedKeyCall: m.recordedKeyCall });
+});
+
+// `analytics`' slot `requestCountsAsActivity` (`analytics/needs.ts`), under the composition's name. It loads
+// `platform`'s judgment on the call, never here: tests replace the session files it reads with `vi.mock`, and a module
+// this file imports is evaluated before a test's mocks apply (the header above).
+analyticsNeeds.provide('requestCountsAsActivity', 'platform', async (db, user, sessionId, opts) =>
+  (await import('../../modules/platform/lib/requestActivity.js')).attributedRequestActivity(db, user, sessionId, opts));
 
 // The database client's two slots (`shared/integrations/db/needs.ts`), under the composition's names. Both are called
 // inside a statement and answer at once, so neither can load its module on the call. Neither needs to:

@@ -7,13 +7,11 @@
  */
 import { readFileSync } from 'node:fs';
 import pg from 'pg';
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { ensureCurrentNodeRevisionInTransaction } from './nodeRevisionSnapshot.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const MIGRATION = read('../../../../prisma/migrations/20261202120000_task_role_family/migration.sql');

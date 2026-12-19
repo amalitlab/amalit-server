@@ -77,7 +77,13 @@ const REDIRECT = 'com.hadronmemory.ios://oauth/callback';
 const clientId = `dcr_${'b'.repeat(32)}`;
 let mcpResource: string;
 
+// #7190: /auth/github answers 503 unless GitHub sign-in is configured (client id AND secret), so this file's GitHub
+// logins configure it. Restored, not deleted, in afterAll, like any runner-provided value.
+const GITHUB_SIGN_IN_ENV = { GITHUB_OAUTH_APP_CLIENT_ID: 'gh-client-7190', GITHUB_OAUTH_APP_CLIENT_SECRET: 'gh-secret-7190' } as const;
+const savedGitHubEnv: Record<string, string | undefined> = {};
+
 beforeAll(async () => {
+  for (const [k, v] of Object.entries(GITHUB_SIGN_IN_ENV)) { savedGitHubEnv[k] = process.env[k]; process.env[k] = v; }
   const app = await createServerOnCleanDb();
   server = createHttpServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -86,6 +92,7 @@ beforeAll(async () => {
   mcpResource = `${baseUrl}/mcp`;
 });
 afterAll(async () => {
+  for (const k of Object.keys(GITHUB_SIGN_IN_ENV)) { if (savedGitHubEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedGitHubEnv[k]; }
   await closeServerIfStarted(server);
 });
 beforeEach(async () => {

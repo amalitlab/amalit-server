@@ -8,7 +8,6 @@ import { cleanDb, createDbAgentImport, createDbAgentOrgGrant } from '../../../..
 import { generateId } from '../../../../../shared/lib/id.js';
 import { appScopeMemoryIds, resolveSearchScope } from '../../../../core/lib/scopes.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 let orgId: string, userId: string, appId: string, otherAppId: string;
 let physical: any, derived: any, foreign: any;

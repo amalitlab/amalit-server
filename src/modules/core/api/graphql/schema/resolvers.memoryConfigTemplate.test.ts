@@ -21,7 +21,6 @@ import { deleteUserAccount } from '../../../../auth/controller/operations/delete
 import { collisionFreeTemplateName } from '../../../../auth/controller/operations/mergeUsers.js';
 import { trimmedShortName } from '../../../../../shared/lib/shortName.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 /**
