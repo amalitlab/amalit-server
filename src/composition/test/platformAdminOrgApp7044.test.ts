@@ -315,13 +315,21 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
 
     it('an App key and a run get nothing through the platform role: no App is theirs by it, and nothing manages for them', async () => {
       const row = await db.app.findUniqueOrThrow({ where: { id: app.id } });
-      const key = { db, roles: [platformRole], clientId: null } as never; // an App key carries no user
-      const run = runAuthContext({ id: generateId(), appId: app.id, userId: pat.id, organizationId: acme.id });
-      for (const caller of [key, run as never]) {
-        expect([...(await appsManagedOnlyByPlatformRole({ ...(caller as object), db } as never, [row]))]).toEqual([]);
-        for (const act of ['manage', 'app-lifecycle', 'hold-worker', undefined]) expect([act, await managesApp({ ...(caller as object), db } as never, row, act as never)]).toEqual([act, false]);
+      const keyRow = await appKey();
+      // A real App key principal (no user, the key id, the App) and a hostile one that also claims the platform role; a real run.
+      const principals = {
+        'an App key': { appId: app.id, appKeyId: keyRow.id, roles: [] },
+        'an App key that claims the platform role': { appId: app.id, appKeyId: keyRow.id, roles: [platformRole] },
+        'a run': runAuthContext({ id: generateId(), appId: app.id, userId: pat.id, organizationId: acme.id }),
+      };
+      for (const [who, principal] of Object.entries(principals)) {
+        const caller = { ...principal, db } as never;
+        expect([who, [...(await appsManagedOnlyByPlatformRole(caller, [row]))]]).toEqual([who, []]);
+        for (const act of ['manage', 'app-lifecycle', 'hold-worker', undefined]) expect([who, act, await managesApp(caller, row, act as never)]).toEqual([who, act, false]);
+        // A principal that is not a person carries no platform role in practice (an App key's and a run's roles are empty), so the
+        // door is asked of the two real ones; the hostile key above is for the predicates, which decide on the user as well.
+        if (!who.includes('claims')) expect([who, await refusal(requireAppLifecycleAccess(caller, row))]).toEqual([who, 'FORBIDDEN']);
       }
-      await expect(requireAppLifecycleAccess({ ...(run as object), db } as never, row)).rejects.toThrow();
     });
 
     it('a platform role alone is admitted to app-lifecycle and refused hold-worker on an organization\'s App', async () => {
@@ -329,6 +337,24 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
       await requireAppLifecycleAccess(asPat(), row);
       expect(await mayTakeWorkerOfApp(asPat(), row)).toBe(false);
       expect(await refusal(takeWorkerName(asPat()))).toBe('FORBIDDEN');
+    });
+
+    it('startSession keeps its refusals and their messages: not a participant of an organization\'s App, and a member of a person\'s App who does not manage it', async () => {
+      const message = async (call: Promise<unknown>) => {
+        try { await call; } catch (e) { if (e instanceof GraphQLError) return [e.extensions?.code, e.message]; throw e; }
+        throw new Error('expected a refusal, but the call passed');
+      };
+      expect(await message(takeWorkerName(asPat()))).toEqual(['FORBIDDEN', 'You are not a member of this worker\'s App, so you cannot take one of its names.']);
+      const mine = await db.app.create({ data: { ownerUserId: ana.id, name: 'Anas', urn: `ana7242:${generateId().toLowerCase()}` }, select: { id: true } });
+      await db.appAgent.create({ data: { appId: mine.id, agentId } });
+      const zed = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: mine.id, agentId, name: 'Zed', slug: 'zed' } as never, select: { id: true } });
+      const takeZed = (c: Context) => M.startSession({}, { input: { id: generateId(), workerRef: zed.id, appRef: mine.id } }, c);
+      expect(await message(takeZed(asPat()))).toEqual(['APP_NOT_FOUND', 'App not found.']); // a person's App hides from a non-participant first
+      await db.appMember.create({ data: { appId: mine.id, userId: pat.id, role: 'member' } });
+      expect(await message(takeZed(asPat()))).toEqual(['FORBIDDEN', 'Only the owner of this App, or whoever manages it, can take one of its worker names.']);
+      expect((await db.worker.findUniqueOrThrow({ where: { id: zed.id } })).heldByUserId).toBeNull();
+      await takeZed(actingAs(ana, ['READER'])); // its owner takes it
+      expect((await db.worker.findUniqueOrThrow({ where: { id: zed.id } })).heldByUserId).toBe(ana.id);
     });
 
     it('a bind by bare name lists the organization\'s App for a CONTRIBUTOR of it who holds the platform role, and not for a READER or for the role alone', async () => {

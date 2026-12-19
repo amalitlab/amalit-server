@@ -105,6 +105,9 @@ export async function mayHoldWorkerOfApp(
   return app.ownerUserId === null || ctx.userId === app.ownerUserId || (await managesApp(ctx, app, 'hold-worker'));
 }
 
+/** Why a free worker name may not be taken: see {@link whyNotTakeWorkerOfApp}. */
+export type TakeWorkerRefusal = 'not-participant' | 'not-manager';
+
 /**
  * Why this person may not TAKE a free worker name of this App, or null when they may (#7242: the one decision
  * {@link mayTakeWorkerOfApp} and `startSession` both ask, so the two cannot drift; `startSession` keeps a message of its own
@@ -115,7 +118,6 @@ export async function mayHoldWorkerOfApp(
  *     hrn:node:hadronmemory.com:specs:cor:agt:020:09).
  * `ctx` is the holder's, `db` the transaction's where there is one.
  */
-export type TakeWorkerRefusal = 'not-participant' | 'not-manager';
 export async function whyNotTakeWorkerOfApp(
   ctx: Context,
   app: Parameters<typeof mayHoldWorkerOfApp>[1],
