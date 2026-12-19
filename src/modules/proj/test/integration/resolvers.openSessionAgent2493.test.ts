@@ -4,22 +4,22 @@
  * agent A/role R; a new bind and every other reader (a manager, the portal) see B/R2.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { ensureChannelWithRoot } from '../../../lib/channels.js';
-import { appendChatMessage } from '../../../lib/chatRoot.js';
-import { getMemoryEncryptionInfo } from '../../../../core/lib/nodeCrypto.js';
-import { collectRegisterRows } from '../../../lib/resolveRegister.js';
-import { loadWorkerWorkStates, matchQueuedTasks } from '../../../../proj/lib/agentTasks/matcher.js';
-import { openSessionPlacement } from '../../../lib/sessionPlacement.js';
-import { setUpResetFixture, M as ResetM, ctx as resetCtx } from '../../../../team/test/contextResetFixture.js';
-import { validateSessionBinding } from '../../../lib/requestSessionBinding.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { composeWorkerPrompt } from './resolvers.worker.js';
-import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { ensureChannelWithRoot } from '../../../platform/lib/channels.js';
+import { appendChatMessage } from '../../../platform/lib/chatRoot.js';
+import { getMemoryEncryptionInfo } from '../../../core/lib/nodeCrypto.js';
+import { collectRegisterRows } from '../../../platform/lib/resolveRegister.js';
+import { loadWorkerWorkStates, matchQueuedTasks } from '../../lib/agentTasks/matcher.js';
+import { openSessionPlacement } from '../../../platform/lib/sessionPlacement.js';
+import { setUpResetFixture, M as ResetM, ctx as resetCtx } from '../../../team/test/contextResetFixture.js';
+import { validateSessionBinding } from '../../../platform/lib/requestSessionBinding.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { composeWorkerPrompt } from '../../../platform/api/graphql/schema/resolvers.worker.js';
+import { serveAgentBootPrompt } from '../../../platform/test/servedBootPrompt.js';
 
-vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any, Q = resolvers.Query as any;
 let org: any, app: any, agentA: any, agentB: any, admin: any, worker: any, memory: any;

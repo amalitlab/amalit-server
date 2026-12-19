@@ -7,18 +7,18 @@
  * session that was later auto-expired (whose heartbeat is not counted) left no instant at all.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
-import { workerSlugBase } from '../../../lib/workerSlug.js';
-import { endedAlarmEpisodeInstants, alarmEpisodeKey } from '../../../../proj/lib/agentTasks/stall.js';
-import { touchLiveSession } from '../../../lib/sessionActivity.js';
-import { markFirstActivityAfterAlarm } from '../../../../proj/lib/agentTasks/activityMarks.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { serveEveryAgent } from '../../../platform/test/servedBootPrompt.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
+import { workerSlugBase } from '../../../platform/lib/workerSlug.js';
+import { endedAlarmEpisodeInstants, alarmEpisodeKey } from '../../lib/agentTasks/stall.js';
+import { touchLiveSession } from '../../../platform/lib/sessionActivity.js';
+import { markFirstActivityAfterAlarm } from '../../lib/agentTasks/activityMarks.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;

@@ -17,8 +17,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
  * connection; this transparent wrapper records that backend's pid and then applies the real budget unchanged.
  */
 const budgetPids = vi.hoisted(() => [] as number[]);
-vi.mock('../../../../proj/lib/agentTasks/teamReadBudget.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../../../proj/lib/agentTasks/teamReadBudget.js')>();
+vi.mock('../../lib/agentTasks/teamReadBudget.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/agentTasks/teamReadBudget.js')>();
   return {
     ...actual,
     applyTeamReadStatementBudget: async (tx: Parameters<typeof actual.applyTeamReadStatementBudget>[0]) => {
@@ -29,21 +29,21 @@ vi.mock('../../../../proj/lib/agentTasks/teamReadBudget.js', async (importOrigin
   };
 });
 import { GraphQLError } from 'graphql';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { runAsActor } from '../../../../../shared/lib/requestActor.js';
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
-import { toNaiveUtc } from '../../../lib/sessionActivity.js';
-import { runContext } from '../../../jobs/appRunDeps.js';
-import { testRunAgentId } from '../../../test/runAgent.js';
-import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
-import { TEAM_READ_TX_TIMEOUT_MS } from '../../../../proj/lib/agentTasks/teamReadBudget.js';
-import { Prisma } from '../../../../../generated/prisma/index.js';
-import { withReadableApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
-import { applyTeamReadStatementBudget } from '../../../../proj/lib/agentTasks/teamReadBudget.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { joinHostForKey } from '../../../../team/test/agentTeamHost.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { runAsActor } from '../../../../shared/lib/requestActor.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
+import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
+import { runContext } from '../../../platform/jobs/appRunDeps.js';
+import { testRunAgentId } from '../../../platform/test/runAgent.js';
+import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js';
+import { TEAM_READ_TX_TIMEOUT_MS } from '../../lib/agentTasks/teamReadBudget.js';
+import { Prisma } from '../../../../generated/prisma/index.js';
+import { withReadableApp } from '../../api/graphql/schema/resolvers.agentTask.js';
+import { applyTeamReadStatementBudget } from '../../lib/agentTasks/teamReadBudget.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { joinHostForKey } from '../../../team/test/agentTeamHost.js';
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
