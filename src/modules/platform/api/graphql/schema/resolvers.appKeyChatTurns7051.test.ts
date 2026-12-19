@@ -15,7 +15,7 @@
  *   - the key still cannot create a node in the shared memory, nor rename, summarize, delete or read a chat;
  *   - a person removed from the App is refused on the next turn; a personal App's key is as before.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -27,8 +27,6 @@ import { workerSlugBase } from '../../../lib/workerSlug.js';
 import { appKeyChatLocFilter } from '../../../lib/chatLoc.js';
 import { admitAppKeyChatTurn } from './appKeyChatTurn.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
