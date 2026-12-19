@@ -9,7 +9,6 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 // Row 2's fault: a lookup INSIDE the real copied-properties check breaks. Mocking the check itself does not work:
 // properties.ts sits on an import cycle with the resolvers, so they would keep the real one. Every other read is real.
 const fault = vi.hoisted(() => ({ error: null as Error | null, reached: [] as string[] }));

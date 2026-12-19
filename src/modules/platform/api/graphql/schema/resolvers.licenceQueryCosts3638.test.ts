@@ -23,7 +23,6 @@ vi.mock('../../../../../shared/integrations/db/client.js', async (importOriginal
     const { guardFixtureClient3638 } = await import('../../../../../shared/test/diagnostics/fixtureGuard3638.js');
     return { ...actual, db: guardFixtureClient3638(actual.db, () => span.active) };
 });
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 describe.skipIf(process.env.HADRON_3638_RUN !== '1')('opt-in licence query diagnostic', () => {
     const logged = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL, log: [{ emit: 'event', level: 'query' }] });
     const counter = new QueryCount3638();

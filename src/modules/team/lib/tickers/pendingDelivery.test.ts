@@ -8,7 +8,6 @@ import type { Context } from '../../../../composition/api/graphql/schema/resolve
 import { loadDeliveryBatches } from './deliveryBatch.js';
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const id = (n: number) => n.toString(16).padStart(32, '0');
 const posted = new Date('2026-10-19T10:00:00Z'), now = new Date('2026-10-19T11:00:00Z');
 const workerId = id(9), channelId = id(8), registrationId = id(10);

@@ -20,7 +20,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { ApolloServer } from '@apollo/server';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { projectUsageRowsFor, USAGE_VOLUME_FIELDS, USAGE_IDENTITY_FIELDS } from './resolvers.usageProjection.js';
+import { projectUsageRowsFor, USAGE_VOLUME_FIELDS, USAGE_IDENTITY_FIELDS } from '../../../../core/api/graphql/schema/resolvers.usageProjection.js';
 
 const IDENTITY = 'id userId sessionId appId organizationId actionArgs tokensIn nodeLoc memoryId';
 let me: { id: string };

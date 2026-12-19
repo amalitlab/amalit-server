@@ -40,8 +40,6 @@ import { activeMemoryReadGrant, activeMemoryWriteGrant, revokeGrantRow } from '.
 import { testRunAgentId } from '../../../test/runAgent.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 beforeEach(async () => { await cleanDb(db); await upsertPlatformActions(db); });
 
 const M = resolvers.Mutation as any;

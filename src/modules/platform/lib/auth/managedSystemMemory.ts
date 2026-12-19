@@ -4,7 +4,7 @@
  */
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js';
-import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
+import { isOrgManagerRole, liveMembershipsOf, type MembershipReads } from '../../../auth/lib/auth/liveMemberships.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { memoryIdFilter, type OnlyMemoryIds } from '../../../core/lib/auth/memoryIdScope.js';
 
@@ -13,13 +13,12 @@ export async function getManagedSystemMemoryIds(
   userId: string,
   onlyMemoryId?: OnlyMemoryIds,
   restrictToOrgId?: string,
+  /** #7053: the request's membership memo, when the caller holds one. */
+  memo?: MembershipReads,
 ): Promise<string[]> {
   if (!userId) return [];
-  const memberships = await db.orgMember.findMany({
-    where: { userId, ...LIVE_ORG_MEMBERSHIP, role: { in: ['ADMIN', 'OWNER'] }, ...(restrictToOrgId ? { organizationId: restrictToOrgId } : {}) },
-    select: { organizationId: true },
-  });
-  const orgIds = memberships.map(member => member.organizationId);
+  const orgIds = (await liveMembershipsOf(db, userId, restrictToOrgId, memo))
+    .filter(member => isOrgManagerRole(member.role)).map(member => member.organizationId);
   const agents = await db.agent.findMany({
     where: {
       deletedAt: null,

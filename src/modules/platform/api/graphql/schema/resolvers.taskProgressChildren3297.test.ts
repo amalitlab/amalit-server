@@ -6,7 +6,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
  * through agent_tasks_parent_task_id_fkey, which conflicts, so a child create cannot land between the decision's reads.
  * Pinned: the decision (positive controls) and that an interleaved child insert waits for the progress transaction.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -15,9 +15,6 @@ import { resolvers } from '../../../../../composition/api/graphql/schema/resolve
 // #6153: the task-warning fields are declared by the module that reads them, on a context that extends core's.
 import type { TaskWarningsContext as Context } from '../../../../proj/api/graphql/schema/resolvers.taskWarnings.js';
 import { type TaskWarningCode } from '../../../../proj/api/graphql/schema/resolvers.taskWarnings.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const M = resolvers.Mutation as any;
 
