@@ -73,7 +73,8 @@ describe('an edge that is not a comment edge is deleted without reading nodes or
     expect(await scansOfDeleting(edge.id)).toEqual({ nodes: 0, memories: 0 });
   });
 
-  // Passes on main too (the plan there skips the lookups for this kind); it holds the table row above for INCLUDE.
+  // Pins current behavior, not the regression: it also passes against main's function (run recorded on the PR). The header's
+  // "ordinary edge or INCLUDE edge" rule names INCLUDE, so this keeps that half from regressing.
   it('an INCLUDE edge', async () => {
     const a = await node('a'); const b = await node('b');
     const edge = await db.edge.create({ data: { id: generateId(), memoryId: memory.id, sourceId: a.id, targetId: b.id, loc: 'inc:a-b', name: 'includes', governedKind: 'INCLUDE' } });
@@ -119,11 +120,12 @@ describe('a comment edge keeps its rule (cor:dmo:110:04)', () => {
     expect(await db.edge.count({ where: { sourceId: root.id } })).toBe(0);
   });
 
-  it('a comment edge goes with its memory: a memory purge deletes it (the memory row is already gone when the trigger runs)', async () => {
+  it('a memory purge deletes a comment edge along with its nodes (whole-memory path; node-gone-only is the test above)', async () => {
     const target = await node('t');
     const c = await M.createComment(null, { targetRef: target.id, body: 'hi' }, as());
     expect(await db.edge.count({ where: { sourceId: c.id } })).toBe(1);
-    // The purge path itself: one DELETE of the memory row, whose foreign keys remove the nodes and edges.
+    // The purge path itself: one DELETE of the memory row, whose foreign keys remove the nodes and edges. A memory gone with its node
+    // present cannot be built (the node's foreign key cascades), so only the whole purge and the node-only delete above exist.
     await db.$executeRawUnsafe(`DELETE FROM memories WHERE id = $1`, memory.id);
     expect(await db.edge.count({ where: { memoryId: memory.id } })).toBe(0);
     expect(await db.node.count({ where: { memoryId: memory.id } })).toBe(0);
