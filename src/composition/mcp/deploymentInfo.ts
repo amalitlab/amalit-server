@@ -602,7 +602,11 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // passkey, which shows a new key or an invitation's slug once); a person with no registered passkey gets PASSKEY_REGISTRATION_REQUIRED;
 // a worker session, App key, run or impersonation gets PASSKEY_CONFIRMATION_REQUIRED with no request. With either switch off, and for
 // the OAuth `/token` exchange, nothing changes. No MCP tool performs these acts. Table: `act_confirmation_requests`.
-export const HADRON_SERVER_VERSION = '0.100.0';
+// 0.101.0 — BEHAVIOR CHANGE (#6562, cor:dmo:060:22 R3): `Mutation.attachMemoryToApp` refuses a memory of class `app` with
+// `UNSUPPORTED_MEMORY_CLASS` (`memoryClass: app`), as it already refused `system`, judged after MEMORY_NOT_FOUND and before the App. An App's
+// own app memories are already in its scope, and an attachment gives no access. A call that used to succeed now fails; a link written
+// before this stays and `detachMemoryFromApp` still removes it. No SDL shape change, no migration.
+export const HADRON_SERVER_VERSION = '0.101.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

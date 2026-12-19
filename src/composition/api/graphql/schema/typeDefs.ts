@@ -15210,7 +15210,7 @@ const restTypeDefs = `#graphql
     whether it stands: it lapses while you cannot read the memory in your own right (not through any App) and stands again if
     you regain it; for a 'personal' or 'private' memory it stands only when the memory's owner is the App's owner (a user-owned
     App whose owner linked their own memory); a user-owned memory of any other class (#5345) never makes it stand, so it sits
-    with 'active: false' until it is detached. You may attach any class except 'system', in any tenant, and the attach
+    with 'active: false' until it is detached. You may attach any class except 'system' and 'app', in any tenant, and the attach
     succeeds even when the link does not stand. One memory may be linked into several Apps. A link
     you already hold is success and writes nothing. 'agentRef' is accepted and ignored (deployed clients keep working).
 
@@ -15218,7 +15218,7 @@ const restTypeDefs = `#graphql
     membership row needed, as for createMemoryInApp). Typed errors, judged in this order before any write: UNAUTHENTICATED (no
     signed-in user); FORBIDDEN (an App key, run, worker session or impersonation; also an unknown or deleted App, or a caller
     who is neither a member nor the owner of a user-owned App, one identical answer); MEMORY_NOT_FOUND (unknown, deleted or not readable by
-    you in your own right, one identical answer); UNSUPPORTED_MEMORY_CLASS ('memoryClass: system'); APP_UNINSTALLED.
+    you in your own right, one identical answer); UNSUPPORTED_MEMORY_CLASS ('memoryClass: system' or 'memoryClass: app', #6562: an App's own memory is already in its scope and an attachment gives no access; a link written before this stays and detach removes it); APP_UNINSTALLED.
     No longer answered: MEMORY_ALREADY_APP_SCOPED, ORGANIZATION_MISMATCH, AGENT_NOT_INSTALLED.
     """
     attachMemoryToApp(memoryRef: ID!, appRef: ID!, agentRef: ID): Memory!
