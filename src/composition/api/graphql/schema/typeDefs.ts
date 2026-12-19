@@ -14328,7 +14328,8 @@ const restTypeDefs = `#graphql
     visible to the caller is UNAVAILABLE (one answer). No authoredWith claim: a node whose role rule names an author task
     is SKIPPED, and a changed ungoverned node's authorship stamp reads unknown, as on a single MCP update (a seq-only change keeps the
     stamp: seq is ordering, not authored content). A server fault on one node fails the call with an error rather than
-    reporting that node as SKIPPED.
+    reporting that node as SKIPPED; the nodes handled before the fault stay written (each node is its own transaction)
+    and the error does not list them, so run with dryRun: true first (#6972).
     """
     updateNodes(input: UpdateNodesInput!): UpdateNodesResult!
 
