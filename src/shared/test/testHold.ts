@@ -8,14 +8,21 @@
  * - `HADRON_TEST_HOLD_FILE` unset: no wait; local dev and CI are unchanged.
  * - File present and its trimmed content is not `HADRON_TEST_HOLD_TOKEN`: wait, polling every 10 s,
  *   with one log line. The holder itself (matching token) never waits.
- * - `HADRON_TEST_HOLD_MAX_WAIT_S` (default 2700) bounds the wait; past it this throws. It never runs anyway.
+ * - `HADRON_TEST_HOLD_MAX_WAIT_S` (default 2700; whole seconds, 0 to 86400) bounds the wait; past it this throws.
+ *   It never runs anyway. `0` means do not wait: a live hold fails the run at once. It is parsed only once a
+ *   hold is live, so a typo cannot break runs on a host with no hold; with a hold live it throws.
+ * - A hold file that cannot be read (a directory, EACCES) throws: a loud error, not a silent run.
+ * - The token is compared with `===` and is a cooperative marker, not a secret: anyone who can read the hold
+ *   file can set it. The hold stops accidental load, not a determined caller.
  *
  * Only runs that have not started wait; nothing here stops a run already in flight.
  */
 import { readFileSync } from 'node:fs';
 
 export const HOLD_POLL_MS = 10_000;
+export const HOLD_HEARTBEAT_MS = 300_000;
 export const HOLD_DEFAULT_MAX_WAIT_S = 2700;
+export const HOLD_MAX_WAIT_CAP_S = 86_400;
 
 export interface TestHoldDeps {
   env?: Record<string, string | undefined>;
@@ -36,9 +43,12 @@ function readHold(file: string): string | null {
 
 function maxWaitSeconds(raw: string | undefined): number {
   if (raw === undefined || raw.trim() === '') return HOLD_DEFAULT_MAX_WAIT_S;
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n < 0) {
-    throw new Error(`HADRON_TEST_HOLD_MAX_WAIT_S must be a non-negative number of seconds, got "${raw}".`);
+  const t = raw.trim();
+  const n = /^\d{1,6}$/.test(t) ? Number(t) : NaN;
+  if (!Number.isInteger(n) || n > HOLD_MAX_WAIT_CAP_S) {
+    throw new Error(
+      `HADRON_TEST_HOLD_MAX_WAIT_S must be whole seconds from 0 to ${HOLD_MAX_WAIT_CAP_S}, got "${raw}".`,
+    );
   }
   return n;
 }
@@ -48,25 +58,33 @@ export async function waitForTestHold(deps: TestHoldDeps = {}): Promise<void> {
   const file = env.HADRON_TEST_HOLD_FILE?.trim();
   if (!file) return;
   const token = env.HADRON_TEST_HOLD_TOKEN?.trim();
-  const maxS = maxWaitSeconds(env.HADRON_TEST_HOLD_MAX_WAIT_S);
   const log = deps.log ?? ((l: string) => console.log(l));
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
 
-  const heldByOther = (): boolean => {
+  // Held: the file exists (whatever its content) and is not the holder's own token.
+  const isHeld = (): boolean => {
     const content = readHold(file);
     return content !== null && !(token && content === token);
   };
 
-  if (!heldByOther()) return;
+  if (!isHeld()) return;
+  const maxS = maxWaitSeconds(env.HADRON_TEST_HOLD_MAX_WAIT_S);
   const start = now();
+  const deadline = start + maxS * 1000;
+  let lastLog = start;
   log(`[test-hold] ${file} is held by another run; waiting (polls every ${HOLD_POLL_MS / 1000} s, gives up after ${maxS} s).`);
-  while (heldByOther()) {
-    if (now() - start >= maxS * 1000) {
+  while (isHeld()) {
+    const t = now();
+    if (t >= deadline) {
       throw new Error(
         `HADRON_TEST_HOLD_FILE ${file} was still held after ${maxS} s (HADRON_TEST_HOLD_MAX_WAIT_S); not starting the run.`,
       );
     }
-    await sleep(HOLD_POLL_MS);
+    if (t - lastLog >= HOLD_HEARTBEAT_MS) {
+      lastLog = t;
+      log(`[test-hold] still waiting on ${file} (${Math.round((t - start) / 1000)} s of ${maxS} s).`);
+    }
+    await sleep(Math.min(HOLD_POLL_MS, deadline - t));
   }
 }
