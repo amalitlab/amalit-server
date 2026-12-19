@@ -1,5 +1,5 @@
 /** #3696: remove retired SDL; remaining gates and retained storage stay intact. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { buildSchema, isObjectType, isInputObjectType, isEnumType, parse, validate } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -8,7 +8,6 @@ import { loadPendingReasons } from '../../../lib/tickers/checkPending.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 const F = (resolvers as any).WorkerWakeSettings;

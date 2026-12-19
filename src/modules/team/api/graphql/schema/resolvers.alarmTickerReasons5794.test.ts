@@ -19,9 +19,6 @@ import { teamChatMutations } from '../../../../platform/api/graphql/schema/resol
 import { mcpTickerInput } from '../../../mcp/tickerTools.js';
 import { ALARM_EVENT_TYPES } from '../../../../proj/lib/agentTasks/events.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
-
 const M = resolvers.Mutation as any;
 const F = resolvers as any;
 const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;

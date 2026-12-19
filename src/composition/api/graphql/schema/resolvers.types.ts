@@ -139,7 +139,7 @@ import { LIVE_ORG_MEMBERSHIP } from '../../../../modules/auth/lib/auth/liveOrgMe
 import { isSessionLive, loadLastEventBySession, sessionLapsesAt, sessionState, DEFAULT_SESSION_DORMANCY_DAYS } from '../../../../modules/platform/lib/sessionActivity.js';
 import type { SessionType } from '../../../../generated/prisma/index.js';
 import { hasBoundAppSession, strictSessionMemoryFilter } from '../../../../modules/platform/lib/auth/sessionPrivacy.js';
-import { projectSessionEventsFor } from '../../../../modules/analytics/api/graphql/schema/resolvers.usageProjection.js';
+import { projectSessionEventsFor } from '../../../../modules/core/api/graphql/schema/resolvers.usageProjection.js';
 import { effectiveMaxRevCount } from '../../../../modules/core/lib/platformRevCap.js';
 import { secretFields } from '../../../../modules/platform/api/graphql/schema/resolvers.secret.js';
 

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { getPrimaryAgentId } from '../../../lib/appAgent.js';
@@ -7,17 +7,9 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { randomBytes } from 'node:crypto';
 import { hashAppKey } from '../../../../auth/middleware/auth.js';
 import { resolveAuthContext } from '../../../lib/requestSessionBinding.js';
-import { attributedRequestActivity } from '../../../../analytics/lib/usageRecorder.js';
+import { attributedRequestActivity } from '../../../lib/requestActivity.js';
 import { runSessionReaper } from '../../../jobs/reapSessions.js';
 import { cleanupAnonymousMemories } from '../../../../core/jobs/cleanupAnonymousMemories.js';
-
-// Prevent git writes
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 // ---------------------------------------------------------------------------
 // Fixtures

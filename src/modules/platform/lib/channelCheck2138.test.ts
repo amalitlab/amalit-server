@@ -6,7 +6,6 @@ import { stampChannelCheck, stampTeamChannelChecks } from './channelReadState.js
 import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const id = (n: number) => n.toString(16).padStart(32, '0');
 const [org, agent, appA, appB, memA, memB, rootA, teamA, otherA, teamB, workerA, workerA2, workerB] =
   [1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map(id);

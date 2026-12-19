@@ -21,7 +21,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
  * Test harness: createTestableMcpServer drives the registered tool callbacks
  * without an HTTP transport, so this exercises the production closure.
  */
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../test/servedBootPrompt.js';
@@ -29,13 +29,6 @@ import { generateId } from '../../../shared/lib/id.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 const PORTAL = 'https://hadronmemory.com';
 

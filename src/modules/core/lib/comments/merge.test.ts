@@ -7,10 +7,6 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { mergeMemoryGraph } from '../../controller/operations/mergeMemories.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 let admin: { id: string };
 let orgId: string;
 let src: { id: string; urn: string };

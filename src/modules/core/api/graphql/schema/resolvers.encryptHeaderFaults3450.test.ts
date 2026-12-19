@@ -51,7 +51,6 @@ vi.mock('crypto', async (original) => {
     },
   };
 });
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 
 const dataKey = Buffer.alloc(32, 51).toString('base64');
 const SENTINEL = 'sentinel-passphrase-3450-do-not-log';

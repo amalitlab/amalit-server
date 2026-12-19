@@ -16,8 +16,6 @@ import { seedE2eStockAgents } from './e2eBootPrompt.js';
 import { E2E_SCRIPT_REFUSED_ENTRY, E2E_SCRIPT_REFUSED_RESULT, E2E_SCRIPT_WRITE_ENTRY, E2E_SCRIPT_WRITE_RESULT, e2eFlowNodeUrn, seedE2eScriptFlow } from './e2eScriptFlow.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 const M = resolvers.Mutation as any;
 const salt = generateId();
 const id = (name: string) => createHash('sha256').update(`${salt}:${name}`).digest('hex').slice(0, 32);

@@ -26,8 +26,6 @@ import { Client as PgClient } from 'pg';
 import { evaluateStalls, loadStallInputs, raiseStallAlarm, stallCandidates, STALL_EVENT_TYPE, STALL_WINDOW_DEFAULTS } from './stall.js';
 import { taskStallTick } from '../../jobs/taskStallEvaluator.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 const M = resolvers.Mutation as any;
 const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
 const at = (hhmm: string): Date => new Date(`2026-10-09T${hhmm}:00Z`);

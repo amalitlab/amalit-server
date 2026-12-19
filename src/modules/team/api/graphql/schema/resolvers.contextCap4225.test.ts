@@ -15,7 +15,6 @@ import { resolvers } from '../../../../../composition/api/graphql/schema/resolve
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { M, MIN, PROC, NEW_PROC, ctx, code, setUpResetFixture, type ResetFixture } from '../../../test/contextResetFixture.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 let F: ResetFixture;

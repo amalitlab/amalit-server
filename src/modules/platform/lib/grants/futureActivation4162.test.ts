@@ -4,7 +4,7 @@
  * The database guard stamps the database clock at activation, so no shipped path makes such a row; these rows are built unguarded to
  * pin the check itself (defence in depth), with a clock-now control beside each.
  */
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -15,7 +15,6 @@ import { upsertPlatformActions } from './actions.js';
 import { findAdmittingGrant } from './triggerGrant.js';
 import { hasUsableEditGrant, spendEditGrant } from './bootPromptGrant.js';
 import { coverableAction, findCoveringGrants } from './cover.js';
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 afterAll(async () => { await cleanDb(db); await dropTestActions(); });
 

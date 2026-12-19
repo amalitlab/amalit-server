@@ -4,7 +4,7 @@
  * limit resolves, the next unit over refuses. Also pins that the budgeted writer renders exactly
  * as `Mustache.render` does.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import Mustache from 'mustache';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -18,10 +18,6 @@ import {
   CONTENT_RESOLUTION_LIMIT_EXCEEDED, ContentResolutionLimitError, ResolutionBudget, setResolutionLimits,
   type ResolutionLimits,
 } from './resolutionBudget.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 let memoryId: string;
 let reader: { id: string };

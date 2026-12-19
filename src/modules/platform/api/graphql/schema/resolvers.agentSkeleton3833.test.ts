@@ -10,9 +10,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { AGENT_SKELETON, retrofitAgentSkeletons } from '../../../lib/agentSkeleton.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
-
 // #5390 added `conversations` and `prompts`.
 const LOCS = ['boot', 'boot:rules', 'processes', 'tasks', 'conversations', 'prompts'];
 let orgId: string;

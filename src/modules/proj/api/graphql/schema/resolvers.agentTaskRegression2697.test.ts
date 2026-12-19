@@ -9,8 +9,6 @@ import type { AuthContext } from '../../../../auth/middleware/auth.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 let userId: string, outsiderId: string, appId: string, otherAppId: string, keyId: string, otherKeyId: string;
 const at = (day: number) => new Date(`2026-01-${String(day).padStart(2, '0')}T00:00:00Z`);
 const userContext = (): Context => ({ db, userId, roles: ['READER'] });
