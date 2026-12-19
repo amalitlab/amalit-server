@@ -226,8 +226,21 @@ describe('#6560 (4) the completion is bound to the requester, the browser and th
 });
 
 describe('#6560 (5) a first passkey in its cooling-off window', () => {
-  it('stages, but completion is refused PASSKEY_COOLING_OFF and nothing changes', async () => {
+  it('#7225 BLIND P2-1: with every live passkey still cooling off, the door refuses PASSKEY_COOLING_OFF with its end and stages nothing', async () => {
     await db.$executeRaw`UPDATE passkey_credentials SET revoked_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') WHERE owner_id = ${holger}`;
+    await insertSoftPasskey(db, holger, softPasskey(), { rpId: RP, firstWindow: true });
+    const [{ ends }] = await db.$queryRaw<Array<{ ends: Date }>>`SELECT window_ends_at AS ends FROM passkey_credentials WHERE owner_id = ${holger} AND revoked_at IS NULL`;
+    for (const call of [
+      () => orgMutations.addOrgMember(undefined, { orgRef: orgId, userRef: ben, role: 'OWNER' }, me()),
+      () => createUserApiKeyDoor(me(), 'laptop'),
+    ]) {
+      expect((await refusal(call())).extensions).toEqual({ code: 'PASSKEY_COOLING_OFF', windowEndsAt: ends.toISOString() });
+    }
+    expect(await requests()).toEqual([]);
+    expect(await memberRole(ben)).toBeNull();
+  });
+
+  it('stages under a passkey past its window; a completion with one still cooling off is refused PASSKEY_COOLING_OFF and changes nothing', async () => {
     const fresh = softPasskey();
     await insertSoftPasskey(db, holger, fresh, { rpId: RP, firstWindow: true });
     const id = await staged(orgMutations.addOrgMember(undefined, { orgRef: orgId, userRef: ben, role: 'OWNER' }, me()));
@@ -235,6 +248,16 @@ describe('#6560 (5) a first passkey in its cooling-off window', () => {
     expect((await refusal(complete(id, p, fresh))).extensions).toMatchObject({ code: 'PASSKEY_COOLING_OFF', windowEndsAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) });
     expect(await memberRole(ben)).toBeNull();
     expect(await requests()).toEqual([{ id, state: 'open' }]);
+  });
+});
+
+describe('#7225 BLIND P2-3: deleteUser judges the sole-owner block before staging', () => {
+  it('the only OWNER of an organization with other members is refused SOLE_ORG_OWNER, before any passkey, with nothing staged', async () => {
+    await db.orgMember.create({ data: { id: generateId(), organizationId: orgId, userId: ben, role: 'READER' } });
+    const e = await refusal(orgMutations.deleteUser(undefined, {}, me()));
+    expect(e.extensions).toMatchObject({ code: 'SOLE_ORG_OWNER', organizations: [{ id: orgId, name: 'Q6560 Org' }] });
+    expect(await requests()).toEqual([]);
+    expect((await db.user.findUnique({ where: { id: holger } }))?.deletedAt).toBeNull();
   });
 });
 
