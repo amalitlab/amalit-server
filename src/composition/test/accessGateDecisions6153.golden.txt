@@ -870,7 +870,7 @@ padmin | app:worker:app1 | mR=Y mRx=Y mW=Y mF=Y mL=Y gN=Y gL=Y gRec=Y gW=W gWp=W
 padmin | g:o1 | mR=Y mRx=Y mW=Y mF=Y mL=Y gN=Y gL=Y gRec=Y gW=W gWp=W gM=M eA=rwmd mWd=Y mWo=Y gWd=W mB=-- gB=-- gML=- gRecL=Y
 padmin | g:o1:in-app1 | mR=Y mRx=Y mW=Y mF=Y mL=Y gN=Y gL=Y gRec=Y gW=W gWp=W gM=M eA=rwmd mWd=Y mWo=Y gWd=W mB=-- gB=-- gML=- gRecL=Y
 padmin | install:app1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=Y gW=FORBIDDEN gWp=W gM=M eA=-w-d mWd=- mWo=- gWd=FORBIDDEN mB=-- gB=-- gML=Y gRecL=Y
-padmin | k:o1:deleted | mR=Y mRx=Y mW=Y mF=Y mL=- gN=- gL=- gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=M eA=NOT_FOUND mWd=Y mWo=Y gWd=FORBIDDEN mB=-- gB=-- gML=- gRecL=Y
+padmin | k:o1:deleted | mR=Y mRx=Y mW=- mF=Y mL=- gN=- gL=- gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=M eA=NOT_FOUND mWd=- mWo=- gWd=FORBIDDEN mB=-- gB=-- gML=- gRecL=Y
 padmin | k:o1:holding | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND mWd=- mWo=- gWd=FORBIDDEN mB=-- gB=-- gML=- gRecL=-
 padmin | k:o1:in-app-gone | mR=Y mRx=Y mW=Y mF=Y mL=Y gN=Y gL=Y gRec=Y gW=W gWp=W gM=M eA=rwmd mWd=Y mWo=Y gWd=W mB=-- gB=-- gML=- gRecL=Y
 padmin | k:o1:in-app1 | mR=Y mRx=Y mW=Y mF=Y mL=Y gN=Y gL=Y gRec=Y gW=W gWp=W gM=M eA=rwmd mWd=Y mWo=Y gWd=W mB=-- gB=-- gML=- gRecL=Y
