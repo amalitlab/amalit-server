@@ -836,6 +836,15 @@ export const authTypeDefs = `#graphql
     User row itself is kept for audit/billing FK integrity but scrubbed
     (identity fields nulled, handle replaced with a random deleted-...
     value) and soft-deleted; a deleted account can no longer authenticate.
+
+    Passkey confirmation (#6560, hrn:node:hadronmemory.com:specs:cor:aut:040): where passkey signing and registration
+    are both on, the deletion is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED
+    with extensions.requestId and extensions.ceremonyUrl, a server page link to copy verbatim; the act happens only when
+    they complete that page with their own passkey, and nothing else changes. A person with no registered passkey is
+    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key, a run or an impersonated session gets
+    PASSKEY_CONFIRMATION_REQUIRED with no request; neither stages anything. More than five open requests of one person
+    are refused ACT_CONFIRMATION_LIMIT.
+    The sole-owner block is judged again when the page completes.
     """
     deleteUser(userRef: ID, reason: String): Boolean!
     # Organization management
@@ -884,6 +893,14 @@ export const authTypeDefs = `#graphql
     Limits (#2984): expiresInDays is a whole number from 1 to 10 and maxActivations from 2 to 1000; omitted or
     null means 10 days and two activations (Holger V49). 0, negatives, an explicit 1 for maxActivations and larger values are refused as BAD_USER_INPUT
     (hrn:node:hadronmemory.com:specs:cor:api:260:01), judged after the org-admin gate.
+
+    Passkey confirmation (#6560, hrn:node:hadronmemory.com:specs:cor:aut:040): where passkey signing and registration
+    are both on, an invitation with memberRole OWNER is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED
+    with extensions.requestId and extensions.ceremonyUrl, a server page link to copy verbatim; the act happens only when
+    they complete that page with their own passkey, and nothing else changes. A person with no registered passkey is
+    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key, a run or an impersonated session gets
+    PASSKEY_CONFIRMATION_REQUIRED with no request; neither stages anything. More than five open requests of one person
+    are refused ACT_CONFIRMATION_LIMIT.
     """
     createUserInvitation(orgRef: ID!, memberRole: Role!, name: String, email: String, githubUsername: String, maxActivations: Int, expiresInDays: Int): UserInvitation!
     """
@@ -907,6 +924,14 @@ export const authTypeDefs = `#graphql
     # survivors resolve id / slug / URN (user: id / email / handle / URN).
     """
     orgRef and userRef accept what their argument descriptions list: an id, a slug or URN, and for a user also an email or handle. A user who is already a live member is refused with CONFLICT.
+
+    Passkey confirmation (#6560, hrn:node:hadronmemory.com:specs:cor:aut:040): where passkey signing and registration
+    are both on, adding a member with role OWNER is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED
+    with extensions.requestId and extensions.ceremonyUrl, a server page link to copy verbatim; the act happens only when
+    they complete that page with their own passkey, and nothing else changes. A person with no registered passkey is
+    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key, a run or an impersonated session gets
+    PASSKEY_CONFIRMATION_REQUIRED with no request; neither stages anything. More than five open requests of one person
+    are refused ACT_CONFIRMATION_LIMIT.
     """
     addOrgMember(
       "#764 — the organization as an id / slug / hrn:org:<slug> URN."
@@ -917,6 +942,14 @@ export const authTypeDefs = `#graphql
     ): OrgMember!
     """
     orgRef and userRef accept what their argument descriptions list: an id, a slug or URN, and for a user also an email or handle. Refused with NOT_FOUND when the user is not a live member, and with CONFLICT when it would demote the organization's last live owner.
+
+    Passkey confirmation (#6560, hrn:node:hadronmemory.com:specs:cor:aut:040): where passkey signing and registration
+    are both on, making a member who is not an owner an OWNER is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED
+    with extensions.requestId and extensions.ceremonyUrl, a server page link to copy verbatim; the act happens only when
+    they complete that page with their own passkey, and nothing else changes. A person with no registered passkey is
+    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key, a run or an impersonated session gets
+    PASSKEY_CONFIRMATION_REQUIRED with no request; neither stages anything. More than five open requests of one person
+    are refused ACT_CONFIRMATION_LIMIT.
     """
     updateOrgMember(
       "#764 — the organization as an id / slug / hrn:org:<slug> URN."

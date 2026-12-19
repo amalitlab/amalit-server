@@ -1306,5 +1306,14 @@ BEGIN
     WHERE n.node_type = 'chat-message' AND n.message_channel_id IS NOT NULL AND n.seq IS NOT NULL AND n.deleted_at IS NULL;
 END $mention_key_refill$;
 
+-- #6560 (cor:aut:040, cor:sec:070:02): the shape of a staged passkey-confirmed act; the same CHECK as migration
+-- 20261219030000_act_confirmation_requests.
+ALTER TABLE "act_confirmation_requests" DROP CONSTRAINT IF EXISTS "chk_act_confirmation_request_shape";
+ALTER TABLE "act_confirmation_requests" ADD CONSTRAINT "chk_act_confirmation_request_shape" CHECK (
+  "act" IN ('API_KEY_MINT', 'ACCOUNT_DELETE', 'OWNER_GRANT')
+  AND "state" IN ('open', 'completed')
+  AND (("state" = 'open') = ("ended_at" IS NULL))
+);
+
 -- #5096: pin every guard function's search path; LAST, after every file above that (re)creates a function.
 \ir guard-search-path-invariants.sql
