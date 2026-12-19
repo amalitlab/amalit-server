@@ -2283,6 +2283,7 @@ function escapeHashInterruptedListFence(text: string): string {
     i -= 1;
   }
   if (i < 0) return text;
+  // k >= 1 here: a hash line and an item line sit above the opener, so the opener is never line 0.
   const start = lines.slice(0, k).join('\n').length + 1;
   const at = start + fence[1]!.length;
   const above = text.slice(0, start - 1);
@@ -2295,7 +2296,11 @@ function escapeHashInterruptedListFence(text: string): string {
 
 /** #6580 — the fence line #6204's escape reads: two or three spaces, a run, and at most a short word or two of info string. */
 const HASH_FENCE_OPENER = /^( {2,3})(`{3,}|~{3,})([ \t]*[A-Za-z0-9_+.-]{0,40}[ \t]*)\r?$/;
-/** #6580 — a line of prose after the opener: it starts with a letter and holds none of the characters that start or change a block or an inline. */
+/**
+ * #6580 — a line of prose after the opener: it starts with a letter and holds none of the characters that start or change a block or an inline.
+ * Deliberately narrow and fail-open: ASCII letters only, at most 200 characters, and no blank line; anything else leaves the body as authored (the
+ * anchor may then still be lost, as before). `:` and `/` stay in the set; a bare URL is no live link in the readers this module covers.
+ */
 const HASH_FENCE_PROSE = /^ {0,3}[A-Za-z][A-Za-z0-9 .,;:'"()=+/-]{0,200}\r?$/;
 /** #6580 — a list item's marker line. */
 const HASH_FENCE_ITEM = /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+[^ \t\r]/;

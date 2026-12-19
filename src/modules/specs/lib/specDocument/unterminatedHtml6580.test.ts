@@ -80,18 +80,28 @@ describe('#6580 open outer fence above a #6204 shape', () => {
 });
 
 describe('#6580 shapes that stay as they were', () => {
+  // Each is no #6204 shape, so the fence is closed (never escaped) exactly as before: the body plus one bare closer.
   it.each([
     // A real heading is #6204's own guard.
     '- a\n##\n  ~~~',
-    // A list line that is no item above the hash line.
+    // No list line above the hash line.
     'a\n#x\n  ~~~',
     // A blank line ends the item: the hash line is no continuation.
     '- a\n\nb\n#x\n  ~~~',
-    // A fence line inside an open fence is code.
+    // The outer fence is closed above, so the later lines are no code of it.
     '```\nx\n```\n- a\n#x\n  ~~~js\n```',
-  ])('leaves %j alone or serves every reader', body => {
-    const out = neutraliseBodyEnd(body);
-    expect(losers(out).filter(name => !losers(body).includes(name))).toEqual([]);
+  ])('only closes %j', body => {
+    expect(neutraliseBodyEnd(body)).toBe(`${body}\n~~~`);
+    // The closer is the old behaviour, so no reader is worse off (the last shape still loses the anchor in two readers, as on main).
+    expect(losers(neutraliseBodyEnd(body)).filter(name => !losers(body).includes(name))).toEqual([]);
+  });
+  // Lines after the opener that could start a block or an inline are not prose: nothing is escaped.
+  it.each(['- a\n#x\n  ~~~\n<!-- x', '- a\n#x\n  ~~~\n*b', '- a\n#x\n  ~~~\n\nprose', '- a\n#x\n  ~~~\n1. b'])('leaves %j as authored', body => {
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+  it('escapes the opener of a CRLF body too', () => {
+    const body = '- a\r\n#x\r\n  ~~~js\r\ncode';
+    expect(neutraliseBodyEnd(body)).toBe(body.replace('~~~', '&#126;&#126;&#126;'));
   });
   it('leaves an in-item fence that keeps the anchor byte for byte', () => {
     for (const body of ['- a\nb\n  ~~~', '- a\n  b\n  ~~~js', '- a\n  ~~~\ncode']) {
