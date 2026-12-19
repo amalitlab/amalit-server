@@ -115,8 +115,9 @@ async function resolveDestination(ctx: Context, input: TransferInput, source: Me
  * like the other refusals about who may move a memory; the caller has passed the source gate, so the message gives nothing away.
  */
 async function refuseSelfAdmission(ctx: Context, input: TransferInput, source: Memory, destination: Destination): Promise<void> {
-  // The first two returns are defence in depth: every caller without the platform role, and a strict owner, already passed the source
-  // gate on a claim of their own, and the owner and organization branches below would return for them too (#7046 seats, local F1, second F1).
+  // The platform-role return is defence in depth: a caller without the platform role already passed the source gate on a claim of their
+  // own. The strict-owner return is NOT redundant: a personal or private memory anchored in an organization has no `ownerUserId`, so
+  // without it the organization branch below would judge its own owner (#7046 seats; pinned).
   if (!isPlatformAdmin(ctx) || !ctx.userId) return;
   if (source.userId !== null) return; // strict owner: the source gate already admitted only the owner, in their own right
   if (source.ownerUserId !== null) {

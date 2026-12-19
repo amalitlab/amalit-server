@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { generateId } from '../../shared/lib/id.js';
 import { cleanDb } from '../../shared/test/helpers.js';
@@ -130,6 +130,37 @@ describe('a person with a claim of their own is judged as today', () => {
     await db.user.update({ where: { id: pat.id }, data: { roles: ['ADMIN'] } });
     await db.orgMember.updateMany({ where: { organizationId: beta.id, userId: pat.id }, data: { deletedAt: new Date() } });
     const r = await resolvers.Mutation.transferMemoryOwnership(null, { memoryRef: k.id, orgRef: beta.id, targetClass: 'knowledge' } as never, as(pat.id, ['ADMIN']));
+    expect(r).toMatchObject({ applied: true });
+  });
+});
+
+describe('the check is asked again inside the transaction, and a strict owner keeps their own claim', () => {
+  it('a membership added after the first check refuses the apply', async () => {
+    await db.user.update({ where: { id: pat.id }, data: { roles: ['ADMIN'] } });
+    const real = db.orgMember.findFirst.bind(db.orgMember);
+    let added = false;
+    const spy = vi.spyOn(db.orgMember, 'findFirst').mockImplementation((async (args: { where?: { organizationId?: string } }) => {
+      const found = await real(args as never);
+      if (!added && args?.where?.organizationId === gamma.id) {
+        added = true;
+        await db.orgMember.create({ data: { organizationId: gamma.id, userId: pat.id, role: 'CONTRIBUTOR' } });
+      }
+      return found;
+    }) as never);
+    try {
+      const before = await snapshot(k.id);
+      await expect(resolvers.Mutation.transferMemoryOwnership(null, { memoryRef: k.id, orgRef: gamma.id, targetClass: 'knowledge' } as never, as(pat.id, ['ADMIN']))).rejects.toMatchObject(REFUSED);
+      expect(added).toBe(true);
+      expect(await snapshot(k.id)).toEqual(before);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("a platform admin moves their own personal memory (anchored in Acme, no ownerUserId) to an organization they belong to", async () => {
+    await db.user.update({ where: { id: pat.id }, data: { roles: ['ADMIN'] } });
+    const mine = await mk({ urn: 'pat7046:mine', userId: pat.id, organizationId: acme.id, class: 'personal', visibility: null });
+    const r = await resolvers.Mutation.transferMemoryOwnership(null, { memoryRef: mine.id, orgRef: beta.id, targetClass: 'knowledge' } as never, as(pat.id, ['ADMIN']));
     expect(r).toMatchObject({ applied: true });
   });
 });
