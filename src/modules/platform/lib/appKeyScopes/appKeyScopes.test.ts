@@ -8,6 +8,7 @@ import { GraphQLError } from 'graphql';
 import { readFileSync } from 'node:fs';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
+import { pinClockToUtcMidday } from '../../../../shared/test/pinUtcMidday.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { ensureChannelWithRoot } from '../channels.js';
 import { appendChatMessage } from '../chatRoot.js';
@@ -19,6 +20,9 @@ import { resolveAuthContext } from '../requestSessionBinding.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { emptyActor, requestActorStorage } from '../../../../shared/lib/requestActor.js';
 import { randomBytes } from 'node:crypto';
+
+// #7013: the daily buckets this file asserts on roll at 00:00 UTC; keep the run away from it.
+pinClockToUtcMidday();
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
