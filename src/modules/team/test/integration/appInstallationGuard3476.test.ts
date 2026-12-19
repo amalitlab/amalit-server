@@ -1,12 +1,12 @@
 /** #3476: discriminate the retained g3/c5/c11 guards without their callers' earlier fences. */
 import { beforeEach, expect, it } from 'vitest';
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAgentImport, createDbAgentOrgGrant } from '../../../shared/test/helpers.js';
-import { generateId } from '../../../shared/lib/id.js';
-import { listAppInstallations } from './appInstallations.js';
-import { compileChain } from './effectiveSystemMemory.js';
-import { instantiateAgentTickerTemplates } from '../../team/lib/tickers/agentTickerTemplates.js';
-import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb, createDbAgentImport, createDbAgentOrgGrant } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { listAppInstallations } from '../../../platform/lib/appInstallations.js';
+import { compileChain } from '../../../platform/lib/effectiveSystemMemory.js';
+import { instantiateAgentTickerTemplates } from '../../lib/tickers/agentTickerTemplates.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 
 beforeEach(() => cleanDb(db));
 async function fixture(kind: 'ROW' | 'DERIVED') {

@@ -8,14 +8,14 @@
  * (no asset id), none for a refusal, a no-op toggle or a direct person.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { requestActorStorage } from '../../../../../shared/lib/requestActor.js';
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
-import { wakeStampsFor } from '../../../../team/lib/tickers/postStamp.js';
-import { SHAPE_HADRON_SET_ASSET_PUBLIC_LINK } from '../../../../../composition/mcp/assetTools.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { requestActorStorage } from '../../../../shared/lib/requestActor.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
+import { wakeStampsFor } from '../../lib/tickers/postStamp.js';
+import { SHAPE_HADRON_SET_ASSET_PUBLIC_LINK } from '../../../../composition/mcp/assetTools.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;
 const AppFields = resolvers.App as any;

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { requireAppActionCode } from '../../../team/lib/actionRegister/appCode.js';
+import { requireAppActionCode } from '../../lib/actionRegister/appCode.js';
 
 const migration = () => readFileSync(new URL('../../../../../prisma/migrations/20261104180000_app_action_event_codes/migration.sql', import.meta.url), 'utf8');
 const previous = readFileSync(new URL('../../../../../prisma/migrations/20261012020000_agent_task_backlog_status/migration.sql', import.meta.url), 'utf8');

@@ -1,4 +1,4 @@
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 /**
  * #1937 — `startSession`'s id/URN worker ref is not an existence oracle across tenants (the #1742 class).
  *
@@ -18,16 +18,16 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import { GraphQLError } from 'graphql';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { APP_KEY_PREFIX, hashAppKey } from '../../../../auth/middleware/auth.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
-import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
-import { LAUNCH_GRANT_PREFIX } from '../../../../team/lib/hostOperations/launch.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { joinHostForKey } from '../../../../team/test/agentTeamHost.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { APP_KEY_PREFIX, hashAppKey } from '../../../auth/middleware/auth.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { serveEveryAgent } from '../../../platform/test/servedBootPrompt.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { composeWorkerUrn } from '../../../../shared/lib/entityRef/workerUrn.js';
+import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
+import { LAUNCH_GRANT_PREFIX } from '../../lib/hostOperations/launch.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { joinHostForKey } from '../agentTeamHost.js';
 
 const M = resolvers.Mutation as any;
 const ctx = (userId?: string, appId?: string): Context => ({ db, userId, appId, roles: ['READER'] }) as Context;

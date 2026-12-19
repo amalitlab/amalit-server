@@ -4,8 +4,8 @@
  * and the wake and batch signers sign under `workerProofSecret()` (not `JWT_SECRET` directly).
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { workerProofSecret } from './ownWorkerSessions.js';
-import { signWakeProof, verifyWakeProof, signBatchProof, verifyBatchProof, batchKeyOf, type WakeProof, type BatchProof } from '../../team/lib/tickers/wakeProof.js';
+import { workerProofSecret } from '../../../platform/lib/ownWorkerSessions.js';
+import { signWakeProof, verifyWakeProof, signBatchProof, verifyBatchProof, batchKeyOf, type WakeProof, type BatchProof } from '../../lib/tickers/wakeProof.js';
 
 const NEW = 'WORKER_PROOF_TOKEN_SECRET';
 const OLD = 'TEAM_ATTENTION_TOKEN_SECRET';

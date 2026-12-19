@@ -1,11 +1,11 @@
 /** S12: explicit reporting choice, legacy omission, and permanent-mint atomicity. */
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { serveEveryAgent } from '../../../platform/test/servedBootPrompt.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -80,10 +80,10 @@ describe('S12 cast choice', () => {
 
 // Executable schema pins distinguish omitted variables from explicit literal nulls.
 import { ApolloServer } from '@apollo/server';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
-import { writeReportsTo } from '../../../lib/workerReportsTo.js';
-import { eventActor } from '../../../../proj/lib/agentTasks/events.js';
+import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { formatGraphQLError } from '../../../core/api/graphql/formatError.js';
+import { writeReportsTo } from '../../../platform/lib/workerReportsTo.js';
+import { eventActor } from '../../../proj/lib/agentTasks/events.js';
 import { readFileSync } from 'node:fs';
 const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
 async function wire(operation: 'castWorker' | 'castWorkerPreview', choice: Record<string, unknown>, literal = '') {
@@ -217,8 +217,8 @@ describe('S12 DARK boundary and atomic S8 join', () => {
   });
 });
 
-import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
-import { observeTransactionBackend, waitForAdvisoryWaiter } from '../../../../../shared/test/advisoryWaiter.js';
+import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js';
+import { observeTransactionBackend, waitForAdvisoryWaiter } from '../../../../shared/test/advisoryWaiter.js';
 
 describe('S12 deciding transaction fences', () => {
   it('a revocation winning the authority anchor causes fresh refusal with no mint', async () => {
@@ -277,7 +277,7 @@ describe('S12 deciding transaction fences', () => {
   });
   it('shared reporting graph is never upgraded after the new Worker exists', async () => {
     // Hold exclusive graph; the cast must wait before inserting the worker.
-    const { lockAppReportsTo } = await import('../../../lib/workerReportsTo.js');
+    const { lockAppReportsTo } = await import('../../../platform/lib/workerReportsTo.js');
     let release!: () => void; let ready!: () => void;
     const held = new Promise<void>(r => { release = r; }); const started = new Promise<void>(r => { ready = r; });
     const holder = db.$transaction(async tx => { await lockAppReportsTo(tx, app.id); ready(); await held; }, { timeout: 30000 });
@@ -323,7 +323,7 @@ it('round-trips roster placement and masks it under the shared working-state gat
   const roster = await Q.teamRoster({}, { appRef: app.id }, ctx());
   expect(roster.workers.find((w: any) => w.workerId === none.id).teamPlacement).toBe('NO_TEAM');
   expect(roster.workers.find((w: any) => w.workerId === unset.id).teamPlacement).toBe('UNSET');
-  const gate = await import('./resolvers.worker.js');
+  const gate = await import('../../../platform/api/graphql/schema/resolvers.worker.js');
   const spy = vi.spyOn(gate, 'maySeeWorkerInternals').mockResolvedValue(false);
   try {
     const masked = await Q.teamRoster({}, { appRef: app.id }, ctx());
@@ -386,8 +386,8 @@ describe('S12 head casts while standby is inert (Ada36559)', () => {
 });
 
 it('a head cast enters existing S6 team stop coverage atomically', async () => {
-  const { lockStopFence } = await import('../../../../team/lib/stopSignals/state.js');
-  const { setStopSignal } = await import('../../../../team/lib/stopSignals/lifecycle.js');
+  const { lockStopFence } = await import('../../lib/stopSignals/state.js');
+  const { setStopSignal } = await import('../../lib/stopSignals/lifecycle.js');
   const head = await M.castWorker({}, args({ name: 'Head' }), ctx());
   const signal = await db.$transaction(async tx => {
     await lockStopFence(tx, app.id, 'exclusive');
@@ -406,8 +406,8 @@ it('returns selected head identity through GraphQL', async () => {
 });
 
 it('a late template failure rolls back reporting and S6 coverage/notices together', async () => {
-  const { lockStopFence } = await import('../../../../team/lib/stopSignals/state.js');
-  const { setStopSignal } = await import('../../../../team/lib/stopSignals/lifecycle.js');
+  const { lockStopFence } = await import('../../lib/stopSignals/state.js');
+  const { setStopSignal } = await import('../../lib/stopSignals/lifecycle.js');
   const head = await M.castWorker({}, args({ name: 'Head' }), ctx());
   await db.$transaction(async tx => {
     await lockStopFence(tx, app.id, 'exclusive');
@@ -621,8 +621,8 @@ it('the worker read distinguishes stored NO_TEAM from legacy UNSET', async () =>
   expect(await W.teamPlacement(await row(legacy.id), {}, ctx())).toBe('UNSET');
 });
 
-import { lockStopFence } from '../../../../team/lib/stopSignals/state.js';
-import { advisoryWaiterPresent } from '../../../../../shared/test/advisoryWaiter.js';
+import { lockStopFence } from '../../lib/stopSignals/state.js';
+import { advisoryWaiterPresent } from '../../../../shared/test/advisoryWaiter.js';
 for (const choice of [{}, { noTeam: true }]) {
   it(`a cast without a reporting head does not wait for an unrelated stop fence: ${JSON.stringify(choice)}`, async () => {
     let release!: () => void; let ready!: () => void;

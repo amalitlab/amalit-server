@@ -1,4 +1,4 @@
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 /**
  * #2138 §3.4 — the worker check status on the surfaces that read it: the team
  * roster and the single-worker read on GraphQL, and hadron_team_roster,
@@ -11,15 +11,15 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { ensureChannelWithRoot } from '../../../lib/channels.js';
-import { loadPendingReasons } from '../../../../team/lib/tickers/checkPending.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import type { AuthContext } from '../../../../auth/middleware/auth.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { ensureChannelWithRoot } from '../../../platform/lib/channels.js';
+import { loadPendingReasons } from '../../lib/tickers/checkPending.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import type { AuthContext } from '../../../auth/middleware/auth.js';
 
-vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const Q = resolvers.Query as any;
 const F = resolvers as any;

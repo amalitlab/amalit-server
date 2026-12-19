@@ -7,22 +7,22 @@
  * Agent's rule is still inherited, where a base's boot prompt itself never is.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppAgent } from '../../../../../shared/test/helpers.js';
-import { createDbAppWithKey } from '../../../test/appWithKey.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { runAsActor } from '../../../../../shared/lib/requestActor.js';
-import { withCompileWrite } from '../../../lib/bootPrompt.js';
-import { loadBootPromptPointerOwner, validateBootPromptPointer } from '../../../lib/bootPromptPointer.js';
-import { findEffectiveNodeIdByLoc } from '../../../lib/effectiveSystemMemory.js';
-import { inheritable } from '../../../../team/lib/actionRegister/lookup.js';
-import { lintSourceWarnings } from '../../../lib/bootPromptLint.js';
-import { sourceForCompile } from '../../../lib/bootCompile/sourceForCompile.js';
-import { approveNodeInTransaction } from '../../../../core/lib/nodeApproval.js';
-import { nodeApprovalJudges } from '../../../lib/nodeApprovalJudges.js';
-import { compileBootPrompt, type CompileTargetInput } from './compileBootPrompt.js';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb, createDbAppAgent } from '../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../platform/test/appWithKey.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { runAsActor } from '../../../../shared/lib/requestActor.js';
+import { withCompileWrite } from '../../../platform/lib/bootPrompt.js';
+import { loadBootPromptPointerOwner, validateBootPromptPointer } from '../../../platform/lib/bootPromptPointer.js';
+import { findEffectiveNodeIdByLoc } from '../../../platform/lib/effectiveSystemMemory.js';
+import { inheritable } from '../../lib/actionRegister/lookup.js';
+import { lintSourceWarnings } from '../../../platform/lib/bootPromptLint.js';
+import { sourceForCompile } from '../../../platform/lib/bootCompile/sourceForCompile.js';
+import { approveNodeInTransaction } from '../../../core/lib/nodeApproval.js';
+import { nodeApprovalJudges } from '../../../platform/lib/nodeApprovalJudges.js';
+import { compileBootPrompt, type CompileTargetInput } from '../../../platform/api/graphql/schema/compileBootPrompt.js';
+import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 
 const COMPILED = 'prompt.boot.compiled';
 const SOURCE = 'prompt.boot.source';
@@ -189,7 +189,7 @@ describe('#5453 Ask 4: a rule is a first-class member of the family', () => {
     const f = await fixture();
     await put(f.agentMem.id, 'boot:rules:inc', 'INCLUDED {{greeting}}');
     await put(f.agentMem.id, 'boot:rules:core', 'You are {{worker.name}}. [{{> boot:rules:inc}}]', { nodeType: 'system', role: RULE, data: { worker: { name: 'DATA' } } });
-    const mcp = (await import('../../../../../composition/mcp/server.js')).createTestableMcpServer({ userId: f.admin.id, roles: [], clientId: `user:${f.admin.id}` });
+    const mcp = (await import('../../../../composition/mcp/server.js')).createTestableMcpServer({ userId: f.admin.id, roles: [], clientId: `user:${f.admin.id}` });
     const text = await mcp.callToolText('hadron_get_node', { urn: 'hrn:node:r5453-org:agent-sys:boot:rules:core' });
     expect(text).toContain('You are {{worker.name}}. [INCLUDED {{greeting}}]');
   });
