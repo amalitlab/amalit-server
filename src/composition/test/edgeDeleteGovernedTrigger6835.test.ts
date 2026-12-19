@@ -27,15 +27,16 @@ const REMOVED_WITH_COMMENT = /governed comment edge .* is removed only with its 
 
 /** Scans (sequential and index) of `nodes` and `memories` made by this transaction so far. */
 const scans = async (tx: { $queryRawUnsafe: <T>(q: string) => Promise<T> }) =>
-  (await tx.$queryRawUnsafe<{ n: bigint; m: bigint }[]>(
-    `SELECT coalesce(sum(seq_scan + idx_scan) FILTER (WHERE relname = 'nodes'), 0) AS n,
-            coalesce(sum(seq_scan + idx_scan) FILTER (WHERE relname = 'memories'), 0) AS m
-       FROM pg_stat_xact_user_tables WHERE relname IN ('nodes', 'memories')`,
+  (await tx.$queryRawUnsafe<{ n: number; m: number }[]>(
+    `SELECT coalesce(sum(seq_scan + idx_scan) FILTER (WHERE relname = 'nodes'), 0)::int AS n,
+            coalesce(sum(seq_scan + idx_scan) FILTER (WHERE relname = 'memories'), 0)::int AS m
+       FROM pg_stat_xact_user_tables WHERE schemaname = current_schema() AND relname IN ('nodes', 'memories')`,
   ))[0];
 
 /**
  * Run `work` in a transaction that is rolled back, with the node-mark delete trigger off: it reads `nodes` for its own purpose on
  * every edge delete (2 scans a row), which would hide what this pin is about, the governed-comment trigger's own lookups.
+ * The ALTER takes a table lock until the rollback; each test file runs against its own database clone, so no other writer waits on it.
  */
 async function measured(work: (tx: Parameters<Parameters<typeof db.$transaction>[0]>[0]) => Promise<void>) {
   const result = { nodes: 0, memories: 0 };
@@ -45,8 +46,8 @@ async function measured(work: (tx: Parameters<Parameters<typeof db.$transaction>
     const before = await scans(tx);
     await work(tx);
     const after = await scans(tx);
-    result.nodes = Number(after.n - before.n);
-    result.memories = Number(after.m - before.m);
+    result.nodes = after.n - before.n;
+    result.memories = after.m - before.m;
     throw rollback;
   }).catch((e) => { if (e !== rollback) throw e; });
   return result;
@@ -72,6 +73,7 @@ describe('an edge that is not a comment edge is deleted without reading nodes or
     expect(await scansOfDeleting(edge.id)).toEqual({ nodes: 0, memories: 0 });
   });
 
+  // Passes on main too (the plan there skips the lookups for this kind); it holds the table row above for INCLUDE.
   it('an INCLUDE edge', async () => {
     const a = await node('a'); const b = await node('b');
     const edge = await db.edge.create({ data: { id: generateId(), memoryId: memory.id, sourceId: a.id, targetId: b.id, loc: 'inc:a-b', name: 'includes', governedKind: 'INCLUDE' } });
@@ -117,15 +119,13 @@ describe('a comment edge keeps its rule (cor:dmo:110:04)', () => {
     expect(await db.edge.count({ where: { sourceId: root.id } })).toBe(0);
   });
 
-  it('a comment edge whose memory is gone is deleted with it (a memory purge)', async () => {
+  it('a comment edge goes with its memory: a memory purge deletes it (the memory row is already gone when the trigger runs)', async () => {
     const target = await node('t');
     const c = await M.createComment(null, { targetRef: target.id, body: 'hi' }, as());
     expect(await db.edge.count({ where: { sourceId: c.id } })).toBe(1);
-    await db.$executeRawUnsafe(`DELETE FROM memories WHERE id = $1`, memory.id).catch(async () => {
-      // A memory with rows pointing at it cannot be deleted in one statement here; clear the rows the way a purge does first.
-      await db.$executeRawUnsafe(`DELETE FROM edges WHERE memory_id = $1 AND governed_kind IS NULL`, memory.id);
-      throw new Error('memory delete needs its dependants cleared: adjust this pin to the purge path');
-    });
-    expect(await db.edge.count({ where: { sourceId: c.id } })).toBe(0);
+    // The purge path itself: one DELETE of the memory row, whose foreign keys remove the nodes and edges.
+    await db.$executeRawUnsafe(`DELETE FROM memories WHERE id = $1`, memory.id);
+    expect(await db.edge.count({ where: { memoryId: memory.id } })).toBe(0);
+    expect(await db.node.count({ where: { memoryId: memory.id } })).toBe(0);
   });
 });

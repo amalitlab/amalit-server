@@ -66,6 +66,7 @@ describe('prisma/comment-invariants.sql', () => {
     expect(newest).toMatch(/_edge_delete_governed_lookups$/);
     const functionOf = (sql: string) => {
       const start = sql.indexOf('CREATE OR REPLACE FUNCTION hadron_edges_governed_immutable()');
+      expect(start, 'the governed-edge function must be in the file').toBeGreaterThanOrEqual(0);
       return sql.slice(start, sql.indexOf('END $$;', start) + 'END $$;'.length);
     };
     const withoutSetClause = (sql: string) => sql.replace('LANGUAGE plpgsql SET search_path = public, pg_temp AS $$', () => 'LANGUAGE plpgsql AS $$');
@@ -73,8 +74,13 @@ describe('prisma/comment-invariants.sql', () => {
     // Past its header, the rest of the file is exactly what #6254's migration copied: only that function differs from it.
     const lastWhole = carriers.filter((d) => /_drop_node_mint_columns$/.test(d)).at(-1)!;
     const copied = read(`../../../../../prisma/migrations/${lastWhole}/migration.sql`);
+    // A change to any OTHER function in the file fails this on purpose: it needs its own carrier migration and an edit here.
     // (The header comment names the carrying migrations and grows with each one; the statements start at the first rule.)
-    const statements = (sql: string) => sql.slice(sql.indexOf('-- A comment is never approved'));
+    const statements = (sql: string) => {
+      const from = sql.indexOf('-- A comment is never approved');
+      expect(from, 'the first rule of the file moved: update this marker').toBeGreaterThanOrEqual(0);
+      return sql.slice(from);
+    };
     expect(copied).toContain(statements(invariants).replace(functionOf(invariants), () => functionOf(copied)));
     expect(read('../../../../../prisma/post-push.sql')).toContain('\\ir comment-invariants.sql');
   });
