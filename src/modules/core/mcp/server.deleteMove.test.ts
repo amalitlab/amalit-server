@@ -21,7 +21,7 @@
  * an HTTP transport.
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { readFileSync } from 'fs';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
@@ -32,13 +32,6 @@ import { generateId } from '../../../shared/lib/id.js';
 import { deriveEdgeLoc } from '../lib/edgeLoc.js';
 import { lockLiveEdgeEndpoints } from '../lib/edgeEndpointLock.js';
 import { revisionStateHashRefreshMarker } from '../lib/nodeRevisionSnapshot.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 interface Fixture {
   admin: { id: string };

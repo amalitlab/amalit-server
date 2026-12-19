@@ -11,7 +11,6 @@ import { hadronFindNodes } from './memorySearchTools.js';
 import { hadronReadNode } from './nodeTools.js';
 import type { RunToolContext } from './types.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 // The map the tool calls (core's own, #6877): a stand-in for the engine goes on it, not on the composed map.
 const Q = nodeQueries as unknown as { findNodes: (...args: any[]) => Promise<any> };

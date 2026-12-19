@@ -1,12 +1,11 @@
 /** #2654 (ruling 0269, cor:agt:050:14 "Overdue, the list filter"): the overdue listing also covers a passed finish-by. */
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { isTaskOverdue } from './resolvers.agentTask.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 let appId: string, otherAppId: string, userId: string, now: Date;
 const ctx = (): Context => ({ db, userId, roles: ['READER'] });
 const list = (args = {}, app = appId) => (resolvers.Query as any).agentTasks(null, { appRef: app, limit: 200, ...args }, ctx());

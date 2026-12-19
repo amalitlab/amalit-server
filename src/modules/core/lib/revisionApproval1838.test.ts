@@ -14,10 +14,6 @@ import { resolvers, type Context } from '../../../composition/api/graphql/schema
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { encryptWithSecret } from '../../platform/test/encryptMemoryWithSecret.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 let admin: { id: string };
 let orgId: string;
 let memory: { id: string };

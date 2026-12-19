@@ -9,7 +9,6 @@ import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.
 import * as matcherModule from './matcher.js';
 import { __matcherTesting, matchingTeamPool, matchQueuedTasks } from './matcher.js';
 import { evaluateStalls, effectiveWindows, loadStallInputs, stallCandidates } from './stall.js';
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any, Q = resolvers.Query as any;
 let app: any, owner: any, agent: any, ctx: any;
 beforeEach(async () => {

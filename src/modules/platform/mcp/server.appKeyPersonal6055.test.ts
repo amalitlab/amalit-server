@@ -1,5 +1,5 @@
 /** #6055: a personal App key reads its owner's personal class, including shares, but never private or another user's unshared memory. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
@@ -7,7 +7,6 @@ import { generateId } from '../../../shared/lib/id.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { personalAppKeyReadIds } from '../lib/auth/personalAppKeyRead.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
 let owner: { id: string }, member: { id: string }, other: { id: string };

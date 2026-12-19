@@ -21,7 +21,6 @@ import { loadWorkerWorkStates } from '../../../proj/lib/agentTasks/matcher.js';
 import { taskMatcherTick } from '../../../proj/jobs/taskMatcher.js';
 import { loadHostDesiredState } from '../desiredState/desiredState.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;

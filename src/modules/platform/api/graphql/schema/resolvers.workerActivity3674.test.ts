@@ -1,6 +1,6 @@
 /** #3674: a named worker read must not aggregate the other workers' session histories. */
 import { ApolloServer } from '@apollo/server';
-import { afterAll, beforeEach, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, expect, it } from 'vitest';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { workerActivitySql } from '../../../lib/workerActivity.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -9,7 +9,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 afterAll(() => server.stop());
 let appId: string, agentId: string, userId: string, outsiderId: string;

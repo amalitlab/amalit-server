@@ -9,10 +9,6 @@ import { generateId } from '../../../shared/lib/id.js';
 import { endApprovalsOnEncryptedEntry, newestApprovedRevisionForServe, newestApprovedRevisionOf, NEWEST_APPROVED_REVISION_SCAN_BATCHES, NEWEST_APPROVED_REVISION_SCAN_CAP } from './nodeApproval.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 let admin: { id: string };
 let orgId: string;
 let memory: { id: string };
