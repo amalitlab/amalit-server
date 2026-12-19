@@ -5,7 +5,6 @@ import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import net from 'node:net';
 import { after, test } from 'node:test';
-import { parse } from 'yaml';
 import { createProviderMock } from './provider-mock.mjs';
 
 const source = readFileSync(new URL('./compose.yaml', import.meta.url), 'utf8');
@@ -16,38 +15,56 @@ await new Promise(resolve => closed.listen(0, '127.0.0.1', resolve));
 const closedPort = closed.address().port;
 await new Promise(resolve => closed.close(resolve));
 
-// #6554: parsed with `yaml`, so formatting (CRLF, quoting, flow or block style) does not matter; a duplicate key throws.
-function services(text) {
-  const parsed = parse(text);
-  assert.ok(parsed?.services && typeof parsed.services === 'object', 'compose file must have a services mapping');
-  return parsed.services;
+// Reads only the named mappings by indentation. Kept dependency-free on purpose: the node-regressions lane runs without
+// an install (.github/workflows/test.yml), so `yaml` is not importable there (#6554). Lines are split on CRLF or LF.
+function block(text, indentation, name) {
+  const lines = text.split(/\r?\n/);
+  const prefix = ' '.repeat(indentation);
+  const matches = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].trimEnd() !== `${prefix}${name}:`) continue;
+    let end = i + 1;
+    while (end < lines.length && (!lines[end].trim() || /^\s*#/.test(lines[end]) || (lines[end].match(/^ */)?.[0].length ?? 0) > indentation)) end++;
+    matches.push(lines.slice(i + 1, end).join('\n'));
+  }
+  assert.equal(matches.length, 1, `expected exactly one ${name} mapping`);
+  return matches[0];
 }
 
-function providerHealthcheck(all) {
-  const health = all['provider-mock']?.healthcheck;
-  assert.ok(health && typeof health === 'object', 'provider-mock must have a healthcheck');
-  assert.notEqual(health.disable, true, 'provider healthcheck must not disable itself');
-  assert.ok(Array.isArray(health.test) && health.test.length > 0 && health.test[0] !== 'NONE', 'provider healthcheck must have a test');
-  return health;
+function keys(mapping, indentation, key) {
+  return [...mapping.matchAll(new RegExp(`^${' '.repeat(indentation)}${key}:\\s*(.*?)\\s*$`, 'gm'))].map(m => m[1]);
+}
+
+function providerHealthcheck(services) {
+  const health = block(block(services, 2, 'provider-mock'), 4, 'healthcheck');
+  // Compose reads `disable: true` as no healthcheck at all; only an absent or false `disable` keeps it.
+  for (const disable of keys(health, 6, 'disable')) assert.equal(disable, 'false', 'provider healthcheck must not disable itself');
+  const tests = keys(health, 6, 'test');
+  assert.equal(tests.length, 1, 'provider healthcheck must have one test');
+  return tests[0];
 }
 
 function checkDependency(text) {
-  const all = services(text);
-  const dependencies = all.app?.depends_on;
-  assert.ok(dependencies && !Array.isArray(dependencies) && typeof dependencies === 'object', 'app depends_on must be a mapping naming provider-mock');
-  const provider = dependencies['provider-mock'];
-  assert.ok(provider && typeof provider === 'object', 'app must depend on provider-mock with a condition');
-  assert.equal(provider.condition, 'service_healthy', 'provider-mock dependency must be service_healthy');
+  const services = block(text, 0, 'services');
+  const provider = block(block(block(services, 2, 'app'), 4, 'depends_on'), 6, 'provider-mock');
+  const conditions = keys(provider, 8, 'condition');
+  assert.equal(conditions.length, 1, 'provider-mock dependency must have one condition');
+  assert.equal(conditions[0], 'service_healthy', 'provider-mock dependency must be service_healthy');
   // Compose's default is required: true; `required: false` lets the app start without the provider.
-  assert.ok(provider.required === undefined || provider.required === true, 'provider-mock dependency must be required');
-  providerHealthcheck(all);
+  for (const required of keys(provider, 8, 'required')) assert.equal(required, 'true', 'provider-mock dependency must be required');
+  assert.match(providerHealthcheck(services), /\S/, 'provider healthcheck must have a test');
+}
+
+// The test as `[CMD-SHELL, "<command>"]`; the command's YAML double-quoted escapes (\" and \\) read the same as JSON's.
+function healthcheckCommand(text) {
+  const test = providerHealthcheck(block(text, 0, 'services'));
+  const shell = test.match(/^\[\s*CMD-SHELL\s*,\s*("(?:[^"\\]|\\.)*")\s*\]$/);
+  assert.ok(shell, 'provider healthcheck must be one CMD-SHELL command');
+  return JSON.parse(shell[1]);
 }
 
 function checkReadinessProbe(text) {
-  const health = providerHealthcheck(services(text));
-  assert.equal(health.test.length, 2, 'provider healthcheck must be one CMD-SHELL command');
-  assert.equal(health.test[0], 'CMD-SHELL', 'provider healthcheck must be one CMD-SHELL command');
-  const command = health.test[1];
+  const command = healthcheckCommand(text);
   assert.match(command, /fetch\('http:\/\/127\.0\.0\.1:8080\/__test\/ready'\)/, 'provider healthcheck must probe the dedicated readiness route /__test/ready');
   assert.match(command, /r\.status\s*===\s*200\s*\?\s*0\s*:\s*1/, 'provider healthcheck must pass only on 200');
   // Run it, as Docker does (`sh -c`), against the closed port: a catch that exits 0 or an appended `|| true` exits 0 here.
@@ -121,7 +138,7 @@ after(() => new Promise(resolve => server.close(resolve)));
 const base = `http://127.0.0.1:${server.address().port}`;
 
 test('#6554: the real healthcheck passes against a ready mock', async () => {
-  const command = services(source)['provider-mock'].healthcheck.test[1];
+  const command = healthcheckCommand(source);
   const status = await new Promise((resolve, reject) => {
     const child = spawn('sh', ['-c', probeAt(command, server.address().port)], { stdio: 'ignore' });
     child.once('error', reject);
