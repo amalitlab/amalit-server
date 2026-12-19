@@ -726,7 +726,9 @@ async function runMergeTxn(
     // is silent on a merge). Only one live: that one. Both live: the longer-lasting (no end lasts longest); equal ends keep
     // the stronger role. Neither live: the target's row, as it is. "Live" is one reading of the database clock (naive UTC,
     // the share doors' clock) for the whole merge of shares. The source row wins only when it replaces the target's.
-    const [{ now: shareNow }] = await tx.$queryRaw<Array<{ now: Date }>>`SELECT (clock_timestamp() AT TIME ZONE 'UTC') AS now`;
+    // #6919: read as TEXT, like `decidedAt` above. A `Date` bound back with `::timestamp` is converted to the session's zone,
+    // which shifts the clock by the zone's offset and misjudges which share is live.
+    const [{ now: shareNow }] = await tx.$queryRaw<Array<{ now: string }>>`SELECT (clock_timestamp() AT TIME ZONE 'UTC')::text AS now`;
     await tx.$executeRaw`UPDATE memory_shares t SET
         role = s.role, ends_at = s.ends_at, updated_at = (now() AT TIME ZONE 'UTC')
       FROM memory_shares s

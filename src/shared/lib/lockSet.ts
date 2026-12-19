@@ -3,10 +3,9 @@
  *
  * This is the general idea, with no module's words in it: a caller names two-part keys `(domain, key)`, and the whole
  * set is locked in the order of the RESOLVED PostgreSQL key pairs. Each module that locks gives the two parts its own
- * meaning: `core` locks `(memory id, loc)` (`core/lib/nodeSubtreeLock.ts`, `acquireLockSet`), `auth` locks
- * `(owner-limit:<owner>, <limit key>)` (`auth/lib/ownerLimits/gate.ts`). They share one two-argument advisory space on
- * purpose, so their sets are ordered against each other by the same rule; a module keeps its keys apart from another's
- * by its domain text, and a hash collision between two domains only delays.
+ * meaning. All callers share one two-argument advisory space on purpose, so their sets are ordered against each other
+ * by the same rule; a module keeps its keys apart from another's by its domain text, and a hash collision between two
+ * domains only delays.
  *
  * **The rule: a call site that needs more than one key declares them all in ONE call, before doing anything else.**
  * Taking a key again later in the same transaction is free, because `pg_advisory_xact_lock` is RE-ENTRANT within a

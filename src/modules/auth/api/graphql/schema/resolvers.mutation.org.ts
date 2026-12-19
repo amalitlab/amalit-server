@@ -6,7 +6,11 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { encryptToken } from '../../../../../shared/lib/tokenCrypto.js';
 import { parsePolicyLink } from '@hadron-memory/access-control';
 import { resolveOrgRef } from '../../../lib/entityRef/orgRef.js';
-import { resolveUserRef } from '../../../lib/entityRef/userRef.js';
+import { resolveUserRef, resolveUserRefOrEmail } from '../../../lib/entityRef/userRef.js';
+import { requirePersonAsThemselves } from '../../../lib/auth/personAsThemselves.js';
+import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
+import { AmbiguousUserRefError, UserNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
+import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 import {
   normalizeHandle,
   normalizeHandleOrNull,
@@ -67,6 +71,48 @@ function rethrowOrgUrnTaken(err: unknown, urn: string): never {
 /** #2871: expected org-member refusals are typed so the boundary does not mask them. */
 const orgMemberRefusal = (code: 'CONFLICT' | 'NOT_FOUND', message: string) =>
   new GraphQLError(message, { extensions: { code } });
+
+/**
+ * #6857: does `userRef` name the caller? A ref that names nobody, or no one person, is "not me", so that the role gate
+ * answers it: a caller below ADMIN learns nothing about which users exist. Any other failure is thrown.
+ */
+async function namesCaller(db: AuthRequest['db'], userRef: string, userId: string): Promise<boolean> {
+  try {
+    return (await resolveUserRefOrEmail(db, userRef.trim())).id === userId;
+  } catch (e) {
+    if (e instanceof UserNotFoundError || e instanceof AmbiguousUserRefError || e instanceof UrnNotQualifiedError) return false;
+    throw e;
+  }
+}
+
+/**
+ * #6857 (hrn:node:hadronmemory.com:specs:cor:dmo:040:03, "Who may leave", QAW A; question QPE A): may this caller end
+ * their OWN membership whatever their role? Only a person acting as themselves who holds a live membership. A worker
+ * session, an impersonation, an App run, a refused or ambiguous binding and a principal with no user do not, and
+ * neither does a non-member or an ex-member: each is judged by the role gate, as before. The last-owner guard is the
+ * write's, not this gate's.
+ */
+async function mayLeaveOnOwn(ctx: AuthRequest, orgId: string): Promise<boolean> {
+  const notInPerson = new Error('not a person acting as themselves');
+  let userId: string;
+  try {
+    userId = await requirePersonAsThemselves(ctx, () => notInPerson);
+  } catch (e) {
+    if (e === notInPerson) return false;
+    throw e;
+  }
+  const live = await ctx.db.orgMember.findFirst({
+    where: { organizationId: orgId, userId, ...LIVE_ORG_MEMBERSHIP },
+    select: { id: true },
+  });
+  return live !== null;
+}
+
+/** The gate of `removeOrgMember`, asked before the transaction and again inside it. `self` is the caller's own id when the ref names them. */
+async function requireRemovalStanding(ctx: AuthRequest, orgId: string, self: string | null): Promise<void> {
+  if (self && (await mayLeaveOnOwn(ctx, orgId))) return;
+  await requireOrgRole(ctx, orgId, 'ADMIN');
+}
 
 /** #2867: acceptInvitation's typed refusals, so the boundary does not mask them. */
 const invitationNotFound = () =>
@@ -896,14 +942,17 @@ export const orgMutations = {
     ) => {
       // #764: orgRef/userRef accept id / URN / (org) handle / (user) email.
       const resolvedOrgId = await resolveRequiredOrgRef(ctx.db, orgRef);
-      await requireOrgRole(ctx, resolvedOrgId, 'ADMIN');
-      const resolvedUserId = await resolveRequiredUserRef(ctx.db, userRef);
+      // #6857: ending one's own membership needs no role; removing anyone else needs ADMIN. When the ref names the
+      // caller, the target IS the caller's id, never a second read of the ref.
+      const self = ctx.userId && (await namesCaller(ctx.db, userRef, ctx.userId)) ? ctx.userId : null;
+      await requireRemovalStanding(ctx, resolvedOrgId, self);
+      const resolvedUserId = self ?? (await resolveRequiredUserRef(ctx.db, userRef));
       // #1544: one SERIALIZABLE transaction for the read, the last-owner count
       // and the revocation, for the reason updateOrgMember gives above.
       await retryOnSerializationFailure(() => withAuthorizedTx(
         ctx,
         [{ kind: 'org', id: resolvedOrgId }, { kind: 'user', id: resolvedUserId }],
-        (txCtx) => requireOrgRole(txCtx, resolvedOrgId, 'ADMIN'),
+        (txCtx) => requireRemovalStanding(txCtx, resolvedOrgId, self),
         async (tx, txCtx) => {
         const member = await tx.orgMember.findUnique({
           where: { organizationId_userId: { organizationId: resolvedOrgId, userId: resolvedUserId } },
@@ -946,10 +995,10 @@ export const orgMutations = {
         // #4171 (Holger ruling A, epic #1975): leaving the organization ends the person's grants in this organization's Apps, in
         // this transaction, AFTER the membership soft delete (the SQL guard admits the stamp only on proof the person is no longer
         // a live member). Not in the already-removed early return above; a rejoin revives nothing.
-        // #4180: the cause tells leaving (the person removed themselves) from being removed by an administrator. This door is
-        // ADMIN-gated, so `left` (recorded ORG_LEFT) here means an administrator removing their own membership (a non-admin has
-        // no leave door yet). The comparison is on ctx.userId, the acting person: a worker session acts as its holder, so a
-        // holder removing themselves through their worker is `left`; an App-key caller has no userId and is always `removed`
+        // #4180: the cause tells leaving (the person removed themselves) from being removed by an administrator: `left`
+        // (recorded ORG_LEFT) is any member leaving (#6857) or an administrator removing their own membership. The comparison
+        // is on ctx.userId, the acting person: a worker session acts as its holder, so an ADMIN holder removing themselves
+        // through their worker is `left`; an App-key caller has no userId and is always `removed`
         // (recorded ORG_REMOVED). #6153: the grants are `platform`'s, so the door asks through `auth`'s register (`needs.ts`).
         await authNeeds.use('endDepartedMemberGrants')(tx, resolvedOrgId, resolvedUserId, ctx.userId === resolvedUserId ? 'left' : 'removed');
         },
