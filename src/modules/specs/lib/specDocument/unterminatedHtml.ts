@@ -2180,6 +2180,32 @@ function lastFenceInContainer(text: string): boolean | 'marked-item' {
 }
 
 /**
+ * #6580 — whether a fence opened at column 0 is still open at the end of `text`, with only plain prose and blank lines before its opener. Every
+ * line after the opener is its code, so the last fence line (which {@link lastFenceInContainer} judges) is no fence of its own, and the
+ * closer for the open fence is a bare run at column 0.
+ */
+function outerFenceOpenAtEnd(text: string): boolean {
+  let open: { ch: string; len: number } | null = null;
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/\r$/, '');
+    if (open) {
+      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+      if (close && close[1]![0] === open.ch && close[1]!.length >= open.len) open = null;
+      continue;
+    }
+    if (line.trim() === '') continue;
+    const opener = /^(`{3,}|~{3,})(.*)$/.exec(line);
+    if (opener) {
+      if (opener[1]![0] === '`' && opener[2]!.includes('`')) return false;
+      open = { ch: opener[1]![0]!, len: opener[1]!.length };
+      continue;
+    }
+    if (!/^[A-Za-z][A-Za-z0-9 .,;:'"()-]*$/.test(line)) return false;
+  }
+  return open !== null;
+}
+
+/**
  * #5523 (cor:spc:030:02, option (b): the server "escapes or closes such a construct at a body's end"): `text` with the closing lines
  * a fence needs, when one is still open at its end in a reader, so that the server's anchor after the body is a block of its own.
  *
@@ -2210,7 +2236,8 @@ export function closeFenceAtEnd(text: string): string {
   const hiddenCm = hidden(text, 'commonmark');
   const hiddenMk = hidden(text, 'marked');
   if (!hiddenCm && !hiddenMk) return text;
-  const container = lastFenceInContainer(text);
+  // #6580: a fence opened at column 0 and never closed holds every later line as code, whatever the lines in it look like.
+  const container = outerFenceOpenAtEnd(text) ? false : lastFenceInContainer(text);
   if (container === true) return text;
   let k = 3;
   for (const m of text.matchAll(/`{3,}|~{3,}/g)) if (m[0].length > k) k = m[0].length;
@@ -2258,21 +2285,46 @@ export function closeFenceAtEnd(text: string): string {
  */
 function escapeHashInterruptedListFence(text: string): string {
   const lines = text.split('\n');
-  let i = lines.length - 1;
-  const fence = /^( {2,3})(`{3,}|~{3,})[ \t]*\r?$/.exec(lines[i]!);
+  // #6580: the lines after the opener are plain prose (no markup a reader could start a block with), so the escaped opener leaves nothing live.
+  let k = lines.length - 1;
+  while (k > 0 && HASH_FENCE_PROSE.test(lines[k]!)) k -= 1;
+  const fence = HASH_FENCE_OPENER.exec(lines[k]!);
   if (!fence) return text;
-  i -= 1;
+  let i = k - 1;
   if (i >= 0 && /^[ \t]*\r?$/.test(lines[i]!)) i -= 1;
-  if (i < 1 || !/^#[^ \t\r]/.test(lines[i]!) || isAtxHeading(lines[i]!)) return text;
-  if (!/^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+[^ \t\r]/.test(lines[i - 1]!)) return text;
-  const at = text.length - lines[lines.length - 1]!.length + fence[1]!.length;
-  const above = text.slice(0, at - fence[1]!.length - 1);
+  // #6580: one or more hash lines, each no heading.
+  let hashes = 0;
+  while (i >= 0 && /^ ?#[^ \t\r]/.test(lines[i]!) && !isAtxHeading(lines[i]!)) { i -= 1; hashes += 1; }
+  if (hashes === 0) return text;
+  // #6580: the item's own continuation lines (lazy or indented) sit between its marker line and the hash line.
+  while (i >= 0 && !HASH_FENCE_ITEM.test(lines[i]!)) {
+    if (!HASH_FENCE_CONTINUATION.test(lines[i]!)) return text;
+    i -= 1;
+  }
+  if (i < 0) return text;
+  // k >= 1 here: a hash line and an item line sit above the opener, so the opener is never line 0.
+  const start = lines.slice(0, k).join('\n').length + 1;
+  const at = start + fence[1]!.length;
+  const above = text.slice(0, start - 1);
   // A fence already open above makes this line code, which must stay as written.
   if (fenceHides(above, 'commonmark') || fenceHides(above, 'marked')) return text;
-  if (fenceRunBeforeMayClose(text, at, at - fence[1]!.length) || !lastFenceInContainer(text)) return text;
+  if (fenceRunBeforeMayClose(text, at, start) || !lastFenceInContainer(text)) return text;
   const run = fence[2]!;
   return `${text.slice(0, at)}${(ESCAPES[run[0]!]!).repeat(run.length)}${text.slice(at + run.length)}`;
 }
+
+/** #6580 — the fence line #6204's escape reads: two or three spaces, a run, and at most a short word or two of info string. */
+const HASH_FENCE_OPENER = /^( {2,3})(`{3,}|~{3,})([ \t]*[A-Za-z0-9_+.-]{0,40}[ \t]*)\r?$/;
+/**
+ * #6580 — a line of prose after the opener: it starts with a letter and holds none of the characters that start or change a block or an inline.
+ * Deliberately narrow and fail-open: ASCII letters only, at most 200 characters, and no blank line; anything else leaves the body as authored (the
+ * anchor may then still be lost, as before). `:` and `/` stay in the set; a bare URL is no live link in the readers this module covers.
+ */
+const HASH_FENCE_PROSE = /^ {0,3}[A-Za-z][A-Za-z0-9 .,;:'"()=+/-]{0,200}\r?$/;
+/** #6580 — a list item's marker line. */
+const HASH_FENCE_ITEM = /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+[^ \t\r]/;
+/** #6580 — a line that continues the item's paragraph, lazily or indented. */
+const HASH_FENCE_CONTINUATION = /^[ \t]*[\p{L}\p{N}]/u;
 
 /**
  * #6473 — a bare `<!`, a blank line and a `<textarea` start at a line head, with only plain lines (if any) before the `<!`. Attribute values are
