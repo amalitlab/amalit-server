@@ -1,5 +1,5 @@
 /** #2663 / hrn:node:hadronmemory.com:specs:cor:agt:050:30: dispositions beside an immutable result. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -9,7 +9,6 @@ import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js',()=>({writeNodeToGit:vi.fn().mockResolvedValue(undefined)}));
 const R=resolvers as any,M=R.Mutation,Q=R.Query;
 let org:any,app:any,owner:any,assignee:any,manager:any,sibling:any,outsider:any,task:any,agent:any,head:any,worker:any;
 const ctx=(userId=owner.id)=>({db,userId,roles:['READER']});

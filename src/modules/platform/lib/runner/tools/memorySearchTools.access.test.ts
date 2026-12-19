@@ -4,16 +4,16 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runContext } from '../../../jobs/appRunDeps.js';
-import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { nodeQueries } from '../../../../core/api/graphql/schema/resolvers.query.node.js';
 import { getAccessibleMemoryIds } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { hadronFindNodes } from './memorySearchTools.js';
 import { hadronReadNode } from './nodeTools.js';
 import type { RunToolContext } from './types.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-const Q = resolvers.Query as unknown as { findNodes: (...args: any[]) => Promise<any> };
+// The map the tool calls (core's own, #6877): a stand-in for the engine goes on it, not on the composed map.
+const Q = nodeQueries as unknown as { findNodes: (...args: any[]) => Promise<any> };
 let orgId: string, otherOrgId: string, userId: string, otherUserId: string, appId: string, agentId: string;
 let memories: Record<string, { id: string; urn: string }>;
 const queryText = 'orchard';

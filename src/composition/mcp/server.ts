@@ -13,6 +13,7 @@ import { mcpDelegatedPrincipal, mcpRequestSessionContext } from '../../modules/a
 import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from '../../modules/core/mcp/branchRead.js';
 import { unrelatedPublicWhere, withoutUnrelatedPublic } from '../../modules/core/lib/auth/unrelatedPublicMemory.js';
 import { branchAdmitsLoc } from '../../modules/core/lib/auth/locPrefix.js';
+import { forgetMemoizedMemoryAccess, withMemoryAccessMemo } from '../../modules/core/lib/auth/memoryAccessMemo.js';
 import { branchNodeWhereArms } from '../../modules/core/lib/auth/branchRead.js';
 import { stampEmbeddingObligation } from '../../modules/core/services/embedding/obligation.js';
 import { assertBootPromptWriteAllowed, assertNoBootPromptRows, isBootPromptRole } from '../../modules/platform/lib/bootPrompt.js';
@@ -85,6 +86,8 @@ import {
   UrnParseError,
 } from '../../shared/lib/urn.js';
 import { composeWorkerUrn } from '../../shared/lib/entityRef/workerUrn.js';
+import { nameWork, runInChildWorkScope, setWorkOutcome } from '../../shared/lib/telemetry/workScope.js';
+import { jsonRpcErrorOutcome, noteJsonRpcSent, noteToolCallReached, toolResultOutcome } from './requestWorkName.js';
 import { currentActorAmbiguity, publishActor, publishUser, runInChildActorScope } from '../../shared/lib/requestActor.js';
 import { runInFlightCall } from './sessionlessInFlight.js';
 import {
@@ -234,27 +237,25 @@ import {
   SHAPE_HADRON_TEAM_WORK_ITEMS,
 } from '../../modules/platform/mcp/platformToolShapes.js';
 export { EDGE_DESCRIPTION_DOC };
-import { foreignIdentityScopedMemoryFilter } from '../../modules/core/lib/auth/memoryOwnership.js';
 
-// Spec 025-oauth-for-mcp / research §R-6: error_description in the
-// 409 multi-App response links to a docs page that explains the
-// situation + (eventually) lists the App-identification regimes
-// added by the sibling spec 02X-app-identification-regimes. The
-// page doesn't exist yet (T056 in Polish phase); the URL is
-// env-overrideable so docs reorganization doesn't require a code
-// change.
 /**
  * #6070: `hadron_start_session`'s refusal when its `app` argument and the session the request names (X-Hadron-Session,
  * sessionless) are in different Apps (cor:acl:020:01: two references that disagree are refused with both named).
  */
 export const SESSION_APP_CONFLICT = 'session_app_conflict';
 
-const MULTIPLE_APPS_DOCS_URL =
-  process.env.HADRON_MULTIPLE_APPS_DOCS_URL ??
-  'https://hadronmemory.com/docs/auth/multiple-apps-resolved';
+/**
+ * The way out that the more-than-one-App refusal names. It links a page about App selection only where the operator has
+ * configured one (`HADRON_MULTIPLE_APPS_DOCS_URL`); the server knows no docs host of its own (#7110).
+ */
+function multipleAppsWayOut(): string {
+  const docsUrl = process.env.HADRON_MULTIPLE_APPS_DOCS_URL?.trim();
+  return `${docsUrl ? `See ${docsUrl} for guidance. Or call` : 'Call'} hadron_list_apps to see your accessible Apps and hadron_set_active_app to pick one.`;
+}
 import {
   canReadMemory,
   canWriteToMemory,
+  filterWritableMemoryIds,
   EXPLICIT_REF,
   explainWriteRefusal,
   filterReadableMemoryIds,
@@ -375,7 +376,7 @@ import { resolveSearchScope, canReadScope, resolveScopeByNameInApp, type SearchS
 import { admitOperationRate } from '../../modules/auth/lib/rateLimit/index.js';
 import { transportRateIdentity } from '../../modules/auth/lib/rateLimit/identity.js';
 // Spec 049 Phase 6 — the register block on hadron_whoami's bound rows.
-import { resolveRegister, renderDerivedBlocks } from '../../modules/team/lib/resolveRegister.js';
+import { resolveRegister, renderDerivedBlocks } from '../../modules/platform/lib/resolveRegister.js';
 import { collapseLineBreaks } from '../../shared/lib/collapseLineBreaks.js';
 import { attendeeMentionTokens } from '../../modules/platform/lib/channelReadState.js';
 import { mentionReach } from '../../modules/platform/lib/mentionReach.js';
@@ -1121,9 +1122,11 @@ export function createMcpServerInstance(
       // #5814 (cor:agt:070:07): every tool call an App key makes is a use of it, answered or refused. This is the one
       // dispatch boundary, outside the error boundary, so a refusal result and a thrown fault both reach it.
       // Read per call: `auth` is the connection's, refreshed per request.
-      args[cbIndex] = (...callArgs: [unknown, unknown]) => auth.appKeyId && auth.appId
+      // #6715 fix forward: each call opens its own access-map memo (memoryAccessMemo.ts), here and nowhere else, so a map
+      // never outlives the call that built it.
+      args[cbIndex] = (...callArgs: [unknown, unknown]) => withMemoryAccessMemo(() => auth.appKeyId && auth.appId
         ? recordedMcpToolCall(db, { appKeyId: auth.appKeyId, appId: auth.appId }, async () => guarded(...callArgs))
-        : guarded(...callArgs);
+        : guarded(...callArgs));
       return sdkRegisterTool(...args);
     };
     (server as unknown as { tool: (...args: unknown[]) => unknown }).tool = (...args: unknown[]) => {
@@ -1275,13 +1278,40 @@ export function createMcpServerInstance(
     // (a throw from inside the tool's callback would become a tool result). The tool sees the combined abort signal in
     // place of the SDK's own.
     const inFlight = opts.inFlight;
-    mcp.server.setRequestHandler = (method, handler) => setHandler(method, method !== 'tools/call' ? handler : async (request, ctx) => {
-      if (!inFlight) return serveCall(handler, request, ctx);
+    // #7097: each call is a child work scope of its request (batch siblings run concurrently), named after the tool only
+    // when it is registered, with the call's outcome; the request line is written when the response closes.
+    const registeredTools = (server as unknown as { _registeredTools?: Record<string, unknown> })._registeredTools;
+    if (!registeredTools || typeof registeredTools !== 'object') throw new Error('#7097: the MCP SDK no longer exposes _registeredTools; the request line cannot name tool calls');
+    mcp.server.setRequestHandler = (method, handler) => setHandler(method, method !== 'tools/call' ? handler : async (request, ctx) => runInChildWorkScope(async () => {
       const name = (request as { params?: { name?: unknown } } | null)?.params?.name;
-      const mcpReq = (ctx as { mcpReq?: { signal?: AbortSignal } } | null)?.mcpReq;
-      return runInFlightCall(inFlight, typeof name === 'string' ? name : '(unnamed)', mcpReq?.signal, (signal) =>
-        serveCall(handler, request, mcpReq ? { ...(ctx as object), mcpReq: { ...mcpReq, signal } } : ctx));
-    });
+      noteToolCallReached((ctx as { mcpReq?: { id?: unknown } } | null)?.mcpReq?.id);
+      nameWork(typeof name === 'string' && Object.hasOwn(registeredTools, name) ? name : 'tools/call (unknown tool)', 'tools/call');
+      try {
+        const result = !inFlight ? await serveCall(handler, request, ctx) : await (() => {
+          const mcpReq = (ctx as { mcpReq?: { signal?: AbortSignal } } | null)?.mcpReq;
+          return runInFlightCall(inFlight, typeof name === 'string' ? name : '(unnamed)', mcpReq?.signal, (signal) =>
+            serveCall(handler, request, mcpReq ? { ...(ctx as object), mcpReq: { ...mcpReq, signal } } : ctx));
+        })();
+        setWorkOutcome(toolResultOutcome(result));
+        return result;
+      } catch (e) {
+        setWorkOutcome(jsonRpcErrorOutcome(e));
+        throw e;
+      }
+    }));
+    // #7097: every answer goes out through the transport's `send`, refusals the SDK makes before any handler included;
+    // each is noted (its error code only) for the request line. Wrapped at connect, for both serving modes.
+    const protocol = mcp.server as unknown as { connect: (transport: { send: (message: unknown, options?: unknown) => Promise<void> }) => Promise<void> };
+    if (typeof protocol.connect !== 'function') throw new Error('#7097: the MCP SDK no longer exposes connect; the request line cannot see refused calls');
+    const connectProtocol = protocol.connect.bind(protocol);
+    protocol.connect = async (transport) => {
+      const send = transport.send.bind(transport);
+      transport.send = async (message, options) => {
+        try { noteJsonRpcSent(message); } catch { /* the line only: the answer goes out whatever happens here */ }
+        return send(message, options);
+      };
+      return connectProtocol(transport);
+    };
     mcp.server.removeRequestHandler('tools/list');
     mcp.server.removeRequestHandler('tools/call');
     mcp._toolHandlersInitialized = false;
@@ -1437,6 +1467,8 @@ export function createMcpServerInstance(
     if (sel) {
       auth.appId = sel.appId;
       auth.organizationId = sel.organizationId ?? undefined;
+      // #7039: as in pinActiveApp, a map built earlier in this call answered without the App.
+      forgetMemoizedMemoryAccess();
     }
   }
 
@@ -1488,7 +1520,7 @@ export function createMcpServerInstance(
       // continues to work even when the legacy spec-025 HTTP 409 path is
       // gone.
       const message =
-        `User has more than one Hadron App; this MCP client does not support App selection. See ${MULTIPLE_APPS_DOCS_URL} for guidance. Or call hadron_list_apps to see your accessible Apps and hadron_set_active_app to pick one.` +
+        `User has more than one Hadron App; this MCP client does not support App selection. ${multipleAppsWayOut()}` +
         (isReconnect ? RECONNECT_NOTE : '');
       mcpLog('warn', 'multiple_apps_resolved_fallthrough', {
         userId: auth.userId,
@@ -1525,6 +1557,8 @@ export function createMcpServerInstance(
     if (sid) activeAppByMcpSession.set(sid, { appId, organizationId });
     auth.appId = appId;
     auth.organizationId = organizationId ?? undefined;
+    // #7039 (Riana P3 1 and 2): a memory access map built earlier in this tool call answered for the old App.
+    forgetMemoizedMemoryAccess();
     mcpLog('info', 'active_app_pinned', { userId: auth.userId, mcpSessionId: sid, appId, reason });
   }
 
@@ -1955,7 +1989,8 @@ export function createMcpServerInstance(
       // Effective access level per memory. The App/org access map is
       // personal-free by design, so fold in personal-key reads and the
       // caller's own personal/private memories separately below.
-      const levels = new Map<string, string>(await getMemoryAccess(db, auth));
+      const accessMap = await getMemoryAccess(db, auth);
+      const levels = new Map<string, string>(accessMap);
       for (const id of await personalAppKeyReadIds(db, auth)) levels.set(id, 'READ_ONLY');
 
       // #282: a user's own personal/private memories are reachable per-node via
@@ -2016,18 +2051,23 @@ export function createMcpServerInstance(
       });
 
       // #339: the displayed level MUST equal what mutating ops enforce.
-      // canWriteToMemory grants global ADMIN/OWNER an unconditional write
-      // bypass on every NON-personal memory (access-control.ts), but
-      // getMemoryAccess — which `levels` is built from — never encodes that
-      // bypass (it tops out at READ_ONLY for org-readable knowledge/group/
-      // public rows). Without folding the bypass in here, an admin sees their
-      // org's memories labeled read-only while hadron_create_node into them
-      // succeeds — the exact list-vs-enforce divergence #339 reported. The
-      // bypass is non-personal only; personal/private rows keep the strict-
-      // ownership level the owned fold above already computed via
-      // canWriteToMemory, so this can't wrongly upgrade another user's
-      // (unreachable) personal memory.
+      // canWriteToMemory grants global ADMIN/OWNER a write bypass on
+      // non-personal memories, but getMemoryAccess — which `levels` is built
+      // from — never encodes it (it tops out at READ_ONLY for org-readable
+      // rows). So a platform admin's READ_ONLY non-personal rows are asked
+      // of the write gate itself: the bypass does not reach an Agent's
+      // definition (#6715), and a hand-copied role check here would label
+      // such a row read-write while every write into it is refused.
+      // Personal/private rows keep the strict-ownership level the owned fold
+      // above already computed via canWriteToMemory.
+      // In one batch (Jamir BLIND delta P2-C on #6826, Peter's ruling): filterWritableMemoryIds loads the rows and the
+      // Agent definitions once and reuses this access map, so an ordinary row costs no query of its own.
       const isSuperWriter = !!auth.roles?.includes('ADMIN') || !!auth.roles?.includes('OWNER');
+      if (isSuperWriter) {
+        const asked = memories.filter((m) =>
+          levels.get(m.id) !== 'READ_WRITE' && m.class !== 'personal' && m.class !== 'private');
+        for (const id of await filterWritableMemoryIds(db, auth, asked.map((m) => m.id), { access: accessMap })) levels.set(id, 'READ_WRITE');
+      }
 
       // #358: a manager's line `Vector index: N indexed, N waiting, N failed`. Every memory the caller can write is gated
       // first (the field's own manage gate: nothing is said about a memory the caller does not manage), then the managed,
@@ -2046,8 +2086,7 @@ export function createMcpServerInstance(
 
       const lines = memories.map((m) => {
         const isPersonal = m.class === 'personal' || m.class === 'private';
-        const writable =
-          levels.get(m.id) === 'READ_WRITE' || (isSuperWriter && !isPersonal);
+        const writable = levels.get(m.id) === 'READ_WRITE';
         const level = writable ? 'read-write' : 'read-only';
         // Tag personal/private rows so it's clear *why* an otherwise-private
         // memory shows up (it's the caller's own); knowledge/app/group rows
@@ -3110,17 +3149,13 @@ export function createMcpServerInstance(
       // scope-less broad search, but explicit ids bypass that (#567 review,
       // Codex), so a bare undefined here would silently drop the agent's own
       // system memory despite "every memory you can read". accessibleMemoryIds
-      // is null for see-all admins → materialize every live memory so "all"
-      // really means all. The resolver re-gates whatever ids we pass, so this
-      // cannot broaden beyond the caller's actual reach.
+      // is a list for every caller (#6715: a platform admin's too). The
+      // resolver re-gates whatever ids we pass, so this cannot broaden beyond
+      // the caller's actual reach.
       if (allMemories) {
         // #470: `allMemories` names no memory, so the PUBLIC ones the caller has no tie to stay out (the resolver reads
-        // a materialised list as named); a platform admin's `null` is filtered in the query, a list after it.
-        filterMemoryRefs = accessibleMemoryIds
-          ? await withoutUnrelatedPublic(db, auth, accessibleMemoryIds)
-          : (
-              await db.memory.findMany({ where: { deletedAt: null, NOT: await unrelatedPublicWhere(db, auth) }, select: { id: true } })
-            ).map((m) => m.id);
+        // a materialised list as named).
+        filterMemoryRefs = await withoutUnrelatedPublic(db, auth, accessibleMemoryIds);
         // #5412: and every branch-only memory (restricted to its branch by findNodes), as a broad GraphQL search has them.
         filterMemoryRefs = [...new Set([...filterMemoryRefs, ...branches.keys()])];
       }
@@ -4666,19 +4701,8 @@ export function createMcpServerInstance(
       const where: Record<string, unknown> = { deletedAt: null, nodeType: { not: COMMENT_NODE_TYPE } };
       if (prefix) where.loc = { startsWith: prefix + ':' };
       if (memoryId) where.memoryId = memoryId;
-      else if (memoryIds) where.memoryId = { in: memoryIds };
-      else {
-        // memoryIds === null ⇒ ADMIN/OWNER "see all", and no single memory was
-        // resolved (bare parentRel loc). WITHOUT this carve-out the query would
-        // browse EVERY memory at the loc prefix, exposing another user's
-        // personal/private nodes (FR-016) AND (spec 047) user-owned nodes to a
-        // platform admin — the canReadMemory gate above only fires when a
-        // memoryId resolved. Mirror the globalSearch admin carve-out (codex
-        // review, #676).
-        where.memory = {
-          NOT: foreignIdentityScopedMemoryFilter(auth.userId),
-        };
-      }
+      // #6715: the accessible set is a list for every caller, a platform admin's included (no null "see all").
+      else where.memoryId = { in: memoryIds };
       // NB: the runnable filter (cor:api:060) is applied IN-MEMORY below, not
       // here — see the realByKey/nodes split. Filtering it into this DB query
       // would hide real-but-non-runnable ancestors (parent nodes are usually
@@ -4707,11 +4731,9 @@ export function createMcpServerInstance(
         });
       }
 
-      // A bare parentRel can match the same loc in more than one memory. For
       // An unpinned parent can match the same loc in more than one memory. The
-      // query above is only a coarse candidate filter, for both ADMIN/OWNER
-      // callers (`memoryIds === null`) and ordinary callers (whose App-derived
-      // allow-list can contain legacy/directly-created rows). Re-run the
+      // query above is only a coarse candidate filter: an ordinary caller's
+      // App-derived allow-list can contain legacy/directly-created rows. Re-run the
       // canonical gate for every candidate memory before rendering:
       // personal/private access also depends on identity, the selected App and,
       // for legacy rows, the installed Agent + active subscription.

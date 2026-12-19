@@ -28,13 +28,6 @@ import { generateId } from '../../../shared/lib/id.js';
 import { lockMemoryStructure } from '../lib/memoryStructureLock.js';
 import { canReadMemory, canWriteToMemory } from './access-control.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
-
 let admin: { id: string };
 let memory: { id: string; urn: string };
 let source: { id: string; loc: string };

@@ -1,5 +1,5 @@
 /** #3233: runs reuse the installed/licensed own-definition fold, not install order or the user's participation. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../test/appWithKey.js';
@@ -9,7 +9,6 @@ import { canReadMemory, canWriteToMemory } from '../../core/mcp/access-control.j
 import { getPrincipalAppMemoryAccess } from '../lib/auth/appIdFold.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { getAccessibleMemoryIds } from '../../core/api/graphql/schema/resolvers.helpers.js';
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 let org: { id: string }; let app: { id: string }; let appKey: { id: string }; let member: { id: string }; let admin: { id: string };
 let agents: Array<{ id: string; systemMemoryId: string }>;

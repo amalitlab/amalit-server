@@ -15,7 +15,6 @@ import { ctx, M, PROC, setUpResetFixture, type ResetFixture } from '../../test/c
 import { claimContextReset, isWorkerResetting } from './contextReset.js';
 import { lockWorkersForAssignment } from '../../../platform/lib/agentTasks/workerLock.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 let f: ResetFixture;

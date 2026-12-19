@@ -7,7 +7,7 @@
  * Records: one AgentTeamEvent per admitted revoke and per admitted instructed list call, ids only (no key, scope or
  * grant id), none for a refusal, a no-op revoke or a direct person.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -16,7 +16,6 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { GRANT_SUBSCRIBE_WORKERS } from '../../../../team/lib/tickers/bounds.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 const A = resolvers.App as any;

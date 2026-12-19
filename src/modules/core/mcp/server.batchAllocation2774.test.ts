@@ -23,13 +23,6 @@ import { encryptWithSecret } from '../../platform/test/encryptMemoryWithSecret.j
 
 const projectionBaseline: { scopes: Record<'abstract' | 'all', { fields: ProjectionFieldHashes }> } = JSON.parse(readFileSync(new URL('../test/fixtures/mcpProjection2801.json', import.meta.url), 'utf8'));
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
-
 interface Fixture {
   admin: { id: string };
   user2: { id: string };

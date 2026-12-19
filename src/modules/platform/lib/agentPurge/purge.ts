@@ -362,6 +362,8 @@ async function removesOf(
       { kind: 'MEMORY_ALIAS', count: await tx.urnAlias.count({ where: { entityType: 'MEMORY', entityId: memoryId } }) },
       { kind: 'NODE', count: await tx.node.count({ where: { memoryId } }) },
       { kind: 'EDGE', count: await tx.edge.count({ where: { memoryId } }) },
+      // #6592: the edge-write marker cascades with its node; a removed node's marker is one row.
+      { kind: 'NODE_EDGE_MARK', count: await tx.nodeEdgeMark.count({ where: { node: { memoryId } } }) },
       // An edge another memory owns goes too when an endpoint is in a removed memory (the node's foreign key cascades).
       // Counted with its target's memory when that one is removed, else with its source's, so once per call.
       { kind: 'INCOMING_EDGE', count: await tx.edge.count({ where: {

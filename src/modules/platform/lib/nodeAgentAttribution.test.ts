@@ -1,6 +1,6 @@
 import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
 /** #1610: the Worker / Agent behind node writes, beside the user. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import type { Request } from 'express';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
@@ -13,10 +13,6 @@ import { resolvers, type Context } from '../../../composition/api/graphql/schema
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { createNode as scaffoldNode } from '../../core/controller/operations/createNode.js';
 import { assertNoNestedNodeWrite } from '../../../shared/integrations/db/client.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 let user: { id: string };
 let other: { id: string };

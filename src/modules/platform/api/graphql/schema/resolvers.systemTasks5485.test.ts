@@ -15,8 +15,6 @@ import { upsertAbstractVector } from '../../../../core/services/embedding/vector
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 const Q = resolvers.Query as any;
 const DIM = 768;
 const basis = (i: number) => Array.from({ length: DIM }, (_, k) => (k === i ? 1 : 0));

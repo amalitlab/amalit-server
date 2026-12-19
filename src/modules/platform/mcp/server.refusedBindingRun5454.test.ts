@@ -22,7 +22,6 @@ import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../auth/middleware/auth.
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const ON = 'PERSONAL_APP_RUNS_ENABLED';
 let saved: string | undefined;

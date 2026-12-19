@@ -10,7 +10,7 @@
  * The pins compare the tool's text with what `Mutation.runTask` (no `appRef`) returns, byte for byte (#4341).
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
@@ -21,9 +21,6 @@ import { generateId } from '../../../shared/lib/id.js';
 import { deriveEdgeLoc } from '../../core/lib/edgeLoc.js';
 import { compileTemplate } from '../../core/lib/includes/template.js';
 import { setResolutionLimits } from '../../core/lib/includes/resolutionBudget.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const NEXT_STEP = 'NEXT-STEP-INSTRUCTIONS-THAT-BELONG-TO-THE-FOLLOWING-HOP';
 const REFERENCE = 'reference text the step depends on';

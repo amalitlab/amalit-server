@@ -27,12 +27,10 @@ import { encryptNodeFields, getMemoryEncryptionInfo } from '../../core/lib/nodeC
 import { generateDataKey } from '../../../shared/lib/crypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
 import { advanceReadState, readStatesFor, renderAttentionSection } from './channelReadState.js';
-import { renderDerivedBlocks, resolveRegister } from '../../team/lib/resolveRegister.js';
+import { renderDerivedBlocks, resolveRegister } from './resolveRegister.js';
 import { serveEveryAgent } from '../test/servedBootPrompt.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 import { mintAppRun, executeAppRun, type RunExecutionDeps } from '../jobs/appRuns.js';
 

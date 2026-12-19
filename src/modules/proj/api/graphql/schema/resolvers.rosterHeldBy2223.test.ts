@@ -13,10 +13,6 @@ import { buildASTSchema, parse, assertObjectType } from 'graphql';
 import * as workerGate from '../../../../platform/api/graphql/schema/resolvers.worker.js';
 import { renderRosterEntry } from '../../../mcp/agentTaskTools.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 const schema = buildASTSchema(typeof typeDefs === 'string' ? parse(typeDefs) : typeDefs);
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;

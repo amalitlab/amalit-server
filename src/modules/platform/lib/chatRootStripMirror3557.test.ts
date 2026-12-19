@@ -1,5 +1,5 @@
 /** #3557 (contract step of ruling 0209): the two names live ONLY in the state row. Synthetic edits under the real chat-root lock. */
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { encryptNodeFields, decryptNodeFields } from '../../core/lib/nodeCrypto.js';
@@ -9,7 +9,6 @@ import { generateId } from '../../../shared/lib/id.js';
 import { updateChatRootData, withChatRootLock } from './chatRoot.js';
 import { readChatEngineStates } from './chatRootEngineState.js';
 import { ensureCurrentNodeRevisionInTransaction } from '../../core/lib/nodeRevisionSnapshot.js';
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 let root: { id: string; loc: string; memoryId: string }, userId: string;
 beforeEach(async () => {
   await cleanDb(db);

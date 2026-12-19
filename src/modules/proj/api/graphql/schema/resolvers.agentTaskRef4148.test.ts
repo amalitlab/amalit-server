@@ -21,7 +21,7 @@
  * aliases. The deploy timing stays a release call (Holger's hold); the installed CLI and portal call sites break at the
  * server deploy until their companions ship, by that accepted design.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -31,7 +31,6 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
 
 useTeamEventHorizonTimeout(); // the events cases wait on the commit-safe horizon (#4316)
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as any;
 const T = (resolvers as any).AgentTask as Record<string, (t: any, a: unknown, c: Context) => unknown>;

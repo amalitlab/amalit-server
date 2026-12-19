@@ -1837,7 +1837,7 @@ model Edge {
   /// reference. Spec:
   /// `hadron-concept/spec-kits/specs/001-edge-condition-spec/spec.md`
   /// (sister repo). User docs:
-  /// https://docs.hadronmemory.com/reference/edge-conditions/.
+  /// the "Edge conditions" page of the reference.
   condition          Json?
   // Stable ordering hook (lower = earlier). Future agent-exceptions
   // feature uses this so handler edges can sit at the top of the
@@ -2880,7 +2880,7 @@ model HadronServer {
   /// The organization that owns/operates this server; NULL for the
   /// Baragaun SaaS server.
   organizationId  String?   @map("organization_id")
-  /// Base URL of this server (e.g. "https://server.hadrongraph.io").
+  /// Base URL of this server (e.g. "https://api.example.com").
   url             String
   /// Minimum level for ServerLogEntry records.
   logLevel        LogLevel  @default(ERROR) @map("log_level")
@@ -7434,6 +7434,22 @@ model RegisterEntry {
 /// - One row per worker and channel, and per agent, App and channel (partial unique indexes in prisma/post-push.sql).
 ///   Muting is session state and has no column here.
 ///
+/// #7169: one row per way a live team-chat message can reach a watcher (its mention keys), so the wake engine finds each
+/// watcher's first mentions after its own position with an index range, never by walking the channel from the watcher
+/// furthest behind. Kept by triggers on `nodes` (prisma/chat-message-mention-key-invariants.sql), which every writer
+/// passes through; nothing writes it from code. The keys (`t:<token>`, `w:<workerId>`, `b:immediate`, `b:mention`) are
+/// defined there. No foreign keys, so a write to `nodes` that is not a chat message pays nothing for it.
+model ChatMessageMentionKey {
+  channelId String @map("channel_id")
+  key       String
+  seq       Int
+  nodeId    String @map("node_id")
+
+  @@id([channelId, key, seq, nodeId])
+  @@index([nodeId])
+  @@map("chat_message_mention_keys")
+}
+
 /// Rule: hrn:node:hadronmemory.com:specs:cor:dmo:090:06. Background: #2138, #2181. Background (history, not law): the
 /// Spec Kit spec 049.
 model ChannelReadState {

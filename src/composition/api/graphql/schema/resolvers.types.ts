@@ -41,7 +41,6 @@ import { isLifecycleActive } from '@hadron-memory/access-control';
 import { GraphQLError, type GraphQLResolveInfo, type SelectionSetNode } from 'graphql';
 import {
   getPrimaryAgent,
-  isAgentInstalledAndLicensed,
   isGrantedAgentMemoryRole,
 } from '../../../../modules/platform/lib/appAgent.js';
 import {
@@ -60,7 +59,7 @@ import { servedEndpointInEffect } from '../../../../modules/platform/lib/effecti
 import type { InheritedFrom } from '../../../../modules/core/lib/inheritedFrom.js';
 // Spec 049 Phase 3b — AppRun.scope: the mint snapshot as the caller may read it.
 import { parseRunScopeSnapshot, resolveRunScope, scopeInfoOf } from '../../../../modules/core/lib/scopes.js';
-import { parseRunRegisterSnapshot, resolveRegister, snapshotRowsAsEntries, toGqlRegisterRows } from '../../../../modules/team/lib/resolveRegister.js';
+import { parseRunRegisterSnapshot, resolveRegister, snapshotRowsAsEntries, toGqlRegisterRows } from '../../../../modules/platform/lib/resolveRegister.js';
 import { composeNodeRevUrn } from '../../../../modules/core/lib/entityRef/nodeRevRef.js';
 import {
   type SnapshotSourceNode,
@@ -90,7 +89,6 @@ import {
   requireOrgRole,
   requireOwnerOrOrgRole,
   isPlatformAdmin,
-  requireAgentAccess,
   isOrgMemberOrAdmin,
   requireAppRead,
   canReadApp,
@@ -124,9 +122,10 @@ import {
 import { defaultAiConfigOf } from '../../../../modules/platform/api/graphql/schema/resolvers.helpers.aiConfig.js';
 import { listOrgExchangeConnections } from '../../../../modules/platform/api/graphql/schema/resolvers.helpers.connection.js';
 import { sessionScopeFilter } from '../../../../modules/platform/api/graphql/schema/resolvers.helpers.session.js';
+import { directReadableAgentFilter, readableNestedAgent, type NestedAgentRow } from '../../../../modules/platform/api/graphql/schema/resolvers.helpers.nestedAgent.js';
 import { loadValidationTaskSet } from '../../../../modules/core/api/graphql/schema/resolvers.validationTaskSet.js';
 import { resolveContentValidation, resolveNodeUrnField, resolveRevisionEditor } from '../../../../modules/core/api/graphql/schema/resolvers.typeFields.js';
-import { tickBatch } from '../../../../modules/team/api/graphql/schema/tickBatch.js';
+import { tickBatch } from '../../../../modules/core/api/graphql/schema/tickBatch.js';
 import {
   agentImportsOf, agentRowOf, agentWithItemsOf, appCountOf, appInstallationsOf, appMemberCountOf, organizationRowOf,
   primeAgentAiConfig, primeAppRow,
@@ -140,7 +139,7 @@ import { LIVE_ORG_MEMBERSHIP } from '../../../../modules/auth/lib/auth/liveOrgMe
 import { isSessionLive, loadLastEventBySession, sessionLapsesAt, sessionState, DEFAULT_SESSION_DORMANCY_DAYS } from '../../../../modules/platform/lib/sessionActivity.js';
 import type { SessionType } from '../../../../generated/prisma/index.js';
 import { hasBoundAppSession, strictSessionMemoryFilter } from '../../../../modules/platform/lib/auth/sessionPrivacy.js';
-import { projectSessionEventsFor } from '../../../../modules/analytics/api/graphql/schema/resolvers.usageProjection.js';
+import { projectSessionEventsFor } from '../../../../modules/core/api/graphql/schema/resolvers.usageProjection.js';
 import { effectiveMaxRevCount } from '../../../../modules/core/lib/platformRevCap.js';
 import { secretFields } from '../../../../modules/platform/api/graphql/schema/resolvers.secret.js';
 
@@ -282,28 +281,6 @@ async function callerReadableAgentFilter(ctx: Context): Promise<Record<string, u
   return { ...live, OR: or };
 }
 
-export async function directReadableAgentFilter(ctx: Context): Promise<Record<string, unknown>> {
-  const live = { deletedAt: null };
-  // Query.agent applies strict user ownership before its org/admin branch.
-  if (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER')) {
-    return {
-      ...live,
-      OR: [
-        { visibility: 'PUBLIC' },
-        { ownerUserId: null },
-        ...(!ctx.impersonation && ctx.userId ? [{ ownerUserId: ctx.userId }] : []),
-      ],
-    };
-  }
-  const or: Record<string, unknown>[] = [{ visibility: 'PUBLIC' }];
-  if (ctx.userId) {
-    const orgIds = await getMemberOrgIds(ctx.db, ctx.userId, ctx.impersonation?.orgId, ctx.membershipReadsCache);
-    if (orgIds.length > 0) or.push({ organizationId: { in: orgIds } });
-    if (!ctx.impersonation) or.push({ ownerUserId: ctx.userId });
-  }
-  return { ...live, OR: or };
-}
-
 /**
  * #956 (QJJ = B): the owner's user id of a person-owned item, for a caller who passes THAT item's own read gate and for no other.
  * The id is the whole answer (no profile). A parent object reached through another entity's field authorized the OTHER entity, so
@@ -317,32 +294,6 @@ export async function directReadableAgentFilter(ctx: Context): Promise<Record<st
 function ownIdIfCaller(ctx: Context, row: { ownerUserId?: string | null; deletedAt?: Date | null }): string | null {
   // Only a parent known to be live: a partial or stale object goes through the item gate, which re-reads the row.
   return row.ownerUserId && row.deletedAt === null && !ctx.impersonation && ctx.userId === row.ownerUserId ? row.ownerUserId : null;
-}
-
-type NestedAgentRow = {
-  id: string;
-  deletedAt: Date | null;
-  visibility: string;
-  organizationId: string | null;
-  ownerUserId: string | null;
-};
-
-/** Match the Agent read gate, including the App credential's installed-Agent authority. */
-export async function readableNestedAgent<T extends NestedAgentRow>(ctx: Context, agent: T | null | undefined): Promise<T | null> {
-  if (!agent || agent.deletedAt) return null;
-  if (agent.visibility === 'PUBLIC') return agent;
-  if (ctx.appId && !ctx.userId && !ctx.impersonation) {
-    // The join can outlive a revoked or expired grant. Reuse the live
-    // install+license predicate that gates App-key session memory scope.
-    if (await isAgentInstalledAndLicensed(ctx.db, ctx.appId, agent.id)) return agent;
-  }
-  try {
-    await requireAgentAccess(ctx, agent, 'READER');
-    return agent;
-  } catch (error) {
-    if (error instanceof GraphQLError && error.extensions.code === 'FORBIDDEN') return null;
-    throw error;
-  }
 }
 
 // Audit shape itself distinguishes ROW from DERIVED. Ruling6636734542
