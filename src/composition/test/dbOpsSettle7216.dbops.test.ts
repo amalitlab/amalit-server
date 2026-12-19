@@ -1,0 +1,92 @@
+/**
+ * hadron-server#7216 — a request's count includes the work it starts without awaiting, however late that work finishes.
+ *
+ * An operation counts in the request's work scope when it FINISHES (`recordDbOperation` in the `finally` of the client's
+ * `$allOperations`). Three writes on the measured requests are started and not awaited: the credential path's `lastUsedAt`
+ * stamp (every request), the usage-event insert (node reads) and `DueWakes`' wake-ceiling sweep. They are the only commits in
+ * otherwise read-only requests, so on a slow runner they are what finishes last, and `ask` used to read the count once it had
+ * stood still for SETTLE_MS: a commit slower than that was missed, and one of three asks came out one or two low (the CI
+ * failures of #7216: `LiveRevisions` 46, 48, 48; `AgentTeamEventsPage` 10, 9, 10).
+ *
+ * Each pin makes one of those writes slow on purpose: another connection holds the lock the write needs for HOLD_MS, well past
+ * any settle wait, and releases it. The ask must count the same as an ask without the hold. A count read on a timer misses
+ * the held write; a count read after the request's own work has finished does not.
+ *
+ * In the db-ops workflow with the budget file (*.dbops.test.ts, `pnpm test:dbops`): it needs the same world.
+ */
+import { Client } from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { REQUESTS, ask, seedWorld, server, type Caller, type World } from './dbOpsBudget7101.fixture.js';
+
+const SLOW_MS = 600_000;
+/** Longer than any settle wait the fixture has used (150 ms), short enough to keep the file quick. */
+const HOLD_MS = 1_000;
+
+let world: World;
+
+beforeAll(async () => { await cleanDb(db); world = await seedWorld(); }, SLOW_MS);
+afterAll(async () => { await server.stop(); });
+
+/** One step of a measured request, as the budget asks it. */
+async function stepOf(request: string, caller: Caller, step: string) {
+  const r = REQUESTS.find((x) => x.name === request);
+  if (!r) throw new Error(`no measured request ${request}`);
+  const s = (await r.steps(world, caller, 0)).find((x) => x.name === step);
+  if (!s) throw new Error(`no step ${step} in ${request}`);
+  return s;
+}
+
+/**
+ * Takes `lockSql` in a transaction of its own connection and returns once it is held; the transaction commits HOLD_MS later.
+ * `released` settles then. (Wrapped in an object: an async function that returned the promise itself would be awaited
+ * through, and the lock would be gone before the ask began.)
+ */
+async function hold(lockSql: string, params: unknown[] = []): Promise<{ released: Promise<void> }> {
+  const pg = new Client({ connectionString: process.env.DATABASE_URL });
+  await pg.connect();
+  await pg.query('BEGIN');
+  await pg.query(lockSql, params);
+  const released = (async () => {
+    try {
+      await new Promise((r) => setTimeout(r, HOLD_MS));
+      await pg.query('COMMIT');
+    } finally {
+      await pg.end();
+    }
+  })();
+  return { released };
+}
+
+/** The step's count without a hold (after a warm-up ask), then with `lockSql` held while it runs: the two must agree. */
+async function countsWithAndWithoutHold(request: string, caller: Caller, step: string, lockSql: string, params: () => Promise<unknown[]>) {
+  const s = await stepOf(request, caller, step);
+  await ask(world.keys[caller], s.query, s.variables);
+  const free = (await ask(world.keys[caller], s.query, s.variables)).ops;
+  const { released } = await hold(lockSql, await params());
+  const held = (await ask(world.keys[caller], s.query, s.variables)).ops;
+  await released;
+  return { free, held };
+}
+
+describe('#7216 a request counts the work it does not await', () => {
+  it("counts the key's lastUsedAt stamp when its commit is slow", async () => {
+    const key = await db.userApiKey.findFirstOrThrow({ where: { user: { handle: 'u7101-member' } }, select: { id: true } });
+    const { free, held } = await countsWithAndWithoutHold('task list', 'member', 'AgentTaskList',
+      'SELECT 1 FROM user_api_keys WHERE id = $1 FOR UPDATE', async () => [key.id]);
+    expect(held).toBe(free);
+  }, SLOW_MS);
+
+  it('counts the usage-event insert of a node read when it is slow', async () => {
+    const { free, held } = await countsWithAndWithoutHold('node get (small)', 'member', 'CommentSummaries',
+      'LOCK TABLE usage_events IN SHARE MODE', async () => []);
+    expect(held).toBe(free);
+  }, SLOW_MS);
+
+  it("counts DueWakes' wake-ceiling sweep when it is slow", async () => {
+    const { free, held } = await countsWithAndWithoutHold('wake poll', 'host-key', 'DueWakes',
+      'LOCK TABLE wake_ceiling_episodes IN SHARE MODE', async () => []);
+    expect(held).toBe(free);
+  }, SLOW_MS);
+});
