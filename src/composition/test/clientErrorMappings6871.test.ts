@@ -22,7 +22,7 @@ import { GitCommandError } from '../../tools/gh/integrations/github/execGit.js';
 import { FEDERATION_REASON } from '../../modules/fed/lib/federationRefusal.js';
 import { UrnNotQualifiedError, UrnParseError } from '../../shared/lib/urn.js';
 import { AmbiguousLegacyUrnError, EncryptedVectorIndexNotAcknowledgedError, InvalidChunkConfigError } from '../../shared/lib/entityRef/errors.js';
-import { OrganizationNotFoundError } from '../../shared/lib/entityRef/entityNotFound.js';
+import { OrganizationNotFoundError } from '../../shared/lib/entityRef/errors.js';
 import { QueryTooComplexError } from '../api/graphql/admissionComplexity.js';
 
 const taskRoleViolation = new Prisma.PrismaClientUnknownRequestError(
