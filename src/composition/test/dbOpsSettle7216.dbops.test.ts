@@ -82,7 +82,7 @@ describe('#7216 a request counts the work it does not await', () => {
   it("counts the App key's lastUsedAt stamp when its commit is slow", async () => {
     const key = await db.appKey.findFirstOrThrow({ where: { appId: world.appId, label: 'orca1' }, select: { id: true } });
     const { free, held } = await countsWithAndWithoutHold('delivery-batch read', 'host-key', 'DeliveryBatches',
-      'SELECT 1 FROM app_keys WHERE id = $1 FOR UPDATE', async () => [key.id]);
+      'SELECT 1 FROM app_keys WHERE id = $1 FOR NO KEY UPDATE', async () => [key.id]);
     expect(held).toBe(free);
   }, SLOW_MS);
 
