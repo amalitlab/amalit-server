@@ -9,12 +9,12 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { signJwt } from '../../../auth/auth/jwt.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { formatGraphQLError } from '../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../api/graphql/formatError.js';
 import { UrnNotQualifiedError } from '../../../../shared/lib/urn.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../composition/api/graphql/formatError.js', async (original) => {
-  const actual = await original<typeof import('../../../../composition/api/graphql/formatError.js')>();
+vi.mock('../../api/graphql/formatError.js', async (original) => {
+  const actual = await original<typeof import('../../api/graphql/formatError.js')>();
   return { ...actual, formatGraphQLError: vi.fn(actual.formatGraphQLError) };
 });
 let server: Server, origin: string, token: string, appId: string, sid: string;

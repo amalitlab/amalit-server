@@ -1,22 +1,20 @@
 import { GraphQLError } from 'graphql';
-import { findUnstorableText, unstorableTextMessage } from '../../shared/lib/unstorableTextInput.js';
-import { instructionPlacementRefusalText, isTaskRoleRunnableViolation, TASK_ROLE_NOT_RUNNABLE_MESSAGE } from '../../modules/core/lib/instructionRoles.js';
-import { specPlacementRefusalText } from '../../modules/core/lib/specPlacement.js';
-import { jsonKeyReservedMessage, reservedJsonKeyArgPath } from '../../shared/lib/jsonKeyReserved.js';
-import { isSessionSupersededError, sessionSupersededEnvelope } from '../../modules/platform/lib/sessionSuperseded.js';
-import { RateLimited } from '../../modules/auth/lib/rateLimit/index.js';
-import { isPrismaClientError } from '../../shared/lib/prismaErrors.js';
+import { findUnstorableText, unstorableTextMessage } from '../../../shared/lib/unstorableTextInput.js';
+import { instructionPlacementRefusalText, isTaskRoleRunnableViolation, TASK_ROLE_NOT_RUNNABLE_MESSAGE } from '../lib/instructionRoles.js';
+import { specPlacementRefusalText } from '../lib/specPlacement.js';
+import { jsonKeyReservedMessage, reservedJsonKeyArgPath } from '../../../shared/lib/jsonKeyReserved.js';
+import { RateLimited } from '../../auth/lib/rateLimit/index.js';
+import { isPrismaClientError } from '../../../shared/lib/prismaErrors.js';
 import { isTrustedRefusal } from '../api/graphql/formatError.js';
-import { faultRequestId, internalFaultEnvelope, internalFaultText, logInternalFault } from '../../shared/lib/internalFault.js';
-import { textResult } from '../../shared/mcp/textResult.js';
-import { attestationRefusalResult } from '../../modules/core/lib/authoringAttestation.js';
-import { isContentResolutionLimitError, type ContentResolutionLimitError } from '../../modules/core/lib/includes/resolutionBudget.js';
-import { OwnerLimitReachedError } from '../../modules/auth/lib/ownerLimits/errors.js';
-import { NodeContentTooLargeError } from '../../modules/core/lib/nodeContentLimit.js';
-import { TemplateArgsTooDeepError } from '../../modules/platform/lib/templateArgs.js';
-import { concealRefEcho, refusalText } from '../../shared/lib/refEcho.js';
-import { isFederationRefusal } from '../../modules/fed/lib/federationRefusal.js';
-import { FieldNotDeclaredError } from '../../modules/core/lib/objectStore.js';
+import { faultRequestId, internalFaultEnvelope, internalFaultText, logInternalFault } from '../../../shared/lib/internalFault.js';
+import { textResult } from '../../../shared/mcp/textResult.js';
+import { attestationRefusalResult } from '../lib/authoringAttestation.js';
+import { isContentResolutionLimitError, type ContentResolutionLimitError } from '../lib/includes/resolutionBudget.js';
+import { OwnerLimitReachedError } from '../../auth/lib/ownerLimits/errors.js';
+import { NodeContentTooLargeError } from '../lib/nodeContentLimit.js';
+import { concealRefEcho } from '../../../shared/lib/refEcho.js';
+import { FieldNotDeclaredError } from '../lib/objectStore.js';
+import { coreNeeds } from '../needs.js';
 
 // Backstop for wrappers that copied the diagnostic and discarded its class.
 // Use distinctive ORM signatures, not broad words like "query" or "database",
@@ -50,12 +48,14 @@ function containsDatabaseDiagnostic(error: unknown): boolean {
 }
 
 /**
- * A caught URN library refusal as a tool result. #700: a federated `<urn>@<instance>` is led by its code,
- * `[federation_not_supported]`; any other refusal keeps its text.
+ * What an MCP tool answers for an error it classified: `isError` set, the text, and for some refusals structured data.
+ * The slot `toolRefusal` (`core/needs.ts`, #6871) answers it for the refusals only a module above can build.
  */
-export function urnRefusalResult(error: unknown) {
-  const text = refusalText(error);
-  return refusalResult(isFederationRefusal(error) ? `[federation_not_supported] ${text}` : text);
+export type ToolRefusalResult = ReturnType<typeof refusalResult> & { structuredContent?: Record<string, unknown> };
+
+/** The refusal a module above builds for an MCP tool (a superseded session, a federated URN, `args` nested too deep), or null. */
+function moduleRefusalResult(error: unknown): ToolRefusalResult | null {
+  return coreNeeds.use('toolRefusal')(error);
 }
 
 /** A refusal is a tool failure, not a success that happens to say "no": isError is set on every one (#1789). */
@@ -138,21 +138,12 @@ export function nodeContentLimitResult(error: NodeContentTooLargeError) {
   return refusalResult(`[node_content_too_large] ${error.message}`);
 }
 
-/** #5750: `args` nested past 32 levels, in the same shape at every run tool, whichever door raised it. */
-export function templateArgsDepthResult(error: TemplateArgsTooDeepError) {
-  return refusalResult(`[bad_user_input] ${error.message}`);
-}
-
 /**
  * #725 (cor:api:170:03): a query named a field a strict collection does not declare. The message already names only the caller's own
  * field and the collection the caller named, so nothing here adds or removes detail.
  */
 export function fieldNotDeclaredResult(error: FieldNotDeclaredError) {
   return refusalResult(`[field_not_declared] ${error.message}`);
-}
-
-function supersededResult(error: import('graphql').GraphQLError) {
-  return { ...refusalResult('Session superseded.'), structuredContent: { error: sessionSupersededEnvelope(error) } };
 }
 
 /**
@@ -165,16 +156,15 @@ export function toolErrorResult(
   domainText: () => string,
   site = 'mcp_tool',
 ): ReturnType<typeof refusalResult> | ReturnType<typeof toolFaultResult> | ReturnType<typeof rateLimitedResult>
-  | ReturnType<typeof resolutionLimitResult> | NonNullable<ReturnType<typeof attestationRefusalResult>> {
+  | ReturnType<typeof resolutionLimitResult> | ToolRefusalResult | NonNullable<ReturnType<typeof attestationRefusalResult>> {
   // #5168: a URN library refusal quotes the caller's value; conceal it before `domainText` reads the message.
   concealRefEcho(error);
-  if (isSessionSupersededError(error)) return supersededResult(error);
+  const moduleRefusal = moduleRefusalResult(error);
+  if (moduleRefusal) return moduleRefusal;
   if (error instanceof RateLimited) return rateLimitedResult(error);
-  if (isFederationRefusal(error)) return urnRefusalResult(error);
   if (isContentResolutionLimitError(error)) return resolutionLimitResult(error);
   if (error instanceof OwnerLimitReachedError) return ownerLimitResult(error);
   if (error instanceof NodeContentTooLargeError) return nodeContentLimitResult(error);
-  if (error instanceof TemplateArgsTooDeepError) return templateArgsDepthResult(error);
   if (error instanceof FieldNotDeclaredError) return fieldNotDeclaredResult(error);
   const reservedKey = delegatedJsonKeyReservedResult(error);
   if (reservedKey) return reservedKey;
@@ -199,13 +189,12 @@ export function withToolErrorBoundary(
       return await callback(args, extra);
     } catch (error) {
       concealRefEcho(error); // #5168, as in toolErrorResult: the rethrown refusal is serialized by its message.
-      if (isSessionSupersededError(error)) return supersededResult(error);
+      const moduleRefusal = moduleRefusalResult(error);
+      if (moduleRefusal) return moduleRefusal;
       if (error instanceof RateLimited) return rateLimitedResult(error);
-      if (isFederationRefusal(error)) return urnRefusalResult(error);
       if (isContentResolutionLimitError(error)) return resolutionLimitResult(error);
       if (error instanceof OwnerLimitReachedError) return ownerLimitResult(error);
       if (error instanceof NodeContentTooLargeError) return nodeContentLimitResult(error);
-      if (error instanceof TemplateArgsTooDeepError) return templateArgsDepthResult(error);
       if (error instanceof FieldNotDeclaredError) return fieldNotDeclaredResult(error);
       const attestation = attestationRefusalResult(error);
       if (attestation) return attestation;

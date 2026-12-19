@@ -25,7 +25,7 @@ import type { PrismaClient } from '../../../generated/prisma/index.js';
 import type { StopSignalView } from '../api/graphql/schema/resolvers.stopSignal.js';
 import { resolveAppRef } from '../../platform/lib/entityRef/appRef.js';
 import { stopNames } from '../lib/stopSignals/names.js';
-import { isTrustedRefusal } from '../../../composition/api/graphql/formatError.js';
+import { isTrustedRefusal } from '../../core/api/graphql/formatError.js';
 import { refusalText } from '../../../shared/lib/refEcho.js';
 
 type Row = Record<string, any>;

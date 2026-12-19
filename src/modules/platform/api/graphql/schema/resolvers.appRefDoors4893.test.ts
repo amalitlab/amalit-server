@@ -28,7 +28,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
-import { formatGraphQLError as formatError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError as formatError } from '../../../../core/api/graphql/formatError.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { findCallerInstallMemory, withInstallMemory } from './installMemory.js';
 import { requireScheduleAdmin } from './resolvers.appRun.js';
