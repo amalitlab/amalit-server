@@ -133,7 +133,7 @@ export async function archiveTombstone(
   const edges = await tx.edge.findMany({
     where: { memoryId, OR: [{ sourceId: { in: moved.map((node) => node.id) } }, { targetId: { in: moved.map((node) => node.id) } }] },
     select: {
-      id: true, loc: true, name: true, sourceId: true, targetId: true,
+      id: true, loc: true, locAuthored: true, name: true, type: true, sourceId: true, targetId: true,
       source: { select: { loc: true } },
       target: { select: { loc: true } },
     },
@@ -150,7 +150,7 @@ export async function archiveTombstone(
 /** The edge's loc after any of its archived endpoints move, or null when it does not depend on those addresses. */
 function rekeyedEdgeLoc(
   edge: {
-    loc: string; name: string | null; sourceId: string; targetId: string;
+    loc: string; locAuthored: boolean; name: string | null; type: string; sourceId: string; targetId: string;
     source: { loc: string }; target: { loc: string };
   },
   moved: ReadonlyMap<string, { oldLoc: string; newLoc: string }>,
@@ -162,7 +162,7 @@ function rekeyedEdgeLoc(
   // #4583: re-derived in the spelling the loc carries, so a pair of twins does not land on one loc.
   const rekeyed = rekeyDerivedEdgeLoc(
     edge.loc, oldSourceLoc, edge.name, oldTargetLoc,
-    source?.newLoc ?? oldSourceLoc, target?.newLoc ?? oldTargetLoc,
+    source?.newLoc ?? oldSourceLoc, target?.newLoc ?? oldTargetLoc, edge.type, edge.locAuthored,
   );
   if (rekeyed !== null) return rekeyed;
   if (source && edge.loc.startsWith(`${source.oldLoc}:`)) {

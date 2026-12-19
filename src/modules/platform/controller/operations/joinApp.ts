@@ -67,7 +67,7 @@ const NEVER_SELF_GRANTED = 'owner';
 
 export async function joinApp(
   db: PrismaClient | Prisma.TransactionClient,
-  /** `closedToJoiner`: the caller's own standing closes self-join to them, whatever the App's policy (#1734). */
+  /** `closedToJoiner`: the caller's own standing closes self-join to them, whatever the App's policy (#1734, #7044). */
   args: { appId: string; userId: string; closedToJoiner?: boolean },
 ): Promise<{ appId: string; userId: string; role: string }> {
   // Verify the App exists, isn't soft-deleted, and isn't in the

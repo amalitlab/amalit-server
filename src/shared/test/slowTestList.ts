@@ -20,7 +20,7 @@ export const SLOW_TESTS: Readonly<Record<string, readonly string[]>> = {
     // 120.1 s / 61.7 s
     "#5168: a malformed ref is refused without quoting it, on every door with a top-level ref no door echoes the value, and every door keeps the code it answered before",
   ],
-  "src/modules/auth/lib/rateLimit/rateLimit1793.test.ts": [
+  "src/modules/core/test/refusals/rateLimit1793.test.ts": [
     // 58.3 s / 59.3 s
     "#3480 forced phase: the boundary-forcing sleep fits the site budget the config-fence site passes with under 5 s left in the window",
     // 46.0 s / 58.9 s

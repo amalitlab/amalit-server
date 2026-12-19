@@ -11,30 +11,48 @@
  */
 import { Kind, type FieldNode, type GraphQLResolveInfo, type SelectionSetNode } from 'graphql';
 import { readEdgeSetMarks } from '../../../lib/edgeSetMark.js';
-import { edgeDisplayOrder } from '../../../lib/edgeOrder.js';
+import { outgoingEdgeRows } from '../../../lib/edgeOrder.js';
 import type { Context } from './resolvers.helpers.js';
 
-/** The committed markers of every node raised in the same tick, in one query (the `team` module's tickBatch shape). */
-const pendingMarks = new WeakMap<Context, Map<string, Array<{ settle: (v: number) => void; fail: (e: unknown) => void }>>>();
-function edgeSetMarkOf(ctx: Context, nodeId: string): Promise<number> {
-  return new Promise((settle, fail) => {
-    let queue = pendingMarks.get(ctx);
-    if (!queue) {
-      const fresh = (queue = new Map());
-      pendingMarks.set(ctx, fresh);
-      queueMicrotask(() => {
-        pendingMarks.delete(ctx);
-        readEdgeSetMarks(ctx.db, [...fresh.keys()]).then(
-          (found) => { for (const [id, waiters] of fresh) for (const w of waiters) w.settle(found.get(id) ?? 0); },
-          (e) => { for (const waiters of fresh.values()) for (const w of waiters) w.fail(e); },
-        );
-      });
-    }
-    const waiters = queue.get(nodeId) ?? [];
-    waiters.push({ settle, fail });
-    queue.set(nodeId, waiters);
-  });
+/**
+ * One `load` for every key asked for in the same tick, per request (the `team` module's tickBatch shape): a list read asks
+ * once per node, and the database answers once.
+ */
+function tickBatch<V>(load: (ctx: Context, keys: string[]) => Promise<(key: string) => V>) {
+  const pending = new WeakMap<Context, Map<string, Array<{ settle: (v: V) => void; fail: (e: unknown) => void }>>>();
+  return (ctx: Context, key: string): Promise<V> =>
+    new Promise((settle, fail) => {
+      let queue = pending.get(ctx);
+      if (!queue) {
+        const fresh = (queue = new Map());
+        pending.set(ctx, fresh);
+        queueMicrotask(() => {
+          pending.delete(ctx);
+          load(ctx, [...fresh.keys()]).then(
+            (valueOf) => { for (const [k, waiters] of fresh) for (const w of waiters) w.settle(valueOf(k)); },
+            (e) => { for (const waiters of fresh.values()) for (const w of waiters) w.fail(e); },
+          );
+        });
+      }
+      const waiters = queue.get(key) ?? [];
+      waiters.push({ settle, fail });
+      queue.set(key, waiters);
+    });
 }
+
+/** The committed markers of every node raised in the same tick, in one query. */
+const edgeSetMarkOf = tickBatch<number>(async (ctx, ids) => {
+  const found = await readEdgeSetMarks(ctx.db, ids);
+  return (id) => found.get(id) ?? 0;
+});
+
+/** The outgoing edge rows of every node whose marker read has settled, in one query: the node reads' own query, by `sourceId`. */
+const outgoingRowsOf = tickBatch<unknown[]>(async (ctx, ids) => {
+  const rows = await ctx.db.edge.findMany({ where: { sourceId: { in: ids } }, ...outgoingEdgeRows() });
+  const bySource = new Map<string, unknown[]>(ids.map((id) => [id, []]));
+  for (const row of rows) bySource.get(row.sourceId)!.push(row);
+  return (id) => bySource.get(id)!;
+});
 
 /** One marker read per node object of a response, shared by its `edgeSetSeq` and its `outgoingEdges`. */
 const markRead = new WeakMap<object, Promise<number>>();
@@ -64,7 +82,7 @@ export async function outgoingRowsAfterMark(
   if (!info?.operation || !info.path || !parentSelects(info, 'edgeSetSeq')) return undefined;
   await edgeSetMarkFor(node, ctx);
   if (!Array.isArray(node.outgoingEdges)) return undefined;
-  return ctx.db.edge.findMany({ where: { sourceId: node.id }, include: { target: true }, orderBy: edgeDisplayOrder() });
+  return outgoingRowsOf(ctx, node.id);
 }
 
 /**

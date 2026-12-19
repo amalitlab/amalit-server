@@ -17,7 +17,7 @@ import type { PrismaClient } from '../../../generated/prisma/index.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { grantCreateMutations } from '../api/graphql/schema/resolvers.grantCreate.js';
-import { isTrustedRefusal } from '../../../composition/api/graphql/formatError.js';
+import { isTrustedRefusal } from '../../core/api/graphql/formatError.js';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
 import { runAsActor } from '../../../shared/lib/requestActor.js';
 import { signingSurfacePolicy } from '../../auth/lib/signing/surface.js';

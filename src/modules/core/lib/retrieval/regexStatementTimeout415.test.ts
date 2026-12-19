@@ -25,7 +25,7 @@ import { postgresRetrievalProvider as provider } from './postgres.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { RateLimited } from '../../../auth/lib/rateLimit/index.js';
-import { formatGraphQLError } from '../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../api/graphql/formatError.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import { regexSearchTimeoutMs, REGEX_SEARCH_TIMEOUT_DEFAULT_MS } from './regexTimeout.js';
 
