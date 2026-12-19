@@ -150,6 +150,7 @@ src/composition/test/nodeMemoryRecordBatch7093.test.ts	composition
 src/composition/test/passkeyRevokeUrl4051.test.ts	composition
 src/composition/test/platformNeeds6879.test.ts	composition
 src/composition/test/platformNeedsSetup6879.test.ts	composition
+src/composition/test/projNeedsSetup6887.test.ts	composition
 src/composition/test/platformHostKeySlot6884.test.ts	composition
 src/composition/test/platformTeamReadSlots6884.test.ts	composition
 src/composition/test/platformTeamSlots6883.test.ts	composition
@@ -4214,5 +4215,6 @@ src/shared/lib/telemetry/jobLine.ts	shared
 src/shared/lib/telemetry/jobLine7098.test.ts	shared
 src/shared/lib/telemetry/processLine.ts	shared
 src/modules/proj/jobs/jobPass7098.test.ts	proj
+src/modules/proj/jobs/tickSteps6887.test.ts	proj
 src/shared/lib/bus/busLogLines7149.test.ts	shared
 src/modules/platform/test/integration/7149-mailbox-log-lines.test.ts	platform
