@@ -11,7 +11,7 @@
  *   (D) the grant's holder, requester, terms and CREATE actor are the install door's (the person who reinstalled is the actor).
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { buildSchema, getNamedType, isNonNullType } from 'graphql';
+import { buildSchema, getNamedType, GraphQLError, isNonNullType } from 'graphql';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAgentImport, createDbAgentOrgGrant } from '../../../../shared/test/helpers.js';
@@ -291,7 +291,7 @@ describe('#5547 reinstallAppWithGrantReport', () => {
  */
 describe('#6845 reinstallAppWithGrantReport: the collector reset, the deleted App, the read gate and the gaps', () => {
   const RETRY = new Error('rolled back on purpose');
-  type Hooks = { onSuccessorRead?: () => Promise<void>; afterSuccessorRead?: () => void; retryOnce?: boolean };
+  type Hooks = { onSuccessorRead?: () => Promise<void>; failOrgReadAfterSuccessorRead?: () => void; retryOnce?: boolean };
 
   /** The request's `db`, with the hooks wired in; everything else is the real client. */
   function dbWith(hooks: Hooks): typeof db {
@@ -313,13 +313,13 @@ describe('#6845 reinstallAppWithGrantReport: the collector reset, the deleted Ap
             }
           };
         }
-        if (prop === 'app' && (hooks.onSuccessorRead || hooks.afterSuccessorRead)) {
+        if (prop === 'app' && (hooks.onSuccessorRead || hooks.failOrgReadAfterSuccessorRead)) {
           return new Proxy(real as object, {
             get(t, m) {
               const f = Reflect.get(t, m) as (...a: any[]) => Promise<unknown>;
               if ((m === 'findUnique' || m === 'findUniqueOrThrow') && typeof f === 'function') {
                 return async (args: any) => {
-                  if (args?.include && !armed) { armed = true; await hooks.onSuccessorRead?.(); hooks.afterSuccessorRead?.(); }
+                  if (args?.include && !armed) { armed = true; await hooks.onSuccessorRead?.(); hooks.failOrgReadAfterSuccessorRead?.(); }
                   return f.call(t, args);
                 };
               }
@@ -327,8 +327,8 @@ describe('#6845 reinstallAppWithGrantReport: the collector reset, the deleted Ap
             },
           });
         }
-        if (prop === 'orgMember' && hooks.afterSuccessorRead && armed) {
-          return new Proxy(real as object, { get() { return () => { throw new Error('boom: not a denial'); }; } });
+        if (prop === 'orgMember' && hooks.failOrgReadAfterSuccessorRead && armed) {
+          return new Proxy(real as object, { get() { return () => { throw new GraphQLError('boom: not a denial', { extensions: { code: 'NOT_A_DENIAL' } }); }; } });
         }
         return typeof real === 'function' ? real.bind(target) : real;
       },
@@ -376,7 +376,7 @@ describe('#6845 reinstallAppWithGrantReport: the collector reset, the deleted Ap
 
   it('(S4) an error from the read gate that is not FORBIDDEN reaches the caller, not app: null', async () => {
     await owedChild();
-    await expect(reinstallReport(ctxWith({ afterSuccessorRead: () => undefined }))).rejects.toThrow('boom: not a denial');
+    await expect(reinstallReport(ctxWith({ failOrgReadAfterSuccessorRead: () => undefined }))).rejects.toMatchObject({ message: 'boom: not a denial', extensions: { code: 'NOT_A_DENIAL' } });
   });
 
   it('(S5) an admin of the organization who is also a member of the App reads the same App fields through the payload as through Query.app', async () => {
@@ -393,7 +393,6 @@ describe('#6845 reinstallAppWithGrantReport: the collector reset, the deleted Ap
       };
       const fields = 'id name keys { id } members { userId role } canDelete';
       const viaQuery = (await run(`query($ref: ID!) { app(ref: $ref) { ${fields} } }`)).app;
-      await uninstall();
       const viaPayload = (await run(`mutation($ref: ID!) { reinstallAppWithGrantReport(ref: $ref) { app { ${fields} } } }`)).reinstallAppWithGrantReport.app;
       expect(viaPayload).toEqual(viaQuery);
       expect(viaPayload.members).not.toBeNull();
@@ -438,6 +437,8 @@ describe('#6845 reinstallAppWithGrantReport: the collector reset, the deleted Ap
     // a stranger: the one denial, same message
     const stranger = (await db.user.create({ data: { id: generateId(), handle: `str7-${generateId().slice(-8)}`, roles: ['READER'] } })).id;
     const asStranger = [await answer(() => M.reinstallApp(null, { ref: appId }, ctxOf(stranger))), await answer(() => reinstallReport(ctxOf(stranger)))];
+    // Explicit, so two doors that both answered ok, or both failed for another reason, would not pass.
+    expect(asStranger[0]).toMatch(/^FORBIDDEN\|/);
     expect(asStranger[1]).toBe(asStranger[0]);
   });
 
