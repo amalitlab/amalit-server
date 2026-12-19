@@ -19,6 +19,7 @@ import { createTestableMcpServer } from '../mcp/server.js';
 import { resolveOrgRef } from '../../modules/auth/lib/entityRef/orgRef.js';
 import { resolveNamedScopeForQuery } from '../../modules/core/lib/scopes.js';
 import { AmbiguousLegacyUrnError } from '../../shared/lib/entityRef/errors.js';
+import { UrnParseError } from '../../shared/lib/urn.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 
 const Q = resolvers.Query as any;
@@ -178,5 +179,69 @@ describe('#6213 site 7: MCP hadron_set_active_org', () => {
     expect(state.hits).toBe(1);
     expect(r).toContain('[INTERNAL_SERVER_ERROR]');
     expect(r).not.toContain('No organization you are a member of');
+  });
+});
+
+/**
+ * #6595: three pins the security seat on #6565 found missing, each at site 5 and each red against its mutant.
+ * - Impersonation narrowing: drop `restrictToOrgId` at either call in `resolveNamedScopeForQuery` and the refusal lists
+ *   the target's other memberships.
+ * - The live-org filter: `getMemberOrgIds` already drops a soft-deleted org (`LIVE_ORG_MEMBERSHIP`), so on real rows a
+ *   `getMemberOrgIds` without `liveOrgIds` answers the same; the second pin feeds the refusal a dead org's membership
+ *   row, as a membership read that lost its org filter would, so `liveOrgIds` is held to its own job.
+ * - The `UrnParseError` arm: `resolveOrgRef` turns every parser refusal into `UrnNotQualifiedError` before it reaches a
+ *   catch, so no input raises one there today; the pin raises it from the named org's lookup, where a catch must still
+ *   conceal it (the function's own case is `resolvers.globalSearchOrgLookup6193.test.ts`).
+ */
+describe('#6595 site 5: the refusal list and the parser-refusal arm', () => {
+  const call = (c: Context, ref: string) => resolveNamedScopeForQuery(c, 'global', null, ref);
+  const refusal = (memberOrgIds: string[]) => ({
+    error: 'ORG_REQUIRED',
+    message: 'The named organization is not one you are a member of.',
+    ext: { code: 'ORG_REQUIRED', memberOrgIds },
+  });
+  const unknownRef = () => `hrn:org:orc-nobody-${t}`;
+
+  it('an impersonated caller naming an unknown org gets the one shared org, the same as for a foreign org', async () => {
+    const shared = await db.organization.create({ data: { id: generateId(), name: 'orc-s', urn: `orc-s-${t}` } });
+    await db.orgMember.create({ data: { id: generateId(), organizationId: shared.id, userId: user.id, role: 'READER' } });
+    const impersonated = (): Context =>
+      ({ ...ctx(), impersonation: { sessionId: generateId(), actorUserId: generateId(), orgId: shared.id, expiresAt: new Date(Date.now() + 60_000) } }) as Context;
+    // Control: without impersonation the list is both memberships.
+    const plain = (await outcome(call(ctx(), unknownRef()))) as { ext: { memberOrgIds: string[] } };
+    expect([...plain.ext.memberOrgIds].sort()).toEqual([memberOrg.id, shared.id].sort());
+    expect(await outcome(call(impersonated(), unknownRef()))).toEqual(refusal([shared.id]));
+    expect(await outcome(call(impersonated(), refOf(foreignOrg)))).toEqual(refusal([shared.id]));
+  });
+
+  it('a soft-deleted org the caller belongs to is left out by an unknown ref and a foreign org alike', async () => {
+    const dead = await db.organization.create({ data: { id: generateId(), name: 'orc-d', urn: `orc-d-${t}`, deletedAt: new Date() } });
+    await db.orgMember.create({ data: { id: generateId(), organizationId: dead.id, userId: user.id, role: 'READER' } });
+    expect(await outcome(call(ctx(), unknownRef()))).toEqual(refusal([memberOrg.id]));
+    expect(await outcome(call(ctx(), refOf(foreignOrg)))).toEqual(refusal([memberOrg.id]));
+
+    // The same, when the membership read hands back the dead org's row: the live-org filter is the one that drops it.
+    const real = db.orgMember.findMany.bind(db.orgMember);
+    const spy = vi.spyOn(db.orgMember, 'findMany').mockImplementation((async (args: any) => {
+      const rows = (await real(args)) as Array<{ organizationId: string }>;
+      return args?.where?.userId === user.id ? [...rows, { organizationId: dead.id, role: 'READER' }] : rows;
+    }) as any);
+    expect(await outcome(call(ctx(), unknownRef()))).toEqual(refusal([memberOrg.id]));
+    expect(await outcome(call(ctx(), refOf(foreignOrg)))).toEqual(refusal([memberOrg.id]));
+    expect(spy).toHaveBeenCalled();
+  });
+
+  it('a parser refusal from the named org lookup answers the concealed refusal, not the parser error', async () => {
+    const real = db.organization.findFirst.bind(db.organization);
+    let hits = 0;
+    vi.spyOn(db.organization, 'findFirst').mockImplementation(((args: any) => {
+      if (args?.where?.urn === memberOrg.urn) {
+        hits++;
+        return Promise.reject(new UrnParseError(refOf(memberOrg), 'malformed-grammar'));
+      }
+      return real(args);
+    }) as any);
+    expect(await outcome(call(ctx(), refOf(memberOrg)))).toEqual(refusal([memberOrg.id]));
+    expect(hits).toBe(1);
   });
 });
