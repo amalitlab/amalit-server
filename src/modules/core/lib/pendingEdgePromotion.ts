@@ -366,6 +366,7 @@ export async function promotePendingEdgeForTarget(
             sourceLoc: currentSource.loc,
             targetLoc: currentTarget.loc,
             name: currentPending.name,
+            type: currentPending.type,
           });
           const promotedEdge = await tx.edge.upsert({
             where: { loc_memoryId: { loc: pEdgeLoc, memoryId: currentSource.memoryId } },
@@ -377,6 +378,7 @@ export async function promotePendingEdgeForTarget(
               loc: pEdgeLoc,
               locAuthored: isAuthoredLoc(currentPending.loc), // #2947: a loc the pending edge carried was supplied
               name: currentPending.name,
+              type: currentPending.type, // #721
               description: currentPending.description,
               ...(currentPending.data != null
                 ? { data: currentPending.data as Prisma.InputJsonValue }

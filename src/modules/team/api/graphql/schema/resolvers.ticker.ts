@@ -40,7 +40,7 @@
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { managesApp } from '../../../../platform/lib/auth/appManagement.js';
 import { admitAppManagement, requireInstructedActKeepingRuns, callerIsWorkerSession, lockCallerSession, readActInstruction } from '../../../../platform/api/graphql/schema/resolvers.instruction.js';
-import { appendCredentialInstructionEvent } from '../../../../proj/lib/agentTasks/events.js';
+import { appendCredentialInstructionEvent } from '../../../../platform/lib/agentTasks/events.js';
 import { isDeepStrictEqual } from 'node:util';
 import { GraphQLError, type GraphQLResolveInfo } from 'graphql';
 import { RegisterLookup, type RegisterEntry } from '../../../lib/actionRegister/lookup.js';

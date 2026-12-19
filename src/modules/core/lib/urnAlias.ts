@@ -325,3 +325,34 @@ export async function findMemoryByAliasedUrn(
   }
   return null;
 }
+
+/**
+ * The bulk form, for the Agent and App rows of an owner-root rename (#6161): `platform` owns those rows and `core` owns
+ * `urn_aliases`, so `platform` passes the rows it holds `FOR UPDATE`. `replace(urn, '::', ':')` normalizes the alias KEY
+ * as `normalizeUrnForLookup` does (PR #1080 review), and `created_at` is written as UTC (#3196).
+ */
+export async function recordUrnRenameBulk(
+  tx: Prisma.TransactionClient,
+  rows: Array<{ urn: string; entityType: 'AGENT' | 'APP'; entityId: string; replacedByUrn: string }>,
+  reason: 'RENAME' | 'ORG_RENAME_CASCADE',
+  createdBy: string | null,
+): Promise<void> {
+  const agents = rows.filter((row) => row.entityType === 'AGENT');
+  const apps = rows.filter((row) => row.entityType === 'APP');
+  await tx.$executeRaw`
+    INSERT INTO urn_aliases (id, urn, entity_type, entity_id, reason, replaced_by_urn, created_by, created_at)
+    SELECT gen_random_uuid()::text, replace(x.urn, '::', ':'), 'AGENT'::"UrnAliasEntityType", x."entityId",
+           ${reason}::"UrnAliasReason", replace(x."replacedByUrn", '::', ':'), ${createdBy},
+           (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::timestamp(3)
+    FROM jsonb_to_recordset(${JSON.stringify(agents)}::jsonb) AS x(urn text, "entityId" text, "replacedByUrn" text)
+    ON CONFLICT (urn, entity_type, entity_id) DO UPDATE SET replaced_by_urn = EXCLUDED.replaced_by_urn
+  `;
+  await tx.$executeRaw`
+    INSERT INTO urn_aliases (id, urn, entity_type, entity_id, reason, replaced_by_urn, created_by, created_at)
+    SELECT gen_random_uuid()::text, replace(x.urn, '::', ':'), 'APP'::"UrnAliasEntityType", x."entityId",
+           ${reason}::"UrnAliasReason", replace(x."replacedByUrn", '::', ':'), ${createdBy},
+           (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::timestamp(3)
+    FROM jsonb_to_recordset(${JSON.stringify(apps)}::jsonb) AS x(urn text, "entityId" text, "replacedByUrn" text)
+    ON CONFLICT (urn, entity_type, entity_id) DO UPDATE SET replaced_by_urn = EXCLUDED.replaced_by_urn
+  `;
+}

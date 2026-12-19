@@ -474,6 +474,34 @@
  *   row can arrive by another way (a migration, a restore, a direct write).
  * - A process that reads the slot without having loaded the composition is refused (`NeedsNotComposedError`).
  *
+ * ## Which errors are a caller's refusal (an answer, required)
+ *
+ * A refusal a caller may read in full, its code and its text, and a server fault it may not (#1789, cor:api:260:01), are told
+ * apart by the class of the error: `formatGraphQLError`, `isTrustedRefusal` and `isExpectedClientError`
+ * (`api/graphql/formatError.ts`) at the GraphQL boundary, and `toolErrorResult` and `withToolErrorBoundary`
+ * (`mcp/toolError.ts`) at the MCP one. The classes belong to every module (`platform`'s template depth, `proj`'s team read
+ * budget, `fed`'s federation refusal, `tools/gh`'s Git failure), so `core` cannot list them and declares two slots instead
+ * (#6871; Holger's blanket ruling for slots that carry existing behaviour byte-identically, QOS = A, 2026-12-16). The
+ * functions moved down from the composition word for word; the modules' MCP tools import them from here.
+ *
+ * | Slot | What `core` asks | Filled by | When nothing fills it |
+ * |---|---|---|---|
+ * | `clientErrorMappings` | The ordered list of the classes of error that are a caller's refusal: for each, its code, its extensions, its fixed text if it has one, and whether Sentry skips it. | the composition (`composition/api/graphql/clientErrorMappings.ts`) | **Refused.** The slot is required: the server does not start, and every read of the list throws (`NeedsUnfilledError`). |
+ * | `toolRefusal` | Is this error a refusal that an MCP tool answers in a form of its own that `core` cannot build: a superseded session, a federated URN, an `args` nesting past the limit? | the composition (`composition/mcp/toolRefusals.ts`, over `platform` and `fed`) | **Refused.** The slot is required: the server does not start, and every MCP tool error that reaches it throws (`NeedsUnfilledError`). |
+ *
+ * **Why an empty slot refuses.** `isTrustedRefusal` trusts a `GraphQLError` that carries a code of its own, so an entry
+ * that is missing does not simply conceal a class: `AuthStoreBusyError` would answer with its thrown text instead of its
+ * fixed one. A class that is mapped but absent from the list answers as a fault, and a refusal a caller should read is
+ * reported as one. An absent list must not mean an empty list, so the slot is required and no deployment runs without it.
+ *
+ * **What the filler can rely on, and must keep to:**
+ * - **Order.** The mappings are tried in the order given and the first match answers. The composition's list is the list
+ *   that `formatError.ts` held before the move, in the same order; `clientErrorMappings6871.test.ts` pins every entry's
+ *   class, order, code, fixed text and Sentry column.
+ * - **Answers at once, reads and writes nothing.** Both slots are read on every error; neither takes a client.
+ * - **Each entry states its Sentry column** (`silenceInSentry`), so adding a mapping forces the question.
+ * - `toolRefusal` answers null for an error that is none of its three, and `core` goes on to its own classes.
+ *
  * ## What a memory inherits (an answer the node reads ask; optional)
  *
  * An Agent that extends another reads the base's nodes in its own system memory, live and under the base's addresses,
@@ -661,6 +689,8 @@ import type { EffectiveScope, InheritedFrom } from './lib/inheritedFrom.js';
 import type { OnlyMemoryIds } from './lib/auth/memoryIdScope.js';
 import type { WriteDestination } from './lib/auth/writeDestination.js';
 import type { ActAdmission, ActInstruction } from './lib/auth/actInstruction.js';
+import type { ClientErrorMapping } from './lib/clientErrorMapping.js';
+import type { ToolRefusalResult } from './mcp/toolError.js';
 
 /** The memory about to go, and the words for the operation that removes it (they end up in the refusal's text). */
 export interface MemoryRemoval {
@@ -1581,6 +1611,11 @@ export interface CoreNeeds {
   // A required answer: see "Which Git source and branches a memory may be given" above.
   /** Whether the given values may be stored in a memory's Git fields: null, or the first refusal. Answers at once; reads nothing. */
   memoryGitFields: (fields: MemoryGitFields) => MemoryGitFieldRefusal | null;
+  // A required answer: see "Which errors are a caller's refusal" above.
+  /** The ordered classes of error that are a caller's refusal (#6871). Answers at once. */
+  clientErrorMappings: () => readonly ClientErrorMapping[];
+  /** An MCP tool's answer for the refusals only a module above can build, or null for any other error. Answers at once. */
+  toolRefusal: (error: unknown) => ToolRefusalResult | null;
   // An optional answer: see "What a memory inherits" above.
   /** What the requested memories inherit, as a record of five answers. Answers at once. Default: nothing is inherited. */
   memoryInheritance: () => MemoryInheritance;
@@ -1621,6 +1656,8 @@ export const coreNeeds = defineNeeds<CoreNeeds>('core', {
   memoryVisibilityChanged: { required: true },
   appRowActs: { required: true },
   memoryGitFields: { required: true },
+  clientErrorMappings: { required: true },
+  toolRefusal: { required: true },
   memoryInheritance: { otherwise: () => NO_INHERITANCE },
   mergedPropertyKeys: { otherwise: () => NO_MERGED_KEYS },
   taskCreateExtras: { otherwise: () => null },

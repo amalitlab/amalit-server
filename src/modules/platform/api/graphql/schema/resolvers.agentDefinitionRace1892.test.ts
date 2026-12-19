@@ -227,6 +227,21 @@ describe('setAgentIndexRefs re-authorizes inside its transaction (Anne P2-2)', (
     expect(await pointer()).toBeNull();
   });
 
+  it('#6902: a platform ADMIN who managed the Agent only by org role, demoted in that window, is refused on the platform role alone', async () => {
+    // The first check admits the manager as an org ADMIN; inside the transaction the only claim left is the platform role,
+    // which the definition gate (QPF A) refuses. requireAgentAccess there would admit it.
+    hooks.afterTargetResolved = async () => {
+      await db.orgMember.updateMany({ where: { userId: manager, organizationId: org.id }, data: { role: 'READER' } });
+    };
+    // The authorized transaction re-reads the platform role from the user row, so the role is stored, not only claimed.
+    await db.user.update({ where: { id: manager }, data: { roles: ['ADMIN'] } });
+    const ctx6902 = { db, userId: manager, roles: ['ADMIN'], clientId: `user:${manager}` } as unknown as Context;
+    const err = await M.setAgentIndexRefs({}, { ref: backend.id, tasksIndexRef: ids.teamTask }, ctx6902).catch((e: unknown) => e);
+    expect((err as { extensions?: { code?: string } }).extensions?.code).toBe('FORBIDDEN');
+    expect(hooks.afterTargetResolved).toBeUndefined();
+    expect(await pointer()).toBeNull();
+  });
+
   it('control: the same team-memory target is accepted when nobody is demoted', async () => {
     expect((await set({ tasksIndexRef: ids.teamTask })).tasksIndexRef).toBe(ids.teamTask);
   });

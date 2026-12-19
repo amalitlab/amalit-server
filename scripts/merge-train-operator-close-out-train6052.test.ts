@@ -12,7 +12,7 @@
 // @ts-expect-error — plain .mjs script, no type declarations by design
 import * as closeOut from './merge-train-operator-close-out-train.mjs';
 
-const REPO = 'hadron-memory/hadron-server';
+const REPO = 'amalitlab/hadron-server';
 const HOME = '/var/tmp/mt-test';
 const TRAIN = 'train-20261206-1';
 const BATCH = 'abcdef0123456789abcdef0123456789abcdef01';

@@ -173,7 +173,8 @@ import {
   type AppSelectionErrorEnvelope,
 } from '../../modules/platform/mcp/app-selection-errors.js';
 import { mcpLog } from './mcp-log.js';
-import { unstorableTextRefusal, reservedJsonKeyRefusal, refusalResult, toolErrorResult, withToolErrorBoundary, urnRefusalResult } from './toolError.js';
+import { unstorableTextRefusal, reservedJsonKeyRefusal, refusalResult, toolErrorResult, withToolErrorBoundary } from '../../modules/core/mcp/toolError.js';
+import { urnRefusalResult } from './toolRefusals.js';
 import { federationRefusalOf, isFederationRefusal } from '../../modules/fed/lib/federationRefusal.js';
 import { edgeTextFields, unstorableTextText } from '../../shared/lib/unstorableTextInput.js';
 import { refNamesNothing } from '../../shared/lib/entityRef/refNamesNothing.js';
@@ -260,6 +261,7 @@ import {
   explainWriteRefusal,
   filterReadableMemoryIds,
   getAccessibleMemoryIds,
+  readableSharedMemoryIds,
   getMemoryAccess,
   isWriteBeyondRead,
 } from '../../modules/core/mcp/access-control.js';
@@ -325,7 +327,7 @@ import {
 } from '../../modules/platform/api/graphql/schema/resolvers.mutation.session.js';
 import { HADRON_SERVER_VERSION, MCP_SURFACE_CAPABILITIES, getDeploymentInfo } from './deploymentInfo.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import { deleteEdgeInDoorTx, nodeDoorTxContext } from '../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
+import { deleteEdgeInDoorTx, isShareMoveOut, nodeDoorTxContext, SHARE_MOVE_OUT_REFUSAL } from '../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
 import { lockInstallAuthoritiesFirst } from '../../modules/platform/api/graphql/schema/installMemory.js';
 import { validationTaskSetsForNodes } from '../../modules/core/api/graphql/schema/resolvers.validationTaskSet.js';
 import { locateTeamChatChannel } from '../../modules/platform/api/graphql/schema/resolvers.teamChat.js';
@@ -1942,7 +1944,8 @@ export function createMcpServerInstance(
         orgIds: scopeRes?.kind === 'global' && scopeRes.orgScopeId ? [scopeRes.orgScopeId] : orgIds,
         viewerOrgIds: memberOrgIds,
         orgScopeId: scopeRes?.kind === 'global' ? scopeRes.orgScopeId : null,
-        // #470: the same leave-out as the GraphQL surface; this path's admin holds `null`, so the engine applies it.
+        // #470: the same leave-out as the GraphQL surface; with no scope the set above is the whole accessible list (an admin's
+        // too, since #6715 it is never `null`), so the engine applies it.
         leaveOutWhere: scopeRes?.memoryIds ? null : await unrelatedPublicWhere(db, auth),
         // Same bound as the GraphQL surface: an impersonated session reads only its one org.
         impersonationOrgId: auth.impersonation?.orgId ?? null,
@@ -2023,6 +2026,15 @@ export function createMcpServerInstance(
           }),
         );
       }
+      // #6352: the personal memories shared with a person acting as themselves, listed as the owner's own are: the
+      // row gate already decided each (App scope included), and the write gate gives the level a writer share earns.
+      const sharedIds = new Set(await readableSharedMemoryIds(db, auth));
+      await Promise.all(
+        [...sharedIds].map(async (id) => {
+          if (levels.has(id)) return;
+          levels.set(id, (await canWriteToMemory(db, auth, id)) ? 'READ_WRITE' : 'READ_ONLY');
+        }),
+      );
 
       // Surface the active scope so a narrow list isn't silently mistaken for
       // "no access" (#282; also the #187/#190 dual-namespace confusion) — an
@@ -2032,10 +2044,10 @@ export function createMcpServerInstance(
         const app = await db.app.findUnique({ where: { id: auth.appId }, select: { urn: true } });
         const who = app ? safeEmitEntityUrnV2('app', app.urn) : auth.appId;
         scope = auth.userId
-          ? `Scope: user · active App ${who} — this App's agent memories + org-readable memories + your personal memories scoped to this App.`
+          ? `Scope: user · active App ${who} — this App's agent memories + org-readable memories + your personal memories and those shared with you, scoped to this App.`
           : `Scope: App key · ${who} (App-scoped) — this App's accessible memories; a user-owned App key also reads its owner's personal memories and personal shares in this App or free-standing. Private and organization-owned memory access remains restricted.`;
       } else if (auth.userId) {
-        scope = `Scope: user · no active App — the union across your Apps + org-readable memories + all your personal memories. Select one with hadron_set_active_app to narrow the view.`;
+        scope = `Scope: user · no active App — the union across your Apps + org-readable memories + all your personal memories and those shared with you. Select one with hadron_set_active_app to narrow the view.`;
       } else {
         scope = `Scope: ${auth.clientId ?? 'authenticated caller'}.`;
       }
@@ -2091,7 +2103,7 @@ export function createMcpServerInstance(
         // Tag personal/private rows so it's clear *why* an otherwise-private
         // memory shows up (it's the caller's own); knowledge/app/group rows
         // keep the bare `(level)` form they've always had.
-        const cls = isPersonal ? `${m.class}, ` : '';
+        const cls = isPersonal ? `${m.class}, ${sharedIds.has(m.id) ? 'shared with you, ' : ''}` : '';
         const head = `- **${safeEmitEntityUrnV2('memory', m.urn)}** — ${m.name} (${cls}${level})`;
         // Free-form metadata bag (no server-side semantics). Surfaced
         // read-only on its own indented line, only when non-null so the
@@ -5206,6 +5218,7 @@ export function createMcpServerInstance(
             loc: e.loc ?? null,
             description: e.description ?? null,
             isRunnable: e.isRunnable ?? null,
+            type: e.type ?? null,
           })),
           memoryId,
           auth,
@@ -5857,6 +5870,7 @@ export function createMcpServerInstance(
             loc: e.loc ?? null,
             description: e.description ?? null,
             isRunnable: e.isRunnable ?? null,
+            type: e.type ?? null,
           })),
           existing.memoryId,
           auth,
@@ -5884,6 +5898,7 @@ export function createMcpServerInstance(
             loc: e.loc ?? null,
             description: e.description ?? null,
             isRunnable: e.isRunnable ?? null,
+            type: e.type ?? null,
           })),
           existing.memoryId,
           auth,
@@ -7146,6 +7161,11 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       }
       if (toMemory.id !== fromMemory.id && !(await canWriteToMemory(db, auth, toMemory.id, EXPLICIT_REF))) {
         return refusalResult(`Write access denied for target memory.${await explainWriteRefusal(db, auth, toMemory.id)}`);
+      }
+      // #6352: a share admits writing the owner's personal memory in place; moving its content into another memory over
+      // MCP is not yet open to a grantee (as before MCP honoured shares).
+      if (toMemory.id !== fromMemory.id && await isShareMoveOut(db, auth.userId, fromMemory.id)) {
+        return refusalResult(`${SHARE_MOVE_OUT_REFUSAL}.`);
       }
 
       const isSameSlot = toLoc === fromLoc && toMemory.id === fromMemory.id;

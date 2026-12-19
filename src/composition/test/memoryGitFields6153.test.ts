@@ -43,8 +43,8 @@ type Fields = { source?: string | null; readBranch?: string | null; writeBranch?
 const CASES: Record<string, Fields> = {
   'nothing sent': {},
   'source null': { source: null },
-  'source https': { source: 'https://github.com/hadron-memory/hadronmem-core' },
-  'source https .git': { source: 'https://github.com/hadron-memory/hadronmem-mcp.git' },
+  'source https': { source: 'https://github.com/amalitlab/hadronmem-core' },
+  'source https .git': { source: 'https://github.com/amalitlab/hadronmem-mcp.git' },
   'source ssh': { source: 'git@github.com:owner/repo.git' },
   'source ext transport': { source: "ext::sh -c 'touch /tmp/x'" },
   'source option': { source: '--upload-pack=sh -c id' },

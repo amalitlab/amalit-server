@@ -22,6 +22,7 @@ import { testCleanupNeeds } from '../../shared/test/cleanupSteps.js';
 import { dbClientNeeds } from '../../shared/integrations/db/needs.js';
 import { platformNeeds, type UsageActivityRead, type WorkerTerminalNeed } from '../../modules/platform/needs.js';
 import { analyticsNeeds } from '../../modules/analytics/needs.js';
+import { projNeeds, type MatcherTickSteps, type StallTickSteps } from '../../modules/proj/needs.js';
 import { isUsageActivityBucketSize } from '../../modules/analytics/lib/usageActivity.js';
 import { authoredNodeFields } from '../../modules/core/lib/nodeTrackedFields.js';
 import { workerReferenceError } from '../../modules/platform/lib/workerReferenceError.js';
@@ -39,6 +40,9 @@ import { chatbotContainerParents } from '../../modules/chatbot/lib/containerPare
 import { appInstallTargetWrites } from '../../modules/platform/lib/installTarget.js';
 
 const handlers = () => import('../../modules/platform/lib/ownerRootHandlers.js');
+const coreHandlers = () => import('../../modules/core/lib/ownerRootHandlers.js');
+registerOwnerRootRenamedHandler('core', async (tx, fact) => (await coreHandlers()).coreOwnerRootRenamed(tx, fact));
+registerUsersMergedHandler('core', async (tx, fact) => (await coreHandlers()).coreUsersMerged(tx, fact));
 
 registerOwnerRootRenamedHandler('platform', async (tx, fact) => (await handlers()).platformOwnerRootRenamed(tx, fact));
 registerUsersMergedHandler('platform', async (tx, fact) => (await handlers()).platformUsersMerged(tx, fact));
@@ -272,6 +276,41 @@ coreNeeds.provide('agentListsTask', 'platform', async (...args) => (await import
 // `platform`'s GraphQL helpers, and a test's `vi.mock` of anything they import still applies.
 coreNeeds.provide('installTarget', 'platform', () => appInstallTargetWrites);
 
+// `core`'s answer slots `clientErrorMappings` and `toolRefusal` (#6871), under the composition's names. Both are read on every
+// error and answer at once, so neither can load its module on the call; and their files name the error classes of every
+// module, so this file must not import them (a module this file imports is evaluated before a test's `vi.mock` applies, and
+// `instanceof` must test the classes the test file's own imports bound). So, like the families above, they are loaded before
+// the first test of each file, when the file's mocks are in place. An error formatted earlier than that (while a file is
+// being collected) is refused, never answered from an empty list.
+let clientErrorMappings: SlotFunction<CoreNeeds['clientErrorMappings']> | null = null;
+let moduleToolRefusal: SlotFunction<CoreNeeds['toolRefusal']> | null = null;
+
+beforeAll(async () => {
+  const list = (await import('../api/graphql/clientErrorMappings.js')).CLIENT_ERROR_MAPPINGS;
+  clientErrorMappings = () => list;
+  moduleToolRefusal = (await import('../mcp/toolRefusals.js')).moduleToolRefusal;
+});
+
+coreNeeds.provide('clientErrorMappings', 'composition', () => {
+  if (clientErrorMappings === null) {
+    throw new Error(
+      "core's slot clientErrorMappings was read before the test setup loaded the list (src/composition/test/registerHooks.ts " +
+        'loads it before the first test of a file). Format the error from a test or a hook, not while the file is collected.',
+    );
+  }
+  return clientErrorMappings();
+});
+
+coreNeeds.provide('toolRefusal', 'composition', (error) => {
+  if (moduleToolRefusal === null) {
+    throw new Error(
+      "core's slot toolRefusal was read before the test setup loaded its filler (src/composition/test/registerHooks.ts " +
+        'loads it before the first test of a file). Answer the error from a test or a hook, not while the file is collected.',
+    );
+  }
+  return moduleToolRefusal(error);
+});
+
 // The own-right reader of `platform`'s link and read-grant judges (`platform/lib/appMemoryLinks.ts`), as the composition
 // registers it (`registerLinkReader` in `src/composition/hooks.ts`). It loads `core`'s GraphQL helpers on the call, not
 // here: they import much of the tree, and a test's `vi.mock` of any of it must still apply (the header above). A test that
@@ -366,6 +405,35 @@ platformNeeds.provide('pendingChecks', 'team', async () => {
 platformNeeds.provide('hostKeys', 'team', async () => {
   const m = await import('../../modules/team/lib/hostOperations/hostKey.js');
   return Object.freeze({ keyEverHeldHostOperate: m.keyEverHeldHostOperate, recordHostKeyUseApart: m.recordHostKeyUseApart, recordedKeyCall: m.recordedKeyCall });
+});
+
+// `proj`'s two slots (`proj/needs.ts`, hadron-server#6887), the same way: `team`'s steps of the matcher tick and the
+// stall tick, its own functions, loaded on the call, so a test that mocks one of `team`'s files gets its mock.
+projNeeds.provide('matcherTickSteps', 'team', async () => {
+  const hosts = await import('../../modules/team/lib/agentTasks/hosts.js');
+  const stopSweep = await import('../../modules/team/lib/stopSignals/sweep.js');
+  const capSweep = await import('../../modules/team/lib/contextReset/capSweep.js');
+  const desired = await import('../../modules/team/lib/desiredState/desiredStart.js');
+  return Object.freeze<MatcherTickSteps>({
+    sweepLostHosts: hosts.sweepLostHosts, sweepExpiredStopSignals: stopSweep.sweepExpiredStopSignals,
+    contextCapTick: capSweep.contextCapTick, startDesiredWorkers: desired.startDesiredWorkers,
+  });
+});
+projNeeds.provide('stallTickSteps', 'team', async () => {
+  const hostDelivery = await import('../../modules/team/lib/agentTasks/hostDelivery.js');
+  const darkWorker = await import('../../modules/team/lib/agentTasks/darkWorker.js');
+  const sweepRuns = await import('../../modules/team/lib/agentTasks/sweepRuns.js');
+  const teamDark = await import('../../modules/team/lib/agentTasks/teamDark.js');
+  const relaunch = await import('../../modules/team/lib/agentTasks/relaunchStuck.js');
+  const sessionEnd = await import('../../modules/team/lib/hostOperations/sessionEnd.js');
+  const settle = await import('../../modules/team/lib/hostOperations/settle.js');
+  const contextReset = await import('../../modules/team/lib/contextReset/contextReset.js');
+  return Object.freeze<StallTickSteps>({
+    evaluateHostDelivery: hostDelivery.evaluateHostDelivery, evaluateDarkWorkers: darkWorker.evaluateDarkWorkers,
+    evaluateStaleSweeps: sweepRuns.evaluateStaleSweeps, evaluateTeamDark: teamDark.evaluateTeamDark,
+    evaluateRelaunchStuck: relaunch.evaluateRelaunchStuck, sweepSessionEndRequests: sessionEnd.sweepSessionEndRequests,
+    sweepUnreportedHostOperations: settle.sweepUnreportedHostOperations, sweepContextResets: contextReset.sweepContextResets,
+  });
 });
 
 // `analytics`' slot `requestCountsAsActivity` (`analytics/needs.ts`), under the composition's name. It loads

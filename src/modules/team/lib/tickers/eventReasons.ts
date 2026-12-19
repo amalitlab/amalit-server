@@ -11,7 +11,7 @@
  * maps every `reasons` value onto the closed TickerReason enum.
  */
 
-import { ASSIGNMENT_EVENT_TYPES, TASK_EVENT_TYPES } from '../../../proj/lib/agentTasks/events.js';
+import { ASSIGNMENT_EVENT_TYPES, TASK_EVENT_TYPES } from '../../../platform/lib/agentTasks/events.js';
 
 export const TASK_REASON_PREFIX = 'task:';
 export const ASSIGNMENT_REASON_PREFIX = 'assignment:';

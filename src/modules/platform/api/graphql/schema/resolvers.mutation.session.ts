@@ -23,6 +23,7 @@ import { isLiveSlotLoc } from '../../../lib/agentRevisions.js';
 import { acquireLockSet, ancestorLocs, lockAncestorsForCreate, lockAncestorsForCreateMany, lockNodeForDelete, lockPathForCreateUnder } from '../../../../core/lib/nodeSubtreeLock.js';
 import { mintMemoryUrnV2 } from '../../../../core/lib/mintMemoryUrnV2.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
+import { withoutPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
 import { canReadMemory, filterReadableMemoryIds } from '../../../../core/mcp/access-control.js';
 import { isAgentInstalledForAppOperation } from '../../../lib/appAgent.js';
 import { hasRequestOperationKey, getRequestOperationKey } from '../../../../../shared/lib/requestOperationKey.js';
@@ -50,7 +51,7 @@ import { refNamesNothing, refHasUnstorableChars } from '../../../../../shared/li
 import { isAppGateRefusal, appNotFound } from '../../../lib/auth/workerRead.js';
 import { serveBindInTransaction, resolveReadableWorkerRef, resolveWorkerIdByNameGated, resolveWorkerBindCandidatesByName, provisionWorkerMemory, ensureWorkerMemoryForBind, requireWorkerReadAccess, resolveReportsToTarget } from './resolvers.worker.js';
 import { lockAppReportsTo, writeReportsTo } from '../../../lib/workerReportsTo.js';
-import { eventActor } from '../../../../proj/lib/agentTasks/events.js';
+import { eventActor } from '../../../lib/agentTasks/events.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
 import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import { attributedRequestActivity } from '../../../lib/requestActivity.js';
@@ -1772,7 +1773,9 @@ export const sessionMutations = {
               where: { id: appId! },
               select: { id: true, organizationId: true, ownerUserId: true },
             });
-            if (!app || !(await isAppParticipant({ ...ctx, db: tx as unknown as Context['db'] }, app))) {
+            // #7044 (hrn:node:hadronmemory.com:specs:cor:acl:010:01): without the platform role, which is no way in: the
+            // name opens the worker's working memory. `mayTakeWorkerOfApp` asks the same; split here for the two messages.
+            if (!app || !(await isAppParticipant({ ...withoutPlatformRole(ctx), db: tx as unknown as Context['db'] }, app))) {
               throw new GraphQLError(
                 'You are not a member of this worker\'s App, so you cannot take one of its names.',
                 { extensions: { code: 'FORBIDDEN' } },

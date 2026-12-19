@@ -36,7 +36,7 @@ import { validateSessionBinding } from '../../platform/lib/requestSessionBinding
 import { runAsActor } from '../../../shared/lib/requestActor.js';
 import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
-import { isTrustedRefusal } from '../../../composition/api/graphql/formatError.js';
+import { isTrustedRefusal } from '../../core/api/graphql/formatError.js';
 import { refusalText } from '../../../shared/lib/refEcho.js';
 import { collapseLineBreaks } from '../../../shared/lib/collapseLineBreaks.js';
 
