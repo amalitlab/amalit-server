@@ -6,14 +6,20 @@
  * `resolvers.purgeCascades6616.test.ts` proves every reachable key is listed and every removal kind has SOME case. It
  * cannot tell a key mapped to the wrong kind, a pair of keys that one case satisfies together, a `blocker:` answer that
  * never refuses, or a listed key the report never counts. Here, per key:
- *  - REMOVES: plant a row reachable ONLY through that key; the dry run's count of the key's kind moves by exactly the
- *    number of planted rows, the apply deletes them (read from the table, not through the code under test), and the
- *    applied report and the audit carry the same count as the dry run;
- *  - BLOCKS: plant the row; the dry run names the blocker, the apply refuses with it, and the row is still there;
- *  - UNREACHABLE ALONE: an invariant forbids a row reachable through that key alone; the invariant is named, and the
- *    case of the key it always travels with covers the row.
- * The guard at the end requires a case for every key, and no case for a key that is not listed.
- * A known gap is a skipped or `.fails` case naming its issue, never asserted as right (Victor's spec FIT condition).
+ *  - REMOVES: plant a row reachable ONLY through that key; in the dry run only the key's kind moves, by exactly the
+ *    planted rows; the apply deletes them (read from the table, not through the code under test) and nothing of the
+ *    live Agent beside it; the applied report and the audit carry the dry run's count. A removal case whose row is also
+ *    reached through another key names that key (`alsoVia`) and does not count as the key's isolated case;
+ *  - BLOCKS: plant the row; the dry run names the blocker, the apply refuses with it, and the row and the purged
+ *    memory's nodes are still there. The four keys below a run pin that the purged Agent's run refuses the purge (with
+ *    or without the row below it) and that row stays: no row through them is ever reached;
+ *  - HOLDER DECIDES: three keys answer with a kind for the purged Agent's own row and refuse for a live holder's
+ *    (HOLDER_DECIDES); each has a case of both;
+ *  - UNREACHABLE ALONE: the database refuses a row reachable through that key alone (the named invariant is tried
+ *    here), and the case of the key it always travels with covers the row.
+ * The guards at the end require a case for every key and tie each case to the registry's answer.
+ * No key showed a known gap (#6626, #6592, #6616); one would be a skipped or `.fails` case naming its issue, never
+ * asserted as right (the spec FIT condition on #7076).
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -117,6 +123,8 @@ type Plant = (t: Tomb, live: Live, mark: () => Promise<void>) => Promise<string[
 /** A row of `table`, named by `key` (a SQL expression over its columns), that the purge of `t` must remove. */
 interface Removes {
   removes: true; table: string; key: string; via?: string; plant: Plant;
+  /** Another key that also reaches the planted row: then this is not the key's isolated case. */
+  alsoVia?: string;
   /** The memory's one row of this table exists before the plant (a trigger keeps it): its whole count is the planted row. */
   oneRowPerMemory?: true;
   /** Other kinds the plant must move with the keyed row, written in the same transaction (a comment's own node and edge). */
@@ -125,10 +133,21 @@ interface Removes {
 /** A row through this key that must refuse the purge with `blocker`. */
 interface Blocks { blocks: PurgeBlockerKind; table: string; key: string; plant: Plant; via?: string }
 /** No row is reachable through this key alone: `invariant` forbids it, and the case of `coveredBy` plants the row. */
-interface Unreachable { unreachableAlone: string; coveredBy: string }
+/** The database refuses a row reachable through this key alone: `attempt` tries to write one. */
+interface Unreachable { unreachableAlone: string; coveredBy: string; attempt: (t: Tomb, live: Live) => Promise<unknown>; refusal: RegExp }
 type KeyCase = Removes | Blocks | Unreachable;
 
 const id = (table: string) => ({ table, key: 'id' });
+
+/**
+ * Keys whose registry answer is a removal kind for the purged Agent's own row (or a soft-deleted one), while a live
+ * holder's row refuses with this blocker (`blockersOf`; the registry's comments). Each key has a case of both.
+ */
+const HOLDER_DECIDES: Readonly<Record<string, PurgeBlockerKind>> = {
+  'memory_subscriptions.memory_id': 'MEMORY_SUBSCRIPTION',
+  'agent_memory_items.memory_id': 'AGENT_MEMORY_ITEM',
+  'scope_memories.memory_id': 'SCOPE_MEMORY',
+};
 
 /**
  * One entry per key of AGENT_PURGE_CASCADE_KEYS. `live` is a live Agent and its live system memory: a row planted with one
@@ -216,7 +235,7 @@ const KEY_CASES: Record<string, KeyCase[]> = {
     },
     {
       // The purged Agent's own item on its own memory is removed; it travels with the Agent's key too (#6630's table).
-      removes: true, ...id('agent_memory_items'), via: 'the purged Agent\'s own item on its own memory',
+      removes: true, ...id('agent_memory_items'), via: 'the purged Agent\'s own item on its own memory', alsoVia: 'agent_memory_items.agent_id (#6630\'s table)',
       plant: async (t) => [(await db.agentMemoryItem.create({ data: { agentId: t.id, memoryId: t.systemMemoryId, role: 'read' } })).id],
     },
   ],
@@ -246,7 +265,7 @@ const KEY_CASES: Record<string, KeyCase[]> = {
       },
     },
     {
-      removes: true, table: 'scope_memories', key: "scope_id || ':' || memory_id", via: 'the purged Agent\'s own scope linking its own memory (also scope_memories.scope_id)',
+      removes: true, table: 'scope_memories', key: "scope_id || ':' || memory_id", via: 'the purged Agent\'s own scope linking its own memory', alsoVia: 'scope_memories.scope_id',
       plant: async (t, _live, mark) => {
         const scope = await db.scope.create({ data: { name: `own-${slug()}`, agentId: t.id } });
         await mark();
@@ -306,6 +325,16 @@ const KEY_CASES: Record<string, KeyCase[]> = {
   'comment_meta.target_node_id': [{
     unreachableAlone: 'hadron_check_comment_node (prisma/comment-invariants.sql) keeps a comment in its target\'s memory, so a comment row whose target is purged has its own node purged too',
     coveredBy: 'comment_meta.node_id',
+    refusal: /COMMENT_INVARIANT: comment .* is not in its target's memory/,
+    // A comment in a live memory on a node of the purged memory: the commit is refused.
+    attempt: async (t, live) => {
+      const target = await nodeIn(t.systemMemoryId, 'commented');
+      await db.$transaction(async (tx) => {
+        const loc = `comments:c-${slug()}`;
+        const comment = await tx.node.create({ data: { id: generateId(), memoryId: live.memoryId, loc, name: 'c', nodeType: 'comment', content: 'a comment' } });
+        await tx.commentMeta.create({ data: { nodeId: comment.id, targetNodeId: target.id, threadState: 'OPEN', authorKey: `u:${owner.id}` } });
+      });
+    },
   }],
   'node_content_validation_reports.node_id': [{
     removes: true, ...id('node_content_validation_reports'), via: 'a report whose memory column names a live memory',
@@ -414,6 +443,18 @@ const KEY_CASES: Record<string, KeyCase[]> = {
   'node_signatures.signing_request_id': [{
     unreachableAlone: 'node_signature_guard (prisma/signing-invariants.sql) keeps a signature on its request\'s node, so a signature whose request is purged has its own node purged too',
     coveredBy: 'node_signatures.node_id',
+    refusal: /A signature must sign exactly what its request pinned/,
+    // A signature on a live node whose request is on a node of the purged memory: the guard refuses the insert.
+    attempt: async (t, live) => {
+      const { requestId } = await signedNode(t.systemMemoryId, false, async () => undefined);
+      const other = await nodeIn(live.memoryId, 'other');
+      const passkeyId = await insertSoftPasskey(db, owner.id, softPasskey(), { rpId: RP });
+      await db.nodeSignature.create({ data: {
+        nodeId: other.id, signingRequestId: requestId, signerId: owner.id, passkeyCredentialId: passkeyId, revision: 1, approvalHash: 'c'.repeat(64),
+        payloadVersion: 'hadron-signature-v3', rpId: RP, authenticatorData: new Uint8Array([...createHash('sha256').update(RP).digest(), 1, 0, 0, 0, 0]),
+        clientDataJson: new Uint8Array(Buffer.from('{}')), signature: new Uint8Array(randomBytes(8)),
+      } });
+    },
   }],
   'register_entries.channel_id': [{
     removes: true, ...id('register_entries'), via: 'a live Agent\'s entry, and an entry naming no Agent, on a channel of the purged memory',
@@ -449,7 +490,7 @@ const KEY_CASES: Record<string, KeyCase[]> = {
     removes: true, table: 'scope_memories', key: "scope_id || ':' || memory_id", via: 'the purged Agent\'s own scope linking a live memory',
     plant: async (t, live, mark) => {
       const scope = await db.scope.create({ data: { name: `own-${slug()}`, agentId: t.id } });
-        await mark();
+      await mark();
       await db.scopeMemory.create({ data: { scopeId: scope.id, memoryId: live.memoryId, position: 0 } });
       return [`${scope.id}:${live.memoryId}`];
     },
@@ -457,7 +498,7 @@ const KEY_CASES: Record<string, KeyCase[]> = {
 
   // ── Below a run of the purged Agent: any run refuses (APP_RUN), so none of these rows is ever deleted ──
   'manual_automation_pins.run_id': [{
-    blocks: 'APP_RUN', table: 'manual_automation_pins', key: 'run_id',
+    blocks: 'APP_RUN', table: 'manual_automation_pins', key: 'run_id', via: 'below a run of the purged Agent: the run refuses, with or without this row',
     plant: async (t) => {
       const run = await runOf(t.id);
       await db.manualAutomationPin.create({ data: { runId: run.id, pin: {} } });
@@ -465,7 +506,7 @@ const KEY_CASES: Record<string, KeyCase[]> = {
     },
   }],
   'served_prompts.run_id+app_id+agent_id': [{
-    blocks: 'APP_RUN', ...id('served_prompts'),
+    blocks: 'APP_RUN', ...id('served_prompts'), via: 'below a run of the purged Agent: the run refuses, with or without this row',
     plant: async (t) => {
       const run = await runOf(t.id);
       const node = await nodeIn((await liveAgent()).memoryId, 'compiled');
@@ -477,14 +518,14 @@ const KEY_CASES: Record<string, KeyCase[]> = {
     },
   }],
   'webfetch_event_receipts.routed_run_id': [{
-    blocks: 'APP_RUN', ...id('webfetch_event_receipts'),
+    blocks: 'APP_RUN', ...id('webfetch_event_receipts'), via: 'below a run of the purged Agent: the run refuses, with or without this row',
     plant: async (t) => {
       const run = await runOf(t.id);
       return [(await db.webFetchEventReceipt.create({ data: { jobId: generateId(), kind: 'changed', routedRunId: run.id } })).id];
     },
   }],
   'webfetch_poll_bindings.source_run_id': [{
-    blocks: 'APP_RUN', table: 'webfetch_poll_bindings', key: 'job_id',
+    blocks: 'APP_RUN', table: 'webfetch_poll_bindings', key: 'job_id', via: 'below a run of the purged Agent: the run refuses, with or without this row',
     plant: async (t) => {
       const run = await runOf(t.id);
       const jobId = generateId();
@@ -496,6 +537,7 @@ const KEY_CASES: Record<string, KeyCase[]> = {
   }],
 };
 
+/** Which of `keys` are still rows of `table`. `table` and `key` come only from KEY_CASES above (trusted constants). */
 const present = async (table: string, key: string, keys: string[]) => {
   const rows = await db.$queryRawUnsafe<Array<{ k: string }>>(`SELECT (${key})::text AS k FROM ${table}`);
   const have = new Set(rows.map((r) => r.k));
@@ -514,14 +556,23 @@ beforeEach(async () => {
 });
 
 const label = (c: Removes | Blocks) => (c.via ? ` (${c.via})` : '');
+type PurgeRefused = { extensions: { code: string; refused: Array<{ blockers: Count[] }> } };
+const liveState = async (live: Live) => ({
+  agent: (await db.agent.findUnique({ where: { id: live.agentId }, select: { deletedAt: true } }))?.deletedAt ?? 'gone',
+  memory: (await db.memory.findUnique({ where: { id: live.memoryId }, select: { deletedAt: true } }))?.deletedAt ?? 'gone',
+  nodes: await db.node.count({ where: { memoryId: live.memoryId } }),
+});
 
 describe('#7076: each cascade key answers as AGENT_PURGE_CASCADE_KEYS says, on a row reachable through it alone', () => {
   for (const [key, cases] of Object.entries(KEY_CASES)) {
     for (const c of cases) {
       if ('unreachableAlone' in c) {
-        it(`${key}: no row is reachable through it alone; ${c.coveredBy}'s case covers the row`, () => {
-          expect(KEY_CASES[c.coveredBy]?.some((x) => 'removes' in x || 'blocks' in x), c.unreachableAlone).toBe(true);
+        it(`${key}: the database refuses a row reachable through it alone; ${c.coveredBy}'s case covers the row`, async () => {
+          expect(KEY_CASES[c.coveredBy]?.some((x) => 'removes' in x && !x.alsoVia), c.unreachableAlone).toBe(true);
           expect(AGENT_PURGE_CASCADE_KEYS[key]).toBe(AGENT_PURGE_CASCADE_KEYS[c.coveredBy]);
+          const live = await liveAgent();
+          const t = await tombstone();
+          await expect(c.attempt(t, live), c.unreachableAlone).rejects.toThrow(c.refusal);
         });
         continue;
       }
@@ -548,8 +599,10 @@ describe('#7076: each cascade key answers as AGENT_PURGE_CASCADE_KEYS says, on a
           } else {
             expect(moved, `only ${kind} moves, by the planted rows`).toEqual({ ...c.alsoMoves, [kind]: planted.length });
           }
+          const liveBefore = await liveState(live);
           const applied = await purge([t.id], true);
           expect(await present(c.table, c.key, planted), 'the apply deleted every planted row').toEqual([]);
+          expect(await liveState(live), 'the live Agent, its memory and its nodes are untouched').toEqual(liveBefore);
           expect(kinds(applied.targets[0].removes)[kind] ?? 0, 'applied report').toBe(counted);
           const audit = await db.agentPurgeAudit.findUniqueOrThrow({ where: { id: applied.auditId } });
           const entry = (audit.removed as Array<{ agentId: string; removed: Count[] }>).find((e) => e.agentId === t.id)!;
@@ -564,10 +617,12 @@ describe('#7076: each cascade key answers as AGENT_PURGE_CASCADE_KEYS says, on a
         const dry = await purge([t.id]);
         expect(dry.targets[0].purgeable).toBe(false);
         expect(kinds(dry.targets[0].blockers)[c.blocks] ?? 0).toBeGreaterThanOrEqual(1);
-        const e = await purge([t.id], true).then(() => null, (err) => err);
-        expect(e?.extensions?.code).toBe('AGENT_PURGE_REFUSED');
-        expect(kinds(e.extensions.refused[0].blockers)[c.blocks] ?? 0).toBeGreaterThanOrEqual(1);
+        const ownNodes = await db.node.count({ where: { memoryId: t.systemMemoryId } });
+        const e = await purge([t.id], true).then(() => null, (err: PurgeRefused) => err);
+        expect(e?.extensions.code).toBe('AGENT_PURGE_REFUSED');
+        expect(kinds(e!.extensions.refused[0]!.blockers)[c.blocks] ?? 0).toBeGreaterThanOrEqual(1);
         expect(await present(c.table, c.key, planted), 'nothing removed').toEqual(planted);
+        expect(await db.node.count({ where: { memoryId: t.systemMemoryId } }), 'the purged memory keeps its nodes').toBe(ownNodes);
         expect(await db.agentPurgeAudit.count()).toBe(0);
       });
     }
@@ -579,12 +634,29 @@ describe('#7076: the cases and the registry name the same keys', () => {
     expect(Object.keys(KEY_CASES).sort()).toEqual(Object.keys(AGENT_PURGE_CASCADE_KEYS).sort());
   });
 
-  it('a key whose answer is a blocker has a blocking case; a key whose answer is a kind has a removal case or is unreachable alone', () => {
+  it('each key\'s cases match its answer: a blocker key a blocking case on it; a kind key an isolated removal or a refused write alone', () => {
     const wrong = Object.entries(AGENT_PURGE_CASCADE_KEYS).filter(([key, answer]) => {
       const cases = KEY_CASES[key] ?? [];
       if (answer.startsWith('blocker:')) return !cases.some((c) => 'blocks' in c && `blocker:${c.blocks}` === answer);
-      return !cases.some((c) => 'removes' in c || 'unreachableAlone' in c);
+      const isolated = cases.some((c) => ('removes' in c && !c.alsoVia) || 'unreachableAlone' in c);
+      const holderDecides = key in HOLDER_DECIDES
+        && cases.some((c) => 'removes' in c) && cases.some((c) => 'blocks' in c && c.blocks === HOLDER_DECIDES[key]);
+      return !(isolated || holderDecides);
     });
     expect(wrong.map(([k]) => k)).toEqual([]);
+  });
+
+  it('every blocking case refuses with its key\'s registry blocker, or the holder-decides blocker of that key', () => {
+    const stray = Object.entries(KEY_CASES).flatMap(([key, cases]) => cases.filter((c): c is Blocks => 'blocks' in c)
+      .filter((c) => `blocker:${c.blocks}` !== AGENT_PURGE_CASCADE_KEYS[key] && c.blocks !== HOLDER_DECIDES[key]).map(() => key));
+    expect(stray).toEqual([]);
+  });
+
+  it('every holder-decides key has a removal kind as its registry answer, and a removal and a blocking case', () => {
+    for (const [key, blocker] of Object.entries(HOLDER_DECIDES)) {
+      expect(AGENT_PURGE_CASCADE_KEYS[key]?.startsWith('blocker:'), key).toBe(false);
+      expect(KEY_CASES[key]?.some((c) => 'removes' in c), key).toBe(true);
+      expect(KEY_CASES[key]?.some((c) => 'blocks' in c && c.blocks === blocker), key).toBe(true);
+    }
   });
 });
