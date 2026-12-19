@@ -208,3 +208,4 @@ Action	actions	platform	listed
 SecretChangeRequest	secret_change_requests	platform	listed	
 ChatTurn	chat_turns	platform	listed	
 AccountLogin	account_logins	team	listed	
+HostLapsedEpisode	host_lapsed_episodes	platform	ruled	the host-lapsed alarm's episode, opened by the event log's writer in platform (#6366); moves with it (#6880)

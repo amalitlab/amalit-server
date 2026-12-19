@@ -12,7 +12,7 @@ const ADMITTING = /\b(?:managesApp|managesAppBatch|actorManagesApp|isAppKeyManag
 
 /** By file name, not path, so moving a file between modules changes nothing here. */
 const DOORS: Record<string, number> = {
-  'appDeleteAccess.ts': 2, 'appInstallState.ts': 2, 'appKeyManagement.ts': 2, 'appManageAccess.ts': 2, 'appManagement.ts': 1, 'appUpdateAccess.ts': 1, 'effectiveAccess.ts': 2, 'installMemory.ts': 1,
+  'appDeleteAccess.ts': 2, 'appInstallState.ts': 2, 'appKeyManagement.ts': 2, 'appManageAccess.ts': 2, 'appUpdateAccess.ts': 1, 'effectiveAccess.ts': 2, 'installMemory.ts': 1,
   'resolvers.agentTask.ts': 2, 'resolvers.agentTaskAlarms.ts': 8, 'resolvers.appKeyScope.ts': 2, 'resolvers.appProperties.ts': 1,
   'resolvers.appRun.ts': 1, 'resolvers.appViewerManages.ts': 1, 'resolvers.chatbotAiConfig.ts': 1, 'resolvers.grantManage.ts': 4,
   'resolvers.helpers.agentInstall.ts': 2, 'resolvers.hostOperation.ts': 1, 'resolvers.instruction.ts': 1, 'resolvers.modelGroup.ts': 2,
