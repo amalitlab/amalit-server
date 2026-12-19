@@ -168,13 +168,17 @@ describe('#3998 issueSecretReadClient', () => {
     [false, 'uninstalled', 'FORBIDDEN'],
   ])('#6781 an App race between the lookup and the anchor check (autoDelete %s, App %s) answers %s, as a missing App does', async (autoDelete, how, expected) => {
     const original = appRows.loadLiveApp;
-    vi.spyOn(appRows, 'loadLiveApp').mockImplementation(async (c, id) => {
+    const spy = vi.spyOn(appRows, 'loadLiveApp').mockImplementation(async (c, id) => {
       const row = await original(c, id);
       await db.app.update({ where: { id: appId }, data: how === 'deleted' ? { deletedAt: new Date() } : { uninstalledAt: new Date() } });
       return row;
     });
-    const raced = await code(issue(ownerId, { autoDelete, maxReads: 1 }));
-    vi.restoreAllMocks();
+    let raced: string;
+    try { raced = await code(issue(ownerId, { autoDelete, maxReads: 1 })); } finally { vi.restoreAllMocks(); }
+    // The race really ran: the spy fired (the App was flipped after the lookup), and the row is in the state the case names.
+    expect(spy).toHaveBeenCalledTimes(1);
+    const row = await db.app.findUniqueOrThrow({ where: { id: appId } });
+    expect(how === 'deleted' ? row.deletedAt : row.uninstalledAt).not.toBeNull();
     expect(raced).toBe(expected);
     expect(raced).toBe(await code(issue(ownerId, { autoDelete, maxReads: 1 })));
     expect(await db.secretReadClient.count()).toBe(0);
