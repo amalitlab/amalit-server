@@ -3,7 +3,7 @@
  * authorize request may ask for a page that shows the code after consent instead of the redirect, and a pending
  * authorization is dead after five wrong entries. Numbers in the titles are the issue's acceptance items.
  */
-import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createHash, randomBytes } from 'node:crypto';
@@ -16,6 +16,7 @@ import { waitForLockWaiters } from '../../../../shared/test/lockWait.js';
 import { signJwt } from '../../auth/jwt.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
+import { stubGitHubSignIn } from '../githubSignInEnv.js';
 
 let server: Server;
 let baseUrl: string;
@@ -47,6 +48,7 @@ beforeEach(async () => {
   }
   ({ id: userId, cookie } = await signedIn('codeentry'));
 });
+afterEach(() => { vi.unstubAllEnvs(); });
 
 const pkce = () => {
   const verifier = randomBytes(32).toString('base64url');
@@ -156,16 +158,11 @@ describe('#5125 authorize', () => {
 
   it('2: the code does not appear for a request that is not signed in; the parameter survives the sign-in bounce', async () => {
     // #7191: a sign-in bounce (302) needs a configured provider; with none the default is the email page.
-    vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_ID', 'gh-client-7191');
-    vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_SECRET', 'gh-secret-7191');
-    try {
-      const res = await authorize(PAGE, pkce().challenge, {});
-      expect(res.status).toBe(302);
-      expect(decodeURIComponent(res.headers.get('location')!)).toContain('code_delivery=page');
-      expect(await db.authCode.count()).toBe(0);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    stubGitHubSignIn();
+    const res = await authorize(PAGE, pkce().challenge, {});
+    expect(res.status).toBe(302);
+    expect(decodeURIComponent(res.headers.get('location')!)).toContain('code_delivery=page');
+    expect(await db.authCode.count()).toBe(0);
   });
 
   it('deny never shows a code', async () => {

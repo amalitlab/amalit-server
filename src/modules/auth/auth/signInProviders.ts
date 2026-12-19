@@ -55,6 +55,20 @@ export function signInCapabilities(): string[] {
 /** The display name of each provider, as its "Continue with …" button shows it. */
 export const SIGN_IN_PROVIDER_LABELS: Record<SignInProvider, string> = { google: 'Google', apple: 'Apple', github: 'GitHub' };
 
+/** #7201 — narrows a string to a {@link SignInProvider}, so a label lookup never indexes with an unchecked key. */
+export function isSignInProvider(value: string): value is SignInProvider {
+  return (SIGN_IN_PROVIDERS as readonly string[]).includes(value);
+}
+
+/**
+ * #7201 — the "Continue with …" label of `provider`. A name that is not a sign-in provider throws, so a missing label
+ * can never render as "Continue with undefined".
+ */
+export function signInLabelOf(provider: string): string {
+  if (!isSignInProvider(provider)) throw new Error(`not a sign-in provider: ${provider}`);
+  return SIGN_IN_PROVIDER_LABELS[provider];
+}
+
 /**
  * #7191 — the order in which a sign-in that names no provider picks one. GitHub first keeps the default every
  * deployment with GitHub had before (Logan's ruling on #7191).

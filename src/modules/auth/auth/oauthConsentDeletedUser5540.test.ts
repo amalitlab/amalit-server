@@ -20,6 +20,7 @@ import { signJwt } from './jwt.js';
 import { createSignIn } from './signIn.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 import { authorizeUrl as authorizeUrlOf, openConsent, type ConsentParams } from '../test/oauthConsentFixture.js';
+import { stubGitHubSignIn } from '../test/githubSignInEnv.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -65,10 +66,7 @@ const CASES: Array<{ name: string; roles: Roles; withSid: boolean }> = [
 
 // #7191: "not signed in" shows as the sign-in bounce (302 to /auth/github) only where GitHub sign-in is configured;
 // the test env configures no provider, where the default is the email page (200). So this file configures GitHub.
-beforeEach(() => {
-  vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_ID', 'gh-client-7191');
-  vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_SECRET', 'gh-secret-7191');
-});
+beforeEach(() => { stubGitHubSignIn(); });
 afterEach(() => { vi.unstubAllEnvs(); });
 
 describe('#5540 OAuth consent: a soft-deleted user is not signed in', () => {

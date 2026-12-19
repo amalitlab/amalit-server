@@ -67,6 +67,7 @@ import {
   SIGN_IN_PROVIDER_LABELS,
   defaultLoginProvider,
   isSignInProviderConfigured,
+  signInLabelOf,
 } from './signInProviders.js';
 import { redirectAnchor } from './redirectAnchor.js';
 import { isLoopbackRedirect } from './loopbackRedirect.js';
@@ -1105,11 +1106,11 @@ function buildHandleAuthorizeGet(
             renderTemplate(
               SIGNIN_PROMPT_TEMPLATE
                 .replace('{{providerLinks}}', () => providerLinks)
-                .replace('{{emailFallback}}', isEmail ? '' : SIGNIN_PROMPT_EMAIL_FALLBACK),
+                .replace('{{emailFallback}}', () => (isEmail ? '' : SIGNIN_PROMPT_EMAIL_FALLBACK)),
               {
                 clientName,
                 redirectAnchor: redirectAnchor(redirectUri),
-                signInLabel: isEmail ? 'email' : SIGN_IN_PROVIDER_LABELS[loginProvider as keyof typeof SIGN_IN_PROVIDER_LABELS],
+                signInLabel: isEmail ? 'email' : signInLabelOf(loginProvider),
                 signInUrl: isEmail ? emailUrl : `/auth/${loginProvider}?return_to=${returnTo}`,
                 emailUrl,
               },

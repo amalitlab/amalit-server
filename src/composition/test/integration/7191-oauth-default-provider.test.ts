@@ -12,6 +12,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
+import { connect } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
@@ -77,10 +78,10 @@ const query = (overrides: Record<string, string | undefined> = {}, connector = f
 const get = (path: string) => fetch(`${baseUrl}${path}`, { redirect: 'manual' });
 const authorize = (q: string) => get(`/oauth/authorize?${q}`);
 
-/** The default (CLI) flow's bounce target: `/auth/<provider>` or null when the response is not a 302. */
-async function bouncePath(q: string): Promise<string | null> {
+/** The default (CLI) flow's bounce target: `/auth/<provider>`. A response that is not a 302 throws with its status. */
+async function bouncePath(q: string): Promise<string> {
   const res = await authorize(q);
-  if (res.status !== 302) return null;
+  if (res.status !== 302) throw new Error(`expected a 302 bounce, got ${res.status}`);
   return new URL(res.headers.get('location')!, 'http://placeholder.invalid').pathname;
 }
 
@@ -93,7 +94,6 @@ describe('#7191 the default sign-in provider is the first configured one (GitHub
       const main = mainButton(html);
       expect(main.text, set.join('+')).toBe('Continue with GitHub');
       expect(new URL(main.href, 'http://placeholder.invalid').pathname, set.join('+')).toBe('/auth/github');
-      vi.unstubAllEnvs();
     }
   });
 
@@ -173,7 +173,72 @@ describe('#7191 the default sign-in provider is the first configured one (GitHub
         expect(new URL(location, 'http://placeholder.invalid').pathname, `${named} connector=${connector}`).toBe(`/auth/${named}`);
         expect((await get(location)).status, `${named} route`).toBe(503);
       }
-      vi.unstubAllEnvs();
+    }
+  });
+
+  it('B-F4: a half-configured GitHub or Apple is skipped by the CLI bounce and the prompt page', async () => {
+    configure('google');
+    vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_ID', 'x-only-the-id');
+    vi.stubEnv('APPLE_CLIENT_ID', 'x-only-the-id');
+    expect(await bouncePath(query())).toBe('/auth/google');
+    const html = await (await authorize(query({}, true))).text();
+    expect(mainButton(html).text).toBe('Continue with Google');
+    expect(html).not.toContain('/auth/github');
+    expect(html).not.toContain('/auth/apple');
+  });
+
+  it('B-F4: an explicit login_provider=email on a connector flow gets the email page, whatever is configured', async () => {
+    configure('github', 'google', 'apple');
+    const res = await authorize(query({ login_provider: 'email' }, true));
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('action="/oauth/authorize/email"');
+    expect(html).not.toContain('is asking to connect to your Hadron account');
+  });
+
+  it('B-F4: with GitHub first, the main button is GitHub and Google and Apple are each offered once, with the fallback line naming GitHub', async () => {
+    configure('github', 'google', 'apple');
+    const q = query({}, true);
+    const html = await (await authorize(q)).text();
+    const links = anchors(html);
+    expect(links.map((a) => a.text)).toEqual(['Continue with GitHub', 'Continue with Google', 'Continue with Apple', 'Use email instead']);
+    for (const a of links.slice(1, 3)) {
+      const url = new URL(a.href, 'http://placeholder.invalid');
+      expect(url.pathname).toBe(`/auth/${a.text.replace('Continue with ', '').toLowerCase()}`);
+      expect(url.searchParams.get('return_to')).toBe(`/oauth/authorize?${q}`);
+    }
+    expect(html).toContain('No GitHub account?');
+    expect(html).not.toContain('{{');
+  });
+
+  /** One raw HTTP/1.1 GET with `target` as the request line's target, byte for byte (fetch would percent-encode it). */
+  function rawGet(target: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const socket = connect(Number(new URL(baseUrl).port), '127.0.0.1', () => {
+        socket.write(`GET ${target} HTTP/1.1\r\nHost: ${new URL(baseUrl).host}\r\nConnection: close\r\n\r\n`);
+      });
+      let out = '';
+      socket.setEncoding('utf8');
+      socket.on('data', (d) => { out += d; });
+      socket.on('end', () => resolve(out));
+      socket.on('error', reject);
+    });
+  }
+
+  it('S-F1: a literal quote and < in the query never reach the page unescaped, in the fallback line or the email main button', async () => {
+    const hostile = `x"><b>7201</b>`;
+    for (const configured of [['github'], []] as Provider[][]) {
+      configure(...configured);
+      const target = `/oauth/authorize?${query({}, true)}&zz=${hostile}`;
+      const raw = await rawGet(target);
+      expect(raw.slice(0, 200), configured.join('+') || 'none').toMatch(/^HTTP\/1.1 200/);
+      const html = raw.slice(raw.indexOf('\r\n\r\n') + 4);
+      expect(html, 'a raw < from the query').not.toContain('<b>7201');
+      expect(html, 'a raw quote closing an attribute').not.toContain('zz=x"');
+      const emailHrefs = anchors(html).filter((a) => a.text === 'Use email instead' || a.text === 'Continue with email');
+      expect(emailHrefs).toHaveLength(1);
+      // The href, unescaped as a browser reads it, is the original query with `&login_provider=email` appended.
+      expect(emailHrefs[0].href).toBe(`${target}&login_provider=email`);
     }
   });
 });

@@ -6,13 +6,14 @@
  */
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { signJwt } from './jwt.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 import { authorizeUrl as authorizeUrlOf, openConsent, type ConsentParams } from '../test/oauthConsentFixture.js';
+import { stubGitHubSignIn } from '../test/githubSignInEnv.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -35,6 +36,7 @@ beforeEach(async () => {
   await cleanDb(db);
   await db.oAuthClient.create({ data: { clientId, clientName: 'C1716', redirectUris: [REDIRECT, LOOPBACK] } });
 });
+afterEach(() => { vi.unstubAllEnvs(); });
 
 const mkUser = async (handle: string, email: string | null) =>
   (await db.user.create({ data: { id: generateId(), handle, email, roles: ['READER'] } })).id;
@@ -122,14 +124,9 @@ describe('#1716 consent page names the signed-in account', () => {
     const id = await mkUser('imp1716', 'imp1716@example.com');
     const cookie = await cookieOf(id, { imp: { sid: 'support-1716', act: 'support-actor', org: 'support-org' } });
     // #7191: the sign-in bounce goes to GitHub only where GitHub sign-in is configured (the test env configures none).
-    vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_ID', 'gh-client-7191');
-    vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_SECRET', 'gh-secret-7191');
-    try {
-      const res = await fetch(VARIANTS[0].url(), { redirect: 'manual', headers: { cookie } });
-      expect(res.status).toBe(302);
-      expect(res.headers.get('location')).toMatch(/^\/auth\/github\?return_to=/);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    stubGitHubSignIn();
+    const res = await fetch(VARIANTS[0].url(), { redirect: 'manual', headers: { cookie } });
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toMatch(/^\/auth\/github\?return_to=/);
   });
 });
