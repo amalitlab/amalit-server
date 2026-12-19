@@ -16,7 +16,7 @@
  * reaches the key (with the `grant:read` scope) or a userless run through a grant. Each flipped expectation is marked
  * `#5321: was`.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -26,10 +26,6 @@ import { judgeAppLinks } from '../../../lib/appMemoryLinks.js';
 import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../lib/grants/grantFixtures3668.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const Q = resolvers.Query as any;
 

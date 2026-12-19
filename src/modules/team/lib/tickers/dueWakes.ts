@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { resolveRoleAgentTickers } from './roleAgentSubscriptions.js';
 import { mentionReach, mentionReachSql, reachEnvelopeOf } from '../../../platform/lib/mentionReach.js';
 import { enrichTickWakes } from './tickActions.js';
@@ -35,7 +36,7 @@ import { getAccessibleMemoryIds } from '../../../core/api/graphql/schema/resolve
 import { isAppParticipant } from '../../../platform/lib/auth/appParticipantRead.js';
 import { loadWorkersActivity } from '../../../platform/lib/workerActivity.js';
 import { recordInEffect } from '../../../proj/lib/agentTasks/availability.js';
-import { collectRegisterRows } from '../resolveRegister.js';
+import { collectWorkersRegisterRows } from '../../../platform/lib/resolveRegister.js';
 import { loadPendingReasons } from './checkPending.js';
 import { decryptNodeFields } from '../../../core/lib/nodeCrypto.js';
 import { BROADCAST_MENTION_TOKENS, mentionTokenOf } from '../../../platform/lib/mentionToken.js';
@@ -60,12 +61,18 @@ import { pendingTaskWakes, pendingSubscribedAlarmWakes, pendingSubscribedEventWa
 
 /**
  * Messages read per channel per page, and the most one request reads from one channel. Scanning goes on past a
- * full page for as long as some worker still has nothing relevant in what was read (cor:agt:080:08), so a backlog
+ * full page for each worker that still has nothing relevant in what was read (cor:agt:080:08), so a backlog
  * of messages that are not for a worker (its own posts, chatter in a mention-only channel) cannot hide the
- * message that is — see `scanChannel`. The ceiling bounds the work, not the correctness of the common case.
+ * message that is — see `scanChannel`. The ceiling bounds the rows, shared between the workers still waiting.
  */
 export const WAKE_SCAN_ROWS_PER_CHANNEL = 5_000;
 export const WAKE_SCAN_MAX_ROWS_PER_CHANNEL = 50_000;
+/**
+ * #7169: how a channel's mention searches find their rows. `index` (always, outside tests) reads the mention keys
+ * (`chat_message_mention_keys`); `walk` searches each watcher on its own by walking the channel from its position, and is
+ * kept as the reference the index must equal (src/modules/team/lib/agentTasks/stallPassCost7092.test.ts).
+ */
+type WakeScan = { pageRows: number; maxRows: number; mentionSearch?: 'index' | 'walk' };
 export const DUE_WAKES_PAGE_DEFAULT = 20;
 export const DUE_WAKES_PAGE_MAX = 200;
 /**
@@ -220,6 +227,25 @@ function envelopeOf(data: unknown): RoutedMessage | null {
   };
 }
 
+type PlainRow = { seq: number; data: unknown; bw: boolean | null; mp: boolean | null; at: Date };
+const inChannel = (channelId: string, head: number) =>
+  Prisma.sql`n.message_channel_id = ${channelId} AND n.node_type = 'chat-message' AND n.deleted_at IS NULL AND n.seq <= ${head}`;
+/** What routing needs of a plaintext message `n`. */
+const plainColumns = Prisma.sql`n.id, n.seq::int AS seq,
+  jsonb_build_object('authorWorkerId', n.data->'authorWorkerId', 'mentions', n.data->'mentions', 'broadcastWakes', n.data->'broadcastWakes', 'teamTagsVersion', n.data->'teamTagsVersion', 'teamBroadcastWorkerIds', n.data->'teamBroadcastWorkerIds') AS data,
+  (n.data->>'broadcastWakes') = 'true' AS bw, (n.data->>'managerPost') = 'true' AS mp, n.created_at AS at`;
+function routedPlain(r: PlainRow): RoutedMessage {
+  const reach = reachEnvelopeOf(r.data);
+  return {
+    seq: r.seq,
+    ...reach,
+    // Preserve the existing plaintext loader for legacy envelopes; S3 stamps are strict.
+    broadcastWakes: reach.teamTagsVersion === 1 ? reach.broadcastWakes : r.bw === true,
+    managerPost: r.mp === true,
+    postedAtMs: new Date(r.at).getTime(),
+  };
+}
+
 /** The routing view of messages `(lo, head]` of one channel: plaintext in SQL, encrypted decrypted row by row. */
 async function loadMessages(
   db: Context['db'],
@@ -227,39 +253,12 @@ async function loadMessages(
   lo: number,
   head: number,
   limit: number,
-  /** Only the rows that could matter to someone still unmet (plaintext channels; an encrypted row can't be judged in SQL). */
-  only?: Watcher[],
 ): Promise<RoutedMessage[]> {
   if (head <= lo) return [];
   if (!channel.encrypted) {
-    const wanted = only && only.length > 0 ? Prisma.sql`AND (${candidatesFor(only)})` : Prisma.empty;
-    const rows = await db.$queryRaw<Array<{ seq: number; data: unknown; bw: boolean | null; mp: boolean | null; at: Date }>>(Prisma.sql`
-      SELECT n.seq::int AS seq,
-             jsonb_build_object('authorWorkerId', n.data->'authorWorkerId', 'mentions', n.data->'mentions', 'broadcastWakes', n.data->'broadcastWakes', 'teamTagsVersion', n.data->'teamTagsVersion', 'teamBroadcastWorkerIds', n.data->'teamBroadcastWorkerIds') AS data,
-             (n.data->>'broadcastWakes') = 'true' AS bw,
-             (n.data->>'managerPost') = 'true' AS mp,
-             n.created_at AS at
-      FROM nodes n
-      WHERE n.message_channel_id = ${channel.id}
-        AND n.node_type = 'chat-message'
-        AND n.deleted_at IS NULL
-        AND n.seq > ${lo}
-        AND n.seq <= ${head}
-        ${wanted}
-      ORDER BY n.seq
-      LIMIT ${limit}
-    `);
-    return rows.map((r) => {
-      const reach = reachEnvelopeOf(r.data);
-      return {
-        seq: r.seq,
-        ...reach,
-        // Preserve the existing plaintext loader for legacy envelopes; S3 stamps are strict.
-        broadcastWakes: reach.teamTagsVersion === 1 ? reach.broadcastWakes : r.bw === true,
-        managerPost: r.mp === true,
-        postedAtMs: new Date(r.at).getTime(),
-      };
-    });
+    const rows = await db.$queryRaw<PlainRow[]>(Prisma.sql`
+      SELECT ${plainColumns} FROM nodes n WHERE ${inChannel(channel.id, head)} AND n.seq > ${lo} ORDER BY n.seq LIMIT ${limit}`);
+    return rows.map(routedPlain);
   }
   const rows = await db.$queryRaw<Array<{ seq: number; data: unknown; at: Date }>>(Prisma.sql`
     SELECT n.seq::int AS seq, n.data, n.created_at AS at
@@ -299,46 +298,113 @@ type Watcher = { floor: number; workerId: string; tokens: string[]; immediate: b
 
 const BROADCAST = BROADCAST_MENTION_TOKENS as readonly string[];
 
-/** Could `m` become (part of) a wake for this watcher? The scan's stopping rule: it must be a real path to one, not a superset. */
-function mattersTo(m: RoutedMessage, w: Watcher): boolean {
+/** One way a message can wake a watcher; `mention` takes in an unstamped broadcast, which only a ticker subscriber is due for. */
+type ReachedBy = 'immediate' | 'mention' | 'any';
+/** One watcher's search, from its own position, for the rows that reach it one way. */
+type Probe = { from: number; workerId: string; tokens: string[]; by: ReachedBy };
+
+const waysOf = (w: Watcher): ReachedBy[] => [
+  ...(w.immediate ? ['immediate' as const] : []), ...(w.subCovers ? ['mention' as const] : []), ...(w.subAll ? ['any' as const] : []),
+];
+
+/** Could `m` become (part of) a wake for this watcher in this way? It must be a real path to one, not a superset. */
+function reaches(m: RoutedMessage, w: Watcher, by: ReachedBy): boolean {
   if (m.authorWorkerId === w.workerId) return false;
-  const direct = m.mentions.some((t) => w.tokens.includes(t));
-  if (m.teamTagsVersion === 1) {
-    if ((w.immediate || w.subCovers) && mentionReach(m, w.tokens, [w.workerId]) !== null) return true;
-  } else {
-    const broadcast = !direct && m.mentions.some((t) => BROADCAST.includes(t));
-    if (w.immediate && (direct || (broadcast && m.broadcastWakes))) return true;
-    if (w.subCovers && (direct || broadcast)) return true;
-  }
-  return w.subAll;
+  if (by === 'any') return true;
+  if (m.teamTagsVersion === 1) return mentionReach(m, w.tokens, [w.workerId]) !== null;
+  if (m.mentions.some((t) => w.tokens.includes(t))) return true;
+  return m.mentions.some((t) => BROADCAST.includes(t)) && (by === 'mention' || m.broadcastWakes);
 }
 
-/** The SQL twin of {@link mattersTo}, for the rows still worth fetching: one OR-ed term per unmet watcher. */
-function candidatesFor(unmet: Watcher[]): Prisma.Sql {
-  const terms = unmet.map((w) => {
-    const notOwn = Prisma.sql`(n.data->>'authorWorkerId') IS DISTINCT FROM ${w.workerId}`;
-    const parts: Prisma.Sql[] = [];
-    if (w.immediate || w.subCovers) {
-      parts.push(Prisma.sql`((n.data->'teamTagsVersion') = '1'::jsonb AND ${mentionReachSql(Prisma.sql`n.data`, Prisma.sql`${w.tokens}::text[]`, Prisma.sql`${[w.workerId]}::text[]`)})`);
-      const legacy: Prisma.Sql[] = [Prisma.sql`jsonb_exists_any(n.data->'mentions', ${w.tokens}::text[])`];
-      if (w.subCovers) legacy.push(Prisma.sql`jsonb_exists_any(n.data->'mentions', ${[...BROADCAST]}::text[])`);
-      if (w.immediate) legacy.push(Prisma.sql`(jsonb_exists_any(n.data->'mentions', ${[...BROADCAST]}::text[]) AND (n.data->>'broadcastWakes') = 'true')`);
-      parts.push(Prisma.sql`((n.data->'teamTagsVersion') IS DISTINCT FROM '1'::jsonb AND (${Prisma.join(legacy, ' OR ')}))`);
-    }
-    if (w.subAll) parts.push(Prisma.sql`TRUE`);
-    return Prisma.sql`(${notOwn} AND (${Prisma.join(parts, ' OR ')}))`;
-  });
-  return Prisma.join(terms, ' OR ');
+/** The SQL twin of {@link reaches}, for a message `n` and a probe `p`. */
+const probeMatches = Prisma.sql`(
+  (n.data->>'authorWorkerId') IS DISTINCT FROM p."workerId" AND CASE
+    WHEN p.by = 'any' THEN TRUE
+    WHEN (n.data->'teamTagsVersion') = '1'::jsonb THEN ${mentionReachSql(Prisma.sql`n.data`, Prisma.sql`p.tokens`, Prisma.sql`ARRAY[p."workerId"]`)}
+    ELSE jsonb_typeof(n.data->'mentions') = 'array' AND (jsonb_exists_any(n.data->'mentions', p.tokens)
+      OR (jsonb_exists_any(n.data->'mentions', ${[...BROADCAST]}::text[]) AND (p.by = 'mention' OR (n.data->>'broadcastWakes') = 'true'))) END)`;
+
+/**
+ * #7169: the names of the triggers on `nodes` that keep `chat_message_mention_keys` (prisma/chat-message-mention-key-invariants.sql).
+ * The search trusts the keys only while all three are live; see {@link assertMentionKeysLive}.
+ */
+export const MENTION_KEY_TRIGGERS = ['chat_message_mention_keys_delete', 'chat_message_mention_keys_insert', 'chat_message_mention_keys_update'] as const;
+
+/**
+ * #7169: refuse to search the mention keys unless the triggers that keep them are present and fire in an ordinary session
+ * (`tgenabled` O or A; a trigger enabled for replicas only, R, does not). A key table that missed a write would hide a
+ * mention without a trace, so a read never falls back to the walk or answers from it: it fails, naming the triggers. A
+ * missing table fails on its own, in the search. The table is filled in the transaction that creates the triggers (the
+ * migration, and post-push.sql's refill), so live triggers mean a filled table.
+ */
+async function assertMentionKeysLive(db: Context['db']): Promise<void> {
+  const live = await db.$queryRaw<{ tgname: string }[]>(Prisma.sql`
+    SELECT tgname FROM pg_trigger WHERE tgrelid = 'public.nodes'::regclass AND tgname IN (${Prisma.join([...MENTION_KEY_TRIGGERS])}) AND tgenabled IN ('O', 'A')`);
+  if (live.length !== MENTION_KEY_TRIGGERS.length) {
+    const have = new Set(live.map((t) => t.tgname));
+    throw new Error(`MENTION_KEYS_NOT_LIVE: the triggers on nodes that keep chat_message_mention_keys are missing or disabled (${MENTION_KEY_TRIGGERS.filter((t) => !have.has(t)).join(', ')}); the wake read refuses rather than miss a mention`);
+  }
 }
 
 /**
- * Read a channel from `lo`, a page at a time. The first page is everything; while it comes back full and some watcher
- * has nothing that matters to them in what was read, the next pages are fetched in SQL for exactly the rows that could
- * matter to the watchers still unmet (a mention of them or a broadcast; or a message that is not their own), starting
- * at the lowest unmet floor. So a backlog of unrelated chatter can neither hide the message that matters (Diego P2-5)
- * nor, because the filter is applied in the database and not by counting rows read, push the threshold out to a larger
- * number: the scan ends when every watcher is met or the channel has no more candidates. `maxRows` bounds the rows
- * RETURNED (each a candidate for someone); an encrypted channel cannot be filtered in SQL and is bounded by it as rows read.
+ * #7169: a t: or w: key as the table stores it (`hadron_chat_message_mention_key` in
+ * prisma/chat-message-mention-key-invariants.sql): the value up to 512 bytes, its md5 beyond, so no value makes a key too
+ * long for the btree and fails a message's write. The bound is in UTF-8 bytes on both sides (the database is UTF-8).
+ */
+export const mentionKeyOf = (kind: 't' | 'w', v: string): string =>
+  Buffer.byteLength(v, 'utf8') <= 512 ? `${kind}:${v}` : `${kind}#${createHash('md5').update(v, 'utf8').digest('hex')}`;
+
+/** #7169: the mention keys a probe reads, one per way a message can reach it that way (prisma/chat-message-mention-key-invariants.sql). */
+const keysOfProbe = (p: Probe): string[] => [...p.tokens.map((t) => mentionKeyOf('t', t)), mentionKeyOf('w', p.workerId), p.by === 'immediate' ? 'b:immediate' : 'b:mention'];
+
+/**
+ * Each probe's own first `perProbe` messages of a plaintext channel, together, each message once.
+ *   - An `any` probe walks the channel from its position: any message not its own reaches it, so it has its rows within
+ *     the first few it reads.
+ *   - A mention probe (#7169) reads the mention keys: for each of its keys, the first `perProbe` rows past its position
+ *     that the whole predicate (`probeMatches`) admits, then the first `perProbe` of those together. A message among the
+ *     probe's first `perProbe` has fewer than `perProbe` before it under any of its keys, so this is exactly what the walk
+ *     finds, and it reads no more than that plus the probe's own posts. A watcher nobody mentions costs an index probe, where
+ *     the walk read the channel from its position to the head (178,048 rows for 5,678 on a production-sized copy).
+ * `mentionSearch: 'walk'` walks for the mention probes too; it is the reference the tests compare the index with.
+ */
+async function searchMessages(db: Context['db'], channelId: string, head: number, probes: Probe[], perProbe: number, mentionSearch: 'index' | 'walk'): Promise<RoutedMessage[]> {
+  const viaKeys = mentionSearch === 'index' ? probes.filter((x) => x.by !== 'any') : [];
+  if (viaKeys.length > 0) await assertMentionKeysLive(db);
+  const walked = mentionSearch === 'index' ? probes.filter((x) => x.by === 'any') : probes;
+  const recordset = (list: Probe[]) => Prisma.sql`SELECT row_number() OVER () AS i, x.* FROM jsonb_to_recordset(${JSON.stringify(list.map((x) => ({ ...x, keys: keysOfProbe(x) })))}::jsonb)
+      AS x("from" int, "workerId" text, tokens text[], by text, keys text[])`;
+  const parts: Prisma.Sql[] = [];
+  if (walked.length > 0) parts.push(Prisma.sql`
+    SELECT h.* FROM (${recordset(walked)}) p CROSS JOIN LATERAL (
+      SELECT ${plainColumns} FROM nodes n WHERE ${inChannel(channelId, head)} AND n.seq > p."from" AND ${probeMatches}
+      ORDER BY n.message_channel_id, n.seq LIMIT ${perProbe}) h`);
+  // The key rows drive: each is looked up in `nodes` by its id alone, in seq order, until the probe has its rows; the
+  // predicate is applied to the row found. `OFFSET 0` keeps the lookup a lookup, and naming only the id leaves the primary
+  // key the one index it can use: with the predicate inside, the planner took a partial index on chat messages (it did, on
+  // a table without statistics) and filtered it by id, which reads the channel's messages once per key row.
+  if (viaKeys.length > 0) parts.push(Prisma.sql`
+    SELECT r.id, r.seq, r.data, r.bw, r.mp, r.at FROM (
+      SELECT h.*, row_number() OVER (PARTITION BY h.i ORDER BY h.seq) AS nth FROM (
+        SELECT DISTINCT ON (p.i, f.id) p.i, f.* FROM (${recordset(viaKeys)}) p CROSS JOIN LATERAL unnest(p.keys) AS k(key) CROSS JOIN LATERAL (
+          SELECT ${plainColumns} FROM chat_message_mention_keys x CROSS JOIN LATERAL (SELECT * FROM nodes n WHERE n.id = x.node_id OFFSET 0) n
+          WHERE x.channel_id = ${channelId} AND x.key = k.key AND x.seq > p."from" AND x.seq <= ${head}
+            AND ${inChannel(channelId, head)} AND n.seq > p."from" AND ${probeMatches}
+          ORDER BY x.seq LIMIT ${perProbe}) f) h) r
+    WHERE r.nth <= ${perProbe}`);
+  const rows = await db.$queryRaw<PlainRow[]>(Prisma.sql`
+    SELECT DISTINCT ON (q.seq, q.id) q.* FROM (${Prisma.join(parts, ' UNION ALL ')}) q ORDER BY q.seq, q.id`);
+  return rows.map(routedPlain);
+}
+
+/**
+ * Read a channel from `lo`. The first page is everything. If it comes back full, each watcher is then asked for on its
+ * own: for every way a message can wake it that nothing read so far has met, the first rows past the page and past its
+ * OWN position that reach it that way. So a backlog of unrelated chatter cannot hide the message that matters (Diego
+ * P2-5), and neither can another watcher (#7092): read as one shared stream, the rows for a few readers far behind used
+ * up `maxRows` before the scan came to what the others were waiting for. `maxRows` bounds the rows returned, shared
+ * evenly between the searches, at least one each. An encrypted channel can't be searched in SQL: it is read page by page
+ * until every watcher is met or `maxRows` rows are read.
  */
 async function scanChannel(
   db: Context['db'],
@@ -346,20 +412,37 @@ async function scanChannel(
   lo: number,
   head: number,
   watchers: Watcher[],
-  scan: { pageRows: number; maxRows: number },
+  scan: WakeScan,
 ): Promise<RoutedMessage[]> {
   const out: RoutedMessage[] = [];
+  const unmet = (): Probe[] => watchers.flatMap((w) => waysOf(w)
+    .filter((by) => !out.some((m) => m.seq > w.floor && reaches(m, w, by)))
+    .map((by) => ({ from: Math.max(w.floor, out[out.length - 1]!.seq), workerId: w.workerId, tokens: w.tokens, by })));
   let cursor = lo;
-  let only: Parameters<typeof loadMessages>[5];
   for (;;) {
-    const page = await loadMessages(db, channel, cursor, head, scan.pageRows, only);
+    const page = await loadMessages(db, channel, cursor, head, scan.pageRows);
     out.push(...page);
-    if (page.length < scan.pageRows || out.length >= scan.maxRows) return out;
-    const unmet = watchers.filter((w) => !out.some((m) => m.seq > w.floor && mattersTo(m, w)));
-    if (unmet.length === 0) return out;
-    cursor = Math.max(page[page.length - 1]!.seq, Math.min(...unmet.map((w) => w.floor)));
-    only = unmet;
+    if (page.length < scan.pageRows) return out;
+    const probes = unmet();
+    if (probes.length === 0) return out;
+    if (!channel.encrypted) {
+      const perProbe = Math.max(1, Math.floor(scan.maxRows / probes.length));
+      return out.concat(await searchMessages(db, channel.id, head, probes, perProbe, scan.mentionSearch ?? 'index'));
+    }
+    if (out.length >= scan.maxRows) return out;
+    cursor = Math.max(page[page.length - 1]!.seq, Math.min(...probes.map((p) => p.from)));
   }
+}
+
+/**
+ * #7092: one instant per worker, in ms, from `probe`: a one-row, newest-first subquery on `w.id`. One index step per
+ * worker, where a grouped maximum read the whole table (one row per delivery ever made) on every wake read. The probe's
+ * worker key is a range, as in `loadWorkersActivity` (#4397): with an equality the planner may drop it from the order.
+ */
+async function latestPerWorker(db: Context['db'], workerIds: string[], probe: Prisma.Sql): Promise<Map<string, number>> {
+  const rows = await db.$queryRaw<{ id: string; at: Date }[]>(Prisma.sql`
+    SELECT w.id, l.at FROM unnest(${workerIds}::text[]) AS w(id) CROSS JOIN LATERAL (${probe}) l`);
+  return new Map(rows.map((r) => [r.id, r.at.getTime()]));
 }
 
 /**
@@ -380,7 +463,7 @@ export async function computeDueWakes(args: {
   after?: string | null;
   now?: Date;
   /** Page size and per-channel ceiling of the message scan (tests lower them). */
-  scan?: { pageRows: number; maxRows: number };
+  scan?: WakeScan;
   /**
    * Re-decides the caller's right to be handed wakes at all, first in the transaction that issues them (before the
    * budget lock). An App key's scope is checked here, under the App's authority anchor, so a revocation either
@@ -420,7 +503,7 @@ export async function computeDueWakes(args: {
   const nextAfter = hasMore ? workers[workers.length - 1]!.id : null;
   const ids = workers.map((w) => w.id);
 
-  const [wakeSettings, availability, activity, subs, deliveryChannels, deliveryTicks, readStates, deliveryTasks, wakeAcks] = await Promise.all([
+  const [wakeSettings, availability, activity, subs, deliveryChannels, deliveryTicks, readStates, taskDeliveredOf, wakeAckedOf] = await Promise.all([
     db.workerWakeSettings.findMany({ where: { workerId: { in: ids } } }),
     db.workerAvailability.findMany({ where: { workerId: { in: ids } } }),
     loadWorkersActivity(ctx.db, ids, now),
@@ -432,9 +515,15 @@ export async function computeDueWakes(args: {
     db.workerDeliveryTick.findMany({ where: { workerId: { in: ids } } }),
     db.channelReadState.findMany({ where: { workerId: { in: ids } }, select: { workerId: true, channelId: true, lastSeenSeq: true, lastCheckedAt: true } }),
     // #1708: the latest task-event delivery per worker, for the floor (cor:agt:080:13).
-    db.workerDeliveryTaskEvent.groupBy({ by: ['workerId'], where: { workerId: { in: ids }, deliveredAt: { not: null } }, _max: { deliveredAt: true } }),
+    latestPerWorker(db, ids, Prisma.sql`
+      SELECT d.delivered_at AS at FROM worker_delivery_task_events d
+      WHERE d.worker_id >= w.id AND d.worker_id <= w.id AND d.delivered_at IS NOT NULL
+      ORDER BY d.worker_id DESC, d.delivered_at DESC LIMIT 1`),
     // #2072 (R53): the latest acknowledged wake per worker. A textless wake moves no mark, so its receipt is the floor's clock.
-    db.workerWakeAck.groupBy({ by: ['workerId'], where: { workerId: { in: ids } }, _max: { ackedAt: true } }),
+    latestPerWorker(db, ids, Prisma.sql`
+      SELECT a.acked_at AS at FROM worker_wake_acks a
+      WHERE a.worker_id >= w.id AND a.worker_id <= w.id
+      ORDER BY a.worker_id DESC, a.acked_at DESC LIMIT 1`),
   ]);
   const roleSubs = await resolveRoleAgentTickers(db, app.id, workers);
   // #5899 (cor:agt:080:20): a worker's own end of a ticker suppresses BOTH sources for that worker and ticker, the list
@@ -444,8 +533,6 @@ export async function computeDueWakes(args: {
     (await db.workerTickerExclusion.findMany({ where: { workerId: { in: ids }, endedAt: null }, select: { workerId: true, tickerId: true } }))
       .map(e => `${e.workerId}:${e.tickerId}`),
   );
-  const taskDeliveredOf = new Map(deliveryTasks.map((d) => [d.workerId, d._max.deliveredAt?.getTime() ?? 0]));
-  const wakeAckedOf = new Map(wakeAcks.map((d) => [d.workerId, d._max.ackedAt?.getTime() ?? 0]));
   const settingsOf = new Map(wakeSettings.map((s) => [s.workerId, s]));
   const availabilityOf = new Map(availability.map((a) => [a.workerId, a]));
   type WakeSubscription = { workerId: string; tickerId: string; ticker: (typeof subs)[number]['ticker']; createdAt: Date };
@@ -471,8 +558,8 @@ export async function computeDueWakes(args: {
   const stopOf = args.acceptsStop ? await pendingStopNotices(db, app.id, ids) : new Map<string, PendingStopNotice>();
 
   // Registers: the channels each worker watches (not POST-only).
-  const registers = await Promise.all(ids.map(async (id) => [id, await collectRegisterRows(db, { workerId: id })] as const));
-  const channelIds = [...new Set(registers.flatMap(([, c]) => (c?.rows ?? []).filter((r) => r.role !== 'POST').map((r) => r.channelId)))];
+  const registers = await collectWorkersRegisterRows(db, ids);
+  const channelIds = [...new Set(ids.flatMap((id) => (registers.get(id) ?? []).filter((r) => r.role !== 'POST').map((r) => r.channelId)))];
   const channelRows = channelIds.length === 0 ? [] : await db.channel.findMany({
     where: { id: { in: channelIds }, deletedAt: null },
     select: { id: true, memoryId: true, lastSeq: true, incarnation: true, memory: { select: { isEncrypted: true } } },
@@ -540,7 +627,7 @@ export async function computeDueWakes(args: {
   type Counted = { channelId: string; mentionOnly: boolean; seen: number; delivered: number; head: number; checkedAtMs: number | null };
   const countedOf = new Map<string, Counted[]>();
   for (const w of workers) {
-    const rows = registers.find(([id]) => id === w.id)?.[1]?.rows ?? [];
+    const rows = registers.get(w.id) ?? [];
     const holder = w.heldByUserId ? await holderAccess(ctx, app, w.heldByUserId, holderCache) : 'all';
     holderOf.set(w.id, holder);
     const list: Counted[] = [];
@@ -723,10 +810,6 @@ export async function computeDueWakes(args: {
   // RESERVES its slot until it is acknowledged or its proof expires, under one lock per App, so readers running
   // at the same time cannot hand out more than the budget (Diego P2-4).
   const day = utcDay(now);
-  const budget = settings.wakeDailyBudget ?? defaultWakeBudget(
-    await db.worker.count({ where: { appId: app.id, retiredAt: null } }),
-    settings.tickerSelfSubscribeCadenceSeconds,
-  );
   let withheld = 0;
   const wakes: DueWakeOut[] = [];
   const deliverySettings = await loadDeliverySettings(db, app.id);
@@ -766,6 +849,10 @@ export async function computeDueWakes(args: {
     }
     return { status: 'OK', withheld: 0, wakes, dormant: [], nextAfter, budgetNotice: null, ceilingHolds: null };
   }
+  const budget = settings.wakeDailyBudget ?? defaultWakeBudget(
+    await db.worker.count({ where: { appId: app.id, retiredAt: null } }),
+    settings.tickerSelfSubscribeCadenceSeconds,
+  );
   if (issued.length > 0) {
     await db.$transaction(async (tx) => {
       // #1708 (Riana P2-1 on #1859): task reasons are decided again HERE, under the authority anchors a revoker takes

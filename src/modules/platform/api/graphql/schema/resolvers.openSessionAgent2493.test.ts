@@ -10,7 +10,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
 import { appendChatMessage } from '../../../lib/chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../../../core/lib/nodeCrypto.js';
-import { collectRegisterRows } from '../../../../team/lib/resolveRegister.js';
+import { collectRegisterRows } from '../../../lib/resolveRegister.js';
 import { loadWorkerWorkStates, matchQueuedTasks } from '../../../../proj/lib/agentTasks/matcher.js';
 import { openSessionPlacement } from '../../../lib/sessionPlacement.js';
 import { setUpResetFixture, M as ResetM, ctx as resetCtx } from '../../../../team/test/contextResetFixture.js';
@@ -19,7 +19,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { composeWorkerPrompt } from './resolvers.worker.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any, Q = resolvers.Query as any;

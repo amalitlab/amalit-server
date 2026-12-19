@@ -7,15 +7,11 @@
  * even though they could read the memory's nodes — and the portal turned that
  * into an HTTP 500 on every memory-detail page.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 function ctx(overrides: Partial<Context> = {}): Context {
   return { db, ...overrides };
@@ -67,7 +63,7 @@ describe('Query.memory(id:) — PUBLIC visibility (issue #362)', () => {
 
   it('lockstep check: the same outsider can also read the PUBLIC memory\'s nodes', async () => {
     await db.node.create({ data: { id: generateId(), memoryId: publicMem.id, loc: 'pub-node', name: 'Pub' } });
-    const nodes = await listNodes({ filter: { memoryIds: [publicMem.id] } }, asOutsider());
+    const nodes = await listNodes({ filter: { memoryRefs: [publicMem.id] } }, asOutsider()); // #470: a search that names the memory still searches it
     expect(nodes.map((n: any) => n.loc)).toContain('pub-node');
   });
 

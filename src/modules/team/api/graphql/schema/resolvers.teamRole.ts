@@ -337,9 +337,10 @@ async function writeTeamRole(
   // was FALSE on main already. The definition-edit gate below
   // (requireMemoryWriteAccess) routes a Team Agent's system memory EXCLUSIVELY
   // through canManageAgentSystemMemory, whose arms are a live org ADMIN/OWNER
-  // of the agent's owning org, the user-owned Agent's owner, and a platform
-  // ADMIN/OWNER. Platform roles are participants (isAppParticipant's org arm
-  // honors them), and no subscription arm reaches a system memory
+  // of the agent's owning org and the user-owned Agent's owner. (#6715, QMX A:
+  // a platform ADMIN/OWNER is no longer an arm, so one with no role in the
+  // organization that owns the Team Agent loses this edit.) Platform roles are
+  // participants (isAppParticipant's org arm honors them), and no subscription arm reaches a system memory
   // (memorySubscription grants are knowledge-class only), so a cross-org
   // subscription CONTRIBUTOR was FORBIDDEN here on main and is the unknown-App
   // answer now — concealed, never dispossessed. The user-owned Agent's owner
@@ -538,7 +539,7 @@ async function writeTeamRole(
  * with no second write there is nothing to compensate.
  *
  * What that machinery protected is untouched, and was never the register's
- * doing: a Worker's name is permanent per App (`cor:agt:020:02`), enforced by
+ * doing: a name stays bound to its Worker per App (`cor:agt:020:02`), enforced by
  * `workers_app_name_uniq` on `(app_id, lower(name))` irrespective of any role
  * — so deleting a role can no more free a taken name than it could before.
  * Superseding a role is now create-the-successor then delete-the-old; the
@@ -595,7 +596,7 @@ async function deleteTeamRoleImpl(
     // compensate for: the delete is now one operation.
     //
     // What that machinery protected is unchanged and was never the register's
-    // doing: a Worker's name is permanent per App (cor:agt:020:02, enforced by
+    // doing: a name stays bound to its Worker per App (cor:agt:020:02, enforced by
     // workers_app_name_uniq), so deleting a role can no more free a taken name
     // than it could before. Superseding a role is now: create the successor,
     // delete the old one. The names were never the thing being moved.

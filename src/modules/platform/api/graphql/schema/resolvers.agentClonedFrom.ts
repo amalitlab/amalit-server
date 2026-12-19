@@ -11,7 +11,7 @@
  * source and a clone with no audit row all answer null, indistinguishably.
  */
 import { safeCanonicalUrn, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { readableNestedAgent } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
+import { readableNestedAgent } from './resolvers.helpers.nestedAgent.js';
 
 export async function resolveClonedFromAgentRef(
   parent: { id: string; clonedFromAgentRef?: string | null },

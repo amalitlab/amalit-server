@@ -1,7 +1,7 @@
 import { emitNodeWriteWarnings, renderTaskWarnings, type TaskWarningsContext } from '../../modules/proj/api/graphql/schema/resolvers.taskWarnings.js';
 import { personalAppKeyReadIds } from '../../modules/platform/lib/auth/personalAppKeyRead.js';
 import { assertMoveWithinSizeLimit, mapMoveExpiry, SubtreeMoveTimedOutError, SubtreeMoveTooLargeError } from '../../modules/core/lib/moveSizeLimit.js';
-import { MCP_WORKER_BINDING_UNSUPPORTED, offTeamTool } from './disabledTools.js';
+import { MCP_WORKER_BINDING_UNSUPPORTED, offTeamTool } from '../../shared/mcp/disabledTools.js';
 import { registerAutomationTeamSnapshotGrantTools } from '../../modules/proj/mcp/automationTeamSnapshotGrantTools.js';
 import { appendDeliveryPending } from '../../modules/team/lib/tickers/deliveryPending.js';
 import { isChatSeqUniqueViolation, CHAT_SEQ_CONFLICT_MESSAGE } from '../../shared/lib/prismaErrors.js';
@@ -11,7 +11,9 @@ import {
 import { assertSpecPlacement } from '../../modules/core/lib/specPlacement.js';
 import { mcpDelegatedPrincipal, mcpRequestSessionContext } from '../../modules/auth/mcp/requestSession.js';
 import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from '../../modules/core/mcp/branchRead.js';
+import { unrelatedPublicWhere, withoutUnrelatedPublic } from '../../modules/core/lib/auth/unrelatedPublicMemory.js';
 import { branchAdmitsLoc } from '../../modules/core/lib/auth/locPrefix.js';
+import { forgetMemoizedMemoryAccess, withMemoryAccessMemo } from '../../modules/core/lib/auth/memoryAccessMemo.js';
 import { branchNodeWhereArms } from '../../modules/core/lib/auth/branchRead.js';
 import { stampEmbeddingObligation } from '../../modules/core/services/embedding/obligation.js';
 import { assertBootPromptWriteAllowed, assertNoBootPromptRows, isBootPromptRole } from '../../modules/platform/lib/bootPrompt.js';
@@ -57,7 +59,7 @@ import { assertRoleWritersForNodes, assertRoleWritersForWrite, roleWriterRefusal
 import { McpServer } from '@modelcontextprotocol/server';
 import { registerLegacyTool, type HadronMcpServer } from '../../shared/mcp/hadronMcpServer.js';
 import { generateId } from '../../shared/lib/id.js';
-import { recordedMcpToolCall, recordHostKeyUseApart } from '../../modules/team/lib/hostOperations/hostKey.js';
+import { recordedMcpToolCall, recordHostKeyUseApart, refuseHostKeyOnMcp } from '../../modules/team/lib/hostOperations/hostKey.js';
 import { type UsageNodeRef, recordNodeRead, recordNodeUsage, recordNodeWrite } from '../../modules/analytics/lib/usageRecorder.js';
 import {
   buildNodeRevisionSnapshot,
@@ -84,12 +86,15 @@ import {
   UrnParseError,
 } from '../../shared/lib/urn.js';
 import { composeWorkerUrn } from '../../shared/lib/entityRef/workerUrn.js';
+import { nameWork, runInChildWorkScope, setWorkOutcome } from '../../shared/lib/telemetry/workScope.js';
+import { jsonRpcErrorOutcome, noteJsonRpcSent, noteToolCallReached, toolResultOutcome } from './requestWorkName.js';
 import { currentActorAmbiguity, publishActor, publishUser, runInChildActorScope } from '../../shared/lib/requestActor.js';
 import { runInFlightCall } from './sessionlessInFlight.js';
 import {
   emitEntityUrnV2,
   emitNodeUrnV2,
   nodeUrnRoundTrips,
+  safeEntityUrnV2,
   safeNodeUrnV2,
 } from '../../shared/lib/urnEmit.js';
 import { portalUrlForUrn } from '../../shared/lib/portalUrl.js';
@@ -105,6 +110,7 @@ import { registerChannelTools } from './channelTools.js';
 import { registerRecoveryTools } from './recoveryTools.js';
 import { registerChatRegisterTools } from './registerTools.js';
 import { registerScopeTools } from './scopeTools.js';
+import { registerMatchPathsTools } from './matchPathsTools.js';
 import { registerObjectTools } from './objectTools.js';
 import { registerEdgeTools } from './edgeTools.js';
 import { registerRunTools } from './runTools.js';
@@ -119,7 +125,7 @@ import { validateParentRel, InvalidParentRelError } from '../../modules/core/lib
 import type { NodeWhere } from '../../modules/core/lib/retrieval/nodeWhere.js';
 import { NodeSchemaViolation } from '../../modules/core/lib/validateNodeAgainstSchema.js';
 import { normalizeObjectType, normalizeRole, validateNodeSchemaOnWrite } from '../../modules/core/lib/enforceNodeSchema.js';
-import { validateLoc, InvalidLocError } from '../../modules/core/lib/validateLoc.js';
+import { validateLocOrThrow } from '../../modules/core/lib/validateLocOrThrow.js';
 import { retireSpecDoor } from '../../modules/specs/api/graphql/schema/resolvers.mutation.retireSpec.js';
 import {
   archiveTombstone,
@@ -197,6 +203,7 @@ import {
   SHAPE_HADRON_CREATE_NODE,
   SHAPE_HADRON_UPDATE_NODE,
   SHAPE_HADRON_UPDATE_NODE_DATA,
+  SHAPE_HADRON_UPDATE_NODES,
   SHAPE_HADRON_REPLACE_TEXT,
   SHAPE_HADRON_DELETE_NODE,
   SHAPE_HADRON_MOVE_NODE,
@@ -230,27 +237,25 @@ import {
   SHAPE_HADRON_TEAM_WORK_ITEMS,
 } from '../../modules/platform/mcp/platformToolShapes.js';
 export { EDGE_DESCRIPTION_DOC };
-import { foreignIdentityScopedMemoryFilter } from '../../modules/core/lib/auth/memoryOwnership.js';
 
-// Spec 025-oauth-for-mcp / research §R-6: error_description in the
-// 409 multi-App response links to a docs page that explains the
-// situation + (eventually) lists the App-identification regimes
-// added by the sibling spec 02X-app-identification-regimes. The
-// page doesn't exist yet (T056 in Polish phase); the URL is
-// env-overrideable so docs reorganization doesn't require a code
-// change.
 /**
  * #6070: `hadron_start_session`'s refusal when its `app` argument and the session the request names (X-Hadron-Session,
  * sessionless) are in different Apps (cor:acl:020:01: two references that disagree are refused with both named).
  */
 export const SESSION_APP_CONFLICT = 'session_app_conflict';
 
-const MULTIPLE_APPS_DOCS_URL =
-  process.env.HADRON_MULTIPLE_APPS_DOCS_URL ??
-  'https://hadronmemory.com/docs/auth/multiple-apps-resolved';
+/**
+ * The way out that the more-than-one-App refusal names. It links a page about App selection only where the operator has
+ * configured one (`HADRON_MULTIPLE_APPS_DOCS_URL`); the server knows no docs host of its own (#7110).
+ */
+function multipleAppsWayOut(): string {
+  const docsUrl = process.env.HADRON_MULTIPLE_APPS_DOCS_URL?.trim();
+  return `${docsUrl ? `See ${docsUrl} for guidance. Or call` : 'Call'} hadron_list_apps to see your accessible Apps and hadron_set_active_app to pick one.`;
+}
 import {
   canReadMemory,
   canWriteToMemory,
+  filterWritableMemoryIds,
   EXPLICIT_REF,
   explainWriteRefusal,
   filterReadableMemoryIds,
@@ -270,7 +275,7 @@ import { publishNodeWritten } from '../../modules/core/lib/events/nodeWritten.js
 import { computeContentHash, isAbstractUnverified } from '../../modules/core/lib/contentHash.js';
 import { deriveAbstractOriginHash } from '../../modules/core/lib/abstractOriginHash.js';
 import { assertRootAllocationAllowed, lockRootSiblings, nextSiblingSeq } from '../../modules/core/lib/nodeSeq.js';
-import { BATCH_READ_MAX_NODES, BATCH_READ_MAX_BYTES } from '../../modules/core/lib/batchRead.js';
+import { BATCH_READ_MAX_NODES, BATCH_READ_MAX_BYTES, BATCH_READ_MAX_EDGES } from '../../modules/core/lib/batchRead.js';
 import { isCiphertext } from '../../shared/lib/crypto.js';
 import { enqueueNodeEmbedding, pendingAtForRevival } from '../../modules/core/services/embedding/enqueue.js';
 import { joinAppendedContent } from '../../modules/core/lib/appendContent.js';
@@ -354,6 +359,7 @@ import {
 import { renderCheckStatusLong, renderCheckStatusShort, type WorkerCheckStatus } from '../../modules/platform/lib/workerCheckStatus.js';
 import { splitNodeUrnTolerant, nodeFragmentRefusal } from '../../modules/core/lib/splitNodeUrnTolerant.js';
 import { safeEqual } from '../../shared/lib/constantTime.js';
+import { vectorIndexForList } from '../../modules/core/api/graphql/schema/resolvers.memoryVectorIndex.js';
 // #1012 — durable per-client MCP selections (active App / active memory).
 import {
   saveActiveApp,
@@ -370,7 +376,7 @@ import { resolveSearchScope, canReadScope, resolveScopeByNameInApp, type SearchS
 import { admitOperationRate } from '../../modules/auth/lib/rateLimit/index.js';
 import { transportRateIdentity } from '../../modules/auth/lib/rateLimit/identity.js';
 // Spec 049 Phase 6 — the register block on hadron_whoami's bound rows.
-import { resolveRegister, renderDerivedBlocks } from '../../modules/team/lib/resolveRegister.js';
+import { resolveRegister, renderDerivedBlocks } from '../../modules/platform/lib/resolveRegister.js';
 import { collapseLineBreaks } from '../../shared/lib/collapseLineBreaks.js';
 import { attendeeMentionTokens } from '../../modules/platform/lib/channelReadState.js';
 import { mentionReach } from '../../modules/platform/lib/mentionReach.js';
@@ -424,6 +430,7 @@ import {
   batchReadableTaskRefs,
   batchHumanNames,
   concealUnreadableEdgeEnds,
+  batchShownLinkCount,
   batchEventCodeUrns,
   renderNodeReadProjection,
 } from '../../modules/core/mcp/readProjection.js';
@@ -770,11 +777,19 @@ export function createTestableMcpServer(
   };
 }
 
-/**
- * v2 entity URN for user-facing MCP tool text (#697 emission flip). Falls back
- * to the raw stored bare urn if a row can't compose to v2 — display strings must
- * never crash a tool (serve-and-fall-back).
- */
+/** A qualified memory address with an explicit empty node loc is a loc error,
+ * rather than an unqualified-ref error. Other malformed refs retain their own
+ * refusal; never put the supplied ref into this message. */
+function emptyNodeLocRefusal(ref: string, field: string) {
+  const bare = ref.replace(/^(?:hrn|urn):node:/i, '');
+  if (!/^(?:[^:]+:[^:]+:|[^:]+(?:::[^:]+)+::)$/.test(bare)) return null;
+  try { validateLocOrThrow('', field); } catch (e) {
+    if (e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT') return refusalResult(e.message);
+    throw e;
+  }
+  return null;
+}
+
 /**
  * #1332: a trusted resolver refusal as `[<code>] <message>`, then its public extensions as
  * `key: value` lines (the comment tools' format). Only called for a trusted refusal.
@@ -958,7 +973,7 @@ export function createMcpServerInstance(
     // Reads and searches.
     'hadron_search', 'hadron_list_memories', 'hadron_server_info', 'hadron_list_apps', 'hadron_list_scopes',
     'hadron_scope_explain', 'hadron_list_channels', 'hadron_register_list', 'hadron_find_nodes', 'hadron_get_node',
-    'hadron_get_nodes', 'hadron_get_next_node', 'hadron_agent_boot_prompt', 'hadron_list_nodes', 'hadron_get_object', 'hadron_find_objects',
+    'hadron_get_nodes', 'hadron_get_next_node', 'hadron_match_paths', 'hadron_agent_boot_prompt', 'hadron_list_nodes', 'hadron_get_object', 'hadron_find_objects',
     'hadron_get_run', 'hadron_whoami', 'hadron_channel_read', 'hadron_team_chat_read', 'hadron_team_chat_search',
     'hadron_list_workers', 'hadron_get_worker', 'hadron_team_work_items',
     'hadron_list_comments', 'hadron_get_comment', 'hadron_team_chat_mark_read',
@@ -1107,9 +1122,11 @@ export function createMcpServerInstance(
       // #5814 (cor:agt:070:07): every tool call an App key makes is a use of it, answered or refused. This is the one
       // dispatch boundary, outside the error boundary, so a refusal result and a thrown fault both reach it.
       // Read per call: `auth` is the connection's, refreshed per request.
-      args[cbIndex] = (...callArgs: [unknown, unknown]) => auth.appKeyId && auth.appId
+      // #6715 fix forward: each call opens its own access-map memo (memoryAccessMemo.ts), here and nowhere else, so a map
+      // never outlives the call that built it.
+      args[cbIndex] = (...callArgs: [unknown, unknown]) => withMemoryAccessMemo(() => auth.appKeyId && auth.appId
         ? recordedMcpToolCall(db, { appKeyId: auth.appKeyId, appId: auth.appId }, async () => guarded(...callArgs))
-        : guarded(...callArgs);
+        : guarded(...callArgs));
       return sdkRegisterTool(...args);
     };
     (server as unknown as { tool: (...args: unknown[]) => unknown }).tool = (...args: unknown[]) => {
@@ -1242,6 +1259,11 @@ export function createMcpServerInstance(
     if (typeof mcp.setToolRequestHandlers !== 'function' || typeof mcp.server?.setRequestHandler !== 'function' || typeof mcp.server.removeRequestHandler !== 'function') throw new Error('#5814: the MCP SDK no longer exposes setToolRequestHandlers; the unknown-tool use record must be re-pointed');
     const setHandler = mcp.server.setRequestHandler.bind(mcp.server);
     const serveCall = async (handler: (request: unknown, ctx: unknown) => Promise<unknown>, request: unknown, ctx: unknown) => {
+      // #6716 (cor:agt:070:04, QMV = A): a key that holds or ever held host:operate gets no MCP tool. Here, in front of the
+      // SDK's own handler, so bad arguments, an unknown or disabled tool and every tool registered later get the same typed
+      // refusal and one use row. Read per call: `auth` is refreshed per request, and a scope granted on an open
+      // connection refuses its next call. tools/list is not wrapped.
+      if (auth.appKeyId && auth.appId) await refuseHostKeyOnMcp(db, { appKeyId: auth.appKeyId, appId: auth.appId });
       try {
         return await handler(request, ctx);
       } catch (e) {
@@ -1256,20 +1278,47 @@ export function createMcpServerInstance(
     // (a throw from inside the tool's callback would become a tool result). The tool sees the combined abort signal in
     // place of the SDK's own.
     const inFlight = opts.inFlight;
-    mcp.server.setRequestHandler = (method, handler) => setHandler(method, method !== 'tools/call' ? handler : async (request, ctx) => {
-      if (!inFlight) return serveCall(handler, request, ctx);
+    // #7097: each call is a child work scope of its request (batch siblings run concurrently), named after the tool only
+    // when it is registered, with the call's outcome; the request line is written when the response closes.
+    const registeredTools = (server as unknown as { _registeredTools?: Record<string, unknown> })._registeredTools;
+    if (!registeredTools || typeof registeredTools !== 'object') throw new Error('#7097: the MCP SDK no longer exposes _registeredTools; the request line cannot name tool calls');
+    mcp.server.setRequestHandler = (method, handler) => setHandler(method, method !== 'tools/call' ? handler : async (request, ctx) => runInChildWorkScope(async () => {
       const name = (request as { params?: { name?: unknown } } | null)?.params?.name;
-      const mcpReq = (ctx as { mcpReq?: { signal?: AbortSignal } } | null)?.mcpReq;
-      return runInFlightCall(inFlight, typeof name === 'string' ? name : '(unnamed)', mcpReq?.signal, (signal) =>
-        serveCall(handler, request, mcpReq ? { ...(ctx as object), mcpReq: { ...mcpReq, signal } } : ctx));
-    });
+      noteToolCallReached((ctx as { mcpReq?: { id?: unknown } } | null)?.mcpReq?.id);
+      nameWork(typeof name === 'string' && Object.hasOwn(registeredTools, name) ? name : 'tools/call (unknown tool)', 'tools/call');
+      try {
+        const result = !inFlight ? await serveCall(handler, request, ctx) : await (() => {
+          const mcpReq = (ctx as { mcpReq?: { signal?: AbortSignal } } | null)?.mcpReq;
+          return runInFlightCall(inFlight, typeof name === 'string' ? name : '(unnamed)', mcpReq?.signal, (signal) =>
+            serveCall(handler, request, mcpReq ? { ...(ctx as object), mcpReq: { ...mcpReq, signal } } : ctx));
+        })();
+        setWorkOutcome(toolResultOutcome(result));
+        return result;
+      } catch (e) {
+        setWorkOutcome(jsonRpcErrorOutcome(e));
+        throw e;
+      }
+    }));
+    // #7097: every answer goes out through the transport's `send`, refusals the SDK makes before any handler included;
+    // each is noted (its error code only) for the request line. Wrapped at connect, for both serving modes.
+    const protocol = mcp.server as unknown as { connect: (transport: { send: (message: unknown, options?: unknown) => Promise<void> }) => Promise<void> };
+    if (typeof protocol.connect !== 'function') throw new Error('#7097: the MCP SDK no longer exposes connect; the request line cannot see refused calls');
+    const connectProtocol = protocol.connect.bind(protocol);
+    protocol.connect = async (transport) => {
+      const send = transport.send.bind(transport);
+      transport.send = async (message, options) => {
+        try { noteJsonRpcSent(message); } catch { /* the line only: the answer goes out whatever happens here */ }
+        return send(message, options);
+      };
+      return connectProtocol(transport);
+    };
     mcp.server.removeRequestHandler('tools/list');
     mcp.server.removeRequestHandler('tools/call');
     mcp._toolHandlersInitialized = false;
     mcp.setToolRequestHandlers();
   }
 
-  /** #3082: the 25 disabled team tools of this file register through `off` (see ./disabledTools.ts). */
+  /** #3082: the 25 disabled team tools of this file register through `off` (see src/shared/mcp/disabledTools.ts). */
   const off = offTeamTool(server);
 
   // Per-session state — this server instance is built once per MCP session
@@ -1418,6 +1467,8 @@ export function createMcpServerInstance(
     if (sel) {
       auth.appId = sel.appId;
       auth.organizationId = sel.organizationId ?? undefined;
+      // #7039: as in pinActiveApp, a map built earlier in this call answered without the App.
+      forgetMemoizedMemoryAccess();
     }
   }
 
@@ -1469,7 +1520,7 @@ export function createMcpServerInstance(
       // continues to work even when the legacy spec-025 HTTP 409 path is
       // gone.
       const message =
-        `User has more than one Hadron App; this MCP client does not support App selection. See ${MULTIPLE_APPS_DOCS_URL} for guidance. Or call hadron_list_apps to see your accessible Apps and hadron_set_active_app to pick one.` +
+        `User has more than one Hadron App; this MCP client does not support App selection. ${multipleAppsWayOut()}` +
         (isReconnect ? RECONNECT_NOTE : '');
       mcpLog('warn', 'multiple_apps_resolved_fallthrough', {
         userId: auth.userId,
@@ -1506,6 +1557,8 @@ export function createMcpServerInstance(
     if (sid) activeAppByMcpSession.set(sid, { appId, organizationId });
     auth.appId = appId;
     auth.organizationId = organizationId ?? undefined;
+    // #7039 (Riana P3 1 and 2): a memory access map built earlier in this tool call answered for the old App.
+    forgetMemoizedMemoryAccess();
     mcpLog('info', 'active_app_pinned', { userId: auth.userId, mcpSessionId: sid, appId, reason });
   }
 
@@ -1854,7 +1907,7 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_search',
-    "Global cross-entity search across organizations, memories, nodes, agents, apps, AI service configs, and users — returns one ranked, flat list. By default the query shape is smart-sniffed: a PK-shaped input does an exact id lookup, a URN-shaped input matches URNs, free text matches name + URN. Pass `fields` to force which fields to match (overrides the sniff) and `entityTypes` to restrict the kinds. `pk` is exact-match; the rest are case-insensitive substring — including `content` (node bodies), which is a LITERAL substring match (NOT stemmed): 'report abuse' won't match 'reports abusive behavior'. `content` is opt-in and skips encrypted memories. For a stemmed, ranked, concept/multi-word search over node text — and the cross-memory 'does anyone know about X?' probe — use hadron_find_nodes (keyword mode, allMemories: true) instead; this tool is best for locating a known entity by name/URN/id across kinds.",
+    "Global cross-entity search across organizations, memories, nodes, agents, apps, AI service configs, and users — returns one ranked, flat list. By default the query shape is smart-sniffed: a PK-shaped input does an exact id lookup, a URN-shaped input matches URNs, free text matches name + URN. Pass `fields` to force which fields to match (overrides the sniff) and `entityTypes` to restrict the kinds. `pk` is exact-match; the rest are case-insensitive substring — including `content` (node bodies), which is a LITERAL substring match (NOT stemmed): 'report abuse' won't match 'reports abusive behavior'. `content` is opt-in and skips encrypted memories. For a stemmed, ranked, concept/multi-word search over node text — and the cross-memory 'does anyone know about X?' probe — use hadron_find_nodes (keyword mode, allMemories: true) instead; this tool is best for locating a known entity by name/URN/id across kinds. A search leaves out the PUBLIC memories you have no tie to (your organization owns or subscribes to them, or an App you take part in reaches them); a platform role is not a tie. Reading one by URN is unchanged.",
     SHAPE_HADRON_SEARCH,
     async ({ query, entityTypes, fields, limit, scope }) => {
       if (!auth.clientId && !auth.appId && !auth.userId) return refusalResult('Not authenticated.');
@@ -1889,6 +1942,8 @@ export function createMcpServerInstance(
         orgIds: scopeRes?.kind === 'global' && scopeRes.orgScopeId ? [scopeRes.orgScopeId] : orgIds,
         viewerOrgIds: memberOrgIds,
         orgScopeId: scopeRes?.kind === 'global' ? scopeRes.orgScopeId : null,
+        // #470: the same leave-out as the GraphQL surface; this path's admin holds `null`, so the engine applies it.
+        leaveOutWhere: scopeRes?.memoryIds ? null : await unrelatedPublicWhere(db, auth),
         // Same bound as the GraphQL surface: an impersonated session reads only its one org.
         impersonationOrgId: auth.impersonation?.orgId ?? null,
       };
@@ -1934,7 +1989,8 @@ export function createMcpServerInstance(
       // Effective access level per memory. The App/org access map is
       // personal-free by design, so fold in personal-key reads and the
       // caller's own personal/private memories separately below.
-      const levels = new Map<string, string>(await getMemoryAccess(db, auth));
+      const accessMap = await getMemoryAccess(db, auth);
+      const levels = new Map<string, string>(accessMap);
       for (const id of await personalAppKeyReadIds(db, auth)) levels.set(id, 'READ_ONLY');
 
       // #282: a user's own personal/private memories are reachable per-node via
@@ -1995,23 +2051,42 @@ export function createMcpServerInstance(
       });
 
       // #339: the displayed level MUST equal what mutating ops enforce.
-      // canWriteToMemory grants global ADMIN/OWNER an unconditional write
-      // bypass on every NON-personal memory (access-control.ts), but
-      // getMemoryAccess — which `levels` is built from — never encodes that
-      // bypass (it tops out at READ_ONLY for org-readable knowledge/group/
-      // public rows). Without folding the bypass in here, an admin sees their
-      // org's memories labeled read-only while hadron_create_node into them
-      // succeeds — the exact list-vs-enforce divergence #339 reported. The
-      // bypass is non-personal only; personal/private rows keep the strict-
-      // ownership level the owned fold above already computed via
-      // canWriteToMemory, so this can't wrongly upgrade another user's
-      // (unreachable) personal memory.
+      // canWriteToMemory grants global ADMIN/OWNER a write bypass on
+      // non-personal memories, but getMemoryAccess — which `levels` is built
+      // from — never encodes it (it tops out at READ_ONLY for org-readable
+      // rows). So a platform admin's READ_ONLY non-personal rows are asked
+      // of the write gate itself: the bypass does not reach an Agent's
+      // definition (#6715), and a hand-copied role check here would label
+      // such a row read-write while every write into it is refused.
+      // Personal/private rows keep the strict-ownership level the owned fold
+      // above already computed via canWriteToMemory.
+      // In one batch (Jamir BLIND delta P2-C on #6826, Peter's ruling): filterWritableMemoryIds loads the rows and the
+      // Agent definitions once and reuses this access map, so an ordinary row costs no query of its own.
       const isSuperWriter = !!auth.roles?.includes('ADMIN') || !!auth.roles?.includes('OWNER');
+      if (isSuperWriter) {
+        const asked = memories.filter((m) =>
+          levels.get(m.id) !== 'READ_WRITE' && m.class !== 'personal' && m.class !== 'private');
+        for (const id of await filterWritableMemoryIds(db, auth, asked.map((m) => m.id), { access: accessMap })) levels.set(id, 'READ_WRITE');
+      }
+
+      // #358: a manager's line `Vector index: N indexed, N waiting, N failed`. Every memory the caller can write is gated
+      // first (the field's own manage gate: nothing is said about a memory the caller does not manage), then the managed,
+      // indexed ones are scanned, 50 to a grouped statement, so no statement grows with the list and none is left
+      // without its line. A failure leaves the lines off and never fails the listing.
+      const askable = memories.filter((m) => {
+        const isPersonal = m.class === 'personal' || m.class === 'private';
+        return levels.get(m.id) === 'READ_WRITE' || (isSuperWriter && !isPersonal);
+      });
+      let vectorIndexOf = new Map<string, { indexed: number; waiting: number; failed: number }>();
+      try {
+        vectorIndexOf = await vectorIndexForList(scopeCtx(), askable.map((m) => m.id));
+      } catch (err) {
+        console.warn('[hadron_list_memories] vector index lines skipped:', err);
+      }
 
       const lines = memories.map((m) => {
         const isPersonal = m.class === 'personal' || m.class === 'private';
-        const writable =
-          levels.get(m.id) === 'READ_WRITE' || (isSuperWriter && !isPersonal);
+        const writable = levels.get(m.id) === 'READ_WRITE';
         const level = writable ? 'read-write' : 'read-only';
         // Tag personal/private rows so it's clear *why* an otherwise-private
         // memory shows up (it's the caller's own); knowledge/app/group rows
@@ -2031,7 +2106,9 @@ export function createMcpServerInstance(
         // what objectType/where to query. Authoring stays GraphQL-only.
         const dataLine = m.data != null ? `\n  data: ${JSON.stringify(m.data)}` : '';
         const schemaLine = m.schema != null ? `\n  schema: ${JSON.stringify(m.schema)}` : '';
-        return `${head}${dataLine}${schemaLine}`;
+        const vi = vectorIndexOf.get(m.id);
+        const vectorLine = vi ? `\n  Vector index: ${vi.indexed} indexed, ${vi.waiting} waiting, ${vi.failed} failed` : '';
+        return `${head}${dataLine}${schemaLine}${vectorLine}`;
       });
 
       return textResult(`${scope}\n\n${memories.length} accessible memories:\n\n${lines.join('\n')}`);
@@ -2619,6 +2696,7 @@ export function createMcpServerInstance(
   };
 
   registerScopeTools(server, { db, auth, scopeCtx, scopeErrorResult });
+  registerMatchPathsTools(server, { db, auth, matchPathsCtx: scopeCtx }); // #589
 
   registerChannelTools(server, { auth, scopeCtx, scopeErrorResult }); // #46 seam B
 
@@ -2673,7 +2751,7 @@ export function createMcpServerInstance(
       try {
         assertFullyQualifiedUrn(rawUrn, 'node');
       } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return refusalResult(refusalText(e));
+        if (e instanceof UrnNotQualifiedError) return emptyNodeLocRefusal(rawUrn, 'loc') ?? refusalResult(refusalText(e));
         throw e;
       }
 
@@ -2691,9 +2769,9 @@ export function createMcpServerInstance(
       const content = description ?? `Section: ${name}`;
 
       try {
-        validateLoc(loc);
+        validateLocOrThrow(loc, 'loc');
       } catch (e) {
-        return e instanceof InvalidLocError ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_create_parent_node:validateLoc');
+        return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_create_parent_node:validateLoc');
       }
 
       if (!(await canWriteToMemory(db, auth, memoryId, EXPLICIT_REF))) {
@@ -2917,7 +2995,7 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_find_nodes',
-    'Relevance-ranked full-text search across nodes. Keyword mode (default) runs Postgres full-text search: terms are STEMMED (so "running" matches "run"), results are RANKED by field-weighted relevance (name/alias > loc/tags > description/abstract > body/data), and BODY + abstract ARE indexed. Boolean operators are supported — `(banana OR apple) AND shake`, quoted phrases, and `-term` / `NOT term` — operator words are UPPERCASE-ONLY (lowercase and/or/not are plain terms, so natural phrases search literally), and malformed boolean syntax degrades to a literal phrase search instead of erroring. A query is at most 512 characters (longer is refused, never truncated) and at most 64 terms, nested 8 deep (beyond that it runs as a literal phrase); a query that only excludes terms (`-foo`, `a OR -b`) is refused, so put at least one required term in every OR branch (`foo -bar`). A plain multi-word query ANDs its terms; if that matches nothing, the search auto-relaxes to OR (any term) and flags [degraded:and_relaxed_to_or] — so a single off-corpus word doesn\'t dead-end the query. Pass `query: "*"` (or `""`) to list every node (survey mode) — useful as a first pass before adding to a memory. mode:vector / mode:hybrid run semantic search over the memory\'s vector index; mode:regex matches a POSIX regular expression against node text. To browse the tree structure, use `hadron_list_nodes` instead. Scope with `parentRel` (a subtree), `memoryUrn` (one memory), or `memoryUrns` (a set); pass `allMemories: true` to search EVERY memory you can read — the stemmed, ranked org-wide "does anyone know about X?" probe (this is the right tool for cross-memory concept/content questions; hadron_search matches literal substrings only). Each scored hit shows its score as a percentage of the top hit; when many hits sit in a narrow band the result carries a [weak_results] note, meaning the ranking found nothing clearly relevant — treat that as "the answer is probably not here" rather than reading the whole list. Use `minScore` to drop weak hits and `limit` to widen the default 10-hit page. Soft-deleted nodes are excluded. Each hit in the default view carries a `URL:` line — the node\'s portal link; copy it verbatim when citing a source to a human rather than building a link from the URN (`brief: true` omits it, as it omits the abstract).',
+    'Relevance-ranked full-text search across nodes. Keyword mode (default) runs Postgres full-text search: terms are STEMMED (so "running" matches "run"), results are RANKED by field-weighted relevance (name/alias > loc/tags > description/abstract > body/data), and BODY + abstract ARE indexed. Boolean operators are supported — `(banana OR apple) AND shake`, quoted phrases, and `-term` / `NOT term` — operator words are UPPERCASE-ONLY (lowercase and/or/not are plain terms, so natural phrases search literally), and malformed boolean syntax degrades to a literal phrase search instead of erroring. A query is at most 512 characters (longer is refused, never truncated) and at most 64 terms, nested 8 deep (beyond that it runs as a literal phrase); a query that only excludes terms (`-foo`, `a OR -b`) is refused, so put at least one required term in every OR branch (`foo -bar`). A plain multi-word query ANDs its terms; if that matches nothing, the search auto-relaxes to OR (any term) and flags [degraded:and_relaxed_to_or] — so a single off-corpus word doesn\'t dead-end the query. Pass `query: "*"` (or `""`) to list every node (survey mode) — useful as a first pass before adding to a memory. mode:vector / mode:hybrid run semantic search over the memory\'s vector index; mode:regex matches a POSIX regular expression against node text. To browse the tree structure, use `hadron_list_nodes` instead. Scope with `parentRel` (a subtree), `memoryUrn` (one memory), or `memoryUrns` (a set); pass `allMemories: true` to search every memory you can read that you have a tie to (public memories your organization neither owns nor subscribes to, and no App of yours reaches, stay out unless you name them with `memoryUrn` / `memoryUrns`) — the stemmed, ranked org-wide "does anyone know about X?" probe (this is the right tool for cross-memory concept/content questions; hadron_search matches literal substrings only). Each scored hit shows its score as a percentage of the top hit; when many hits sit in a narrow band the result carries a [weak_results] note, meaning the ranking found nothing clearly relevant — treat that as "the answer is probably not here" rather than reading the whole list. Use `minScore` to drop weak hits and `limit` to widen the default 10-hit page. Soft-deleted nodes are excluded. Each hit in the default view carries a `URL:` line — the node\'s portal link; copy it verbatim when citing a source to a human rather than building a link from the URN (`brief: true` omits it, as it omits the abstract).',
     SHAPE_HADRON_FIND_NODES,
     async ({ query, mode, parentRel, memoryUrn, memoryUrns, allMemories, isRunnable, hasOpenThreads, role, objectType, nodeType, nodeTypes, nodeKind, childrenOf, locs, brief, limit, minScore, expand, granularity, where, scope }) => {
       // #3113 — the shape of `nodeTypes` is judged first, before any scope work or
@@ -3006,7 +3084,7 @@ export function createMcpServerInstance(
       ].filter(Boolean);
       if (memSelectors.length > 1) {
         return textResult(
-          `Pass only one memory scope — got ${memSelectors.join(' + ')}. Use memoryUrn (one), memoryUrns (a set), or allMemories (everything you can read).`,
+          `Pass only one memory scope — got ${memSelectors.join(' + ')}. Use memoryUrn (one), memoryUrns (a set), or allMemories (every memory you can read that you have a tie to).`,
         );
       }
 
@@ -3071,15 +3149,13 @@ export function createMcpServerInstance(
       // scope-less broad search, but explicit ids bypass that (#567 review,
       // Codex), so a bare undefined here would silently drop the agent's own
       // system memory despite "every memory you can read". accessibleMemoryIds
-      // is null for see-all admins → materialize every live memory so "all"
-      // really means all. The resolver re-gates whatever ids we pass, so this
-      // cannot broaden beyond the caller's actual reach.
+      // is a list for every caller (#6715: a platform admin's too). The
+      // resolver re-gates whatever ids we pass, so this cannot broaden beyond
+      // the caller's actual reach.
       if (allMemories) {
-        filterMemoryRefs =
-          accessibleMemoryIds ??
-          (
-            await db.memory.findMany({ where: { deletedAt: null }, select: { id: true } })
-          ).map((m) => m.id);
+        // #470: `allMemories` names no memory, so the PUBLIC ones the caller has no tie to stay out (the resolver reads
+        // a materialised list as named).
+        filterMemoryRefs = await withoutUnrelatedPublic(db, auth, accessibleMemoryIds);
         // #5412: and every branch-only memory (restricted to its branch by findNodes), as a broad GraphQL search has them.
         filterMemoryRefs = [...new Set([...filterMemoryRefs, ...branches.keys()])];
       }
@@ -3846,7 +3922,7 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_get_nodes',
-    "Batch read — return the full per-node projection (meta + edges + contentScope body, identical to hadron_get_node) for MANY nodes in one call. Two mutually-exclusive forms: (1) `refs` — an explicit list of node references, returned in input order; (2) `memoryUrn` + `locPrefix` — every readable node whose loc starts with the prefix in one memory, returned in loc order. Each `refs` entry is a node's primary key OR its fully-qualified URN, so a caller holding either form reads in ONE call. Optional `contentScope` ('content' default | 'abstract' | 'all') applies to every node, so abstract-only triage is cheap. Per-node authorization: unreadable or non-existent refs are reported in a separate Unavailable list (denied and not-found are indistinguishable) and never fail the batch. A ref whose SHAPE is wrong (relative/unqualified, or a URN of another entity kind) is a loud error instead — a caller mistake never hides among denials; that refusal names the FIRST bad ref, of either kind, by its 0-based position in `refs` as sent (before any duplicate is collapsed), ending '(the ref at index N)' (a malformed or unqualified ref and a wrong-type ref are judged in caller order, so the earlier one is named; a federated URN keeps its own refusal, which carries no position). Bounded by hard caps — exceeding the node-count cap is a loud error; exceeding the response-size cap returns a partial result flagged `truncated` (never a silent short read). Spec cor:api:040.",
+    "Batch read — return the full per-node projection (meta + edges + contentScope body, identical to hadron_get_node) for MANY nodes in one call. Two mutually-exclusive forms: (1) `refs` — an explicit list of node references, returned in input order; (2) `memoryUrn` + `locPrefix` — every readable node whose loc starts with the prefix in one memory, returned in loc order. Each `refs` entry is a node's primary key OR its fully-qualified URN, so a caller holding either form reads in ONE call. Optional `contentScope` ('content' default | 'abstract' | 'all') applies to every node, so abstract-only triage is cheap. Per-node authorization: unreadable or non-existent refs are reported in a separate Unavailable list (denied and not-found are indistinguishable) and never fail the batch. A ref whose SHAPE is wrong (relative/unqualified, or a URN of another entity kind) is a loud error instead — a caller mistake never hides among denials; that refusal names the FIRST bad ref, of either kind, by its 0-based position in `refs` as sent (before any duplicate is collapsed), ending '(the ref at index N)' (a malformed or unqualified ref and a wrong-type ref are judged in caller order, so the earlier one is named; a federated URN keeps its own refusal, which carries no position). Bounded by hard caps — exceeding the node-count cap is a loud error; the links the selected nodes show (outgoing plus incoming, only links you can read) share one cap of 2,000, the same as GraphQL nodeBatch, and over it the call is refused with `[bad_user_input]` and returns no node (read one node's links with hadron_get_node, or in pages with the CLI or GraphQL edges); exceeding the response-size cap returns a partial result flagged `truncated` (never a silent short read). Spec cor:api:040.",
     SHAPE_HADRON_GET_NODES,
     async ({ refs, memoryUrn, locPrefix, contentScope, raw }) => {
       // Defensive contentScope validation — parity with hadron_get_node (covers
@@ -3867,7 +3943,7 @@ export function createMcpServerInstance(
       const hasPrefix = memoryUrn !== undefined && locPrefix !== undefined;
       // Exactly one form (FR-002: both capabilities exist; one tool, two modes).
       if (hasSet === hasPrefix) {
-        return textResult(
+        return refusalResult(
           'hadron_get_nodes: provide EITHER `refs` (an explicit set) OR `memoryUrn` + `locPrefix` (a subtree) — not both, not neither.',
         );
       }
@@ -3905,7 +3981,7 @@ export function createMcpServerInstance(
             omit: { content: true },
           });
           if (rows.length > BATCH_READ_MAX_NODES) {
-            return textResult(
+            return refusalResult(
               `hadron_get_nodes: prefix "${locPrefix}" matches more than the ${BATCH_READ_MAX_NODES}-node cap. Narrow the prefix (or page by sub-prefix); the batch read does not silently truncate.`,
             );
           }
@@ -3936,7 +4012,7 @@ export function createMcpServerInstance(
         });
         markInherited(rows, inheritance.inheritedFrom);
         if (rows.length > BATCH_READ_MAX_NODES) {
-          return textResult(
+          return refusalResult(
             `hadron_get_nodes: prefix "${locPrefix}" matches more than the ${BATCH_READ_MAX_NODES}-node cap. Narrow the prefix (or page by sub-prefix); the batch read does not silently truncate.`,
           );
         }
@@ -3947,7 +4023,7 @@ export function createMcpServerInstance(
         // Count cap up front — the caller knows the count, so fail loud before
         // any work (cor:api:040:02).
         if (refs!.length > BATCH_READ_MAX_NODES) {
-          return textResult(
+          return refusalResult(
             `hadron_get_nodes: ${refs!.length} refs exceeds the ${BATCH_READ_MAX_NODES}-node cap. Split into smaller batches; the batch read does not silently truncate.`,
           );
         }
@@ -3966,7 +4042,9 @@ export function createMcpServerInstance(
           if (isId(ref)) continue;
           const typeErr = validateUrnType(parseUrnInput(ref), 'node');
           if (typeErr) {
-            return refusalResult(`hadron_get_nodes: ${typeErr} (the ref at index ${i})`);
+            // #6469: urn-lib-js names the parsed kind `memory`; the URN a caller writes is `hrn:mem:`.
+            const kindRefusal = typeErr.replace('got hrn:memory:', 'got hrn:mem:');
+            return refusalResult(`hadron_get_nodes: ${kindRefusal} (the ref at index ${i})`);
           }
           try {
             assertFullyQualifiedUrn(ref, 'node');
@@ -4251,6 +4329,7 @@ export function createMcpServerInstance(
       let bytes = 0;
       let truncated = false;
       const visible: ReadProjectionNode[] = [];
+      let shownLinks = 0;
       for (const selected of ordered) {
         // #1885 — recheck the child through which the inherited row was admitted.
         const inheritedFrom = (selected as { inheritedFrom?: InheritedFrom }).inheritedFrom;
@@ -4278,6 +4357,14 @@ export function createMcpServerInstance(
           continue;
         }
         if (inheritedFrom) markInherited([n], new Map([[n.memoryId, inheritedFrom]]));
+        // #2854 (cor:api:040:02): the links the result shows share one cap with GraphQL nodeBatch, refused before any
+        // body is read. Only links this caller is shown count, so the refusal reveals no hidden link (cor:api:140:03).
+        shownLinks += await batchShownLinkCount(auth, n, { viaBranch: byBranch, remaining: BATCH_READ_MAX_EDGES - shownLinks });
+        if (shownLinks > BATCH_READ_MAX_EDGES) {
+          return refusalResult(
+            `[bad_user_input] hadron_get_nodes: the selected nodes show more than ${BATCH_READ_MAX_EDGES} links, which exceeds the link cap; nothing was returned. Read one node's links with hadron_get_node, read links in pages with the CLI (hadron edge ...) or GraphQL edges(filter, limit, offset), or select fewer nodes.`,
+          );
+        }
         visible.push(n);
       }
       // #1326: the single-node renderer queries one latest report and up to
@@ -4614,19 +4701,8 @@ export function createMcpServerInstance(
       const where: Record<string, unknown> = { deletedAt: null, nodeType: { not: COMMENT_NODE_TYPE } };
       if (prefix) where.loc = { startsWith: prefix + ':' };
       if (memoryId) where.memoryId = memoryId;
-      else if (memoryIds) where.memoryId = { in: memoryIds };
-      else {
-        // memoryIds === null ⇒ ADMIN/OWNER "see all", and no single memory was
-        // resolved (bare parentRel loc). WITHOUT this carve-out the query would
-        // browse EVERY memory at the loc prefix, exposing another user's
-        // personal/private nodes (FR-016) AND (spec 047) user-owned nodes to a
-        // platform admin — the canReadMemory gate above only fires when a
-        // memoryId resolved. Mirror the globalSearch admin carve-out (codex
-        // review, #676).
-        where.memory = {
-          NOT: foreignIdentityScopedMemoryFilter(auth.userId),
-        };
-      }
+      // #6715: the accessible set is a list for every caller, a platform admin's included (no null "see all").
+      else where.memoryId = { in: memoryIds };
       // NB: the runnable filter (cor:api:060) is applied IN-MEMORY below, not
       // here — see the realByKey/nodes split. Filtering it into this DB query
       // would hide real-but-non-runnable ancestors (parent nodes are usually
@@ -4655,11 +4731,9 @@ export function createMcpServerInstance(
         });
       }
 
-      // A bare parentRel can match the same loc in more than one memory. For
       // An unpinned parent can match the same loc in more than one memory. The
-      // query above is only a coarse candidate filter, for both ADMIN/OWNER
-      // callers (`memoryIds === null`) and ordinary callers (whose App-derived
-      // allow-list can contain legacy/directly-created rows). Re-run the
+      // query above is only a coarse candidate filter: an ordinary caller's
+      // App-derived allow-list can contain legacy/directly-created rows. Re-run the
       // canonical gate for every candidate memory before rendering:
       // personal/private access also depends on identity, the selected App and,
       // for legacy rows, the installed Agent + active subscription.
@@ -5010,7 +5084,7 @@ export function createMcpServerInstance(
       try {
         assertFullyQualifiedUrn(rawUrn, 'node');
       } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return refusalResult(refusalText(e));
+        if (e instanceof UrnNotQualifiedError) return emptyNodeLocRefusal(rawUrn, 'loc') ?? refusalResult(refusalText(e));
         throw e;
       }
 
@@ -5026,9 +5100,9 @@ export function createMcpServerInstance(
       const memoryId = memory.id;
 
       try {
-        validateLoc(loc);
+        validateLocOrThrow(loc, 'loc');
       } catch (e) {
-        return e instanceof InvalidLocError ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_create_node:validateLoc');
+        return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_create_node:validateLoc');
       }
 
       if (!(await canWriteToMemory(db, auth, memoryId, EXPLICIT_REF))) {
@@ -5120,7 +5194,7 @@ export function createMcpServerInstance(
             }
           } catch (e) {
             if (e instanceof UrnNotQualifiedError) {
-              return textResult(`Edge target: ${refusalText(e)}`);
+              return refusalResult(`Edge target: ${refusalText(e)}`);
             }
             throw e;
           }
@@ -5771,7 +5845,7 @@ export function createMcpServerInstance(
             }
           } catch (e) {
             if (e instanceof UrnNotQualifiedError) {
-              return textResult(`Edge target: ${refusalText(e)}`);
+              return refusalResult(`Edge target: ${refusalText(e)}`);
             }
             throw e;
           }
@@ -5799,7 +5873,7 @@ export function createMcpServerInstance(
           try {
             if (!isId(edge.targetUrn)) assertFullyQualifiedUrn(edge.targetUrn, 'node');
           } catch (e) {
-            if (e instanceof UrnNotQualifiedError) return textResult(`Edge target: ${refusalText(e)}`);
+            if (e instanceof UrnNotQualifiedError) return refusalResult(`Edge target: ${refusalText(e)}`);
             throw e;
           }
         }
@@ -6325,6 +6399,10 @@ export function createMcpServerInstance(
       assertFullyQualifiedUrn(rawUrn, 'node');
       ({ memoryUrn, loc, fragment } = splitNodeUrn(rawUrn));
     } catch (e) {
+      if (e instanceof UrnNotQualifiedError) {
+        const empty = emptyNodeLocRefusal(rawUrn, 'loc');
+        if (empty) return empty;
+      }
       return toolErrorResult(e, () => (e as Error).message, `hadron_${mode}_${kind}:parseUrn`);
     }
     const fragRefusal = nodeFragmentRefusal(rawUrn, fragment);
@@ -6335,9 +6413,9 @@ export function createMcpServerInstance(
     const memory = await resolveVisibleMemoryByUrn(auth, memoryUrn, 'write');
     if (!memory) return refusalResult('Memory not found.');
     try {
-      validateLoc(loc);
+      validateLocOrThrow(loc, 'loc');
     } catch (e) {
-      return e instanceof InvalidLocError ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, `hadron_${mode}_${kind}:validateLoc`);
+      return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, `hadron_${mode}_${kind}:validateLoc`);
     }
 
     // `name` is optional in the shared arg set because an UPDATE preserves it,
@@ -6346,7 +6424,7 @@ export function createMcpServerInstance(
     // Without this the omission surfaces from somewhere deeper as a Prisma or
     // validation error that names neither the field nor the tool.
     if (mode === 'create' && (typeof fields.name !== 'string' || fields.name.trim() === '')) {
-      return textResult(`hadron_create_${kind}: "name" is required when creating a node.`);
+      return refusalResult(`hadron_create_${kind}: "name" is required when creating a node.`);
     }
 
     // On CREATE the governed signal is set BY THE DOOR, never by the caller:
@@ -6646,6 +6724,48 @@ export function createMcpServerInstance(
     },
   );
 
+  // ── hadron_update_nodes (#332) ───────────────────────────────────────
+  //
+  // The batch classification update: ONE shared patch (nodeType, tags, objectType, seq) over an explicit node list.
+  // A thin wrapper over the GraphQL `updateNodes` resolver, which runs every node through the single update's own
+  // path, so there is one implementation of the write invariants and the gates of hadron_update_node apply per node.
+
+  server.tool(
+    'hadron_update_nodes',
+    "Apply ONE shared classification change to an explicit list of nodes in one call: set nodeType, REPLACE the tag set, set or clear objectType, set or clear seq (at least one), with one shared `reason` recorded as every changed node's revision label. Content, name, role and every other field are NOT accepted (an argument this tool does not declare is refused, never ignored): use hadron_update_node for those. At most 50 nodes; an empty list or the same reference twice is refused before anything is read. Every gate of hadron_update_node applies to each node; a node a gate refuses is reported SKIPPED with that gate's code and never fails the batch, and a node that is missing, deleted or not visible to you is UNAVAILABLE (one answer, no reason). NOT all-or-nothing: each node is its own transaction, so earlier nodes stay written if a later one is skipped, and the result says so, one line per node in request order. Run with dryRun:true first to see every outcome without writing anything. No authoredWith claim is taken: a node whose role rule names an author task is SKIPPED, and a changed node no rule governs has its authorship stamp cleared to unknown (a seq-only change keeps it: seq is ordering, not authored content). A server fault on one node fails the call with an error instead of being reported as SKIPPED.",
+    SHAPE_HADRON_UPDATE_NODES,
+    async ({ urns, nodeType, tags, objectType, seq, reason, dryRun }) => {
+      const ctx: Context = {
+        db,
+        readsAuthorTask: mcpReadsTask(auth),
+        clientId: auth.clientId ?? undefined,
+        userId: auth.userId ?? undefined,
+        apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
+        appId: auth.appId ?? undefined,
+        sessionId: auth.sessionId ?? undefined,
+        roles: auth.roles as Context['roles'],
+        organizationId: auth.organizationId ?? undefined,
+        ...mcpDelegatedPrincipal(auth),
+      };
+      try {
+        const result = await resolvers.Mutation.updateNodes(
+          {},
+          { input: { nodes: urns, patch: { nodeType, tags, objectType, seq }, reason, dryRun: dryRun ?? false } } as never,
+          ctx,
+        ) as { dryRun: boolean; results: Array<{ ref: string; status: string; reason?: string; revision?: number }> };
+        const count = (status: string) => result.results.filter((r) => r.status === status).length;
+        const header = result.dryRun
+          ? `Dry run, nothing written: ${count('WOULD_UPDATE')} would update, ${count('UNCHANGED')} unchanged, ${count('SKIPPED')} skipped, ${count('UNAVAILABLE')} unavailable (of ${result.results.length}).`
+          : `${count('UPDATED')} updated, ${count('UNCHANGED')} unchanged, ${count('SKIPPED')} skipped, ${count('UNAVAILABLE')} unavailable (of ${result.results.length}). Each node was its own write: the ones marked UPDATED are written whatever the others say.`;
+        const lines = result.results.map((r) =>
+          `  - ${r.status} ${r.ref}${r.reason ? ` [${r.reason}]` : ''}${r.revision != null ? ` (revision ${r.revision})` : ''}`);
+        return textResult([header, ...lines].join('\n'));
+      } catch (e) {
+        return toolErrorResult(e, () => unstorableTextText(e) ?? `Error: ${e instanceof Error ? e.message : 'batch update failed'}`, 'hadron_update_nodes:resolver');
+      }
+    },
+  );
+
   registerEdgeTools(server, { auth, objectCtx });
 
   // ── hadron_delete_node ────────────────────────────────────────────────────────
@@ -6916,7 +7036,7 @@ Refuses if the node has descendants under its URN prefix unless \`recursive: tru
           return refusalResult(`[role_governed] ${result.message}`);
         }
         if (result.refused === 'writerLevel') {
-          return textResult(result.message);
+          return refusalResult(result.message);
         }
         if (result.refused === 'descendants') {
           const mode = hard ? 'hard delete' : 'soft delete';
@@ -6983,7 +7103,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       try {
         assertFullyQualifiedUrn(rawTo, 'node');
       } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return refusalResult(`Target: ${refusalText(e)}`);
+        if (e instanceof UrnNotQualifiedError) return emptyNodeLocRefusal(rawTo, 'toLoc') ?? refusalResult(`Target: ${refusalText(e)}`);
         throw e;
       }
 
@@ -7011,9 +7131,9 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       }
 
       try {
-        validateLoc(toLoc);
+        validateLocOrThrow(toLoc, 'toLoc');
       } catch (e) {
-        return e instanceof InvalidLocError ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_move_node:validateLoc');
+        return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_move_node:validateLoc');
       }
 
       const existing = await db.node.findUnique({
@@ -7351,7 +7471,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           e instanceof CrossMemoryMoveUnsupportedError ||
           e instanceof SubtreeMoveSchemaViolationError
         ) {
-          return textResult(e.message);
+          return refusalResult(e.message);
         }
         throw e;
       }
@@ -8140,12 +8260,23 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       // session may read and post, and where the Channels stand.
       const registerBlocks = new Map<string, string>();
       for (const workerId of new Set(sessions.map((s) => s.workerId).filter((w): w is string => !!w))) {
+        // #1620: the same composer names the bound worker's own working memory. Looked up on its own, so a failed lookup
+        // drops only this line (undefined omits it) and a failed register drops only the register.
+        let workingMemory: string | null | undefined;
         try {
-          const block = renderDerivedBlocks(await resolveRegister(db, { attendee: { workerId }, actor: scopeCtx() }));
-          if (block) registerBlocks.set(workerId, block);
+          const memoryRow = await db.worker.findUnique({ where: { id: workerId }, select: { memory: { select: { urn: true } } } });
+          workingMemory = memoryRow?.memory ? safeEntityUrnV2('memory', memoryRow.memory.urn) : null;
+        } catch {
+          workingMemory = undefined;
+        }
+        let view: Awaited<ReturnType<typeof resolveRegister>> | null = null;
+        try {
+          view = await resolveRegister(db, { attendee: { workerId }, actor: scopeCtx() });
         } catch {
           // A register that cannot be rendered never fails the identity read.
         }
+        const block = renderDerivedBlocks(view, { workingMemory });
+        if (block) registerBlocks.set(workerId, block);
       }
 
       // #1617 — liveness was invisible until a post was refused. Same
@@ -8236,7 +8367,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
 
   off(
     'hadron_cast_worker',
-    'Cast a Worker (#974, spec cor:agt:020 / cor:dmo:050:11): create a named AI team member — the casting of an agent already installed in the team App under a name ("Iris"). The agent carries the persona dressing (personaRole, and the compiled boot prompt every casting of it is served); the Worker is the local named identity that does attributable work. Pass agent to cast a specific installed agent, or role to pick the single installed agent with that personaRole. The name is REQUIRED (#1050): a worker\'s name is permanent within the App, so it is chosen, never derived — a nameless cast refuses WORKER_NAME_REQUIRED rather than inventing a permanent identifier nobody picked. Names are unique per App, case-insensitively, FOREVER (two Apps may each have an Iris; a name already taken here — including a retired worker\'s — refuses with WORKER_NAME_TAKEN). NFKC-normalized Unicode 16 UTS #39 skeletons (original-case and caseless) must also be distinct here, retired workers included: WORKER_NAME_CONFUSABLE names the colliding worker; display spelling is preserved. Returns the worker\'s id, name, URN (hrn:worker:<root>:<app-slug>:<slug>, #991) and resolved prompt — print the prompt as the worker\'s boot briefing, and pass the URN (or the id) as workerRef when starting sessions. Casting is a one-time mint, so record the URN: it is the ref that gets you back to this worker later. MCP accepts no instruction argument: a worker session is headless here and needs its own live workers.staff grant, with no wider right than its holder (#3308).',
+    'Cast a Worker (#974, spec cor:agt:020 / cor:dmo:050:11): create a named AI team member — the casting of an agent already installed in the team App under a name ("Iris"). The agent carries the persona dressing (personaRole, and the compiled boot prompt every casting of it is served); the Worker is the local named identity that does attributable work. Pass agent to cast a specific installed agent, or role to pick the single installed agent with that personaRole. The name is REQUIRED (#1050): a name stays bound to its worker within the App, so it is chosen, never derived — a nameless cast refuses WORKER_NAME_REQUIRED rather than inventing a permanent identifier nobody picked. Names are unique per App, case-insensitively, FOREVER (two Apps may each have an Iris; a name already taken here — including a retired worker\'s — refuses with WORKER_NAME_TAKEN). NFKC-normalized Unicode 16 UTS #39 skeletons (original-case and caseless) must also be distinct here, retired workers included: WORKER_NAME_CONFUSABLE names the colliding worker; display spelling is preserved. Returns the worker\'s id, name, URN (hrn:worker:<root>:<app-slug>:<slug>, #991) and resolved prompt — print the prompt as the worker\'s boot briefing, and pass the URN (or the id) as workerRef when starting sessions. Casting is a one-time mint, so record the URN: it is the ref that gets you back to this worker later. MCP accepts no instruction argument: a worker session is headless here and needs a live signed workers.staff Grant held by the worker or its role Agent, with no wider right than its holder (#3308).',
     SHAPE_HADRON_CAST_WORKER,
     async ({ role, name, agent, app, reportsTo, noTeam, session }) => {
       // #1081 — the caller just drove this session, so it is alive. The
@@ -9545,7 +9676,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
   // #1162: one eligibility implementation across transports.
   off(
     'hadron_delete_worker',
-    'Remove a never-used miscast only. Empty ended and released stints alone do not count as work. Any persisted reference blocks deletion; retire workers with history. You must first verify no signed commit, trailer, PR, comment, review or published artifact attributes work to this identity and explicitly confirm. Database checks cannot establish external absence; known or uncertain history means retire. This does not scan external hosts. MCP accepts no instruction argument: a worker session is headless here and needs its own live workers.staff grant, with no wider right than its holder (#3308).',
+    'Remove a never-used miscast only. Empty ended and released stints alone do not count as work. Any persisted reference blocks deletion; retire workers with history. You must first verify no signed commit, trailer, PR, comment, review or published artifact attributes work to this identity and explicitly confirm. Database checks cannot establish external absence; known or uncertain history means retire. This does not scan external hosts. MCP accepts no instruction argument: a worker session is headless here and needs a live signed workers.staff Grant held by the worker or its role Agent, with no wider right than its holder (#3308).',
     SHAPE_HADRON_DELETE_WORKER,
     async ({ workerRef, confirmNoExternalAttribution }) => {
       const ctx: Context = {
@@ -9568,7 +9699,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
 
   off(
     'hadron_update_worker',
-    "Amend a worker's signature and trailer templates (#1010). A worker's boot prompt is not edited here: it is the worker's own compiled boot source, changed by compile and approve (#2712). signature and trailer edit the per-worker signing templates (App managers only. This tool takes no instruction claim, so worker-session edits remain headless and refused; instructed signature edits use GraphQL updateWorker). Omit to preserve; null is refused; blank stores empty text. The name is permanent; to change the worker's agent (and with it its role) use hadron_change_worker_agent. Refuses for a retired worker.",
+    "Amend a worker's signature and trailer templates (#1010). A worker's boot prompt is not edited here: it is the worker's own compiled boot source, changed by compile and approve (#2712). signature and trailer edit the per-worker signing templates (App managers only. This tool takes no instruction claim, so worker-session edits remain headless and refused; instructed signature edits use GraphQL updateWorker). Omit to preserve; null is refused; blank stores empty text. The name is not changed here (GraphQL renameWorker); to change the worker's agent (and with it its role) use hadron_change_worker_agent. Refuses for a retired worker.",
     SHAPE_HADRON_UPDATE_WORKER,
     async ({ workerRef, signature, trailer, app, session }) => {
       // This tool owns `session`, so the common actor gate leaves invalid names to us.
@@ -9687,7 +9818,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
       };
       try {
         const target = await resolvers.Query.worker({}, { ref: trimmed, appRef: refNamesItsApp ? null : appRef }, ctx);
-        if (!target) return textResult('Worker not found');
+        if (!target) return refusalResult('Worker not found');
         const worker = await resolvers.Mutation.changeWorkerAgent({}, { workerRef: target.id, agentRef: agent }, ctx);
         return textResult(
           `**${worker.name}** now casts agent ${worker.agentId}${worker.role ? ` (role ${worker.role})` : ''}. ` +

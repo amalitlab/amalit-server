@@ -164,11 +164,11 @@ export const SLOW_TESTS: Readonly<Record<string, readonly string[]>> = {
     // 14.8 s / 46.4 s
     "#3480 forced phase: the boundary-forcing sleep fits the MCP site budget the empty-scope site passes with under 5 s left in the window",
   ],
-  "src/modules/analytics/api/graphql/schema/resolvers.accountUsageAccountsKeyTx3884.test.ts": [
+  "src/modules/team/api/graphql/schema/resolvers.accountUsageAccountsKeyTx3884.test.ts": [
     // 13.5 s / 13.7 s
     "the App-key arm of accountUsageAccounts survives a slow read (#3884) answers the key exactly as it answers a participant when the validation reads outlast the default 5 s transaction cap",
   ],
-  "src/modules/analytics/api/graphql/schema/resolvers.accountUsageProjectionKeyTx3907.test.ts": [
+  "src/modules/team/api/graphql/schema/resolvers.accountUsageProjectionKeyTx3907.test.ts": [
     // 12.3 s / 12.4 s
     "the App-key arm of accountUsageProjection survives a slow read (#3907) answers the key like a participant when a two-selector move outlasts the default 5 s transaction cap",
   ],
@@ -186,11 +186,11 @@ export const SLOW_TESTS: Readonly<Record<string, readonly string[]>> = {
     // 7.1 s / 7.1 s
     "internal#4 deploy, post-push and replay preserve legacy state and durable UUIDs",
   ],
-  "src/modules/core/api/graphql/schema/resolvers.nodeBatchMemory2758.test.ts": [
+  "src/modules/platform/test/integration/resolvers.nodeBatchMemory2758.test.ts": [
     // 7.0 s / 10.2 s
     "bounds total edge rows before concurrent sibling fields and aliases materialize them",
   ],
-  "src/modules/core/api/graphql/schema/resolvers.ownerWriters1333.test.ts": [
+  "src/modules/platform/test/integration/resolvers.ownerWriters1333.test.ts": [
     // 6.4 s / 6.4 s
     "the App, its AppAgent link and its Agent are held while the write decides (blind review F5, section-10 delta) the race helper surfaces a fast failure of the competing change as itself, and rejects a change that never waited",
   ],
@@ -225,5 +225,9 @@ export const SLOW_TESTS: Readonly<Record<string, readonly string[]>> = {
   "src/modules/platform/lib/grants/retiredGrantRemoval5446.test.ts": [
     // 5.0 s / 5.2 s
     "#5446 4. the migration: bounded lock wait, HDPRF on a held lock, then applies a held lock is refused with HDPRF within the timeout and drops nothing; free, it drops all four and their functions",
+  ],
+  "scripts/modules/export-surface.test.ts": [
+    // 22.3 s / 24.6 s, both alone on the shared Linux host (2026-12-16): two starts of the whole server under tsx
+    "#6865 pnpm modules:surface runs as a command with an empty environment and no database, and two runs write the same bytes",
   ],
 };

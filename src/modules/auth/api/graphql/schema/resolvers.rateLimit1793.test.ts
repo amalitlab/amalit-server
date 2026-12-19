@@ -5,6 +5,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { atRateBoundary, RATE_BOUNDARY_CROSS_MS, RATE_WINDOW_TEST_TIMEOUT_MS, withinOneRateWindow } from '../../../../../shared/test/rateWindow.js';
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 const READ = `query { rateLimitPolicies { fieldClass principalLimit keyLimit ipLimit windowSeconds retentionSeconds enforcementMode version } }`;
@@ -112,6 +113,7 @@ describe('#1793 real consumer refusals', () => {
         return db.$transaction(async tx=>{if(first){entered();await gate;}return callback(tx);},options);
       };
     }});
+    await withinOneRateWindow(db, 'FAN_OUT_READS');
     const result=gql('query { first: findNodes(limit:0) { total } second: findNodes(limit:0) { total } }',undefined,{db:countedDb});
     await ready;
     let beforeRelease=0;
@@ -122,27 +124,48 @@ describe('#1793 real consumer refusals', () => {
     expect(response.errors).toBeUndefined();
     expect((await db.rateLimitBucket.findMany({where:{dimension:'principal'}})).map(r=>r.used)).toEqual([2n]);
   });
-  it('charges aliases once each and refuses search before any retrieval', async () => {
+  it.each([['ordinary', false], ['controlled boundary', true]] as const)('charges aliases once each and refuses search before any retrieval (%s)', async (_label, forceBoundary) => {
     await gql(READ);
     await db.rateLimitPolicy.update({where:{fieldClass:'FAN_OUT_READS'},data:{principalLimit:1,enforcementMode:'ENFORCING'}});
-    const r=await gql(`query { first: findNodes(limit:0) { total } second: findNodes(limit:0) { total } }`);
+    const clock = forceBoundary ? await atRateBoundary(db, 60) : undefined;
+    await withinOneRateWindow(clock?.db ?? db, 'FAN_OUT_READS');
+    const base = clock?.db ?? db;
+    // In the boundary case the second alias's admission is held back, past the boundary the first started before.
+    let admissions = 0;
+    const paced = new Proxy(base, { get(target, key) {
+      if (key !== '$transaction') return Reflect.get(target, key);
+      return async (callback: any, options: any) => {
+        if (clock && ++admissions === 2) await new Promise((r) => setTimeout(r, RATE_BOUNDARY_CROSS_MS));
+        return base.$transaction(callback, options);
+      };
+    } });
+    const r=await gql(`query { first: findNodes(limit:0) { total } second: findNodes(limit:0) { total } }`, undefined, { db: paced });
     expect(r.errors?.filter(e=>e.extensions?.code==='RATE_LIMITED')).toHaveLength(1);
     expect(r.errors?.find(e=>e.extensions?.code==='RATE_LIMITED')?.extensions).toMatchObject({fieldClass:'FAN_OUT_READS',retryAfterSeconds:expect.any(Number)});
     const buckets=await db.rateLimitBucket.findMany({where:{fieldClass:'FAN_OUT_READS'}});
     expect(buckets).toHaveLength(1);expect(buckets[0].used).toBe(1n);
-  });
-  it('consent admission shares the proof transaction and preserves its cap', async () => {
+    if (clock) expect(buckets[0].windowStart.getTime()).toBe(clock.boundary);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+  it.each([['ordinary', false], ['controlled boundary', true]] as const)('consent admission shares the proof transaction and preserves its cap (%s)', async (_label, forceBoundary) => {
     const { transportRateIdentity }=await import('../../../lib/rateLimit/identity.js');
     const peer=(await db.user.create({data:{id:generateId(),githubId:179301,githubUsername:'rate-peer'}})).id;
     await gql(READ);
     await db.rateLimitPolicy.update({where:{fieldClass:'CREDENTIALS'},data:{principalLimit:1,enforcementMode:'ENFORCING'}});
     const c={limiterIdentity:transportRateIdentity({userId},'192.0.2.10')};
     const query=`mutation { beginMergeUsersConsent(source:"${userId}", target:"${peer}") { proof expiresAt } }`;
+    const clock = forceBoundary ? await atRateBoundary(db, 900) : undefined;
+    await withinOneRateWindow(clock?.db ?? db, 'CREDENTIALS');
+    if (clock) Object.assign(c, { db: clock.db });
     expect((await gql(query,undefined,c)).errors).toBeUndefined();
+    if (clock) await new Promise((r) => setTimeout(r, RATE_BOUNDARY_CROSS_MS));
     expect((await gql(query,undefined,c)).errors?.[0].extensions?.code).toBe('RATE_LIMITED');
     expect(await db.userMergeConsent.count()).toBe(1);
     expect((await db.rateLimitBucket.findMany()).every(r=>r.used===1n)).toBe(true);
-  });
+    if (clock) {
+      const [charged] = await db.rateLimitBucket.findMany({ where: { fieldClass: 'CREDENTIALS' } });
+      expect(charged.windowStart.getTime()).toBe(clock.boundary);
+    }
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
   it('real stored-role and presented-key revocation beat a claimed admin role', async () => {
     await db.user.update({where:{id:userId},data:{roles:['READER']}});
     expect((await gql(READ)).errors?.[0].extensions?.code).toBe('FORBIDDEN');

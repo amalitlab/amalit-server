@@ -3,6 +3,8 @@ import { attachEdgeSetMark, settleEdgeSetMark } from '../../../lib/edgeSetMark.j
 import { safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { stampEmbeddingObligation } from '../../../services/embedding/obligation.js';
 // nodeMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
+import { attachReverseEdgeWarning, reverseEdgeWarning } from '../../../lib/reverseEdgeWarning.js';
+import { edgeQueries } from './resolvers.query.edge.js';
 import { edgeDisplayOrder } from '../../../lib/edgeOrder.js';
 import { foreignEdgeMemoryIds } from '../../../lib/foreignEdgeMemories.js';
 import {
@@ -108,6 +110,7 @@ import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { resolveEdgeRef } from '../../../lib/entityRef/edgeRef.js';
 import { GraphQLError } from 'graphql';
 import { mapDeadlockToWriteConflict } from '../../../lib/memoryLockConflict.js';
+import { screenUpdateNodesRequest, type NodeClassificationPatch, type UpdateNodesEntry, type UpdateNodesRequest } from '../../../lib/batchUpdate.js';
 import { convertHtmlToMarkdown, convertPdfToMarkdown } from '../../../lib/pdfClient.js';
 import { type InputJsonValue } from '../../../../../generated/prisma/runtime/library.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
@@ -168,7 +171,7 @@ import {
 } from './resolvers.helpers.js';
 import { withInstallTarget } from '../../../lib/installTarget.js';
 import type { InstallTarget } from '../../../needs.js';
-import { concealWriteBeyondRead } from './installConcealment.js';
+import { concealWriteBeyondRead, INSTALL_CONCEALED } from './installConcealment.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import { liveReadSnapshotContext, liveTxContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { attachIncludePinWarnings, carryIncludePinWarnings, captureIncludePinWarningLifetime } from '../../../lib/includes/plainPinWarnings.js';
@@ -414,6 +417,12 @@ async function writeNodeCoreRaw(
     };
     targetNodeId?: string;
     guardRevSeq?: number;
+    /**
+     * #332 — an OUT parameter of the update arm: set to whether the write that committed (or, in a caller-owned transaction,
+     * is about to) wrote a revision. The batch update reads it to tell `UPDATED` from `UNCHANGED` on the locked row, which
+     * a read before the lock cannot.
+     */
+    outcome?: { revised?: boolean };
     /**
      * #2046 (S9-4): write a revision even when no field changed. The compile
      * must leave one revision per compile, and the generic writer skips an
@@ -1552,6 +1561,7 @@ async function writeNodeCoreRaw(
                 where: { id: current.id },
                 include,
               });
+              if (opts?.outcome) opts.outcome.revised = false;
               return { conflict: false, node: unchanged };
             }
 
@@ -1636,6 +1646,7 @@ async function writeNodeCoreRaw(
                   deletedAt: null,
                 };
             const updated = await tx.node.update({ where, data, include });
+            if (opts?.outcome) opts.outcome.revised = needsRevision;
             if (opts?.transaction) await markNodeWrittenInTx(tx);   // #443: a shared transaction's later root allocation is refused
             return { conflict: false, node: await finalizeNodeWrite(tx, updated, currentForDiff.content ?? null) };
           });
@@ -2192,7 +2203,7 @@ async function updateNodeCore(
      * `mergeExports` argument; every other door and the generic `updateNode` leave it unset and replace the whole bag.
      */
     mergeProperties?: boolean;
-  } & Pick<Parameters<typeof writeNodeCore>[3], 'transaction'>,
+  } & Pick<Parameters<typeof writeNodeCore>[3], 'transaction' | 'outcome'>,
 ) {
   const { id, memoryId, loc, expectedRevision, ...fields } = input;
   // GraphQL guarantees a signed 32-bit integer on the wire, but resolver tests
@@ -2278,6 +2289,7 @@ async function updateNodeCore(
     targetNodeId,
     guardRevSeq: expectedRevision ?? undefined,
     transaction: opts?.transaction,
+    outcome: opts?.outcome,
     ownsKind: opts?.ownsKind,
     governedContext: opts?.governedContext,
     concealUnreadable: {
@@ -2915,6 +2927,128 @@ async function resolveRevisionIdOrNotFound(
   }
 }
 
+/** Thrown inside a dry run's transaction to roll it back; carries the node the real write would have returned. */
+class DryRunRollback extends Error {
+  constructor(readonly node: { revSeq: number }) { super('dry run rollback'); }
+}
+
+/**
+ * #332 — the batch classification update (`updateNodes`, Holger's QJD answer B): one shared patch over an explicit list.
+ *
+ * Every node goes through `updateNodeCore`, the single update's own path, so every gate of the single update applies per
+ * node, in its order, and a gate added there later applies here without a change. The request is judged first, before any
+ * read (`screenUpdateNodesRequest`); then every reference is resolved, so an ambiguous old address refuses the whole call
+ * BEFORE any node is written; then each node is its own transaction (not all-or-nothing).
+ *
+ * Outcomes (cor:api:040:03's posture, for writes): a node the caller cannot see, a missing one and a deleted one are ONE
+ * answer, `UNAVAILABLE`, with no reason; a node the caller can see but a gate refuses is `SKIPPED` with the code the single
+ * update refused it with. A dry run runs the real write inside a transaction it rolls back, so it shares the real call's
+ * every gate and computation (the authoring stamp included) and leaves no node, revision, event, usage row or receipt line.
+ */
+async function updateNodesBatch(rawInput: UpdateNodesRequest, ctx: Context): Promise<{ dryRun: boolean; results: UpdateNodesEntry[] }> {
+  requireCallerIdentity(ctx);
+  const dryRun = rawInput?.dryRun === true;
+  const { nodes, patch, reason } = screenUpdateNodesRequest(rawInput);
+
+  // Pass 1 — resolution, no write. A reference that names no node the caller can see is UNAVAILABLE. An old address held by
+  // several memories refuses the whole call when the caller can read one of them (resolveNodeRefForCaller already answers
+  // the unreadable-only case as a missing node), and that is judged here, before the first write.
+  const resolved: Array<string | null> = [];
+  for (const ref of nodes) {
+    try {
+      resolved.push((await resolveNodeRefForCaller(ctx, ref)).id);
+    } catch (e) {
+      if (e instanceof NodeNotFoundError) { resolved.push(null); continue; }
+      throw e;
+    }
+  }
+
+  // Pass 2 — each distinct node once, in request order. A second reference to a node already handled takes that node's
+  // outcome (an applied change reads UNCHANGED, as the node then already carries the patch); it never refuses the call.
+  const byNode = new Map<string, UpdateNodesEntry>();
+  const results: UpdateNodesEntry[] = [];
+  for (let i = 0; i < nodes.length; i++) {
+    const ref = nodes[i]!;
+    const nodeId = resolved[i];
+    if (nodeId === null) { results.push({ ref, status: 'UNAVAILABLE' }); continue; }
+    const seen = byNode.get(nodeId);
+    if (seen) {
+      const again = seen.status === 'UPDATED' || seen.status === 'WOULD_UPDATE'
+        ? { ref, status: 'UNCHANGED' as const }
+        : { ...seen, ref };
+      results.push(again);
+      continue;
+    }
+    let outcome: Omit<UpdateNodesEntry, 'ref'>;
+    try {
+      outcome = await updateOneOfBatch(ctx, nodeId, patch, reason, dryRun);
+    } catch (e) {
+      // A fault is not a caller outcome, and it may have struck after this node was committed, so it is never reported as a
+      // refusal (SKIPPED means a gate said no). The call fails loudly; the log names the node and every one already handled.
+      const handled = results.map((r) => `${r.ref}=${r.status}`).join(', ');
+      console.error(`updateNodes: unexpected failure on node ${nodeId} (ref ${ref}, request position ${i}); earlier nodes of this call: [${handled}]`, e);
+      throw e;
+    }
+    const entry = { ...outcome, ref };
+    byNode.set(nodeId, entry);
+    results.push(entry);
+  }
+  return { dryRun, results };
+}
+
+async function updateOneOfBatch(
+  ctx: Context, nodeId: string, patch: NodeClassificationPatch, reason: string, dryRun: boolean,
+): Promise<Omit<UpdateNodesEntry, 'ref'>> {
+  const outcome: { revised?: boolean } = {};
+  const input = { id: nodeId, ...patch, reason } as UpdateNodeInput;
+  try {
+    // A caller who may write a memory without reading its content (a user-owned Agent's system memory, an App's install
+    // memory) must not learn, through UNCHANGED against UPDATED or a free dry run, whether a value equals the stored one:
+    // the single update blanks tags and seq for them, so the batch answers as for a missing node (#2206, as `searchReplace`).
+    const placed = await ctx.db.node.findUnique({ where: { id: nodeId }, select: { memoryId: true, deletedAt: true } });
+    if (!placed || placed.deletedAt) return { status: 'UNAVAILABLE' };
+    if ((await concealWriteBeyondRead(ctx, { memoryId: placed.memoryId }) as Record<string, unknown>)[INSTALL_CONCEALED] === true) {
+      return { status: 'UNAVAILABLE' };
+    }
+    let node: { revSeq: number };
+    if (!dryRun) {
+      node = await updateNodeCore(input, ctx, 'updateNodes', { governedContext: 'node-write', outcome });
+    } else {
+      const row = placed;
+      // The door's own preflight, before any lock is taken: a caller with no access never waits on another tenant's authority.
+      await nodeDoorWritePreflight(ctx, row.memoryId, () => nodeNotFoundError(nodeId));
+      try {
+        node = await mapDeadlockToWriteConflict(row.memoryId, () => ctx.db.$transaction(async (tx) => {
+          // The real write's own prefix (writeNodeCore's `inWriteTransaction`): the memory's authority before any lock.
+          await memoryAccessRules().writeAuthorityLocks.first({ tx, ctx, memoryId: row.memoryId });
+          const txCtx = await nodeDoorTxContext(ctx, tx, [row.memoryId]);
+          const written = await updateNodeCore(input, txCtx, 'updateNodes', {
+            governedContext: 'node-write',
+            outcome,
+            transaction: { tx, pooledDb: ctx.db, requestContext: ctx, afterCommit: () => { /* a dry run publishes nothing */ } },
+          });
+          throw new DryRunRollback(written);
+        }));
+      } catch (e) {
+        if (!(e instanceof DryRunRollback)) throw e;
+        node = e.node;
+      }
+    }
+    // Node.revision is the live revision number: the node's own revSeq after the write (createNodeRevision advanced it).
+    if (outcome.revised === true) return dryRun ? { status: 'WOULD_UPDATE' } : { status: 'UPDATED', revision: node.revSeq };
+    return { status: 'UNCHANGED' };
+  } catch (e) {
+    if (e instanceof GraphQLError) {
+      const code = typeof e.extensions?.code === 'string' ? e.extensions.code : 'REFUSED';
+      // One answer for a node that is missing, deleted or not the caller's to see (cor:api:140:02, cor:api:040:03).
+      if (code === 'NODE_NOT_FOUND') return { status: 'UNAVAILABLE' };
+      return { status: 'SKIPPED', reason: code };
+    }
+    // Not a GraphQLError: a fault, not a gate's refusal. `updateNodesBatch` logs it with the node id and fails the call.
+    throw e;
+  }
+}
+
 export const nodeMutations = {
     // Create a single node (spec 039 Phase 0 D1/D4). Create-only: a live
     // node at (memoryId, loc) rejects with NodeLocConflictError; a
@@ -3044,6 +3178,12 @@ export const nodeMutations = {
       return updateNodeCore(toUpdateNodeInput(input) as UpdateNodeInput, ctx, 'updateNode', { governedContext: 'node-write' });
     }),
 
+
+    // #332 — the batch classification update: one shared patch over an explicit node list (see updateNodesBatch).
+    updateNodes: claimingDoor(
+      () => undefined,
+      async (_: unknown, { input }: { input: UpdateNodesRequest }, ctx: Context) => updateNodesBatch(input, ctx),
+    ),
 
     // Shallow-merge a JSON patch into a node's `data` bag (issue #366).
     // The supplied object's top-level keys overwrite the node's existing
@@ -4131,6 +4271,7 @@ export const nodeMutations = {
         data?: Record<string, unknown> | null;
       },
       ctx: Context,
+      info?: { path: { key: string | number } },
     ) => {
       requireCallerIdentity(ctx);
       // #1300 (Holger, 2026-09-24): NO platform-role gate here. The global
@@ -4301,6 +4442,13 @@ export const nodeMutations = {
         ctx,
       );
       await mirrorEdgeSourceAfterCommit(ctx.db, edge.source, ctx.clientId);
+      // Direct internal calls have no GraphQL response path and therefore no response warning.
+      if (info) {
+        const warning = await reverseEdgeWarning(ctx.db, resolvedSourceId, resolvedTargetId, name, edge,
+          tx => getAccessibleMemoryIds(withoutRequestCaches(ctx, tx)),
+          async (tx, id) => !!await edgeQueries.edge(null, { ref: id }, withoutRequestCaches(ctx, tx)));
+        if (warning) attachReverseEdgeWarning(edge, warning);
+      }
       return edge;
     },
 

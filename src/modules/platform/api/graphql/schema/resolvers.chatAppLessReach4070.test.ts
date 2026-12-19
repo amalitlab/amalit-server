@@ -1,7 +1,7 @@
 /** #4070: an App-less chat home's response must re-check the CURRENT caller's reach to the Agent (the shared
  * canChatWithAgent), before any system definition/config/rule read. Lost reach = a successful response with the turn
  * recorded and no Agent-derived routing: no error, no rollback (cor:acl:010:01, cor:cht:020:01). */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, chatNodeByLocOrThrow } from '../../../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
@@ -9,9 +9,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { chatHomeAgentIfReachable } from '../../../lib/chatHomeAgent.js';
 import { detachAppOwnerMemories } from '../../../controller/operations/detachAppOwnerMemories.js';
 import { observeClient } from '../../../test/chatReadObserver.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const M = resolvers.Mutation as any;
 let managerId: string, consumerId: string, appId: string, agentId: string, systemId: string, licOrgId: string;

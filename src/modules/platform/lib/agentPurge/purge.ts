@@ -22,6 +22,7 @@ import { refHasUnstorableChars } from '../../../../shared/lib/entityRef/refNames
 import { assertFullyQualifiedUrn, normalizeUrnForLookup, parseUrnInput } from '../../../../shared/lib/urn.js';
 import { recordEdgeRemovals } from '../../../core/lib/edgeRemovalTrace.js';
 import { MEMORY_REMOVAL_OPS, assertMemoryMayBeRemoved, reclaimTombstonedMemory } from '../../../core/lib/memoryRemoval.js';
+import { PendingEdgeCountRepairs } from '../../../core/lib/pendingEdgePromotion.js';
 import { QUESTION_FAMILY_WHERE } from '../questions/index.js';
 import { deleteAgentTombstone } from '../agentTombstone.js';
 import { writeAgentPurgeAudit, type AgentPurgeAuditEntry } from './audit.js';
@@ -34,6 +35,20 @@ const PURGE_TX_TIMEOUT_MS = 120_000;
 
 export interface PurgeCount { kind: string; count: number }
 
+/**
+ * Every kind a refused target can report. A union, so {@link AGENT_PURGE_SETNULL_KEYS} cannot name a kind
+ * {@link blockersOf} does not emit, and `blockersOf` cannot emit one the registry's spelling does not know (#6626).
+ */
+export type PurgeBlockerKind =
+  | 'NOT_FOUND' | 'BASE_CYCLE' | 'QUESTION'
+  | 'LIVE_AGENT' | 'BASE_OF_AGENT' | 'AGENT_IMPORT' | 'WORKER' | 'APP_INSTALL' | 'AGENT_ORG_GRANT' | 'INSTALL_MEMORY'
+  | 'AGENT_MEMORY' | 'OPEN_SESSION' | 'APP_RUN' | 'AGENT_SCHEDULE' | 'AGENT_WEBHOOK'
+  | 'LIVE_SYSTEM_MEMORY' | 'NOT_OWN_SYSTEM_MEMORY' | 'SHARED_SYSTEM_MEMORY' | 'MEMORY_SUBSCRIPTION' | 'APP_MEMORY_LINK'
+  | 'MEMORY_SHARE' | 'SCOPE_MEMORY' | 'AGENT_MEMORY_ITEM' | 'MEMORY_OPEN_SESSION' | 'MEMORY_WORKER'
+  | 'AGENT_INDEX_REF' | 'APP_DEFAULT_CHANNEL' | 'ROLE_RULE_POINTER' | 'TEMPLATE_RULE_POINTER' | 'SCOPE_TRIGGER';
+
+export interface BlockerCount { kind: PurgeBlockerKind; count: number }
+
 export interface AgentPurgeTarget {
   ref: string;
   agentId: string | null;
@@ -41,8 +56,15 @@ export interface AgentPurgeTarget {
   systemMemoryId: string | null;
   systemMemoryUrn: string | null;
   purgeable: boolean;
-  blockers: PurgeCount[];
+  blockers: BlockerCount[];
   removes: PurgeCount[];
+  /**
+   * #6626: the rows holding a pointer into this memory that an apply would clear through a `SetNull` key, because the
+   * holder is not live (soft-deleted, or on a soft-deleted memory or template). Counted per holding row, not per
+   * pointer, and filled for a refused target too. A live holder blocks instead. Counted once per call, with the first
+   * target that names the memory, like `removes`.
+   */
+  clears: PurgeCount[];
 }
 
 export interface AgentPurgeReport {
@@ -61,10 +83,47 @@ export interface AgentPurgeReport {
 export const AGENT_PURGE_LEFT_IN_PLACE: readonly string[] = [
   'Ended sessions of the Agent or on its system memory keep their rows; the foreign key clears the Agent or memory.',
   'Soft-deleted shared memories, and soft-deleted personal and private memories with no App, made under the Agent keep their rows; the foreign key clears the Agent. An App-scoped personal or private one refuses the purge (AGENT_MEMORY).',
-  'MCP session state naming the system memory keeps its row; the foreign key clears the memory.',
+  'MCP session state naming the system memory or one of the Agent\'s scopes keeps its row; the foreign key clears the memory or scope (it is a per-connection cache, resolved again on the next call).',
+  'Usage events on a node of the purged memory keep their rows; the foreign key clears usage_events.node_id and the event keeps its memory and node address (#6626).',
   'Plain id and URN columns with no foreign key are left as they are: attribution (nodes.created_by_agent_id, node_revisions.edited_by_agent_id, agent_tasks and agent_team_events actor columns, tickers), agents.cloned_from_agent_ref, agent_clone_audits, grants.agent_id and other history rows.',
   'URN aliases that point at the memory\'s nodes or edges are left as they are; they forward nowhere once their entity is gone.',
 ];
+
+/** How a purge answers one `SetNull` key: a blocker kind, or history that keeps its row. */
+export type PurgeKeyAnswer = 'left-in-place' | `blocker:${PurgeBlockerKind}`;
+
+/**
+ * #6626: every `ON DELETE SET NULL` foreign key into `nodes`, `channels`, `memories` or `agents`, and how a purge answers
+ * it: `blocker:<KIND>` (a live holder refuses the target; a soft-deleted one is reported in `clears`) or `left-in-place`
+ * (history that keeps its row, stated in {@link AGENT_PURGE_LEFT_IN_PLACE}). A purge that deletes a row through such a key
+ * clears the column without a word, so a key missing here is a purge that can silently change live data: the guard test
+ * (`resolvers.purgePointers6626.test.ts`) reads the live catalog and fails on any key not listed, or listed and gone.
+ * Add the key here WITH its answer when a migration adds one. Exported only for that test.
+ */
+export const AGENT_PURGE_SETNULL_KEYS: Readonly<Record<string, PurgeKeyAnswer>> = {
+  'agents.tasks_index_ref': 'blocker:AGENT_INDEX_REF',
+  'agents.processes_index_ref': 'blocker:AGENT_INDEX_REF',
+  'apps.default_channel_id': 'blocker:APP_DEFAULT_CHANNEL',
+  'node_role_rules.author_task_id': 'blocker:ROLE_RULE_POINTER',
+  'node_role_rules.validation_task_id': 'blocker:ROLE_RULE_POINTER',
+  'node_role_rules.description_node_id': 'blocker:ROLE_RULE_POINTER',
+  'memory_config_template_rules.author_task_id': 'blocker:TEMPLATE_RULE_POINTER',
+  'memory_config_template_rules.validation_task_id': 'blocker:TEMPLATE_RULE_POINTER',
+  'memory_config_template_rules.description_node_id': 'blocker:TEMPLATE_RULE_POINTER',
+  // A scope cascades from its Agent; a trigger that carries it would read NULL (= app) once the scope is gone.
+  'agent_schedules.scope_id': 'blocker:SCOPE_TRIGGER',
+  'agent_webhooks.scope_id': 'blocker:SCOPE_TRIGGER',
+  'memories.install_of_agent_id': 'blocker:INSTALL_MEMORY',
+  'memories.shared_memory_of_agent_id': 'blocker:AGENT_MEMORY',
+  'memories.user_memory_of_agent_id': 'blocker:AGENT_MEMORY',
+  'sessions.agent_id': 'blocker:OPEN_SESSION',
+  'sessions.memory_id': 'blocker:MEMORY_OPEN_SESSION',
+  'workers.memory_id': 'blocker:MEMORY_WORKER',
+  'mcp_session_state.memory_id': 'left-in-place',
+  // Session state is a per-connection cache, not configuration: a cleared scope there means the next call resolves again.
+  'mcp_session_state.scope_id': 'left-in-place',
+  'usage_events.node_id': 'left-in-place',
+};
 
 export const AGENT_PURGE_NOTES: readonly string[] = [
   'Asset bytes in the object store are not deleted with the Asset rows; the orphan sweep collects them (#889).',
@@ -112,7 +171,7 @@ async function findNamedAgent(tx: Prisma.TransactionClient, ref: string): Promis
 const changedWhilePlanning = () =>
   new GraphQLError('An Agent changed while the purge was being planned; run it again.', { extensions: { code: 'CONFLICT' } });
 
-const nonZero = (counts: PurgeCount[]) => counts.filter((c) => c.count > 0);
+const nonZero = <T extends { count: number }>(counts: T[]): T[] => counts.filter((c) => c.count > 0);
 
 /**
  * The live references that refuse a target, by kind (the issue's "What a purge removes, and what blocks it", confirmed
@@ -124,9 +183,11 @@ async function blockersOf(
   agent: AgentRow,
   memory: MemoryRow | null,
   inSet: string[],
-): Promise<PurgeCount[]> {
+  pointerBlockers: BlockerCount[],
+  scopeTriggerBlockers: BlockerCount[],
+): Promise<BlockerCount[]> {
   const id = agent.id;
-  const counts: PurgeCount[] = [
+  const counts: BlockerCount[] = [
     { kind: 'LIVE_AGENT', count: agent.deleted_at === null ? 1 : 0 },
     // Restrict: a child based on the target blocks, live or soft-deleted, unless it is purged in the same call.
     { kind: 'BASE_OF_AGENT', count: await tx.agent.count({ where: { extendsAgentId: id, id: { notIn: inSet } } }) },
@@ -150,6 +211,8 @@ async function blockersOf(
     // No foreign key, found at this head: a live schedule or webhook still names the Agent.
     { kind: 'AGENT_SCHEDULE', count: await tx.agentSchedule.count({ where: { agentId: id, deletedAt: null } }) },
     { kind: 'AGENT_WEBHOOK', count: await tx.agentWebhook.count({ where: { agentId: id, deletedAt: null } }) },
+    // The Agent's own scopes, whether or not it has a system memory (#6626).
+    ...scopeTriggerBlockers,
   ];
   if (memory) {
     const memoryId = memory.id;
@@ -166,10 +229,84 @@ async function blockersOf(
       { kind: 'AGENT_MEMORY_ITEM', count: await tx.agentMemoryItem.count({ where: { memoryId, agentId: { notIn: inSet } } }) },
       { kind: 'MEMORY_OPEN_SESSION', count: await tx.session.count({ where: { memoryId, endedAt: null } }) },
       { kind: 'MEMORY_WORKER', count: await tx.worker.count({ where: { memoryId } }) },
+      ...pointerBlockers,
       ...await corpusBlockers(tx, memoryId),
     );
   }
   return nonZero(counts);
+}
+
+/** The three node pointers of a role rule or a template rule: a pointer into the memory is any one of them. */
+const rulePointsInto = (memoryId: string) => ({
+  OR: [{ authorTask: { memoryId } }, { validationTask: { memoryId } }, { descriptionNode: { memoryId } }],
+});
+
+/**
+ * #6626: the rows OUTSIDE the purge that point into one system memory through a `SetNull` key, split by whether the holder
+ * is live (the ruling's test: "live data still refers to it"; {@link AGENT_PURGE_SETNULL_KEYS}). A live holder is
+ * configuration and blocks (`live`); every other holder has its pointer cleared by the apply and the report says so
+ * (`cleared`: soft-deleted, or on a soft-deleted memory or template). `cleared` is the exact complement of `live` within
+ * the holders this call does not remove, so a holder that matches neither cannot exist: a column that later becomes
+ * nullable falls into `cleared`, never through. A holder this same call removes is neither (`inSet` for Agents,
+ * `purgedMemoryIds` for rules on a removed memory's config).
+ */
+async function pointersInto(
+  tx: Prisma.TransactionClient,
+  memoryId: string,
+  inSet: string[],
+  purgedMemoryIds: string[],
+): Promise<{ live: BlockerCount[]; cleared: PurgeCount[] }> {
+  /**
+   * Count the holders not removed by this call (`removed`) that satisfy `liveWhere`, and the rest of them. The two
+   * counts are an exact partition of `holders` minus `removed`: nothing can match neither.
+   */
+  async function split<W>(count: (where: W) => Promise<number>, holders: W, removed: W | null, liveWhere: W): Promise<{ live: number; cleared: number }> {
+    const kept = removed ? [holders, { NOT: removed }] : [holders];
+    return {
+      live: await count({ AND: [...kept, liveWhere] } as W),
+      cleared: await count({ AND: [...kept, { NOT: liveWhere }] } as W),
+    };
+  }
+  const agents = await split((where: Prisma.AgentWhereInput) => tx.agent.count({ where }),
+    { OR: [{ tasksIndex: { memoryId } }, { processesIndex: { memoryId } }] }, { id: { in: inSet } }, { deletedAt: null });
+  const apps = await split((where: Prisma.AppWhereInput) => tx.app.count({ where }),
+    { defaultChannel: { memoryId } }, null, { deletedAt: null });
+  const roleRules = await split((where: Prisma.NodeRoleRuleWhereInput) => tx.nodeRoleRule.count({ where }),
+    rulePointsInto(memoryId), { config: { memoryId: { in: purgedMemoryIds } } }, { config: { memory: { deletedAt: null } } });
+  const templateRules = await split((where: Prisma.MemoryConfigTemplateRuleWhereInput) => tx.memoryConfigTemplateRule.count({ where }),
+    rulePointsInto(memoryId), null, { template: { deletedAt: null } });
+  return {
+    live: nonZero<BlockerCount>([
+      { kind: 'AGENT_INDEX_REF', count: agents.live },
+      { kind: 'APP_DEFAULT_CHANNEL', count: apps.live },
+      { kind: 'ROLE_RULE_POINTER', count: roleRules.live },
+      { kind: 'TEMPLATE_RULE_POINTER', count: templateRules.live },
+    ]),
+    cleared: nonZero([
+      { kind: 'AGENT_INDEX_REF', count: agents.cleared },
+      { kind: 'APP_DEFAULT_CHANNEL', count: apps.cleared },
+      { kind: 'ROLE_RULE_POINTER', count: roleRules.cleared },
+      { kind: 'TEMPLATE_RULE_POINTER', count: templateRules.cleared },
+    ]),
+  };
+}
+
+/**
+ * #6626: the schedules and webhooks that carry one of the target Agent's scopes. A scope cascades from its Agent and a
+ * trigger's `scopeId` is `SetNull`, where NULL reads as `app`: a purge would silently widen a live trigger's reach. A
+ * live trigger is configuration and blocks (`live`); a soft-deleted one is cleared and reported (`cleared`). Judged per
+ * Agent, not per memory, so it holds for an Agent with no system memory. A trigger's own Agent is not removed with it
+ * (`agent_id` has no foreign key), so a trigger of an Agent this call purges is judged like any other: counted under
+ * `cleared` when soft-deleted, and a live one is reported here as well as under AGENT_SCHEDULE / AGENT_WEBHOOK.
+ */
+async function scopeTriggersOf(tx: Prisma.TransactionClient, agentId: string): Promise<{ live: BlockerCount[]; cleared: PurgeCount[] }> {
+  const scopeIds = (await tx.scope.findMany({ where: { agentId }, select: { id: true } })).map((r) => r.id);
+  if (scopeIds.length === 0) return { live: [], cleared: [] };
+  const live = await tx.agentSchedule.count({ where: { scopeId: { in: scopeIds }, deletedAt: null } })
+    + await tx.agentWebhook.count({ where: { scopeId: { in: scopeIds }, deletedAt: null } });
+  const cleared = await tx.agentSchedule.count({ where: { scopeId: { in: scopeIds }, NOT: { deletedAt: null } } })
+    + await tx.agentWebhook.count({ where: { scopeId: { in: scopeIds }, NOT: { deletedAt: null } } });
+  return { live: nonZero<BlockerCount>([{ kind: 'SCOPE_TRIGGER', count: live }]), cleared: nonZero([{ kind: 'SCOPE_TRIGGER', count: cleared }]) };
 }
 
 /**
@@ -177,7 +314,7 @@ async function blockersOf(
  * re-derived), and reported by kind and count. Today the only holder is `platform`'s question rule; any other refusal
  * a module above raises is rethrown, so a new holder fails the purge loudly instead of being read as "nothing holds it".
  */
-async function corpusBlockers(tx: Prisma.TransactionClient, memoryId: string): Promise<PurgeCount[]> {
+async function corpusBlockers(tx: Prisma.TransactionClient, memoryId: string): Promise<BlockerCount[]> {
   try {
     await assertMemoryMayBeRemoved(tx, memoryId, MEMORY_REMOVAL_OPS.purgeDeletedAgent);
     return [];
@@ -225,6 +362,8 @@ async function removesOf(
       { kind: 'MEMORY_ALIAS', count: await tx.urnAlias.count({ where: { entityType: 'MEMORY', entityId: memoryId } }) },
       { kind: 'NODE', count: await tx.node.count({ where: { memoryId } }) },
       { kind: 'EDGE', count: await tx.edge.count({ where: { memoryId } }) },
+      // #6592: the edge-write marker cascades with its node; a removed node's marker is one row.
+      { kind: 'NODE_EDGE_MARK', count: await tx.nodeEdgeMark.count({ where: { node: { memoryId } } }) },
       // An edge another memory owns goes too when an endpoint is in a removed memory (the node's foreign key cascades).
       // Counted with its target's memory when that one is removed, else with its source's, so once per call.
       { kind: 'INCOMING_EDGE', count: await tx.edge.count({ where: {
@@ -290,7 +429,9 @@ export async function purgeDeletedAgents(
   input: { refs: readonly string[]; apply: boolean; actorUserId: string },
 ): Promise<AgentPurgeReport> {
   const refs = normalizePurgeRefs(input.refs);
-  return db.$transaction(async (tx) => {
+  // #6474: each purged system memory takes the pending rows in other memories aimed at its nodes; reconciled after commit.
+  const pendingEdgeRepairs = new PendingEdgeCountRepairs();
+  const purged = await db.$transaction(async (tx) => {
     // Resolve every ref; two refs naming one Agent keep the first. Every URN that named an Agent is kept, the dropped
     // duplicate's too, so each is checked against the locked row below (#6449 second blind delta, F1).
     const named: Array<{ ref: string; agentId: string | null }> = [];
@@ -339,14 +480,19 @@ export async function purgeDeletedAgents(
     for (const { ref, agentId } of named) {
       const agent = agentId ? agents.get(agentId) : undefined;
       if (!agent) {
-        targets.push({ ref, agentId: null, agentUrn: null, systemMemoryId: null, systemMemoryUrn: null, purgeable: false, blockers: [{ kind: 'NOT_FOUND', count: 1 }], removes: [] });
+        targets.push({ ref, agentId: null, agentUrn: null, systemMemoryId: null, systemMemoryUrn: null, purgeable: false, blockers: [{ kind: 'NOT_FOUND', count: 1 }], removes: [], clears: [] });
         continue;
       }
       // A purge removes only the row the caller named. A URN that is no longer the row's canonical URN once it is
       // locked (a rename between the lookup and the lock) has become an old address: refuse, don't guess.
       for (const urn of namedUrnsOf.get(agent.id)!) if (agent.urn !== urn) throw changedWhilePlanning();
       const memory = agent.system_memory_id ? memories.get(agent.system_memory_id) ?? null : null;
-      const blockers = await blockersOf(tx, agent, memory, inSet);
+      // Judged for every target that names the memory (a shared memory blocks each of them); only the report's `clears`
+      // is counted once per memory.
+      const pointers = memory ? await pointersInto(tx, memory.id, inSet, purgedMemoryIds) : null;
+      const scopeTriggers = await scopeTriggersOf(tx, agent.id);
+      const blockers = await blockersOf(tx, agent, memory, inSet, pointers?.live ?? [], scopeTriggers.live);
+      const memoryNotYetCounted = memory !== null && !memoryCounted.has(memory.id);
       targets.push({
         ref,
         agentId: agent.id,
@@ -355,7 +501,9 @@ export async function purgeDeletedAgents(
         systemMemoryUrn: memory?.urn ?? null,
         purgeable: blockers.length === 0,
         blockers,
-        removes: await removesOf(tx, agent, memory && !memoryCounted.has(memory.id) ? memory : null, purgedMemoryIds),
+        removes: await removesOf(tx, agent, memoryNotYetCounted ? memory : null, purgedMemoryIds),
+        // The memory's holders once per call; the Agent's own scopes belong to this target alone.
+        clears: [...(memoryNotYetCounted && pointers ? pointers.cleared : []), ...scopeTriggers.cleared],
       });
       if (memory) memoryCounted.add(memory.id);
     }
@@ -391,7 +539,7 @@ export async function purgeDeletedAgents(
       const memoryId = agent.system_memory_id;
       if (memoryId && memories.has(memoryId) && !reclaimed.has(memoryId)) {
         // A system memory has no user (only personal and private memories do), so no reclaimer is named.
-        if (!await reclaimTombstonedMemory(tx, memoryId, [])) {
+        if (!await reclaimTombstonedMemory(tx, memoryId, [], pendingEdgeRepairs)) {
           throw new GraphQLError('A system memory could not be purged; nothing was removed.', { extensions: { code: 'AGENT_PURGE_REFUSED', refused: [] } });
         }
         reclaimed.add(memoryId);
@@ -412,9 +560,12 @@ export async function purgeDeletedAgents(
       systemMemoryId: t.systemMemoryId,
       systemMemoryUrn: t.systemMemoryUrn,
       removed: t.removes,
+      cleared: t.clears,
     }));
     report.auditId = await writeAgentPurgeAudit(tx, { actorUserId: input.actorUserId, namedRefs: refs, removed });
     report.applied = true;
     return report;
   }, { timeout: PURGE_TX_TIMEOUT_MS, maxWait: 10_000 });
+  await pendingEdgeRepairs.run(db);
+  return purged;
 }

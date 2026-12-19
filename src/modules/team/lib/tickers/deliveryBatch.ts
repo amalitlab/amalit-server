@@ -13,7 +13,7 @@
 
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { getAccessibleMemoryIds } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { collectRegisterRows } from '../resolveRegister.js';
+import { collectRegisterRows, collectWorkersRegisterRows } from '../../../platform/lib/resolveRegister.js';
 import { mentionTokenOf } from '../../../platform/lib/mentionToken.js';
 import { reachEnvelopeOf, mentionReachSql } from '../../../platform/lib/mentionReach.js';
 import { renderBatch, type BatchMessage } from '../messaging/renderBatch.js';
@@ -62,9 +62,11 @@ export type DeliverySelectionArgs = {
   ctx: Context; app: AppLike; hostId: string | null; now?: Date;
   workerIds?: string[] | null; first?: number | null; after?: string | null;
 };
-export type EligibleDeliveryChannel = { channelId: string; incarnation: number; mark: number; predicate: Prisma.Sql };
+/** `lo` is the seq the channel's messages are read above (the higher of the read position and the delivered mark); `predicate`
+ * is {@link reachedSql} for this worker from `lo`, over `n`. */
+export type EligibleDeliveryChannel = { channelId: string; incarnation: number; mark: number; lo: number; predicate: Prisma.Sql };
 export type EligibleDeliveryWorker = {
-  workerId: string; workerName: string; channels: EligibleDeliveryChannel[];
+  workerId: string; workerName: string; token: string; channels: EligibleDeliveryChannel[];
 };
 
 /** Shared authority/eligibility core for rendered batches and complete metadata enumeration.
@@ -103,62 +105,114 @@ export async function loadDeliveryEligibility(args: DeliverySelectionArgs): Prom
   const nextAfter = hasMore ? page[page.length - 1]!.id : null;
   if (page.length === 0) return { workers: [], nextAfter };
 
-  const callerIds = await getAccessibleMemoryIds(ctx);
-  const holderCache = new Map<string, Set<string> | 'all' | null>();
+  // #7106: everything below is read once for the page, not once per worker: the caller's reading right and each holder's
+  // (as before), the registers, the channels, the read positions and the delivered marks. Each worker then takes its own
+  // rows from these, so its channels, marks and predicates are the ones its own reads gave.
+  const readers = await readDeliveryReaders(ctx);
+  const tokenOf = new Map(page.map((w) => [w.id, mentionTokenOf(w.name)]));
+  const named = page.filter((w) => tokenOf.get(w.id));
+  const registers = await collectWorkersRegisterRows(db, named.map((w) => w.id));
+  const channelIdsOf = new Map(named.map((w) => [w.id, [...new Set((registers.get(w.id) ?? []).filter((r) => r.role !== 'POST').map((r) => r.channelId))]]));
+  const allChannelIds = [...new Set([...channelIdsOf.values()].flat())];
+  const watching = named.filter((w) => channelIdsOf.get(w.id)!.length > 0).map((w) => w.id);
+  const [channelRows, seenRows, deliveredRows] = allChannelIds.length === 0 ? [[], [], []] : await Promise.all([
+    policyChannels(db, allChannelIds),
+    db.channelReadState.findMany({ where: { workerId: { in: watching }, channelId: { in: allChannelIds } }, select: { workerId: true, channelId: true, lastSeenSeq: true } }),
+    db.workerDeliveryChannel.findMany({ where: { workerId: { in: watching }, channelId: { in: allChannelIds } } }),
+  ]);
+  const seenOf = new Map(seenRows.map((r) => [`${r.workerId}:${r.channelId}`, r.lastSeenSeq]));
+  const deliveredOf = new Map(deliveredRows.map((d) => [`${d.workerId}:${d.channelId}`, d]));
   const selected: EligibleDeliveryWorker[] = [];
 
-  for (const w of page) {
-    const token = mentionTokenOf(w.name);
-    if (!token) continue;
-    const rows = (await collectRegisterRows(db, { workerId: w.id }))?.rows ?? [];
-    const channelIds = [...new Set(rows.filter(r => r.role !== 'POST').map(r => r.channelId))];
+  for (const w of named) {
+    const token = tokenOf.get(w.id)!;
+    const channelIds = channelIdsOf.get(w.id)!;
     if (channelIds.length === 0) continue;
-    const channels = await loadDeliveryChannelPolicy(ctx, app, w, { callerIds, holderCache, channelIds });
-    const [seen, delivered] = await Promise.all([
-      db.channelReadState.findMany({ where: { workerId: w.id, channelId: { in: channelIds } }, select: { channelId: true, lastSeenSeq: true } }),
-      db.workerDeliveryChannel.findMany({ where: { workerId: w.id, channelId: { in: channelIds } } }),
-    ]);
+    const mine = new Set(channelIds);
+    const channels = await admitChannels(readers, app, w, channelRows.filter((c) => mine.has(c.id)));
 
     const eligibleChannels: EligibleDeliveryChannel[] = [];
     for (const ch of channels) {
-      const d = delivered.find(x => x.channelId === ch.id);
+      const d = deliveredOf.get(`${w.id}:${ch.id}`);
       const mark = d && d.channelIncarnation === ch.incarnation ? d.deliveredThroughSeq : 0;
-      const lo = Math.max(seen.find(x => x.channelId === ch.id)?.lastSeenSeq ?? 0, mark);
+      const lo = Math.max(seenOf.get(`${w.id}:${ch.id}`) ?? 0, mark);
       if (ch.lastSeq <= lo) continue;
-      eligibleChannels.push({ channelId: ch.id, incarnation: ch.incarnation, mark,
+      eligibleChannels.push({ channelId: ch.id, incarnation: ch.incarnation, mark, lo,
         predicate: Prisma.sql`n.message_channel_id = ${ch.id}
           AND n.node_type = 'chat-message' AND n.deleted_at IS NULL AND n.seq > ${lo}
-          AND (n.data -> 'authorWorkerId') IS DISTINCT FROM ${JSON.stringify(w.id)}::jsonb
-          AND ${mentionReachSql(Prisma.sql`n.data`, Prisma.sql`${[token]}::text[]`)}` });
+          AND ${reachedSql(Prisma.sql`n.data`, Prisma.sql`${JSON.stringify(w.id)}::jsonb`, Prisma.sql`${[token]}::text[]`)}` });
     }
-    selected.push({ workerId: w.id, workerName: w.name, channels: eligibleChannels });
+    selected.push({ workerId: w.id, workerName: w.name, token, channels: eligibleChannels });
   }
   return { workers: selected, nextAfter };
 }
 
+/**
+ * Does the message whose envelope is `data` reach a worker: not its own post (`author`, the worker id as jsonb) and
+ * addressed to its mention `tokens` ({@link mentionReachSql}). The one definition behind both a worker's own `predicate`
+ * and the walk of a channel for several workers ({@link eligibleMessagesOfChannel}), so the two cannot differ.
+ */
+function reachedSql(data: Prisma.Sql, author: Prisma.Sql, tokens: Prisma.Sql): Prisma.Sql {
+  return Prisma.sql`(${data} -> 'authorWorkerId') IS DISTINCT FROM ${author}
+          AND ${mentionReachSql(data, tokens)}`;
+}
+
+/**
+ * The two readers a channel must pass (cor:agt:080:23): the caller's reading right and each holder's, read through the shared
+ * gate. #7106: built once and used for every worker a call handles: once per page by a batch read, once per transaction by
+ * an acknowledgement, never once per worker or per batch. `ctx` is the context the sets were read in.
+ */
+export type DeliveryReaders = { ctx: Context; callerIds: string[]; holderCache: Map<string, Set<string> | 'all' | null> };
+
+function readDeliveryReaders(ctx: Context): Promise<DeliveryReaders> {
+  return getAccessibleMemoryIds(ctx).then((callerIds) => ({ ctx, callerIds, holderCache: new Map() }));
+}
+
+/**
+ * #7106: one call's reading rights, kept per context: the first ask in a context reads them, every later ask in that same
+ * context gets them back, and a new context (a new transaction, so a retried one too) reads them again. An acknowledgement
+ * makes one per call and asks it with each batch's transaction context. It keeps the promise, so a failed read stays failed
+ * for that context: the transaction it belongs to has failed with it.
+ */
+export function deliveryReadersMemo(): (ctx: Context) => Promise<DeliveryReaders> {
+  const byCtx = new WeakMap<Context, Promise<DeliveryReaders>>();
+  return (ctx) => {
+    let readers = byCtx.get(ctx);
+    if (!readers) { readers = readDeliveryReaders(ctx); byCtx.set(ctx, readers); }
+    return readers;
+  };
+}
+
+type PolicyChannel = { id: string; memoryId: string; lastSeq: number; incarnation: number; memory: { isEncrypted: boolean } };
+
+function policyChannels(db: Context['db'], channelIds: string[]): Promise<PolicyChannel[]> {
+  return db.channel.findMany({
+    where: { id: { in: channelIds }, deletedAt: null },
+    select: { id: true, memoryId: true, lastSeq: true, incarnation: true, memory: { select: { isEncrypted: true } } },
+  });
+}
+
+/** The live channels of `channels` that are not encrypted and that both the caller and the worker's holder may read. */
+async function admitChannels(readers: DeliveryReaders, app: AppLike, worker: { heldByUserId: string | null }, channels: PolicyChannel[]): Promise<PolicyChannel[]> {
+  const holder = worker.heldByUserId ? await holderAccess(readers.ctx, app, worker.heldByUserId, readers.holderCache) : 'all';
+  return channels.filter(c => !c.memory.isEncrypted && readers.callerIds.includes(c.memoryId) && mayRead(holder, c.memoryId));
+}
+
 /** Current channel policy shared by rendering and BOTH proof-ack arms.
  * Deliberately ignores read/delivery marks: a repeated ack still has authority
- * after its own mark moved. The caller supplies a fresh transaction context.
+ * after its own mark moved. The caller supplies a fresh transaction context; `readersFor` gives the reading rights for it
+ * (a {@link deliveryReadersMemo}, so the batches of one acknowledgement read them once); without it they are read here.
  */
 export async function loadDeliveryChannelPolicy(
   ctx: Context,
   app: AppLike,
   worker: { id: string; heldByUserId: string | null },
-  readers?: { callerIds: string[]; holderCache: Map<string, Set<string> | 'all' | null>; channelIds: string[] },
+  readersFor: (ctx: Context) => Promise<DeliveryReaders> = readDeliveryReaders,
 ) {
-  const callerIds = readers ? readers.callerIds : await getAccessibleMemoryIds(ctx);
-  const holder = worker.heldByUserId
-    ? await holderAccess(ctx, app, worker.heldByUserId, readers?.holderCache ?? new Map())
-    : 'all';
-  const rows = readers ? [] : (await collectRegisterRows(ctx.db, { workerId: worker.id }))?.rows ?? [];
-  const channelIds = readers?.channelIds ?? [...new Set(rows.filter(r => r.role !== 'POST').map(r => r.channelId))];
+  const rows = (await collectRegisterRows(ctx.db, { workerId: worker.id }))?.rows ?? [];
+  const channelIds = [...new Set(rows.filter(r => r.role !== 'POST').map(r => r.channelId))];
   if (!channelIds.length) return [];
-  const channels = await ctx.db.channel.findMany({
-    where: { id: { in: channelIds }, deletedAt: null },
-    select: { id: true, memoryId: true, lastSeq: true, incarnation: true, memory: { select: { isEncrypted: true } } },
-  });
-  return channels.filter(c => !c.memory.isEncrypted
-    && callerIds.includes(c.memoryId) && mayRead(holder, c.memoryId));
+  return admitChannels(await readersFor(ctx), app, worker, await policyChannels(ctx.db, channelIds));
 }
 
 export async function loadDeliveryBatches(args: DeliverySelectionArgs): Promise<LoadedBatchPage> {
@@ -166,6 +220,17 @@ export async function loadDeliveryBatches(args: DeliverySelectionArgs): Promise<
   if (!workers.length) return { batches: [], nextAfter };
   const now = args.now ?? new Date();
   const settings = await loadDeliverySettings(args.ctx.db, args.app.id);
+  // #7172: each channel is walked once for every worker of the page that reads it, not once per worker.
+  const readersOf = new Map<string, ChannelReader[]>();
+  for (const w of workers) for (const ch of w.channels) {
+    const list = readersOf.get(ch.channelId) ?? [];
+    list.push({ workerId: w.workerId, token: w.token, lo: ch.lo });
+    readersOf.set(ch.channelId, list);
+  }
+  const eligibleOf = new Map<string, EligibleOfChannel>();
+  for (const [channelId, readers] of readersOf) {
+    for (const [workerId, eligible] of await eligibleMessagesOfChannel(args.ctx.db, channelId, readers)) eligibleOf.set(`${workerId}:${channelId}`, eligible);
+  }
   const batches: LoadedBatch[] = [];
   for (const w of workers) {
     const messages: BatchMessage[] = [];
@@ -176,7 +241,7 @@ export async function loadDeliveryBatches(args: DeliverySelectionArgs): Promise<
     for (const ch of w.channels) {
       incarnationOf.set(ch.channelId, ch.incarnation);
       markOf.set(ch.channelId, ch.mark);
-      const eligible = await eligibleMessages(args.ctx.db, ch);
+      const eligible = eligibleOf.get(`${w.workerId}:${ch.channelId}`)!;
       messages.push(...eligible.messages);
       totalEligible += eligible.totalEligible;
       if (eligible.oldestPostedAt && (!oldestPostedAt || eligible.oldestPostedAt < oldestPostedAt)) {
@@ -214,15 +279,9 @@ export async function loadDeliveryBatches(args: DeliverySelectionArgs): Promise<
   return { batches, nextAfter };
 }
 
-/** One admission definition for rendering and exact counting. Both use the same alias and snapshot. */
+/** One admission definition for exact counting; rendering applies the same rule through {@link reachedSql}. */
 function admittedDeliveryPredicate(ch: EligibleDeliveryChannel): Prisma.Sql {
   return ch.predicate;
-}
-
-function admittedDeliveryRows(ch: EligibleDeliveryChannel): Prisma.Sql {
-  return Prisma.sql`SELECT n.id, n.seq, n.created_at,
-    MIN(n.created_at) OVER() AS oldest_posted_at, COUNT(*) OVER() AS total_eligible
-    FROM nodes n WHERE ${admittedDeliveryPredicate(ch)}`;
 }
 
 /** Exact pre-cap C7 total for one authorized self selection, at the caller's snapshot/asOf. Never renders or signs. */
@@ -249,26 +308,74 @@ export async function loadPendingDeliverySummary(args: DeliverySelectionArgs): P
   return total;
 }
 
-/** The messages of a plaintext channel above `lo` that reach the worker, with their reply parent when it is in the channel. */
-async function eligibleMessages(db: Context['db'], ch: EligibleDeliveryChannel): Promise<{ messages: BatchMessage[]; totalEligible: number; oldestPostedAt: Date | null }> {
-  const rows = await db.$queryRaw<Row[]>(Prisma.sql`
-    SELECT e.seq::int AS seq, n.content, n.data, e.created_at, e.oldest_posted_at, e.total_eligible
-    FROM (${admittedDeliveryRows(ch)}) e JOIN nodes n ON n.id = e.id
-    ORDER BY e.seq LIMIT ${ELIGIBLE_READ_LIMIT}`);
-  const eligible = rows;
-  const parentSeqs = [...new Set(eligible.map((r) => replyToOf(r.data)).filter((s): s is number => s !== null))];
+type ChannelReader = { workerId: string; token: string; lo: number };
+type EligibleOfChannel = { messages: BatchMessage[]; totalEligible: number; oldestPostedAt: Date | null };
+type WalkRow = Row & { i: number };
+
+/**
+ * #7172: for each of `readers`, the first {@link ELIGIBLE_READ_LIMIT} messages of a plaintext channel above its `lo` that
+ * reach it, with their reply parent when it is in the channel, its exact count of such messages and the oldest one's
+ * posting time. The channel is walked ONCE for all of them, from the lowest `lo`: the rows that reach any of their tokens
+ * are kept (an exact superset: {@link mentionReachSql} over a token set is the union over its tokens). Each kept row is
+ * paired with the readers its mention list names, and a row stamped `broadcastWakes` with every reader, each above that
+ * reader's own `lo` (a superset again: with no worker ids, {@link mentionReachSql} holds for a token only when the list
+ * holds it or the row is stamped). Testing every row against every reader instead cost 24 M pairs at 130 workers. Each
+ * pair is then judged by {@link reachedSql}, the rule each worker's own `predicate` applies. Read per worker, each read counted
+ * every reached row above its own mark, so a channel was scanned once for every worker watching it (#7106's measure:
+ * 1,299 reads, 1.7 s for 130 workers).
+ */
+async function eligibleMessagesOfChannel(db: Context['db'], channelId: string, readers: ChannelReader[]): Promise<Map<string, EligibleOfChannel>> {
+  const probes = readers.map((r, i) => ({ i, lo: r.lo, author: JSON.stringify(r.workerId), tokens: [r.token] }));
+  const tokens = [...new Set(readers.map((r) => r.token))];
+  // Token -> [[reader, lo], ...]: a mention finds its readers by one key lookup per row, with no join for the planner to
+  // misjudge (a materialized CTE is estimated at a row or two, and a join planned on that ran 2 s at 130 workers).
+  // A Map, not a plain object: a token is a worker's name, and 'constructor' is a key every plain object already has.
+  const readersByToken = new Map<string, Array<[number, number]>>();
+  probes.forEach((r) => {
+    const list = readersByToken.get(r.tokens[0]!) ?? [];
+    list.push([r.i, r.lo]);
+    readersByToken.set(r.tokens[0]!, list);
+  });
+  const rows = await db.$queryRaw<WalkRow[]>(Prisma.sql`
+    WITH p AS MATERIALIZED (
+      SELECT x.i, x.lo, x.author::jsonb AS author, x.tokens FROM jsonb_to_recordset(${JSON.stringify(probes)}::jsonb) AS x(i int, lo int, author text, tokens text[])),
+    m AS MATERIALIZED (
+      SELECT n.id, n.seq, n.created_at, n.data FROM nodes n
+      WHERE n.message_channel_id = ${channelId} AND n.node_type = 'chat-message' AND n.deleted_at IS NULL
+        AND n.seq > (SELECT min(lo) FROM p) AND ${mentionReachSql(Prisma.sql`n.data`, Prisma.sql`${tokens}::text[]`)}),
+    pairs AS (
+      SELECT (r.v ->> 0)::int AS i, m.id FROM m
+        CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(m.data -> 'mentions') = 'array' THEN m.data -> 'mentions' ELSE '[]'::jsonb END) AS t(k)
+        CROSS JOIN LATERAL jsonb_array_elements(${JSON.stringify(Object.fromEntries(readersByToken))}::jsonb -> t.k) AS r(v)
+      WHERE m.seq > (r.v ->> 1)::int
+      UNION
+      SELECT p.i, m.id FROM m JOIN p ON m.seq > p.lo WHERE (m.data -> 'broadcastWakes') = 'true'::jsonb),
+    hits AS (
+      SELECT p.i, n.id, n.seq, n.created_at, row_number() OVER (PARTITION BY p.i ORDER BY n.seq) AS nth,
+        MIN(n.created_at) OVER (PARTITION BY p.i) AS oldest_posted_at, COUNT(*) OVER (PARTITION BY p.i) AS total_eligible
+      FROM pairs JOIN p ON p.i = pairs.i JOIN m n ON n.id = pairs.id
+      -- Each reader's own lo again, so the judge alone keeps a reader to its own window, whatever the pairs let through.
+      WHERE n.seq > p.lo AND ${reachedSql(Prisma.sql`n.data`, Prisma.sql`p.author`, Prisma.sql`p.tokens`)})
+    SELECT h.i, h.seq::int AS seq, x.content, x.data, h.created_at, h.oldest_posted_at, h.total_eligible
+    FROM hits h JOIN nodes x ON x.id = h.id
+    WHERE h.nth <= ${ELIGIBLE_READ_LIMIT}
+    ORDER BY h.i, h.seq`);
+  const parentSeqs = [...new Set(rows.map((r) => replyToOf(r.data)).filter((s): s is number => s !== null))];
   const parents = parentSeqs.length === 0 ? [] : await db.$queryRaw<Array<{ seq: number; content: string | null; data: unknown }>>(Prisma.sql`
     SELECT n.seq::int AS seq, n.content, n.data FROM nodes n
-    WHERE n.message_channel_id = ${ch.channelId} AND n.node_type = 'chat-message' AND n.deleted_at IS NULL
+    WHERE n.message_channel_id = ${channelId} AND n.node_type = 'chat-message' AND n.deleted_at IS NULL
       AND n.seq IN (${Prisma.join(parentSeqs)})`);
   const parentOf = new Map(parents.map((p) => [p.seq, p]));
-  const messages: BatchMessage[] = eligible.map((r) => {
+  const out = new Map<string, EligibleOfChannel>(readers.map((r) => [r.workerId, { messages: [], totalEligible: 0, oldestPostedAt: null }]));
+  for (const r of rows) {
+    const eligible = out.get(readers[r.i]!.workerId)!;
+    if (eligible.messages.length === 0) { eligible.totalEligible = Number(r.total_eligible); eligible.oldestPostedAt = r.oldest_posted_at; }
     const env = (r.data ?? {}) as Record<string, unknown>;
     const parentSeq = replyToOf(r.data);
     const p = parentSeq === null ? undefined : parentOf.get(parentSeq);
     const pEnv = (p?.data ?? {}) as Record<string, unknown>;
-    return {
-      channelId: ch.channelId,
+    eligible.messages.push({
+      channelId,
       seq: r.seq,
       createdAt: r.created_at,
       authorName: typeof env.authorName === 'string' ? env.authorName : 'unknown',
@@ -276,9 +383,9 @@ async function eligibleMessages(db: Context['db'], ch: EligibleDeliveryChannel):
       parentSeq,
       parent: p ? { seq: p.seq, authorName: typeof pEnv.authorName === 'string' ? pEnv.authorName : 'unknown', excerpt: oneLine(p.content ?? '') } : null,
       mentions: reachEnvelopeOf(r.data).mentions as string[],
-    };
-  });
-  return { messages, totalEligible: Number(rows[0]?.total_eligible ?? 0), oldestPostedAt: rows[0]?.oldest_posted_at ?? null };
+    });
+  }
+  return out;
 }
 
 const replyToOf = (data: unknown): number | null => {

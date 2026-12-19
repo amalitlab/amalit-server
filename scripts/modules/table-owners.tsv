@@ -63,6 +63,7 @@ AppLogEntry	app_log	platform	follows
 AppAgentCustomization	app_agent_customizations	platform	listed	
 AppAgent	app_agents	platform	listed	
 Worker	workers	platform	listed	
+WorkerName	worker_names	platform	follows	written by the triggers on workers (platform); read by the cast, its preview and the rename
 WorkerSessionCredential	worker_session_credentials	platform	follows	written by the session bind (platform); read by the credential check
 AppMemoryLink	app_memory_links	platform	follows	
 MemoryShare	memory_shares	core	listed	
@@ -87,6 +88,7 @@ SecretVersion	secret_versions	platform	listed
 SecretEvent	secret_events	platform	listed	
 AppPiiAccessList	app_pii_access_lists	platform	listed	
 AppSecurityReviewer	app_security_reviewers	platform	listed	
+PiiAccessAppOwner	pii_access_app_owners	platform	follows	
 PiiAccessRecord	pii_access_records	platform	listed	
 SecretOwnerTombstone	secret_owner_tombstones	platform	listed	
 StampSigningKey	stamp_signing_keys	auth	ruled	the key that stamps a node signature. "Signing mechanics" are auth, "node signatures" core; only core code writes it today
@@ -108,8 +110,9 @@ UrnAlias	urn_aliases	core	ruled	old URNs of organizations, memories, Agents, App
 Scope	scopes	core	follows	
 ScopeMemory	scope_memories	core	follows	
 Channel	channels	platform	listed	
-RegisterEntry	register_entries	platform	ruled	who attends which Channel. Channels are platform by the list; only team code writes it today
+RegisterEntry	register_entries	platform	ruled	who attends which Channel. Channels are platform by the list; platform's install code and team's register resolvers write it today
 ChannelReadState	channel_read_states	platform	listed	
+ChatMessageMentionKey	chat_message_mention_keys	team	follows	#7169: read only by the wake engine's mention search (team); written by triggers on nodes
 MemoryConfig	memory_configs	core	follows	
 NodeRoleRule	node_role_rules	core	follows	
 MemoryConfigTemplate	memory_config_templates	core	ruled	owned by a server, an organization, a user or an App (four foreign keys), so a core table would point at an App; auth and core write it
@@ -190,8 +193,8 @@ RateLimitPolicy	rate_limit_policies	auth	listed
 RateLimitBucket	rate_limit_buckets	auth	listed	
 RateLimitManifest	rate_limit_manifests	auth	listed	
 RateLimitPolicyAudit	rate_limit_policy_audits	auth	listed	
-AppAutomationTeamSnapshotGrant	app_automation_team_snapshot_grants	proj	follows	
-AppAutomationTeamSnapshotGrantEvent	app_automation_team_snapshot_grant_events	proj	follows	
+AppAutomationTeamSnapshotGrant	app_automation_team_snapshot_grants	platform	ruled	an automation's grant to read its App's team; platform's run team read gate (lib/auth/runTeamRead.ts) reads it. proj's grant resolvers write it today (QPP, Holger 2026-12-16)
+AppAutomationTeamSnapshotGrantEvent	app_automation_team_snapshot_grant_events	platform	ruled	the grant's history; goes where AppAutomationTeamSnapshotGrant goes. proj's grant resolvers write it today (QPP, Holger 2026-12-16)
 ChatRootCounter	chat_root_counters	platform	listed	
 ChatRootEngineState	chat_root_engine_states	platform	listed	
 Grant	grants	platform	listed	

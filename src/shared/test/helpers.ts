@@ -184,50 +184,96 @@ $clean_db$`;
 
 /**
  * #3835: wait until no other backend of THIS database is mid-statement or
- * holding an open transaction. cleanDb's TRUNCATEs take AccessExclusive one
- * table at a time while a leftover writer (the previous test's git-sync node
- * delete, say) takes RowExclusive on the same tables through FK cascades in a
- * different order, so overlapping them is a lock cycle (40P01), not a wait.
- * Each vitest worker owns its database clone, so every other backend here is
- * this worker's own leftover. Bounded and non-fatal: a backend still busy
- * after the bound is left to the old behavior, with its statement logged.
+ * holding an open transaction, then run cleanDb's TRUNCATE. The TRUNCATE takes
+ * AccessExclusive on its tables in list order, while a statement left over from
+ * the previous test takes its own locks in its own order: a writer RowExclusive
+ * through FK cascades (the previous test's git-sync node delete, say), a reader
+ * AccessShare on every table it names. Overlapping the two is a lock cycle
+ * (40P01), not a wait. Each vitest worker owns its database clone, so every
+ * other backend here is this worker's own leftover.
+ *
+ * Two things keep the overlap from failing a test, and neither is complete alone:
+ *
+ * 1. The wait for quiet. It looks at the backends that have started, so it cannot
+ *    see a statement the previous test queued and its client has not sent yet.
+ *    Bounded and non-fatal: a backend still busy after the bound is left alone,
+ *    with its statement logged.
+ * 2. Running the transaction again after a deadlock (hadron-server#2727). When
+ *    Postgres makes THIS transaction the victim of the cycle, it is rolled back
+ *    and holds nothing, so the other statement gets its locks and finishes; the
+ *    wait for quiet then sees it, and the same transaction runs again. Only 40P01
+ *    is run again, a fixed number of times ({@link TRUNCATE_DEADLOCK_ATTEMPTS});
+ *    the last failure is thrown as it is. Each one is logged with the other
+ *    backends' statements, so a leftover reader or writer stays visible. Nothing
+ *    of a test runs twice: only this cleanup transaction does, and it has
+ *    deleted nothing when it is rolled back.
  */
-export async function truncateAfterQuiescence(truncateSql: string, boundMs = 10_000): Promise<void> {
+/**
+ * #6926: how long cleanDb waits for other backends of the worker database to go idle before it warns, naming them,
+ * and carries on. It must stay well under vitest's hook budget (the 10 s default, which a `beforeEach(cleanDb)` uses):
+ * at 10 s the hook was cut at the same instant, so the warning never reached the log and a timeout could not name its
+ * holder. Carrying on may let a harmless straggler pass; a backend still writing `nodes` blocks the LOCK below anyway.
+ * The bound is one deadline for a whole call: the waits before a second or third attempt share it.
+ */
+export const QUIESCENCE_BOUND_MS = 5_000;
+
+/**
+ * hadron-server#2727: how many times cleanDb's TRUNCATE transaction runs at most when Postgres reports a deadlock.
+ * Postgres finds a cycle after `deadlock_timeout` (1 s by default), so the two attempts that may fail add about 2 s
+ * to the one quiescence deadline: about 7 s at worst, under the 10 s hook budget.
+ */
+export const TRUNCATE_DEADLOCK_ATTEMPTS = 3;
+
+const OTHER_BACKENDS = `FROM pg_stat_activity
+         WHERE datname = current_database() AND pid <> pg_backend_pid()
+           AND backend_type = 'client backend'`;
+
+export async function truncateAfterQuiescence(truncateSql: string, boundMs = QUIESCENCE_BOUND_MS): Promise<void> {
   // A raw pg connection, not the Prisma client: some tests spy on the client to
   // pin that a path issues no raw queries (see restoreChatSeqUniqueness).
   const client = new Client({ connectionString: process.env.DATABASE_URL });
   await client.connect();
   try {
     const deadline = Date.now() + boundMs;
-    for (;;) {
-      const { rows } = await client.query(
-        `SELECT state, left(query, 120) AS query FROM pg_stat_activity
-         WHERE datname = current_database() AND pid <> pg_backend_pid()
-           AND backend_type = 'client backend'
+    for (let attempt = 1; ; attempt++) {
+      for (;;) {
+        const { rows } = await client.query(
+          `SELECT state, left(query, 120) AS query ${OTHER_BACKENDS}
            AND state IN ('active', 'idle in transaction', 'idle in transaction (aborted)')`,
-      );
-      if (rows.length === 0) break;
-      if (Date.now() > deadline) {
-        console.warn(`cleanDb: ${rows.length} backend(s) still busy after ${boundMs}ms: ${JSON.stringify(rows)}`);
-        break;
+        );
+        if (rows.length === 0) break;
+        if (Date.now() > deadline) {
+          console.warn(`cleanDb: ${rows.length} backend(s) still busy after ${boundMs}ms: ${JSON.stringify(rows)}`);
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 20));
       }
-      await new Promise((r) => setTimeout(r, 20));
-    }
-    // A writer scheduled before this cleanup may still start after the check
-    // above (the snapshot cannot see it). Its node DELETE takes `nodes` first and
-    // then its FK cascades take their tables in FK order, while the TRUNCATE takes
-    // node_signatures first: a cycle if both are mid-flight. Take `nodes` FIRST and
-    // alone. SHARE ROW EXCLUSIVE conflicts with every writer (RowExclusive); while
-    // we wait for it we hold nothing, so a writer already inside is waited for and
-    // a later one queues behind us on its first node write.
-    await client.query('BEGIN');
-    try {
-      await client.query('LOCK TABLE nodes IN SHARE ROW EXCLUSIVE MODE');
-      await client.query(truncateSql);
-      await client.query('COMMIT');
-    } catch (err) {
-      await client.query('ROLLBACK').catch(() => undefined);
-      throw err;
+      // A writer scheduled before this cleanup may still start after the check
+      // above (the snapshot cannot see it). Its node DELETE takes `nodes` first and
+      // then its FK cascades take their tables in FK order, while the TRUNCATE takes
+      // node_signatures first: a cycle if both are mid-flight. Take `nodes` FIRST and
+      // alone. SHARE ROW EXCLUSIVE conflicts with every writer (RowExclusive); while
+      // we wait for it we hold nothing, so a writer already inside is waited for and
+      // a later one queues behind us on its first node write.
+      await client.query('BEGIN');
+      try {
+        await client.query('LOCK TABLE nodes IN SHARE ROW EXCLUSIVE MODE');
+        await client.query(truncateSql);
+        await client.query('COMMIT');
+        return;
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        // A late statement that does not touch `nodes` first (a read of two of the listed tables, say) can still
+        // make a cycle with the TRUNCATE's locks. Rolled back, this transaction holds nothing: the other statement
+        // finishes, the wait above sees it, and the same transaction runs again. Any other error, and the last
+        // deadlock, is thrown as it is.
+        if ((err as { code?: unknown }).code !== '40P01' || attempt >= TRUNCATE_DEADLOCK_ATTEMPTS) throw err;
+        const { rows } = await client.query(`SELECT pid, state, left(query, 120) AS query ${OTHER_BACKENDS} ORDER BY state_change DESC NULLS LAST LIMIT 8`);
+        console.warn(
+          `cleanDb: deadlock (40P01) on attempt ${attempt} of ${TRUNCATE_DEADLOCK_ATTEMPTS}: rolled back, nothing deleted; waiting for quiet and running the same transaction again. ` +
+            `${String((err as { detail?: unknown }).detail ?? '').replace(/\s+/g, ' ')} Other backends: ${JSON.stringify(rows)}`,
+        );
+      }
     }
   } finally {
     await client.end();
@@ -250,8 +296,8 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   // nothing cascades it away — key generations would leak between tests otherwise.
   // #3835: no leftover writer may overlap this TRUNCATE (quiesce, then lock `nodes` first).
   // #3997: secret_events and secret_owner_tombstones are FK-free and append-only by trigger (a row DELETE is refused), so test cleanup truncates them.
-  // #6321: pii_access_records is the same.
-  await truncateAfterQuiescence(truncateRowsSql(['node_signatures', 'stamp_signing_keys', 'signing_requests', 'passkey_credentials', 'worker_reference_fences', 'user_deletion_audits', 'agent_clone_audits', 'agent_purge_audits', 'user_api_key_deletions', 'secret_events', 'secret_owner_tombstones', 'pii_access_records'], { cascade: true }));
+  // #6321: pii_access_records is the same. #6737: pii_access_app_owners is FK-free too.
+  await truncateAfterQuiescence(truncateRowsSql(['node_signatures', 'stamp_signing_keys', 'signing_requests', 'passkey_credentials', 'worker_reference_fences', 'user_deletion_audits', 'agent_clone_audits', 'agent_purge_audits', 'user_api_key_deletions', 'secret_events', 'secret_owner_tombstones', 'pii_access_records', 'pii_access_app_owners'], { cascade: true }));
   // Pending first-party login states (FK-free; keyed on the OAuth state).
   await db.pendingLoginState.deleteMany();
   // #1079 — the URN alias map. Deliberately FK-FREE: it must outlive the row it

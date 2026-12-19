@@ -25,8 +25,6 @@ import { resetEmbeddingClientForTests, setEmbeddingClientForTests, type Embeddin
 import { getRetrievalProvider } from '../../../lib/retrieval/postgres.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 const DIM = 768;
 const queryClient: EmbeddingClient = {
   provider: 'test', model: 'stub-model', dim: DIM,
@@ -135,7 +133,7 @@ beforeEach(async () => {
   process.env.VECTOR_SEARCH_TIMEOUT_MS = '60000';
   process.env.EMBEDDING_API_URL = 'http://stub.local/api/embed';
   setEmbeddingClientForTests(queryClient);
-  const made = await createDbOrgAndGraph(db, { orgName: 'vo-org', graphName: 'vo/graph' });
+  const made = await createDbOrgAndGraph(db, { orgName: 'vo-org', graphName: 'vo/graph', visibility: 'ORGANIZATION' });
   memId = made.graph.id;
   await db.memory.update({ where: { id: memId }, data: { vectorIndexEnabled: true, embeddingSource: 'contentChunks' } });
 });
@@ -240,7 +238,7 @@ describe('#3642 observer — the cap (2100 nodes, score 0.99 down by 0.0004, eve
 
   it('S14 PAST THE CAP a page is short, never wrong: every spec.rule ranks beyond row 2000 (rules only in the last 100 nodes)', async () => {
     await cleanDb(db);
-    const made = await createDbOrgAndGraph(db, { orgName: 'vo-org-2', graphName: 'vo/graph2' });
+    const made = await createDbOrgAndGraph(db, { orgName: 'vo-org-2', graphName: 'vo/graph2', visibility: 'ORGANIZATION' });
     memId = made.graph.id;
     await db.memory.update({ where: { id: memId }, data: { vectorIndexEnabled: true, embeddingSource: 'contentChunks' } });
     await seed(2100, 0.0004, 5, { ruleFrom: 2000 }); // 20 rules, all past the cap

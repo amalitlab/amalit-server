@@ -158,12 +158,17 @@ describe('compiledPromptProvenance', () => {
   });
 
 
-  it('rejects a stale platform-admin role in the request context after DB demotion', async () => {
+  // #6715 (QMX A, cor:dmo:050:13): the compiled prompt is a node of the Agent's instructions, which a platform admin, by
+  // that role, does not read. The live re-read of the caller's standing is pinned on a revoked org membership instead.
+  it('a platform admin with no other standing reads no provenance of an Agent\'s compiled prompt (#6715)', async () => {
     const user = await db.user.create({ data: { name: 'platform admin', roles: ['ADMIN'] } });
-    const stale = { db, userId: user.id, roles: ['ADMIN'] } as Context;
-    expect(await query({ nodeRef: nodeId, revNo: 2 }, stale)).not.toBeNull();
-    await db.user.update({ where: { id: user.id }, data: { roles: ['READER'] } });
-    expect(await query({ nodeRef: nodeId, revNo: 2 }, stale)).toBeNull();
+    expect(await query({ nodeRef: nodeId, revNo: 2 }, { db, userId: user.id, roles: ['ADMIN'] } as Context)).toBeNull();
+  });
+
+  it('rejects a stale request after the org membership is revoked', async () => {
+    expect(await query({ nodeRef: nodeId, revNo: 2 }, ctx)).not.toBeNull();
+    await db.orgMember.updateMany({ where: { userId: ctx.userId! }, data: { deletedAt: new Date() } });
+    expect(await query({ nodeRef: nodeId, revNo: 2 }, ctx)).toBeNull();
   });
 
   it('denies a retained compiled snapshot from an unreadable historical memory', async () => {

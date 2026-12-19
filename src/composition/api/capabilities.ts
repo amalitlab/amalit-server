@@ -6,6 +6,12 @@
  * capabilities line also reads, so the two cannot disagree. An off switch is left out, never `false`: with signing
  * off, body and headers are byte-identical to a build without the feature (#11049).
  *
+ * #7190: after the switches come the sign-in providers this deployment has configured (`signin-google`,
+ * `signin-apple`, `signin-github`, from `signInCapabilities()`), so the sign-in page shows only buttons whose
+ * `/auth/<provider>` route will not answer 503: the routes and this list read the same `isSignInProviderConfigured`.
+ * A provider that is not configured is left out, never `false`. They are not on MCP's capabilities line (agents do not
+ * sign in through these providers), which is why they are added here and not in `switchCapabilities()`.
+ *
  * - **Computed once, at mount.** The switches change only on restart, so the body and its ETag are fixed for the
  *   process. No DB access, no usage event, no session.
  * - **Cacheable.** `Cache-Control: public, max-age=60` and a strong ETag, so Cloudflare absorbs repeat traffic;
@@ -21,6 +27,7 @@
 import { createHash } from 'node:crypto';
 import type { Express } from 'express';
 import rateLimit from 'express-rate-limit';
+import { signInCapabilities } from '../../modules/auth/auth/signInProviders.js';
 import { switchCapabilities } from '../../modules/auth/lib/signing/surface.js';
 
 /** Requests a minute per client IP. Generous: one cached read per page load is the expected use. */
@@ -32,7 +39,7 @@ export function mountCapabilitiesRoute(
   app: Express,
   { limitPerMinute = CAPABILITIES_RATE_LIMIT_PER_MINUTE }: { limitPerMinute?: number } = {},
 ): void {
-  const body = JSON.stringify({ capabilities: switchCapabilities() });
+  const body = JSON.stringify({ capabilities: [...switchCapabilities(), ...signInCapabilities()] });
   const etag = `"${createHash('sha256').update(body).digest('hex').slice(0, 32)}"`;
   const limiter = rateLimit({
     windowMs: WINDOW_MS,

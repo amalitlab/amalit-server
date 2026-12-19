@@ -1,5 +1,5 @@
 import { Prisma } from '../../../generated/prisma/index.js';
-import type { Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { isBillingOnlyPrincipal } from '../../auth/lib/auth/billingRole.js';
 import { requireSessionWriteAccess } from '../api/graphql/schema/resolvers.helpers.session.js';
 import { serializeJson } from '../../../shared/integrations/db/provider.js';

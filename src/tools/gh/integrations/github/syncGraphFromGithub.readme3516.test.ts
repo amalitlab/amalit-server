@@ -9,6 +9,7 @@ import { acquireLockSet } from '../../../../modules/core/lib/nodeSubtreeLock.js'
 import { moveNodeSubtree } from '../../../../modules/core/lib/nodeSubtreeMove.js';
 import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
 import { deriveEdgeLoc } from '../../../../modules/core/lib/edgeLoc.js';
+import { INTERNAL_SYNC_FAILURE } from './syncErrorText.js';
 vi.mock('child_process', () => ({ execFile: vi.fn((...args: unknown[]) => {
   (args.at(-1) as Function)(null, { stdout: (args[1] as string[]).includes('rev-list') ? '0\n' : '', stderr: '' });
 }) }));
@@ -108,7 +109,8 @@ it('rolls back graph and partial report when completion fails after classificati
     };
     return body(tx);
   },options)) as typeof db.$transaction);
-  expect((await syncGraphFromGithub(graph)).error).toContain('fixture completion failure');
+  // #2808: a plain Error mid-sync is a fault, stored and returned as fixed text.
+  expect((await syncGraphFromGithub(graph)).error).toBe(INTERNAL_SYNC_FAILURE);
   expect(await db.node.findUniqueOrThrow({where:{id:f.parent.id}})).toEqual(before);
   expect(await db.node.findUnique({where:{id:f.deleted.id}})).not.toBeNull();
   expect(await db.edge.count({where:{memoryId:graph.id,name:{in:['E1','E2','E3']}}})).toBe(0);
