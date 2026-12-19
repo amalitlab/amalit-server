@@ -22,12 +22,52 @@ describe('#6423 the four bodies of the issue', () => {
   });
 });
 
-describe('#6423 the same shape with another element, text or a line break after the `<pre>`', () => {
-  it.each(['<div/<pre><!<script>', '<div/<pre>x<!<style>', '<div/<pre>\n<!<style>', '<DIV/<pre><!<style>', '<p/<pre><!<style>'])('keeps the anchor in every reader: %j', (body) => {
+describe('#6423 the same shape with another element, case, text, a line break, a CDATA opener with an end start, or the `&lt;` form: exact output, anchor kept', () => {
+  it.each([
+    ['<div/<pre><!<script>', '<div/<pre><!&lt;script>'],
+    ['<div/<pre>x<!<style>', '<div/<pre>x<!&lt;style>'],
+    ['<div/<pre>\n<!<style>', '<div/<pre>\n<!&lt;style>'],
+    ['<div/<pre>\n\n<!<style>', '<div/<pre>\n\n<!&lt;style>'],
+    ['x\n<div/<pre><!<style>', 'x\n<div/<pre><!&lt;style>'],
+    ['<DIV/<PRE><!<style>', '<DIV/<PRE><!&lt;style>'],
+    ['<p/<pre><!<style>', '<p/<pre><!&lt;style>'],
+    ['<div/<![CDATA[></<style>', '<div/&lt;![CDATA[></&lt;style>'],
+    ['<div/<![CDATA[><!<style>', '<div/&lt;![CDATA[><!&lt;style>'],
+    ['<div/<pre>\r\n<!<style>', null],
+  ])('%j', (body, written) => {
     expect(losers(body)).not.toEqual([]);
     const out = neutraliseBodyEnd(body);
+    if (written !== null) expect(out).toBe(written);
     expect(losers(out)).toEqual([]);
     expect(neutraliseBodyEnd(out)).toBe(out);
+  });
+  it('the `&lt;` form an earlier pass wrote is read as the same shape and kept', () => {
+    for (const out of ['<div/&lt;![CDATA[><!x<!&lt;script>', '<div/<pre><!&lt;style>']) {
+      expect(losers(out)).toEqual([]);
+      expect(neutraliseBodyEnd(out)).toBe(out);
+    }
+  });
+});
+
+describe('#6423 stated limits: main\'s reading is kept byte for byte', () => {
+  it.each([
+    ['a bare CR in the body (the walk is CR-blind, #5336, as for #6733)', '<div/<pre><!<style>\r'],
+    ['an end tag, which starts no hiding here', '</div/<pre><!<style>'],
+    ['a lower-case CDATA opener, which CommonMark does not read as one', '<div/<![cdata[><!x<!<script>'],
+  ])('%s', (_why, body) => {
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+});
+
+describe('#6423 a body without a hidden start after the opener is never rewritten, and costs one scan', () => {
+  it.each(['<div/<pre><!x>', '<div/<![CDATA[>x', '<div/<pre>\n<div/<![CDATA[>'])('stays as written: %j', (body) => {
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+  it('many such lines take no quadratic time', () => {
+    const body = '<div/<pre>\n'.repeat(60000);
+    const t0 = Date.now();
+    expect(neutraliseBodyEnd(body)).toBe(body);
+    expect(Date.now() - t0).toBeLessThan(3000);
   });
 });
 

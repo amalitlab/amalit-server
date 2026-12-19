@@ -606,8 +606,15 @@ const BLOCK6_NAMES: ReadonlySet<string> = new Set(BLOCK6.split('|'));
 const HIDDEN_AFTER_SLASH_TAG = /\/[A-Za-z0-9]+>(?:<[A-Za-z][A-Za-z0-9]*>)?\n?<[!/]<[A-Za-z][A-Za-z0-9]*>[^<]*$/y;
 /** #6733 — what follows a type 6 name for the shape `<div/x<textarea>`: `/`, a word, then a `<` or the `&lt;` an earlier pass wrote for it (the tag never ends there, so no reader starts a block, and the shape holds on the next pass). */
 const SLASH_WORD_THEN_LT = /\/[A-Za-z0-9]+(?:<|&lt;)/y;
-/** #6423 — what follows a type 6 name for the shape `<div/<pre><!<style>`: `/` then a complete `<pre>` or a `<![CDATA[>`, or the `&lt;` form an earlier pass wrote for that CDATA's `<`. No reader starts a block there (a type 6 start needs a blank, `>` or `/>` after the name), and only these two openers were measured to hide the anchor. A `<!<name>` or `</<name>` start (or its `&lt;` form) must follow, so a body without one is not rewritten. */
-const SLASH_THEN_PRE_OR_CDATA = /\/(?:<pre>|(?:<|&lt;)!\[CDATA\[>)(?=[^]*<[!/](?:<|&lt;)[A-Za-z])/iy;
+/**
+ * #6423 — what follows a type 6 name for the shape `<div/<pre><!<style>`: `/` then a complete `<pre>` (any case of `pre`, as HTML names are) or a `<![CDATA[>`
+ * (the opener is case-sensitive in CommonMark), or the `&lt;` form an earlier pass wrote for that CDATA's `<`. No reader starts a block there (a type 6 start needs
+ * a blank, `>` or `/>` after the name). Only these two openers were measured to hide the anchor (a fuzz of 12 seeds x 12,000 bodies: 3 outputs change, all lost on
+ * main), and the rewrite is limited to a body that also holds a later hidden `<!<name>` or `</<name>` start ({@link HIDDEN_START}), so a body without one is untouched.
+ */
+const SLASH_THEN_PRE_OR_CDATA = /\/(?:<[Pp][Rr][Ee]>|(?:<|&lt;)!\[CDATA\[>)/y;
+/** #6423 — a hidden raw-text start: `<!<name` or `</<name`, or the `&lt;` form an earlier pass wrote for its second `<`. */
+const HIDDEN_START = /<[!/](?:<|&lt;)[A-Za-z]/g;
 const matchesAt = (re: RegExp, text: string, at: number): boolean => {
   re.lastIndex = at;
   return re.test(text);
@@ -826,6 +833,15 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
   // #5265 — a bare CR ends a line for the readers but not for this walk, which then misreads the code line it sits in once the item-2 rule
   // has closed the list: a text holding one keeps main's list close.
   const bareCr = /\r(?!\n)/.test(text);
+  // #6423: the start of the last hidden `<!<name>` / `</<name>` start in the text, found once and on the first use (-2: not yet looked for), so a body of many `<div/<pre>` lines costs one scan.
+  let lastHiddenStart = -2;
+  const hiddenStartAfter = (at: number): boolean => {
+    if (lastHiddenStart === -2) {
+      lastHiddenStart = -1;
+      for (const m of text.matchAll(HIDDEN_START)) lastHiddenStart = m.index;
+    }
+    return lastHiddenStart > at;
+  };
   let blocks: HiddenContext | undefined;
   const hiddenCtx = (): HiddenContext => (blocks ??= hiddenContext(text));
   const n = text.length;
@@ -1423,7 +1439,8 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     // the walk reads on, escaping each raw-text start that is live once the one before it is escaped. Only where the body holds no bare CR (`bareCr`, once per walk): the walk is CR-blind
     // (#5336), and a CR makes a later line head that can start a block the readers see and the walk does not (the three bodies every reader keeps, in
     // unterminatedHtml6733.test.ts). A body with a bare CR keeps main's reading, and the one that loses its anchor that way stays a stated limit of #5336.
-    const slashThenName = !bareCr && (matchesAt(SLASH_WORD_THEN_LT, text, nameEnd) || matchesAt(SLASH_THEN_PRE_OR_CDATA, text, nameEnd));
+    // #6423 — and the same for `/` straight followed by a complete `<pre>` or a `<![CDATA[>` (SLASH_THEN_PRE_OR_CDATA), where a later hidden start exists: `slashThenName` is "a slash and then a name-ish `<`", not only a word.
+    const slashThenName = !bareCr && (matchesAt(SLASH_WORD_THEN_LT, text, nameEnd) || (matchesAt(SLASH_THEN_PRE_OR_CDATA, text, nameEnd) && hiddenStartAfter(nameEnd)));
     const startsBlock = opensBlock && !(isEnd === false && text[nameEnd] === '/' && BLOCK6_NAMES.has(name) && (matchesAt(HIDDEN_AFTER_SLASH_TAG, text, nameEnd) || slashThenName));
     if (i >= rawUntil && !RAW_TEXT.has(name) && name !== 'template' && name !== 'plaintext' && !(startsLine(i) && startsBlock)
       && !(isEnd ? CM_CLOSE_TAG : CM_OPEN_TAG).test(text.slice(i, tagEnd))) { i += 1; continue; }
