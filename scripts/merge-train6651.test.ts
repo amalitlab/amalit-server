@@ -133,9 +133,10 @@ describe('#6651 the drop line names every hold', () => {
 
   it('a held answer that gives no reason still drops the PR, and says no reason was given', () => {
     const fx = fixture();
-    const { drop } = buildWith(fx, (f) => [{ status: 'HELD', head: f.heads[1], reasons: [] }]);
+    const { drop, wait } = buildWith(fx, (f) => [{ status: 'HELD', head: f.heads[1], reasons: [] }]);
     expect(drop).toMatchObject({ number: 1, reason: 'NOT_READY' });
     expect(drop!.detail).toMatch(/no reason/);
+    expect(wait).not.toHaveBeenCalled();
   });
 });
 
