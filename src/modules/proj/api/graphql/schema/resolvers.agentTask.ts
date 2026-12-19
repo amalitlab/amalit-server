@@ -2,7 +2,7 @@ import { refuseSeatFinishWithoutVerdict } from '../../../lib/agentTasks/seatVerd
 import { TASK_END_CONDITIONS, endConditionName, endConditionFromName, endConditionUnmet, storedEndConditions, type StoredTaskEndCondition } from '../../../lib/agentTasks/endConditions.js';
 import { unmetEndConditions } from './resolvers.prProtocol.js';
 import { hasUnstorableJsonText } from '../../../lib/agentTasks/references.js';
-import { effectiveWindows, waitingInEffect as waitingMarkInEffect } from '../../../lib/agentTasks/stall.js';
+import { ALARM_HAS_RECORDED_END_SQL, effectiveWindows, waitingInEffect as waitingMarkInEffect } from '../../../lib/agentTasks/stall.js';
 import { appendAppActionEvent } from '../../../lib/agentTasks/events.js';
 import { escapePrismaLikePattern } from '../../../../core/lib/literalLocPrefix.js';
 import { requireAppActionCode } from '../../../../team/lib/actionRegister/appCode.js';
@@ -4339,7 +4339,7 @@ export async function readTeamEvents(c: Context, app: { id: string }, args: Team
       ${args.types?.length ? Prisma.sql`AND e.type IN (${Prisma.join(args.types)})` : Prisma.empty}
       ${args.codePrefix != null ? Prisma.sql`AND starts_with(e.type,${args.codePrefix})` : Prisma.empty}
       ${args.alarmsOnly || args.alarmsInEffect ? Prisma.sql`AND e.severity='alarm'` : Prisma.empty}
-      ${args.alarmsInEffect ? Prisma.sql`AND e.acknowledged_at IS NULL AND NOT EXISTS (SELECT 1 FROM alarm_escalation_ends z WHERE z.event_id=e.id)` : Prisma.empty}
+      ${args.alarmsInEffect ? Prisma.sql`AND e.acknowledged_at IS NULL AND NOT ${ALARM_HAS_RECORDED_END_SQL}` : Prisma.empty}
       ${taskId ? Prisma.sql`AND e.task_id=${taskId}` : Prisma.empty}
     ORDER BY e.tx_id,e.created_at,e.id
     LIMIT ${take}`;

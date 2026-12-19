@@ -76,16 +76,20 @@ beforeEach(async () => {
 describe('#7108: the roster holds only alarms in effect as YOUR_MOVE (cor:agt:050:20, :22)', () => {
   it('an ended dark-worker alarm, its end recorded by the pass, is no longer the lead\'s move', async () => {
     const ended = await darkAlarm(await worker('Gone'), ago(200));
+    const running = await darkAlarm(await worker('Quiet'), null);
     await recordEndedEscalations(db, now);
     expect(await db.alarmEscalationEnd.count({ where: { eventId: ended } })).toBe(1);
-    expect(await heldBy(lead)).not.toContain(ended);
+    // #7177: `heldBy` is [] when the lead has no roster entry, so the absence alone proves nothing: the lead's entry holds
+    // an alarm still in effect, and only the ended one is out.
+    expect(await heldBy(lead)).toEqual([running]);
   });
 
   it('an ended lead-cadence alarm, its end recorded by the pass, is no longer the lead\'s move', async () => {
     const ended = await cadenceAlarm(await worker('Coordinator'), ago(200));
+    const running = await cadenceAlarm(await worker('Slow'), null);
     await recordEndedEscalations(db, now);
     expect(await db.alarmEscalationEnd.count({ where: { eventId: ended } })).toBe(1);
-    expect(await heldBy(lead)).not.toContain(ended);
+    expect(await heldBy(lead)).toEqual([running]);
   });
 
   it('alarms still in effect stay the lead\'s move: an open episode, and an ended one whose end no pass has recorded yet', async () => {
@@ -100,7 +104,19 @@ describe('#7108: the roster holds only alarms in effect as YOUR_MOVE (cor:agt:05
   it('an acknowledged alarm is out of the roster as before, recorded end or not', async () => {
     const acked = await darkAlarm(await worker('Acked'), null);
     await db.agentTeamEvent.update({ where: { id: acked }, data: { acknowledgedAt: ago(5), acknowledgedByUserId: userId } });
-    expect(await heldBy(lead)).toEqual([]);
+    const running = await darkAlarm(await worker('Quiet'), null);
+    expect(await heldBy(lead)).toEqual([running]);
+  });
+});
+
+describe('#7177: the recorded-end clause is one shared fragment, not a copy in each reader', () => {
+  it('only stall.ts names alarm_escalation_ends in a raw read', async () => {
+    const { readFileSync } = await import('node:fs');
+    const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
+    expect(read('../../../proj/lib/agentTasks/roster.ts')).not.toContain('alarm_escalation_ends');
+    expect(read('./teamMetrics.ts')).not.toContain('alarm_escalation_ends');
+    expect(read('../../../proj/api/graphql/schema/resolvers.agentTask.ts')).not.toContain('alarm_escalation_ends');
+    expect(read('../../../proj/lib/agentTasks/stall.ts')).toContain('ALARM_HAS_RECORDED_END_SQL');
   });
 });
 
