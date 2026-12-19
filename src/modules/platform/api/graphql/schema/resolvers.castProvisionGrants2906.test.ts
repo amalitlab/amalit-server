@@ -3,16 +3,16 @@
  * Agent's), in the cast transaction, and never reactivates a revoked one. Every pin goes through the real castWorker.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../shared/test/helpers.js';
-import { generateId } from '../../../../shared/lib/id.js';
-import { sha256Hex } from '../../../platform/lib/bootCompile/provenance.js';
-import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { db } from '../../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { generateId } from '../../../../../shared/lib/id.js';
+import { sha256Hex } from '../../../lib/bootCompile/provenance.js';
+import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 // A deterministic post-provision failure: the cast event is written after the grants, so a throw here must undo them.
 const fail = vi.hoisted(() => ({ castEvent: false }));
-vi.mock('../../../platform/lib/agentTasks/events.js', async importOriginal => {
-  const real = await importOriginal<typeof import('../../../platform/lib/agentTasks/events.js')>();
+vi.mock('../../../lib/agentTasks/events.js', async importOriginal => {
+  const real = await importOriginal<typeof import('../../../lib/agentTasks/events.js')>();
   return { ...real, appendWorkerCastEvent: (...a: Parameters<typeof real.appendWorkerCastEvent>) => {
     if (fail.castEvent) throw new Error('injected cast-event failure');
     return real.appendWorkerCastEvent(...a);

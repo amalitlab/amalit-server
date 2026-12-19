@@ -2013,12 +2013,12 @@ src/modules/platform/api/graphql/schema/resolvers.bootPromptSetters2045.test.ts	
 src/modules/platform/api/graphql/schema/resolvers.bootPromptWorkerWrites5453.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.calendarSurface.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.canDelete5688.test.ts	platform
-src/modules/proj/test/integration/resolvers.castProvisionGrants2906.test.ts	proj
+src/modules/platform/api/graphql/schema/resolvers.castProvisionGrants2906.test.ts	platform
 src/modules/team/test/integration/resolvers.castReporting2028.test.ts	team
 src/modules/platform/api/graphql/schema/resolvers.castRole3256.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.castWorkerPreview.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.changeWorkerAgent2458.test.ts	platform
-src/modules/proj/test/integration/resolvers.changeWorkerAgentProvision2917.test.ts	proj
+src/modules/platform/api/graphql/schema/resolvers.changeWorkerAgentProvision2917.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.channel.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.channelChat.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.channelHostGate.test.ts	platform
