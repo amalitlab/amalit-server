@@ -2233,6 +2233,7 @@ src/modules/platform/api/graphql/schema/resolvers.platformVariables2042.test.ts	
 src/modules/team/test/integration/resolvers.prWithdraw4441.test.ts	team
 src/modules/platform/api/graphql/schema/resolvers.privatePromotion4216.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.promptOrdinaryRoles5453.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.purgeCascadeKeys7076.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.purgeCascades6616.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.purgeDeletedAgents5839.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.purgePointers6626.test.ts	platform
