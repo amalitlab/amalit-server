@@ -36,9 +36,6 @@ import { runAuthContext } from '../../auth/lib/auth/runPrincipal.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
-
 const TOOL = 'hadron_agent_boot_prompt';
 const PROMPT = 'You are {{worker.name}} ({{worker.role}}). Model: [{{session.llmModel}}]. Signature: [{{worker.signature}}].';
 const rendered = (model = '') => `You are Role (tester). Model: [${model}]. Signature: [].`;

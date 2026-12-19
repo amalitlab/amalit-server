@@ -11,7 +11,7 @@ import { startStandaloneServer } from '@apollo/server/standalone';
 import { buildSchema, parse, validate } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 

@@ -1,6 +1,6 @@
 /** #5981: exercise GraphQL's list-input coercion at the real schema boundary, not a direct resolver call. */
 import { ApolloServer } from '@apollo/server';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -8,7 +8,6 @@ import { endConditionFromName } from '../../../lib/agentTasks/endConditions.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 let appId: string, userId: string, api: ApolloServer<Context>;
 const ctx = (): Context => ({ db, userId, roles: ['READER'] }) as Context;
 const calls = {

@@ -9,7 +9,6 @@ import { lockMemoryConfigExclusive } from '../../../lib/governedRole.js';
 import { waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
 import { holdInTransaction } from '../../../../../shared/test/lockHold.js';
 import { deadline, waitBlocked } from '../../../../../shared/test/lockObserver.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 let userId: string, memoryId: string, source: any, a: any, b: any;
 const ctx = (): Context => ({ db, userId, roles: ['ADMIN'] });

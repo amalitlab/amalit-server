@@ -2,14 +2,13 @@
  * cor:dmo:050:13 permits compilation by an Agent manager. #1734 is the named,
  * temporary exception to direct-read parity for a platform admin on a user-owned Agent.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { compileBootPromptMutations } from './resolvers.mutation.compileBootPrompt.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const ctx = (userId: string, roles: Context['roles'] = []): Context => ({ db, userId, roles, clientId: `user:${userId}` });
 const direct = (id: string, caller: Context) => resolvers.Query.node({}, { ref: id, raw: true }, caller);
 // Isolate the returned node: pointer validation has its own read gate and is outside this row.

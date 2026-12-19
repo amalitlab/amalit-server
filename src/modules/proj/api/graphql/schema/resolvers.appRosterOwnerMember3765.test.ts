@@ -9,16 +9,13 @@
  * Fixture: user-owned App `papp` owned by `owner`; `boss` an owner-role AppMember; `cook` a plain member; `stranger` owns a second
  * user-owned App that installs the same PUBLIC Agent. Resolvers are called directly (the convention of resolvers.appOwnerRoleRead2089).
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { APP_INCLUDE } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isUserOwnedAppOwnerMember } from '../../../../platform/api/graphql/schema/resolvers.helpers.app.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const R = resolvers as any;
 const Q = R.Query;

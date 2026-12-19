@@ -4,7 +4,7 @@
  * Reads stay the reader's: this file pins that they did not move. A run has no case here, because it can't exist on a
  * personal App: see the last pin, and the trace on #3653 (6702873777).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -16,8 +16,6 @@ import { serveAgentBootPrompt } from '../servedBootPrompt.js';
 import { canReadMemory } from '../../../core/mcp/access-control.js';
 import { sessionScopedMemoryIds } from '../../lib/auth/sessionScopedMemoryIds.js';
 import { mintAppRun, RunLaunchDeniedError } from '../../jobs/appRuns.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const SENTINEL = 'SYNTHETIC ORG BRIEFING 3653';
 const mutation = resolvers.Mutation as any;

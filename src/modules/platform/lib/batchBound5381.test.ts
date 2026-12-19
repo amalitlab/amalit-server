@@ -28,7 +28,6 @@ import { reconcileOrphanedChatToolConnections } from './chatToolTeardown.js';
 import { sweepPasskeyCeremonies } from '../../auth/jobs/sweepPasskeyCeremonies.js';
 import { insertSoftPasskey, softPasskey } from '../../auth/test/softPasskey.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 

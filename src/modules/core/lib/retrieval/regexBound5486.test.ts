@@ -16,8 +16,6 @@ import { rateWindowWaitMs, RATE_WINDOW_TEST_TIMEOUT_MS } from '../../../../share
 /** Sleep past the boundary when less than the margin remains in the 60 s window, so a sequence fits in one window. */
 const untilRoom = () => new Promise<void>((r) => setTimeout(r, rateWindowWaitMs(Date.now() % (REGEX_SEARCH_WINDOW_SECONDS * 1000), REGEX_SEARCH_WINDOW_SECONDS)));
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 describe('#5486 SEC10 P2-1, P2-2: a leading option that selects the basic, extended or expanded syntax is refused', () => {
   it.each([String.raw`(?b)\(a\)[\]\1`, String.raw`(?bi)\(a\)[\]\1`, '(?e)a', '(?ie)a', '(?x)(a)#[\n\\1]', '(?ix)(a)#[\n\\1]', '***:(?x)(a)#[\n\\1]', '(?x)a#[b\n(a)\\1', '(?x)a b', '***:(?b)a', '(?i)(?b)a'])('refuses %s', (p) => {
     expect(selectsNonAreSyntax(p)).toBe(true);

@@ -19,6 +19,7 @@
 import { createHash, randomBytes } from 'crypto';
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { AuthoritySnapshotStale } from '../../auth/lib/auth/authorityAnchors.js';
+import { withoutPlatformRole } from '../../auth/lib/auth/platformRole.js';
 import { isRunPrincipal } from '../../auth/lib/auth/runPrincipal.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from './auth/appParticipantRead.js';
@@ -102,6 +103,16 @@ export async function mayHoldWorkerOfApp(
 ): Promise<boolean> {
   if (!(await isAppParticipant(ctx, app))) return false;
   return app.ownerUserId === null || ctx.userId === app.ownerUserId || (await managesApp(ctx, app, 'hold-worker'));
+}
+
+/**
+ * May this person TAKE a free worker name of this App? As {@link mayHoldWorkerOfApp}, but the platform role alone is no
+ * way in (#7044, QLY = A, hrn:node:hadronmemory.com:specs:cor:acl:010:01): a name opens the worker's working memory, so
+ * the caller must take part in the App without that role. Asked when a name is taken only: one already held stays held,
+ * and its credential good, which is why {@link mayHoldWorkerOfApp} keeps the role.
+ */
+export async function mayTakeWorkerOfApp(ctx: Context, app: Parameters<typeof mayHoldWorkerOfApp>[1]): Promise<boolean> {
+  return mayHoldWorkerOfApp(withoutPlatformRole(ctx), app);
 }
 
 /**

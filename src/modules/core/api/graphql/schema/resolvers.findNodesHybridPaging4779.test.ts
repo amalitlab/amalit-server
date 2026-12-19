@@ -21,8 +21,6 @@ import { reciprocalRankFusionScored } from '../../../lib/rrf.js';
 import { certifiedHybridRanking } from '../../../lib/retrieval/hybrid.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 const DIM = 768;
 const q = () => { const v = new Array(DIM).fill(0); v[1] = 1; return v; };
 const stub: EmbeddingClient = { provider: 'test', model: 'stub-model', dim: DIM, async embed(texts: string[]) { return texts.map(() => q()); } };

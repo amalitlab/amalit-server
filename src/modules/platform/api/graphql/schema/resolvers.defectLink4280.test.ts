@@ -18,11 +18,10 @@ import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { pendingTaskWakes } from '../../../../proj/lib/agentTasks/taskWakes.js';
 import { workerHasRole } from '../../../../team/lib/agentTasks/workerRole.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 // #4286: whether a run may read its App's team (a run, its root trigger and a team-snapshot grant); false unless a pin sets it.
 const runGrant = vi.hoisted(() => ({ value: false }));
-vi.mock('../../../../proj/lib/auth/runTeamRead.js', () => ({ runMayReadTeam: vi.fn(async () => runGrant.value) }));
+vi.mock('../../../lib/auth/runTeamRead.js', () => ({ runMayReadTeam: vi.fn(async () => runGrant.value) }));
 
 const M = resolvers.Mutation as Record<string, (...args: any[]) => Promise<any>>;
 const H1 = 'a'.repeat(40), H2 = 'b'.repeat(40), NEVER = 'c'.repeat(40);

@@ -7,7 +7,7 @@ import {
 import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
 import { MemoryNotFoundError } from '../../../../core/lib/asset/gate.js';
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
-import { isAppKeyPrincipal, projectUsageRowsFor } from '../../../../analytics/api/graphql/schema/resolvers.usageProjection.js';
+import { isAppKeyPrincipal, projectUsageRowsFor } from '../../../../core/api/graphql/schema/resolvers.usageProjection.js';
 import { isAppKeyManager } from './appKeyManagement.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';

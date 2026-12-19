@@ -1,0 +1,40 @@
+# hadron-server#7101: the database operations (#7097 dbOps: Prisma operations, not SQL statements) of one GraphQL request
+# of a common command, per caller, in the world of src/composition/test/dbOpsBudget7101.fixture.ts (its header states the
+# seed: 20 workers, then 40 for the per-worker rows; 300 chat messages; 200 tasks; a small and a large node).
+# Checked by `pnpm test:dbops` (workflow db-ops-budget.yml). A count may only fall, like scripts/modules/boundary-baseline.tsv:
+# a rise that is right is a hand edit with its reason in the pull request; a fall is kept with `pnpm dbops:lower`.
+# per_worker: operations per added worker (measured from 20 to 40 workers); `-` means the count does not grow with them.
+request	caller	step	ops	per_worker
+node get (small)	platform-admin	ResolveUrn	10	-
+node get (small)	platform-admin	LiveRevisions (urn)	39	-
+node get (small)	platform-admin	GetNode	23	-
+node get (small)	platform-admin	LiveRevisions (id)	36	-
+node get (small)	platform-admin	CommentSummaries	24	-
+node get (small)	member	ResolveUrn	11	-
+node get (small)	member	LiveRevisions (urn)	48	-
+node get (small)	member	GetNode	28	-
+node get (small)	member	LiveRevisions (id)	45	-
+node get (small)	member	CommentSummaries	29	-
+node get (large)	platform-admin	ResolveUrn	10	-
+node get (large)	platform-admin	LiveRevisions (urn)	39	-
+node get (large)	platform-admin	GetNode	24	-
+node get (large)	platform-admin	LiveRevisions (id)	36	-
+node get (large)	platform-admin	CommentSummaries	24	-
+node get (large)	member	ResolveUrn	11	-
+node get (large)	member	LiveRevisions (urn)	48	-
+node get (large)	member	GetNode	29	-
+node get (large)	member	LiveRevisions (id)	45	-
+node get (large)	member	CommentSummaries	29	-
+task list	platform-admin	AgentTaskList	16	-
+task list	member	AgentTaskList	16	-
+chat read	platform-admin	TeamChatReadHead	20	-
+chat read	platform-admin	TeamChatReadPage	21	-
+chat read	member	TeamChatReadHead	35	-
+chat read	member	TeamChatReadPage	35	-
+event read	platform-admin	AgentTeamEventsPage	10	-
+event read	member	AgentTeamEventsPage	10	-
+team roster	platform-admin	TeamRoster	58	-
+team roster	member	TeamRoster	60	-
+wake poll	host-key	DueWakes	238	3.8
+delivery-batch read	host-key	DeliveryBatches	111	-
+acknowledgement	host-key	AcknowledgeDeliveryBatches	46	-
