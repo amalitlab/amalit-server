@@ -13,6 +13,11 @@
  *   TMPDIR=<short on-disk dir> node scripts/merge-train.mjs build <n>... --historical --base <commit> --no-push [--json]
  *   TMPDIR=<short on-disk dir> node scripts/merge-train.mjs test --worktree <absolute path> --operator <worker> [--workers <n>] [--test-slot]
  *
+ * A live `build` reads each PR's readiness again (`list` for that PR) and drops a PR that is not ELIGIBLE as NOT_READY,
+ * naming every HELD code and its detail (#6651). A PR whose only code is MERGEABILITY_UNKNOWN is read again first, at
+ * most `MERGEABILITY_REREADS` (3) times, `MERGEABILITY_REREAD_WAIT_MS` (5 s) apart; every other code drops at once. A
+ * head that moved during that wait drops the PR as HEAD_MOVED.
+ *
  * The test default is 12 workers for the merge-train operator's explicitly authorized train only. Other full suites
  * on orca1 use `--workers 4 --test-slot`; the operator must confirm its current host-load grant before running 12.
  *
@@ -937,7 +942,9 @@ export const DROP = Object.freeze({
   CONFLICT: 'CONFLICT',
   /**
    * A live build only: `list`'s verdict for the PR, read again at build time, was not ELIGIBLE, or could not be read
-   * (the detail then says `readiness unavailable: ...`). A historical build skips this check.
+   * (the detail then says `readiness unavailable: ...`). The detail names every HELD code with its detail, as `list`
+   * prints them (#6651). A PR whose only code is MERGEABILITY_UNKNOWN is read again first, at most
+   * {@link MERGEABILITY_REREADS} times. A historical build skips this check.
    */
   NOT_READY: 'NOT_READY',
   /** The fetched PR head is already an ancestor of the batch so far: merging it would add no commit. */
@@ -949,6 +956,30 @@ export const DROP = Object.freeze({
   /** The fetched head is not the head the operator pinned (`<n>@<sha>`), or not the head GitHub reports for the PR. */
   HEAD_MOVED: 'HEAD_MOVED',
 });
+
+/**
+ * #6651: how many more times `build` reads a PR's readiness when its only HELD code is MERGEABILITY_UNKNOWN (GitHub is
+ * still computing `mergeable_state`), before it drops the PR. No other code is read again: DATA_UNAVAILABLE's failed
+ * reads were already retried inside `list` ({@link retryingReads}), and it also covers holds a new read does not clear
+ * (the file cap).
+ */
+export const MERGEABILITY_REREADS = 3;
+/** #6651: the fixed wait before each of those re-reads. */
+export const MERGEABILITY_REREAD_WAIT_MS = 5000;
+
+/** #6651: a HELD row whose every reason is MERGEABILITY_UNKNOWN (and that has at least one). */
+function onlyMergeabilityUnknown(row) {
+  const reasons = row?.reasons;
+  return row?.status !== 'ELIGIBLE' && Array.isArray(reasons) && reasons.length > 0 && reasons.every((x) => x?.code === HELD.MERGEABILITY_UNKNOWN);
+}
+
+/** #6651: the NOT_READY drop detail: every HELD code and its detail, in `list`'s order. */
+function describeHolds(row) {
+  if (!row) return 'readiness unavailable: the check returned no row for the PR';
+  const reasons = Array.isArray(row.reasons) ? row.reasons : [];
+  if (reasons.length === 0) return `not eligible at build time (status ${row.status ?? 'missing'}, no reason given)`;
+  return `not eligible at build time: ${reasons.map((x) => `${x?.code ?? '?'}: ${x?.detail ?? '(no detail)'}`).join('; ')}`;
+}
 
 /**
  * The longest Unix socket path Postgres accepts: `sun_path` is 108 bytes with its NUL (UNIXSOCK_PATH_BUFLEN).
@@ -1119,10 +1150,20 @@ export function build(run, { repo = DEFAULT_REPO, repoDir = process.cwd(), tmpdi
     if (info.head !== fetched) { drop(n, DROP.HEAD_MOVED, `GitHub reports head ${short(info.head)}, pull/${n}/head fetched ${short(fetched)}`); continue; }
 
     if (!historical) {
-      let ready;
-      try { ready = checkReady(run, repo, n, operator); }
-      catch (e) { drop(n, DROP.NOT_READY, `readiness unavailable: ${e.message}`); continue; }
-      if (ready?.status !== 'ELIGIBLE') { drop(n, DROP.NOT_READY, 'PR is not eligible at build time'); continue; }
+      const read = () => { try { return { row: checkReady(run, repo, n, operator) }; } catch (e) { return { error: e }; } };
+      // #6651: only a sole MERGEABILITY_UNKNOWN, at the fetched head, is read again; a moved head stops the wait.
+      let r = read();
+      let rereads = 0;
+      while (!r.error && onlyMergeabilityUnknown(r.row) && r.row.head === fetched && rereads < MERGEABILITY_REREADS) {
+        wait(MERGEABILITY_REREAD_WAIT_MS);
+        rereads += 1;
+        r = read();
+      }
+      const after = rereads ? ` (after ${rereads} re-read${rereads === 1 ? '' : 's'} of mergeability, ${MERGEABILITY_REREAD_WAIT_MS / 1000} s apart)` : '';
+      if (r.error) { drop(n, DROP.NOT_READY, `readiness unavailable: ${r.error.message}${after}`); continue; }
+      const ready = r.row;
+      if (rereads && ready?.head !== fetched) { drop(n, DROP.HEAD_MOVED, `GitHub reports head ${short(ready?.head)} after the wait, pull/${n}/head fetched ${short(fetched)}${after}`); continue; }
+      if (ready?.status !== 'ELIGIBLE') { drop(n, DROP.NOT_READY, `${describeHolds(ready)}${after}`); continue; }
       if (ready.head !== fetched) { drop(n, DROP.HEAD_MOVED, 'readiness was checked at a different head'); continue; }
     }
 
