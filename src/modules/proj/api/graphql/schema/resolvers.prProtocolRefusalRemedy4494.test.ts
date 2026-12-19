@@ -1,10 +1,9 @@
 /** #4494: the seat and verdict refusals name the remedy. Codes and outcomes are unchanged; only the message text moves. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 
 const M = resolvers.Mutation as Record<string, (...args: any[]) => Promise<any>>;
 const H = 'a'.repeat(40), H2 = 'b'.repeat(40);

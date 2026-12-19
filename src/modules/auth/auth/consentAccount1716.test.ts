@@ -121,8 +121,15 @@ describe('#1716 consent page names the signed-in account', () => {
   it('an impersonation token still never reaches consent', async () => {
     const id = await mkUser('imp1716', 'imp1716@example.com');
     const cookie = await cookieOf(id, { imp: { sid: 'support-1716', act: 'support-actor', org: 'support-org' } });
-    const res = await fetch(VARIANTS[0].url(), { redirect: 'manual', headers: { cookie } });
-    expect(res.status).toBe(302);
-    expect(res.headers.get('location')).toMatch(/^\/auth\/github\?return_to=/);
+    // #7191: the sign-in bounce goes to GitHub only where GitHub sign-in is configured (the test env configures none).
+    vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_ID', 'gh-client-7191');
+    vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_SECRET', 'gh-secret-7191');
+    try {
+      const res = await fetch(VARIANTS[0].url(), { redirect: 'manual', headers: { cookie } });
+      expect(res.status).toBe(302);
+      expect(res.headers.get('location')).toMatch(/^\/auth\/github\?return_to=/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

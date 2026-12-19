@@ -17,8 +17,6 @@ import { withRegexSearchSlot } from '../../../auth/lib/rateLimit/index.js';
 import type { RateIdentity } from '../../../auth/lib/rateLimit/identity.js';
 import { postgresRetrievalProvider } from './postgres.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 const ring = { current: 'k1', keys: { k1: '3'.repeat(64) } };
 let memoryId: string;
 let userA: string; let userB: string;

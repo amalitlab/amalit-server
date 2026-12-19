@@ -9,7 +9,7 @@
  * Record: an admitted instructed act writes exactly one `app.manager-act` AgentTeamEvent in its own transaction, ids
  * only (cor:agt:050:11); a refusal, a no-op, a direct person and a worker admitted on its own arm write none.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -19,7 +19,6 @@ import { GraphQLError } from 'graphql';
 import { actorManagesApp, inTaskWriteTx } from './resolvers.agentTask.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 let f: any;
 const live = { kind: 'LIVE_CHAT', ref: 'client-chat:turn-3323' };

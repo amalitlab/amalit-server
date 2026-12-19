@@ -29,7 +29,6 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 // assetDownloadUrl: no object store here, so the owner's download URL is minted by this stand-in.
 vi.mock('../../core/integrations/objectstore/index.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../core/integrations/objectstore/index.js')>()),

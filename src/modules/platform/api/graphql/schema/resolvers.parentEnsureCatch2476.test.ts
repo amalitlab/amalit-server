@@ -6,7 +6,7 @@
  * unique is swallowed, and every other failure (another unique, a foreign key,
  * a dropped connection) propagates instead of being read as success.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -14,13 +14,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { generateId } from '../../../../../shared/lib/id.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { isNodeLocUniqueViolation } from '../../../../../shared/lib/prismaErrors.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 let admin: { id: string };
 let agentId: string;

@@ -9,7 +9,7 @@
  *    another order IS an edit today, pinned as such).
  * 3. Clearing `startBy` after an unacknowledged not-started alarm.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { Client } from 'pg';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -17,7 +17,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { loadStallInputs, stallCandidates, effectiveWindows, raiseStallAlarm } from '../../../lib/agentTasks/stall.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js',()=>({writeNodeToGit:vi.fn().mockResolvedValue(undefined)}));
 const M = resolvers.Mutation as any;
 let app: any, owner: any, manager: any, assignee: any, outsider: any, agent: any, worker: any, head: any, task: any;
 const ctx = (userId=owner.id) => ({db,userId,roles:['READER']});

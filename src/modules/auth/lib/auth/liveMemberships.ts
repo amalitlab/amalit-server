@@ -13,6 +13,9 @@ export type MembershipRow = { organizationId: string; role: Role };
 /** Keyed by user AND impersonation restriction: a narrowed read never answers an unnarrowed one. */
 export type MembershipReads = Map<string, Promise<MembershipRow[]>>;
 
+/** An organization role at which a member manages the organization's Agents, Apps and Workers. */
+export const isOrgManagerRole = (role: Role): boolean => role === 'ADMIN' || role === 'OWNER';
+
 export function liveMembershipsOf(
   db: Pick<PrismaClient, 'orgMember'>,
   userId: string,
@@ -21,11 +24,14 @@ export function liveMembershipsOf(
 ): Promise<MembershipRow[]> {
   // Prisma DROPS an `undefined` filter, so a missing userId would read every membership. Fail closed.
   if (!userId) return Promise.resolve([]);
+  // Only an ABSENT restriction reads every membership: an empty one names no organization and matches none.
   const read = () => db.orgMember.findMany({
-    where: { userId, ...LIVE_ORG_MEMBERSHIP, ...(restrictToOrgId ? { organizationId: restrictToOrgId } : {}) },
+    where: { userId, ...LIVE_ORG_MEMBERSHIP, ...(restrictToOrgId !== undefined ? { organizationId: restrictToOrgId } : {}) },
     select: { organizationId: true, role: true },
   });
-  if (!memo) return read();
+  // #7053: a check on a transaction's client answers from that transaction, also when its caller passed the request's
+  // own context without stripping the memo. An interactive transaction's client has no `$transaction`.
+  if (!memo || typeof (db as Partial<PrismaClient>).$transaction !== 'function') return read();
   const key = JSON.stringify([userId, restrictToOrgId ?? null]);
   let pending = memo.get(key);
   if (!pending) {

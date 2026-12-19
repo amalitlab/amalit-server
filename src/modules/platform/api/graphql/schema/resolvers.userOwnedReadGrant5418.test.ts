@@ -13,7 +13,7 @@
  * The grants are ACTIVE rows written around the ceremony (`insertGrantUnguarded`), so these pins judge the READ; the table is
  * append-only, so a case that needs a different grant set uses a memory of its own.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
@@ -31,10 +31,6 @@ import { requireActionIssuer } from '../../../lib/grants/issuers.js';
 import { summaryFor, type GrantRow } from '../../../lib/signing/grantCeremony.js';
 import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../lib/grants/grantFixtures3668.js';
 import { testRunAgentId } from '../../../test/runAgent.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 
