@@ -162,4 +162,14 @@ describe('hadron-internal#149 the shared-with-me list refuses the share arm wher
       expect(await listed(make([...roles]))).toEqual([]);
     });
   }
+
+  // SECURITY P2 on the private review: a context userPrincipalOnly narrowed keeps the refusal at the list too.
+  const listedCtx = async (ctx: Context): Promise<string[]> =>
+    ((await Q.memories({}, { filter: { sharedWithMe: true } }, ctx)) as { items: Array<{ id: string }> }).items.map((m) => m.id);
+  it.each(refused)('%s, narrowed by userPrincipalOnly, lists no share', async (_n, make) => {
+    expect(await listedCtx(userPrincipalOnly(ctxOf(make([]))))).toEqual([]);
+  });
+  it('the grantee acting as themselves, narrowed by userPrincipalOnly, lists the share (control)', async () => {
+    expect(await listedCtx(userPrincipalOnly(ctxOf(userKey(grantee))))).toEqual([shared.id]);
+  });
 });
