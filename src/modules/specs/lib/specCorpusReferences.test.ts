@@ -28,7 +28,7 @@ let org: { id: string; urn: string };
 let draft: { id: string; urn: string };
 let minted: { id: string; urn: string };
 
-const as = (userId = admin.id): Context => ({ db, userId, roles: [] });
+const as = (userId = admin.id, clientId?: string): Context => ({ db, userId, roles: [], ...(clientId !== undefined ? { clientId } : {}) });
 /** A portal link to a spec in the draft, as Micromentor's corpus writes it. */
 const link = (label: string, loc: string) => `[${label} [${loc}]](https://hadronmemory.com/app/u/hrn:node:${draft.urn}:${loc})`;
 const spec = (loc: string, name: string, content: string | null) => db.node.create({
@@ -114,8 +114,17 @@ describe('specUnresolvedReferencesPage, every page (#1449)', () => {
 });
 
 describe('renumberSpec (#1449)', () => {
-  const renumber = (dryRun?: boolean, fromLoc = 'pas:010', toLoc = 'pas:040') =>
-    specCorpusRenumberMutations.renumberSpec(null, { memoryRef: draft.id, fromLoc, toLoc, ...(dryRun !== undefined ? { dryRun } : {}) }, as());
+  const renumber = (dryRun?: boolean, fromLoc = 'pas:010', toLoc = 'pas:040', clientId?: string) =>
+    specCorpusRenumberMutations.renumberSpec(null, { memoryRef: draft.id, fromLoc, toLoc, ...(dryRun !== undefined ? { dryRun } : {}) }, as(admin.id, clientId));
+  /** #6907: what a renumber announces through core's `nodesMoved` slot, as the filler hands it to the Git mirror. */
+  const announced = () => ({
+    srcMemoryId: draft.id,
+    destMemoryId: draft.id,
+    moved: expect.arrayContaining([
+      { id: feature.id, previousLoc: 'pas:010', loc: 'pas:040' },
+      { id: rule.id, previousLoc: 'pas:010:01', loc: 'pas:040:01' },
+    ]),
+  });
 
   it('mirrors the moved subtree once, after its own references have been rewritten (#1478)', async () => {
     vi.mocked(mirrorNodeMoveToGit).mockClear();
@@ -123,9 +132,12 @@ describe('renumberSpec (#1449)', () => {
     vi.mocked(mirrorNodeMoveToGit).mockImplementationOnce(async () => {
       mirroredContent = (await db.node.findUniqueOrThrow({ where: { id: feature.id } })).content;
     });
-    await renumber();
+    await renumber(undefined, 'pas:010', 'pas:040', 'client-6907');
     await vi.waitFor(() => expect(mirroredContent).toContain(`hrn:node:${draft.urn}:pas:040:01`));
     expect(mirrorNodeMoveToGit).toHaveBeenCalledTimes(1);
+    // #6907: the memory, the moved nodes (the named one and its descendant, each with the loc it left) and the client id.
+    expect(mirrorNodeMoveToGit).toHaveBeenCalledWith(expect.anything(), { ...announced(), clientId: 'client-6907' });
+    expect(vi.mocked(mirrorNodeMoveToGit).mock.calls[0][1].moved).toHaveLength(2);
   });
 
   it('still schedules the move mirror when the post-move corpus reload fails', async () => {
@@ -152,10 +164,13 @@ describe('renumberSpec (#1449)', () => {
     });
     vi.mocked(mirrorNodeMoveToGit).mockClear();
     await expect(specCorpusRenumberMutations.renumberSpec(
-      null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040' }, { ...as(), db: failingDb },
+      null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040' }, { ...as(admin.id, 'client-6907'), db: failingDb },
     )).rejects.toThrow('post-move reload failed');
     expect((await db.node.findUniqueOrThrow({ where: { id: feature.id } })).loc).toBe('pas:040');
     expect(mirrorNodeMoveToGit).toHaveBeenCalledTimes(1);
+    // #6907: the announcement carries the same arguments when the reload fails (the failing db is not what is announced).
+    expect(mirrorNodeMoveToGit).toHaveBeenCalledWith(expect.anything(), { ...announced(), clientId: 'client-6907' });
+    expect(vi.mocked(mirrorNodeMoveToGit).mock.calls[0][1].moved).toHaveLength(2);
   });
 
   it('#4461: toLoc is held to the loc contract (bad charset and over-cap refuse BAD_USER_INPUT, field toLoc, no echo)', async () => {
