@@ -4212,6 +4212,7 @@ src/modules/team/api/graphql/schema/resolvers.teamSpaceRefusal6403.test.ts	team
 src/modules/core/api/graphql/schema/edgeSetMarkRead.ts	core
 src/modules/core/api/graphql/schema/resolvers.searchLeavesOutUnrelatedPublic470.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.shareEndTime6561.test.ts	core
+src/modules/core/api/graphql/schema/resolvers.shareRoleOptional7258.test.ts	core
 src/modules/core/lib/edgeSetMark.ts	core
 src/modules/core/lib/reclaimPendingEdges6474.test.ts	core
 src/modules/core/lib/specPlacement.ts	core
