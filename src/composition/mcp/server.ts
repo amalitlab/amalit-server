@@ -6269,8 +6269,9 @@ export function createMcpServerInstance(
                 }
                 removing = false;
               }
+              // #6948: `edges` never combines with addEdges/removeEdges (refused above), so updatedLinks is still empty
+              // here; this transaction is not retried, so nothing from an earlier attempt is in it either.
               if (resolvedAdds !== null) {
-                updatedLinks.length = 0;
                 const added = await addOutgoingEdgesInTransaction(tx, {
                   sourceNodeId: updated.id,
                   sourceLoc: updated.loc,

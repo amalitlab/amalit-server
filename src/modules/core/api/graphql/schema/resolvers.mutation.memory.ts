@@ -53,7 +53,7 @@ import {
   MemoryShareNotFoundError,
 } from '../../../controller/operations/updateMemoryShareRole.js';
 import { ShareEndTimeNotInFutureError, parseShareEnd } from '../../../lib/memoryShareEnd.js';
-import { attachReverseEdgeWarnings } from '../../../lib/reverseEdgeWarning.js';
+import { attachReverseEdgeWarnings, movedLinksAfterMerge } from '../../../lib/reverseEdgeWarning.js';
 import { graphqlReverseEdgeWarnings } from './resolvers.mutation.node.js';
 import {
   addMemoryMemberInTx,
@@ -477,11 +477,7 @@ export const memoryMutations = {
         });
         // #6948: reverse-link advice for the links a fold re-pointed, as they stand after the whole merge committed (a
         // later phase can still move or drop one). A refused merge, even a partly applied one, reaches none of this.
-        const moved = movedEdgeIds.length ? await ctx.db.edge.findMany({
-          where: { id: { in: movedEdgeIds }, deletedAt: null },
-          select: { sourceId: true, targetId: true, name: true, memoryId: true, loc: true },
-        }).catch(() => []) : [];
-        attachReverseEdgeWarnings(mergedTarget, await graphqlReverseEdgeWarnings(ctx, moved));
+        attachReverseEdgeWarnings(mergedTarget, await graphqlReverseEdgeWarnings(ctx, await movedLinksAfterMerge(ctx.db, movedEdgeIds)));
         return mergedTarget;
       } catch (e) {
         throw withPartialMerge(e, {

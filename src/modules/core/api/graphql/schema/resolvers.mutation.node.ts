@@ -4,7 +4,7 @@ import { attachEdgeSetMark, settleEdgeSetMark } from '../../../lib/edgeSetMark.j
 import { safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { stampEmbeddingObligation } from '../../../services/embedding/obligation.js';
 // nodeMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
-import { attachReverseEdgeWarning, attachReverseEdgeWarnings, recordNewLinks, reverseEdgeWarning, reverseEdgeWarnings, type NewLink } from '../../../lib/reverseEdgeWarning.js';
+import { attachReverseEdgeWarning, attachReverseEdgeWarnings, linkKey, liveOutgoingLinkKeys, recordNewLinks, reverseEdgeWarning, reverseEdgeWarnings, type NewLink } from '../../../lib/reverseEdgeWarning.js';
 import { edgeQueries } from './resolvers.query.edge.js';
 import { edgeDisplayOrder, outgoingEdgeRows } from '../../../lib/edgeOrder.js';
 import { foreignEdgeMemoryIds } from '../../../lib/foreignEdgeMemories.js';
@@ -1260,15 +1260,15 @@ async function writeNodeCoreRaw(
           });
         }
 
-        // #6948: the set as it stood just before this write, read in the write's own transaction before the delete, so
-        // a save that sends its links again makes none of them new.
-        const before = new Set((await tx.edge.findMany({
-          where: { sourceId: writtenNode.id, deletedAt: null }, select: { targetId: true, name: true },
-        })).map((edge) => `${edge.targetId}\u0000${edge.name}`));
         const inlineLocs = resolvedEdges.map((edge) => edge.loc ?? deriveEdgeLoc(writtenNode.loc, edge.name, edge.targetLoc, edge.type));
-        inlineNewLinks = resolvedEdges.flatMap((edge, i) => before.has(`${edge.targetNodeId}\u0000${edge.name}`) ? [] : [{
-          sourceId: writtenNode.id, targetId: edge.targetNodeId, name: edge.name, memoryId: writtenNode.memoryId, loc: inlineLocs[i]!,
-        }]);
+        // #6948: the set as it stood just before this write, read in the write's own transaction before the delete, so
+        // a save that sends its links again makes none of them new. Only a GraphQL operation gets advice (afterCommit).
+        if (includeWarningLifetime.path !== 'mcp') {
+          const before = await liveOutgoingLinkKeys(tx, writtenNode.id);
+          inlineNewLinks = resolvedEdges.flatMap((edge, i) => before.has(linkKey(edge.targetNodeId, edge.name)) ? [] : [{
+            sourceId: writtenNode.id, targetId: edge.targetNodeId, name: edge.name, memoryId: writtenNode.memoryId, loc: inlineLocs[i]!,
+          }]);
+        }
         // Derived INCLUDE edges (#2040) belong to the content writer, not the
         // client's edge list: they survive an inline-edge replacement.
         await tx.edge.deleteMany({ where: { sourceId: writtenNode.id, governedKind: null } });
@@ -5273,7 +5273,7 @@ export const nodeMutations = {
           // (possibly foreign) memory, changing only its loc + targetId.
           const toDrop: string[] = [];
           const planned: Array<{
-            id: string; sourceId: string; targetId: string; memoryId: string; loc: string;
+            id: string; sourceId: string; targetId: string; memoryId: string; loc: string; name: string | null;
           }> = [];
           const landingMemories = new Set<string>();
           for (const e of srcEdges) {
@@ -5294,6 +5294,7 @@ export const nodeMutations = {
               targetId: newTargetId,
               memoryId: newMemoryId,
               loc: deriveEdgeLoc(newSourceLoc, e.name, newTargetLoc, e.type),
+              name: e.name, // #6948: for the reverse-link advice; the re-point below never changes it
             });
           }
 
@@ -5351,7 +5352,10 @@ export const nodeMutations = {
               select: { id: true },
             });
           }
-          movedLinks = relocations.map((r) => ({ ...r, name: srcEdges.find((e) => e.id === r.id)!.name }));
+          // #6948: the final endpoints, memory and loc each relocated edge was just written with. Nothing later in this
+          // transaction moves or drops one (deleteSource removes the source node, which no relocated edge still
+          // touches), and the transaction is not retried, so this is the committed state.
+          movedLinks = relocations;
         }
 
         if (deleteSource) {

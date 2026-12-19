@@ -7,7 +7,7 @@
  * (`describeEdgeUpdate`). server.ts imports and re-exports what it used to export; this module never imports ./server.js.
  */
 
-import { reverseEdgeWarning, reverseEdgeWarnings, type NewLink, type ReverseEdgeAdvice, type ReverseEdgeWarning } from '../lib/reverseEdgeWarning.js';
+import { linkKey, liveOutgoingLinkKeys, reverseEdgeWarning, reverseEdgeWarnings, type NewLink, type ReverseEdgeAdvice, type ReverseEdgeWarning } from '../lib/reverseEdgeWarning.js';
 import { edgeQueries } from '../api/graphql/schema/resolvers.query.edge.js';
 import { getAccessibleMemoryIds as getGraphqlReadableMemoryIds, withoutRequestCaches, type Context } from '../api/graphql/schema/resolvers.helpers.js';
 import { settleEdgeSetMark } from '../lib/edgeSetMark.js';
@@ -434,12 +434,7 @@ export function mcpReverseEdgeWarnings(auth: AuthContext, links: NewLink[]): Pro
     });
 }
 
-/** #6948: the live outgoing links of a node as (target, exact name), read in the write's transaction before it changes them. */
-export async function liveOutgoingLinkKeys(tx: Prisma.TransactionClient, sourceNodeId: string): Promise<Set<string>> {
-  return new Set((await tx.edge.findMany({
-    where: { sourceId: sourceNodeId, deletedAt: null }, select: { targetId: true, name: true },
-  })).map((edge) => `${edge.targetId}\u0000${edge.name}`));
-}
+export { liveOutgoingLinkKeys };
 
 /**
  * Replace the outgoing edges of `sourceNodeId` with `resolved`, in a
@@ -609,7 +604,7 @@ export async function replaceOutgoingEdgesInTransaction(
   if (newLinks && before) {
     newLinks.length = 0;
     args.resolved.forEach((e, i) => {
-      if (!before.has(`${e.targetNodeId}\u0000${e.name}`)) {
+      if (!before.has(linkKey(e.targetNodeId, e.name))) {
         newLinks.push({ sourceId: args.sourceNodeId, targetId: e.targetNodeId, name: e.name, memoryId: args.sourceMemoryId, loc: locs[i]! });
       }
     });
@@ -661,7 +656,7 @@ export async function addOutgoingEdgesInTransaction(
     });
     if (count === 1) {
       added += 1;
-      if (newLinks && !newLinks.existedBefore.has(`${e.targetNodeId}\u0000${e.name}`)) {
+      if (newLinks && !newLinks.existedBefore.has(linkKey(e.targetNodeId, e.name))) {
         newLinks.out.push({ sourceId: args.sourceNodeId, targetId: e.targetNodeId, name: e.name, memoryId: args.sourceMemoryId, loc });
       }
       continue;

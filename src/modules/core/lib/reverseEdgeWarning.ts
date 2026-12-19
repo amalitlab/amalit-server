@@ -77,8 +77,48 @@ export const REVERSE_EDGE_ADVICE_CAP = 5;
 export interface NewLink { sourceId: string; targetId: string; name: string | null; memoryId: string; loc: string }
 export type NewLinkLookup = (links: NewLink[]) => Promise<ReverseEdgeAdvice[]>;
 
+/**
+ * #6948: a call that made more new links than this gives no advice: the lookup is skipped, with its own fixed event, as
+ * a lookup that timed out gives none (the spec's "the search stops after a few seconds"). It keeps a large merge's
+ * lookup inside the bind-parameter limit and its own time limit, and bounds what a writer collects.
+ */
+export const REVERSE_EDGE_LINK_LIMIT = 500;
+export const REVERSE_EDGE_SKIPPED_EVENT = JSON.stringify({ event: 'edge.create.reverse_warning.skipped' });
+const UNAVAILABLE_EVENT = JSON.stringify({ event: 'edge.create.reverse_warning.unavailable' });
+
 const at = (memoryId: string, loc: string) => `${memoryId}\u0000${loc}`;
 const triple = (sourceId: string, targetId: string, name: string) => `${sourceId}\u0000${targetId}\u0000${name}`;
+/** #6948: one outgoing link of a known source as (target, exact name). A link with no name keys apart from every name. */
+export const linkKey = (targetId: string, name: string | null) => name === null ? `${targetId}\u0001` : `${targetId}\u0000${name}`;
+
+/** #6948: the live outgoing links of a node as {@link linkKey}s, read in the write's transaction before it changes them. */
+export async function liveOutgoingLinkKeys(tx: Prisma.TransactionClient, sourceNodeId: string): Promise<Set<string>> {
+  return new Set((await tx.edge.findMany({
+    where: { sourceId: sourceNodeId, deletedAt: null }, select: { targetId: true, name: true },
+  })).map((edge) => linkKey(edge.targetId, edge.name)));
+}
+
+/**
+ * #6948: the links a merge re-pointed, as they stand after the whole merge committed (a later phase can still move or
+ * drop one). Ids past {@link REVERSE_EDGE_LINK_LIMIT} mean the merge is too large for advice. Never fails the merge: a
+ * fault logs the fixed event and gives none.
+ */
+export async function movedLinksAfterMerge(db: Pick<PrismaClient, 'edge'>, ids: readonly string[]): Promise<NewLink[]> {
+  if (!ids.length) return [];
+  if (ids.length > REVERSE_EDGE_LINK_LIMIT) {
+    console.warn(REVERSE_EDGE_SKIPPED_EVENT);
+    return [];
+  }
+  try {
+    return await db.edge.findMany({
+      where: { id: { in: [...ids] }, deletedAt: null },
+      select: { sourceId: true, targetId: true, name: true, memoryId: true, loc: true },
+    });
+  } catch {
+    console.warn(UNAVAILABLE_EVENT);
+    return [];
+  }
+}
 
 export async function reverseEdgeWarnings(
   db: PrismaClient, newLinks: readonly NewLink[],
@@ -95,13 +135,17 @@ export async function reverseEdgeWarnings(
     links.push(link as NewLink & { name: string });
   }
   if (!links.length) return [];
+  if (links.length > REVERSE_EDGE_LINK_LIMIT) {
+    console.warn(REVERSE_EDGE_SKIPPED_EVENT);
+    return [];
+  }
   const created = new Set(newLinks.map(link => at(link.memoryId, link.loc)));
   try {
     return await db.$transaction(async tx => {
       await tx.$executeRaw`SET LOCAL statement_timeout = '3000ms'`;
-      const deadline = Date.now() + 3000;
       const readable = await readableMemories(tx);
       if (!readable.length) return [];
+      const deadline = Date.now() + 3000; // started after the gate read, as #6762's single-link lookup does
       // A live link outside this call's new set with the same source, target and exact name: the link is not new.
       const duplicated = new Set((await tx.edge.findMany({
         where: { deletedAt: null, OR: links.map(l => ({ sourceId: l.sourceId, targetId: l.targetId, name: l.name })) },
@@ -137,7 +181,7 @@ export async function reverseEdgeWarnings(
     }, { maxWait: REVERSE_EDGE_MAX_WAIT_MS, timeout: REVERSE_EDGE_READ_TIMEOUT_MS });
   } catch {
     // Fixed structured event only: never put errors or inaccessible addresses in logs.
-    console.warn(JSON.stringify({ event: 'edge.create.reverse_warning.unavailable' }));
+    console.warn(UNAVAILABLE_EVENT);
     return [];
   }
 }
@@ -183,10 +227,8 @@ export async function responseNewLinkWarnings(
 ): Promise<Array<{ path: string } & ReverseEdgeAdvice>> {
   const perRequest = recorded.get(ctx);
   recorded.delete(ctx);
-  const out: Array<{ path: string } & ReverseEdgeAdvice> = [];
-  for (const [path, entry] of perRequest ?? []) {
-    if (failed.has(path)) continue;
-    for (const warning of await entry.lookup(entry.links)) out.push({ path, ...warning });
-  }
-  return out;
+  // One lookup per operation, run side by side: each has its own time limit, so a response waits for the slowest only.
+  const perPath = await Promise.all([...perRequest ?? []].filter(([path]) => !failed.has(path))
+    .map(async ([path, entry]) => (await entry.lookup(entry.links)).map(warning => ({ path, ...warning }))));
+  return perPath.flat();
 }
