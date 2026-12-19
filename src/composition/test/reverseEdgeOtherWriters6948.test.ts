@@ -1,0 +1,249 @@
+/**
+ * #6948 (cor:dmo:060:03, cor:agt:110:02; cap V105): the reverse-link warning of #6762 for the other writers: node
+ * writes that carry links (GraphQL updateNode, MCP hadron_update_node edges/addEdges), mergeNodes, mergeMemories, and
+ * renaming a link (GraphQL updateEdge, MCP hadron_update_edge). Only links the call made new count; at most five items
+ * per operation; links the caller may not read are neither named nor counted.
+ */
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { ApolloServer } from '@apollo/server';
+import { typeDefs } from '../api/graphql/schema/typeDefs.js';
+import { taskWarningsPlugin } from '../../modules/proj/api/graphql/taskWarningsPlugin.js';
+import { createTestableMcpServer } from '../mcp/server.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+
+const M = resolvers.Mutation as unknown as Record<string, (...a: unknown[]) => Promise<any>>;
+type Warning = { path?: string; code: string; text: string; edgeUrn?: string };
+
+let orgId: string;
+let memoryId: string;
+let memoryUrn: string;
+let ownerId: string;
+let aId: string;
+let bId: string;
+let server: ApolloServer<Context>;
+
+const ownerCtx = async (): Promise<Context> => {
+  const u = await db.user.findUniqueOrThrow({ where: { id: ownerId } });
+  return { db, roles: u.roles as Context['roles'], userId: ownerId, clientId: `user:${ownerId}` };
+};
+const short = (urn: string) => urn.replace(/^hrn:mem:/, '');
+const edgeUrnOf = (loc: string, mem = memoryUrn) => `hrn:edge:${short(mem)}:${loc}`;
+const nodeUrnOf = (loc: string, mem = memoryUrn) => `hrn:node:${short(mem)}:${loc}`;
+const node = async (loc: string, mem = memoryId) => (await M.createNode({}, { input: { memoryRef: mem, loc, name: loc } }, await ownerCtx())).id as string;
+const link = async (sourceRef: string, targetRef: string, name: string | null) => M.createEdge({}, { sourceRef, targetRef, name }, await ownerCtx());
+
+async function gql(query: string, variables: Record<string, unknown>) {
+  const result = await server.executeOperation({ query, variables }, { contextValue: await ownerCtx() });
+  if (result.body.kind !== 'single') throw new Error('unexpected response');
+  return result.body.singleResult;
+}
+const reverseWarnings = (r: { extensions?: Record<string, unknown> }) =>
+  ((r.extensions?.warnings ?? []) as Warning[]).filter(w => w.code.startsWith('edge.create.reverse'));
+const UPDATE = 'mutation($ref: String!, $edges: [NodeEdgeInput!]) { updateNode(input: { ref: $ref, edges: $edges }) { id } }';
+const mcp = () => createTestableMcpServer({ userId: ownerId, roles: ['READER'], clientId: `user:${ownerId}` });
+const mcpWarnings = (text: string) => text.split('Warning [edge.create.reverse-').length - 1;
+
+beforeEach(async () => {
+  await cleanDb(db);
+  const t = `${Date.now()}-${Math.floor(Math.random() * 100_000)}`;
+  const org = await db.organization.create({ data: { id: generateId(), name: 'o6948', urn: `o6948-${t}` } });
+  orgId = org.id;
+  const owner = await db.user.create({ data: { id: generateId(), handle: `owner-${t}` } });
+  ownerId = owner.id;
+  await db.orgMember.create({ data: { organizationId: org.id, userId: owner.id, role: 'OWNER' } });
+  const mem = await M.createMemory({}, { orgRef: org.id, name: `m6948-${t}` }, await ownerCtx());
+  memoryId = mem.id;
+  memoryUrn = mem.urn;
+  aId = await node('n:a');
+  bId = await node('n:b');
+  server = new ApolloServer<Context>({ typeDefs, resolvers, plugins: [taskWarningsPlugin] });
+});
+afterEach(async () => { await server.stop().catch(() => {}); }); // an MCP-only test never started it
+
+describe('#6948 node writes that carry their links', () => {
+  it('1-2 GraphQL updateNode warns once for a new reverse link, not again on a resend, and only for a newly added one', async () => {
+    const first = await link(aId, bId, 'contrasts-with');
+    const edges = [{ targetRef: aId, name: 'contrasts-with' }];
+    const saved = await gql(UPDATE, { ref: bId, edges });
+    expect(saved.errors).toBeUndefined();
+    expect(saved.data?.updateNode).toEqual({ id: bId });
+    expect(reverseWarnings(saved)).toEqual([{ path: 'updateNode', code: 'edge.create.reverse-exists', text: expect.any(String), edgeUrn: edgeUrnOf(first.loc) }]);
+    expect(await db.edge.count({ where: { sourceId: bId, targetId: aId, deletedAt: null } })).toBe(1);
+
+    const again = await gql(UPDATE, { ref: bId, edges });
+    expect(again.errors).toBeUndefined();
+    expect(reverseWarnings(again)).toEqual([]);
+
+    const cId = await node('n:c');
+    const third = await link(cId, bId, 'contrasts-with');
+    const more = await gql(UPDATE, { ref: bId, edges: [...edges, { targetRef: cId, name: 'contrasts-with' }] });
+    expect(reverseWarnings(more)).toEqual([expect.objectContaining({ code: 'edge.create.reverse-exists', edgeUrn: edgeUrnOf(third.loc) })]);
+  });
+
+  it('1-2 MCP hadron_update_node (edges, then addEdges) warns after its own text, once per new reverse link', async () => {
+    const first = await link(aId, bId, 'contrasts-with');
+    const client = mcp();
+    const out = await client.callToolText('hadron_update_node', { urn: nodeUrnOf('n:b'), edges: [{ targetUrn: nodeUrnOf('n:a'), name: 'contrasts-with' }] });
+    expect(out).toMatch(/^Node updated: /);
+    expect(out.indexOf('Warning [edge.create.reverse-exists]')).toBeGreaterThan(out.indexOf('Node updated: '));
+    expect(out).toContain(edgeUrnOf(first.loc));
+    expect(mcpWarnings(out)).toBe(1);
+    const again = await client.callToolText('hadron_update_node', { urn: nodeUrnOf('n:b'), edges: [{ targetUrn: nodeUrnOf('n:a'), name: 'contrasts-with' }] });
+    expect(mcpWarnings(again)).toBe(0);
+    // addEdges: an item reported unchanged is not new; a new reverse link is.
+    const cId = await node('n:c');
+    const third = await link(cId, bId, 'contrasts-with');
+    const added = await client.callToolText('hadron_update_node', { urn: nodeUrnOf('n:b'), addEdges: [{ targetUrn: nodeUrnOf('n:a'), name: 'contrasts-with' }, { targetUrn: nodeUrnOf('n:c'), name: 'contrasts-with' }] });
+    expect(added).toContain('1 added, 1 unchanged');
+    expect(mcpWarnings(added)).toBe(1);
+    expect(added).toContain(edgeUrnOf(third.loc));
+    expect(added).not.toContain(edgeUrnOf(first.loc));
+  });
+});
+
+describe('#6948 renaming a link', () => {
+  it('3 GraphQL updateEdge warns when the name changes to a reverse twin, not on the same name or a description', async () => {
+    const first = await link(aId, bId, 'contrasts-with');
+    const renamed = await link(bId, aId, 'x');
+    const UPD = 'mutation($e: ID!, $n: String) { updateEdge(edgeRef: $e, name: $n) { id name } }';
+    const r = await gql(UPD, { e: renamed.id, n: 'contrasts-with' });
+    expect(r.errors).toBeUndefined();
+    expect(r.data?.updateEdge).toEqual({ id: renamed.id, name: 'contrasts-with' });
+    expect(reverseWarnings(r)).toEqual([expect.objectContaining({ path: 'updateEdge', code: 'edge.create.reverse-exists', edgeUrn: edgeUrnOf(first.loc) })]);
+    expect(reverseWarnings(await gql(UPD, { e: renamed.id, n: 'contrasts-with' }))).toEqual([]);
+    expect(reverseWarnings(await gql('mutation($e: ID!) { updateEdge(edgeRef: $e, description: "d") { id } }', { e: renamed.id }))).toEqual([]);
+  });
+
+  it('3 MCP hadron_update_edge warns once after its receipt', async () => {
+    const first = await link(aId, bId, 'contrasts-with');
+    const renamed = await link(bId, aId, 'x');
+    const client = mcp();
+    const out = await client.callToolText('hadron_update_edge', { edgeRef: renamed.id, name: 'contrasts-with' });
+    expect(out).toMatch(/^Edge updated: /);
+    expect(mcpWarnings(out)).toBe(1);
+    expect(out).toContain(edgeUrnOf(first.loc));
+    expect(mcpWarnings(await client.callToolText('hadron_update_edge', { edgeRef: renamed.id, description: 'only this' }))).toBe(0);
+  });
+});
+
+describe('#6948 merges', () => {
+  const MERGE = 'mutation($s: String!, $t: String!) { mergeNodes(input: { source: $s, target: $t, include: [EDGES], deleteSource: true }) { id } }';
+
+  it('4 mergeNodes warns for a reverse pair it creates', async () => {
+    const first = await link(aId, bId, 'contrasts-with');
+    const xId = await node('n:x');
+    await link(xId, aId, 'contrasts-with'); // becomes B -> A
+    const r = await gql(MERGE, { s: xId, t: bId });
+    expect(r.errors).toBeUndefined();
+    expect(reverseWarnings(r)).toEqual([expect.objectContaining({ path: 'mergeNodes', code: 'edge.create.reverse-exists', edgeUrn: edgeUrnOf(first.loc) })]);
+  });
+
+  it('4 mergeNodes does not warn for a pair that moves with both its ends', async () => {
+    const xId = await node('n:x');
+    const yId = await node('n:y');
+    await link(xId, yId, 'contrasts-with');
+    await link(yId, xId, 'contrasts-with');
+    const r = await gql(MERGE, { s: xId, t: bId });
+    expect(r.errors).toBeUndefined();
+    expect(reverseWarnings(r)).toEqual([]);
+  });
+
+  const MERGE_MEM = 'mutation($s: String!, $t: String!) { mergeMemories(input: { source: $s, target: $t, include: [EDGES] }) { id } }';
+  const other = async () => (await M.createMemory({}, { orgRef: orgId, name: `m6948-src-${generateId()}` }, await ownerCtx()));
+
+  it('4 mergeMemories warns for a reverse pair a fold creates', async () => {
+    const first = await link(aId, bId, 'contrasts-with');
+    const src = await other();
+    const sa = await node('n:a', src.id); // folds into A
+    const sb = await node('n:b', src.id); // folds into B
+    await link(sb, sa, 'contrasts-with'); // becomes B -> A
+    const r = await gql(MERGE_MEM, { s: src.id, t: memoryId });
+    expect(r.errors).toBeUndefined();
+    expect(reverseWarnings(r)).toEqual([expect.objectContaining({ path: 'mergeMemories', code: 'edge.create.reverse-exists', edgeUrn: edgeUrnOf(first.loc) })]);
+  });
+
+  it('4 mergeMemories does not warn for a pair that moves with both its ends', async () => {
+    const src = await other();
+    const sc = await node('n:c', src.id);
+    const sd = await node('n:d', src.id);
+    await link(sc, sd, 'contrasts-with');
+    await link(sd, sc, 'contrasts-with');
+    const r = await gql(MERGE_MEM, { s: src.id, t: memoryId });
+    expect(r.errors).toBeUndefined();
+    expect(reverseWarnings(r)).toEqual([]);
+  });
+});
+
+describe('#6948 the cap (V105) and readability', () => {
+  async function incoming(target: string, n: number) {
+    const ids: string[] = [];
+    const locs: string[] = [];
+    for (let i = 1; i <= n; i += 1) {
+      const id = await node(`n:t${i}`);
+      ids.push(id);
+      locs.push((await link(id, target, 'r')).loc);
+    }
+    return { ids, locs: [...locs].sort() };
+  }
+
+  it('5 five readable reverse links: five named, no reverse-more', async () => {
+    const { ids, locs } = await incoming(bId, 5);
+    const r = await gql(UPDATE, { ref: bId, edges: ids.map(id => ({ targetRef: id, name: 'r' })) });
+    expect(reverseWarnings(r).map(w => w.edgeUrn)).toEqual(locs.map(l => edgeUrnOf(l)));
+    expect(reverseWarnings(r).some(w => w.code === 'edge.create.reverse-more')).toBe(false);
+  });
+
+  it('5 six: the first four by loc are named, then reverse-more with no URN and no number', async () => {
+    const { ids, locs } = await incoming(bId, 6);
+    const r = await gql(UPDATE, { ref: bId, edges: ids.map(id => ({ targetRef: id, name: 'r' })) });
+    const got = reverseWarnings(r);
+    expect(got).toHaveLength(5);
+    expect(got.slice(0, 4).map(w => w.edgeUrn)).toEqual(locs.slice(0, 4).map(l => edgeUrnOf(l)));
+    expect(got[4]).toEqual({ path: 'updateNode', code: 'edge.create.reverse-more', text: 'More links in this call have a link with the same name in the opposite direction. Only the first ones are named.' });
+  });
+
+  it('6 six matches, five readable: five named, no reverse-more', async () => {
+    const { ids, locs } = await incoming(bId, 5);
+    const sixth = await node('n:t6');
+    const stranger = await db.user.create({ data: { id: generateId(), handle: `hidden-${generateId()}` } });
+    const hidden = await db.memory.create({ data: { id: generateId(), name: 'Hidden', urn: `hidden6948-${generateId()}.example:private`, class: 'private', userId: stranger.id, ownerUserId: stranger.id } });
+    await db.edge.create({ data: { id: generateId(), memoryId: hidden.id, sourceId: sixth, targetId: bId, loc: '0-hidden', name: 'r' } });
+    const r = await gql(UPDATE, { ref: bId, edges: [...ids, sixth].map(id => ({ targetRef: id, name: 'r' })) });
+    expect(reverseWarnings(r).map(w => w.edgeUrn)).toEqual(locs.map(l => edgeUrnOf(l)));
+    expect(JSON.stringify(r.extensions)).not.toContain('0-hidden');
+  });
+});
+
+describe('#6948 no false, failed or refused advice', () => {
+  it('7 a refused write carries no warning; a failing lookup leaves the write and gives none', async () => {
+    await link(aId, bId, 'contrasts-with');
+    const refused = await gql(UPDATE, { ref: bId, edges: [{ targetRef: aId, name: 'contrasts-with' }, { targetRef: 'no-such-node', name: 'contrasts-with' }] });
+    expect(refused.errors?.length).toBeGreaterThan(0);
+    expect(reverseWarnings(refused)).toEqual([]);
+    const { reverseEdgeWarnings } = await import('../../modules/core/lib/reverseEdgeWarning.js');
+    const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const links = [{ sourceId: bId, targetId: aId, name: 'contrasts-with', memoryId, loc: 'n:b:contrasts-with:n:a' }];
+      expect(await reverseEdgeWarnings(db, links, async () => [memoryId], async () => { throw new Error('private'); })).toEqual([]);
+      expect(log).toHaveBeenCalledWith(JSON.stringify({ event: 'edge.create.reverse_warning.unavailable' }));
+      expect(JSON.stringify(log.mock.calls)).not.toContain('private');
+    } finally { log.mockRestore(); }
+  });
+
+  it.each([
+    ['names that differ only in capitals', 'Contrasts-With', false, false],
+    ['an unnamed link', null, false, false],
+    ['a deleted reverse link', 'contrasts-with', true, false],
+    ['a self-link', 'contrasts-with', false, true],
+  ])('8 %s: no warning', async (_label, name, deleted, self) => {
+    const first = await link(self ? bId : aId, bId, self ? 'other' : 'contrasts-with');
+    if (deleted) await db.edge.update({ where: { id: first.id }, data: { deletedAt: new Date() } });
+    if (self) await link(aId, bId, 'contrasts-with');
+    const r = await gql(UPDATE, { ref: bId, edges: [{ targetRef: self ? bId : aId, name }] });
+    expect(r.errors).toBeUndefined();
+    expect(reverseWarnings(r)).toEqual([]);
+  });
+});
