@@ -470,16 +470,16 @@ describe('recordTeamWork — storage, governance, and races', () => {
 
 describe('teamWorkItems — the provenance read surface', () => {
   it('ownerless repo-number refs find every matching owner without changing qualified lookups', async () => {
-    await record(ctx(contrib.id), { ref: 'hadron-memory/hadron-cli#793' });
+    await record(ctx(contrib.id), { ref: 'amalitlab/hadron-cli#793' });
     await record(ctx(contrib.id), { ref: 'other/cli#793' });
     await record(ctx(contrib.id), { ref: 'other/clip#793' });
     await record(ctx(contrib.id), { ref: 'other/cli#1793' });
-    await record(ctx(contrib.id), { kind: 'repo', ref: 'hadron-memory/hadron-cli' });
+    await record(ctx(contrib.id), { kind: 'repo', ref: 'amalitlab/hadron-cli' });
 
     const tail = await items(ctx(contrib.id), { ref: 'cli#793' });
     expect(tail.total).toBe(2);
     expect(new Set(tail.items.map((item: { ref: string }) => item.ref))).toEqual(
-      new Set(['hadron-memory/hadron-cli#793', 'other/cli#793']),
+      new Set(['amalitlab/hadron-cli#793', 'other/cli#793']),
     );
     expect((await items(ctx(contrib.id), { ref: 'hadron-cli#793' })).total).toBe(1);
     expect((await items(ctx(contrib.id), { ref: 'other/cli#793' })).total).toBe(1);

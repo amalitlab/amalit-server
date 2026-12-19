@@ -391,23 +391,23 @@ describe('#960 — updateTeamRole (#1050: description only)', () => {
     await M.createTeamRole({}, { appRef: app.id, role: 'ios-app-engineer' }, ctx(admin.id));
     const created = await M.updateTeamRole(
       {},
-      { appRef: app.id, role: 'ios-app-engineer', repos: ['hadron-memory/hadron-ios'] },
+      { appRef: app.id, role: 'ios-app-engineer', repos: ['amalitlab/hadron-ios'] },
       ctx(admin.id),
     );
-    expect(created.repos).toEqual(['hadron-memory/hadron-ios']);
+    expect(created.repos).toEqual(['amalitlab/hadron-ios']);
 
     const updated = await M.updateTeamRole(
       {},
       {
         appRef: app.id,
         role: 'ios-app-engineer',
-        repos: ['hadron-memory/hadron-ios', 'hadron-memory/hadron-macapp'],
+        repos: ['amalitlab/hadron-ios', 'amalitlab/hadron-macapp'],
       },
       ctx(admin.id),
     );
     expect(updated.repos).toEqual([
-      'hadron-memory/hadron-ios',
-      'hadron-memory/hadron-macapp',
+      'amalitlab/hadron-ios',
+      'amalitlab/hadron-macapp',
     ]);
   });
 

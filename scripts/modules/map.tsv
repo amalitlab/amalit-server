@@ -3875,6 +3875,7 @@ src/modules/team/test/integration/947-team-work-wire.test.ts	team
 src/modules/team/test/stopLanes.ts	team
 src/modules/team/test/tickRegister2733.ts	team
 src/modules/team/test/systemNoticeCallers6057.test.ts	team
+src/modules/team/test/hostKeyPredicateAgrees6256.test.ts	team
 src/modules/team/test/accountLoginExpiry6309.test.ts	team
 src/modules/team/test/accountLoginCap6688.test.ts	team
 src/shared/api/graphql/listTake.ts	shared

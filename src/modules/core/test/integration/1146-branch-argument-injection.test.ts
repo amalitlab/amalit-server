@@ -75,7 +75,7 @@ beforeAll(async () => {
     data: {
       id: generateId(), organizationId: org.id, urn: `br-mem-${generateId()}`,
       name: 'br-mem', class: 'knowledge', createdBy: user.id,
-      source: 'https://github.com/hadron-memory/hadronmem-core',
+      source: 'https://github.com/amalitlab/hadronmem-core',
     },
   });
   memoryId = memory.id;

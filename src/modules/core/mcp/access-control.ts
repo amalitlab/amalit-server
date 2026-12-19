@@ -242,7 +242,7 @@ function unboundCall(auth: AuthContext): boolean {
  *
  * A recognized unbound owner credential includes a scoped `hdr_user` key held by an agent client: the key
  * resolves to the owner, and its holder is not a separate authorization input (Victor's R1 reading,
- * https://github.com/hadron-memory/hadron-server/pull/5773#issuecomment-7314169394). App keys, bound or
+ * https://github.com/amalitlab/hadron-server/pull/5773#issuecomment-7314169394). App keys, bound or
  * refused sessions, impersonations and run principals never become direct owners.
  */
 function directMemoryOwner(auth: AuthContext, userId: string | null): boolean {

@@ -1,7 +1,7 @@
 /**
  * #205 — every GraphQL date field serializes as a parseable ISO 8601 string.
  *
- * The bug (#204, hadron-memory/hadron-portal#244): a date field declared
+ * The bug (#204, amalitlab/hadron-portal#244): a date field declared
  * `String!` and fed a Prisma `Date` goes through graphql-js's default String
  * coercion, which honours `Date.valueOf()` — epoch millis — so the wire value
  * is `"1716943200000"`. `new Date("1716943200000")` reads that as a date
