@@ -116,15 +116,27 @@ describe('specUnresolvedReferencesPage, every page (#1449)', () => {
 describe('renumberSpec (#1449)', () => {
   const renumber = (dryRun?: boolean, fromLoc = 'pas:010', toLoc = 'pas:040', clientId?: string) =>
     specCorpusRenumberMutations.renumberSpec(null, { memoryRef: draft.id, fromLoc, toLoc, ...(dryRun !== undefined ? { dryRun } : {}) }, as(admin.id, clientId));
-  /** #6907: what a renumber announces through core's `nodesMoved` slot, as the filler hands it to the Git mirror. */
-  const announced = () => ({
-    srcMemoryId: draft.id,
-    destMemoryId: draft.id,
-    moved: expect.arrayContaining([
-      { id: feature.id, previousLoc: 'pas:010', loc: 'pas:040' },
-      { id: rule.id, previousLoc: 'pas:010:01', loc: 'pas:040:01' },
-    ]),
-  });
+  /**
+   * #6907: what a renumber announces through core's `nodesMoved` slot, as the filler hands it to the Git mirror: the db
+   * the request carried (the first argument, compared by identity and never printed), then the memory (a renumber moves
+   * inside one corpus, so source and destination are the same memory and a swap of the two cannot be seen), the moved
+   * nodes (the named one and its descendant, each with the loc it left and its new one; the order is the move's) and the
+   * client id the request carried.
+   */
+  const expectAnnounced = (carriedDb: unknown, clientId: string | null, from = 'pas:010', to = 'pas:040') => {
+    expect(mirrorNodeMoveToGit).toHaveBeenCalledTimes(1);
+    const [calledDb, opts] = vi.mocked(mirrorNodeMoveToGit).mock.lastCall!;
+    expect(calledDb === carriedDb).toBe(true);
+    expect(opts).toEqual({
+      srcMemoryId: draft.id,
+      destMemoryId: draft.id,
+      moved: [
+        { id: feature.id, previousLoc: from, loc: to },
+        { id: rule.id, previousLoc: `${from}:01`, loc: `${to}:01` },
+      ],
+      clientId,
+    });
+  };
 
   it('mirrors the moved subtree once, after its own references have been rewritten (#1478)', async () => {
     vi.mocked(mirrorNodeMoveToGit).mockClear();
@@ -132,12 +144,9 @@ describe('renumberSpec (#1449)', () => {
     vi.mocked(mirrorNodeMoveToGit).mockImplementationOnce(async () => {
       mirroredContent = (await db.node.findUniqueOrThrow({ where: { id: feature.id } })).content;
     });
-    await renumber(undefined, 'pas:010', 'pas:040', 'client-6907');
+    await renumber(undefined, 'pas:010', 'pas:040', 'client-a');
     await vi.waitFor(() => expect(mirroredContent).toContain(`hrn:node:${draft.urn}:pas:040:01`));
-    expect(mirrorNodeMoveToGit).toHaveBeenCalledTimes(1);
-    // #6907: the memory, the moved nodes (the named one and its descendant, each with the loc it left) and the client id.
-    expect(mirrorNodeMoveToGit).toHaveBeenCalledWith(expect.anything(), { ...announced(), clientId: 'client-6907' });
-    expect(vi.mocked(mirrorNodeMoveToGit).mock.calls[0][1].moved).toHaveLength(2);
+    expectAnnounced(db, 'client-a');
   });
 
   it('still schedules the move mirror when the post-move corpus reload fails', async () => {
@@ -164,13 +173,11 @@ describe('renumberSpec (#1449)', () => {
     });
     vi.mocked(mirrorNodeMoveToGit).mockClear();
     await expect(specCorpusRenumberMutations.renumberSpec(
-      null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040' }, { ...as(admin.id, 'client-6907'), db: failingDb },
+      null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040' }, { ...as(admin.id, 'client-a'), db: failingDb },
     )).rejects.toThrow('post-move reload failed');
     expect((await db.node.findUniqueOrThrow({ where: { id: feature.id } })).loc).toBe('pas:040');
-    expect(mirrorNodeMoveToGit).toHaveBeenCalledTimes(1);
-    // #6907: the announcement carries the same arguments when the reload fails (the failing db is not what is announced).
-    expect(mirrorNodeMoveToGit).toHaveBeenCalledWith(expect.anything(), { ...announced(), clientId: 'client-6907' });
-    expect(vi.mocked(mirrorNodeMoveToGit).mock.calls[0][1].moved).toHaveLength(2);
+    // The announcement carries the request's own client, which here is the failing one, and the same moved nodes.
+    expectAnnounced(failingDb, 'client-a');
   });
 
   it('#4461: toLoc is held to the loc contract (bad charset and over-cap refuse BAD_USER_INPUT, field toLoc, no echo)', async () => {
