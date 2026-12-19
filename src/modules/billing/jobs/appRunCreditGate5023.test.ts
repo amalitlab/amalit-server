@@ -24,8 +24,6 @@ import { generateWebhookSecret, mintWebhookPlatformToken, mountWebhookRoutes } f
 import { schedulerTick } from '../../platform/jobs/scheduler.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 import { mintAppRun, executeAppRun, RunLaunchDeniedError, type RunExecutionDeps } from '../../platform/jobs/appRuns.js';
 import { makeProdRunDeps } from '../../platform/jobs/appRunDeps.js';

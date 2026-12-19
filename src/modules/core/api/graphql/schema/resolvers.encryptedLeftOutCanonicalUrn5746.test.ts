@@ -5,15 +5,13 @@
  * `hadron_find_nodes` note and `hadron_find_objects` output. A memory whose stored identifier cannot be composed is still NAMED (as
  * stored), never dropped (gate condition 2). Which memories are named, and when the notice fires, are unchanged.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const Q = (): any => resolvers.Query as any;
 const M = (): any => (resolvers as any).Memory;

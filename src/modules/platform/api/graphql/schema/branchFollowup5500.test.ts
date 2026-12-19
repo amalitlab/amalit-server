@@ -8,7 +8,7 @@
  *   item 8   - what a direct call with no caller context does (the stated contract).
  *   item 9   - a caller that cannot hold a branch grant never reaches the branch map (no promise, no database read per node).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { rig, seedBranchRig, keyAuth, alicesMemory, activeGrant } from '../../../lib/grants/branchReadFixtures5982.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -17,10 +17,6 @@ import { isBranchOnlyMemory } from '../../../../core/api/graphql/schema/resolver
 import { isPureAppKeyShape } from '../../../../auth/lib/auth/pureAppKeyShape.js';
 import { BRANCH_GUARDED_FIELDS, withBranchNodeGuard } from '../../../../core/api/graphql/schema/branchNodeFields.js';
 import { branchSqlClause } from '../../../../core/lib/auth/branchRead.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const keyCtx = (): Context => ({ db, ...keyAuth() } as unknown as Context);
 

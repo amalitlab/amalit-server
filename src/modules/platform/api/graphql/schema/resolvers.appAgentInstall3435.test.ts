@@ -2,7 +2,7 @@
  * #3435 (companion to #2168; cor:dmo:050:03/:06/:11): how each agent is installed in an App, on the App's agent
  * surfaces. The lifecycle pins (createdAt, uninstall, register rows) live in resolvers.derivedInstallLifecycle2168.test.ts (#3443).
  */
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
@@ -11,9 +11,6 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 const M = resolvers.Mutation as any;
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 const T = (n: number) => new Date(Date.UTC(2026, 0, n));

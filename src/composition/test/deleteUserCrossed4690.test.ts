@@ -98,14 +98,19 @@ async function waitForWaiterMatching(re: RegExp, n: number, ms = 15_000) {
  * from a serialization re-run (#4811 F2). It intercepts only the public `$transaction` entry by name, and a break is loud:
  * the counter would stay 0 and every count assertion here fails (pinned by the single-erasure test below, #4811 F7).
  */
-function counting() {
+function counting(watch?: { slowRequesterWriteMs?: number }) {
   const counter = { transactions: 0, deadlocks: 0 };
+  const audit = { writes: 0 };
   const proxied = new Proxy(db, {
     get(target, prop, receiver) {
       if (prop === '$transaction') {
         return (...a: unknown[]) => {
           counter.transactions += 1;
-          return (target.$transaction as (...x: unknown[]) => Promise<unknown>)(...a).catch((e: unknown) => {
+          const [run, ...rest] = a;
+          const args = watch && typeof run === 'function'
+            ? [(tx: unknown) => (run as (t: unknown) => unknown)(watchedAttempt(tx as object, audit, watch.slowRequesterWriteMs)), ...rest]
+            : a;
+          return (target.$transaction as (...x: unknown[]) => Promise<unknown>)(...args).catch((e: unknown) => {
             if (isDeadlock(e)) counter.deadlocks += 1;
             throw e;
           });
@@ -114,7 +119,41 @@ function counting() {
       return Reflect.get(target, prop, receiver);
     },
   });
-  return { db: proxied as typeof db, counter };
+  return { db: proxied as typeof db, counter, audit };
+}
+/**
+ * The transaction client of one attempt, watched. It counts the attempt's audit insert (`userDeletionAudit.create`), so a
+ * test can show that an aborted attempt had already written its audit row. With `slowMs` it also pauses before the
+ * erasure's requester write (the tagged-template `UPDATE grants SET requested_by_user_id …`, matched by its text like the
+ * barrier below), which stands in for a slow host: the erasure reaches the write that closes the cycle later than
+ * `deadlock_timeout` after the other began to wait.
+ */
+function watchedAttempt<T extends object>(tx: T, audit: { writes: number }, slowMs?: number): T {
+  return new Proxy(tx, {
+    get(target, prop) {
+      const value = Reflect.get(target, prop);
+      if (prop === 'userDeletionAudit') {
+        return new Proxy(value as object, {
+          get(delegate, member) {
+            const fn = Reflect.get(delegate, member);
+            if (member !== 'create') return fn;
+            return (...x: unknown[]) => { audit.writes += 1; return (fn as (...y: unknown[]) => unknown).apply(delegate, x); };
+          },
+        });
+      }
+      if (prop !== '$executeRaw' || !slowMs) return value;
+      return async (strings: unknown, ...values: unknown[]) => {
+        const text = Array.isArray(strings) ? strings.join('?') : '';
+        if (/SET requested_by_user_id/.test(text)) await new Promise((r) => setTimeout(r, slowMs));
+        return (value as (...x: unknown[]) => Promise<unknown>).call(target, strings, ...values);
+      };
+    },
+  });
+}
+/** Postgres' `deadlock_timeout` in milliseconds: how long a backend waits for a lock before it looks for a cycle. */
+async function deadlockTimeoutMs(): Promise<number> {
+  const [row] = await db.$queryRaw<Array<{ ms: number }>>`SELECT (extract(epoch FROM current_setting('deadlock_timeout')::interval) * 1000)::int AS ms`;
+  return row!.ms;
 }
 const settle = (p: Promise<void>) => p.then(() => ({ ok: true as const }), (e: unknown) => ({ ok: false as const, e }));
 const grantState = (ids: string[]) => db.grant.findMany({ where: { id: { in: ids } }, orderBy: { id: 'asc' },
@@ -182,27 +221,47 @@ describe('#4690 crossed erasures deadlock: the aborted erasure is re-run, not su
       .toEqual(before.map(({ reason, activatedAt, signatureId, verifiedBy }) => ({ reason, activatedAt, signatureId, verifiedBy })));
   });
 
-  it('a crossed erasure by an administrator with a reason, deadlock-aborted and re-run, leaves exactly one audit row', async () => {
-    const admin = await person('admin', ['ADMIN']);
+  // #4811 F1 asked that the erasure which writes the audit row be the one Postgres aborts and re-runs. Which of the two
+  // Postgres aborts is not ours to stage: it is the backend whose deadlock check runs while the cycle exists, and a
+  // backend checks once, `deadlock_timeout` after its wait began. A begins its last wait first, so A is aborted when B
+  // blocks within that time, and B is when B is later (hosted CI, 2026-12-17: a slow runner aborted B, and the
+  // assertion that A had been aborted failed). So BOTH erasures here are an administrator's with a reason, and both
+  // write an audit row: whichever is aborted, it is an audit-writing erasure that was re-run, and the pins below
+  // hold for it. That the aborted attempt itself had written its audit row is counted, not assumed (the insert comes
+  // before the grant writes that deadlock). The second case slows B past `deadlock_timeout` on purpose, which is the
+  // order the slow runner had.
+  it.each([
+    ['as staged', false],
+    ['with the second erasure slowed past deadlock_timeout before the write that closes the cycle', true],
+  ] as const)('crossed erasures by administrators with a reason, %s: the aborted one is re-run and each leaves exactly one audit row', async (_name, slowB) => {
+    const adminA = await person('admin-a', ['ADMIN']); const adminB = await person('admin-b', ['ADMIN']);
     const A = await person('a'); const B = await person('b');
     const G1 = await signGrant(B.id, A.id);
     const G2 = await signGrant(A.id, B.id);
-    const ca = counting(); const cb = counting();
+    const ca = counting({}); const cb = counting(slowB ? { slowRequesterWriteMs: (await deadlockTimeoutMs()) + 750 } : {});
     const [ra, rb] = await crossedErasures(
-      () => deleteUserAccount(ca.db, { targetUserId: A.id, actorUserId: admin.id, reason: 'crossed-erasure audit pin' }),
-      () => deleteUserAccount(cb.db, { targetUserId: B.id, actorUserId: B.id }), G1, G2);
+      () => deleteUserAccount(ca.db, { targetUserId: A.id, actorUserId: adminA.id, reason: 'crossed-erasure audit pin, A' }),
+      () => deleteUserAccount(cb.db, { targetUserId: B.id, actorUserId: adminB.id, reason: 'crossed-erasure audit pin, B' }), G1, G2);
     expect(ra).toEqual({ ok: true });
     expect(rb).toEqual({ ok: true });
-    // #4811 F1: the administrator's erasure (the one that writes the audit row) is the deadlock victim: the barrier
-    // (crossedErasures) waits until A is queued on its requester write before h1 is released, so A's wait is the older one and
-    // Postgres's detector fires in A's backend. It ran at least twice, after a seen 40P01.
-    expect(ca.counter.deadlocks).toBe(1);
-    expect(ca.counter.transactions).toBeGreaterThanOrEqual(2);
-    expect(cb.counter.deadlocks).toBe(0);
+    // Exactly one of the two saw a 40P01 and ran its transaction again; the other saw none.
+    expect(ca.counter.deadlocks + cb.counter.deadlocks).toBe(1);
+    const [aborted, other] = ca.counter.deadlocks === 1 ? [ca, cb] : [cb, ca];
+    expect(aborted.counter.transactions).toBeGreaterThanOrEqual(2);
+    expect(other.counter.deadlocks).toBe(0);
+    // The aborted erasure wrote its audit row at least twice: in the attempt Postgres aborted and in the one that
+    // committed. (An attempt a serialization failure ends may stop before the insert, so the count is not tied to
+    // the number of transactions.) The other wrote its own at least once.
+    expect(aborted.audit.writes).toBeGreaterThanOrEqual(2);
+    expect(other.audit.writes).toBeGreaterThanOrEqual(1);
     // Not claimed: that the audit id is reused across attempts. An aborted attempt rolls its audit insert back, so a row count
-    // cannot tell a minted-once id from one minted per attempt (#4811, LOCAL F1); this pins "one row after the re-run" only.
-    expect(await db.userDeletionAudit.count({ where: { targetUserId: A.id } })).toBe(1);
-  });
+    // cannot tell a minted-once id from one minted per attempt (#4811, LOCAL F1); this pins "one row after the re-run" only:
+    // one row for each target, and each row is its own call's.
+    const audits = await db.userDeletionAudit.findMany({ where: { targetUserId: { in: [A.id, B.id] } }, select: { targetUserId: true, actorUserId: true, reason: true } });
+    const byTarget = (id: string) => audits.filter((r) => r.targetUserId === id).map(({ actorUserId, reason }) => ({ actorUserId, reason }));
+    expect(byTarget(A.id)).toEqual([{ actorUserId: adminA.id, reason: 'crossed-erasure audit pin, A' }]);
+    expect(byTarget(B.id)).toEqual([{ actorUserId: adminB.id, reason: 'crossed-erasure audit pin, B' }]);
+  }, 30_000);
 
   it('control: two unrelated erasures at the same barrier both complete', async () => {
     const C = await person('c'); const D = await person('d'); const E = await person('e'); const F = await person('f');

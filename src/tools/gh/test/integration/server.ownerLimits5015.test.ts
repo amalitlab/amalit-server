@@ -21,7 +21,6 @@ import { reloadOwnerDefaultLimitsForTests } from '../../../../modules/auth/lib/o
 import { OWNER_LIMIT_KEYS } from '../../../../modules/auth/lib/ownerLimits/keys.js';
 import type { OwnerRef } from '../../../../modules/auth/lib/owner.js';
 
-vi.mock('../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 const sync = vi.hoisted(() => ({ fn: vi.fn() }));
 vi.mock('../../integrations/github/syncGraphFromGithub.js', async (importOriginal) => ({

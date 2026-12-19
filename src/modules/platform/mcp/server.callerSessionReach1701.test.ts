@@ -11,7 +11,7 @@
  * publishes the session's actor and never sets `auth.sessionId`. These tests
  * pin that in both directions, plus the foreign-App refusal.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent } from '../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../test/appWithKey.js';
@@ -19,10 +19,6 @@ import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { canWriteToMemory } from '../../core/mcp/access-control.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { generateId } from '../../../shared/lib/id.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 let orgId: string;
 

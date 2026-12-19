@@ -20,10 +20,6 @@ import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
 import { encryptNodeFieldsWithKey } from '../../../lib/nodeCrypto.js';
 import { buildNodeRevisionSnapshot, createNodeRevision, editorFromAuth } from '../../../lib/nodeRevisionSnapshot.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 let admin: { id: string };
 let orgId: string;
 let memory: { id: string; urn: string };

@@ -14,8 +14,6 @@ import { DISABLED_TEAM_TOOLS } from '../../../../../shared/mcp/disabledTools.js'
 import { mcpExternalTasksReportArgs, mcpExternalTasksReportLead, registerAgentTaskTools } from '../../../mcp/agentTaskTools.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
 

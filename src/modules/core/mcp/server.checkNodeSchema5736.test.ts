@@ -2,15 +2,13 @@
  * #5736 — `hadron_check_node_schema({ nodeUrn })`, the MCP twin of `checkNodeSchema`: the same per-node verdict, the same
  * read gate, one `Node not found.` for a missing, deleted and unreadable node. Red on main: the tool does not exist.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const SCHEMA = { objectTypes: { task: { fields: { title: { type: 'text', required: true } } } } };
 let orgId: string;

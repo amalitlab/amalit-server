@@ -8,7 +8,7 @@
  * the count and the first end are the action's and the shared spend's, and they are still pinned here: "the edit" below is the
  * spend itself (`spendEditGrant`), called the way the door called it, in one transaction for this worker and this source.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -21,8 +21,6 @@ import { isGrantLive, readGrantForUpdate } from '../../../lib/grants/live.js';
 import { readFileSync } from 'node:fs';
 import { DB_NOW, insertGrantUnguarded, raw, type World } from '../../../lib/grants/grantFixtures3668.js';
 import { spendEditGrant } from '../../../lib/grants/bootPromptGrant.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const EDIT = 'bootprompt.source.edit';
 const BATCH = 'bootprompt.compile.approve';

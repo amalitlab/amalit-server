@@ -18,7 +18,6 @@ import { startDesiredWorker, startDesiredWorkers, START_FAILING_EVENT_TYPE } fro
 import { loadHostDesiredState } from './desiredState.js';
 import { ensureAgentTeamHost, joinHostForKey } from '../../test/agentTeamHost.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 vi.mock('./desiredState.js', async (orig) => {
   const m = await orig<typeof import('./desiredState.js')>();

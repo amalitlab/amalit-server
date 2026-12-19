@@ -2,7 +2,7 @@
  * #3774 — uninstallApp / reinstallApp (cor:dmo:050:21; Holger R1-R3, 2026-11-09). Acceptance A1-A7 of the gate.
  * Each pin is red on main: no operation sets or clears `App.uninstalledAt`.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -11,8 +11,6 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { evaluateDarkWorkers } from '../../../../team/lib/agentTasks/darkWorker.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as any;
 const ctx = (userId?: string, roles: Context['roles'] = ['READER']): Context => ({ db, userId, roles });

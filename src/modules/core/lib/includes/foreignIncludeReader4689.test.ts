@@ -3,7 +3,7 @@
  * under the reader's own read access, and an EXECUTED run reads as its run principal, judged as adoption judges a
  * partial (readable by the principal, plaintext, same organization). Anything else is the one notice.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../../../platform/test/appWithKey.js';
@@ -13,8 +13,6 @@ import { resolvers, type Context } from '../../../../composition/api/graphql/sch
 import { sessionKeyCache } from '../sessionKeyCache.js';
 import { generateDataKey } from '../../../../shared/lib/crypto.js';
 import { encryptNodeFields } from '../nodeCrypto.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const READABLE = 'READABLE-FOREIGN-TEXT';
 const OTHER_ORG = 'OTHER-ORG-TEXT';
