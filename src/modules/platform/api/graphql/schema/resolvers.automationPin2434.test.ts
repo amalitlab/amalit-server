@@ -11,7 +11,6 @@ import { automationPinQueries, automationPinMutations } from './resolvers.automa
 
 const gate = vi.hoisted(() => ({ armed: false, captured: false, late: false, callerReads: 0 }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 // The caller's reach can change between the capture and the later memory check: once armed, a direct caller loses
 // read access the moment the capture returns. A run principal's reach is untouched.
 vi.mock('../../../lib/automation/pins.js', async importOriginal => {

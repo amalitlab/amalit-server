@@ -74,7 +74,7 @@ export function buildAuthRateAdmission(db: PrismaClient, { protocol, credential,
       // src/lib/rateLimit/config.ts; the live limits are the policy rows and can be tuned). A NAT-heavy client can
       // exhaust interactive-login capacity. Ada accepted that rollout risk in team chat (#128137); that is not a
       // ruling to activate ENFORCING. LOG_ONLY first; policy tuning is separate.
-      // Contract and risk evidence: https://hadronmemory.com/app/u/hrn:node:hadronmemory.com:hadron-server:ops:auth-rate-admission-419
+      // Contract and risk evidence: hrn:node:hadronmemory.com:hadron-server:ops:auth-rate-admission-419
       await admitRate(db, 'CREDENTIALS', await authRateIdentity(req, db, credential));
     } catch (error) {
       if (error instanceof RateLimited) refusal = error;
@@ -95,7 +95,7 @@ export function buildAuthRateAdmission(db: PrismaClient, { protocol, credential,
     // refuses fail-closed classes in BOTH modes, even LOG_ONLY, without a cached mode. CREDENTIALS
     // therefore returns RATE_LIMITED with Retry-After set to the CREDENTIALS class window (seed
     // DEFAULTS.CREDENTIALS.windowSeconds) during that outage; LOG_ONLY is no availability promise.
-    // Accepted outage semantics: https://hadronmemory.com/app/u/hrn:node:hadronmemory.com:hadron-server:ops:auth-rate-admission-419
+    // Accepted outage semantics: hrn:node:hadronmemory.com:hadron-server:ops:auth-rate-admission-419
     const retryAfterSeconds = refusal.extensions.retryAfterSeconds;
     if (typeof retryAfterSeconds !== 'number' || !Number.isSafeInteger(retryAfterSeconds) || retryAfterSeconds <= 0) {
       // #4677 (item 2): the core always supplies a positive integer. Anything else is a defect, refused loudly

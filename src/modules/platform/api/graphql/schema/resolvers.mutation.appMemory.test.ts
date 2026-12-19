@@ -5,7 +5,7 @@
  * create + attach paths, and the split auth model (app-class = org OWNER/ADMIN;
  * personal/private = App membership, caller owns).
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import {
   cleanDb,
@@ -19,14 +19,6 @@ import { getOrgReadableMemoryIds } from '../../../../core/lib/auth/orgReadableMe
 import { canReadMemory } from '../../../../core/mcp/access-control.js';
 import { getAppMemoryAccess, getAppMemoryCandidates } from '../../../lib/auth/appIdFold.js';
 import { requireMemoryWriteAccess, getAccessibleMemoryIds } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-
-// Prevent git writes (createMemoryInApp creates a root node).
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 const createMemoryInApp = resolvers.Mutation.createMemoryInApp as (
   _: unknown,

@@ -2,12 +2,11 @@
  * #2646 (cor:agt:050:02, "What a clone does", Decided, ruling 0010): a clone is a create with its fields filled in from
  * the source, in the source's App, linked to it (`clonedFrom`, `clones`); an ended task never reopens.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as any;
 const F = (resolvers as any).AgentTask as any;

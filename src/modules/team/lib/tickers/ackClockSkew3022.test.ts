@@ -1,5 +1,5 @@
 /** #3022: a signed wake's issue clock may lead the acknowledgement clock by up to 60 seconds. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -12,8 +12,6 @@ import { ensureChannelWithRoot } from '../../../platform/lib/channels.js';
 import { appendChatMessage } from '../../../platform/lib/chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../../core/lib/nodeCrypto.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 // Explicit clocks avoid sleeps and cross-midnight budget changes. These are real
 // HMAC proofs and real PostgreSQL writes; no receipt, transaction or budget is mocked.

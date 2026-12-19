@@ -8,8 +8,6 @@ import * as effectiveMemory from '../../../platform/lib/effectiveSystemMemory.js
 import { canReadMemory } from '../../../core/mcp/access-control.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { RegisterData } from '../actionRegister/lookup.js';
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 afterEach(() => vi.restoreAllMocks());
 it('pins the task final fetch to the authorized memory across a real move', async () => {
   const f = await tickFixture2733();

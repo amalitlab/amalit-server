@@ -3,7 +3,7 @@
  * licensed in the App, read-only, not only the first-installed one (cor:acl:010:01, Vera 6319156558). Nothing else
  * widens: no write, no item memories, no App-key reach (#3233 adds the run-only App fold), no unlicensed or uninstalled Agent.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../test/appWithKey.js';
@@ -13,8 +13,6 @@ import { canReadMemory, canWriteToMemory } from '../../core/mcp/access-control.j
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { getAccessibleMemoryIds } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { systemMemoryReadGrants } from '../lib/auth/systemMemoryRead.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 type User = { id: string };

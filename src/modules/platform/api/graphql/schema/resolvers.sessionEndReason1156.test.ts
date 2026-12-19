@@ -12,8 +12,6 @@ import { endSessionFirstWins } from './resolvers.mutation.session.js';
 import { runSessionReaper } from '../../../jobs/reapSessions.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn() }));
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 const S = (resolvers as any).Session;

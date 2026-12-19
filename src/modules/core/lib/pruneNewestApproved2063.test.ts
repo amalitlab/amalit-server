@@ -7,7 +7,6 @@ import { revisionsExemptFromPruning } from './nodeRevisionSnapshot.js';
 import { resolveNodeContent, BROKEN_INCLUDE_NOTICE } from './includes/resolveNodeContent.js';
 import { newestApprovedRevisionOf } from './nodeApproval.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 let userId: string;
 let memoryId: string;
 const ctx = (): Context => ({ db, userId, roles: [] });

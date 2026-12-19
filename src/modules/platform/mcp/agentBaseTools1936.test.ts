@@ -17,7 +17,7 @@
  * ambiguous legacy alias) is what the tool must say too, exactly as written.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAgentOrgGrant } from '../../../shared/test/helpers.js';
@@ -26,13 +26,6 @@ import { resolvers, type Context } from '../../../composition/api/graphql/schema
 import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
 import { formatGraphQLError } from '../../../composition/api/graphql/formatError.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 const graphql = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
 const ctxOf = (userId: string): Context => ({ db, userId, roles: ['READER'] });

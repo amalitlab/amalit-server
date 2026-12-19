@@ -28,9 +28,6 @@ import { sessionKeyCache } from '../lib/sessionKeyCache.js';
 import { revisionStateHashRefreshMarker } from '../lib/nodeRevisionSnapshot.js';
 import * as embeddingEnqueue from '../services/embedding/enqueue.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn(async () => undefined),
-}));
 vi.mock('../../../shared/lib/bus/index.js', () => ({
   getBusClient: vi.fn(async () => null),
 }));
