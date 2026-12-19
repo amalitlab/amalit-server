@@ -4,7 +4,7 @@
  * Both refusals keep their code and exact message (cor:dmo:060:01), and a refused move moves nothing.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { Prisma } from '@prisma/client';
+import type { Prisma } from '../../../generated/prisma/index.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
