@@ -198,7 +198,7 @@ describe('startSession — coding provenance + agentRef (#928)', () => {
       {
         input: {
           id: generateId(),
-          repo: 'hadron-memory/hadron-cli',
+          repo: 'amalitlab/hadron-cli',
           branch: 'main',
           transcriptPath: '/Users/x/.claude/projects/p/session.jsonl',
           host: 'mbp-holger',

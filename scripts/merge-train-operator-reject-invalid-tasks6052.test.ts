@@ -13,7 +13,7 @@
 // @ts-expect-error — plain .mjs script, no type declarations by design
 import * as reject from './merge-train-operator-reject-invalid-tasks.mjs';
 
-const REPO = 'hadron-memory/hadron-server';
+const REPO = 'amalitlab/hadron-server';
 const HEAD = '7e25dab02fbdcac6f207b2cc62ea6ea45ea46581';
 const COMMENT_URL = `https://github.com/${REPO}/pull/5999#issuecomment-1`;
 

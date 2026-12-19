@@ -3,7 +3,7 @@ import { requireInstructedAct } from '../../../lib/auth/instructedAct.js';
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { managesApp, lockAppManagerMemberships } from '../../../lib/auth/appManagement.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
-import { appendCredentialInstructionEvent, type CredentialAct } from '../../../../proj/lib/agentTasks/events.js';
+import { appendCredentialInstructionEvent, type CredentialAct } from '../../../lib/agentTasks/events.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { currentActor, currentActorAmbiguity } from '../../../../../shared/lib/requestActor.js';

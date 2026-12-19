@@ -34,11 +34,11 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { emitNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
 import { stampEmbeddingObligation } from '../../../core/services/embedding/obligation.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
-import { appendAvailabilityEvent, PLATFORM_ACTOR, type EventActor } from '../../../proj/lib/agentTasks/events.js';
+import { appendAvailabilityEvent, PLATFORM_ACTOR, type EventActor } from '../../../platform/lib/agentTasks/events.js';
 import { loadAvailabilityByFamily, recordInEffect } from '../../../proj/lib/agentTasks/availability.js';
 import { HOST_LAPSE_CHECK_INS_DEFAULT } from '../agentTasks/hosts.js';
 import { lockWorkersForAssignment } from '../../../platform/lib/agentTasks/workerLock.js';
-import { hasUnstorableJsonText } from '../../../proj/lib/agentTasks/references.js';
+import { hasUnstorableJsonText } from '../../../platform/lib/agentTasks/references.js';
 import { resolveNodeRef } from '../../../core/lib/entityRef/nodeRef.js';
 import { hostReportTimeoutMinutes } from '../hostOperations/settle.js';
 import {
