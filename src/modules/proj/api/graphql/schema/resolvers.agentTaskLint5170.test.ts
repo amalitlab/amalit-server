@@ -13,8 +13,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import * as embedding from '../../../../core/lib/embedding/index.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 vi.mock('../../../../core/lib/embedding/index.js', async (orig) => {
   const real = await orig<typeof import('../../../../core/lib/embedding/index.js')>();
   return { ...real, getEmbeddingClient: vi.fn(real.getEmbeddingClient) };

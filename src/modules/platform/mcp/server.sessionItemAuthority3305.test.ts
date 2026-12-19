@@ -13,7 +13,6 @@ import { getAccessibleMemoryIds } from '../../core/api/graphql/schema/resolvers.
 import { independentUserItemAccess } from '../../core/lib/auth/independentUserItemAccess.js';
 import type { RunToolContext } from '../lib/runner/tools/types.js';
 import { testRunAgentId } from '../test/runAgent.js';
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const mutationResolvers = resolvers.Mutation as any;
 const queryResolvers = resolvers.Query as any;
 const LOC = 'docs:entry';

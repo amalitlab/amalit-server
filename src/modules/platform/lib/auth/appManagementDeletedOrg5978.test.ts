@@ -12,7 +12,7 @@
  * management (pinned too). Holger's ruling QCI (rec A = this fix) is open; only the member-arm pins change if he rules
  * otherwise.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -22,8 +22,6 @@ import { installMemoryAudience } from './installMemory.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { loadViewerManages } from '../../api/graphql/schema/resolvers.appViewerManages.js';
 import { resolveGrantManager } from '../../api/graphql/schema/resolvers.grantManage.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as any;
 const A = (resolvers as any).App;

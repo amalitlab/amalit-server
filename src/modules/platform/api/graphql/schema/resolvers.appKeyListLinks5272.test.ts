@@ -7,7 +7,7 @@
  * a key only while it holds the `grant:read` scope; a link alone lists nothing. `linked` below is linked AND granted (alice
  * gives the grant), `attachedOnly` is linked with no grant.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -19,10 +19,6 @@ import type { AuthContext } from '../../../../auth/middleware/auth.js';
 import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../lib/grants/grantFixtures3668.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 import { grantReadReachFor } from '../../../lib/grants/readGrant.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 // The two resolvers under test, reached through ONE explicit cast seam to a small typed shape: it gives these pins typed call
 // sites and results. It is NOT compared against the resolver map (the cast goes through `unknown`), so a renamed resolver

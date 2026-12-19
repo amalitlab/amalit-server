@@ -3,7 +3,7 @@
  * (cor:dmo:110:16): even after losing all access to the memory, revealing
  * nothing else about it, with replies keeping their stub.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -13,10 +13,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
 import { isCiphertext, parseDataKey } from '../../../../../shared/lib/crypto.js';
 import { encryptNodeFieldsWithKey } from '../../../lib/nodeCrypto.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 let admin: { id: string };
 let writer: { id: string };

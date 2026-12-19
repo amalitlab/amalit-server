@@ -61,9 +61,13 @@ import {
 } from './email.js';
 import { requireSignupBotCheck } from './turnstile.js';
 import { isServerLocalPath } from './server-local-path.js';
-import { SIGNIN_PROMPT_TEMPLATE } from './signin-prompt.template.js';
-import { isGoogleConfigured } from './google.js';
-import { isAppleConfigured } from './apple.js';
+import { SIGNIN_PROMPT_EMAIL_FALLBACK, SIGNIN_PROMPT_TEMPLATE } from './signin-prompt.template.js';
+import {
+  DEFAULT_SIGN_IN_ORDER,
+  SIGN_IN_PROVIDER_LABELS,
+  defaultLoginProvider,
+  isSignInProviderConfigured,
+} from './signInProviders.js';
 import { redirectAnchor } from './redirectAnchor.js';
 import { isLoopbackRedirect } from './loopbackRedirect.js';
 import { isLiveOAuthClient, oauthClientExpiresAt } from '../lib/oauthClientLifetime.js';
@@ -1013,7 +1017,8 @@ function isValidCodeChallenge(v: string): boolean {
  * Validation order (load-bearing):
  *   1. `client_id` + `redirect_uri` — pre-redirect 400 if invalid.
  *   2. Login-provider validation, then sign-in check — Option-C bounce to
- *      /auth/github (default) or /auth/google with return_to.
+ *      /auth/<provider> with return_to; the provider named, else (#7191) the
+ *      first configured of GitHub, Google, Apple, else the email page.
  *   3. Other param shape — post-client-validated → redirect with
  *      `?error=invalid_request|invalid_scope`.
  *   4. Happy path — issue CSRF token + render consent HTML.
@@ -1051,12 +1056,16 @@ function buildHandleAuthorizeGet(
     }
 
     // The CLI can select which first-party identity provider performs the
-    // browser sign-in. Omission remains GitHub for compatibility with older
-    // CLI versions and bookmarked authorize URLs. This is deliberately an
-    // allow-list: never interpolate an arbitrary query value into an auth
-    // route. Validate it after the registered redirect URI so malformed
-    // requests can use the standard OAuth error redirect safely.
-    const loginProvider = q.login_provider === undefined ? 'github' : q.login_provider;
+    // browser sign-in. Omission (older CLI versions, bookmarked authorize URLs,
+    // MCP connectors) picks the first CONFIGURED provider in the order GitHub,
+    // Google, Apple, else email (#7191): GitHub where it is configured, as
+    // before, and never a provider whose route answers 503. A provider the
+    // request names is kept as named, configured or not, so an unconfigured one
+    // is refused by its own route (503), never swapped for another. This is
+    // deliberately an allow-list: never interpolate an arbitrary query value
+    // into an auth route. Validate it after the registered redirect URI so
+    // malformed requests can use the standard OAuth error redirect safely.
+    const loginProvider = q.login_provider === undefined ? defaultLoginProvider() : q.login_provider;
     if (typeof loginProvider !== 'string' || !LOGIN_PROVIDERS.has(loginProvider)) {
       redirectWithOAuthError(res, redirectUri, 'invalid_request', state);
       return;
@@ -1065,6 +1074,50 @@ function buildHandleAuthorizeGet(
     // 2. Sign-in check. Not signed in → Option-C bounce.
     const userId = await getUserIdFromCookie(req);
     if (!userId) {
+      // #168 (Holger's scoped (b) ruling): an MCP connector flow that did not
+      // pick a provider gets an explanatory page instead of a silent bounce.
+      // EXACT string equality on both conditions: `login_provider` omitted
+      // (so the CLI's explicit/default flows stay one-click) and `resource`
+      // === `${origin}/mcp` (no normalizing, case-folding or prefix match).
+      // `getServerOrigin` null means no trustworthy origin: never prompt.
+      if (q.login_provider === undefined && typeof q.resource === 'string') {
+        const origin = getServerOrigin(req);
+        if (origin !== null && q.resource === `${origin}/mcp`) {
+          const returnTo = encodeURIComponent(req.originalUrl);
+          // Fixed local path + the original query: never derived from the
+          // request target's origin (an absolute-form request line).
+          const emailUrl = `/oauth/authorize${req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '?'}&login_provider=email`;
+          // #2844: the other first-party providers, offered only when the
+          // deployment can actually serve them (`/auth/<provider>` answers 503
+          // otherwise). The main button is the default (#7191), so it is left
+          // out here. Same `return_to` as the main button; the href is a fixed
+          // local path plus the encoded original URL, escaped here because
+          // `providerLinks` is a pre-rendered fragment.
+          const providerLinks = DEFAULT_SIGN_IN_ORDER
+            // #7190: the shared check, the one /capabilities reports.
+            .filter((id) => id !== loginProvider && isSignInProviderConfigured(id))
+            .map((id) => `<a class="button" href="${escapeHtml(`/auth/${id}?return_to=${returnTo}`)}">Continue with ${SIGN_IN_PROVIDER_LABELS[id]}</a>`)
+            .join('\n    ');
+          // #7191: with no provider configured, the default and so the main
+          // button is email, and the "Use email instead" line is left out.
+          const isEmail = loginProvider === 'email';
+          res.type('html').send(
+            renderTemplate(
+              SIGNIN_PROMPT_TEMPLATE
+                .replace('{{providerLinks}}', () => providerLinks)
+                .replace('{{emailFallback}}', isEmail ? '' : SIGNIN_PROMPT_EMAIL_FALLBACK),
+              {
+                clientName,
+                redirectAnchor: redirectAnchor(redirectUri),
+                signInLabel: isEmail ? 'email' : SIGN_IN_PROVIDER_LABELS[loginProvider as keyof typeof SIGN_IN_PROVIDER_LABELS],
+                signInUrl: isEmail ? emailUrl : `/auth/${loginProvider}?return_to=${returnTo}`,
+                emailUrl,
+              },
+            ),
+          );
+          return;
+        }
+      }
       // #804: the email leg has no provider to redirect to — render the
       // server-hosted email-entry page instead. Its form POSTs the address
       // to /oauth/authorize/email (CSRF-protected, same double-submit
@@ -1082,40 +1135,6 @@ function buildHandleAuthorizeGet(
           }),
         );
         return;
-      }
-      // #168 (Holger's scoped (b) ruling): an MCP connector flow that did not
-      // pick a provider gets an explanatory page instead of a silent bounce.
-      // EXACT string equality on both conditions: `login_provider` omitted
-      // (so the CLI's explicit/default flows stay one-click) and `resource`
-      // === `${origin}/mcp` (no normalizing, case-folding or prefix match).
-      // `getServerOrigin` null means no trustworthy origin: never prompt.
-      if (q.login_provider === undefined && typeof q.resource === 'string') {
-        const origin = getServerOrigin(req);
-        if (origin !== null && q.resource === `${origin}/mcp`) {
-          const returnTo = encodeURIComponent(req.originalUrl);
-          // #2844: the other first-party providers, offered only when the
-          // deployment can actually serve them (`/auth/google` and `/auth/apple`
-          // answer 503 otherwise). Same `return_to` as the GitHub link; the href
-          // is a fixed local path plus the encoded original URL, escaped here
-          // because `providerLinks` is the one pre-rendered fragment.
-          const providerLinks = [
-            ...(isGoogleConfigured() ? [['google', 'Google']] : []),
-            ...(isAppleConfigured() ? [['apple', 'Apple']] : []),
-          ]
-            .map(([id, label]) => `<a class="button" href="${escapeHtml(`/auth/${id}?return_to=${returnTo}`)}">Continue with ${label}</a>`)
-            .join('\n    ');
-          res.type('html').send(
-            renderTemplate(SIGNIN_PROMPT_TEMPLATE.replace('{{providerLinks}}', providerLinks), {
-              clientName,
-              redirectAnchor: redirectAnchor(redirectUri),
-              signInUrl: `/auth/${loginProvider}?return_to=${returnTo}`,
-              // Fixed local path + the original query: never derived from the
-              // request target's origin (an absolute-form request line).
-              emailUrl: `/oauth/authorize${req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '?'}&login_provider=email`,
-            }),
-          );
-          return;
-        }
       }
       // req.originalUrl is the path + query that hit Express
       // (e.g., `/oauth/authorize?client_id=…&state=…`). The

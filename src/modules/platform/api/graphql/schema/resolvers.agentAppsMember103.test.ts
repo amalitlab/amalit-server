@@ -5,13 +5,11 @@
  * CURRENT owner-role member keep it; a stranger and an impersonated caller get none; organization-owned Apps are unchanged.
  * Scoped to the two Agent resolvers: `filterReadableAppRows` keeps admitting a member of any role for its other callers.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const A = (resolvers as any).Agent;
 const Org = (resolvers as any).Organization;

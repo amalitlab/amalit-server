@@ -6,7 +6,7 @@
  *
  * Each pin has a same-tenant control that must keep reading.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -23,10 +23,6 @@ import { findOrCreateAppClassMemory, locateAppClassMemory } from './chat-scope.j
 import { appScopeMemoryIds } from '../../../../core/lib/scopes.js';
 import { ownAppMemoryIds } from '../../../lib/appOwnMemory.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;

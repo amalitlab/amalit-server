@@ -5,7 +5,7 @@
  * carrying no user id or ref; the log write gate answers before the assignee is resolved; the `questions(assigneeRef:)`
  * filter refuses a bare handle.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -13,8 +13,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let admin: { id: string }; let writer: { id: string }; let decider: { id: string }; let stranger: { id: string };
 let outsider: { id: string }; let gone: { id: string }; let memory: { id: string }; let logId: string;
