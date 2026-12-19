@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import {
   clearOwnerRootHandlers,
+  OwnerRootHookOrderError,
   OwnerRootHookUnregisteredError,
   ownerRootHandlerNames,
   registerOwnerRootRenamedHandler,
@@ -35,6 +36,40 @@ describe('with no handler registered', () => {
     clearOwnerRootHandlers();
     registerOwnerRootRenamedHandler('platform', async () => {});
     await expect(runUsersMerged(tx, merged)).rejects.toBeInstanceOf(OwnerRootHookUnregisteredError);
+  });
+});
+
+// #7237 (Blind F1 of #7221): a platform handler that runs before core's would rewrite Agents and Apps under a memory
+// that has not moved, and `run()` otherwise only checks that core is registered, not where.
+describe('core runs first', () => {
+  it('a rename whose platform handler was registered before core is refused, and no handler runs', async () => {
+    const calls: string[] = [];
+    registerOwnerRootRenamedHandler('platform', async () => { calls.push('platform'); });
+    registerOwnerRootRenamedHandler('core', async () => { calls.push('core'); });
+    await expect(runOwnerRootRenamed(tx, renamed)).rejects.toBeInstanceOf(OwnerRootHookOrderError);
+    expect(calls).toEqual([]);
+  });
+  it('a merge whose platform handler was registered before core is refused, and no handler runs', async () => {
+    const calls: string[] = [];
+    registerUsersMergedHandler('platform', async () => { calls.push('platform'); });
+    registerUsersMergedHandler('core', async () => { calls.push('core'); });
+    await expect(runUsersMerged(tx, merged)).rejects.toBeInstanceOf(OwnerRootHookOrderError);
+    expect(calls).toEqual([]);
+  });
+  it('control: core registered first, then platform, runs in that order', async () => {
+    const calls: string[] = [];
+    registerOwnerRootRenamedHandler('core', async () => { calls.push('core'); });
+    registerOwnerRootRenamedHandler('platform', async () => { calls.push('platform'); });
+    await runOwnerRootRenamed(tx, renamed);
+    expect(calls).toEqual(['core', 'platform']);
+  });
+  it('re-registering core keeps its place, so it still runs first', async () => {
+    const calls: string[] = [];
+    registerUsersMergedHandler('core', async () => { calls.push('core, old'); });
+    registerUsersMergedHandler('platform', async () => { calls.push('platform'); });
+    registerUsersMergedHandler('core', async () => { calls.push('core, new'); });
+    await runUsersMerged(tx, merged);
+    expect(calls).toEqual(['core, new', 'platform']);
   });
 });
 
