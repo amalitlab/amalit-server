@@ -16,7 +16,6 @@ import { withReadableApp } from '../../../../proj/api/graphql/schema/resolvers.a
 import { listUsageAccounts, MAX_LISTED_ACCOUNTS } from '../../../lib/accountUsage/list.js';
 import { testRunAgentId } from '../../../../platform/test/runAgent.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const Q = resolvers.Query as any;

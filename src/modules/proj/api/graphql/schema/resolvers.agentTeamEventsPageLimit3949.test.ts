@@ -5,16 +5,13 @@ import { settledTeamEventQueries, useTeamEventHorizonTimeout } from '../../../..
  * (Victor's FIT): the Page field's size has a floor of 1 (0 or less reads one); hasMore: true always carries a non-null
  * nextCursor. Pagination only: no gate or filter change; the legacy agentTeamEvents(limit: 0) list stays [].
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 useTeamEventHorizonTimeout(); // #4316: this file waits on the horizon; its own 30 s timeout, not an import side effect.
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const Q = settledTeamEventQueries(resolvers.Query, db) as any;
 const T0 = Date.UTC(2026, 10, 1);

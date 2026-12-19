@@ -46,6 +46,11 @@ export interface NodeSqlFilter {
    * rows in other memories are untouched. Their ids are also in the statement's memory scope.
    */
   branches?: ReadonlyArray<{ memoryId: string; prefixes: readonly string[] }>;
+  /**
+   * #1885 (cor:dmo:050:14): the nodes an effective memory leaves out of its bases (`EffectiveScope.excludeNodeIds`).
+   * Applied in the statement, as the branch arm is: before ranking, paging, totals and the vector limit.
+   */
+  excludeNodeIds?: readonly string[];
   nodeType?: string | null;
   /** #3113 — an explicit, already validated list (`checkNodeTypesFilter`): `node_type = ANY(list)`. Never set together with `nodeType`. */
   nodeTypes?: string[] | null;

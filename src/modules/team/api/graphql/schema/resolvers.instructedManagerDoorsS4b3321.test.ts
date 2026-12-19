@@ -7,7 +7,7 @@
  * only (cor:agt:050:11); a refusal, a no-op, a direct person and a worker admitted on its own arm write none. An
  * admitted instructed manager-scope wake read writes one record per call.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -19,7 +19,6 @@ import { APP_KEY_PREFIX, hashAppKey } from '../../../../auth/middleware/auth.js'
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 let f: any;

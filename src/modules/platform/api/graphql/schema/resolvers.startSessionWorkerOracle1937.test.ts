@@ -29,9 +29,6 @@ import { LAUNCH_GRANT_PREFIX } from '../../../../team/lib/hostOperations/launch.
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { joinHostForKey } from '../../../../team/test/agentTeamHost.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
-
 const M = resolvers.Mutation as any;
 const ctx = (userId?: string, appId?: string): Context => ({ db, userId, appId, roles: ['READER'] }) as Context;
 

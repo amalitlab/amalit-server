@@ -20,7 +20,6 @@ import { pageArgs } from '../../../../core/api/graphql/schema/resolvers.helpers.
 import { hadronListEstimator } from '../../../../../composition/api/graphql/admissionComplexity.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { ensureProjectZero } from '../../../lib/agentTasks/projectZero.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let appId: string; let otherAppId: string; let userId: string; let outsiderId: string;
 const ctx = (): Context => ({ db, userId, roles: ['READER'] });

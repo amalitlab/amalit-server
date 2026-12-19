@@ -1,6 +1,6 @@
 /** #1353 — loss-safe compact attention, worker-owned reads and switchover. */
 import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
-import { drainNodeUsage } from '../../analytics/lib/usageRecorder.js';
+import { drainNodeUsage } from '../../../shared/lib/pendingUsageWrites.js';
 import { buildSchema, parse, validate } from 'graphql';
 import { readFileSync } from 'node:fs';
 import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
@@ -18,8 +18,6 @@ import type { AuthContext } from '../../auth/middleware/auth.js';
 import { resumableOwnWorkerIds } from './ownWorkerSessions.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 // #2138 §3.1: an own-session read of the team channel creates the row (lastCheckedAt) at seq 0, so "unread" is a position of 0.
 const seenSeq = async (workerId: string, channelId: string) =>
@@ -612,7 +610,12 @@ describe('worker session reads and mark-read (resolver level; was the MCP parity
   it('returns successful transcripts when the best-effort cursor write fails', async () => {
     await post('the transcript survives');
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const queryRaw = vi.spyOn(db, '$queryRaw').mockRejectedValue(new Error('cursor store unavailable'));
+    // The cursor store fails; the transcript read (raw statements on nodes since #7158) does not.
+    const realQueryRaw = db.$queryRaw.bind(db) as (...a: unknown[]) => Promise<unknown>;
+    const queryRaw = vi.spyOn(db, '$queryRaw').mockImplementation(((q: { sql?: string; strings?: readonly string[] }, ...v: unknown[]) =>
+      /\bFROM nodes\b/.test(q.sql ?? (q.strings ?? []).join('?'))
+        ? realQueryRaw(q, ...v)
+        : Promise.reject(new Error('cursor store unavailable'))) as never);
     try {
       const channelRead = await Q.channelMessages({}, { channelRef: channel.id, sinceSeq: 0 }, asSession(sessionId));
       expect(channelRead.items.map((m: any) => m.body)).toContain('the transcript survives');

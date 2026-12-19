@@ -3,15 +3,11 @@
  * authenticated, live, non-READER member of the target org on every arm, checked before any URN collision; reusing
  * an org-owned memory's URN also takes memory.create, the authority createMemory's org-shared reuse takes. Composes with the owner rule of #70.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const orgUrn = 'same-org-gate-78';
 const M = resolvers.Mutation as any;

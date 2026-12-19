@@ -7,17 +7,13 @@
  * can READ the memory: anyone else keeps the bare text, so the refusal never
  * tells a caller about a memory they cannot see.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { canReadMemory, canWriteToMemory, explainWriteRefusal } from './access-control.js';
 import { runAuthContext } from '../../auth/lib/auth/runPrincipal.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const BARE = 'Write access denied for this memory.';
 let org: { id: string };
