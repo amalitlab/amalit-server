@@ -19,6 +19,7 @@ import { beginUserMergeConsent, approveUserMergeConsent } from '../../../lib/use
 import {
   deleteUserAccount,
   SoleOrgOwnerError,
+  soleOrgOwnerScan,
 } from '../../../controller/operations/deleteUser.js';
 import { logOwnerLimitChanges, type OwnerLimitChange } from '../../../lib/ownerLimits/changes.js';
 import { runAfterCommit } from '../../../lib/runAfterCommit.js';
@@ -58,6 +59,13 @@ import {
   deliverConfirmationRefusal,
   type ConfirmationContext,
 } from '../../../lib/actConfirmation/requests.js';
+
+/** The sole-owner block as the API answers it: every organization that needs another owner first, in one answer. */
+function soleOrgOwnerRefusal(error: SoleOrgOwnerError): GraphQLError {
+  return new GraphQLError(error.message, {
+    extensions: { code: 'SOLE_ORG_OWNER', organizations: error.organizations.map((o) => ({ id: o.id, name: o.name })) },
+  });
+}
 
 /**
  * #2822 (QIG = A): the `organizations.urn` unique is a second holder of an org root besides the principal pool: an org
@@ -319,9 +327,18 @@ export const orgMutations = {
       const cctx = ctx as AuthRequest & ConfirmationContext;
       if (actConfirmationEnabled() && !cctx.actConfirmation) {
         const actorId = ctx.userId;
-        deliverConfirmationRefusal(await withAuthorizedTx(ctx, [{ kind: 'user', id: targetUserId }],
+        const staged = await withAuthorizedTx(ctx, [{ kind: 'user', id: targetUserId }],
           async (txCtx) => { if (txCtx.userId !== actorId) throw forbidden(); },
-          async (tx, txCtx) => (await confirmActOrStage(tx, txCtx, 'ACCOUNT_DELETE', terms)) ?? true));
+          async (tx, txCtx) => {
+            // #7225: the sole-owner block is told before any passkey prompt; the deletion judges it again under its locks.
+            const { blockers } = await soleOrgOwnerScan(tx, targetUserId);
+            if (blockers.length > 0) throw soleOrgOwnerRefusal(new SoleOrgOwnerError(blockers));
+            return confirmActOrStage(tx, txCtx, 'ACCOUNT_DELETE', terms);
+          });
+        // With the gate on and no completion in the context, staging always refuses. Anything else fails closed: this
+        // branch never reaches the deletion below (#7225 BLIND P2-3).
+        throw staged instanceof GraphQLError ? staged
+          : new GraphQLError('The deletion could not be staged for confirmation.', { extensions: { code: 'INTERNAL_SERVER_ERROR' } });
       }
       try {
         await deleteUserAccount(ctx.db, {
@@ -329,14 +346,7 @@ export const orgMutations = {
           ...(cctx.actConfirmation ? { confirm: async (tx: Prisma.TransactionClient) => { await confirmActOrStage(tx, cctx, 'ACCOUNT_DELETE', terms); } } : {}),
         });
       } catch (error) {
-        if (error instanceof SoleOrgOwnerError) {
-          throw new GraphQLError(error.message, {
-            extensions: {
-              code: 'SOLE_ORG_OWNER',
-              organizations: error.organizations.map((o) => ({ id: o.id, name: o.name })),
-            },
-          });
-        }
+        if (error instanceof SoleOrgOwnerError) throw soleOrgOwnerRefusal(error);
         throw error;
       }
       return true;

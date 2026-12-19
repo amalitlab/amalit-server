@@ -16,7 +16,8 @@
  * commit together or not at all, after every gate of the door has been judged again.
  *
  * Refused with nothing staged: a caller that is not a person acting as themselves (a worker session, an App key, a run, an
- * impersonation), and a person with no registered passkey (PASSKEY_REGISTRATION_REQUIRED; QLG = C). With either passkey
+ * impersonation), a person with no registered passkey (PASSKEY_REGISTRATION_REQUIRED; QLG = C), and a person whose every
+ * live passkey is still in its first-passkey window (PASSKEY_COOLING_OFF, with `windowEndsAt`). With either passkey
  * switch off the gate is not there: the three acts behave as before this change (spec check item 8).
  */
 import { randomBytes } from 'node:crypto';
@@ -129,9 +130,16 @@ export async function confirmActOrStage(
   }
   if (ctx.appKeyId || ctx.appId) throw confirmationRequired();
   const requester = await requirePersonAsThemselves({ ...ctx, db: tx } as unknown as PersonGateContext, () => confirmationRequired());
-  const [{ n }] = await tx.$queryRaw<Array<{ n: bigint }>>`SELECT count(*) AS n FROM passkey_credentials
+  // A live passkey is usable unless its first-passkey window is still open: the completion's own test, on the same
+  // clock. With none usable, refuse here with nothing staged and say when the earliest window ends (#7225 BLIND P2-1).
+  const [{ n, usable, ends }] = await tx.$queryRaw<Array<{ n: bigint; usable: bigint; ends: Date | null }>>`
+    SELECT count(*) AS n,
+      count(*) FILTER (WHERE NOT (window_outcome IS NULL AND window_ends_at IS NOT NULL AND window_ends_at > hadron_signing_now())) AS usable,
+      min(window_ends_at) FILTER (WHERE window_outcome IS NULL AND window_ends_at > hadron_signing_now()) AS ends
+    FROM passkey_credentials
     WHERE owner_id = ${requester} AND revoked_at IS NULL AND enrollment_rp_id = ${passkeyRpId()}`;
   if (Number(n) === 0) throw passkeyRegistrationRequired();
+  if (Number(usable) === 0 && ends) throw passkeyCoolingOff(ends);
   // The requester's own cap, counted under a per-requester lock so two stagings cannot both pass it. The lock is the
   // last the door takes (it follows every anchor and row lock of the door), and nothing else takes it.
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('hadron:act-confirmation'), hashtext(${requester}))`;

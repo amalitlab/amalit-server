@@ -28,6 +28,51 @@ export class SoleOrgOwnerError extends Error {
   }
 }
 
+/**
+ * The sole-owner block of an account's deletion, read in the caller's transaction: every live organization where the
+ * person is the only OWNER among other members (`blockers`), and those where they are the only member at all, which die
+ * with the account (`soleMemberOrgIds`). #6560/#7225: staging the passkey confirmation judges it too, so a person is told
+ * before any passkey prompt; the deletion judges it again under its own locks.
+ */
+export async function soleOrgOwnerScan(tx: Prisma.TransactionClient, targetUserId: string) {
+  const memberships = await tx.orgMember.findMany({
+    where: { userId: targetUserId, deletedAt: null },
+    select: {
+      organizationId: true,
+      role: true,
+      organization: { select: { id: true, name: true, deletedAt: true } },
+    },
+  });
+  // Memberships in already-soft-deleted orgs never block and never
+  // re-delete the org — they just get the membership soft-delete below.
+  const liveMemberships = memberships.filter((m) => !m.organization.deletedAt);
+
+  const blockers: { id: string; name: string }[] = [];
+  const soleMemberOrgIds: string[] = [];
+  for (const m of liveMemberships) {
+    const otherMembers = await tx.orgMember.count({
+      where: { organizationId: m.organizationId, userId: { not: targetUserId }, deletedAt: null },
+    });
+    if (otherMembers === 0) {
+      // Only active member (any role) — the org dies with the account.
+      soleMemberOrgIds.push(m.organizationId);
+      continue;
+    }
+    if (m.role === 'OWNER') {
+      const otherOwners = await tx.orgMember.count({
+        where: {
+          organizationId: m.organizationId,
+          userId: { not: targetUserId },
+          role: 'OWNER',
+          deletedAt: null,
+        },
+      });
+      if (otherOwners === 0) blockers.push({ id: m.organization.id, name: m.organization.name });
+    }
+  }
+  return { blockers, soleMemberOrgIds };
+}
+
 export interface DeleteUserAccountArgs {
   /** The account being deleted (already resolved + authorized by the caller). */
   targetUserId: string;
@@ -248,41 +293,7 @@ async function runDeletionTxn(
       await authNeeds.use('beforePersonMemoriesErased')(tx, targetUserId);
 
       // ── 1. Org memberships ──────────────────────────────────────────
-      const memberships = await tx.orgMember.findMany({
-        where: { userId: targetUserId, deletedAt: null },
-        select: {
-          organizationId: true,
-          role: true,
-          organization: { select: { id: true, name: true, deletedAt: true } },
-        },
-      });
-      // Memberships in already-soft-deleted orgs never block and never
-      // re-delete the org — they just get the membership soft-delete below.
-      const liveMemberships = memberships.filter((m) => !m.organization.deletedAt);
-
-      const blockers: { id: string; name: string }[] = [];
-      const soleMemberOrgIds: string[] = [];
-      for (const m of liveMemberships) {
-        const otherMembers = await tx.orgMember.count({
-          where: { organizationId: m.organizationId, userId: { not: targetUserId }, deletedAt: null },
-        });
-        if (otherMembers === 0) {
-          // Only active member (any role) — the org dies with the account.
-          soleMemberOrgIds.push(m.organizationId);
-          continue;
-        }
-        if (m.role === 'OWNER') {
-          const otherOwners = await tx.orgMember.count({
-            where: {
-              organizationId: m.organizationId,
-              userId: { not: targetUserId },
-              role: 'OWNER',
-              deletedAt: null,
-            },
-          });
-          if (otherOwners === 0) blockers.push({ id: m.organization.id, name: m.organization.name });
-        }
-      }
+      const { blockers, soleMemberOrgIds } = await soleOrgOwnerScan(tx, targetUserId);
       // Collect ALL blockers before throwing so the portal can list every org
       // that needs an ownership transfer in one round trip. The throw rolls
       // the whole transaction back — NOTHING is deleted.
