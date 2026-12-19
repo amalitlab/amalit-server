@@ -10412,8 +10412,8 @@ const restTypeDefs = `#graphql
     (ids are unique), and the name form is at most one because a worker's name is unique per App,
     case-insensitively (workers_app_name_uniq, a functional unique on (app_id, lower(name)) that Prisma's schema
     cannot express — prisma/post-push.sql and migration 20260814130000); the name match itself is exact-case, so
-    a differently-cased selector selects nothing. Worker names are stored trimmed (the cast path trims a name
-    before storing it; there is no rename) and a non-empty selector is trimmed the same way, so an exact name
+    a differently-cased selector selects nothing. Worker names are stored trimmed (a cast and a rename both trim a name
+    before storing it) and a non-empty selector is trimmed the same way, so an exact name
     comparison always reaches a stored name. A null, empty or whitespace-only worker is treated as omitted — the
     full host list returns. An exact id match takes precedence over a name match, so a worker whose name equals
     another listed worker's id selects the id's row alone. A worker this host does not run — another host's, a
