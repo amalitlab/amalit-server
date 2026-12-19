@@ -4,7 +4,8 @@
  * session, a refused binding) gets no share at:
  *
  * - the write door, `requireMemoryWriteAccess` (every node write: createNode, updateNode, …), and
- * - the record read, `canReadMemoryRecord` (`Query.memory`).
+ * - the record read, `canReadMemoryRecord` (`Query.memory`), and
+ * - the shared-with-me list, `Query.memories(filter: { sharedWithMe: true })` (SECOND P2 on the private review).
  *
  * D1 (the spec FIT): each door asks `ctx.shareArmRefused` as well, so a context `userPrincipalOnly` narrowed (the binding
  * dropped, the refusal kept) does not take the share back. D2: the refusal answers exactly as for someone with no share,
@@ -18,6 +19,7 @@ import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
+import { runAuthContext } from '../../modules/auth/lib/auth/runPrincipal.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { canReadMemoryRecord, MEMORY_RECORD_GATE_SELECT, requireMemoryWriteAccess, userPrincipalOnly } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 
@@ -127,4 +129,26 @@ describe('hadron-internal#149 the write door and the record read refuse the shar
     await expect(requireMemoryWriteAccess(narrowed, shared.id)).rejects.toThrow();
     expect(await canReadMemoryRecord(narrowed, await recordRow())).toBe(false);
   });
+});
+
+describe('hadron-internal#149 the shared-with-me list refuses the share arm where the accessible set does', { timeout: CASE_TIMEOUT }, () => {
+  const listed = async (auth: AuthContext): Promise<string[]> =>
+    ((await Q.memories({}, { filter: { sharedWithMe: true } }, ctxOf(auth))) as { items: Array<{ id: string }> }).items.map((m) => m.id);
+  // Every shape refusedShareArm names: the four above, a run for the grantee and an App key carrying the grantee.
+  const everyRefused: ReadonlyArray<readonly [string, (roles: NonNullable<AuthContext['roles']>) => AuthContext]> = [
+    ...refused,
+    ['a run for the grantee', (roles) => ({ ...runAuthContext({ id: generateId(), appId: generateId(), userId: grantee, organizationId: orgId }), roles })],
+    ['an App key carrying the grantee', (roles) => userKey(grantee, { roles, appKeyId: generateId() })],
+  ];
+
+  it.each(holders)('%s grantee acting as themselves, or in a context the server builds for the person, lists the share (control)', async (_n, roles) => {
+    expect(await listed(userKey(grantee, { roles: [...roles] }))).toEqual([shared.id]);
+    expect(await listed({ userId: grantee, roles: [...roles] } as AuthContext)).toEqual([shared.id]);
+  });
+
+  for (const [holder, roles] of holders) {
+    it.each(everyRefused)(`%s (${holder}) lists no share`, async (_n, make) => {
+      expect(await listed(make([...roles]))).toEqual([]);
+    });
+  }
 });
