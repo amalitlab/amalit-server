@@ -19,7 +19,7 @@ const Q = resolvers.Query as any;
 let org: any, app: any, other: any, owner: any, member: any, outsider: any;
 const ctx = (userId: string = owner.id): Context => ({ db, userId, roles: ['READER'] });
 
-const X = 'https://github.com/hadron-memory/hadron-server/issues/1999';
+const X = 'https://github.com/amalitlab/hadron-server/issues/1999';
 
 const create = (input: Record<string, unknown>, userId: string = owner.id, appRef: string = app.id) =>
   M.createAgentTask({}, { input: { appRef, title: 'T', ...input } }, ctx(userId));

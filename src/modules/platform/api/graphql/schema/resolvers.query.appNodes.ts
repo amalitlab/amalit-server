@@ -18,7 +18,7 @@ import { escapePrismaLikePattern } from '../../../../core/lib/literalLocPrefix.j
 import { approvalStatePrismaWhere, type NodeApprovalState } from '../../../../core/lib/nodeApproval.js';
 import { COMMENT_NODE_TYPE } from '../../../../core/lib/comments/index.js';
 import { contentScopeWhere, effectiveContentScope } from '../../../../core/lib/comments/scope.js';
-import { edgeDisplayOrder } from '../../../../core/lib/edgeOrder.js';
+import { edgeDisplayOrder, outgoingEdgeRows } from '../../../../core/lib/edgeOrder.js';
 import { decryptNodesBatch } from '../../../../core/lib/nodeCrypto.js';
 import { nodesUsed, toNodeRefs } from '../../../../core/lib/nodeUse.js';
 import { markInherited, retainEffective } from '../../../lib/effectiveSystemMemory.js';
@@ -162,7 +162,7 @@ const ADMITTING_SOURCES: ReadonlySet<string> = new Set<AppMemorySourceKind>(['AG
 
 /** Everything a returned `appNodes` / `appNodesPage` row carries. */
 const APP_NODES_INCLUDE = {
-  outgoingEdges: { include: { target: true }, orderBy: edgeDisplayOrder() },
+  outgoingEdges: outgoingEdgeRows(),
   incomingEdges: { include: { source: true }, orderBy: edgeDisplayOrder() },
   memory: { select: { id: true, urn: true, name: true, organizationId: true } },
 } satisfies Prisma.NodeInclude;

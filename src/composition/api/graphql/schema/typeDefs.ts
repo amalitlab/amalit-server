@@ -1635,9 +1635,10 @@ const restTypeDefs = `#graphql
     "#1323 — current live revision. Creation is revision 1; each committed authoring change advances it. NodeRevision.revNo N is the retained snapshot of this node when revision N was current, before the edit that advanced it."
     revision: Int!
     """
-    hadron-server#6049 — this node's edge-set freshness marker: every committed write to its outgoing edges held in its own
-    memory advances it by one (an edge save, inline edges on a node write, derived include edges, a sync, a restore, a delete
-    or move that removes or rehomes one). Compare it with the marker an edge save returned (Edge.sourceEdgeSetSeq,
+    hadron-server#6049 — this node's edge-set freshness marker: every committed transaction that writes its outgoing edges
+    held in its own memory advances it by one, however many edges it wrote (an edge save, inline edges on a node write,
+    derived include edges, a sync, a restore, a delete or move that removes or rehomes one). A node hard-deleted and
+    re-created under the same id continues the count. Compare it with the marker an edge save returned (Edge.sourceEdgeSetSeq,
     EdgeRemoval.sourceEdgeSetSeq): a node read whose marker is at least as large includes that save. 0 before any recorded
     edge write. Not a revision: an edge-only write appends none and leaves revision unchanged
     (hrn:node:hadronmemory.com:specs:cor:dmo:060:04), and a revision restore never moves it back. An incoming edge never moves
@@ -1934,6 +1935,8 @@ const restTypeDefs = `#graphql
     share a priority, fall back to insertion order.
     """
     priority: Int!
+    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the machine-facing discriminator, a free string; relation unless a writer said otherwise. next is reserved for flow routing, which still routes on the name in this release."
+    type: String!
     data: JSON
     """
     The edge's OWN stored governed kind (#2124): null for an ordinary edge,
@@ -5352,7 +5355,7 @@ const restTypeDefs = `#graphql
     usesTasks: Boolean!
     "#2162 (hrn:node:hadronmemory.com:specs:cor:agt:050:27): when a task one of this Agent's workers had started finishes or is cancelled, and it holds no other started task, its host resets the worker's context (a shed: the binding and session stay), but only on a host that declares worker.reset-context. The setting is stored either way. When no host declares it, nothing is issued and the reset is recorded as failed at once (reason HOST_UNSUPPORTED). Default false. Set by whoever manages the Agent."
     resetContextAfterTask: Boolean!
-    "#5902 (hrn:node:hadronmemory.com:specs:cor:agt:050:09, D-2026-12-06 R4-R6): the 'edit any task' setting. When true, a worker bound to this Agent may edit (updateAgentTask) any task of the App it works in where this Agent is installed and licensed, under the owner's limits: an ended task refuses, a started task is not moved, source stays fixed. Editing only: it admits only title, description, tags and references; a call naming any other field (requirements, closeSessionWhenDone, endConditions, startBy, finishBy, finishWithChild, source, or for a non-assignee properties) is refused whole TASK_NOT_OWNER as with it off, and it never admits assign, reassign, cancel, park, make ready, priority or blockers. Read on the worker's own Agent only, never inherited through extendsAgentId. An edit only this setting admitted records task.edited with authority agent-property. Default false. Set by whoever manages the Agent, never under a worker session (AGENT_MANAGEMENT_WORKER_SESSION_REFUSED)."
+    "#5902 (hrn:node:hadronmemory.com:specs:cor:agt:050:09, D-2026-12-06 R4-R6): the 'edit any task' setting. When true, a worker bound to this Agent may edit (updateAgentTask) any task of the App it works in where this Agent is installed and licensed, under the owner's limits. It counts only when the Agent and the App belong to the same organization, or to the same person; in any other App it has no effect. Limits: an ended task refuses, a started task is not moved, source stays fixed. Editing only: it admits only title, description, tags and references; a call naming any other field (requirements, closeSessionWhenDone, endConditions, startBy, finishBy, finishWithChild, source, or for a non-assignee properties) is refused whole TASK_NOT_OWNER as with it off, and it never admits assign, reassign, cancel, park, make ready, priority or blockers. Read on the worker's own Agent only, never inherited through extendsAgentId. An edit only this setting admitted records task.edited with authority agent-property. Default false. Set by whoever manages the Agent, never under a worker session (AGENT_MANAGEMENT_WORKER_SESSION_REFUSED)."
     mayEditAnyTask: Boolean!
     "#4224 (S3 of #4229): how long this Agent's workers run. LONG_LIVED (default): a worker's process should always run. SHORT_LIVED: only while the worker is the assignee of a pending or started task, one waiting on its child tasks included. Read by hostDesiredState at each call; changing it moves no session or process by itself. #4223 (hrn:node:hadronmemory.com:specs:cor:agt:050:10, Proposed there): for a SHORT_LIVED Agent's worker a task's closeSessionWhenDone is not read; the worker is asked to end its session when the last pending or started task assigned to it finishes or is cancelled, never while another is open, and no context reset is requested (resetContextAfterTask is not read). A worker marked leave-alone keeps the ordinary rule. Set by whoever manages the Agent, like usesTasks."
     lifecycle: AgentLifecycle!
@@ -7723,6 +7726,8 @@ const restTypeDefs = `#graphql
     loc: String
     description: String
     isRunnable: Boolean
+    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the edge's type, a free string. Omit it for relation; next is reserved for flow routing, which nothing routes on yet. Trimmed; an empty string is BAD_USER_INPUT."
+    type: String
   }
 
   """
@@ -8354,6 +8359,95 @@ const restTypeDefs = `#graphql
     finishedAt
     status
     duration
+  }
+
+  # #603 (hrn:node:hadronmemory.com:specs:cor:api:120:02, Sorting): the fields the lists that take a sort argument can be
+  # ordered by. Each list has its OWN fixed set, below; a field is never free text. A field is in a set only when the list
+  # shows it to every caller who can read the list: a field some callers get as null is left out, because an order would
+  # tell them how its values compare.
+  # How a sort reads, for every list that takes one: sort is a list of { field, direction } pairs, first key first (later
+  # keys order the rows the earlier ones leave equal). Left out, null or empty it keeps the list's own order. direction is
+  # asc when left out. The same field twice is BAD_USER_INPUT. A missing value sorts LAST in both directions. The row's id
+  # always comes last, so the order is total and paging never drops or repeats a row. The whole list is sorted and then
+  # paged: sort changes no gate, no filter and no total.
+  "Sortable fields of agentTasks and agentTasksPage (#603). Left out: owner, assignee, tags, project and blocked (derived or joined, not stored on the task)."
+  enum AgentTaskSortField {
+    title
+    status
+    createdAt
+    updatedAt
+    startBy
+    finishBy
+  }
+  "One key of an AgentTask sort: the field, and asc (default) or desc."
+  input AgentTaskSortInput {
+    field: AgentTaskSortField!
+    direction: SortDirection
+  }
+
+  "Sortable fields of sessions (#603). type orders by the declared order of session types: DEVELOPER, CHATBOT, AUTOMATION, EDGE. Left out: summary, worker, llmModel, duration and tokens (joined or computed)."
+  enum SessionSortField {
+    startedAt
+    endedAt
+    type
+    turnCount
+    errorCount
+  }
+  "One key of a Session sort: the field, and asc (default) or desc."
+  input SessionSortInput {
+    field: SessionSortField!
+    direction: SortDirection
+  }
+
+  """
+  Sortable fields of teamWorkItems (#603). at is the record's creation time; kind, action, tool and model are text
+  stored on the record, and a record that has none (or an empty one) sorts last in both directions. Left out: workerName
+  and sessionId.
+  """
+  enum TeamWorkItemSortField {
+    at
+    kind
+    action
+    tool
+    model
+  }
+  "One key of a TeamWorkItem sort: the field, and asc (default) or desc."
+  input TeamWorkItemSortInput {
+    field: TeamWorkItemSortField!
+    direction: SortDirection
+  }
+
+  """
+  Sortable fields of assets and memoryAssets (#603). scanStatus orders by the status's declared order: PENDING, CLEAN,
+  BLOCKED. Left out: memory and uploader (parsed from a URN or joined).
+  """
+  enum AssetSortField {
+    filename
+    mimeType
+    sizeBytes
+    scanStatus
+    uploadedAt
+  }
+  "One key of an Asset sort: the field, and asc (default) or desc."
+  input AssetSortInput {
+    field: AssetSortField!
+    direction: SortDirection
+  }
+
+  """
+  Sortable fields of usageEvents (#603): the three a reader sees on every row, whoever recorded it. Left out: nodeLoc and
+  tokens (computed), and every identity field (userId, sessionId, organizationId, appId), which another principal's row
+  shows as null.
+  """
+  enum UsageEventSortField {
+    createdAt
+    type
+    model
+  }
+  "One key of a UsageEvent sort: the field, and asc (default) or desc."
+  input UsageEventSortInput {
+    field: UsageEventSortField!
+    direction: SortDirection
   }
 
   "Recurring trigger (cor:agt:010, D-2026-07-04-E)."
@@ -9064,6 +9158,8 @@ const restTypeDefs = `#graphql
     loc: String
     description: String
     isRunnable: Boolean
+    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the edge's type, a free string. Omit it for relation; next is reserved for flow routing, which nothing routes on yet. Trimmed; an empty string is BAD_USER_INPUT."
+    type: String
   }
 
   "A node field that mergeNodes can fold from the source into the target."
@@ -10433,6 +10529,8 @@ const restTypeDefs = `#graphql
       matchFailed: Boolean
       limit: Int
       offset: Int
+      "Order by these fields (#603); left out, null or empty keeps newest first. The id comes last."
+      sort: [AgentTaskSortInput!]
     ): [AgentTask!]!
 
     """
@@ -10514,6 +10612,12 @@ const restTypeDefs = `#graphql
       one BAD_USER_INPUT. The size and total are the offset page's own.
       """
       after: String
+      """
+      #603: order by these fields; left out, null or empty keeps newest first. The whole list is sorted, then paged. A cursor belongs to
+      the order it was made under: nextCursor is null on a sorted page (continue with offset: hasMore says whether more remain), and
+      after together with a sort is BAD_USER_INPUT.
+      """
+      sort: [AgentTaskSortInput!]
     ): AgentTaskPage!
 
     """
@@ -11186,7 +11290,7 @@ const restTypeDefs = `#graphql
     the per-node daily counts carry no user. A person's own usageActivity keeps counting their folded
     reads, as 15-minute counts.
     """
-    usageEvents(type: String, memoryRef: ID, nodeRef: ID, loc: String, since: DateTime, until: DateTime, appKey: ID, limit: Int, offset: Int): [UsageEvent!]!
+    usageEvents(type: String, memoryRef: ID, nodeRef: ID, loc: String, since: DateTime, until: DateTime, appKey: ID, limit: Int, offset: Int, "Order by these fields (#603); left out, null or empty keeps newest first." sort: [UsageEventSortInput!]): [UsageEvent!]!
     """
     #2212 - \`usageEvents\` as a page: the same principal gate, the same loc/nodeRef rules and the same two scopes
     (own activity when no resource is named, #2817), ordered newest first with an id tiebreak, with the windowed total.
@@ -11364,7 +11468,7 @@ const restTypeDefs = `#graphql
     - the 'taken right now' / 'last driven by' read (cor:agt:020:03). That
     filter is what narrows this to worker sessions.
     """
-    sessions(type: String, repo: String, customerId: String, workerRef: String, limit: Int, offset: Int): [Session!]!
+    sessions(type: String, repo: String, customerId: String, workerRef: String, limit: Int, offset: Int, "Order by these fields (#603); left out, null or empty keeps newest first." sort: [SessionSortInput!]): [Session!]!
     """
     #2212 - \`sessions\` as a page: the same session scope and filters (a blank or unresolvable workerRef is
     an empty page), newest first with an id tiebreak, with the real total. Sizes as \`tickersPage\`.
@@ -12611,6 +12715,8 @@ const restTypeDefs = `#graphql
       kind: String
       limit: Int
       offset: Int
+      "Order by these fields (#603); left out, null or empty keeps newest first."
+      sort: [TeamWorkItemSortInput!]
     ): TeamWorkItemsPage!
 
     """
@@ -12781,6 +12887,8 @@ const restTypeDefs = `#graphql
       count:          Int = 20
       includeDeleted: Boolean = false
       mine:           Boolean = false
+      "Order by these fields (#603); left out, null or empty keeps newest first."
+      sort:           [AssetSortInput!]
     ): AssetListResult!
 
     """
@@ -12797,6 +12905,8 @@ const restTypeDefs = `#graphql
       orgRef:  ID
       limit:  Int = 20
       offset: Int = 0
+      "Order by these fields (#603); left out, null or empty keeps newest first."
+      sort:   [AssetSortInput!]
     ): AssetsPage!
 
     """
@@ -14381,10 +14491,10 @@ const restTypeDefs = `#graphql
       runId: String
     ): NodeContentValidationReportReceipt!
     """
-    #1632 (hrn:node:hadronmemory.com:specs:cor:dmo:130:03) — ask for a node's current content to be signed. Any reader of the node may ask, agents included; agents never sign. expectedRevision, when given, must still be current (REVISION_MISMATCH). signerRef names one signer (a user id); omitted, any writer of the memory may sign. Refusals: NODE_NOT_FOUND, ENCRYPTED_MEMORY_NOT_APPLICABLE, and (hrn:node:hadronmemory.com:specs:cor:dmo:130:02, Holger #10430) COMMENT_NOT_SIGNABLE, NODE_IS_PLACEHOLDER, REVISION_MISMATCH, SIGNER_NOT_FOUND, and (Holger #11094, #1904) SIGNER_NOT_A_WRITER when the named signer may not write the node's memory (checked again when they sign or decline). No call takes an assertion: the signer signs on the server-hosted ceremony page (S2b-2).
+    #1632 (hrn:node:hadronmemory.com:specs:cor:dmo:130:03) — ask for a node's current content to be signed. Any reader of the node may ask, agents included, never a host key (#6256, hrn:node:hadronmemory.com:specs:cor:agt:070:04: an App key that holds or ever held host:operate is refused FORBIDDEN before the node is looked up; the code is Proposed); agents never sign. expectedRevision, when given, must still be current (REVISION_MISMATCH). signerRef names one signer (a user id); omitted, any writer of the memory may sign. Refusals: NODE_NOT_FOUND, ENCRYPTED_MEMORY_NOT_APPLICABLE, and (hrn:node:hadronmemory.com:specs:cor:dmo:130:02, Holger #10430) COMMENT_NOT_SIGNABLE, NODE_IS_PLACEHOLDER, REVISION_MISMATCH, SIGNER_NOT_FOUND, and (Holger #11094, #1904) SIGNER_NOT_A_WRITER when the named signer may not write the node's memory (checked again when they sign or decline). No call takes an assertion: the signer signs on the server-hosted ceremony page (S2b-2).
     """
     requestNodeSignature(nodeRef: ID!, expectedRevision: Int, signerRef: ID): SigningRequest!
-    "#1632 — withdraw an open signing request. Only the requester account, from any of its sessions (#10397). Refusals (hrn:node:hadronmemory.com:specs:cor:dmo:130:03, Holger #10430): SIGNING_REQUEST_NOT_FOUND, SIGNING_REQUEST_NOT_REQUESTER, SIGNING_REQUEST_ENDED (extensions.state)."
+    "#1632 — withdraw an open signing request. Only the requester account, from any of its sessions (#10397), never a host key (#6256, hrn:node:hadronmemory.com:specs:cor:agt:070:04: FORBIDDEN before the request is looked up; the code is Proposed). Refusals (hrn:node:hadronmemory.com:specs:cor:dmo:130:03, Holger #10430): SIGNING_REQUEST_NOT_FOUND, SIGNING_REQUEST_NOT_REQUESTER, SIGNING_REQUEST_ENDED (extensions.state)."
     withdrawSigningRequest(id: ID!): SigningRequest!
     """
     #3649 slice B (hrn:node:hadronmemory.com:specs:cor:acl:140:07) — ask for one pending grant to be signed. Three callers may ask: a bound worker session in its own App, a person acting as themselves who manages the grant's live, installed App (as appGrants reads it), or (#4544, hrn:node:hadronmemory.com:specs:cor:sec:060:01) the person who issued the secret read client the grant backs, while an App participant, so a writer who does not manage the App can finish the hand-off; workers never sign. No signer is named: whoever signs must be able to issue it. The request pins the grant's version and terms hash. Refusals: FORBIDDEN while impersonating; GRANT_NOT_FOUND (unknown and unreadable alike); GRANT_NOT_PENDING (activated, revoked, or its holder gone; no state is named); GRANT_EXPIRED (past its expiry, so it can never be signed); GRANT_TERMS_UNREPRESENTABLE (extensions.reason). No call takes an assertion: the signer signs on the server-hosted ceremony page.
@@ -14590,6 +14700,8 @@ const restTypeDefs = `#graphql
     # - priority: null is treated as UNSET (createEdge falls back to the
     #   default 0; updateEdge keeps the stored value) — the column is a
     #   non-nullable Int, so null is never a meaningful value for it.
+    # - type (#721): null is likewise UNSET (createEdge stores relation;
+    #   updateEdge keeps the stored value); the column is NOT NULL.
     # Clients that serialize unset args as explicit nulls must omit them
     # instead, or they will clear stored conditions/data on update.
     #
@@ -14603,8 +14715,8 @@ const restTypeDefs = `#graphql
     # with the typed EDGE_LOC_CONFLICT (message names the loc), the same code
     # inline edges on a node write answer; it is judged after the memory
     # read/write gates, so a caller who cannot read the memory sees none of it.
-    createEdge(sourceRef: ID!, targetRef: ID!, name: String, loc: String, description: String, isRunnable: Boolean, condition: JSON, priority: Int, data: JSON): Edge!
-    updateEdge(edgeRef: ID!, name: String, loc: String, description: String, isRunnable: Boolean, condition: JSON, priority: Int, data: JSON): Edge!
+    createEdge(sourceRef: ID!, targetRef: ID!, name: String, loc: String, description: String, isRunnable: Boolean, condition: JSON, priority: Int, data: JSON, type: String): Edge!
+    updateEdge(edgeRef: ID!, name: String, loc: String, description: String, isRunnable: Boolean, condition: JSON, priority: Int, data: JSON, type: String): Edge!
     deleteEdge(edgeRef: ID!): Boolean!
     "hadron-server#6049 - deleteEdge's door (same authorization, same refusals), answering the source node's edge-set marker as the delete's own transaction left it."
     removeEdge(edgeRef: ID!): EdgeRemoval!
@@ -15536,6 +15648,10 @@ const restTypeDefs = `#graphql
 
     """
     Push all nodes in a memory to its configured git repo.
+
+    Refuses GIT_TWO_ROOT_PAGES, before anything is written or pushed, while the memory has two live root pages: a
+    legacy root at the empty loc and a node at the memory's slug loc. Both belong in README.md, which the legacy root
+    owns. The message names both nodes; move the one at the slug loc, or delete it if it is redundant.
 
     Accepts the entity's ID or URN.
     """
@@ -17692,6 +17808,14 @@ const restTypeDefs = `#graphql
     limited to 200 JavaScript string code units. Minting from a user API key
     retains its minting-key ancestry and sign-in root; an ended sign-in root
     refuses minting.
+
+    Passkey confirmation (#6560, hrn:node:hadronmemory.com:specs:cor:aut:040): where passkey signing and registration
+    are both on, the mint is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED
+    with extensions.requestId and extensions.ceremonyUrl, a server page link to copy verbatim; the act happens only when
+    they complete that page with their own passkey, and nothing else changes. A person with no registered passkey is
+    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key, a run or an impersonated session gets
+    PASSKEY_CONFIRMATION_REQUIRED with no request; neither stages anything. More than five open requests of one person
+    are refused ACT_CONFIRMATION_LIMIT.
     """
     createUserApiKey(label: String): UserApiKeyCreateResult!
 
@@ -19447,7 +19571,7 @@ const restTypeDefs = `#graphql
     requestedAt: DateTime!
     "When the App's grace runs out (default 10 minutes after the request)."
     dueAt: DateTime!
-    "Null while open; else ENDED (the session ended), END_ISSUED (the platform issued worker.end through a live host) or NO_LIVE_HOST (nothing more happens)."
+    "Null while open; else ENDED (the session ended), END_ISSUED (the platform issued worker.end through a live host), NO_LIVE_HOST (nothing more happens) or WITHDRAWN (#7057: the short-lived worker was given a task; nothing more happens)."
     resolution: AgentTaskSessionEndResolution
     resolvedAt: DateTime
     "The worker.end operation the platform issued (END_ISSUED)."
@@ -19458,6 +19582,8 @@ const restTypeDefs = `#graphql
     ENDED
     END_ISSUED
     NO_LIVE_HOST
+    "#7057 (hrn:node:hadronmemory.com:specs:cor:agt:050:10, short-lived paragraph): the worker, short-lived and not marked leave-alone, was given a task while the request was open, so it no longer asks and no worker.end follows from it. When its last task ends it is asked again."
+    WITHDRAWN
   }
 
   "#2649 (hrn:node:hadronmemory.com:specs:cor:agt:050:01): what a task reference points at, which fixes the form its target takes."

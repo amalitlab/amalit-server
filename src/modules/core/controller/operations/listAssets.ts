@@ -30,6 +30,7 @@ import { resolveMemoryRef } from '../../lib/entityRef/memoryRef.js';
 import { MemoryNotFoundError } from '../../lib/asset/gate.js';
 import { MAX_MEMORY_SCOPE_REFS } from '../../lib/memoryScopeRefs.js';
 import { logAssetEvent } from '../../lib/asset/audit.js';
+import { assetOrderBy, type AssetSortInput } from '../../lib/asset/assetSort.js';
 
 export interface AssetFilterInput {
   /** Narrow to these memories. Empty list = the empty scope, never "all". */
@@ -46,6 +47,8 @@ export interface ListAssetsInput {
   orgRef?: string | null;
   limit?: number | null;
   offset?: number | null;
+  /** #603: the order; left out, null or empty keeps newest first. */
+  sort?: AssetSortInput[] | null;
 }
 
 export interface AssetsPage {
@@ -60,6 +63,8 @@ export async function listAssets(ctx: Context, input: ListAssetsInput): Promise<
   const f = input.filter ?? {};
   const take = clampListTake(input.limit);
   const skip = Math.max(0, input.offset ?? 0);
+  // #603: a bad sort is refused before anything is read.
+  const orderBy = assetOrderBy(input.sort, [{ uploadedAt: 'desc' }, { id: 'desc' }]);
 
   // cor:api:100:01 — optional single-org narrowing. A failed gate
   // (unresolvable ref OR non-member) returns the EMPTY page, never an
@@ -163,7 +168,7 @@ export async function listAssets(ctx: Context, input: ListAssetsInput): Promise<
       ? Promise.resolve([] as Asset[])
       : db.asset.findMany({
           where,
-          orderBy: [{ uploadedAt: 'desc' }, { id: 'desc' }],
+          orderBy,
           skip,
           take,
         }),

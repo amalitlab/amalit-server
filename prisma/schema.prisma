@@ -396,6 +396,7 @@ enum AssetScanStatus {
 /// Entity spec: hrn:node:hadronmemory.com:specs:cor:dmo:040:01.
 model User {
   secretChangeRequests SecretChangeRequest[]
+  actConfirmationRequests ActConfirmationRequest[]
   chatTurns ChatTurn[]
   id               String            @id @default(cuid())
   /// Unique username, e.g. "holger"; displayed as `@holger` in UI and node
@@ -1651,8 +1652,6 @@ model Node {
   includeSourceCoverage    IncludeSourceCoverage?
   outgoingEdges            Edge[]                        @relation("SourceNode")
   incomingEdges            Edge[]                        @relation("TargetNode")
-  /// #6049: the freshness marker of this node's outgoing edges (NodeEdgeMark); no row means no edge write recorded.
-  edgeMark                 NodeEdgeMark?
   pendingEdges             PendingEdge[]
   usageEvents              UsageEvent[]
   revisions                NodeRevision[]
@@ -1811,6 +1810,11 @@ model Edge {
   /// Free-form relationship name (e.g. imports, depends_on, abstract-of).
   /// Optional since spec-037 — `loc` is now the identity. (Was `label`.)
   name               String?
+  /// #721 slice 1 (`hrn:node:hadronmemory.com:specs:cor:dmo:060:03`): the machine-facing discriminator, mirroring
+  /// `Node.nodeType`. A FREE string (not an enum), trimmed and never empty; `relation` is the default and `next` is the
+  /// reserved flow-routing value. Nothing reads it for routing yet (the runner still routes on the name), so this slice is
+  /// additive: a writer that omits it gets `relation`.
+  type               String            @default("relation")
   /// Human-readable description of the edge (parity with `Node.description`).
   description        String?
   /// If true, this edge can be executed/run (task automation, conversation
@@ -1990,6 +1994,8 @@ model PendingEdge {
   loc         String?
   /// Free-form relationship name (was `label`).
   name        String?
+  /// #721 slice 1: the edge's `type`, carried until promotion (mirrors `Edge.type`; a writer that omits it gets `relation`).
+  type        String    @default("relation")
   /// Preserved until the unresolved edge is promoted; empty differs from null.
   description String?
   /// Structured edge payload carried through deferred Git sync and cloning.
@@ -6955,12 +6961,13 @@ model MemoryNodePending {
 ///   (hrn:node:hadronmemory.com:specs:cor:api:140:03).
 /// - Forward only: one step per committed transaction that wrote the node's outgoing edges. It is not a revision (an
 ///   edge-only write appends none, hrn:node:hadronmemory.com:specs:cor:dmo:060:04), and a revision restore never moves it back.
-/// - No row reads as 0. A hard-deleted node takes its row with it.
+/// - No row reads as 0.
+/// - No foreign key (#6483): the row outlives a hard delete of its node, so a node re-created under the same id continues
+///   the count and never restarts at 0. The hard delete itself advances an existing row by one.
+///   Only the purge of a deleted Agent removes rows, those of the memory it purges.
 model NodeEdgeMark {
   nodeId String @id @map("node_id")
   seq    Int
-
-  node Node @relation(fields: [nodeId], references: [id], onDelete: Cascade)
 
   @@map("node_edge_marks")
 }
@@ -9629,7 +9636,7 @@ model TaskSessionEndRequest {
   requestedAt         DateTime  @map("requested_at")
   dueAt               DateTime  @map("due_at")
   resolvedAt          DateTime? @map("resolved_at")
-  /// `ended` | `end-issued` | `no-live-host`; null while open.
+  /// `ended` | `end-issued` | `no-live-host` | `withdrawn` (#7057); null while open.
   resolution          String?
   operationId         String?   @map("operation_id")
 
@@ -11625,6 +11632,33 @@ model Action {
   grants Grant[]
 
   @@map("actions")
+}
+
+/// #6560 (hrn:node:hadronmemory.com:specs:cor:aut:040, hrn:node:hadronmemory.com:specs:cor:sec:070:02): a person's staged
+/// request to do one passkey-confirmed act: mint an API key (`API_KEY_MINT`), delete an account (`ACCOUNT_DELETE`) or give
+/// someone an organization's OWNER role (`OWNER_GRANT`). The door stages it and answers PASSKEY_CONFIRMATION_REQUIRED with
+/// its id and ceremony link; the act happens only when the requester completes the server-hosted page with their own passkey.
+///
+/// Behaviour:
+/// - `terms` are the act's arguments as the door judged them, immutable; completion runs the door again on them, re-judging
+///   every gate, and refuses unless the door computes the same terms.
+/// - `state` moves `open` -> `completed` once, under the row lock; an open row past `expiresAt` reads as expired.
+/// - Nothing secret is stored: a minted key's raw value and an invitation's slug exist only in the completion answer.
+model ActConfirmationRequest {
+  id          String    @id
+  /// API_KEY_MINT | ACCOUNT_DELETE | OWNER_GRANT (CHECK in the migration).
+  act         String
+  requesterId String    @map("requester_id")
+  terms       Json
+  /// open | completed (CHECK in the migration).
+  state       String    @default("open")
+  createdAt   DateTime  @default(dbgenerated("(clock_timestamp() AT TIME ZONE 'UTC'::text)")) @map("created_at") @db.Timestamp(3)
+  expiresAt   DateTime  @map("expires_at") @db.Timestamp(3)
+  endedAt     DateTime? @map("ended_at") @db.Timestamp(3)
+  requester   User      @relation(fields: [requesterId], references: [id], onDelete: Cascade)
+
+  @@index([requesterId, state], map: "act_confirmation_requests_requester_state")
+  @@map("act_confirmation_requests")
 }
 
 /// #3999: a person's immutable proposed change. Ciphertext is never a read-surface field.

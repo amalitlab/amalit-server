@@ -28,8 +28,8 @@ const CODE = 'CONTENT_RESOLUTION_LIMIT_EXCEEDED';
 // is not made smaller here (resolutionLimitsBoundaries40.test.ts pins the exact boundaries on tiny fixtures). It is CPU
 // in the test process (842 ms of an 899 ms read at the lookup limit), so it slows in step with the host. Alone the
 // three take about 1.0 s, 2.3 s and 1.3 s. Pinned to two cores shared with fourteen busy loops they took up to 9.8 s,
-// 36.0 s and 8.9 s; at that load the default 5 s failed the first and the third, as merge train runs 78, 79, 80 and 92
-// did. The second test makes two reads at the lookup limit and takes twice this limit.
+// 36.0 s and 8.9 s; at that load the default 5 s failed them in merge train runs: the first in runs 78, 79, 80 and 92,
+// the third in runs 78 and 80. The second test makes two reads at the lookup limit and takes twice this limit.
 const FULL_LIMIT_READ_MS = 30_000;
 let memoryId: string;
 let memoryUrn: string;

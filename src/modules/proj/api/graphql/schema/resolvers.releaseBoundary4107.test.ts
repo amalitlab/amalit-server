@@ -24,7 +24,7 @@ const M = R.Mutation;
 const Q = R.Query;
 let app: any, owner: any;
 const ctx = (): Context => ({ db, userId: owner.id, roles: ['READER'] }) as Context;
-const X = 'https://github.com/hadron-memory/hadron-server/issues/1999';
+const X = 'https://github.com/amalitlab/hadron-server/issues/1999';
 
 /**
  * Wait until every transaction that began before this call has ended (#6127: the shared helper, so the wait holds the

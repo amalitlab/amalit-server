@@ -1,6 +1,6 @@
 # The generic internal-error envelope (#1789)
 
-Server half of #1789 (cor:api:260:01). The umbrella stays open: the CLI (hadron-cli#898) and portal (hadron-memory/hadron-portal#1132) bind to this after it lands.
+Server half of #1789 (cor:api:260:01). The umbrella stays open: the CLI (hadron-cli#898) and portal (amalitlab/hadron-portal#1132) bind to this after it lands.
 
 ## Contract
 

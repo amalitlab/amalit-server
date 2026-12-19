@@ -221,6 +221,8 @@ describe('#6720 both functions record the nodes the first version recorded', () 
     try {
       // Only the triggers on `nodes` record: the delete cascade would also fire the edge-delete trigger.
       await pg.query(`ALTER TABLE edges DISABLE TRIGGER USER`);
+      // #6483: the changed node's own marker step is not what these two functions record.
+      await pg.query(`ALTER TABLE nodes DISABLE TRIGGER node_edge_mark_source_delete`);
       if (version !== null) await pg.query(version);
       await pg.query(setup);
       await pg.query('DELETE FROM node_edge_mark_pending');
@@ -284,7 +286,7 @@ describe('#6720 the raw-SQL file and the migrations define the same objects', ()
   const functions = [...FILE.matchAll(/CREATE OR REPLACE FUNCTION (\w+)\(\)/g)].map((m) => m[1]!);
 
   it('each function equals the one in the newest migration that defines it', () => {
-    expect(functions).toHaveLength(6);
+    expect(functions).toHaveLength(7);
     const newest = Object.fromEntries(functions.map((fn) => {
       const carrier = migrations.filter(({ sql }) => new RegExp(`FUNCTION\\s+(?:public\\.)?${fn}\\s*\\(\\)\\s+RETURNS`, 'i').test(sql)).at(-1);
       expect(carrier, `a migration defines ${fn}`).toBeDefined();
@@ -295,10 +297,14 @@ describe('#6720 the raw-SQL file and the migrations define the same objects', ()
     expect(newest[UPDATE_FN]).not.toBe(FIRST);
   });
 
-  it('the triggers equal the first migration\'s, and no later migration touches them', () => {
+  it('the triggers equal the first migration\'s, but for the source-delete one #6483 added', () => {
     const triggers = (sql: string) => sql.slice(sql.indexOf('DROP TRIGGER IF EXISTS node_edge_mark_insert')).trim();
+    const SOURCE_DELETE = /DROP TRIGGER IF EXISTS node_edge_mark_source_delete ON nodes;\n[\s\S]*?before_source_delete\(\);\n\n?/;
+    const FOLLOWUPS = '20261216120000_node_edge_mark_followups';
     expect(triggers(FILE)).toContain('CREATE TRIGGER node_edge_mark_target_update');
-    expect(triggers(FILE)).toBe(triggers(read(`migrations/${FIRST}/migration.sql`)));
-    expect(migrations.filter(({ sql }) => /TRIGGER\s+(?:IF EXISTS\s+)?node_edge_mark_/i.test(withoutComments(sql))).map(({ d }) => d)).toEqual([FIRST]);
+    expect(triggers(FILE).replace(SOURCE_DELETE, '')).toBe(triggers(read(`migrations/${FIRST}/migration.sql`)));
+    expect(read(`migrations/${FOLLOWUPS}/migration.sql`)).toContain(FILE.match(SOURCE_DELETE)![0].trim());
+    expect(migrations.filter(({ sql }) => /TRIGGER\s+(?:IF EXISTS\s+)?node_edge_mark_/i.test(withoutComments(sql))).map(({ d }) => d))
+      .toEqual([FIRST, FOLLOWUPS]);
   });
 });

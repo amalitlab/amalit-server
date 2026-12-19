@@ -29,16 +29,19 @@
  * event-driven runs and the lapse recording.
  */
 
-import { contextCapTick } from '../../team/lib/contextReset/capSweep.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { matchQueuedTasks, recoverInterruptedMatches } from '../lib/agentTasks/matcher.js';
 import { purgeMatchOutcomes } from '../lib/agentTasks/matchOutcomes.js';
-import { sweepLostHosts } from '../../team/lib/agentTasks/hosts.js';
 import { recordLapsedAvailability } from '../lib/agentTasks/availability.js';
-import { sweepExpiredStopSignals } from '../../team/lib/stopSignals/sweep.js';
-import { anchorNow } from '../../team/lib/stopSignals/state.js';
-import { startDesiredWorkers } from '../../team/lib/desiredState/desiredStart.js';
+import { projNeeds } from '../needs.js';
+import { anchorNow } from '../../../shared/lib/clockAnchor.js';
 import { jobStep, runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
+
+/**
+ * #6887: `team`'s steps of this tick (`proj/needs.ts`, `matcherTickSteps`). Read in each step, inside its `try`, so a
+ * filler that fails fails that step only, as a failing step of `team` always did.
+ */
+const teamSteps = () => projNeeds.use('matcherTickSteps')();
 
 /** #7098: the job name of this loop's `job.pass` line. */
 export const TASK_MATCHER_JOB = 'task-matcher';
@@ -46,7 +49,8 @@ export const TASK_MATCHER_JOB = 'task-matcher';
 export type TaskMatcherTickResult = { lost: number; lapsed: number; expired: number; recovered: number; matched: number; desiredStarts: number };
 
 /**
- * One pass at `now`. Each step runs even when an earlier one failed. #7098: each step is a `jobStep`, timed and counted
+ * One pass at `now`. Each step runs even when an earlier one failed. Steps 1, 3, 5 and 8 below (lost hosts, expired
+ * stop signals, the context cap, desired starts) are `team`'s, run through `proj`'s slot at these places (#6887). #7098: each step is a `jobStep`, timed and counted
  * in the `job.pass` line when the pass runs under `runJobPass` (the loop below), and a pass-through otherwise.
  */
 export async function taskMatcherTick(db: PrismaClient, now = new Date()): Promise<TaskMatcherTickResult> {
@@ -54,7 +58,7 @@ export async function taskMatcherTick(db: PrismaClient, now = new Date()): Promi
   const anchor = anchorNow();
   const result: TaskMatcherTickResult = { lost: 0, lapsed: 0, expired: 0, recovered: 0, matched: 0, desiredStarts: 0 };
   try {
-    result.lost = await jobStep('lost-hosts', () => sweepLostHosts(db, now));
+    result.lost = await jobStep('lost-hosts', async () => (await teamSteps()).sweepLostHosts(db, now));
   } catch (err) {
     console.error('[task-matcher] host lapse sweep failed:', err);
   }
@@ -64,7 +68,7 @@ export async function taskMatcherTick(db: PrismaClient, now = new Date()): Promi
     console.error('[task-matcher] availability lapse sweep failed:', err);
   }
   try {
-    result.expired = await jobStep('expired-stop-signals', async () => (await sweepExpiredStopSignals(db, now, anchor)).length);
+    result.expired = await jobStep('expired-stop-signals', async () => (await (await teamSteps()).sweepExpiredStopSignals(db, now, anchor)).length);
   } catch (err) {
     console.error('[task-matcher] stop signal expiry sweep failed:', err);
   }
@@ -76,7 +80,7 @@ export async function taskMatcherTick(db: PrismaClient, now = new Date()): Promi
   }
   try {
     // #4225 S4b: a long-lived worker over its Agent's context cap, proven idle (cor:agt:050:27 part 12).
-    await jobStep('context-cap', () => contextCapTick(db, now));
+    await jobStep('context-cap', async () => (await teamSteps()).contextCapTick(db, now));
   } catch (err) {
     console.error('[task-matcher] context cap pass failed:', err);
   }
@@ -93,7 +97,7 @@ export async function taskMatcherTick(db: PrismaClient, now = new Date()): Promi
   }
   try {
     // #4231: after matching, so a task's own start (cor:agt:070:08) goes first.
-    result.desiredStarts = await jobStep('desired-starts', () => startDesiredWorkers(db, now, anchor));
+    result.desiredStarts = await jobStep('desired-starts', async () => (await teamSteps()).startDesiredWorkers(db, now, anchor));
   } catch (err) {
     console.error('[task-matcher] desired-state starts failed:', err);
   }
