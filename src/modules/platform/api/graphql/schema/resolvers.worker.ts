@@ -549,6 +549,10 @@ export async function resolveWorkerBindCandidatesByName(ctx: Context, name: stri
     // by this caller. Holds survive role changes: omitting that identity could
     // silently choose and claim a different same-name worker (#1597 P2-1).
     // #7044: the same for an organization's App that only the platform role reaches.
+    // The guard `(ownerUserId !== null || isPlatformAdmin(ctx))` is where `mayTakeWorkerOfApp` can say no here: `apps` above
+    // holds a user-owned App only for its participants, and an organization's App for a participant or, through the platform
+    // role alone, for a platform admin. Anyone else reaching an organization's App is a participant who passes it anyway.
+    // `startSession` asks the same decision for the same refusal (whyNotTakeWorkerOfApp, #7242).
     if ((app.ownerUserId !== null || isPlatformAdmin(ctx)) && row.heldBy?.id !== ctx.userId && !(await mayTakeWorkerOfApp(ctx, app))) continue;
     let urn: string | null = null;
     try { urn = composeWorkerUrn(normalizeUrnForLookup(app.urn), row.slug); } catch { /* legacy unaddressable App: use worker id */ }

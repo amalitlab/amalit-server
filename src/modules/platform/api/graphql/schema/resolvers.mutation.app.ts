@@ -779,6 +779,9 @@ export const appMutations = {
           const offered = await loadOfferedMemberRoles(tx, app.id);
           // #7044, #6154 (b): a creator whose only claim is the platform role gets no owner row, whether they are outside the
           // owning organization or an ordinary member of it; the App is still created and they manage it as a platform admin.
+          // A creator who lost their organization membership during this call is refused here on purpose: `ensureAppMember`
+          // throws `OwnerNotOrgMemberError` for an owner row of a non-member, the transaction rolls the App back with it, and
+          // `createApp` has no catch that turns it into a quiet success any more (#7242).
           if (offered.roles.includes('owner') && ctx.userId && !(await managesOnlyByPlatformRole(txCtx, app))) {
             await ensureAppMember(tx, app.id, ctx.userId, 'owner', { actorId: ctx.userId });
           }

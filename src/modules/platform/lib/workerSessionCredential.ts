@@ -106,13 +106,33 @@ export async function mayHoldWorkerOfApp(
 }
 
 /**
+ * Why this person may not TAKE a free worker name of this App, or null when they may (#7242: the one decision
+ * {@link mayTakeWorkerOfApp} and `startSession` both ask, so the two cannot drift; `startSession` keeps a message of its own
+ * for each reason). The platform role alone is no way in (#7044, QLY = A, hrn:node:hadronmemory.com:specs:cor:acl:010:01):
+ * a name opens the worker's working memory, so the caller must take part in the App without that role.
+ *   - `'not-participant'`: not the App's participant without the platform role.
+ *   - `'not-manager'`: a participant of a USER-owned App who is neither its owner nor whoever manages it (#1764,
+ *     hrn:node:hadronmemory.com:specs:cor:agt:020:09).
+ * `ctx` is the holder's, `db` the transaction's where there is one.
+ */
+export type TakeWorkerRefusal = 'not-participant' | 'not-manager';
+export async function whyNotTakeWorkerOfApp(
+  ctx: Context,
+  app: Parameters<typeof mayHoldWorkerOfApp>[1],
+): Promise<TakeWorkerRefusal | null> {
+  const asParticipant = withoutPlatformRole(ctx);
+  if (!(await isAppParticipant(asParticipant, app))) return 'not-participant';
+  if (app.ownerUserId !== null && ctx.userId !== app.ownerUserId && !(await managesApp(asParticipant, app, 'hold-worker'))) return 'not-manager';
+  return null;
+}
+
+/**
  * May this person TAKE a free worker name of this App? As {@link mayHoldWorkerOfApp}, but the platform role alone is no
- * way in (#7044, QLY = A, hrn:node:hadronmemory.com:specs:cor:acl:010:01): a name opens the worker's working memory, so
- * the caller must take part in the App without that role. Asked when a name is taken only: one already held stays held,
- * and its credential good, which is why {@link mayHoldWorkerOfApp} keeps the role.
+ * way in ({@link whyNotTakeWorkerOfApp}). Asked when a name is taken only: one already held stays held, and its credential
+ * good, which is why {@link mayHoldWorkerOfApp} keeps the role.
  */
 export async function mayTakeWorkerOfApp(ctx: Context, app: Parameters<typeof mayHoldWorkerOfApp>[1]): Promise<boolean> {
-  return mayHoldWorkerOfApp(withoutPlatformRole(ctx), app);
+  return (await whyNotTakeWorkerOfApp(ctx, app)) === null;
 }
 
 /**
