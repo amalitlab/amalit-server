@@ -23,6 +23,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { ApolloServer } from '@apollo/server';
 import type { Request } from 'express';
 import { db } from '../../shared/integrations/db/client.js';
+import { drainNodeUsage } from '../../shared/lib/pendingUsageWrites.js';
 import { newWorkScope, runInWorkScope } from '../../shared/lib/telemetry/workScope.js';
 import { APP_KEY_PREFIX, hashAppKey, resolveCredentialContextWithStatus } from '../../modules/auth/middleware/auth.js';
 import { ensureChannelWithRoot } from '../../modules/platform/lib/channels.js';
@@ -47,8 +48,6 @@ export const LARGE_COMMENTS = 20;
 export const DEEP_LEVELS = 6;
 /** The host poller's page sizes (hadron-cli internal/cmd/team/host_wakes.go and host_delivery.go). */
 const POLLER_PAGE = 200;
-/** How long a request's count must stay still before it is read. */
-const SETTLE_MS = 150;
 const WAKE_ACCEPTS = ['MENTION', 'TICK', 'TASK', 'STOP'];
 
 const M = resolvers.Mutation as any;
@@ -219,9 +218,10 @@ export async function ask(key: string, query: string, variables: Record<string, 
     if (errors?.length) throw new Error(`GraphQL errors: ${JSON.stringify(errors)}`);
     return data as Record<string, any>;
   });
-  // Work the request started and did not await (a key's last-use stamp, the usage recorder) still counts in its scope:
-  // wait until the count stops moving, so it is counted every time rather than only when it happens to be quick.
-  for (let seen = -1; seen !== scope.dbOps;) { seen = scope.dbOps; await new Promise((r) => setTimeout(r, SETTLE_MS)); }
+  // Work the request started and did not await still counts in its scope, when it finishes: the key's last-use stamp, the
+  // usage insert of a node read, DueWakes' alarm work. Each is registered with the usage-write tracker (#7223), so wait for
+  // exactly that work, not for the count to stand still: a commit slower than any quiet window was missed (#7216).
+  await drainNodeUsage(db);
   return { ops: scope.dbOps, data };
 }
 

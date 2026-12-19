@@ -937,7 +937,7 @@ async function rebaseMovedEdges(
     if (!a.movedIds.has(e.sourceId) && e.memoryId !== a.destMemoryId) continue;
     const src = locOf(e.sourceId); const tgt = locOf(e.targetId);
     if (src == null || tgt == null) continue; // an endpoint vanished: leave the edge as it is
-    const base = deriveEdgeLoc(src, e.name, tgt);
+    const base = deriveEdgeLoc(src, e.name, tgt, e.type); // #721: a label-less typed edge's loc follows its type
     if (base === e.loc && memoryId === e.memoryId) continue; // nothing about its address changed
     plans.push({ id: e.id, name: e.name, oldMemoryId: e.memoryId, oldLoc: e.loc, memoryId, base, authored: false });
   }
