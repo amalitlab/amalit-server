@@ -36,11 +36,7 @@ import {
 } from '../../../lib/aiConfig.js';
 import {
   APP_KEY_PREFIX,
-  USER_API_KEY_LABEL_MAX_LEN,
-  oauthSurfaceRefusal,
-  oauthSurfaceRefusalMessage,
   hashAppKey,
-  mintUserApiKeyInTx,
 } from '../../../../auth/middleware/auth.js';
 import { ensureAgentOrgGrant } from '../../../controller/operations/ensureAgentOrgGrant.js';
 import { planOrgAgentInstallGrant } from '../../../lib/auth/orgAgentInstallLicense.js';
@@ -99,6 +95,7 @@ import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership
 import { managesApp, selfJoinClosedToPlatformAdmin } from '../../../lib/auth/appManagement.js';
 import { isRefusedPrincipal } from './resolvers.appViewerManages.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
+import { createUserApiKeyDoor } from '../../../../auth/api/graphql/schema/createUserApiKey.js';
 import { admitAppManagement, lockInstructedActRows, callerIsWorkerSession } from './resolvers.instruction.js';
 import { appendCredentialInstructionEvent } from '../../../../proj/lib/agentTasks/events.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
@@ -1680,80 +1677,13 @@ export const appMutations = {
       return true;
     },
 
-    // 025-oauth-for-mcp FR-004: mint a user-scoped API key. Self-service
-    // only — AppKey-resolved callers (no user in context) MUST be
-    // rejected. The raw key is returned exactly once; only the hash is
-    // persisted. `createdBy` is the actor's User.id (REV-2 reversal —
-    // matches the schema-wide audit-actor convention); `issuedVia` is
-    // the issuance identity (portal under sign-in, or inherited from the
-    // authenticated minting credential, including oauth:<client_id>).
+    // 025-oauth-for-mcp FR-004: mint a user-scoped API key. The door's body lives in `auth` (#6560), so the passkey
+    // confirmation's completion runs the same one; see createUserApiKeyDoor.
     createUserApiKey: async (
       _: unknown,
       { label }: { label?: string | null },
       ctx: Context,
-    ) => {
-      if (!ctx.userId) {
-        throw new GraphQLError(
-          'createUserApiKey requires a user-scoped credential; AppKey callers cannot mint user keys.',
-          { extensions: { code: 'UNAUTHENTICATED' } },
-        );
-      }
-      const surfaceRefusal = oauthSurfaceRefusal(ctx, 'account');
-      if (surfaceRefusal) {
-        throw new GraphQLError(
-          oauthSurfaceRefusalMessage(surfaceRefusal, 'This OAuth credential is limited to the MCP surface and cannot create API keys.'),
-          { extensions: { code: 'FORBIDDEN', ...surfaceRefusal } },
-        );
-      }
-      // Cap label length to prevent unbounded TEXT writes. The Prisma
-      // column is uncapped; 200 chars is plenty for a human-readable
-      // display name (e.g., "MacBook Air — Claude Desktop").
-      if (label != null && label.length > USER_API_KEY_LABEL_MAX_LEN) {
-        throw new GraphQLError(
-          `Label exceeds ${USER_API_KEY_LABEL_MAX_LEN}-character limit.`,
-          { extensions: { code: 'BAD_USER_INPUT' } },
-        );
-      }
-      // Single insert path shared with the OAuth /token endpoint
-      // (FR-015) — both call mintUserApiKey so the prefix, entropy,
-      // hashing primitive, and persisted-field shape never drift.
-      const { rawKey, userApiKey } = await withAuthorizedTx(
-        ctx,
-        [{ kind: 'user', id: ctx.userId }],
-        async (txCtx) => {
-          if (txCtx.userId !== ctx.userId || txCtx.impersonation) {
-            throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
-          }
-        },
-        async (tx, txCtx) => {
-          // Use the live credential under the user authority anchor, never
-          // clientId (the user's identity) or a caller-supplied parent ref.
-          const parent = txCtx.apiKeyId ? await tx.userApiKey.findFirst({
-            where: { id: txCtx.apiKeyId, userId: txCtx.userId, revokedAt: null },
-          }) : null;
-          if (txCtx.apiKeyId && !parent) {
-            throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
-          }
-          // Recheck the persisted immutable scope rather than trusting an
-          // earlier request/transport projection at this mint boundary.
-          const persistedRefusal = parent ? oauthSurfaceRefusal(parent, 'account') : null;
-          if (persistedRefusal) {
-            throw new GraphQLError('This credential cannot create API keys.', {
-              extensions: { code: 'FORBIDDEN', ...persistedRefusal },
-            });
-          }
-          return mintUserApiKeyInTx(tx, {
-            userId: txCtx.userId!,
-            label: label ?? null,
-            createdBy: txCtx.userId!,
-            issuedVia: parent ? parent.issuedVia : 'portal',
-            mintedByKeyId: parent?.id,
-            originSignInId: parent ? undefined : txCtx.signInId ?? null,
-          });
-        },
-      );
-      return { userApiKey, rawKey };
-    },
+    ) => createUserApiKeyDoor(ctx, label),
 
     // 025-oauth-for-mcp FR-004: revoke a user-scoped API key. Returns
     // the updated row (D3 — was Boolean! in PR 137). Idempotent on
