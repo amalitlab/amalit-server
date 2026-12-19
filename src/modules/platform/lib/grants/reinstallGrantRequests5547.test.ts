@@ -272,6 +272,183 @@ describe('#5547 reinstallAppWithGrantReport', () => {
       // The App comes back only to a caller who may read it: Pat may not (Query.app answers them Forbidden), so nothing of it travels back.
       expect((before.errors ?? []).length).toBe(1);
       expect(out.app).toBeNull();
+      // #6845: and the other branch: the owner, who may read the App, gets it back.
+      await db.app.update({ where: { id: mine.id }, data: { uninstalledAt: new Date(Date.now() - 60_000) } });
+      const ownerRun = await server.executeOperation(
+        { query: `mutation($ref: ID!) { reinstallAppWithGrantReport(ref: $ref) { app { id name } } }`, variables: { ref: mine.id } },
+        { contextValue: ctxOf(owner) },
+      );
+      if (ownerRun.body.kind !== 'single') throw new Error('unexpected incremental result');
+      expect(ownerRun.body.singleResult.errors).toBeUndefined();
+      expect((ownerRun.body.singleResult.data as any).reinstallAppWithGrantReport.app).toEqual({ id: mine.id, name: 'Mine' });
     } finally { await server.stop(); }
+  });
+});
+
+/**
+ * #6845 (follow-up to #6748): the successor's edges. A `db` wrapper lets a test act at an exact point: between the commit and
+ * the successor's read of the App (`onSuccessorRead`, recognised by its `include`), or around the transaction itself.
+ */
+describe('#6845 reinstallAppWithGrantReport: the collector reset, the deleted App, the read gate and the gaps', () => {
+  const RETRY = new Error('rolled back on purpose');
+  type Hooks = { onSuccessorRead?: () => Promise<void>; afterSuccessorRead?: () => void; retryOnce?: boolean };
+
+  /** The request's `db`, with the hooks wired in; everything else is the real client. */
+  function dbWith(hooks: Hooks): typeof db {
+    let retried = false;
+    let armed = false;
+    return new Proxy(db, {
+      get(target, prop, receiver) {
+        const real = Reflect.get(target, prop, receiver);
+        if (prop === '$transaction' && hooks.retryOnce) {
+          return async (fn: (tx: unknown) => Promise<unknown>, opts?: unknown) => {
+            for (;;) {
+              try {
+                return await (target as any).$transaction(async (tx: unknown) => {
+                  const out = await fn(tx);
+                  if (!retried) { retried = true; throw RETRY; } // the first attempt did its writes and collected; it rolls back
+                  return out;
+                }, opts);
+              } catch (e) { if (e !== RETRY) throw e; }
+            }
+          };
+        }
+        if (prop === 'app' && (hooks.onSuccessorRead || hooks.afterSuccessorRead)) {
+          return new Proxy(real as object, {
+            get(t, m) {
+              const f = Reflect.get(t, m) as (...a: any[]) => Promise<unknown>;
+              if ((m === 'findUnique' || m === 'findUniqueOrThrow') && typeof f === 'function') {
+                return async (args: any) => {
+                  if (args?.include && !armed) { armed = true; await hooks.onSuccessorRead?.(); hooks.afterSuccessorRead?.(); }
+                  return f.call(t, args);
+                };
+              }
+              return typeof f === 'function' ? f.bind(t) : f;
+            },
+          });
+        }
+        if (prop === 'orgMember' && hooks.afterSuccessorRead && armed) {
+          return new Proxy(real as object, { get() { return () => { throw new Error('boom: not a denial'); }; } });
+        }
+        return typeof real === 'function' ? real.bind(target) : real;
+      },
+    });
+  }
+  const ctxWith = (hooks: Hooks, userId = admin): Context => ({ ...ctxOf(userId), db: dbWith(hooks) }) as Context;
+  const reinstallReport = (ctx: Context) => M.reinstallAppWithGrantReport(null, { ref: appId }, ctx);
+  async function owedChild() {
+    const { parent, child } = await parentAndChild();
+    await uninstall();
+    await createDbAgentImport(db, parent.id, child.id);
+    return child;
+  }
+
+  it('(S1) an App soft-deleted after the commit and before the read: app is null and the report still comes back', async () => {
+    const child = await owedChild();
+    const result = await reinstallReport(ctxWith({ onSuccessorRead: async () => { await db.app.update({ where: { id: appId }, data: { deletedAt: new Date() } }); } }));
+    expect(result.app).toBeNull();
+    expect(result.grantRequests.written).toHaveLength(1);
+    expect(await grantsOf(child.id)).toHaveLength(1);
+  });
+
+  it('(S2) an App hard-deleted after the commit and before the read: app is null and the report still comes back', async () => {
+    // A skipped request writes no grant (grants are append-only, so a grant would block the delete), yet it fills the report.
+    const parent = await agent('parent-s2'); const child = await agent('child-s2');
+    await db.appAgent.create({ data: { appId, agentId: parent.id } });
+    const free = await node(child.mem, 'grant-requests:free', { objectType: 'grant-request', content: 'Wants something', properties: {} });
+    await uninstall();
+    await createDbAgentImport(db, parent.id, child.id);
+    const result = await reinstallReport(ctxWith({ onSuccessorRead: async () => {
+      await db.appAgent.deleteMany({ where: { appId } });
+      await db.app.delete({ where: { id: appId } });
+    } }));
+    expect(result.app).toBeNull();
+    expect(result.grantRequests.skipped).toEqual([{ appId, requestNodeId: free, reason: 'NO_ACTION' }]);
+    expect(await db.app.findUnique({ where: { id: appId } })).toBeNull();
+  });
+
+  it('(S3) a retried transaction attempt starts its report again: the collector holds only the last attempt\'s entries', async () => {
+    await owedChild();
+    const result = await reinstallReport(ctxWith({ retryOnce: true }));
+    expect(result.grantRequests.written).toHaveLength(1);
+    expect(await db.grant.count({ where: { appId } })).toBe(1);
+  });
+
+  it('(S4) an error from the read gate that is not FORBIDDEN reaches the caller, not app: null', async () => {
+    await owedChild();
+    await expect(reinstallReport(ctxWith({ afterSuccessorRead: () => undefined }))).rejects.toThrow('boom: not a denial');
+  });
+
+  it('(S5) an admin of the organization who is also a member of the App reads the same App fields through the payload as through Query.app', async () => {
+    const { ApolloServer } = await import('@apollo/server');
+    await db.appMember.create({ data: { appId, userId: admin, role: 'owner' } as never });
+    await owedChild();
+    const server = new ApolloServer<Context>({ typeDefs, resolvers });
+    try {
+      const run = async (query: string) => {
+        const r = await server.executeOperation({ query, variables: { ref: appId } }, { contextValue: ctxOf(admin) });
+        if (r.body.kind !== 'single') throw new Error('unexpected incremental result');
+        expect(r.body.singleResult.errors).toBeUndefined();
+        return r.body.singleResult.data as any;
+      };
+      const fields = 'id name keys { id } members { userId role } canDelete';
+      const viaQuery = (await run(`query($ref: ID!) { app(ref: $ref) { ${fields} } }`)).app;
+      await uninstall();
+      const viaPayload = (await run(`mutation($ref: ID!) { reinstallAppWithGrantReport(ref: $ref) { app { ${fields} } } }`)).reinstallAppWithGrantReport.app;
+      expect(viaPayload).toEqual(viaQuery);
+      expect(viaPayload.members).not.toBeNull();
+      expect(viaPayload.canDelete).toBe(true);
+    } finally { await server.stop(); }
+  });
+
+  it('(S6) a matching pending grant is reported alreadyPending, and no second row is written', async () => {
+    const { parent, child } = await parentAndChild();
+    // The pending grant exists before the reinstall owes the pair: an earlier edge wrote it, and that edge is gone.
+    const earlier = await agent('earlier-s6');
+    await db.appAgent.create({ data: { appId, agentId: earlier.id } });
+    await createDbAgentImport(db, earlier.id, child.id);
+    await db.$transaction((tx) => writeInstallGrantRequests(tx, { appId, agentIds: [child.id], triggeredByUserId: admin }));
+    await db.agentImport.deleteMany({ where: { parentAgentId: earlier.id } });
+    const [pending] = await grantsOf(child.id);
+    expect(pending).toBeDefined();
+    await uninstall();
+    await createDbAgentImport(db, parent.id, child.id);
+    const result = await reinstallReport(ctxOf(admin));
+    expect(result.grantRequests.written).toEqual([]);
+    expect(result.grantRequests.alreadyPending).toHaveLength(1);
+    expect((await grantsOf(child.id)).map((g) => g.id)).toEqual([pending!.id]);
+  });
+
+  it('(S7) the already-installed no-op, a deleted App and APP_URN_IN_USE answer as reinstallApp does, and a stranger\'s denial message is the same', async () => {
+    const answer = async (f: () => Promise<unknown>) => { try { await f(); return 'ok'; } catch (e: any) { return `${e.extensions?.code}|${e.message}`; } };
+    const both = async () => [await answer(() => reinstall()), await answer(() => reinstallReport(ctxOf(admin)))];
+    // already installed: a no-op for both
+    expect(await both()).toEqual(['ok', 'ok']);
+    // URN in use: another installed App holds the handle
+    await uninstall();
+    await db.app.create({ data: { id: generateId(), name: 'Twin', urn: (await db.app.findUniqueOrThrow({ where: { id: appId } })).urn, organizationId: orgId } });
+    const inUse = await both();
+    expect(inUse[0]).toMatch(/^APP_URN_IN_USE\|/);
+    expect(inUse[1]).toBe(inUse[0]);
+    // deleted App
+    await db.app.update({ where: { id: appId }, data: { deletedAt: new Date() } });
+    const deleted = await both();
+    expect(deleted[0]).toMatch(/^APP_DELETED\|/);
+    expect(deleted[1]).toBe(deleted[0]);
+    // a stranger: the one denial, same message
+    const stranger = (await db.user.create({ data: { id: generateId(), handle: `str7-${generateId().slice(-8)}`, roles: ['READER'] } })).id;
+    const asStranger = [await answer(() => M.reinstallApp(null, { ref: appId }, ctxOf(stranger))), await answer(() => reinstallReport(ctxOf(stranger)))];
+    expect(asStranger[1]).toBe(asStranger[0]);
+  });
+
+  it('(S8) a run principal is admitted, writes, and gets an empty report; an impersonated caller and a caller with no user (an App key) are refused and write nothing', async () => {
+    const child = await owedChild();
+    for (const odd of [{ impersonation: { actorUserId: admin } }, { userId: undefined }]) {
+      await expect(reinstallReport({ ...ctxOf(admin), ...odd } as unknown as Context)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    }
+    expect(await grantsOf(child.id)).toEqual([]);
+    const asRun = await reinstallReport({ ...ctxOf(admin), clientId: 'run:some-run' } as Context);
+    expect(asRun.grantRequests).toEqual({ written: [], alreadyPending: [], skipped: [] });
+    expect(await grantsOf(child.id)).toHaveLength(1);
   });
 });
