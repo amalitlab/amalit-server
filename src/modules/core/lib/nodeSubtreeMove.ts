@@ -58,7 +58,7 @@ import { assertGenericNodeWriteAllowed, assertNoKeptRecords, assertNotPlacedAtRe
 import { resyncDerivedIncludesForNodes } from './includes/writeIncludes.js';
 import { assertRoleWritersForNodes, type RoleWriterPrincipal } from './nodeRoleWriters.js';
 import { assertInstructionPlacement } from './instructionRoles.js';
-import { assertSpecPlacement } from './specPlacement.js';
+import { assertSpecsMayEnter } from './specPlacement.js';
 import { COMMENT_NODE_TYPE, COMMENTABLE_CLASSES, commentError, commentGovernedError } from './comments/index.js';
 import { deriveEdgeLoc } from './edgeLoc.js';
 import { acquireLockSet, ancestorLocs, lockAncestorsForCreate, lockNodeForDelete } from './nodeSubtreeLock.js';
@@ -535,9 +535,9 @@ export async function moveNodeSubtree(
       });
     }
     // #6228, #6248 — and no spec enters a memory that takes none, wherever it sits in the subtree.
-    for (const n of subtree) {
-      await assertSpecPlacement(tx, { prior: null, next: { role: n.role, tags: n.tags as string[], memoryId: destMemoryId } });
-    }
+    // #6701 — every node is an arrival, so the destination is judged once for the whole subtree (one read, and only when
+    // the subtree holds a spec), not once per spec.
+    await assertSpecsMayEnter(tx, destMemoryId, subtree.map((n) => ({ role: n.role, tags: n.tags as string[] })));
     // Git-backed memories are NO LONGER refused (#1095). The move-aware mirror
     // this guard was waiting on now exists: `mirrorNodeMoveToGit` removes the
     // moved nodes' files from the source repo and writes them to the
