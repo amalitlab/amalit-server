@@ -7162,7 +7162,7 @@ const restTypeDefs = `#graphql
     missedCount: Int
     "GAP: required. The first time of the gap."
     gapFirstAt: DateTime
-    "GAP: required. The last time of the gap."
+    "GAP: required. The last time of the gap. One more than 5 minutes ahead of the database clock (a fast host clock) is stored lowered to the database's time, and gapFirstAt with it when it would lie after; the row is not refused."
     gapLastAt: DateTime
   }
 
@@ -15338,6 +15338,10 @@ const restTypeDefs = `#graphql
     #1734 (hrn:node:hadronmemory.com:specs:cor:acl:010:01): a platform ADMIN/OWNER, as themselves, may also delete a memory
     a person owns, without reading it; never a personal or private one, nor a per-user chat's.
 
+    #7052 (hrn:node:hadronmemory.com:specs:cor:api:260:01): an Agent's system memory is never deleted directly, whoever asks; the refusal is BAD_USER_INPUT
+    ("Cannot delete an agent system memory directly. Delete the owning agent instead."). It comes after the authorization,
+    so a caller who cannot open the memory gets MEMORY_NOT_FOUND. An install memory is not affected.
+
     Accepts the entity's ID or URN.
     """
     deleteMemory(ref: ID!): Boolean!
@@ -16140,6 +16144,8 @@ const restTypeDefs = `#graphql
     # session, and chats only with its session's Agent. Anything else reads as an unknown user
     # or Agent. A signed-in user acts as themselves. The
     # subscription is provisioned in the transaction that creates the chat.
+    # A user-owned App has no anonymous chats: a start there with no userId,
+    # session user or signed-in user is refused BAD_USER_INPUT and writes nothing.
     startChat(agentRef: ID!, userId: String, conversationName: String, "Omitted: memoryRef decides when given, else the Agent's defaultChatHome, else private (#5027). With memoryRef it must be omitted or equal the label the named memory's class derives, else BAD_USER_INPUT, judged after the memoryRef gate so it never discloses the class of a memory the caller cannot use, and before anything is written." scope: ChatScope, "#5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01): the memory the chat is saved in, an id or URN. It must be readable and writable by the caller as themselves, of class app, group, personal or private, and of this App's scope; anything else is refused CHAT_HOME_INVALID with one fixed message, before anything is created. An encrypted memory is allowed; with no cached key the start answers MEMORY_ENCRYPTED_NO_KEY." memoryRef: ID, isTestRun: Boolean = false, "#3096 / hrn:node:hadronmemory.com:specs:cor:dmo:150:08: optional client-reported model id, at most 256 UTF-16 code units, no control/format/line-separator characters or unpaired surrogates. Omitted or null fills empty for this call. Used only for prompt text and its immutable record, labelled client-reported; never billing, quotas or authorization. Invalid input refuses BAD_USER_INPUT without echoing it." llmModel: String, "#3957 (hrn:node:hadronmemory.com:specs:cor:dmo:050:10): optional AI config choice for this chat, stored with it: \`default\` or one of the chat App's own config ids from chatAiConfigChoices. Omitted keeps what the chat has. Any other id is refused as a missing config, revealing nothing about it." aiConfigChoice: String, "#5394 (hrn:node:hadronmemory.com:specs:cor:cht:010:02): the App this chat runs under (ID or URN), for a caller whose credential carries no App; the CLI's global --app. Naming another App than the credential's is refused CHAT_APP_NOT_IDENTIFIED." appRef: ID): ChatStartResult!
     """
     Process a user message (saves message, builds context, returns next prompt).
