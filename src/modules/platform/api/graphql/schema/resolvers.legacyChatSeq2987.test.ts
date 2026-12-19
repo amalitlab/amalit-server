@@ -18,10 +18,6 @@ import { appendChatMessage } from '../../../lib/chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../../../core/lib/nodeCrypto.js';
 import { buildNodeRevisionSnapshot, createNodeRevision, editorFromAuth } from '../../../../core/lib/nodeRevisionSnapshot.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 
 let admin: { id: string };

@@ -17,8 +17,6 @@ import { mergeUsers } from '../../../auth/test/mergeConsent.js';
 import { resolveAgentRef } from '../../lib/entityRef/agentRef.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 /** Fail the alias write for one chosen old URN, as a database refusal would. */
 const failAliasFor = vi.hoisted(() => ({ urn: null as string | null, code: 'P2002' }));
 vi.mock('../../../core/lib/urnAlias.js', async (importOriginal) => {

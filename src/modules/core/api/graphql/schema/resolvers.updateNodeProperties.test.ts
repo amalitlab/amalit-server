@@ -19,10 +19,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { generateId } from '../../../../../shared/lib/id.js';
 import { clearNodeWrittenLocalHandlers, registerNodeWrittenLocalHandler } from '../../../lib/events/nodeWritten.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 let org: { id: string };
 let admin: { id: string };
 let member: { id: string };

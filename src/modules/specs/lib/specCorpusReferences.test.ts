@@ -1,6 +1,6 @@
 import { withIncludeHistoryTransaction } from '../../core/lib/includes/includeHistoryFence.js';
 import { waitForLockWaitersOfType } from '../../../shared/test/lockWait.js';
-import { drainNodeUsage } from '../../analytics/lib/usageRecorder.js';
+import { drainNodeUsage } from '../../../shared/lib/pendingUsageWrites.js';
 /** #1449: backlinks, unresolved references and renumber in a draft spec corpus. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError, buildSchema, graphql } from 'graphql';
@@ -18,9 +18,6 @@ import { AmbiguousLegacyUrnError, NodeNotFoundError } from '../../../shared/lib/
 import { nodeMoveOps } from '../../core/api/graphql/schema/resolvers.mutation.node.js';
 import { mirrorNodeMoveToGit } from '../../../tools/gh/integrations/github/mirrorNodeMove.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 vi.mock('../../../tools/gh/integrations/github/mirrorNodeMove.js', () => ({
   mirrorNodeMoveToGit: vi.fn().mockResolvedValue(undefined),
 }));

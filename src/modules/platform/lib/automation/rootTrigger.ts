@@ -1,6 +1,6 @@
 /**
  * The live root trigger (schedule or webhook) of a run. Moved here from src/lib/automationReadGrant.ts when #5404 retired the
- * per-automation read grant (#2883): the run-team read (src/modules/proj/lib/auth/runTeamRead.ts) still keys its snapshot grant on it, and a
+ * per-automation read grant (#2883): the run-team read (src/modules/platform/lib/auth/runTeamRead.ts) still keys its snapshot grant on it, and a
  * grant parameter naming one automation (#5412) will too.
  */
 import type { PrismaClient } from '../../../../generated/prisma/index.js';

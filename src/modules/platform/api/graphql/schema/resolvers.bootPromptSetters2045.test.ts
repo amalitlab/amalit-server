@@ -18,8 +18,6 @@ import { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_NODE_TYPE, withCompileWrite } fr
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 // Gene's #2219 BLIND P2: a test hook that runs once a setter holds its owner locks, just before it writes. Null = pass through.
 const pointerHook: { beforeSet: null | (() => Promise<void>) } = { beforeSet: null };
 vi.mock('../../../lib/bootPromptPointer.js', async (importOriginal) => {

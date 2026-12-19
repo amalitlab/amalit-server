@@ -10,7 +10,7 @@
  *   nearest marked ancestor, or in the visible "No project" bucket (AT0).
  * - The migration backfills exactly the rows S1 counts today, so no figure changes at deploy.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { GraphQLError, buildASTSchema, parse } from 'graphql';
 import { readFileSync } from 'node:fs';
 import pg from 'pg';
@@ -20,9 +20,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { loadStartedOwned, loadStartedProjects } from '../../../../team/lib/agentTasks/teamMetrics.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const M = resolvers.Mutation as any;
 

@@ -153,6 +153,6 @@ export async function getOrgReadableMemoryIds(
   });
   // #1808: a live Agent's manager reads its matching system definition.
   // Shared by GraphQL search/scope projection and MCP, never org-member-wide.
-  const managed = await memoryAccessRules().definitionManagers.managed({ db, userId, onlyMemoryId, restrictToOrgId });
+  const managed = await memoryAccessRules().definitionManagers.managed({ db, userId, onlyMemoryId, restrictToOrgId, memberships: memo });
   return [...new Set([...memories.map((m: { id: string }) => m.id), ...managed])];
 }

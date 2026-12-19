@@ -16,7 +16,7 @@
  * VECTOR_EXACT_FALLBACK_MAX_ROWS row bound is gone, ruling 0150). The recall pins stay; the bound and over-bound
  * pins went with the bound (the no-cap pins live in resolvers.findNodesVectorNoCap2772.test.ts).
  */
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -24,8 +24,6 @@ import type { EmbeddingClient } from '../../lib/embedding/index.js';
 import { setEmbeddingClientForTests, resetEmbeddingClientForTests } from '../../lib/embedding/index.js';
 import { getRetrievalProvider } from '../../lib/retrieval/postgres.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const DIM = 768;
 const BIG_N = 3000;

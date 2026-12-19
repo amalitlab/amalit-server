@@ -26,7 +26,6 @@ vi.mock('child_process', () => ({ execFile: vi.fn((...args: unknown[]) => {
 }) }));
 vi.mock('../../integrations/github/githubApp.js', () => ({ getInstallationToken: vi.fn(async () => 'fake'), toHttpsUrl: vi.fn((s: string) => s) }));
 vi.mock('../../../../shared/config.js', async (original) => ({ ...await original<typeof import('../../../../shared/config.js')>(), get GRAPHS_PATH() { return graphsPath; } }));
-vi.mock('../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
