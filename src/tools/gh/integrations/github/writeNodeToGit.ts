@@ -12,6 +12,7 @@ import {
 } from './nodeFrontmatter.js';
 import { buildNodeFrontmatter } from '../../../../modules/core/lib/nodeFrontmatterBuilders.js';
 import { removeLegacySidecar } from './legacySidecar.js';
+import { LegacyRootOwnsReadmeError, legacyRootAheadOf } from './rootPages.js';
 
 export interface NodeForGit {
   id: string;
@@ -196,6 +197,17 @@ export function removeNodeFile(localPath: string, loc: string, expectedNodeId: s
 }
 
 /**
+ * #7067: called before {@link removeNodeFile} when the memory's live legacy root owns the file at the loc a node left (the
+ * slug loc, so README.md). If that file still names the node that left, the legacy root is written over it, so the removal
+ * finds nothing of its own there. Nothing else owes the root's text back (a root owes no WRITE): removing the file would
+ * leave the repository without its front page until the next full push.
+ */
+export function restoreLegacyRootFile(localPath: string, legacyRoot: NodeForGit, leftNodeId: string, memoryUrn: string | undefined): void {
+  if (readNodeFileId(nodeFilePath(localPath, legacyRoot.loc, memoryUrn)) !== leftNodeId) return;
+  if (!writeNodeFile(localPath, legacyRoot, memoryUrn, false)) throw new Error('The legacy root payload cannot be written');
+}
+
+/**
  * Write a node to the appropriate git repo and branch, then push.
  * Fire-and-forget safe — errors are logged, not thrown.
  */
@@ -236,7 +248,10 @@ export async function writeNodeToGit(
       const latest = refresh ? await refresh() : ('loc' in node ? node : null);
       if (!latest) return false;
       if (!checkoutMemoryId) throw new Error('Mirror checkout omitted memory identity');
-      const child = latest.loc ? await (retryOptions.db ?? defaultDb).node.findFirst({
+      const db = retryOptions.db ?? defaultDb;
+      // #7067: thrown before any file is touched, so the attempt settles FAILED and the node's file stays owed.
+      if (await legacyRootAheadOf(db, checkoutMemoryId, memoryUrn, latest.loc)) throw new LegacyRootOwnsReadmeError(latest.id);
+      const child = latest.loc ? await db.node.findFirst({
         where: { memoryId: checkoutMemoryId, loc: latest.loc + ':README', deletedAt: null }, select: { id: true },
       }) : null;
       return writeNodeFile(localPath, latest, memoryUrn, child !== null);
