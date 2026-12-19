@@ -217,18 +217,24 @@ describe('#6595 site 5: the refusal list and the parser-refusal arm', () => {
   it('a soft-deleted org the caller belongs to is left out by an unknown ref and a foreign org alike', async () => {
     const dead = await db.organization.create({ data: { id: generateId(), name: 'orc-d', urn: `orc-d-${t}`, deletedAt: new Date() } });
     await db.orgMember.create({ data: { id: generateId(), organizationId: dead.id, userId: user.id, role: 'READER' } });
+    // Control on real rows: green with or without liveOrgIds, since getMemberOrgIds already drops the dead org.
     expect(await outcome(call(ctx(), unknownRef()))).toEqual(refusal([memberOrg.id]));
     expect(await outcome(call(ctx(), refOf(foreignOrg)))).toEqual(refusal([memberOrg.id]));
 
-    // The same, when the membership read hands back the dead org's row: the live-org filter is the one that drops it.
+    // The pin: the same, when the membership read hands back the dead org's row: the live-org filter is the one that drops it.
     const real = db.orgMember.findMany.bind(db.orgMember);
-    const spy = vi.spyOn(db.orgMember, 'findMany').mockImplementation((async (args: any) => {
+    let injected = 0;
+    vi.spyOn(db.orgMember, 'findMany').mockImplementation((async (args: any) => {
       const rows = (await real(args)) as Array<{ organizationId: string }>;
-      return args?.where?.userId === user.id ? [...rows, { organizationId: dead.id, role: 'READER' }] : rows;
+      if (args?.where?.userId !== user.id) return rows;
+      injected++;
+      return [...rows, { organizationId: dead.id, role: 'READER' }];
     }) as any);
     expect(await outcome(call(ctx(), unknownRef()))).toEqual(refusal([memberOrg.id]));
+    const afterUnknown = injected;
+    expect(afterUnknown, 'the unknown-ref refusal read the injected membership').toBeGreaterThan(0);
     expect(await outcome(call(ctx(), refOf(foreignOrg)))).toEqual(refusal([memberOrg.id]));
-    expect(spy).toHaveBeenCalled();
+    expect(injected, 'the foreign-org refusal read the injected membership').toBeGreaterThan(afterUnknown);
   });
 
   it('a parser refusal from the named org lookup answers the concealed refusal, not the parser error', async () => {
