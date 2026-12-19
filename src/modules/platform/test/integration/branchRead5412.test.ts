@@ -173,6 +173,32 @@ describe('listing and search: findNodes', () => {
   });
 });
 
+// #7168: the only reads above that page a branch ask for 20 rows over 3, so no page was ever full. `hasMore` is computed from one
+// row past the page, inside the statement; without the branch arm that row is one the caller may not see.
+describe('hasMore counts the branch alone (#7168)', () => {
+  const PAGE = `query($q: String, $mode: FindNodesMode, $mem: [ID!], $where: NodeWhereInput, $limit: Int) {
+    findNodes(query: $q, mode: $mode, filter: { memoryRefs: $mem, where: $where }, limit: $limit) { hasMore hits { node { loc } } } }`;
+  const branch = ['docs', 'docs:api', 'docs:api:v1'];
+  const reads: Array<[string, Record<string, unknown>]> = [
+    ['keyword search', { q: 'zebrafish', mode: 'keyword' }],
+    ['regex search', { q: 'zebrafish', mode: 'regex' }],
+    // A `where` every node satisfies: it sends the list down the SQL path (the plain list is Prisma's).
+    ['the filtered list', { where: { path: ['absent'], exists: false } }],
+  ];
+  for (const [name, args] of reads) {
+    it(`${name}: false when the page holds the whole branch, true when a branch row is left`, async () => {
+      const { m } = await branchWorld();
+      const whole = await gql(PAGE, { ...args, mem: [m.id], limit: 3 });
+      expect(whole.errors).toBeUndefined();
+      expect([locs(whole), whole.data!.findNodes.hasMore]).toEqual([branch, false]);
+      const short = await gql(PAGE, { ...args, mem: [m.id], limit: 2 });
+      expect(short.errors).toBeUndefined();
+      expect([locs(short).length, short.data!.findNodes.hasMore]).toEqual([2, true]);
+      for (const loc of locs(short)) expect(branch).toContain(loc);
+    });
+  }
+});
+
 describe('condition 2: a whole-memory route always wins', () => {
   it('a whole grant beside the branch reads every node; a second memory with the branch alone stays branch-limited', async () => {
     const a = await branchWorld();
