@@ -4275,3 +4275,5 @@ src/modules/auth/lib/actConfirmation/requests.ts	auth
 src/composition/test/mcpDeletedMemoryWrite6778.test.ts	composition
 src/composition/test/updateNodesAuthoredWith7040.test.ts	composition
 src/composition/test/updateNodesAuthoredWithMcp7040.test.ts	composition
+src/shared/test/testHold.ts	shared
+src/shared/test/testHold7306.test.ts	shared
