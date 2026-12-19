@@ -4183,6 +4183,7 @@ src/tools/gh/integrations/localFs/loadNodeFromFs.ts	tools/gh
 src/tools/gh/integrations/localFs/localFs.ts	tools/gh
 src/tools/gh/integrations/localFs/markdownBodyFraming.fixture.json	tools/gh
 src/tools/gh/integrations/localFs/pathUnderGraphsRoot.ts	tools/gh
+src/tools/gh/integrations/localFs/rootLocForMemory6997.test.ts	tools/gh
 src/tools/gh/integrations/localFs/saveNodeToFs.test.ts	tools/gh
 src/tools/gh/integrations/localFs/saveNodeToFs.ts	tools/gh
 src/tools/gh/jobs/gitMirrorBranches3042.test.ts	tools/gh
@@ -4282,7 +4283,6 @@ src/composition/api/signInSurfacesOneCheck7198.test.ts	composition
 src/modules/auth/auth/signInProviders.test.ts	auth
 src/composition/test/updateNodesAuthoredWith7040.test.ts	composition
 src/composition/test/updateNodesAuthoredWithMcp7040.test.ts	composition
-src/tools/gh/integrations/localFs/rootLocForMemory6997.test.ts	tools/gh
 src/composition/requestMounts.ts	composition
 src/composition/requestMounts7162.test.ts	composition
 src/composition/api/graphql/requestTelemetryPlugin7162.test.ts	composition
