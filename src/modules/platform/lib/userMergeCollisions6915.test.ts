@@ -14,6 +14,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import type { AuthRequest } from '../../auth/lib/auth/authRequest.js';
+import { mergeUsers } from '../../auth/test/mergeConsent.js';
 import { readableUserMergeCollisions } from './userMergeCollisions.js';
 
 let n: string;
@@ -93,15 +94,22 @@ describe('#6915 item 3: app_security_reviewers collisions', () => {
     return app;
   }
 
-  it('lists a reviewer collision as target-wins to whoever manages the App', async () => {
+  it('lists a reviewer collision as target-wins to whoever manages the App, and the merge keeps only the target', async () => {
     const app = await reviewedApp();
     expect(await rows()).toContainEqual({ kind: 'app-security-reviewer', resourceId: app.id, rule: 'target-wins' });
+    await mergeUsers(db, { sourceUserId: source, targetUserId: target, actorUserId: admin });
+    expect(await db.appSecurityReviewer.findMany({ where: { appId: app.id }, select: { userId: true } })).toEqual([{ userId: target }]);
   });
 
-  it('lists nothing to a caller who does not manage the App', async () => {
+  it('lists nothing to a caller who does not manage the App, and lists it once they do', async () => {
+    // A platform ADMIN manages every App (planManagesApp), so the gate is pinned with an organization member.
     const app = await reviewedApp();
-    await db.orgMember.updateMany({ where: { organizationId: org.id, userId: admin }, data: { role: 'READER' } });
-    expect((await rows()).some(r => r.kind === 'app-security-reviewer' && r.resourceId === app.id)).toBe(false);
+    const member = await person('m6915-member');
+    await db.orgMember.create({ data: { organizationId: org.id, userId: member, role: 'CONTRIBUTOR' } });
+    const asMember = { db, userId: member, roles: ['READER'] } as AuthRequest;
+    expect((await rows(asMember)).some(r => r.kind === 'app-security-reviewer')).toBe(false);
+    await db.orgMember.updateMany({ where: { organizationId: org.id, userId: member }, data: { role: 'ADMIN' } });
+    expect(await rows(asMember)).toContainEqual({ kind: 'app-security-reviewer', resourceId: app.id, rule: 'target-wins' });
   });
 
   it.each(['source', 'target'] as const)('lists nothing while the %s is no longer an eligible reviewer', async who => {
@@ -130,6 +138,9 @@ describe('#6915 item 3: app_memory_links collisions', () => {
       { kind: 'app-memory-link', resourceId: memory.id, rule: 'target-wins', appId: a.id },
       { kind: 'app-memory-link', resourceId: memory.id, rule: 'target-wins', appId: b.id },
     ]));
+    await mergeUsers(db, { sourceUserId: source, targetUserId: target, actorUserId: admin });
+    expect(await db.appMemoryLink.findMany({ where: { memoryId: memory.id }, select: { appId: true, attachedBy: true }, orderBy: { appId: 'asc' } }))
+      .toEqual([a.id, b.id].sort().map(appId => ({ appId, attachedBy: target })));
   });
 
   it('lists nothing for a memory the caller does not read in their own right', async () => {
@@ -158,13 +169,19 @@ describe('#6915 item 3: app_memory_links collisions', () => {
   });
 
   it('lists nothing to a caller from whom the App roster is withheld', async () => {
-    // A user-owned App's roster is the owner's alone; impersonating the owner does not carry it (#2089), while the App and
-    // the member projection still admit the caller. The attachers are a roster fact, so the row is not listed.
-    const app = await db.app.create({ data: { name: 'own', urn: `m6915-admin-${n}:own`, ownerUserId: admin } });
-    const memory = await knowledge('own-k');
+    // The attachers are a roster fact. For a person as themselves the withheld roster IS the member projection: an
+    // organization's App withholds it from a plain App member outside the organization, who still reads the App and, here,
+    // the memory (a member of the memory's organization). Joining the App's organization gives the roster, and the row.
+    const reader = await person('m6915-reader');
+    await db.orgMember.create({ data: { organizationId: org.id, userId: reader, role: 'READER' } });
+    const org2 = await db.organization.create({ data: { name: 'Other', urn: `m6915-o3-${n}.example` }, select: { id: true, urn: true } });
+    const app = await db.app.create({ data: { name: 'outer', urn: `${org2.urn}:outer`, organizationId: org2.id } });
+    await db.appMember.create({ data: { appId: app.id, userId: reader, role: 'member' } });
+    const memory = await knowledge('outer-k');
     await link(app.id, memory.id);
-    expect(await rows()).toContainEqual({ kind: 'app-memory-link', resourceId: memory.id, rule: 'target-wins', appId: app.id });
-    const impersonating = { ...asAdmin(), impersonation: { adminUserId: other, reason: 'test' } } as AuthRequest;
-    expect((await rows(impersonating)).some(r => r.kind === 'app-memory-link')).toBe(false);
+    const asReader = { db, userId: reader, roles: ['READER'] } as AuthRequest;
+    expect((await rows(asReader)).some(r => r.kind === 'app-memory-link')).toBe(false);
+    await db.orgMember.create({ data: { organizationId: org2.id, userId: reader, role: 'READER' } });
+    expect(await rows(asReader)).toContainEqual({ kind: 'app-memory-link', resourceId: memory.id, rule: 'target-wins', appId: app.id });
   });
 });

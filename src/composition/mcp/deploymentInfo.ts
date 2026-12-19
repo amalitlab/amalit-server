@@ -628,7 +628,13 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // node whose role rule names the claimed task is written and stamped TASK, any other governed node is SKIPPED, and the claim is
 // recorded as `updatedUsing` on every node it reaches, an UNCHANGED one included. Before, a batch could pass no claim, so a worker
 // was warned on every call. No migration.
-export const HADRON_SERVER_VERSION = '0.105.0';
+// 0.106.0 — ADDITIVE (GraphQL) (#6915, cor:api:010:02): `mergeUsersPreview.entitlements` also lists the two collisions the merge
+// resolves by keeping the target's row that it left out, both with rule `target-wins`: `app-security-reviewer` (resourceId the App;
+// listed to whoever manages the App, only while both accounts are still eligible reviewers) and `app-memory-link` (resourceId the
+// memory, the new nullable `MergeEntitlementOutcome.appId` the App; listed under `App.attachedMemories`' gates). `appId` is null on
+// every other kind. The preview's credential counts, passkey blocker and alarm count now share their predicates with the merge.
+// No migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.106.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
