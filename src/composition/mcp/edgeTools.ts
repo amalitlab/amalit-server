@@ -15,6 +15,7 @@ import { addEdge, describeEdgeUpdate, type EdgeUpdateReadback } from '../../modu
 import { attachedEdgeSetMark, sourceEdgeSetLine } from '../../modules/core/lib/edgeSetMark.js';
 import { roleWriterRefusalText } from '../../modules/core/lib/nodeRoleWriters.js';
 import { edgeUrn } from '../../modules/core/mcp/urnResolution.js';
+import { renderReverseEdgeAdvice, takeReverseEdgeWarnings } from '../../modules/core/lib/reverseEdgeWarning.js';
 import { unstorableTextText } from '../../shared/lib/unstorableTextInput.js';
 import {
   SHAPE_HADRON_CREATE_EDGE,
@@ -89,7 +90,9 @@ export function registerEdgeTools(
           `Edge updated: ${await edgeUrn(e.loc, e.memoryId)} — ${describeEdgeUpdate(
             { name, loc, description, isRunnable, priority, condition, data, type },
             e,
-          )}` + sourceEdgeSetLine(attachedEdgeSetMark(edge as object)),
+          )}` + sourceEdgeSetLine(attachedEdgeSetMark(edge as object))
+            // #6948: a rename that gives the link a reverse twin warns, after the receipt.
+            + renderReverseEdgeAdvice(takeReverseEdgeWarnings(edge as object)),
         );
       } catch (err) {
         return roleWriterRefusalText(err) !== null ? refusalResult(roleWriterRefusalText(err) as string) : toolErrorResult(err, () => unstorableTextText(err) ?? String((err as Error)?.message ?? err), 'hadron_update_edge');

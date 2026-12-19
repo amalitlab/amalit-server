@@ -4,7 +4,7 @@ import { attachEdgeSetMark, settleEdgeSetMark } from '../../../lib/edgeSetMark.j
 import { safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { stampEmbeddingObligation } from '../../../services/embedding/obligation.js';
 // nodeMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
-import { attachReverseEdgeWarning, reverseEdgeWarning } from '../../../lib/reverseEdgeWarning.js';
+import { attachReverseEdgeWarning, attachReverseEdgeWarnings, recordNewLinks, reverseEdgeWarning, reverseEdgeWarnings, type NewLink } from '../../../lib/reverseEdgeWarning.js';
 import { edgeQueries } from './resolvers.query.edge.js';
 import { edgeDisplayOrder, outgoingEdgeRows } from '../../../lib/edgeOrder.js';
 import { foreignEdgeMemoryIds } from '../../../lib/foreignEdgeMemories.js';
@@ -363,6 +363,15 @@ export async function classifyFailedUpdate(
   if (!row) return { kind: 'gone' };
   if (row.deletedAt) return { kind: 'deleted' };
   return { kind: 'moved', memoryId: row.memoryId, loc: row.loc };
+}
+
+/**
+ * #6948: the reverse-link lookup behind the caller's GraphQL read gate, the one #6762's createEdge door uses (the
+ * caller's readable memories, then edgeQueries.edge per link). Post-commit only; never fails the write.
+ */
+export function graphqlReverseEdgeWarnings(ctx: Context, links: NewLink[]) {
+  return reverseEdgeWarnings(ctx.db, links, tx => getAccessibleMemoryIds(withoutRequestCaches(ctx, tx)),
+    async (tx, id) => !!await edgeQueries.edge(null, { ref: id }, withoutRequestCaches(ctx, tx)));
 }
 
 async function writeNodeCoreRaw(
@@ -1206,6 +1215,8 @@ async function writeNodeCoreRaw(
       const includeWarningLifetime = captureIncludePinWarningLifetime(includeWarningContext);
       let includeWarningContentSaved = false;
       let includeWarningStoredContent: string | null = null;
+      // #6948: the links this write made new (set by replaceInlineEdges, read after the commit).
+      let inlineNewLinks: NewLink[] = [];
       // #2041 S2b — `storedPlaintext` is the includer's plaintext from the row
       // this write locked and revalidated, before its update; null for a create
       // or a resurrected tombstone, whose old text is not the includer's.
@@ -1249,17 +1260,26 @@ async function writeNodeCoreRaw(
           });
         }
 
+        // #6948: the set as it stood just before this write, read in the write's own transaction before the delete, so
+        // a save that sends its links again makes none of them new.
+        const before = new Set((await tx.edge.findMany({
+          where: { sourceId: writtenNode.id, deletedAt: null }, select: { targetId: true, name: true },
+        })).map((edge) => `${edge.targetId}\u0000${edge.name}`));
+        const inlineLocs = resolvedEdges.map((edge) => edge.loc ?? deriveEdgeLoc(writtenNode.loc, edge.name, edge.targetLoc, edge.type));
+        inlineNewLinks = resolvedEdges.flatMap((edge, i) => before.has(`${edge.targetNodeId}\u0000${edge.name}`) ? [] : [{
+          sourceId: writtenNode.id, targetId: edge.targetNodeId, name: edge.name, memoryId: writtenNode.memoryId, loc: inlineLocs[i]!,
+        }]);
         // Derived INCLUDE edges (#2040) belong to the content writer, not the
         // client's edge list: they survive an inline-edge replacement.
         await tx.edge.deleteMany({ where: { sourceId: writtenNode.id, governedKind: null } });
         await tx.pendingEdge.deleteMany({ where: { sourceId: writtenNode.id } });
         if (resolvedEdges.length > 0) {
           const { count } = await tx.edge.createMany({
-            data: resolvedEdges.map((edge) => ({
+            data: resolvedEdges.map((edge, i) => ({
               memoryId: writtenNode.memoryId,
               sourceId: writtenNode.id,
               targetId: edge.targetNodeId,
-              loc: edge.loc ?? deriveEdgeLoc(writtenNode.loc, edge.name, edge.targetLoc, edge.type),
+              loc: inlineLocs[i]!,
               // #2947: a loc the caller supplied is AUTHORED, even when it equals the derivation.
               locAuthored: isAuthoredLoc(edge.loc),
               name: edge.name,
@@ -2062,6 +2082,12 @@ async function writeNodeCoreRaw(
       const afterCommit = () => {
         const pooledDb = opts?.transaction?.pooledDb ?? ctx.db;
         if (includeWarningContentSaved) attachIncludePinWarnings(includeWarningContext, finalNode, input.content, includeWarningStoredContent, { ...ctx, db: pooledDb }, includeWarningLifetime);
+        // #6948: reverse-link advice for the links this write made new, looked up once per operation at the response.
+        // A write with no GraphQL operation (an MCP or internal caller) has no response path, so it gives none.
+        if (inlineNewLinks.length && includeWarningLifetime.path !== 'mcp') {
+          const readCtx = { ...ctx, db: pooledDb };
+          recordNewLinks(includeWarningContext, includeWarningLifetime.path, inlineNewLinks, links => graphqlReverseEdgeWarnings(readCtx, links));
+        }
         void publishNodeWritten({
           nodeId: finalNode.id,
           memoryId: input.memoryId,
@@ -4568,6 +4594,7 @@ export const nodeMutations = {
       // #721: null and omitted both KEEP the stored type (the column is NOT NULL); a type change moves no loc (a derived
       // loc is not rewritten by it) and appends no revision to the source node.
       const nextType = readEdgeType(type);
+      let priorName: string | null = null;
       const updatedEdge = await ctx.db.$transaction(async (tx) => {
         await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [edgeMem.memoryId] });
         await tx.$queryRaw`SELECT id FROM memories WHERE id = ${edgeMem.memoryId} FOR SHARE`;
@@ -4591,6 +4618,8 @@ export const nodeMutations = {
         await assertEdgeWriteMemory(tx, resolvedEdgeId, edgeMem.memoryId);
         await assertNoOwnerWrittenNodes(tx, [current.source_id], 'update');
         await refuseGovernedEdge(tx, resolvedEdgeId);
+        // #6948: the name as the edge held it just before this write (read under the edge lock).
+        priorName = (await tx.edge.findUnique({ where: { id: resolvedEdgeId }, select: { name: true } }))?.name ?? null;
         const updated = await tx.edge.update({
           where: { id: resolvedEdgeId },
           data: {
@@ -4613,6 +4642,11 @@ export const nodeMutations = {
       // #1061 — attributed to the source node, as createEdge is.
       nodesUsed(ctx.db, 'write', toNodeRef(updatedEdge.source), ctx);
       await mirrorEdgeSourceAfterCommit(ctx.db, updatedEdge.source, ctx.clientId);
+      // #6948: renaming a link warns as creating one does; an unchanged name, or a change of other fields only, does
+      // not. Carried on the returned edge, for the GraphQL response and for hadron_update_edge alike.
+      if (name !== undefined && updatedEdge.name !== priorName) {
+        attachReverseEdgeWarnings(updatedEdge, await graphqlReverseEdgeWarnings(ctx, [updatedEdge]));
+      }
       return updatedEdge;
     },
 
@@ -5049,6 +5083,7 @@ export const nodeMutations = {
       // ── Atomic write: revision snapshot → target update → edge re-point →
       //    source delete ──────────────────────────────────────────────────
       let pendingSourceMemories: string[] = []; // #449
+      let movedLinks: NewLink[] = []; // #6948: the links whose source or target this merge changed
       await mapDeadlockToWriteConflict(target.memoryId, () => ctx.db.$transaction(async (tx) => {
         await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [...authedMemories] });
         // #1213: an owning merge joins regardless of its earlier signal snapshots.
@@ -5316,6 +5351,7 @@ export const nodeMutations = {
               select: { id: true },
             });
           }
+          movedLinks = relocations.map((r) => ({ ...r, name: srcEdges.find((e) => e.id === r.id)!.name }));
         }
 
         if (deleteSource) {
@@ -5392,6 +5428,8 @@ export const nodeMutations = {
       }
 
       if (contentChanged) attachIncludePinWarnings(ctx, finalNode, finalNode.content, tgtPt.content);
+      // #6948: a reverse pair this merge created warns; a pair that moved with both its ends does not.
+      attachReverseEdgeWarnings(finalNode, await graphqlReverseEdgeWarnings(ctx, movedLinks));
       return finalNode;
     }),
 

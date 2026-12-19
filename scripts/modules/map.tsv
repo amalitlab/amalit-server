@@ -166,6 +166,7 @@ src/composition/test/platformTeamReadSlots6884.test.ts	composition
 src/composition/test/platformTeamSlots6883.test.ts	composition
 src/composition/test/platformUsageActivity6873.test.ts	composition
 src/composition/test/requestLine7097.test.ts	composition
+src/composition/test/reverseEdgeOtherWriters6948.test.ts	composition
 src/composition/test/reverseEdgeWarning378.test.ts	composition
 src/composition/test/accessGateMemoryOnly6153.golden.txt	composition
 src/composition/test/accessGateMemoryOnly6153.test.ts	composition

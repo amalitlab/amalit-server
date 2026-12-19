@@ -127,6 +127,25 @@ describe('#6948 renaming a link', () => {
     expect(out).toContain(edgeUrnOf(first.loc));
     expect(mcpWarnings(await client.callToolText('hadron_update_edge', { edgeRef: renamed.id, description: 'only this' }))).toBe(0);
   });
+
+  it('2 a rename that duplicates a live link (same source, target and name) is not new and does not warn', async () => {
+    await link(aId, bId, 'contrasts-with');
+    await M.createEdge({}, { sourceRef: bId, targetRef: aId, name: 'contrasts-with' }, await ownerCtx());
+    const twin = await M.createEdge({}, { sourceRef: bId, targetRef: aId, name: 'x' }, await ownerCtx());
+    const r = await gql('mutation($e: ID!) { updateEdge(edgeRef: $e, name: "contrasts-with") { id } }', { e: twin.id });
+    expect(r.errors).toBeUndefined();
+    expect(reverseWarnings(r)).toEqual([]);
+  });
+
+  it('2 MCP removeEdges + addEdges of the same link in one call: it existed before the call, so no warning', async () => {
+    await link(aId, bId, 'contrasts-with');
+    const back = await link(bId, aId, 'contrasts-with');
+    const out = await mcp().callToolText('hadron_update_node', {
+      urn: nodeUrnOf('n:b'), removeEdges: [back.id], addEdges: [{ targetUrn: nodeUrnOf('n:a'), name: 'contrasts-with', loc: 'b-to-a-again' }],
+    });
+    expect(out).toContain('1 added, 0 unchanged, 1 removed');
+    expect(mcpWarnings(out)).toBe(0);
+  });
 });
 
 describe('#6948 merges', () => {

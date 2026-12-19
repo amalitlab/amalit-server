@@ -53,6 +53,8 @@ import {
   MemoryShareNotFoundError,
 } from '../../../controller/operations/updateMemoryShareRole.js';
 import { ShareEndTimeNotInFutureError, parseShareEnd } from '../../../lib/memoryShareEnd.js';
+import { attachReverseEdgeWarnings } from '../../../lib/reverseEdgeWarning.js';
+import { graphqlReverseEdgeWarnings } from './resolvers.mutation.node.js';
 import {
   addMemoryMemberInTx,
   InvalidMemoryClassForMemberError,
@@ -429,6 +431,7 @@ export const memoryMutations = {
       // Spec: cor:api:080:01 (collide vs relocate), cor:api:080:02 (source
       // disposition + constraints).
       let merged: MergeMemoryResult;
+      const movedEdgeIds: string[] = []; // #6948
       try {
         merged = await mergeMemoryGraph(ctx.db, {
           sourceMemoryId: sourceMem.id,
@@ -438,6 +441,7 @@ export const memoryMutations = {
           editor,
           principal: ctx,
           ownerLimitCaller: ownerLimitCaller(ctx),
+          movedEdgeIds,
         });
       } catch (e) {
         // Surface the same typed error mergeNodes does, with the offending loc.
@@ -467,10 +471,18 @@ export const memoryMutations = {
           await backfillMemoryEmbeddings(ctx.db, targetMem.id);
         }
 
-        return await ctx.db.memory.findUniqueOrThrow({
+        const mergedTarget = await ctx.db.memory.findUniqueOrThrow({
           where: { id: targetMem.id },
           include: MEMORY_INCLUDE,
         });
+        // #6948: reverse-link advice for the links a fold re-pointed, as they stand after the whole merge committed (a
+        // later phase can still move or drop one). A refused merge, even a partly applied one, reaches none of this.
+        const moved = movedEdgeIds.length ? await ctx.db.edge.findMany({
+          where: { id: { in: movedEdgeIds }, deletedAt: null },
+          select: { sourceId: true, targetId: true, name: true, memoryId: true, loc: true },
+        }).catch(() => []) : [];
+        attachReverseEdgeWarnings(mergedTarget, await graphqlReverseEdgeWarnings(ctx, moved));
+        return mergedTarget;
       } catch (e) {
         throw withPartialMerge(e, {
           applied: true,
