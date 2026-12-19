@@ -110,8 +110,8 @@ async function graphql(body: unknown, credential?: string, headers: Record<strin
   return { status: res.status, requestId: res.headers.get('x-request-id'), text: await res.text() };
 }
 
-async function mcp(body: unknown, key: string, headers: Record<string, string> = {}) {
-  const res = await fetch(`${baseUrl}/mcp`, {
+async function mcp(body: unknown, key: string, headers: Record<string, string> = {}, path = '/mcp') {
+  const res = await fetch(`${baseUrl}${path}`, {
     method: 'POST',
     headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json', authorization: `Bearer ${key}`, ...headers },
     body: typeof body === 'string' ? body : JSON.stringify(body),
@@ -312,5 +312,72 @@ describe('#7097 a failing logger changes nothing', () => {
     vi.spyOn(log, 'warn').mockImplementation(() => { throw new Error('logger down'); });
     const withThrowingLogger = await run();
     expect(withThrowingLogger).toEqual(withLine);
+  });
+});
+
+describe('#7162 which paths open a request scope, and which get the large-body limit', () => {
+  it.each([
+    ['/mcp', 1],
+    ['/MCP/', 1],
+    ['/mcp/x', 0],
+    ['/mcpx', 0],
+  ])('MCP POST %s writes %i line(s)', async (path, count) => {
+    process.env.MCP_SERVING_MODE = 'sessionless';
+    const r = await mcp({ jsonrpc: '2.0', id: 1, method: 'ping' }, userKey, {}, path);
+    expect(await linesOf(r.requestId, count)).toHaveLength(count);
+  });
+
+  it.each([['/graphql', 1], ['/GraphQL/', 1], ['/graphql/x', 1], ['/graphqlx', 0], ['/graphq', 0]])('GraphQL POST %s writes %i line(s)', async (path, count) => {
+    const r = await graphql({ query: '{ me { id } }' }, userKey, {}, path);
+    expect(await linesOf(r.requestId, count)).toHaveLength(count);
+  });
+
+  // The default parser limit is 100 kB, the GraphQL mounts' is 25 MB. Express and the scope middleware match a mount in any
+  // case, so the parser must as well: `/GraphQL` is the same endpoint as `/graphql`.
+  it.each(['/graphql', '/GraphQL', '/GRAPHQL/', '/graphql/x'])('%s takes a 150 kB body, as the mount does', async (path) => {
+    const r = await graphql({ query: '{ me { id } }', variables: { pad: 'x'.repeat(150_000) } }, userKey, {}, path);
+    expect(r.status, path).toBe(200);
+    expect(await linesOf(r.requestId, 1), path).toEqual([expect.objectContaining({ surface: 'graphql', outcome: 'ok', status: 200 })]);
+  });
+
+  it('a path that is no mount keeps the 100 kB limit', async () => {
+    const res = await fetch(`${baseUrl}/graphqlx`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pad: 'x'.repeat(150_000) }) });
+    expect(res.status).toBe(413);
+  });
+});
+
+describe('#7162 a tool handler that throws writes exactly one line, named for the tool', () => {
+  it.each(['sessionless', 'sessionful'])('%s', async (mode) => {
+    let headers: Record<string, string> = {};
+    if (mode === 'sessionless') process.env.MCP_SERVING_MODE = 'sessionless';
+    else {
+      delete process.env.MCP_SERVING_MODE;
+      const init = await mcp(initialize, userKey);
+      await linesOf(init.requestId, 1);
+      headers = { 'mcp-session-id': init.session!, 'mcp-protocol-version': '2025-06-18' };
+    }
+    // hadron_whoami reads the caller's handle for its `signed in as:` line, a read the credential check does not make.
+    const realFindUnique = db.user.findUnique.bind(db.user) as (args: unknown) => Promise<unknown>;
+    vi.spyOn(db.user, 'findUnique').mockImplementation(((args: { select?: { handle?: unknown } } | undefined) =>
+      args?.select?.handle ? Promise.reject(new Error(`${MARK.argument} the database is gone`)) : realFindUnique(args)) as never);
+    const r = await mcp(toolCall('hadron_whoami', {}, 9), userKey, headers);
+    expect(r.status).toBe(200);
+    expect(r.text).toContain('isError');
+    const [line] = await linesOf(r.requestId, 1);
+    expect(line).toMatchObject({ surface: 'mcp', name: 'hadron_whoami', op_type: 'tools/call', outcome: 'TOOL_ERROR', status: 200 });
+    expectNothingPlanted([userKey]);
+  });
+
+  it('sessionful: each request on one session writes its own line with its own outcome', async () => {
+    delete process.env.MCP_SERVING_MODE;
+    const init = await mcp(initialize, userKey);
+    await linesOf(init.requestId, 1);
+    const headers = { 'mcp-session-id': init.session!, 'mcp-protocol-version': '2025-06-18' };
+    const first = await mcp({ jsonrpc: '2.0', id: 11, method: 'mk7162/made-up', params: {} }, userKey, headers);
+    const second = await mcp({ jsonrpc: '2.0', id: 12, method: 'tools/call', params: { arguments: {} } }, userKey, headers);
+    const third = await mcp(toolCall('hadron_whoami', {}, 13), userKey, headers);
+    expect(await linesOf(first.requestId, 1)).toEqual([expect.objectContaining({ name: 'other', outcome: 'METHOD_NOT_FOUND' })]);
+    expect(await linesOf(second.requestId, 1)).toEqual([expect.objectContaining({ name: 'tools/call (refused)', outcome: 'INVALID_PARAMS' })]);
+    expect(await linesOf(third.requestId, 1)).toEqual([expect.objectContaining({ name: 'hadron_whoami', outcome: 'ok' })]);
   });
 });

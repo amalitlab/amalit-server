@@ -137,6 +137,23 @@ describe('#7097 request lines', () => {
     expect(requestLineFields(scope, done, null)).toEqual([expect.objectContaining({ name: 'tools/call (refused)', outcome: 'INVALID_PARAMS' })]);
   });
 
+  it('a refused child has duration 0 and no database work beside a sibling, and is the whole request when alone (#7162)', async () => {
+    const alone = newWorkScope('mcp');
+    addRefusedChild(alone, 'tools/call (refused)', 'tools/call', 'INVALID_PARAMS');
+    alone.dbOps = 3;
+    alone.dbRows = 5;
+    // A request with exactly one line is that line: it carries the request's own duration and database work.
+    expect(requestLineFields(alone, done, null, alone.startedAt + 12.5)).toEqual([
+      expect.objectContaining({ duration_ms: 12.5, db_ops: 3, db_rows: 5, outcome: 'INVALID_PARAMS' }),
+    ]);
+
+    const batch = newWorkScope('mcp');
+    await runInWorkScope(batch, () => runInChildWorkScope(async () => { nameWork('hadron_whoami', 'tools/call'); setWorkOutcome('ok'); }));
+    addRefusedChild(batch, 'tools/call (refused)', 'tools/call', 'INVALID_PARAMS');
+    const refused = requestLineFields(batch, done, null, batch.startedAt + 40).find((l) => l.name === 'tools/call (refused)');
+    expect(refused).toMatchObject({ duration_ms: 0, db_ops: 0, db_ms: 0, db_rows: 0, outcome: 'INVALID_PARAMS' });
+  });
+
   it('a code is kept only when it is a plain identifier', () => {
     expect(stableCode('FORBIDDEN')).toBe('FORBIDDEN');
     for (const bad of [undefined, 7, '', 'has space', 'a@b.c', 'x'.repeat(65), '1ABC']) expect(stableCode(bad)).toBeNull();
