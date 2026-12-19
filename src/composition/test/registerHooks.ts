@@ -272,6 +272,41 @@ coreNeeds.provide('agentListsTask', 'platform', async (...args) => (await import
 // `platform`'s GraphQL helpers, and a test's `vi.mock` of anything they import still applies.
 coreNeeds.provide('installTarget', 'platform', () => appInstallTargetWrites);
 
+// `core`'s answer slots `clientErrorMappings` and `toolRefusal` (#6871), under the composition's names. Both are read on every
+// error and answer at once, so neither can load its module on the call; and their files name the error classes of every
+// module, so this file must not import them (a module this file imports is evaluated before a test's `vi.mock` applies, and
+// `instanceof` must test the classes the test file's own imports bound). So, like the families above, they are loaded before
+// the first test of each file, when the file's mocks are in place. An error formatted earlier than that (while a file is
+// being collected) is refused, never answered from an empty list.
+let clientErrorMappings: SlotFunction<CoreNeeds['clientErrorMappings']> | null = null;
+let moduleToolRefusal: SlotFunction<CoreNeeds['toolRefusal']> | null = null;
+
+beforeAll(async () => {
+  const list = (await import('../api/graphql/clientErrorMappings.js')).CLIENT_ERROR_MAPPINGS;
+  clientErrorMappings = () => list;
+  moduleToolRefusal = (await import('../mcp/toolRefusals.js')).moduleToolRefusal;
+});
+
+coreNeeds.provide('clientErrorMappings', 'composition', () => {
+  if (clientErrorMappings === null) {
+    throw new Error(
+      "core's slot clientErrorMappings was read before the test setup loaded the list (src/composition/test/registerHooks.ts " +
+        'loads it before the first test of a file). Format the error from a test or a hook, not while the file is collected.',
+    );
+  }
+  return clientErrorMappings();
+});
+
+coreNeeds.provide('toolRefusal', 'composition', (error) => {
+  if (moduleToolRefusal === null) {
+    throw new Error(
+      "core's slot toolRefusal was read before the test setup loaded its filler (src/composition/test/registerHooks.ts " +
+        'loads it before the first test of a file). Answer the error from a test or a hook, not while the file is collected.',
+    );
+  }
+  return moduleToolRefusal(error);
+});
+
 // The own-right reader of `platform`'s link and read-grant judges (`platform/lib/appMemoryLinks.ts`), as the composition
 // registers it (`registerLinkReader` in `src/composition/hooks.ts`). It loads `core`'s GraphQL helpers on the call, not
 // here: they import much of the tree, and a test's `vi.mock` of any of it must still apply (the header above). A test that

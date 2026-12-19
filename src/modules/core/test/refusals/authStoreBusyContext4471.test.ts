@@ -24,8 +24,8 @@ import {
   AUTH_STORE_BUSY_MESSAGE,
   AUTH_STORE_UNREACHABLE_MESSAGE,
   AuthStoreBusyError,
-} from '../../lib/authStoreBusy.js';
-import { formatGraphQLError } from '../../../../composition/api/graphql/formatError.js';
+} from '../../../auth/lib/authStoreBusy.js';
+import { formatGraphQLError } from '../../api/graphql/formatError.js';
 
 let apollo: ApolloServer;
 let server: Server;

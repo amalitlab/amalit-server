@@ -18,7 +18,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { DEFAULT_OMITTED_PAGE_SIZE, OMITTED_PAGE_SIZE } from '../../../../../composition/api/graphql/admissionComplexity.js';
 import { TASK_EXTERNAL_IDS_MAX } from './resolvers.agentTask.js';
 import { PASSIVE_EVENT_TYPES } from '../../../lib/agentTasks/events.js';

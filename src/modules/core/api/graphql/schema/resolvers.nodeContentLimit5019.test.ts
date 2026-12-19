@@ -14,7 +14,7 @@ import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
 import { parseDataKey } from '../../../../../shared/lib/crypto.js';
 import { decryptNodeFieldsWithKey } from '../../../lib/nodeCrypto.js';
 import { encryptWithSecret } from '../../../../platform/test/encryptMemoryWithSecret.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../formatError.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 

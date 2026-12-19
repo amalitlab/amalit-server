@@ -10,12 +10,12 @@
  */
 import { describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
-import { formatGraphQLError } from '../../composition/api/graphql/formatError.js';
-import { toolErrorResult, withToolErrorBoundary } from '../../composition/mcp/toolError.js';
-import { assertFullyQualifiedUrn, parseUrn, UrnNotQualifiedError, UrnParseError } from './urn.js';
-import { AmbiguousLegacyUrnError, OrganizationNotFoundError } from './entityRef/errors.js';
-import { concealRefEcho, refusalText } from './refEcho.js';
-import { echoesOnLine } from '../test/refEchoGuard.js';
+import { formatGraphQLError } from '../../api/graphql/formatError.js';
+import { toolErrorResult, withToolErrorBoundary } from '../../mcp/toolError.js';
+import { assertFullyQualifiedUrn, parseUrn, UrnNotQualifiedError, UrnParseError } from '../../../../shared/lib/urn.js';
+import { AmbiguousLegacyUrnError, OrganizationNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
+import { concealRefEcho, refusalText } from '../../../../shared/lib/refEcho.js';
+import { echoesOnLine } from '../../../../shared/test/refEchoGuard.js';
 
 const SECRET = 'hdr_user_SECRET_5168_abcdef';
 
@@ -134,7 +134,7 @@ describe('#5168 fix head: the wrapper edge and the source-wide class (BLIND P2-1
   it('no not-found or no-match refusal in src quotes an interpolated value', async () => {
     const { readdirSync, readFileSync, statSync } = await import('node:fs');
     const { join } = await import('node:path');
-    const root = new URL('../../', import.meta.url).pathname;
+    const root = new URL('../../../../', import.meta.url).pathname;
     const files: string[] = [];
     const walk = (dir: string) => {
       for (const name of readdirSync(dir)) {
