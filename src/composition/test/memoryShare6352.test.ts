@@ -22,7 +22,7 @@ import { mintUserApiKey } from '../../modules/auth/middleware/auth.js';
 import { runAuthContext } from '../../modules/auth/lib/auth/runPrincipal.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import { requireMemoryWriteAccess } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { getAccessibleMemoryIds as getGraphqlAccessibleMemoryIds, requireMemoryWriteAccess } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { isShareMoveOut } from '../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
 import {
   canReadMemory, canWriteToMemory, EXPLICIT_REF, filterReadableMemoryIds, getAccessibleMemoryIds,
@@ -447,5 +447,49 @@ describe('#6352 LOCAL on #6774: a share does not copy or move content out of the
     const target = await node('in-target', 'w');
     await M.mergeNodes({}, { input: { source: src.id, target: target.id, include: ['CONTENT'] } }, gql(grantee));
     expect((await db.node.findUniqueOrThrow({ where: { id: target.id } })).content).toContain('inside6352');
+  });
+});
+
+// QA (Colin) F1 on #6774 at 681cb6c7: GraphQL's getAccessibleMemoryIds had no share fold in its platform admin branch, and
+// MCP hadron_find_nodes (through Query.findNodes) and hadron_search take their scope from it, so an admin grantee found a
+// share through discovery only. The admin branch now folds the caller's live shares exactly as the branch for every other
+// user does (one helper).
+describe('#6352 QA on #6774: an admin grantee finds a share through node search and global search', { timeout: CASE_TIMEOUT }, () => {
+  const call = (auth: AuthContext, tool: string, args: Record<string, unknown>) => createTestableMcpServer(auth).callToolText(tool, args);
+  const adminOf = (userId: string, extra: Partial<AuthContext> = {}) => signIn(userId, { roles: ['ADMIN'], ...extra });
+  const finds = async (auth: AuthContext) => ({
+    findAll: await call(auth, 'hadron_find_nodes', { query: 'sentinel6352', allMemories: true, limit: 50 }),
+    findOne: await call(auth, 'hadron_find_nodes', { query: 'sentinel6352', memoryUrn: `hrn:mem:${freeR.urn}` }),
+    // hadron_search matches literal substrings of names and locs, not body text: the fixture's nodes are named 'probe'.
+    search: await call(auth, 'hadron_search', { query: 'probe', limit: 50 }),
+  });
+  const gqlIds = (auth: AuthContext) => getGraphqlAccessibleMemoryIds({ db, ...auth } as unknown as Context);
+
+  it('an admin grantee finds the shared node in all three forms; the GraphQL set holds every live share and nothing else', async () => {
+    const admin = adminOf(grantee);
+    const r = await finds(admin);
+    for (const [form, out] of Object.entries(r)) expect(out, form).toContain('free-r:probe');
+    expect(r.findAll).toContain('free-w:probe');
+    const ids = new Set(await gqlIds(admin));
+    for (const m of [freeW, freeR, inA, inB]) expect(ids.has(m.id), m.urn).toBe(true);
+    for (const m of [privateShared, departedShare]) expect(ids.has(m.id), m.urn).toBe(false);
+  });
+
+  it.each([
+    ['deleted', () => db.memoryShare.deleteMany({ where: { memoryId: freeR.id, granteeId: grantee } })],
+    ['past its end time', () => db.memoryShare.updateMany({ where: { memoryId: freeR.id, granteeId: grantee }, data: { endsAt: new Date(Date.now() - 60_000) } })],
+  ] as const)('a share %s is found in none of the forms', async (_n, end) => {
+    await end();
+    const r = await finds(adminOf(grantee));
+    for (const [form, out] of Object.entries(r)) expect(out, form).not.toContain('free-r:probe');
+    expect(new Set(await gqlIds(adminOf(grantee))).has(freeR.id)).toBe(false);
+  });
+
+  it('an admin who is not a grantee, and an impersonated admin session, find no personal memory of the owner', async () => {
+    const r = await finds(adminOf(stranger));
+    for (const [form, out] of Object.entries(r)) for (const m of ['free-r', 'free-w']) expect(out, form).not.toContain(`${m}:probe`);
+    const impersonation = { sessionId: generateId(), adminUserId: stranger, orgId } as unknown as AuthContext['impersonation'];
+    const ids = new Set(await gqlIds(adminOf(grantee, { impersonation })));
+    for (const m of [freeW, freeR, inA, inB]) expect(ids.has(m.id), m.urn).toBe(false);
   });
 });
