@@ -237,12 +237,25 @@ describe('#6049 what the marker is not', () => {
 
 describe('#6049 concurrency', () => {
   it('two commits that write one node\'s edges get two different values, in commit order', async () => {
-    const [x, y] = await Promise.all([
-      M.createEdge(null, { sourceRef: source.id, targetRef: a.id, name: 'x' }, ctx()),
-      M.createEdge(null, { sourceRef: source.id, targetRef: b.id, name: 'y' }, ctx()),
-    ]);
-    const values = [await R.Edge.sourceEdgeSetSeq(x, {}, ctx()), await R.Edge.sourceEdgeSetSeq(y, {}, ctx())].sort();
-    expect(values).toEqual([1, 2]);
+    let wrote!: () => void, release!: () => void;
+    const firstWrote = new Promise<void>((r) => { wrote = r; });
+    const secondCommitted = new Promise<void>((r) => { release = r; });
+    const save = (tx: Parameters<typeof settleEdgeSetMark>[0], target: string, loc: string) =>
+      tx.edge.create({ data: { id: generateId(), memoryId, sourceId: source.id, targetId: target, loc } });
+    // Writes first and commits second: its value is the later one.
+    const writesFirst = db.$transaction(async (tx) => {
+      await save(tx, a.id, 'x');
+      wrote();
+      await secondCommitted;
+      return settleEdgeSetMark(tx, source.id, memoryId, a.id);
+    }, { timeout: 30_000 });
+    await firstWrote;
+    const commitsFirst = await db.$transaction(async (tx) => {
+      await save(tx, b.id, 'y');
+      return settleEdgeSetMark(tx, source.id, memoryId, b.id);
+    });
+    release();
+    expect([commitsFirst, await writesFirst]).toEqual([1, 2]);
     expect(await mark(source)).toBe(2);
   });
 

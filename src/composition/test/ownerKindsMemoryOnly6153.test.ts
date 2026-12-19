@@ -17,7 +17,7 @@ import { GraphQLError } from 'graphql';
 import { db } from '../../shared/integrations/db/client.js';
 import { generateId } from '../../shared/lib/id.js';
 import { forbiddenError } from '../../shared/lib/refusals.js';
-import { formatGraphQLError } from '../api/graphql/formatError.js';
+import { formatGraphQLError } from '../../modules/core/api/graphql/formatError.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { coreNeeds } from '../../modules/core/needs.js';
 import { ownerKindsByWord } from '../../modules/core/lib/ownerKinds.js';
