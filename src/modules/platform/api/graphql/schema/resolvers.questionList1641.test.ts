@@ -281,7 +281,7 @@ describe('#4428 acceptances 7-8: the asker pull', () => {
     const exactlyAt = await asWorker('worker-ada', () => Q.questions(null,
       { appRef: app.id, answeredSince: '2026-10-11T00:00:00.000Z' }, as(writer.id)));
     expect(exactlyAt.total).toBe(0);
-  });
+  }, 20_000); // six sequential writes and three reads: seen past the 5 s default on a loaded host (#6950)
 
   it('7: a bare App key bound to the asking worker\'s session is not the asker (no person behind the request)', async () => {
     await createDbWorkerAttribution(db, writer.id, 'worker-ada');
@@ -344,7 +344,7 @@ describe('#4428 acceptance 9: sorts and paging', () => {
     const p2 = await withAsked('PRIORITY_DESC', { limit: 2, offset: 2 });
     const p3 = await withAsked('PRIORITY_DESC', { limit: 2, offset: 4 });
     expect([...p1, ...p2, ...p3]).toEqual(await withAsked('PRIORITY_DESC'));
-  });
+  }, 20_000); // six asks, two answers and seven list reads: seen past the 5 s default on a loaded host (#6950)
 });
 
 describe('#4428 acceptance 10: the evaluation cap', () => {
