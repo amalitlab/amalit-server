@@ -524,6 +524,17 @@ export function parseAgentMemoryRole(role?: string | null): AgentMemoryRole {
 }
 
 /**
+ * #6352 / hadron-internal#149: does this GraphQL context get no share arm? The refusal half of MCP's principal rule
+ * ({@link refusedShareArm}: an impersonation, an App key, a run, a bound or refused session), or a context
+ * {@link userPrincipalOnly} narrowed from one (it drops the binding and keeps the refusal as `shareArmRefused`). Every
+ * GraphQL door that asks `granteeShareAccess`, the shared-with-me list (`Query.memories`) and the share fold ask this one
+ * predicate, so no door can ask only half of it (cor:acl:010:01 "Stays out", cor:acl:100:03).
+ */
+export function shareArmRefusedTo(ctx: Context): boolean {
+  return ctx.shareArmRefused === true || refusedShareArm(ctx);
+}
+
+/**
  * The caller's OWN user principal, with every App-derived reach stripped
  * (#1349).
  *
@@ -536,17 +547,6 @@ export function parseAgentMemoryRole(role?: string | null): AgentMemoryRole {
  * principal) asks the narrower question the grant needs: what may this *user*
  * reach?
  */
-/**
- * #6352 / hadron-internal#149: does this GraphQL context get no share arm? The refusal half of MCP's principal rule
- * ({@link refusedShareArm}: an impersonation, an App key, a run, a bound or refused session), or a context
- * {@link userPrincipalOnly} narrowed from one (it drops the binding and keeps the refusal as `shareArmRefused`). Every
- * GraphQL door that asks `granteeShareAccess`, and the share fold, ask this one predicate, so no door can ask only half
- * of it (cor:acl:010:01 "Stays out", cor:acl:100:03).
- */
-export function shareArmRefusedTo(ctx: Context): boolean {
-  return ctx.shareArmRefused === true || refusedShareArm(ctx);
-}
-
 export function userPrincipalOnly(ctx: Context): Context {
   return {
     db: ctx.db,

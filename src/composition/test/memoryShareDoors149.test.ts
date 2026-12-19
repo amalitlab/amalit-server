@@ -55,7 +55,8 @@ beforeEach(async () => {
 const holders = [['a non-admin', [] as NonNullable<AuthContext['roles']>], ['a platform admin', ['ADMIN'] as NonNullable<AuthContext['roles']>]] as const;
 const refused: ReadonlyArray<readonly [string, (roles: NonNullable<AuthContext['roles']>) => AuthContext]> = [
   ['an impersonation of the grantee', (roles) => userKey(grantee, {
-    roles, impersonation: { sessionId: generateId(), adminUserId: stranger, orgId } as unknown as AuthContext['impersonation'],
+    // The real shape (ImpersonationContext), so a renamed field fails to compile instead of passing on truthiness.
+    roles, impersonation: { sessionId: generateId(), actorUserId: stranger, orgId, expiresAt: new Date(Date.now() + 3_600_000) },
   })],
   ['a session bound at init', (roles) => userKey(grantee, { roles, sessionId: generateId() })],
   ['a session bound per request', (roles) => userKey(grantee, { roles, requestSession: { sessionId: generateId(), refused: false } } as Partial<AuthContext>)],
@@ -122,12 +123,22 @@ describe('hadron-internal#149 the write door and the record read refuse the shar
   });
 
   // D1: userPrincipalOnly drops the binding and keeps `shareArmRefused`; a door that asked the binding alone would let the
-  // narrowed context take the share back.
-  it.each(refused)('%s, narrowed by userPrincipalOnly, is still refused at both doors', async (_n, make) => {
+  // narrowed context take the share back. (For the impersonation row the record read is refused earlier, on
+  // ctx.impersonation, so its read half does not test D1; its write half does.)
+  it.each(refused)('%s, narrowed by userPrincipalOnly, is still refused at both doors, as a stranger is', async (_n, make) => {
     const narrowed = userPrincipalOnly(ctxOf(make([])));
     expect(narrowed.shareArmRefused).toBe(true);
-    await expect(requireMemoryWriteAccess(narrowed, shared.id)).rejects.toThrow();
+    const stranger_ = await failure(() => requireMemoryWriteAccess(userPrincipalOnly(ctxOf(userKey(stranger))), shared.id));
+    expect(stranger_, 'the narrowed stranger is refused (control)').not.toBeNull();
+    expect(await failure(() => requireMemoryWriteAccess(narrowed, shared.id))).toEqual(stranger_);
     expect(await canReadMemoryRecord(narrowed, await recordRow())).toBe(false);
+  });
+
+  it('the grantee acting as themselves, narrowed by userPrincipalOnly, keeps the share at both doors (control)', async () => {
+    const narrowed = userPrincipalOnly(ctxOf(userKey(grantee)));
+    expect(narrowed.shareArmRefused).toBeUndefined();
+    await expect(requireMemoryWriteAccess(narrowed, shared.id)).resolves.toBeUndefined();
+    expect(await canReadMemoryRecord(narrowed, await recordRow())).toBe(true);
   });
 });
 
