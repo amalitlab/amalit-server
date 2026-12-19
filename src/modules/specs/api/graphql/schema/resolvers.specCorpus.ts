@@ -5,7 +5,7 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 // Draft spec corpora (#1447): the server-owned spec-corpus operations.
 //
 // #1450 — reserveSpecCitation. Contract:
-// https://github.com/hadron-memory/hadron-server/issues/1447#issuecomment-5895948862 §4.
+// https://github.com/amalitlab/hadron-server/issues/1447#issuecomment-5895948862 §4.
 import { GraphQLError } from 'graphql';
 import { announceNodesMoved } from '../../../../core/lib/nodesMoved.js';
 import type { NodesMoved } from '../../../../core/needs.js';
@@ -56,7 +56,7 @@ import {
 // Draft spec corpora (#1447): the server-owned spec-corpus operations.
 //
 // #1450 — reserveSpecCitation. Contract:
-// https://github.com/hadron-memory/hadron-server/issues/1447#issuecomment-5895948862 §4.
+// https://github.com/amalitlab/hadron-server/issues/1447#issuecomment-5895948862 §4.
 
 export const specCorpusMutations = {
   /**

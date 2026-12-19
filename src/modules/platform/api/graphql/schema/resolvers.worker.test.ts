@@ -390,10 +390,10 @@ describe('#1024 — Worker.repos (resolved role affinity)', () => {
     });
 
   it('resolves the affinity of the worker\'s role', async () => {
-    await roleNodeRepos('backend-engineer', ['hadron-memory/hadron-server']);
+    await roleNodeRepos('backend-engineer', ['amalitlab/hadron-server']);
     const worker = await cast({ agentRef: roleAgent.id, name: 'Iris' });
     expect(await W.repos(worker, {}, ctx(admin.id))).toEqual([
-      'hadron-memory/hadron-server',
+      'amalitlab/hadron-server',
     ]);
   });
 
@@ -584,7 +584,7 @@ describe('#1024 — Worker.repos (resolved role affinity)', () => {
     // green. The mask is defence-in-depth against those two gates diverging
     // (see the field's JSDoc); this test guarantees the outsider sees nothing,
     // by whichever gate gets there first.
-    await roleNodeRepos('backend-engineer', ['hadron-memory/hadron-server']);
+    await roleNodeRepos('backend-engineer', ['amalitlab/hadron-server']);
     const worker = await cast({ agentRef: roleAgent.id, name: 'Iris' });
     expect(await W.repos(worker, {}, ctx(outsider.id))).toEqual([]);
   });

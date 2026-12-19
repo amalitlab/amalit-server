@@ -14,9 +14,9 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 const M = resolvers.Mutation as any;
 let org: any, app: any, owner: any, manager: any, assignee: any, sibling: any, outsider: any, task: any;
 const ctx = (userId: string = owner.id): Context => ({ db, userId, roles: ['READER'] });
-const PR1 = 'https://github.com/hadron-memory/hadron-server/pull/1';
-const PR2 = 'https://github.com/hadron-memory/hadron-server/pull/2';
-const ISSUE = 'https://github.com/hadron-memory/hadron-server/issues/3441';
+const PR1 = 'https://github.com/amalitlab/hadron-server/pull/1';
+const PR2 = 'https://github.com/amalitlab/hadron-server/pull/2';
+const ISSUE = 'https://github.com/amalitlab/hadron-server/issues/3441';
 const code = (c: string) => ({ extensions: { code: c } });
 const edit = (input: Record<string, unknown>, userId: string = assignee.id, taskId: string = task.id) =>
   M.updateAgentTask({}, { taskRef: taskId, input }, ctx(userId));
