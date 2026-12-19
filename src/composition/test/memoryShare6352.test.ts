@@ -506,3 +506,63 @@ describe('#6352 QA on #6774: an admin grantee finds a share through node search 
     for (const m of [freeW, freeR, inA, inB]) expect(ids.has(m.id), m.urn).toBe(false);
   });
 });
+
+// SECURITY (Rook) P2 on #6774 at ddc5dc42, Wolfgang's ruling: GraphQL's share fold asked only `userId && !impersonation`,
+// so a worker-bound or refused session of a grantee, admin-held or not, found a share's nodes through hadron_find_nodes and
+// hadron_search (both take their scope from GraphQL's getAccessibleMemoryIds), against the PR's rule that a bound session
+// gets no share arm. The fold now asks the refusal half of MCP's principal rule (`refusedShareArm`) for both user branches,
+// from one helper; the credential half stays MCP's, since GraphQL also runs on contexts the server builds for a person.
+describe('#6352 SECURITY on #6774: a bound or refused session finds no share through node search or global search', { timeout: CASE_TIMEOUT }, () => {
+  const call = (auth: AuthContext, tool: string, args: Record<string, unknown>) => createTestableMcpServer(auth).callToolText(tool, args);
+  const finds = async (auth: AuthContext) => ({
+    findAll: await call(auth, 'hadron_find_nodes', { query: 'sentinel6352', allMemories: true, limit: 50 }),
+    findOne: await call(auth, 'hadron_find_nodes', { query: 'sentinel6352', memoryUrn: `hrn:mem:${freeR.urn}` }),
+    search: await call(auth, 'hadron_search', { query: 'probe', limit: 50 }),
+  });
+  const gqlIds = (auth: AuthContext, onlyMemoryId?: string) => getGraphqlAccessibleMemoryIds({ db, ...auth } as unknown as Context, onlyMemoryId);
+  const gqlFind = async (auth: AuthContext) => new Set((await resolvers.Query.findNodes(null, { query: 'sentinel6352', limit: 50 }, { db, ...auth } as unknown as Context))
+    .hits.map((hit) => hit.node.memoryId));
+  const shared = (): Mem[] => [freeW, freeR, inA, inB];
+  const holders = [['a non-admin', [] as NonNullable<AuthContext['roles']>], ['a platform admin', ['ADMIN'] as NonNullable<AuthContext['roles']>]] as const;
+
+  it.each(holders)('%s grantee acting as themselves finds the share (control)', async (_n, roles) => {
+    const r = await finds(userKey(grantee, { roles: [...roles] }));
+    for (const [form, out] of Object.entries(r)) expect(out, form).toContain('free-r:probe');
+    const ids = new Set(await gqlIds(userKey(grantee, { roles: [...roles] })));
+    for (const m of shared()) expect(ids.has(m.id), m.urn).toBe(true);
+  });
+
+  const bound: ReadonlyArray<readonly [string, Partial<AuthContext>]> = [
+    ['bound at init', { sessionId: generateId() }],
+    ['bound per request', { requestSession: { sessionId: generateId(), refused: false } } as Partial<AuthContext>],
+    ['a refused binding', { sessionBindingRefused: true }],
+  ];
+  for (const [holder, roles] of holders) {
+    it.each(bound)(`${holder} holder's worker session, %s, finds no share in any form`, async (_n, session) => {
+      const worker = userKey(grantee, { roles: [...roles], ...session });
+      const r = await finds(worker);
+      for (const [form, out] of Object.entries(r)) for (const m of ['free-r', 'free-w', 'in-a', 'in-b']) expect(out, form).not.toContain(`${m}:probe`);
+      const ids = new Set(await gqlIds(worker));
+      for (const m of shared()) expect(ids.has(m.id), m.urn).toBe(false);
+      expect(await gqlIds(worker, freeR.id)).toEqual([]);
+      const hits = await gqlFind(worker);
+      for (const m of shared()) expect(hits.has(m.id), m.urn).toBe(false);
+    });
+  }
+
+  it.each(holders)('%s grantee in a context the server builds for the person ({ db, userId, roles }) keeps the share', async (_n, roles) => {
+    const person = { userId: grantee, roles: [...roles] } as AuthContext;
+    const ids = new Set(await gqlIds(person));
+    for (const m of shared()) expect(ids.has(m.id), m.urn).toBe(true);
+    const hits = await gqlFind(person);
+    for (const m of [freeW, freeR]) expect(hits.has(m.id), m.urn).toBe(true);
+  });
+
+  // Rook's P3-1: the fold's membership clause, asked through the GraphQL set (a share of someone who left the org).
+  it.each(holders)('%s grantee who left the owning organization gets no share through the GraphQL set', async (_n, roles) => {
+    const gone = signIn(departed, { roles: [...roles] });
+    expect(new Set(await gqlIds(gone)).has(departedShare.id)).toBe(false);
+    expect(await gqlIds(gone, departedShare.id)).toEqual([]);
+    expect((await gqlFind(gone)).has(departedShare.id)).toBe(false);
+  });
+});

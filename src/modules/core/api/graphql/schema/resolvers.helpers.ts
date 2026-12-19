@@ -74,7 +74,7 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { SUBSCRIPTION_WRITE_CLASSES } from '../../../lib/auth/memorySubscriptionAccess.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
-import { granteeShareAccess } from '../../../lib/auth/granteeShareAccess.js';
+import { granteeShareAccess, refusedShareArm } from '../../../lib/auth/granteeShareAccess.js';
 import type { SystemRecordMemo } from '../../../needs.js';
 import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
 import { findLiveMemoryShare, keepLiveShared } from '../../../lib/memoryShareEnd.js';
@@ -1475,9 +1475,14 @@ async function appDerivedMemoryIds(ctx: Context, onlyMemoryId?: string): Promise
  * share can't admit a non-member — mirrors the create rule and keeps this node-read gate in lockstep with Query.memory.
  * #6561: only a share that has not ended. This path runs once per grant giver in a batch, so it reads the share's end time
  * with the row and asks the database clock only when one is set (keepLiveShared), never a round trip per call.
- * #6352: one fold for both of getAccessibleMemoryIds' user branches, the platform admin's and every other user's.
+ * #6352: one fold for both of getAccessibleMemoryIds' user branches, the platform admin's and every other user's, and
+ * the refusal half of MCP's principal rule in it (`refusedShareArm`, Rook's SECURITY P2): an impersonation, an App key, a
+ * run, or a bound or refused session (a worker's call through its holder's key) gets no share, without a query. The
+ * credential half stays MCP's: here a context the server builds for a person ({ db, userId, roles }) means that person.
  */
-async function liveSharesWithCaller(ctx: Context, userId: string, scope: { id?: string }): Promise<Array<{ id: string }>> {
+async function liveSharesWithCaller(ctx: Context, scope: { id?: string }): Promise<Array<{ id: string }>> {
+  if (!ctx.userId || refusedShareArm(ctx)) return [];
+  const userId = ctx.userId!;
   const memberOrgIds = await getMemberOrgIds(ctx.db, userId, undefined, ctx.membershipReadsCache);
   const sharedCandidates = await ctx.db.memory.findMany({
     where: {
@@ -1574,12 +1579,12 @@ export async function getAccessibleMemoryIds(
     // #6352 (Colin's QA F1 on #6774): the filter above leaves out other people's personal memories, so a share with this
     // caller comes in here exactly as in the branch for every other user (`liveSharesWithCaller`); without it an admin
     // grantee's findNodes, and the MCP find and search tools that delegate to it, left out a share they may read.
-    // An impersonated session gains no share (as on MCP, where a share needs a caller acting as themselves).
+    // Who gets a share is the helper's (`refusedShareArm`): an impersonation, a run, a bound or refused session gets none.
     // The fold only adds, so a point read that already admits its one memory skips it (#6715's cost pin: a manager's
     // point read stays well under one access map).
     const kept = candidates.filter((id) => readable.has(id));
     if (onlyMemoryId && kept.includes(onlyMemoryId)) return kept;
-    const shared = ctx.userId && !ctx.impersonation ? (await liveSharesWithCaller(ctx, ctx.userId, scope)).map((m) => m.id) : [];
+    const shared = (await liveSharesWithCaller(ctx, scope)).map((m) => m.id);
     return [...new Set([...kept, ...shared])];
   }
 
@@ -1703,7 +1708,7 @@ export async function getAccessibleMemoryIds(
       },
       select: { id: true },
     });
-    const sharedWithMe = await liveSharesWithCaller(ctx, ctx.userId, scope);
+    const sharedWithMe = await liveSharesWithCaller(ctx, scope);
     const accessibleIds = new Set(orgPublicIds);
     for (const g of ownAndHoldings as { id: string }[]) accessibleIds.add(g.id);
     for (const g of sharedWithMe as { id: string }[]) accessibleIds.add(g.id);

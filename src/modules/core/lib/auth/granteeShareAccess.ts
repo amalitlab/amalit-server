@@ -1,6 +1,34 @@
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { findLiveMemoryShare } from '../memoryShareEnd.js';
+import type { AuthContext } from '../../../auth/middleware/auth.js';
+import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
+import { mcpRequestSessionContext } from '../../../auth/mcp/requestSession.js';
+
+/**
+ * #6352, the refusal half of the share arm's principal rule: a caller that never takes a share for the person it carries,
+ * on any surface. An App key, an impersonation (cor:acl:100:03), a run principal (a run for the grantee is not built) and
+ * a bound or refused session (a worker's call through its holder's credential; cor:agt:050:08, as the owner's own arm
+ * left bound sessions on the App and subscription checks, #5773). GraphQL's share fold (`getAccessibleMemoryIds`, both
+ * user branches) asks this half alone (Rook's SECURITY P2 on #6774), so a worker session finds no share through
+ * `hadron_find_nodes` or `hadron_search` either.
+ */
+export function refusedShareArm(auth: AuthContext): boolean {
+  const binding = mcpRequestSessionContext(auth);
+  return !!auth.appKeyId || !!auth.impersonation || isRunPrincipal(auth) || !!binding.sessionId || binding.sessionBindingRefused === true;
+}
+
+/**
+ * #6352: who may ask {@link granteeShareAccess} for themselves over MCP: a person acting as themselves, that is a
+ * recognized unbound user credential (a sign-in JWT, a user or OAuth `hdr_user` key, the GraphQL portal's own principal)
+ * that the refusal half ({@link refusedShareArm}) does not refuse. The credential half is MCP's alone: every MCP principal
+ * comes from the auth middleware, while GraphQL also runs on contexts the server builds for a person. The credential half
+ * of MCP's `directMemoryOwner` too.
+ */
+export function actsAsThemselves(auth: AuthContext): boolean {
+  return !!auth.userId && (auth.signInCredential === true || !!auth.apiKeyId || auth.portalHumanUserId === auth.userId) &&
+    !refusedShareArm(auth);
+}
 
 /**
  * Does `userId` reach a PERSONAL memory through a MemoryShare grant (#778)?

@@ -41,7 +41,7 @@ import { isInstallMemoryRow } from '../lib/auth/installMemoryRow.js';
 import { memoryAccessRules } from '../lib/auth/memoryAccessRules.js';
 import type { StrictOwnerHoldBatch } from '../needs.js';
 import { isAppTenantRow } from '../lib/auth/appIdTenant.js';
-import { granteeShareAccess } from '../lib/auth/granteeShareAccess.js';
+import { actsAsThemselves, granteeShareAccess } from '../lib/auth/granteeShareAccess.js';
 import { foreignIdentityScopedMemoryFilter } from '../lib/auth/memoryOwnership.js';
 import { agentDefinitionIds, isAgentDefinitionRow } from '../lib/auth/agentDefinitionRow.js';
 import { memoizedMemoryAccess } from '../lib/auth/memoryAccessMemo.js';
@@ -253,19 +253,6 @@ function unboundCall(auth: AuthContext): boolean {
  */
 function directMemoryOwner(auth: AuthContext, userId: string | null): boolean {
   return !!userId && auth.userId === userId && actsAsThemselves(auth);
-}
-
-/**
- * The caller is a person acting as themselves: a recognized unbound user credential (a sign-in JWT, a user or OAuth
- * `hdr_user` key, the GraphQL portal's own principal), never an App key, a bound or refused session, an impersonation
- * or a run principal. The credential half of {@link directMemoryOwner}, shared with the #6352 share arm so the owner
- * and a grantee are told apart by the memory alone, never by a second reading of the credential.
- */
-function actsAsThemselves(auth: AuthContext): boolean {
-  const binding = mcpRequestSessionContext(auth);
-  return !!auth.userId && (auth.signInCredential === true || !!auth.apiKeyId || auth.portalHumanUserId === auth.userId) &&
-    !auth.appKeyId && !auth.impersonation && !isRunPrincipal(auth) &&
-    !binding.sessionId && binding.sessionBindingRefused !== true;
 }
 
 /** Options the #6352 share arm reads: the gate's own, plus a batch's share rows. */
