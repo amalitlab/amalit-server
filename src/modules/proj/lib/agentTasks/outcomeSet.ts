@@ -19,7 +19,7 @@
 import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { readTeamSchemaNode } from './properties.js';
+import { readTeamSchemaNode } from '../../../platform/lib/agentTasks/properties.js';
 
 /** Where the team's outcome set lives in the Team Agent's system memory. */
 export const TASK_OUTCOME_SET_LOC = 'schema:task-outcomes';

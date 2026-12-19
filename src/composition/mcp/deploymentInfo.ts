@@ -595,13 +595,24 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // 0.99.0 — ADDITIVE (migration; behaviour) (#6366, Holger QGD A, 2026-12-13): a task whose assignee's host lapsed or was removed is HELD (never
 // reassigned) and its owner chain gets ONE alarm per episode, `alarm.host-lapsed`, naming the host; when the host registers again the platform
 // starts the worker again. A valid `alarm:<event-type>` ticker reason. Table: `host_lapsed_episodes`. No existing field, type or code changes.
-// 0.100.0 — ADDITIVE (MCP) (#7217, cor:api:120:04, cor:api:090:04): `hadron_find_nodes` takes an optional `offset` (truncated,
+// 0.100.0 — ANSWER CHANGE (GraphQL; migration) (#6560, cor:aut:040, QJR = A, QLG = C): where passkey signing and
+// registration are both on, `createUserApiKey`, `deleteUser`, and every grant of an organization's OWNER role (`addOrgMember` and
+// `updateOrgMember` with role OWNER, `createUserInvitation` with memberRole OWNER) no longer act in the call. A person gets
+// PASSKEY_CONFIRMATION_REQUIRED with `requestId` and `ceremonyUrl` (a `/confirmations/<id>` server page, completed with their own
+// passkey, which shows a new key or an invitation's slug once); a person with no registered passkey gets PASSKEY_REGISTRATION_REQUIRED;
+// a worker session, App key, run or impersonation gets PASSKEY_CONFIRMATION_REQUIRED with no request. With either switch off, and for
+// the OAuth `/token` exchange, nothing changes. No MCP tool performs these acts. Table: `act_confirmation_requests`.
+// 0.101.0 — BEHAVIOR CHANGE (#6562, cor:dmo:060:22 R3): `Mutation.attachMemoryToApp` refuses a memory of class `app` with
+// `UNSUPPORTED_MEMORY_CLASS` (`memoryClass: app`), as it already refused `system`, judged after MEMORY_NOT_FOUND and before the App. An App's
+// own app memories are already in its scope, and an attachment gives no access. A call that used to succeed now fails; a link written
+// before this stays and `detachMemoryFromApp` still removes it. No SDL shape change, no migration.
+// 0.102.0 — ADDITIVE (MCP) (#7217, cor:api:120:04, cor:api:090:04): `hadron_find_nodes` takes an optional `offset` (truncated,
 // floored at 0, at most 2147483647 (the GraphQL Int bound; larger is refused)) and passes `FindNodesResult.hasMore` on as a note after a page from the
 // search: `[has_more]` (more results follow; the offset to send next) when true, `[has_more_unknown]` (the search does not
 // say: vector, hybrid, any minScore, passages) when null, none when false. The next offset is the offset sent plus the
 // page size used after the clamp. Pages that end for a stated reason (no_vector_index, stopped_early,
 // embedding_unavailable, empty_vector_query, a scope with no readable memory) are unchanged. No SDL change, no migration.
-export const HADRON_SERVER_VERSION = '0.100.0';
+export const HADRON_SERVER_VERSION = '0.102.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

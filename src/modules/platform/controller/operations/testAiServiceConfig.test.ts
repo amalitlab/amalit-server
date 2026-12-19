@@ -10,6 +10,7 @@ import type { AddressInfo } from 'node:net';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
+import { pinClockToUtcMidday } from '../../../../shared/test/pinUtcMidday.js';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { encryptToken } from '../../../../shared/lib/tokenCrypto.js';
@@ -29,6 +30,9 @@ import {
   resetAiConfigTestLimiter,
   scrub,
 } from './testAiServiceConfig.js';
+
+// #7013: the daily buckets this file asserts on roll at 00:00 UTC; keep the run away from it.
+pinClockToUtcMidday();
 
 // What a default platform-funded test reserves: the base margin plus the
 // probe's output cap (#1413, QA #2596).

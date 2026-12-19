@@ -27,7 +27,7 @@ import { trackUsageWrite } from '../../../../shared/lib/pendingUsageWrites.js';
 import { isSerializationFailure } from '../../../../shared/lib/serializableRetry.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { darkAlarmChain } from '../../../proj/lib/agentTasks/alarmChain.js';
-import { WAKE_BUDGET_EVENT_TYPE, WAKE_CEILING_EVENT_TYPE, type AlarmChain } from '../../../proj/lib/agentTasks/events.js';
+import { WAKE_BUDGET_EVENT_TYPE, WAKE_CEILING_EVENT_TYPE, type AlarmChain } from '../../../platform/lib/agentTasks/events.js';
 
 const partyJson = (p: AlarmChain[number]): Prisma.InputJsonObject =>
   p.workerId ? { workerId: p.workerId } : { userId: p.userId as string, ...(p.via ? { via: p.via } : {}) };
