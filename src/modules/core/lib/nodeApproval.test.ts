@@ -18,10 +18,6 @@ import { sessionKeyCache } from './sessionKeyCache.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { encryptWithSecret } from '../../platform/test/encryptMemoryWithSecret.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 let admin: { id: string; handle: string | null };
 let writer: { id: string };
 let reader: { id: string };

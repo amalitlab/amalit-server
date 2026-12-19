@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
  * The ordered-list assertions use an UNSORTED extractor (the point is the order
  * the resolver returns, not set membership).
  */
-import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterAll } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -17,10 +17,6 @@ import type { EmbeddingClient } from '../../../lib/embedding/index.js';
 import { setEmbeddingClientForTests, resetEmbeddingClientForTests } from '../../../lib/embedding/index.js';
 import { embedNode } from '../../../jobs/embedNodes.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const admin = (): Context => ({ db, roles: ['ADMIN'], userId: 'admin-sort' } as Context);
 const findNodes = (args: Record<string, unknown>) => (resolvers.Query as any).findNodes(null, args, admin());

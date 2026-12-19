@@ -4,7 +4,7 @@
  * gate; refuse the published and the only revision before any write; no other Agent's revisions visible or deletable.
  * Slot numbers are never reused (#2507), so a delete does not free a slot: pinned below.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -13,9 +13,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { generateId } from '../../../../../shared/lib/id.js';
 import { MAX_REVISION_SLOT } from '../../../../core/lib/revisionSlot.js';
 import { lockNodeForDelete } from '../../../../core/lib/nodeSubtreeLock.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 let manager: { id: string };
 let outsider: { id: string };

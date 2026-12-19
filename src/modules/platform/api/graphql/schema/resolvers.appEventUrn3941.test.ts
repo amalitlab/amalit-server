@@ -17,9 +17,6 @@ import { runContext } from '../../../jobs/appRunDeps.js';
 import { testRunAgentId } from '../../../test/runAgent.js';
 import { settledTeamEventQueries, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
-
 afterEach(() => { vi.restoreAllMocks(); });
 // The oldest-first agentTeamEvents read serves only rows below the cluster-wide snapshot xmin (#4098), so another
 // transaction open anywhere on the instance can briefly hide a fresh fixture; wait for the horizon before each read.

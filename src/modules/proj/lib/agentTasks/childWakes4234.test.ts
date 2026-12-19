@@ -15,7 +15,6 @@ import { computeDueWakes } from '../../../team/lib/tickers/dueWakes.js';
 import { pendingTaskWakes, recordUndeliverableTaskWakes } from './taskWakes.js';
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const MIN = 60_000;
 const DAY = 86_400_000;

@@ -105,7 +105,7 @@ describe('#6213 site 1: resolveOrgScope (find-many orgRef, here registerEntries)
 });
 
 describe('#6213 site 2: findNodes(orgRef:) (cor:api:100:01)', () => {
-  const EMPTY = { hits: [], passages: [], total: 0, reason: null, degraded: null };
+  const EMPTY = { hits: [], passages: [], total: 0, hasMore: false, reason: null, degraded: null }; // #7093: an empty answer has no more rows
   const call = (ref: string) => Q.findNodes({}, { query: 'orcprobe', orgRef: ref }, ctx());
   it('the four reference failures and a foreign org answer the same empty envelope', async () => {
     await expectConcealed(call, { ok: EMPTY });

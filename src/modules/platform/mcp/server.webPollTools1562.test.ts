@@ -10,9 +10,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../lib/webfetchClient.js', () => ({
   fetchUrl: vi.fn(), httpRequest: vi.fn(), createPoll: vi.fn(), getPoll: vi.fn(), listPolls: vi.fn(), cancelPoll: vi.fn(),
 }));
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';

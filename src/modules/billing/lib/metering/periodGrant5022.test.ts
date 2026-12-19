@@ -197,7 +197,9 @@ describe('G10: an amount changed in the middle of a month', () => {
     expect((await grants())[0]!.amountMicroCents).toBe(1234n);
     const lines = err.mock.calls.filter((c) => c[0] === 'period_grant.conflict');
     expect(lines).toHaveLength(1);
-    expect(JSON.stringify(lines[0])).not.toMatch(/1234|4321/);
+    // The line names the owner and carries no amount. The owner's id is generated and can hold these digits by chance
+    // (a CI run failed on an id that began 01a2831234), so it is taken out before the amounts are looked for.
+    expect(JSON.stringify(lines[0]).replaceAll(p, '<owner>')).not.toMatch(/1234|4321/);
     expect(writer.mock.calls.length).toBeLessThanOrEqual(1);
     // The figure a no-write path answers agrees with the writing path: nothing more is due this month.
     expect(await periodGrantDue(db, { userId: p }, MID_NOV)).toBe(0n);
