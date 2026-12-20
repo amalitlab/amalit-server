@@ -186,8 +186,9 @@ export const grantManageMutations = {
    * Every refusal, and an unknown event, another App's event or an event that is not a USE, is the one GRANT_NOT_MANAGER answer
    * `revokeGrant` gives, so the call reveals nothing. Only the manager is told GRANT_USE_HAS_NO_NOTE (a use recorded without a note).
    * An event already blanked is returned as it is: the first blanking stands, judged on the locked event row, so two racing calls
-   * record one. Any grant state (ended ones too: a leaked secret does not depend on the grant being live); the App must be installed,
-   * since the uninstalled-App widening (#4167) is ruled for revokeGrant alone.
+   * record one. Any grant state (ended ones too: a leaked secret does not depend on the grant being live), and an UNINSTALLED (not
+   * deleted) App as well: the same manager-only widening as revokeGrant's (#4167), ruled for this door by Wolfgang on PR #7536
+   * (blind F1, answer A), so a leaked secret never waits for a reinstall. A deleted App answers as an unknown event.
    */
   blankGrantUseNote: async (_p: unknown, { eventId }: { eventId: string }, ctx: Context) => {
     const event = typeof eventId === 'string' ? await ctx.db.grantEvent.findUnique({ where: { id: eventId }, select: { appId: true, action: true } }) : null;
@@ -197,7 +198,7 @@ export const grantManageMutations = {
     if (!app || app.deletedAt) throw notManager();
     const actor = await resolveTaskActor(ctx, app);
     if (!actor || actor.kind !== 'user' || actor.userId !== person) throw notManager();
-    try { requireWritable(ctx, app); } catch (e) { if (e instanceof GraphQLError) throw notManager(); throw e; }
+    try { requireWritable(ctx, app, { allowUninstalled: true }); } catch (e) { if (e instanceof GraphQLError) throw notManager(); throw e; }
     try {
       return await inTaskWriteTx(ctx, app, actor, notManager, async (tx, txCtx, fresh) => {
         // The caller's session row is fenced and the memberships locked before the judgement, as revokeGrant does.
@@ -218,7 +219,7 @@ export const grantManageMutations = {
         const view = await getGrantForManager(tx, fresh.id, row.grant_id, true);
         if (!view) throw notManager();
         return view;
-      });
+      }, { allowUninstalledApp: true });
     } catch (e) {
       if (e instanceof GrantManageRefusal) throw manageRefusal(e.code === 'GRANT_USE_HAS_NO_NOTE' ? e : new GrantManageRefusal('GRANT_NOT_MANAGER'));
       if (e instanceof GraphQLError && e.extensions?.code === 'APP_UNINSTALLED') throw notManager();
