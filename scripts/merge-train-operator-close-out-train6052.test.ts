@@ -112,7 +112,7 @@ function fake(w: World, files: Record<string, string> = {}) {
       if (w.refOwner && !args[4].startsWith(`https://github.com/${w.refOwner}/`)) return `note line\n[]`;
       const rows = [
         ...(w.tasks[n] ?? []).map((t) => ({ id: t.id, handle: t.handle, title: t.title, assignee: { name: t.assignee }, createdAt: t.createdAt, status: t.status })),
-        ...(w.builds[n] ?? []).map((handle) => ({ handle, title: `Build hadron-server#${n}`, assignee: { name: 'Byron' } })),
+        ...(w.builds[n] ?? []).map((handle) => ({ id: `id-${handle}`, handle, title: `Build hadron-server#${n}`, assignee: { name: 'Byron' } })),
       ];
       return `note line\n${JSON.stringify(rows)}`;
     }

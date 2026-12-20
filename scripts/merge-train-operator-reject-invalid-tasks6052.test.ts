@@ -57,10 +57,10 @@ function fake(w: World) {
     if (cmd === 'hadron' && args[0] === 'team' && args[1] === 'task' && args[2] === 'list') {
       const n = Number(/pull\/(\d+)$/.exec(args[4])?.[1]);
       const c = w.carriers[n];
-      if (w.refOwner && !args[4].startsWith(`https://github.com/${w.refOwner}/`)) return `app: hrn:app:x (from the App context)\n[]`;
       if (!c) throw new Error('hadron: list failed');
+      if (w.refOwner && !args[4].startsWith(`https://github.com/${w.refOwner}/`)) return `app: hrn:app:x (from the App context)\n[]`;
       // the CLI prints a note line before the JSON; the script must skip it
-      return `app: hrn:app:x (from the App context)\n${JSON.stringify(c.map((handle) => ({ handle })))}`;
+      return `app: hrn:app:x (from the App context)\n${JSON.stringify(c.map((handle) => ({ id: `id-${handle}`, handle })))}`;
     }
     if (cmd === 'hadron' && args[0] === 'team' && args[1] === 'pr' && args[2] === 'readiness') {
       const r = w.readiness[args[3]];
