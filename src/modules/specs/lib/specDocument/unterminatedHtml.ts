@@ -2218,12 +2218,16 @@ function lastFenceInContainer(text: string): boolean | 'marked-item' {
   return markedItem ? 'marked-item' : false;
 }
 
+/** #7241 — what {@link outerFenceOpenAtEnd} found: a column-0 fence still open, none open, or text the walk does not model (it says nothing either way). */
+export type OuterFence = 'open' | 'not-open' | 'cannot-tell';
+
 /**
  * #6580 — whether a fence opened at column 0 is still open at the end of `text`, with only plain prose and blank lines before its opener. Every
  * line after the opener is its code, so the last fence line (which {@link lastFenceInContainer} judges) is no fence of its own, and the
- * closer for the open fence is a bare run at column 0.
+ * closer for the open fence is a bare run at column 0. #7241: `'cannot-tell'` for a text the walk does not model (a backtick in an opener's
+ * info string, a line that is not plain prose); the caller then judges it as it judges `'not-open'`.
  */
-function outerFenceOpenAtEnd(text: string): boolean {
+export function outerFenceOpenAtEnd(text: string): OuterFence {
   let open: { ch: string; len: number } | null = null;
   for (const raw of text.split('\n')) {
     const line = raw.replace(/\r$/, '');
@@ -2235,13 +2239,13 @@ function outerFenceOpenAtEnd(text: string): boolean {
     if (line.trim() === '') continue;
     const opener = /^(`{3,}|~{3,})(.*)$/.exec(line);
     if (opener) {
-      if (opener[1]![0] === '`' && opener[2]!.includes('`')) return false;
+      if (opener[1]![0] === '`' && opener[2]!.includes('`')) return 'cannot-tell';
       open = { ch: opener[1]![0]!, len: opener[1]!.length };
       continue;
     }
-    if (!/^[A-Za-z][A-Za-z0-9 .,;:'"()-]*$/.test(line)) return false;
+    if (!/^[A-Za-z][A-Za-z0-9 .,;:'"()-]*$/.test(line)) return 'cannot-tell';
   }
-  return open !== null;
+  return open !== null ? 'open' : 'not-open';
 }
 
 /**
@@ -2276,7 +2280,8 @@ export function closeFenceAtEnd(text: string): string {
   const hiddenMk = hidden(text, 'marked');
   if (!hiddenCm && !hiddenMk) return text;
   // #6580: a fence opened at column 0 and never closed holds every later line as code, whatever the lines in it look like.
-  const container = outerFenceOpenAtEnd(text) ? false : lastFenceInContainer(text);
+  // #7241: 'cannot-tell' is handled as 'not-open' (the container walk judges it), as it was when the answer was a boolean.
+  const container = outerFenceOpenAtEnd(text) === 'open' ? false : lastFenceInContainer(text);
   if (container === true) return text;
   let k = 3;
   for (const m of text.matchAll(/`{3,}|~{3,}/g)) if (m[0].length > k) k = m[0].length;
@@ -2325,10 +2330,15 @@ export function closeFenceAtEnd(text: string): string {
 function escapeHashInterruptedListFence(text: string): string {
   const lines = text.split('\n');
   // #6580: the lines after the opener are plain prose (no markup a reader could start a block with), so the escaped opener leaves nothing live.
+  // #7241: blank lines and a bare run at column 0 may sit among them: the escaped opener makes each reader read the same prose, a blank line
+  // is a gap in it, and a bare run opens a fence in every reader (nothing is left open above it), which the closing pass then closes.
   let k = lines.length - 1;
-  while (k > 0 && HASH_FENCE_PROSE.test(lines[k]!)) k -= 1;
+  while (k > 0 && (HASH_FENCE_PROSE.test(lines[k]!) || HASH_FENCE_BLANK.test(lines[k]!) || HASH_FENCE_BARE_RUN.test(lines[k]!))) k -= 1;
   const fence = HASH_FENCE_OPENER.exec(lines[k]!);
   if (!fence) return text;
+  // #7241: a blank line or a bare run in the tail is taken only where no fence run sits above the opener: an earlier fence may still be open there
+  // (an item's, which the walk does not model), and the opener is then its code, which must stay as written.
+  if (lines.slice(k + 1).some((l) => HASH_FENCE_BLANK.test(l) || HASH_FENCE_BARE_RUN.test(l)) && /`{3}|~{3}/.test(lines.slice(0, k).join('\n'))) return text;
   let i = k - 1;
   if (i >= 0 && /^[ \t]*\r?$/.test(lines[i]!)) i -= 1;
   // #6580: one or more hash lines, each no heading.
@@ -2347,7 +2357,8 @@ function escapeHashInterruptedListFence(text: string): string {
   const above = text.slice(0, start - 1);
   // A fence already open above makes this line code, which must stay as written.
   if (fenceHides(above, 'commonmark') || fenceHides(above, 'marked')) return text;
-  if (fenceRunBeforeMayClose(text, at, start) || !lastFenceInContainer(text)) return text;
+  // #7241: the opener is judged on the text up to its own line, as the last fence line there (a bare run after it is no part of its container).
+  if (fenceRunBeforeMayClose(text, at, start) || !lastFenceInContainer(lines.slice(0, k + 1).join('\n'))) return text;
   const run = fence[2]!;
   return `${text.slice(0, at)}${(ESCAPES[run[0]!]!).repeat(run.length)}${text.slice(at + run.length)}`;
 }
@@ -2360,6 +2371,10 @@ const HASH_FENCE_OPENER = /^( {2,3})(`{3,}|~{3,})([ \t]*[A-Za-z0-9_+.-]{0,40}[ \
  * anchor may then still be lost, as before). `:` and `/` stay in the set; a bare URL is no live link in the readers this module covers.
  */
 const HASH_FENCE_PROSE = /^ {0,3}[A-Za-z][A-Za-z0-9 .,;:'"()=+/-]{0,200}\r?$/;
+/** #7241 — a blank line after the opener. */
+const HASH_FENCE_BLANK = /^[ \t]*\r?$/;
+/** #7241 — a bare fence run at column 0 after the opener. */
+const HASH_FENCE_BARE_RUN = /^(?:`{3,}|~{3,})[ \t]*\r?$/;
 /** #6580 — a list item's marker line. */
 const HASH_FENCE_ITEM = /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+[^ \t\r]/;
 /** #6580 — a line that continues the item's paragraph, lazily or indented. */

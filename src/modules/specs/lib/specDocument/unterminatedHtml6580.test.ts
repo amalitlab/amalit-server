@@ -95,8 +95,9 @@ describe('#6580 shapes that stay as they were', () => {
     // The closer is the old behaviour, so no reader is worse off (the last shape still loses the anchor in two readers, as on main).
     expect(losers(neutraliseBodyEnd(body)).filter(name => !losers(body).includes(name))).toEqual([]);
   });
-  // Lines after the opener that could start a block or an inline are not prose: nothing is escaped.
-  it.each(['- a\n#x\n  ~~~\n<!-- x', '- a\n#x\n  ~~~\n*b', '- a\n#x\n  ~~~\n\nprose', '- a\n#x\n  ~~~\n1. b'])('leaves %j as authored', body => {
+  // Lines after the opener that could start a block or an inline are not prose: nothing is escaped. (A blank line then prose was listed here
+  // until #7241, which escapes it: unterminatedHtml7241.test.ts.)
+  it.each(['- a\n#x\n  ~~~\n<!-- x', '- a\n#x\n  ~~~\n*b', '- a\n#x\n  ~~~\n1. b'])('leaves %j as authored', body => {
     expect(neutraliseBodyEnd(body)).toBe(body);
   });
   it('escapes the opener of a CRLF body too', () => {
