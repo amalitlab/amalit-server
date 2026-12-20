@@ -60,6 +60,20 @@ describe("#7378 a platform admin and the scopes of a key on a person's App", () 
     expect(await db.appKeyScope.findFirst({ where: { appKeyId: key.id } })).toMatchObject({ revokedByUserId: pat.id, revokedAt: expect.any(Date) });
   });
 
+  it('revoking it again changes nothing, and keeps the first record', async () => {
+    await revoke(asPat());
+    const first = await db.appKeyScope.findFirstOrThrow({ where: { appKeyId: key.id } });
+    await revoke(asPat());
+    expect(await db.appKeyScope.findMany({ where: { appKeyId: key.id } })).toEqual([first]);
+  });
+
+  it("revokes on an organization's App too, without being in the organization", async () => {
+    const org = await db.organization.create({ data: { name: 'O', urn: 'o7378.example' }, select: { id: true } });
+    await db.app.update({ where: { id: app.id }, data: { ownerUserId: null, organizationId: org.id } });
+    await revoke(asPat());
+    expect(await live()).toBe(0);
+  });
+
   it('also as a platform OWNER', async () => {
     await db.user.update({ where: { id: pat.id }, data: { roles: ['OWNER'] as never } });
     await revoke(as(pat, ['OWNER']));
