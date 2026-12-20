@@ -434,6 +434,15 @@ export const agentMemoryMutations = {
           grantedRole = await requireAgentMemoryGrant(txCtx, lockedPair.agent, lockedPair.memory, role, memoryRef);
         },
         async (tx) => {
+          // #3951 (Jorge's blind P2 7 on #7373): a soft-deleted item (the congruence sweep's detach) revived here
+          // starts unmarked unless this call marks it; only a live item keeps its mark when the argument is omitted.
+          const prior = retrieval == null
+            ? await tx.agentMemoryItem.findUnique({
+              where: { agentId_memoryId: { agentId: resolvedAgentId, memoryId: resolvedMemoryId } },
+              select: { deletedAt: true },
+            })
+            : null;
+          const mark = retrieval != null ? retrieval : prior?.deletedAt != null ? false : undefined;
           await tx.agentMemoryItem.upsert({
         where: { agentId_memoryId: { agentId: resolvedAgentId, memoryId: resolvedMemoryId } },
         create: {
@@ -441,13 +450,13 @@ export const agentMemoryMutations = {
           memoryId: resolvedMemoryId,
           role: grantedRole,
           // #3951 (cor:dmo:050:09): the retrieval mark rides the attach and its gate above, which already requires
-          // read access to the memory; omitted is unmarked on a new item and unchanged on an existing one.
+          // read access to the memory; omitted is unmarked on a new or revived item and unchanged on a live one.
           retrieval: retrieval === true,
           createdBy: ctx.userId ?? ctx.clientId ?? null,
         },
         update: {
           role: grantedRole,
-          ...(retrieval != null ? { retrieval } : {}),
+          ...(mark !== undefined ? { retrieval: mark } : {}),
           deletedAt: null,
           deletedBy: null,
           updatedAt: new Date(),

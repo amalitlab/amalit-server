@@ -11,7 +11,7 @@
  */
 import { nodeQueries } from '../../core/api/graphql/schema/resolvers.query.node.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
-import { emitNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
+import { safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { frameUntrustedMemoryContent } from './untrustedContent.js';
 import { truncateCodePoints } from './runner/tools/memorySearchTools.js';
 
@@ -119,7 +119,8 @@ export async function retrieveForTurn(
     const text = truncateCodePoints(truncateCodePoints(hitText(node), CHAT_RETRIEVAL_LIMITS.hitChars), left);
     left -= [...text].length;
     frames.push(frameUntrustedMemoryContent([
-      `URN: ${emitNodeUrnV2(node.memory.urn, node.loc)}`,
+      // A stored form the strict emitter refuses is served best-effort and logged, never a failed turn (blind P2 5 on #7373).
+      `URN: ${safeNodeUrnV2(node.memory.urn, node.loc)}`,
       `Title: ${truncateCodePoints(node.name ?? '', CHAT_RETRIEVAL_LIMITS.titleChars)}`,
       '',
       text,
