@@ -58,6 +58,9 @@ const SAMPLES: Array<[tool: string, args: Record<string, unknown>, kind: keyof t
   // One level down, where a URN sits inside an object the tool declares.
   ['hadron_update_node', { urn: 'hrn:node:acme.com:gates:a', reason: 'r', addEdges: [{ targetUrn: '$', name: 'documents' }] }, 'node', 'addEdges.targetUrn'],
   ['hadron_update_node', { urn: 'hrn:node:acme.com:gates:a', reason: 'r', install: { app: '$', agent: 'x' } }, 'app', 'install.app'],
+  // The question tools' references sit two levels down, as `{ node }` items.
+  ['hadron_ask_question', { blocks: [{ node: '$' }] }, 'node', 'blocks.node'],
+  ['hadron_ask_question', { sources: [{ node: '$' }] }, 'node', 'sources.node'],
 ];
 
 describe('#7459 a malformed URN argument answers a typed refusal, on every MCP tool', () => {
@@ -133,31 +136,40 @@ describe('#7459 a malformed URN argument answers a typed refusal, on every MCP t
   };
   const URN_IN_PROSE = /\burns?\b|hrn:/i;
   type Walker = { description?: string; _def?: { description?: string; innerType?: unknown; schema?: unknown; type?: unknown; element?: unknown; shape?: unknown }; def?: unknown };
-  function walkSchema(z: Walker, leaf: string, tool: string, found: Array<{ tool: string; leaf: string }>) {
+  /** Every schema node whose description speaks of a URN, with the keys from the tool's top down to it. */
+  function walkSchema(z: Walker, path: string[], tool: string, found: Array<{ tool: string; path: string[] }>) {
     const def = (z?._def ?? (z as { def?: Walker['_def'] })?.def) as NonNullable<Walker['_def']> | undefined;
     const text = String(z?.description ?? def?.description ?? '');
-    if (URN_IN_PROSE.test(text)) found.push({ tool, leaf });
+    if (URN_IN_PROSE.test(text)) found.push({ tool, path });
     const shape = typeof def?.shape === 'function' ? (def.shape as () => Record<string, Walker>)() : def?.shape as Record<string, Walker> | undefined;
-    if (shape) for (const [k, v] of Object.entries(shape)) walkSchema(v, k, tool, found);
+    if (shape) for (const [k, v] of Object.entries(shape)) walkSchema(v, [...path, k], tool, found);
     const inner = (def?.innerType ?? def?.schema ?? def?.type ?? def?.element) as Walker | undefined;
-    if (!shape && inner && typeof inner === 'object') walkSchema(inner, leaf, tool, found);
+    if (!shape && inner && typeof inner === 'object') walkSchema(inner, path, tool, found);
   }
-  it('every registered argument that speaks of a URN is judged by the gate or named as not a reference', () => {
+  /** `{ a: { b: { c: bad } } }` for the path a.b.c: what a caller sends, as far as the gate can tell (a list item is read as its object). */
+  const nest = (path: string[], leaf: unknown): Record<string, unknown> => path.reduceRight<unknown>((inner, key) => ({ [key]: inner }), leaf) as Record<string, unknown>;
+
+  it('every registered argument that speaks of a URN is reached and judged by the gate from the top, or named as not a reference', () => {
     const server = (createMcpServerInstance as unknown as (...a: unknown[]) => { _registeredTools: Record<string, { inputSchema?: { shape?: Record<string, Walker> } & Record<string, Walker> }> })(
       { userId: 'x', roles: ['ADMIN'], clientId: 'user:x' }, () => undefined, null, {},
     );
-    const found: Array<{ tool: string; leaf: string }> = [];
+    const found: Array<{ tool: string; path: string[] }> = [];
     for (const [tool, t] of Object.entries(server._registeredTools)) {
       const shape = (t.inputSchema?.shape ?? t.inputSchema ?? {}) as Record<string, Walker>;
-      for (const [arg, z] of Object.entries(shape)) walkSchema(z, arg, tool, found);
+      for (const [arg, z] of Object.entries(shape)) walkSchema(z, [arg], tool, found);
     }
     expect(found.length, 'the walk reads the tools').toBeGreaterThan(50);
-    const unplaced = found.filter((f) => !isUrnArgumentName(f.leaf) && !(f.leaf in NOT_A_REFERENCE)).map((f) => `${f.tool}.${f.leaf}`);
-    expect(unplaced, 'arguments that speak of a URN and are neither judged nor named as not a reference').toEqual([]);
+    // Reached, not only named: a value with a NUL sent at the argument's full path has to be refused by the gate.
+    const unplaced = found
+      .filter((f) => !(f.path.at(-1)! in NOT_A_REFERENCE) && malformedUrnArgument(nest(f.path, 'a\u0000')) === null
+        // A container (install, instruction) holds the references and is not one: it counts when it, and every key above it, is read.
+        && !f.path.every((key) => isUrnArgumentName(key)))
+      .map((f) => `${f.tool}.${f.path.join('.')}`);
+    expect(unplaced, 'arguments that speak of a URN, that the gate does not reach, and that are not named as not a reference').toEqual([]);
     // The allowlist holds nothing the gate already judges, and nothing that no tool declares any more.
     for (const name of Object.keys(NOT_A_REFERENCE)) {
       expect(isUrnArgumentName(name), name).toBe(false);
-      expect(found.some((f) => f.leaf === name), `${name} is still declared`).toBe(true);
+      expect(found.some((f) => f.path.at(-1) === name), `${name} is still declared`).toBe(true);
     }
   });
 });

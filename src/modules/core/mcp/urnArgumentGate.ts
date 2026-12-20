@@ -14,8 +14,14 @@ import { findUnstorableText } from '../../../shared/lib/unstorableTextInput.js';
  * or be named there as not a reference, so a new tool cannot slip past it unseen.
  */
 const URN_ARGUMENT = /^(?:urn|urns|ref|refs|node|app|org|memory|agent|scope|parent|parentRel|reportsTo|worker|owner|attendee|channel|assignee|assigneeId|taskId|grant|source|monitorFor|blockedBy|current|removeEdges)$|(?:Urn|Urns|Ref|Refs)$/;
-/** Objects whose own fields are URN arguments (`install.app`, `addEdges[].targetUrn`, `instruction.ref`). */
-const URN_CONTAINERS = new Set(['install', 'edges', 'addEdges', 'instruction', 'input']);
+/**
+ * Objects whose own fields are URN arguments (`install.app`, `addEdges[].targetUrn`, `instruction.ref`, and the question tools'
+ * `blocks`, `sources`, `specsTouched`, `specsMustChange`, whose items are `{ node }` references).
+ *
+ * A bare name such as `node`, `source`, `current` or `channel` is judged wherever it is declared: a future argument of that name
+ * that takes free text would answer this refusal for a NUL; name it differently, or take it out of the list on purpose.
+ */
+const URN_CONTAINERS = new Set(['install', 'edges', 'addEdges', 'instruction', 'input', 'blocks', 'sources', 'specsTouched', 'specsMustChange']);
 /** What an argument name may look like and still be named in the refusal: it comes from the caller in a nested object. */
 const NAMEABLE = /^[A-Za-z][A-Za-z0-9]{0,39}$/;
 /** Containers nest at most this deep; deeper is left to the tool, which refuses an `args` nested too deep on its own. */
