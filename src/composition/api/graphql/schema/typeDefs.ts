@@ -13046,11 +13046,12 @@ const restTypeDefs = `#graphql
 
     """
     #1449 / #3222 (hrn:node:hadronmemory.com:specs:cor:api:120:04, hrn:node:hadronmemory.com:specs:cor:spc:020:04):
-    what refers to the spec at loc in a spec corpus (any memory since #1591): node URNs in the corpus
-    text (inside URLs too) plus real edges from corpus nodes. Exact citation, not descendants. One page
-    at a time, in a stable order: text references by node id, then field (name, description, abstract,
-    content), then position, followed by edges by id. total counts the whole list and hasMore says
-    whether rows remain past this page. Default page 20, limit: 0 is count-only, a negative limit is 0,
+    what refers to the spec at loc in a spec corpus (any memory since #1591): node URNs (inside URLs
+    too) and wikilinks in the corpus text, plus real edges from corpus nodes. A wikilink holding a full
+    node URN is listed once, as WIKILINK. Exact citation, not descendants. One page at a time, in a
+    stable order: text references by node id, then field (name, description, abstract, content), then
+    position, followed by edges by id. total counts the whole list and hasMore says whether rows remain
+    past this page. Default page 20, limit: 0 is count-only, a negative limit is 0,
     a limit over 200 is served as 200, a negative offset is 0. Paging bounds the response, not the
     work: each page still scans the whole corpus. memoryRef accepts the memory's ID or URN. Read gate
     (#5767, hrn:node:hadronmemory.com:specs:cor:api:140:03): an unreadable and a missing memory answer
@@ -13076,14 +13077,16 @@ const restTypeDefs = `#graphql
 
     """
     #1449 / #3222 (hrn:node:hadronmemory.com:specs:cor:api:120:04, hrn:node:hadronmemory.com:specs:cor:spc:020:04):
-    references in a spec corpus (any memory since #1591) that do not reach a written spec: URNs citing
-    a missing loc or a placeholder; edges to a placeholder or to a deleted spec of the corpus; edges
-    into another memory whose target is a placeholder or deleted there, and every edge into a memory
-    the caller cannot read (named only by the target id, whatever its state); and pending edges (field
-    pendingEdge) whose target is not a written node yet. One page at
-    a time, in a stable order: text references by node id, then field (name, description, abstract,
-    content), then position; then edges in four groups, each by id: edges to a placeholder spec of
-    this memory, edges into another memory, edges to a deleted spec of this memory, and pending edges.
+    references in a spec corpus (any memory since #1591) that do not reach a written spec: node URNs and
+    wikilinks citing a missing loc or a placeholder; edges to a placeholder or to a deleted spec of the
+    corpus; edges into another memory whose target is a placeholder or deleted there, and every edge
+    into a memory the caller cannot read (named only by the target id, whatever its state); and pending
+    edges (field pendingEdge) whose target is not a written node yet. A wikilink written without
+    hrn:node: whose target the caller cannot open is listed as MISSING, so MISSING does not prove that
+    nothing is there. One page at a time, in a stable order: text references by node id, then field
+    (name, description, abstract, content), then position; then edges in four groups, each by id: edges
+    to a placeholder spec of this memory, edges into another memory, edges to a deleted spec of this
+    memory, and pending edges.
     Same read gate and refusals as specBacklinksPage (#5767). total counts the whole list and
     hasMore says whether rows remain past this page. Default page 20, limit: 0 is count-only, a
     negative limit is 0, a limit over 200 is served as 200, a negative offset is 0. Paging bounds the
