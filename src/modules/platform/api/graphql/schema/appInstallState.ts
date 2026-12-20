@@ -104,7 +104,9 @@ async function setInstalledApp(ctx: InstallGrantReportContext, ref: string, inst
             .map((i) => i.agentId);
           if (owed.length > 0) {
             const requests = await writeInstallGrantRequests(tx, { appId: current.id, agentIds: owed, triggeredByUserId: ctx.userId ?? null });
-            // Only what a person managing this App may read reaches the caller's report (cor:acl:140:05); the writes stand regardless.
+            // Only what a person managing this App may read reaches the caller's report (cor:acl:140:05): the filter never drops a
+            // write. A collection that FAILS (a throw here) aborts the reinstall and rolls it back, as it does on the other install
+            // doors, which also collect inside their transaction (#6845).
             await collectInstallGrantReport({ ...txCtx, installGrantReportCollector: ctx.installGrantReportCollector }, requests);
           }
           return;
@@ -148,12 +150,17 @@ export const reinstallApp = (ctx: Context, ref: string) => setInstalled(ctx, ref
  * #5547 (cor:acl:140:01): `reinstallApp`'s successor. Same gate and writes; also returns the install report of the pairs it newly installed.
  * The App comes back only to a caller who may READ it, by the read door's own gate (`Query.app`: `requireAppRead`, then the admission it
  * records): a platform admin who reinstalls a person's App (#6717, hrn:node:hadronmemory.com:specs:cor:dmo:050:21) cannot read it, so
- * `app` is null for them and nothing of the App's identity travels back through the payload.
+ * `app` is null for them and nothing of the App's identity travels back through the payload. It is also null when the App was
+ * deleted after the commit (#6845), and the report still travels.
  */
 export async function reinstallAppWithGrantReport(ctx: Context, ref: string) {
   const grantRequests = emptyInstallGrantReport();
   const id = await setInstalledApp({ ...ctx, installGrantReportCollector: grantRequests }, ref, true);
-  const row = await ctx.db.app.findUniqueOrThrow({ where: { id }, include: APP_INCLUDE });
+  // #6845: an App deleted between the commit and this read comes back as `app: null` WITH the report, whether the delete was
+  // soft (`deleteApp` keeps the row, `deletedAt` set, and `requireAppRead` does not look at it) or hard (the row is gone: account
+  // erasure, a reclaimed URN). The caller cannot tell the two apart, which is intended (cor:dmo:050:21: a deleted App is never revived).
+  const row = await ctx.db.app.findUnique({ where: { id }, include: APP_INCLUDE });
+  if (!row || row.deletedAt) return { app: null, grantRequests };
   try {
     const admission = await requireAppRead(ctx, row);
     return { app: admission ? recordAppAdmission(ctx, { ...row }, admission) : row, grantRequests };

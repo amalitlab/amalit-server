@@ -3866,7 +3866,7 @@ const restTypeDefs = `#graphql
   type PublishAgentImportWithGrantReportPayload { agentImport: AgentImport!, grantRequests: InstallGrantRequestsReport! }
   type CreateAgentOrgGrantWithGrantReportPayload { agentOrgGrant: AgentOrgGrant!, grantRequests: InstallGrantRequestsReport! }
   type CloneAgentWithGrantReportPayload { agent: Agent!, grantRequests: InstallGrantRequestsReport! }
-  type ReinstallAppWithGrantReportPayload { "Null for a caller who may not read the App (a platform admin on a person's App)." app: App, grantRequests: InstallGrantRequestsReport! }
+  type ReinstallAppWithGrantReportPayload { "Null for a caller who may not read the App (a platform admin on a person's App), and when the App was deleted in the meantime (the report is still returned)." app: App, grantRequests: InstallGrantRequestsReport! }
 
   """
   Return shape for the installAgentIntoApp mutation. Wraps the new
