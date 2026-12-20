@@ -454,13 +454,16 @@ describe('ceiling alarm: wake kinds, quiet episodes, off the wake path (#6526 LO
     let release!: () => void;
     const stalled = new Promise<void>((r) => { release = r; });
     const t0 = Date.now();
-    runAlarmInBackground(db, 'ceiling', app.id, () => stalled);
-    expect(Date.now() - t0).toBeLessThan(50);
-    runAlarmInBackground(db, 'budget', app.id, async () => { throw new Error('boom with SQL'); });
-    // #7223: the work is registered with the client's usage-write tracker, so a boundary can wait for it: not while it stalls,
-    // and once it is released (the registered promise is the catch-and-log wrapper, so the rejection is logged first).
-    await expect(drainNodeUsage(db, { timeoutMs: 50 })).rejects.toThrow(/Timed out draining/);
-    release();
+    try {
+      runAlarmInBackground(db, 'ceiling', app.id, () => stalled);
+      expect(Date.now() - t0).toBeLessThan(50);
+      runAlarmInBackground(db, 'budget', app.id, async () => { throw new Error('boom with SQL'); });
+      // #7223: the work is registered with the client's usage-write tracker, so a boundary can wait for it: not while it stalls,
+      // and once it is released (the registered promise is the catch-and-log wrapper, so the rejection is logged first).
+      await expect(drainNodeUsage(db, { timeoutMs: 50 })).rejects.toThrow(/Timed out draining/);
+    } finally {
+      release(); // #7238: a failed expect above must not leave a never-settling promise registered on the shared db
+    }
     await drainNodeUsage(db);
     expect(log).toHaveBeenCalledTimes(1);
     expect(String(log.mock.calls[0]![0])).toContain('wake_budget_alarm.failed');

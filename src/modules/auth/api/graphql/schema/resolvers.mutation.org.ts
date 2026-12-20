@@ -377,6 +377,12 @@ export const orgMutations = {
           async (txCtx) => { if (txCtx.userId !== actorId) throw forbidden(); },
           async (tx, txCtx) => {
             // #7225: the sole-owner block is told before any passkey prompt; the deletion judges it again under its locks.
+            // Advisory (#7240): this scan runs without the deletion's locks (the target's memberships and their
+            // organizations, `runDeletionTxn`), so a membership may change after it; the completion re-runs the deletion,
+            // which judges the block again under those locks and refuses SOLE_ORG_OWNER if it appeared since.
+            // By design, a caller that is not a person as themselves but may delete this account (an App key, a worker
+            // session, a run) is answered SOLE_ORG_OWNER here before confirmActOrStage refuses it
+            // PASSKEY_CONFIRMATION_REQUIRED: the gate's off answer is the same refusal, so nothing new is disclosed.
             const { blockers } = await soleOrgOwnerScan(tx, targetUserId);
             if (blockers.length > 0) throw soleOrgOwnerRefusal(new SoleOrgOwnerError(blockers));
             return confirmActOrStage(tx, txCtx, 'ACCOUNT_DELETE', terms);

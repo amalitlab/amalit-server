@@ -41,6 +41,8 @@ interface World {
   /** the stability probe's reads in order (true reads, false fails as a 503); after the list, every read succeeds */
   probes?: boolean[];
   issueStates?: Record<number, string>;
+  /** when set, `task list --ref` answers only for PR URLs under this owner (tasks recorded before the org rename, #7273) */
+  refOwner?: string;
 }
 
 const H1 = 'a'.repeat(40); const H2 = 'b'.repeat(40);
@@ -107,9 +109,10 @@ function fake(w: World, files: Record<string, string> = {}) {
     if (cmd === 'hadron' && a === 'team task mine --json') return JSON.stringify([]);
     if (cmd === 'hadron' && a.startsWith('team task list --ref ')) {
       const n = Number(/pull\/(\d+)$/.exec(args[4])?.[1]);
+      if (w.refOwner && !args[4].startsWith(`https://github.com/${w.refOwner}/`)) return `note line\n[]`;
       const rows = [
-        ...(w.tasks[n] ?? []).map((t) => ({ handle: t.handle, title: t.title, assignee: { name: t.assignee }, createdAt: t.createdAt, status: t.status })),
-        ...(w.builds[n] ?? []).map((handle) => ({ handle, title: `Build hadron-server#${n}`, assignee: { name: 'Byron' } })),
+        ...(w.tasks[n] ?? []).map((t) => ({ id: t.id, handle: t.handle, title: t.title, assignee: { name: t.assignee }, createdAt: t.createdAt, status: t.status })),
+        ...(w.builds[n] ?? []).map((handle) => ({ id: `id-${handle}`, handle, title: `Build hadron-server#${n}`, assignee: { name: 'Byron' } })),
       ];
       return `note line\n${JSON.stringify(rows)}`;
     }
@@ -193,6 +196,14 @@ describe('#6052 close-out: facts', () => {
     const r = go(world(), false);
     expect(r.lines).toContain(`#6001: merged=true ancestor=y merge=${M1.slice(0, 10)} task=AT0.1.9.1 closes=[5001,5002,5003]`);
     expect(r.lines).toContain(`#6002: merged=true ancestor=y merge=${M2.slice(0, 10)} task=AT0.2.4.1 closes=[]`);
+  });
+
+  it('hadron-internal#147 / #7273: a merge task recorded under the old owner hadron-memory is found for an amalitlab repo', () => {
+    // Under a lookup that names only the given owner, no task is found and every PR is a PROBLEM.
+    const r = go(world({ refOwner: 'hadron-memory' }), false);
+    expect(r.lines).toContain(`#6001: merged=true ancestor=y merge=${M1.slice(0, 10)} task=AT0.1.9.1 closes=[5001,5002,5003]`);
+    expect(r.lines).toContain(`#6002: merged=true ancestor=y merge=${M2.slice(0, 10)} task=AT0.2.4.1 closes=[]`);
+    expect(r.lines.some((l) => l.includes('PROBLEM'))).toBe(false);
   });
 
   it('a merge task titled Land is found like one titled Merge (the saved copy of 2026-12-10)', () => {

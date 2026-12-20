@@ -568,9 +568,22 @@ export async function isWriteBeyondRead(
   return !(await canReadMemory(db, auth, memoryId));
 }
 
+/**
+ * The columns the read gate judges a row by: {@link canReadMemory} loads one row, {@link filterReadableMemoryIds} a batch,
+ * both with this one select. #7243: `deletedAt` is part of the row type, so a loader that leaves it out does not compile
+ * and no row can reach {@link canReadMemoryRow} without its tombstone.
+ */
+const MEMORY_READ_ROW_SELECT = {
+  id: true, class: true, userId: true, userMemoryOfAgentId: true, appId: true,
+  ownerUserId: true, organizationId: true, installOfAgentId: true, isInstallMemory: true,
+  createdBy: true,
+  // #7243: the tombstone, judged before any arm of the gate.
+  deletedAt: true,
+} as const satisfies Prisma.MemorySelect;
 type MemoryReadRow = Pick<
   Memory,
   'id' | 'class' | 'userId' | 'userMemoryOfAgentId' | 'appId' | 'ownerUserId' | 'organizationId' | 'installOfAgentId' | 'isInstallMemory' | 'createdBy'
+  | 'deletedAt'
 >;
 
 interface MemoryReadRowOptions extends ShareArmOptions {
@@ -628,6 +641,12 @@ async function canReadMemoryRow(
   memory: MemoryReadRow,
   opts: MemoryReadRowOptions = {},
 ): Promise<boolean> {
+  // #7243 (cor:dmo:010:04, cor:api:140:00): every read path treats a soft-deleted memory as not-found, whoever the caller
+  // is, so this is judged before every arm below (a platform role, the owner, the strict owner, a share, an App key, a
+  // run's grant). Each door answers it as it answers a memory that does not exist. A path that must see a deleted row
+  // (a purge, an account merge's re-rooting, an address takeover) reads it with its own query, never through this gate.
+  // The write half is #6778 (`canWriteToMemoryRow`).
+  if (memory.deletedAt) return false;
   // #2044: an install memory's content is its live App's participants alone.
   if (isInstallMemoryRow(memory)) {
     return opts.installedReadIds
@@ -781,18 +800,7 @@ export async function canReadMemory(
 ): Promise<boolean> {
   const memory = await db.memory.findUnique({
     where: { id: memoryId },
-    select: {
-      id: true,
-      class: true,
-      userId: true,
-      userMemoryOfAgentId: true,
-      appId: true,
-      ownerUserId: true,
-      organizationId: true,
-      installOfAgentId: true,
-      isInstallMemory: true,
-      createdBy: true,
-    },
+    select: MEMORY_READ_ROW_SELECT,
   });
   if (!memory) return false;
   // A caller-supplied App fold cannot override a bound session's hard scope.
@@ -822,18 +830,7 @@ export async function filterReadableMemoryIds(
 
   const memories = await db.memory.findMany({
     where: { id: { in: ids } },
-    select: {
-      id: true,
-      class: true,
-      userId: true,
-      userMemoryOfAgentId: true,
-      appId: true,
-      ownerUserId: true,
-      organizationId: true,
-      installOfAgentId: true,
-      isInstallMemory: true,
-      createdBy: true,
-    },
+    select: MEMORY_READ_ROW_SELECT,
   });
 
   const isPlatformAdmin = auth.roles?.includes('ADMIN') || auth.roles?.includes('OWNER');

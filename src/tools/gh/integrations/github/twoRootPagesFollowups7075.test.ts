@@ -123,29 +123,43 @@ afterEach(() => {
   rmSync(env.bare, { recursive: true, force: true });
 });
 
-describe('#7075 item 1: the sync writes no row before the README candidates\' row-lock scan', () => {
-  it('a sync with both a slug tombstone to archive and a README candidate leaves the tombstone untouched while it waits for the candidate rows', async () => {
-    const gone = await makeNode(SLUG, SLUG_TEXT, { deletedAt: new Date() });
-    // A live P / P:README pair whose files the repository also holds: a README candidate, so the sync locks its rows (no
-    // file carries a role, so there is no prelock of the whole memory).
-    const parent = await makeNode('page', 'parent');
-    const child = await makeNode('page:README', 'child');
+describe('#7075 item 1: the sync writes no row before its first row-lock scan', () => {
+  // Both cases hold one row and start a sync that must wait on it. The tombstone's id sorts after the held row's, so a
+  // scan that takes node rows in id order is stopped by the held row before it can reach the tombstone.
+  it.each([
+    ['README candidates\' scan (no file carries a role, so no prelock of the whole memory)', false],
+    ['the prelock of the whole memory (a file carries a role)', true],
+  ])('a sync with a slug tombstone to archive leaves the tombstone untouched while it waits in %s', async (_label, withRole) => {
+    const [heldId, childId, goneId] = [generateId(), generateId(), generateId()].sort();
+    const gone = await makeNode(SLUG, SLUG_TEXT, { id: goneId, deletedAt: new Date() });
+    // A live P / P:README pair whose files the repository also holds: a README candidate, so the sync locks its rows.
+    const parent = await makeNode('page', 'parent', { id: heldId });
+    const child = await makeNode('page:README', 'child', { id: childId });
     writeFrontmatterNode(join(local, 'README.md'), { id: generateId(), name: 'New page' }, 'a new front page');
-    writeFrontmatterNode(join(local, 'page.md'), { id: parent.id, name: 'page' }, 'parent');
+    writeFrontmatterNode(join(local, 'page.md'), { id: parent.id, name: 'page', ...(withRole ? { role: 'note' } : {}) } as Parameters<typeof writeFrontmatterNode>[1], 'parent');
     writeFrontmatterNode(join(local, 'page', 'README.md'), { id: child.id, name: 'README' }, 'child');
     let tombstoneFree: boolean | undefined;
 
     let pending!: ReturnType<typeof sync>;
     await db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${parent.id} FOR UPDATE`;
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
       pending = sync();
-      await vi.waitFor(async () => {
-        const [{ waiting }] = await db.$queryRaw<Array<{ waiting: boolean }>>`
-          SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'
-            AND query LIKE '%ORDER BY id FOR UPDATE%') AS waiting`;
-        expect(waiting).toBe(true);
-      }, { timeout: 10_000, interval: 25 });
-      // The sync waits on the candidate rows. Had it archived the tombstone first, it would hold that row now.
+      try {
+        // Probe the wait itself, not the sync's query text: a backend of this database that this transaction blocks.
+        await vi.waitFor(async () => {
+          const [{ waiting }] = await db.$queryRaw<Array<{ waiting: boolean }>>`
+            SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'
+              AND ${pid}::int = ANY(pg_blocking_pids(pid))) AS waiting`;
+          expect(waiting).toBe(true);
+        }, { timeout: 10_000, interval: 25 });
+      } catch (err) {
+        // The probe timed out: the sync is not waiting on us. Rolling back lets it finish, and a failure of it must not
+        // surface as an unhandled rejection that hides this one.
+        pending.catch(() => {});
+        throw err;
+      }
+      // The sync waits on the rows. Had it archived the tombstone first, it would hold that row now.
       const free = await db.$queryRaw<Array<{ id: string }>>`SELECT id FROM nodes WHERE id = ${gone.id} FOR UPDATE SKIP LOCKED`;
       tombstoneFree = free.length === 1;
     }, { timeout: 20_000 });
@@ -168,7 +182,8 @@ describe('#7075 item 2: the refused write of the slug node stays owed, and stays
     await gitMirrorSweepTick(db, later());
     expect(await debts()).toEqual([{ nodeId: slug.id, kind: 'WRITE', removeLoc: '', state: 'FAILED', errorClass: 'TREE_WRITE' }]);
 
-    // Skip the backoff of the middle attempts; the last one runs for real.
+    // Skip the backoff of the middle attempts by setting the count directly (so `attempts` is not evidence of the retries
+    // in between); the last attempt runs for real.
     await db.gitMirrorObligation.updateMany({ where: { memoryId, nodeId: slug.id }, data: { attempts: MAX_ATTEMPTS - 1 } });
     await gitMirrorSweepTick(db, later(365 * 24 * 60));
 
@@ -179,11 +194,13 @@ describe('#7075 item 2: the refused write of the slug node stays owed, and stays
     expect(finding).toMatchObject({ nodeLoc: SLUG });
     expect(finding?.detail).toContain('TREE_WRITE');
     expect(finding?.detail).toContain('retries stopped');
-    expect(report.totalProblems).toBeGreaterThanOrEqual(1);
+    expect(report.totalProblems).toBe(1);
     expect(report.totalInformational).toBe(0);
 
     await db.node.update({ where: { id: slug.id }, data: { content: 'edited' } });
-    expect((await debts()).map((d) => d.state)).toEqual(['PENDING']);
+    // Re-armed from the start: the count is back to one attempt's worth, and the error class of the last failure is cleared.
+    expect(await debts()).toEqual([{ nodeId: slug.id, kind: 'WRITE', removeLoc: '', state: 'PENDING', errorClass: 'PENDING' }]);
+    expect((await db.gitMirrorObligation.findMany({ where: { memoryId, nodeId: slug.id }, select: { attempts: true } })).map((o) => o.attempts)).toEqual([1]);
   }, 30_000);
 });
 
@@ -199,7 +216,7 @@ describe('#7075 item 3: the two cases #7072 left without a pin', () => {
 
     expect(remoteReadme()).toBe(text);
     expect(await debts()).toEqual([{ nodeId: slug.id, kind: 'REMOVE', removeLoc: SLUG, state: 'FAILED', errorClass: 'TREE_WRITE' }]);
-  });
+  }, 30_000);
 
   it('a soft-deleted slug node from the synced repository: push and sync succeed, and the cleanup deletes it for good', async () => {
     const root = await legacyRoot();
@@ -211,5 +228,5 @@ describe('#7075 item 3: the two cases #7072 left without a pin', () => {
     expect(await db.node.findUnique({ where: { id: slug.id } })).toBeNull();
     expect(await db.node.findUniqueOrThrow({ where: { id: root.id } })).toMatchObject({ loc: SLUG, content: LEGACY_TEXT, deletedAt: null });
     expect(remoteReadme()).toContain(LEGACY_TEXT);
-  });
+  }, 30_000);
 });

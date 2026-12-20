@@ -9,6 +9,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { projNeeds } from '../../modules/proj/needs.js';
 
+/** `team`'s own tick-step functions, as `team` defines them: what the slots must hold, not what a test substitutes. */
 async function teamFunctions() {
   const hosts = await import('../../modules/team/lib/agentTasks/hosts.js');
   const stopSweep = await import('../../modules/team/lib/stopSignals/sweep.js');
@@ -36,19 +37,19 @@ async function teamFunctions() {
   };
 }
 
-function expectSameMembers(record: object, own: Record<string, unknown>) {
+function expectSameMembers(record: object, teamOwn: Record<string, unknown>) {
   expect(Object.isFrozen(record)).toBe(true);
-  expect(Object.keys(record).sort()).toEqual(Object.keys(own).sort());
-  for (const [member, fn] of Object.entries(own)) expect((record as Record<string, unknown>)[member], member).toBe(fn);
+  expect(Object.keys(record).sort()).toEqual(Object.keys(teamOwn).sort());
+  for (const [member, fn] of Object.entries(teamOwn)) expect((record as Record<string, unknown>)[member], member).toBe(fn);
 }
 
 describe("proj's two tick slots are filled by team, with team's own functions", () => {
   it('in the test setup', async () => {
     expect(projNeeds.providers()).toEqual({ matcherTickSteps: ['team'], stallTickSteps: ['team'] });
     expect(projNeeds.unfilled()).toEqual([]);
-    const own = await teamFunctions();
-    expectSameMembers(await projNeeds.use('matcherTickSteps')(), own.matcher);
-    expectSameMembers(await projNeeds.use('stallTickSteps')(), own.stall);
+    const teamFns = await teamFunctions();
+    expectSameMembers(await projNeeds.use('matcherTickSteps')(), teamFns.matcher);
+    expectSameMembers(await projNeeds.use('stallTickSteps')(), teamFns.stall);
   });
 
   it('in the composition', async () => {
@@ -57,9 +58,9 @@ describe("proj's two tick slots are filled by team, with team's own functions", 
       await import('../hooks.js');
       const { projNeeds: composed } = await import('../../modules/proj/needs.js');
       expect(composed.providers()).toEqual({ matcherTickSteps: ['team'], stallTickSteps: ['team'] });
-      const own = await teamFunctions();
-      expectSameMembers(await composed.use('matcherTickSteps')(), own.matcher);
-      expectSameMembers(await composed.use('stallTickSteps')(), own.stall);
+      const teamFns = await teamFunctions();
+      expectSameMembers(await composed.use('matcherTickSteps')(), teamFns.matcher);
+      expectSameMembers(await composed.use('stallTickSteps')(), teamFns.stall);
     } finally {
       vi.resetModules();
     }

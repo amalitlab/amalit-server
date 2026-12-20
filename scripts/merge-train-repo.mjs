@@ -30,3 +30,16 @@ export function pullRequestUrls(repo, number) {
   const [owner, name] = String(repo).split('/');
   return ownerNames(owner).map((o) => `https://github.com/${o}/${name}/pull/${number}`);
 }
+
+/**
+ * One row per task from rows read under several names of the owner (a task listed under both is one task). The key is the
+ * task id, as `merge-train.mjs` keys them; a row without a string id is refused, never merged with another keyless row.
+ */
+export function dedupeTasksById(rows) {
+  const byId = new Map();
+  for (const t of rows) {
+    if (typeof t?.id !== 'string' || !t.id) throw new Error(`task row without an id: ${JSON.stringify(t)}`);
+    byId.set(t.id, t);
+  }
+  return [...byId.values()];
+}

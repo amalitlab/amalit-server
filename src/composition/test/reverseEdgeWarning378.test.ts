@@ -190,11 +190,11 @@ it('#378 warns a non-owner contributor about a readable cross-memory reverse on 
 });
 
 it('#378 direct calls have no response warning and a reused context does not retain one', async () => {
-  const { takeReverseEdgeWarning } = await import('../../modules/core/lib/reverseEdgeWarning.js');
+  const { takeReverseEdgeWarnings } = await import('../../modules/core/lib/reverseEdgeWarning.js');
   const ctx = await ownerCtx();
   await M.createEdge({}, { sourceRef: aId, targetRef: bId, name: 'direct' }, ctx);
   const direct = await M.createEdge({}, { sourceRef: bId, targetRef: aId, name: 'direct' }, ctx);
-  expect(takeReverseEdgeWarning(direct)).toBeUndefined();
+  expect(takeReverseEdgeWarnings(direct)).toEqual([]); // #6948: the carrier holds a list
   const server = new ApolloServer<Context>({ typeDefs, resolvers, plugins: [taskWarningsPlugin] });
   try {
     const query = 'mutation($a: ID!, $b: ID!, $name: String!) { createEdge(sourceRef: $a, targetRef: $b, name: $name) { id } }';

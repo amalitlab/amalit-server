@@ -217,10 +217,11 @@ export async function raiseWakeBudgetAlarm(db: PrismaClient, appId: string, day:
  * a rejection is logged (ids and code only) and the condition retries on the next pass, since the claim is durable.
  *
  * #7223: the catch-and-log wrapper is registered with the usage-write tracker of `db`, the client the work writes through,
- * so a test boundary (cleanDb, the db-ops budget's `ask`) can wait for it. Nothing on the wake path waits on the tracker.
+ * so a test boundary (cleanDb, the db-ops budget's `ask`) can wait for it. `work` is handed that same `db` (#7238), so the
+ * client the tracker registers under is the client the work writes through, by construction. Nothing on the wake path waits on the tracker.
  */
-export function runAlarmInBackground(db: object, kind: 'ceiling' | 'budget', appId: string, work: () => Promise<unknown>): void {
-  trackUsageWrite(db, (async () => { try { await work(); } catch (err) { logWakeAlarmFailure(kind, appId, err); } })());
+export function runAlarmInBackground(db: PrismaClient, kind: 'ceiling' | 'budget', appId: string, work: (db: PrismaClient) => Promise<unknown>): void {
+  trackUsageWrite(db, (async () => { try { await work(db); } catch (err) { logWakeAlarmFailure(kind, appId, err); } })());
 }
 
 /** Log a failed raise: ids and the error's name only (never its message, which can carry SQL). */
