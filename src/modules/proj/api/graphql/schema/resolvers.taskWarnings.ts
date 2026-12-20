@@ -420,7 +420,7 @@ export async function emitNodeWriteWarnings(ctx: TaskWarningsContext, writes = t
       // Advice never fails a committed write: without the App the register is simply not answered.
     }
     await requestActorStorage.run({ workerId: filed.workerId, agentId: filed.agentId }, () => emitTaskWarnings(
-      ctx, filed.path === 'mcp' ? null : { path: { prev: undefined, key: filed.path, typename: 'Mutation' } }, appId ?? '',
+      ctx, filed.path === null ? null : { path: { prev: undefined, key: filed.path, typename: 'Mutation' } }, appId ?? '',
       { codes: [TASK_USED_MISSING_CODE] },
     ));
   }

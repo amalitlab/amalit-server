@@ -96,8 +96,8 @@ export function attestedClaim(input: AuthoredWithInput | null | undefined): { ta
 }
 
 export interface NodeWriteWarning {
-  /** The GraphQL response key of the mutation; `mcp` for a tool call. */
-  path: string;
+  /** The GraphQL response key of the mutation; null for a write with no GraphQL operation (a tool call): never a key, so no key can be mistaken for it (#7403). */
+  path: string | null;
   /** Who wrote, as the request's binding said at the write: the carrier answers the register for them. */
   workerId: string;
   agentId: string | null;
@@ -138,7 +138,7 @@ export async function withTaskUsed<T>(
     const key = info?.path?.key;
     const actor = currentActor();
     const filed = callWarnings.getStore() ?? warnings.get(ctx) ?? [];
-    filed.push({ path: typeof key === 'string' ? key : 'mcp', workerId: actor.workerId!, agentId: actor.agentId });
+    filed.push({ path: typeof key === 'string' ? key : null, workerId: actor.workerId!, agentId: actor.agentId });
     if (!callWarnings.getStore()) warnings.set(ctx, filed);
   }
   return result;
