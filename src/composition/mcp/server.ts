@@ -7426,7 +7426,9 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
 
             // Move BY ID — id is stable across moves, so this refetch can't race a
             // concurrent move into the same slot.
-            const moved = await tx.node.findUniqueOrThrow({
+            // #6994 — a same-address move takes no row lock, so a hard delete can commit under it: no row is a
+            // concurrent source change, not a fault.
+            const moved = await tx.node.findUnique({
               where: { id: existing.id },
               include: {
                 outgoingEdges: {
@@ -7439,6 +7441,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
                 },
               },
             });
+            if (!moved) throw new SubtreeMoveSourceChangedError(existing.id);
 
             // Immediate children now living under the destination loc (the moved
             // descendants plus any that were pre-staged there).
@@ -7499,7 +7502,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           return refusalResult(`[role_governed] ${e.message}`);
         }
         if (e instanceof SubtreeMoveSourceChangedError) {
-          return textResult('The node was moved concurrently; re-read it and retry.');
+          return refusalResult('[conflict] The node was moved concurrently; re-read it and retry.');
         }
         const placementText = instructionPlacementRefusalText(e);
         if (placementText) return refusalResult(placementText);
