@@ -107,3 +107,11 @@ describe('#5655 the committed-conflict-marker gate', () => {
     expect(pkg.scripts['check:conflict-markers']).toBe('bash scripts/check-conflict-markers.sh');
   });
 });
+
+// QA throwaway for hadron-server#7374 (AT0.15905.1.3). Fails on purpose to exercise the #6792 failure step. NEVER MERGE.
+describe('QA 7374 deliberate failure', () => {
+  it('fails on purpose', () => {
+    console.log('QA7374 failing test at', new Date().toISOString());
+    expect(1).toBe(2);
+  });
+});
