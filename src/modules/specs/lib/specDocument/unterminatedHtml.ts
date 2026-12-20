@@ -1642,7 +1642,7 @@ function markedClosedFenceEnd(text: string, from: number): number {
 
 // A line marked's `lheading` refuses as a setext heading's text, first line or later (marked 17's pattern, read from its item's column and
 // without its line end): a marker then a space, indented code, a fence, a block quote, a `#` run, a line that is one tag, a pipe delimiter row.
-const LHEADING_REFUSES = /^(?: {0,3}(?:[*+-]|\d{1,9}[.)]) |(?: {4}| {0,3}\t)| {0,3}(?:`{3,}|~{3,})| {0,3}>| {0,3}#{1,6}| {0,3}<[^\n>]+>$| {0,3}\|?(?:[:\- ]*\|)+[:\- ]*$)/;
+export const LHEADING_REFUSES = /^(?: {0,3}(?:[*+-]|\d{1,9}[.)]) |(?: {4}| {0,3}\t)| {0,3}(?:`{3,}|~{3,})| {0,3}>| {0,3}#{1,6}| {0,3}<[^\n>]+>$| {0,3}\|?(?:[:\- ]*\|)+[:\- ]*$)/;
 
 /**
  * #5323 — where the first character of a fence opener is that marked opens on a line after `from` (the end of a line-head type 1 end tag's

@@ -2,10 +2,11 @@
  * #6712 (follow-ups to #6535 / #6024, cor:spc:030:02): the P3 cleanups in `markedFenceUnder`. Items 1, 5, 6 and 7 are code-only. Items 2, 3 and 4 were
  * run through the three-reader differential (a `</pre>` line, one to four lines from a 26-line alphabet, one of five final fences: 2,376,420 bodies)
  * and none of them changes a body any reader loses the anchor on, so each stays as a pin of today's result (the Decided exception of cor:spc:030:02
- * escapes only to keep the next part's anchor in a block of its own). Items 8 and 9 are in the next commit.
+ * escapes only to keep the next part's anchor in a block of its own). Items 8 and 9 are tests.
  */
+import { marked } from 'marked';
 import { describe, expect, it } from 'vitest';
-import { neutraliseBodyEnd } from './unterminatedHtml.js';
+import { LHEADING_REFUSES, neutraliseBodyEnd } from './unterminatedHtml.js';
 import { losers } from '../../test/specDocumentDifferential.js';
 
 const keptRaw = (body: string): void => {
@@ -54,4 +55,38 @@ describe('#6712 item 4: only the first fence of an item is examined', () => {
     expect(losers('</pre>\n- a\n  ~~~\nx')).toEqual([]);
     expect(neutraliseBodyEnd('</pre>\n- a\n  ~~~\nx')).toBe('</pre>\n- a\n  &#126;&#126;&#126;\nx');
   });
+});
+
+describe('#6712 item 8: LHEADING_REFUSES is marked\'s own lheading refusal', () => {
+  // marked's `lheading` starts with a negative lookahead over the lines a heading's text cannot be, written against a line that ends in `\n`; ours
+  // is the same alternation read from a line without its end. A marked upgrade that moves the pattern fails here.
+  const lheading = marked.Lexer.rules.block.gfm.lheading.source;
+  const head = '^(?!';
+  const tail = ')((?:.|\\n(?!';
+  const fromMarked = lheading.slice(head.length, lheading.indexOf(tail)).replace(/>\\n\|/, '>$|').replace(/\\n$/, '$').replace(/\\:/g, ':');
+  const ours = LHEADING_REFUSES.source.slice('^(?:'.length, -1);
+  it('is the alternation marked 17 refuses, with `$` where marked has a line end', () => {
+    expect(lheading.startsWith(head)).toBe(true);
+    expect(lheading.includes(tail)).toBe(true);
+    expect(ours).toBe(fromMarked);
+  });
+  it.each([
+    ['- a', true], ['* a', true], ['1. a', true], ['12) a', true], ['    code', true], ['\tcode', true], ['```js', true], ['~~~', true], ['> q', true],
+    ['# h', true], ['<div>', true], ['|-|-|', true], ['x', false], ['-a', false], ['1.a', false], ['#', true], ['  text', false], ['<div> x', false],
+  ])('refuses %j: %s', (line, refused) => {
+    expect(LHEADING_REFUSES.test(line)).toBe(refused);
+    // Against marked itself: the line is no setext heading's text exactly when it is refused.
+    const isHeading = marked.Lexer.rules.block.gfm.lheading.test(`${line}\n---\n`);
+    expect(isHeading).toBe(!refused);
+  });
+});
+
+describe('#6712 item 9: a thematic break under a paragraph', () => {
+  // Under a paragraph `lheading` can take from its first line, `***` / `_ _ _` is one more line of its text; after a refused line it is a break
+  // and a new block starts (exhaustive run at 89183500 in #6535: `* ` / `***` / `- `).
+  it.each([
+    ['</pre>\n***\nx\n***\n-\n  ~~~', '</pre>\n***\nx\n***\n-\n  &#126;&#126;&#126;'],
+    ['</pre>\n_ _ _\nx\n_ _ _\n-\n  ```', '</pre>\n_ _ _\nx\n_ _ _\n-\n  &#96;&#96;&#96;'],
+  ])('the break is paragraph text: %j', escapedToKeep);
+  it.each(['</pre>\n\n* \n***\n-\n  ~~~', '</pre>\n\n* \n_ _ _\n-\n  ~~~'])('after a refused line the break starts a new block: %j', keptRaw);
 });
