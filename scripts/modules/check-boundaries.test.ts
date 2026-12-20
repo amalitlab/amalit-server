@@ -751,6 +751,9 @@ describe('#6867 the check holds the tests of auth and core that import the compo
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it('has these kinds, in this order', () => {
     expect(KINDS).toEqual(['import', 'test-import', 'test-mock', 'table-read-up', 'table-write', 'test-composition']);
   });
 
