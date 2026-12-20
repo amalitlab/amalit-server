@@ -146,17 +146,40 @@ const CLEARS: Array<[string, (rootId: string) => Promise<unknown>]> = [
 ];
 
 describe('#7320 the slug node\'s EXHAUSTED write is re-armed when the legacy root leaves README.md', () => {
-  it.each(CLEARS)('the legacy root %s: the row is PENDING again and the sweep lands the slug node as README.md', async (_how, clear) => {
+  it.each(CLEARS)('the legacy root %s: the row is PENDING again, owed to the sweep', async (_how, clear) => {
     const { root, slug } = await exhaustedSlugWrite();
 
     await clear(root.id);
+
     // A moved root owes its own write at the new loc; the slug node's row is the one that must be live again.
     expect((await debts()).filter((d) => d.nodeId === slug.id)).toEqual([expect.objectContaining({ kind: 'WRITE', state: 'PENDING', errorClass: 'PENDING' })]);
+  }, 30_000);
+
+  it('the legacy root soft-deleted: the sweep lands the slug node as README.md', async () => {
+    const { root } = await exhaustedSlugWrite();
+    await db.node.update({ where: { id: root.id }, data: { deletedAt: new Date() } });
+
     await gitMirrorSweepTick(db, later());
 
     expect(await debts()).toEqual([]);
     expect(remoteReadme()).toContain(SLUG_TEXT);
     expect(remoteReadme()).not.toContain(LEGACY_TEXT);
+  }, 30_000);
+
+  // #7069 (main): a README.md that names a page of this memory that is not soft-deleted is the repository's own, and refuses the
+  // slug node's write (RepositoryOwnsReadmeError). A hard-deleted root has no row left to say the file was its mirror, and a moved
+  // one is still live, so the re-armed write is tried and refused again: still owed (FAILED / TREE_WRITE, one more attempt),
+  // README.md untouched. The re-arm does its part (the row is live again); the file is the full push's to settle. Pinned as the
+  // limit it is, so a change to that rule shows here.
+  it.each(CLEARS.slice(1))('the legacy root %s: the re-armed write is refused by the leftover README.md (#7069) and stays owed', async (_how, clear) => {
+    const { root, slug } = await exhaustedSlugWrite();
+    await clear(root.id);
+
+    await gitMirrorSweepTick(db, later());
+
+    expect((await debts()).filter((d) => d.nodeId === slug.id)).toEqual([{ nodeId: slug.id, kind: 'WRITE', removeLoc: '', state: 'FAILED', errorClass: 'TREE_WRITE' }]);
+    expect(remoteReadme()).toContain(LEGACY_TEXT);
+    expect(remoteReadme()).not.toContain(SLUG_TEXT);
   }, 30_000);
 
   it('only an EXHAUSTED write is re-armed: a FAILED one keeps its attempts, and another node\'s EXHAUSTED write stays', async () => {
