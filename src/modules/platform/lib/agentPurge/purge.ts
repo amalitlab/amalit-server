@@ -407,14 +407,20 @@ async function corpusBlockers(tx: Prisma.TransactionClient, memoryId: string): P
  * address and are left. A row whose source memory is also removed is counted there, so each row once per call.
  */
 async function pendingEdgesGoingWith(tx: Prisma.TransactionClient, memoryId: string, purgedMemoryIds: string[]): Promise<number> {
-  const [row] = await tx.$queryRaw<Array<{ n: number }>>`
+  // #7218: two counts with disjoint conditions, not one with an OR across the joined source node and `target_id`: that
+  // OR made the planner read all of `pending_edges` and `nodes` (EXPLAIN on 1M rows each: two parallel seq scans, ~390 ms).
+  // Each half reaches its rows by an index: the cascade through `nodes_memory_id_idx` and the unique `(source_id,
+  // target_id)`, the aimed-at rows through `pending_edges_target_id_idx`. They cannot overlap: a row of the second has
+  // its source outside every purged memory, a row of the first inside this one.
+  const [cascade] = await tx.$queryRaw<Array<{ n: number }>>`
+    SELECT count(*)::int AS n FROM pending_edges p JOIN nodes s ON s.id = p.source_id WHERE s.memory_id = ${memoryId}`;
+  const [aimed] = await tx.$queryRaw<Array<{ n: number }>>`
     SELECT count(*)::int AS n FROM pending_edges p JOIN nodes s ON s.id = p.source_id
-    WHERE s.memory_id = ${memoryId}
-       OR (s.memory_id <> ALL(${purgedMemoryIds}::text[]) AND p.target_id IN (
-         SELECT t.id FROM nodes t WHERE t.memory_id = ${memoryId}
-         UNION ALL
-         SELECT ${PENDING_EDGE_STABLE_TARGET_PREFIX} || t.id FROM nodes t WHERE t.memory_id = ${memoryId}))`;
-  return row?.n ?? 0;
+    WHERE s.memory_id <> ALL(${purgedMemoryIds}::text[]) AND p.target_id IN (
+      SELECT t.id FROM nodes t WHERE t.memory_id = ${memoryId}
+      UNION ALL
+      SELECT ${PENDING_EDGE_STABLE_TARGET_PREFIX} || t.id FROM nodes t WHERE t.memory_id = ${memoryId})`;
+  return (cascade?.n ?? 0) + (aimed?.n ?? 0);
 }
 
 /**

@@ -107,7 +107,8 @@ export async function requireRecordReader(ctx: Context, ref: string): Promise<st
   const userId = await requirePersonAsThemselves(ctx, appNotFound);
   const appId = isId(ref) ? ref : await piiAppId(ctx, ref);
   if (await loadLiveApp(ctx, appId)) return (await requireLogReader(ctx, appId)).id;
-  const owner = ctx.appKeyId ? null : await endedAppOwner(ctx.db, appId);
+  // Asked again here: an App named by its URN can end between that lookup and the live check.
+  const owner = ctx.appKeyId || !isId(ref) ? null : await endedAppOwner(ctx.db, appId);
   if (!owner) throw appNotFound();
   const reads = owner.organizationId === null
     ? owner.ownerUserId === userId
