@@ -661,7 +661,8 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // the code. A person acting as themselves (REQUIRED with a request), a person with no passkey (REGISTRATION_REQUIRED), the cooling-off answer,
 // a caller with no user id and none of the four kinds (it keeps REQUIRED with no request; a run or an App key with no user id is one of the four), and both switches off are unchanged. `createUserApiKey` still refuses an impersonated session FORBIDDEN, before the gate.
 // No migration, no SDL shape change (descriptions only).
-export const HADRON_SERVER_VERSION = '0.111.0';
+// 0.112.0 — ADDITIVE (GraphQL) (#7504, cor:dmo:040:03, QSJ C): `User.organizationMembershipsWithheld: Boolean!`, true when `organizationMemberships` was withheld from the caller (an App key or run, a worker session, an admin acting as the person, another person's profile read by a non-admin), false for the person and for a platform admin, also on an empty list; an organization deleted or a membership ended leaves it false. `organizationMemberships` itself is unchanged. No migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.112.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
