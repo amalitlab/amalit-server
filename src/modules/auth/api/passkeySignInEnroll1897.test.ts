@@ -19,6 +19,8 @@ const sent = vi.hoisted(() => [] as Array<{ to: string; url: string }>);
 vi.mock('../auth/email.js', async (original) => ({
   ...(await original<typeof import('../auth/email.js')>()),
   sendCeremonySignInLink: async (to: string, url: string) => { sent.push({ to, url }); },
+  // #7110: the route checks for a sender before it writes the leg; the stub above is that sender.
+  isEmailSenderConfigured: () => true,
 }));
 
 const ORIGIN = 'https://sign.example.test';

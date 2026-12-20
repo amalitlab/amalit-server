@@ -57,6 +57,9 @@ export interface MatchPathsResult {
   skipped: PathMatchSkipped[];
 }
 
+/** A NUL, or a UTF-16 surrogate with no partner. */
+const UNSTORABLE_TEXT = /\u0000|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+
 const badInput = (message: string) => new GraphQLError(`matchPaths: ${message}`, { extensions: { code: 'BAD_USER_INPUT' } });
 
 function checkPaths(paths: readonly unknown[]): asserts paths is string[] {
@@ -69,6 +72,7 @@ function checkPaths(paths: readonly unknown[]): asserts paths is string[] {
       throw badInput(`paths[${i}] is longer than ${MATCH_PATHS_MAX_PATH_LENGTH} characters.`);
     }
     if (path.startsWith('/')) throw badInput(`paths[${i}] must be relative to the repository root, without a leading "/".`);
+    if (path.startsWith('./')) throw badInput(`paths[${i}] must be relative to the repository root, without a leading "./".`);
   });
 }
 
@@ -79,16 +83,26 @@ function patternsFault(value: unknown): string | null {
   if (value.some((p: string) => p.length > MATCH_PATHS_MAX_PATTERN_LENGTH)) {
     return `a pattern is longer than ${MATCH_PATHS_MAX_PATTERN_LENGTH} characters`;
   }
+  // Paths are relative to the repository root and a leading "/" is refused, so such a pattern can never match.
+  if (value.some((p: string) => p.startsWith('/'))) return 'a pattern starts with "/" and can never match';
   return null;
 }
 
-/** The subtree root as a bare loc of `memoryId`, or null when it names nothing this caller can read. */
+/**
+ * The subtree root as a bare loc of `memoryId`. A `parentRel` URN naming another memory answers as `hadron_find_nodes`
+ * does (cor:api:020:01, cor:api:140:03): an unknown and an unreadable memory give the same not-found refusal, and a
+ * readable memory other than `memoryId` is a mismatch, reported only after both read gates.
+ */
 async function parentLoc(
   ctx: Context,
   parentRel: string,
   memoryId: string,
   canRead: (id: string) => Promise<boolean>,
-): Promise<string | null> {
+): Promise<string> {
+  // A NUL or a lone surrogate cannot be stored in Postgres text: refuse it here, not as a database error.
+  if (UNSTORABLE_TEXT.test(parentRel)) {
+    throw badInput('parentRel must not hold a NUL or an unpaired surrogate.');
+  }
   try {
     validateParentRel(parentRel);
   } catch (e) {
@@ -100,14 +114,8 @@ async function parentLoc(
     return parentRel.trim();
   }
   const { memoryUrn, loc } = splitNodeUrn(parentRel);
-  let parentMemoryId: string;
-  try {
-    ({ id: parentMemoryId } = await resolveReadableMemoryRef(ctx.db, memoryUrn, canRead));
-  } catch (e) {
-    if (e instanceof MemoryNotFoundError) return null;
-    throw e;
-  }
-  if (!(await canRead(parentMemoryId))) return null;
+  const { id: parentMemoryId } = await resolveReadableMemoryRef(ctx.db, memoryUrn, canRead);
+  if (!(await canRead(parentMemoryId))) throw new MemoryNotFoundError(memoryUrn);
   if (parentMemoryId !== memoryId) throw badInput('parentRel and memoryRef must name the same memory.');
   return loc;
 }
@@ -133,27 +141,36 @@ export const matchPathsQueries = {
     const { id: memoryId } = await resolveReadableMemoryRef(ctx.db, memoryRef, canRead);
     if (!(await canRead(memoryId))) throw new MemoryNotFoundError(memoryRef);
 
-    const empty: MatchPathsResult = { matches: [], skipped: [] };
-    let subtree: Prisma.NodeWhereInput[] = [];
-    if (parentRel != null) {
-      const loc = await parentLoc(ctx, parentRel, memoryId, canRead);
-      if (loc === null) return empty;
-      subtree = [{ OR: [{ loc }, { loc: { startsWith: escapePrismaLikePattern(`${loc}:`) } }] }];
-    }
+    const parent = parentRel != null ? await parentLoc(ctx, parentRel, memoryId, canRead) : null;
 
     // cor:dmo:050:14 — an Agent's system memory reads with what it inherits.
     const inheritance = await effectiveScope(ctx.db, await whole(memoryId));
 
+    // What the search can return. The subtree anchor asks the same, so a comment node, or a base's boot prompt, which is
+    // not passed down, anchors nothing.
+    const searchable = {
+      memoryId: { in: inheritance.memoryIds },
+      deletedAt: null,
+      nodeType: { not: COMMENT_NODE_TYPE },
+      ...(inheritance.excludeNodeIds.length > 0 ? { id: { notIn: inheritance.excludeNodeIds } } : {}),
+    } satisfies Prisma.NodeWhereInput;
+
+    let subtree: Prisma.NodeWhereInput[] = [];
+    if (parent !== null) {
+      const under: Prisma.NodeWhereInput = {
+        OR: [{ loc: parent }, { loc: { startsWith: escapePrismaLikePattern(`${parent}:`) } }],
+      };
+      // A subtree root with nothing live at or under it is a mistake to name, not an empty answer.
+      const anchor = await ctx.db.node.findFirst({ where: { ...searchable, AND: [under] }, select: { id: true } });
+      if (!anchor) throw badInput('parentRel names no live node at or under that loc in this memory or what it inherits.');
+      subtree = [under];
+    }
+
     const rows = await ctx.db.node.findMany({
       where: {
-        memoryId: { in: inheritance.memoryIds },
-        deletedAt: null,
-        nodeType: { not: COMMENT_NODE_TYPE },
+        ...searchable,
         properties: { path: ['appliesWhen', 'changedPathGlobs'], not: Prisma.AnyNull },
-        AND: [
-          ...subtree,
-          ...(inheritance.excludeNodeIds.length > 0 ? [{ id: { notIn: inheritance.excludeNodeIds } }] : []),
-        ],
+        AND: subtree,
       },
       select: { id: true, loc: true, name: true, memoryId: true, properties: true },
       take: MATCH_PATHS_MAX_NODES + 1,

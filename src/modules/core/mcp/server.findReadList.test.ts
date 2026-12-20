@@ -31,7 +31,7 @@
  * canReadMemory + nodeUrn rendering) without an HTTP transport.
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
@@ -39,15 +39,6 @@ import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { deriveEdgeLoc } from '../lib/edgeLoc.js';
-
-// The MCP tools don't write to git in this surface, but other parts of the
-// codebase do — pin to a no-op so the test doesn't try to push.
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 interface Fixture {
   admin: { id: string };
@@ -331,6 +322,7 @@ describe('#180 Bug 2 — hadron_find_nodes excludes soft-deleted nodes', () => {
     const text = await srv.callToolText('hadron_find_nodes', {
       query: '*',
       memoryUrn: fx.memory.urn,
+      nodeTypes: ['info', 'parent'], // #5452: the default is info only; this test reads a parent node
     });
     expect(text).not.toContain(fx.nodes.archiveOldTombstoned.loc);
     // sanity: live siblings still present
@@ -576,6 +568,7 @@ describe('#170 — hadron_find_nodes wildcard survey end-to-end', () => {
     const text = await srv.callToolText('hadron_find_nodes', {
       query: '*',
       memoryUrn: fx.memory.urn,
+      nodeTypes: ['info', 'parent'], // #5452: the default is info only; this test reads a parent node
     });
     // Live nodes present.
     expect(text).toContain(fx.nodes.archive.loc);
@@ -627,6 +620,7 @@ describe('spec 031 US2 — hadron_find_nodes preview includes the abstract', () 
     const text = await srv.callToolText('hadron_find_nodes', {
       query: 'archive',
       memoryUrn: fx.memory.urn,
+      nodeTypes: ['info', 'parent'], // #5452: the default is info only; this test reads a parent node
     });
 
     // The archive node has only `nodeType: 'parent'` (no description, no
@@ -767,6 +761,7 @@ describe('cor:api:060 — isRunnable filter (find/list)', () => {
     const text = await srv.callToolText('hadron_find_nodes', {
       query: '*',
       memoryUrn: fx.memory.urn,
+      nodeTypes: ['info', 'parent'], // #5452: the default is info only; this test reads a parent node
     });
     expect(text).toContain(runnableLoc);
     expect(text).toContain(fx.nodes.archive.loc);

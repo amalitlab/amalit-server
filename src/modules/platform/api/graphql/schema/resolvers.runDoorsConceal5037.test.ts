@@ -3,14 +3,12 @@
  * deleteAgentWebhook) answer NOT_FOUND, byte-identical to an id that names nothing, for a caller with no standing over
  * the entity; a caller who can read it (an org READER) keeps FORBIDDEN, and nothing is written for either.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { testRunAgentId } from '../../../test/runAgent.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as any;
 const ENTRY = 'hrn:node:5037.test:flow:entry';

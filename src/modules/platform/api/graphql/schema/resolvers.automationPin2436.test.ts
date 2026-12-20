@@ -17,7 +17,6 @@ import { storedAutomationPin } from '../../../lib/automation/pins.js';
 import { automationPinQueries, automationPinMutations } from './resolvers.automationPin.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 beforeEach(async () => { await cleanDb(db); });
 
 const Q = automationPinQueries as any;

@@ -17,6 +17,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { signJwt } from './jwt.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 import { authorizeUrl as authorizeUrlOf, openConsent, type ConsentParams } from '../test/oauthConsentFixture.js';
+import { stubGitHubSignIn } from '../test/signInProviderEnv.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -65,6 +66,13 @@ function hookLivenessRead(userId: string, behaviour: { after?: () => Promise<voi
     }) as never);
   }
 }
+
+// #7191: "not signed in" shows as the sign-in bounce (302 to /auth/github) only where GitHub sign-in is configured;
+// the test env configures no provider, where the default is the email page (200). So this file configures GitHub.
+beforeEach(() => {
+  stubGitHubSignIn();
+});
+afterEach(() => { vi.unstubAllEnvs(); });
 
 describe('#5585 item 1: a database fault on the liveness read is not "not signed in"', () => {
   // One request reads the cookie's user twice (a middleware pass, then the handler); the fault is injected on each in turn.

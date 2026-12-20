@@ -1,7 +1,7 @@
 /**
  * Tests for chatbot revisions: snapshot, publish, restore, editor lock.
  */
-import { describe, it, expect, beforeEach, vi, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach, beforeAll, afterAll } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
@@ -12,13 +12,6 @@ import { revisionStateHashRefreshMarker } from '../../../lib/nodeRevisionSnapsho
 
 // #1591: minted-spec permanence is switched off in production for now; the
 // #1468 guard's own assertions run with it on.
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 let orgA: { id: string };
 let adminUser: { id: string };

@@ -22,7 +22,6 @@ import { beforeEach as __be, afterEach as __ae } from 'vitest';
 __be(() => __smallScope(0));
 __ae(() => __smallScope(null));
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 const DIM = 768;
 

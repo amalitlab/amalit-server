@@ -37,6 +37,7 @@ import { acquireLockSet } from '../../lib/nodeSubtreeLock.js';
 import { placeholderFillPatch } from '../../lib/placeholder.js';
 import { isPrismaClientError, REDACTED_DB_ERROR_MESSAGE } from '../../../../shared/lib/prismaErrors.js';
 import { deletePendingEdgesTargetingNodes, reconcilePendingEdgeCounts } from '../../lib/pendingEdgePromotion.js';
+import { REVERSE_EDGE_LINK_LIMIT } from '../../lib/reverseEdgeWarning.js';
 
 /**
  * Batched, resumable execution of a memory→memory merge (spec cor:api:080).
@@ -134,6 +135,14 @@ export interface MergeMemoryArgs {
   batchSize?: number;
   /** Source nodes scanned per classify+relocate page. Test seam; defaults to CLASSIFY_PAGE. */
   classifyPageSize?: number;
+  /**
+   * #6948 — filled with the ids of the edges a committed fold batch re-pointed (their source or target changed), for
+   * the caller's post-merge reverse-link advice. Read only after the whole merge succeeded. Bounded: it holds at most
+   * `REVERSE_EDGE_LINK_LIMIT + 1` ids, and more than the limit means the merge is too large for advice.
+   */
+  movedEdgeIds?: string[];
+  /** Test seam for the bound on movedEdgeIds; defaults to REVERSE_EDGE_LINK_LIMIT. */
+  movedEdgeIdLimit?: number;
 }
 
 export interface MergeMemoryResult {
@@ -704,6 +713,7 @@ async function runMerge(
     const batch = await db.$transaction(async (tx) => {
       let moved = 0;
       let dropped = 0;
+      const remappedIds: string[] = []; // #6948
 
       // The authoritative gate below reacquires these keys after refreshing
       // the fold rows. Take the complete Channel-memory set first: holding the
@@ -948,6 +958,7 @@ async function runMerge(
             data: { sourceId: r.sourceId, targetId: r.targetId, memoryId: r.memoryId },
           });
         }
+        remappedIds.push(...remaps.map((r) => r.id));
         moved += remaps.length + memoryOnly.length;
         dropped += toDrop.length;
       }
@@ -967,7 +978,7 @@ async function runMerge(
         pendingSourceMemories = await deletePendingEdgesTargetingNodes(tx, foldedIds);
         await tx.node.deleteMany({ where: { id: { in: foldedIds }, memoryId: sourceMemoryId } });
       }
-      return { folded: foldedIds.length, moved, dropped, pendingSourceMemories };
+      return { folded: foldedIds.length, moved, dropped, pendingSourceMemories, remapped: remappedIds };
     }, BATCH_TX_OPTS);
 
     progress.foldedCount += batch.folded;
@@ -975,6 +986,10 @@ async function runMerge(
       console.warn('[mergeMemories] pending-edge count reconcile failed (the periodic repair will fix it):', err),
     );
     progress.edgesMovedCount += batch.moved;
+    if (args.movedEdgeIds) {
+      const room = (args.movedEdgeIdLimit ?? REVERSE_EDGE_LINK_LIMIT) + 1 - args.movedEdgeIds.length;
+      if (room > 0) args.movedEdgeIds.push(...batch.remapped.slice(0, room));
+    }
     progress.edgesDroppedCount += batch.dropped;
   }
 

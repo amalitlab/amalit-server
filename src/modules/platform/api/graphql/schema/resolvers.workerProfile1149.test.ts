@@ -15,7 +15,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
  * row) but may read the org's ORGANIZATION-visible Agent, so it is the Details
  * reader who is not a participant.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -24,10 +24,6 @@ import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const api = new ApolloServer<Context>({ typeDefs, resolvers });
 let started: Promise<void> | null = null;

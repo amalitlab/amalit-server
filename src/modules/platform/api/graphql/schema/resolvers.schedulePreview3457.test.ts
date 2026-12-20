@@ -13,7 +13,6 @@ import { appRunMutations, appRunQueries } from './resolvers.appRun.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 beforeEach(async () => { await cleanDb(db); });
 
 const preview = (appRunQueries as any).previewAgentSchedule as (_: unknown, a: { input: Record<string, unknown> }, ctx: unknown) => Promise<any>;

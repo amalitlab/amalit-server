@@ -1,3 +1,4 @@
+import { validateChatLimitSettings } from '../../../lib/chatTurnLimits.js';
 // agentMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { collectInstallGrantReport, withLicenceInstallGrantRequests } from '../../../lib/grants/installRequests.js';
 import { softDeleteMemoryAssets } from '../../../../core/lib/asset/memoryDelete.js';
@@ -46,13 +47,14 @@ import {
   MissingGrantError,
   PositionConflictError,
 } from '../../../controller/operations/publishAgentImport.js';
+import { requireAgentDefinitionAccess } from '../../../lib/auth/agentDefinitionAccess.js';
 import { assertMaySubscribeOrgToPublicAgent } from '../../../controller/operations/subscribeOrgToPublicAgent.js';
 import { ensureAgentOrgGrant } from '../../../controller/operations/ensureAgentOrgGrant.js';
 import { endGrantsOfAgentsNoLongerInstalled, liveAppsWhereInstalled } from '../../../lib/grants/agentInstallDeparture.js';
 import { removeAgentImport } from '../../../controller/operations/removeAgentImport.js';
 import { retryOnDeadlock } from '../../../../../shared/lib/serializableRetry.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
-import { writeAgentBase } from '../../../lib/agentBase.js';
+import { lockAgentBaseGraph, writeAgentBase } from '../../../lib/agentBase.js';
 import { AgentNotFoundError, AmbiguousLegacyUrnError, NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { absentAsWorkerRefusal, assertNoWorkerSessionAgentManagement, refuseRefusedSessionBinding } from '../../../lib/auth/agentManagementWorkerSession.js';
 import { canReadMemory } from '../../../../core/mcp/access-control.js';
@@ -857,7 +859,7 @@ export const agentMutations = {
 
     updateAgent: async (
       _: unknown,
-      { ref, name, urn, description, systemMemoryRef, visibility, listedOnMarketplace, type, surfaces, personaRole, usesTasks, resetContextAfterTask, mayEditAnyTask, lifecycle, contextCap, openTaskLimit, waitingTaskWeight, registerDefaults, memberRoles, defaultChatHome }: { ref: string; name?: string; urn?: string; description?: string; systemMemoryRef?: string | null; visibility?: string; listedOnMarketplace?: boolean; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string | null; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; mayEditAnyTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; openTaskLimit?: number | null; waitingTaskWeight?: number | null; registerDefaults?: { mentionOnly?: boolean | null } | null; memberRoles?: string[] | null; defaultChatHome?: 'APP_SHARED' | 'PERSONAL' | 'PRIVATE' | null },
+      { ref, name, urn, description, systemMemoryRef, visibility, listedOnMarketplace, type, surfaces, personaRole, usesTasks, resetContextAfterTask, mayEditAnyTask, lifecycle, contextCap, openTaskLimit, waitingTaskWeight, registerDefaults, memberRoles, defaultChatHome, chatTurnLimits }: { ref: string; name?: string; urn?: string; description?: string; systemMemoryRef?: string | null; visibility?: string; listedOnMarketplace?: boolean; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string | null; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; mayEditAnyTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; openTaskLimit?: number | null; waitingTaskWeight?: number | null; registerDefaults?: { mentionOnly?: boolean | null } | null; memberRoles?: string[] | null; defaultChatHome?: 'APP_SHARED' | 'PERSONAL' | 'PRIVATE' | null; chatTurnLimits?: unknown },
       ctx: Context,
     ) => {
       // #929 review: normalize persona dressing (blank-after-trim clears).
@@ -878,6 +880,7 @@ export const agentMutations = {
         : await resolveReadableAgentRef(ctx, ref);
       const { id } = agent;
       await requireAgentAccess(ctx, agent, 'ADMIN');
+      const validatedChatLimits = validateChatLimitSettings(chatTurnLimits);
       // #2171 (R211): validated after the gate, so a caller who may not edit sees the refusal, not a shape error.
       // Omitted and null both mean unchanged; an empty list is refused, not a reset.
       const memberRolesNorm = memberRoles == null ? undefined : normalizeMemberRoles(memberRoles);
@@ -1338,6 +1341,7 @@ export const agentMutations = {
           // #5027 (cor:acl:030:01): the same gate and lock as usesTasks. Omitted leaves it; an explicit null clears it
           // (today's behaviour). The enum is checked by the schema, so no other value reaches here.
           ...(defaultChatHome !== undefined ? { defaultChatHome } : {}),
+          ...(validatedChatLimits !== undefined ? { chatTurnLimits: validatedChatLimits === null ? Prisma.DbNull : validatedChatLimits } : {}),
           // Spec 049 Phase 5: the install-row defaults — a scalar declaration,
           // stored as given; null clears to the platform defaults.
           ...(mergedPolicy !== undefined ? { installationPolicy: mergedPolicy } : {}),
@@ -1490,16 +1494,35 @@ export const agentMutations = {
       // conceals, in writeAgentBase).
       const agent = await resolveReadableAgentRef(ctx, ref);
       const { id } = agent;
-      await requireAgentAccess(ctx, agent, 'ADMIN');
+      await requireAgentDefinitionAccess(ctx, agent); // #6902 (QPF A): the platform role alone does not set a base
       const baseId = baseRef ? (await resolveAgentRef(ctx.db, baseRef)).id : null;
-      await ctx.db.$transaction((tx) =>
-        writeAgentBase(tx, {
+      // #6902 (Joran's BLIND F1 on #7074): judge again inside the transaction, as the other Agent-shaping doors do, so a
+      // caller dropped from the owning organization after the check above cannot set a base on the platform role alone.
+      // Lock order is writeAgentBase's own: the base-graph advisory lock (after the authority anchors, before any row),
+      // then the child row FOR UPDATE; no `agent` anchor, which would take that row FOR SHARE first.
+      await withAuthorizedTx(
+        ctx,
+        [
+          ...(agent.organizationId ? [{ kind: 'org' as const, id: agent.organizationId }] : []),
+          ...(agent.ownerUserId ? [{ kind: 'user' as const, id: agent.ownerUserId }] : []),
+        ],
+        async (txCtx, tx) => {
+          const [current] = await tx.$queryRaw<Array<{ organization_id: string | null; owner_user_id: string | null; deleted_at: Date | null }>>`
+            SELECT organization_id, owner_user_id, deleted_at FROM agents WHERE id = ${id} FOR UPDATE`;
+          if (!current || current.deleted_at) throw new AgentNotFoundError(ref);
+          if (current.organization_id !== agent.organizationId || current.owner_user_id !== agent.ownerUserId) {
+            throw new Error('Agent ownership changed; retry the operation');
+          }
+          await requireAgentDefinitionAccess(txCtx, { organizationId: current.organization_id, ownerUserId: current.owner_user_id });
+        },
+        (tx) => writeAgentBase(tx, {
           childId: id,
           childRef: ref,
           baseId,
           baseRef: baseRef ?? null,
           createdBy: ctx.userId ?? ctx.clientId ?? null,
         }),
+        { afterAnchors: (tx) => lockAgentBaseGraph(tx) },
       );
       return ctx.db.agent.findUniqueOrThrow({ where: { id }, include: AGENT_INCLUDE });
     },
@@ -1523,7 +1546,7 @@ export const agentMutations = {
       // Agent the caller can't read answers as absent, as a retired one does.
       const agent = await resolveReadableAgentRef(ctx, args.ref);
       const { id } = agent;
-      await requireAgentAccess(ctx, agent, 'ADMIN');
+      await requireAgentDefinitionAccess(ctx, agent); // #6902 (QPF A): the platform role alone does not set an index
       // Resolve each target to its node and memory; the gates run again below,
       // inside the transaction, on what is current there.
       const resolve = async (ref: string | null | undefined) => {
@@ -1556,7 +1579,7 @@ export const agentMutations = {
           if (current.organizationId !== agent.organizationId || current.ownerUserId !== agent.ownerUserId) {
             throw new Error('Agent ownership changed; retry the operation');
           }
-          await requireAgentAccess(txCtx, current, 'ADMIN');
+          await requireAgentDefinitionAccess(txCtx, current);
           for (const t of targets) {
             const [node] = await txCtx.db.$queryRaw<Array<{ memory_id: string }>>`
               SELECT memory_id FROM nodes WHERE id = ${t.nodeId} AND deleted_at IS NULL FOR SHARE`;
@@ -1783,7 +1806,7 @@ export const agentMutations = {
       const parent = await resolveReadableAgentRef(ctx, parentAgentRef);
       const resolvedParentId = parent.id;
       // Authorization: ADMIN/OWNER of the parent Agent's owning org.
-      await requireAgentAccess(ctx, parent, 'ADMIN');
+      await requireAgentDefinitionAccess(ctx, parent); // #6902 (QPF A): not on the platform role alone
       // #1946: the imported ref only after the parent's gate, and bounded by
       // the import flow's own authority: an imported Agent the parent's manager
       // can neither read nor holds any grant row for (as the parent's org)
@@ -1823,7 +1846,7 @@ export const agentMutations = {
       // #1944: the parent through the read gate FIRST, as publishAgentImport.
       const parent = await resolveReadableAgentRef(ctx, parentAgentRef);
       const resolvedParentId = parent.id;
-      await requireAgentAccess(ctx, parent, 'ADMIN');
+      await requireAgentDefinitionAccess(ctx, parent); // #6902 (QPF A): not on the platform role alone
       // #1946: idempotent for an imported Agent the manager knows (readable,
       // or already an import edge of this parent); any other answers exactly
       // as an absent one.
@@ -1851,7 +1874,7 @@ export const agentMutations = {
           if (current.organizationId !== parent.organizationId || current.ownerUserId !== parent.ownerUserId) {
             throw new Error('Agent ownership changed; retry the operation');
           }
-          await requireAgentAccess(txCtx, current, 'ADMIN');
+          await requireAgentDefinitionAccess(txCtx, current);
         },
         (tx) => removeAgentImport(tx, resolvedParentId, resolvedImportedId, ctx.userId ?? null),
         { lockMode: 'exclusive' },

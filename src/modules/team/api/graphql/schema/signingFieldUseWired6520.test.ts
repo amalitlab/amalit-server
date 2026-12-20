@@ -78,6 +78,16 @@ describe('#6520 signingFieldUsePlugin is wired into the real server', () => {
     expect(await rows()).toEqual([['read', null, null, 'orca1']]);
   });
 
+  it('#5989: the door mark is per request: a task door in one request does not hide the next request\'s field-only signing read', async () => {
+    const door = await post('/graphql', 'query($a:ID!){agentTasks(appRef:$a){id}}', { a: w.appId });
+    expect(((await door.json()) as { errors?: unknown }).errors).toBeUndefined();
+    const field = await post('/graphql', FIELD_ONLY, { n: nodeId });
+    expect(((await field.json()) as { errors?: unknown }).errors).toBeUndefined();
+    // The door's own row (count 0: no tasks), then the field-only read's one operation row. A mark shared across requests (one
+    // store object for the whole server) would drop the second.
+    expect(await rows()).toEqual([['read', 0, null, 'orca1'], ['read', null, null, 'orca1']]);
+  });
+
   it('a key that never held host:operate leaves no row', async () => {
     const plain = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
     await db.appKey.create({ data: { id: generateId(), appId: w.appId, keyHash: hashAppKey(plain), keyPreview: plain.slice(-4), label: 'plain' } });

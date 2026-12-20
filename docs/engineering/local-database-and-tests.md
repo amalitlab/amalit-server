@@ -147,6 +147,22 @@ pnpm test
 pnpm test:all
 pnpm test:slow
 
+# #7101: the database-operation budget of the most common requests (node get, task
+# list, chat read, event read, roster, wake poll, delivery-batch read, one
+# acknowledgement; as a platform admin who holds workers, a plain member and the
+# host key). Left out of every run above: it runs only here and in its own
+# workflow (db-ops-budget.yml, advisory). It seeds the world of
+# src/composition/test/dbOpsBudget7101.fixture.ts (20 workers, then 40 for the
+# per-worker rows; 300 chat messages; 200 tasks; a small and a large node; its
+# header says the rest) and compares each request's dbOps (#7097) with
+# scripts/dbops/dbops-baseline.tsv. A count may only fall: a rise fails (a rise
+# that is right is a hand edit of the row, with its reason in the pull request),
+# and so does a fall until `pnpm dbops:lower` keeps it. A count that grows with
+# the workers fails unless its row states the slope (`per_worker`), which may
+# only fall too. About 45 s locally.
+pnpm test:dbops
+pnpm dbops:lower
+
 # Drop pre-#1091 `hadron_test_<n>` clones (from a checkout older than run-scoped
 # names). The automated sweep leaves these alone on purpose — it can prove a
 # run-scoped clone is dead, and can prove nothing about an unscoped one. They
@@ -190,7 +206,7 @@ PROD_DATABASE_URL='postgresql://…prod…' pnpm db:dev-from-prod
 # (it may write credit grants and adjustments and nothing else), refuses a
 # taken handle (a user's or an organization's name), and mints its key
 # (label `billing-service` unless --label). Runs against DATABASE_URL; raw key
-# printed once. After this, `hadron auth token create` (hadron-cli#68) covers
+# printed once. After this, `amalit auth token create` (hadron-cli#68) covers
 # the rest. Core logic: src/modules/auth/admin/mint-bootstrap-token.ts.
 pnpm admin:mint-token --email you@example.com
 

@@ -32,7 +32,7 @@
  */
 
 import { normalizeFamily } from '../../../platform/lib/family.js';
-import { loadWorkerRunRecord, resolveStartSettings, runFamilyOf, taskRunSettingsOf, type StartSettings, type TaskRunSettings } from '../../../proj/lib/agentTasks/runSettings.js';
+import { loadWorkerRunRecord, resolveStartSettings, runFamilyOf, taskRunSettingsOf, type StartSettings, type TaskRunSettings } from '../../../platform/lib/agentTasks/runSettings.js';
 import { afterWaits, anchorNow, coveringSignals, lockStopFence } from '../stopSignals/state.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
@@ -471,7 +471,7 @@ export async function failOperation(tx: Prisma.TransactionClient, operationId: s
   });
   if (n.count === 0) return false;
   const op = await tx.hostOperation.findUniqueOrThrow({ where: { id: operationId }, select: { appId: true, hostId: true, type: true, workerId: true } });
-  const { appendHostOperationEvent } = await import('../../../proj/lib/agentTasks/events.js');
+  const { appendHostOperationEvent } = await import('../../../platform/lib/agentTasks/events.js');
   await appendHostOperationEvent(tx, {
     appId: op.appId, type: 'host.operation.failed', operationId, hostId: op.hostId, operationType: op.type, workerId: op.workerId, createdAt: now,
   });

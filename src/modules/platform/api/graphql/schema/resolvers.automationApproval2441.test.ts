@@ -20,7 +20,6 @@ import { storedAutomationPin } from '../../../lib/automation/pins.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 // The time limit of every test in this file. Almost every test builds the same fixture (an organization, an App, a
 // two-node flow, an installed Agent with a served boot prompt, a schedule, a webhook and a manual run) and then makes
 // several resolver calls against the real database, so the file slows as a whole, in step with the host. Alone on an

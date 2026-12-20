@@ -19,7 +19,6 @@ import { offeredRolesOf } from '../../../../modules/platform/lib/memberRoles.js'
 import { reconciledNodeForParent, resolveNodeRevision } from '../../../../modules/core/api/graphql/schema/resolvers.nodeRevision.js';
 import { resolveNodeContent } from '../../../../modules/core/lib/includes/resolveNodeContent.js';
 import { lintWarningPage, lintWarningPageForNodeId } from '../../../../modules/platform/lib/bootPromptLint.js';
-import { lintSpec } from '../../../../modules/specs/lib/specLint.js';
 import { projectGovernedKind } from '../../../../modules/core/lib/edgeGovernedKind.js';
 import { revisionApprovalOf } from '../../../../modules/core/lib/nodeApproval.js';
 import { databaseNow, liveShareWhere } from '../../../../modules/core/lib/memoryShareEnd.js';
@@ -139,7 +138,7 @@ import { LIVE_ORG_MEMBERSHIP } from '../../../../modules/auth/lib/auth/liveOrgMe
 import { isSessionLive, loadLastEventBySession, sessionLapsesAt, sessionState, DEFAULT_SESSION_DORMANCY_DAYS } from '../../../../modules/platform/lib/sessionActivity.js';
 import type { SessionType } from '../../../../generated/prisma/index.js';
 import { hasBoundAppSession, strictSessionMemoryFilter } from '../../../../modules/platform/lib/auth/sessionPrivacy.js';
-import { projectSessionEventsFor } from '../../../../modules/analytics/api/graphql/schema/resolvers.usageProjection.js';
+import { projectSessionEventsFor } from '../../../../modules/core/api/graphql/schema/resolvers.usageProjection.js';
 import { effectiveMaxRevCount } from '../../../../modules/core/lib/platformRevCap.js';
 import { secretFields } from '../../../../modules/platform/api/graphql/schema/resolvers.secret.js';
 
@@ -454,7 +453,7 @@ async function appMemberOnlyView(ctx: Context, parent: { id?: string } | undefin
  */
 export const MEMBER_WITHHELD_APP_COLUMNS = [
   'agentTools', 'createUserPermission', 'identifyUserMethod', 'expiresAt', 'sessionTimeoutSeconds', 'sessionDormancyDays',
-  'agentSessionsExpire', 'anonymousTtlDays', 'trainingMode', 'surfaces', 'policy', 'sweepMode', 'teamPausedAt',
+  'agentSessionsExpire', 'anonymousTtlDays', 'trainingMode', 'surfaces', 'policy', 'sweepMode', 'teamPausedAt', 'chatTurnLimits',
 ] as const;
 export const memberWithheldAppColumns = Object.fromEntries(
   MEMBER_WITHHELD_APP_COLUMNS.map((field) => [
@@ -1204,9 +1203,8 @@ export const typeResolvers = {
       args: { first?: number | null; after?: string | null },
       ctx: Context,
     ) => lintWarningPage(ctx, n, args),
-    /** #5109 — spec content lint: pure on the stored text, under the node's own read gate (the parent resolved it). */
-    specLint: (n: { loc: string; name?: string | null; role?: string | null; tags?: string[] | null; content?: string | null }) =>
-      n.content === undefined ? null : lintSpec({ loc: n.loc, name: n.name, role: n.role, tags: n.tags, content: n.content }),
+    /** #5109 — spec content lint, from specs' manifest (#6896). */
+    ...moduleManifests.specs.schema.Node,
     /**
      * #2041 — the one place a node's include tags resolve for a reader
      * (cor:dmo:150:03), so every path that reaches `Node.content` is covered
@@ -1952,7 +1950,7 @@ export const typeResolvers = {
       // answer (condition 2: a state and a role, never maxMembers or a member count, and answering FULL would reveal that the count
       // reached the maximum), so a full App reads OPEN where joinApp refuses it with MaxMembersExceededError.
       if (facts.isMember) return { state: 'MEMBER', role: null };
-      if (app.uninstalledAt) return { state: 'CLOSED', role: null };
+      if (app.uninstalledAt || facts.closedToCaller) return { state: 'CLOSED', role: null };
       try { return { state: 'OPEN', role: await resolveSelfJoinRole(ctx.db, app.id) }; }
       catch (e) { if (e instanceof SelfJoinNotAllowedError) return { state: 'CLOSED', role: null }; throw e; } // any other failure is a real failure, never CLOSED
     },

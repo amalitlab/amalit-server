@@ -1,3 +1,4 @@
+import { validateChatLimitSettings } from '../../../lib/chatTurnLimits.js';
 import { requireAppLifecycleAccess, requireAppManageAccess } from './appManageAccess.js';
 import { appDeleteAnchors, requireAppDeleteAccess } from './appDeleteAccess.js';
 import { softDeleteChatToolConnections, dispatchChatToolTeardown, type ChatToolTeardown } from '../../../lib/chatToolTeardown.js';
@@ -10,10 +11,11 @@ import type { ActInstruction, ActAdmission } from '../../../../core/lib/auth/act
 import { readActInstruction } from './resolvers.instruction.js';
 import { lockStaffingAct } from '../../../lib/auth/staffingAct.js';
 import { assertPositiveSessionTimeout } from '../../../lib/sessionTimeout.js';
-import { appendMemberRemovedEvent, appendMemberSetEvent, appendStaffingInstructionClaim, staffingActActor, staffingInstruction, eventActor } from '../../../../proj/lib/agentTasks/events.js';
-import type { Prisma, PrismaClient } from '../../../../../generated/prisma/index.js';
+import { appendMemberRemovedEvent, appendMemberSetEvent, appendStaffingInstructionClaim, staffingActActor, staffingInstruction, eventActor } from '../../../lib/agentTasks/events.js';
+import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
 import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
-import { recordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js';
+// `team`'s record of an App key's call, asked through `platform`'s slot `hostKeys` (`platform/needs.ts`).
+import { recordedKeyCall } from '../../../lib/hostKeyNeeds.js';
 import { loadOfferedMemberRoles } from '../../../lib/memberRoles.js';
 import { requireAppKeyIssuer, lockAppKeyManagerMemberships, newAppKeyMaterial, createAppKeyRow } from './appKeyManagement.js';
 import { detachAppOwnerMemories } from '../../../controller/operations/detachAppOwnerMemories.js';
@@ -35,11 +37,7 @@ import {
 } from '../../../lib/aiConfig.js';
 import {
   APP_KEY_PREFIX,
-  USER_API_KEY_LABEL_MAX_LEN,
-  oauthSurfaceRefusal,
-  oauthSurfaceRefusalMessage,
   hashAppKey,
-  mintUserApiKeyInTx,
 } from '../../../../auth/middleware/auth.js';
 import { ensureAgentOrgGrant } from '../../../controller/operations/ensureAgentOrgGrant.js';
 import { planOrgAgentInstallGrant } from '../../../lib/auth/orgAgentInstallLicense.js';
@@ -95,16 +93,17 @@ import { recordUrnRename } from '../../../../core/lib/urnAlias.js';
 import { MEMORY_REMOVAL_OPS, assertMemoriesMayBeRemoved } from '../../../../core/lib/memoryRemoval.js';
 import { requireEndpointFor, requireKeyFor } from '../../../lib/aiEndpoint.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
-import { managesApp, selfJoinClosedToPlatformAdmin } from '../../../lib/auth/appManagement.js';
+import { managesApp, managesOnlyByPlatformRole } from '../../../lib/auth/appManagement.js';
 import { isRefusedPrincipal } from './resolvers.appViewerManages.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
+import { createUserApiKeyDoor } from '../../../../auth/api/graphql/schema/createUserApiKey.js';
 import { admitAppManagement, lockInstructedActRows, callerIsWorkerSession } from './resolvers.instruction.js';
-import { appendCredentialInstructionEvent } from '../../../../proj/lib/agentTasks/events.js';
+import { appendCredentialInstructionEvent } from '../../../lib/agentTasks/events.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { requirePersonAsThemselves } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
-import { ensureProjectZero } from '../../../../proj/lib/agentTasks/projectZero.js';
+import { ensureProjectZero } from '../../../lib/projNeedsCalls.js';
 import { isId as isEntityId } from '../../../../../shared/lib/entityRef/shape.js';
 
 /**
@@ -778,14 +777,14 @@ export const appMutations = {
           // #2171 (R211): the App offers the union of its Agents' roles
           // (a union of one here); ensureAppMember re-decides under the fences.
           const offered = await loadOfferedMemberRoles(tx, app.id);
-          if (offered.roles.includes('owner') && ctx.userId) {
-            try {
-              await ensureAppMember(tx, app.id, ctx.userId, 'owner', { actorId: ctx.userId });
-            } catch (e) {
-              // #6154 (b): a creator outside the owning organization (a platform admin) gets no owner row; the App is
-              // still created and they manage it as a platform admin. Narrow: only the typed refusal, thrown before any write.
-              if (!(e instanceof OwnerNotOrgMemberError)) throw e;
-            }
+          // #7044, #6154 (b): a creator whose only claim is the platform role gets no owner row, whether they are outside the
+          // owning organization or an ordinary member of it; the App is still created and they manage it as a platform admin.
+          // For a creator who manages the App in their own right (an organization ADMIN or OWNER), the owner row is written
+          // here under the transaction's live memberships: if they lost the membership during this call, `ensureAppMember`
+          // throws `OwnerNotOrgMemberError` and the transaction rolls the App back. That refusal is on purpose; no catch turns
+          // it into a quiet success any more (#7242).
+          if (offered.roles.includes('owner') && ctx.userId && !(await managesOnlyByPlatformRole(txCtx, app))) {
+            await ensureAppMember(tx, app.id, ctx.userId, 'owner', { actorId: ctx.userId });
           }
           return app;
         },
@@ -798,7 +797,7 @@ export const appMutations = {
       // post, so a freshly installed App's only memory was the Agent's
       // system memory — which is READ-ONLY from every App that runs it
       // (cor:dmo:050:03). That left a correctly-built App badged "read-only"
-      // in the portal with no writable memory at all, and made `hadron team
+      // in the portal with no writable memory at all, and made `amalit team
       // init -m <memory>` unrunnable: the memory it needs did not exist until
       // somebody posted to the chat first.
       //
@@ -962,6 +961,7 @@ export const appMutations = {
         expiresAt,
         surfaces,
         trainingMode,
+        chatTurnLimits,
         // App-original fields
         createUserPermission,
         identifyUserMethod,
@@ -991,6 +991,7 @@ export const appMutations = {
         sessionDormancyDays?: number | null;
         agentSessionsExpire?: boolean | null;
         anonymousTtlDays?: number;
+        chatTurnLimits?: unknown;
         // #4531 (cor:agt:050:34, QCB = B): the App's own dark-team window, 600..86400; null is refused, omitted preserves.
         teamDarkWindowSeconds?: number | null;
         // #510: app-layer action-policy link (cor:acl:040:02).
@@ -1020,6 +1021,7 @@ export const appMutations = {
       // #1734: the gate above also admits a platform admin to a USER-owned App. The AI arguments set where its provider key
       // goes, so they keep the tenant gate (the owner alone there); that admin clears through clearAppAIConfig.
       if (aiProvider !== undefined || aiModel !== undefined || aiApiKey !== undefined) await requireOwnerOrOrgRole(ctx, app, 'ADMIN');
+      const validatedChatLimits = validateChatLimitSettings(chatTurnLimits);
       // #510: the app-layer action-policy link (cor:acl:040:02) — validate
       // shape before storing; explicit null clears (= no restriction).
       assertAppPolicyShape(policy);
@@ -1220,6 +1222,7 @@ export const appMutations = {
           ...(anonymousTtlDays !== undefined ? { anonymousTtlDays } : {}),
           ...(teamDarkWindowSeconds != null ? { teamDarkWindowSeconds } : {}),
           ...(policy !== undefined ? { policy: policy as never } : {}),
+          ...(validatedChatLimits !== undefined ? { chatTurnLimits: validatedChatLimits === null ? Prisma.DbNull : validatedChatLimits } : {}),
           updatedBy: ctx.userId ?? null,
         },
         include: APP_INCLUDE,
@@ -1417,10 +1420,11 @@ export const appMutations = {
       // ctx.userId), so an unauthorized caller can't use NOT_FOUND to enumerate
       // users.
       const resolvedUserId = await resolveRequiredUserRef(ctx.db, userRef);
-      // #1734: a platform admin manages a person's App but does not let themselves in; whoever manages it in their own right
-      // (the owner, an owner-role member) is judged as before. Re-asked under the locks below.
+      // #1734, #7044: a platform admin manages an App but does not let themselves in, nor change their own role; whoever
+      // manages it in their own right (its owner, an owner-role member, an ADMIN of its organization) is judged as before.
+      // Re-asked under the locks below.
       const refuseSelfAdmission = async (c: Context): Promise<void> => {
-        if (resolvedUserId === c.userId && app.ownerUserId !== null && !(await managesApp(c, app))) throw refuse();
+        if (resolvedUserId === c.userId && (await managesOnlyByPlatformRole(c, app))) throw refuse();
       };
       await refuseSelfAdmission(ctx);
       try {
@@ -1542,7 +1546,12 @@ export const appMutations = {
               throw new Error('App ownership changed; retry the operation');
             }
           },
-          (tx) => joinApp(tx, { appId: resolvedAppId, userId: joiningUserId, closedToJoiner: selfJoinClosedToPlatformAdmin(ctx, owner) }),
+          // #7044: judged on the transaction's live roles and memberships, under the anchors.
+          async (tx, txCtx) => joinApp(tx, {
+            appId: resolvedAppId, userId: joiningUserId, closedToJoiner: await managesOnlyByPlatformRole(txCtx, { id: resolvedAppId, ...owner }),
+          }),
+          // #6862: whatever the database defaults to, the join must see a membership that committed while it waited for the anchors.
+          { isolationLevel: 'ReadCommitted' },
         );
       } catch (e: unknown) {
         // Surface typed errors with their canonical messages (Constitution
@@ -1679,80 +1688,13 @@ export const appMutations = {
       return true;
     },
 
-    // 025-oauth-for-mcp FR-004: mint a user-scoped API key. Self-service
-    // only — AppKey-resolved callers (no user in context) MUST be
-    // rejected. The raw key is returned exactly once; only the hash is
-    // persisted. `createdBy` is the actor's User.id (REV-2 reversal —
-    // matches the schema-wide audit-actor convention); `issuedVia` is
-    // the issuance identity (portal under sign-in, or inherited from the
-    // authenticated minting credential, including oauth:<client_id>).
+    // 025-oauth-for-mcp FR-004: mint a user-scoped API key. The door's body lives in `auth` (#6560), so the passkey
+    // confirmation's completion runs the same one; see createUserApiKeyDoor.
     createUserApiKey: async (
       _: unknown,
       { label }: { label?: string | null },
       ctx: Context,
-    ) => {
-      if (!ctx.userId) {
-        throw new GraphQLError(
-          'createUserApiKey requires a user-scoped credential; AppKey callers cannot mint user keys.',
-          { extensions: { code: 'UNAUTHENTICATED' } },
-        );
-      }
-      const surfaceRefusal = oauthSurfaceRefusal(ctx, 'account');
-      if (surfaceRefusal) {
-        throw new GraphQLError(
-          oauthSurfaceRefusalMessage(surfaceRefusal, 'This OAuth credential is limited to the MCP surface and cannot create API keys.'),
-          { extensions: { code: 'FORBIDDEN', ...surfaceRefusal } },
-        );
-      }
-      // Cap label length to prevent unbounded TEXT writes. The Prisma
-      // column is uncapped; 200 chars is plenty for a human-readable
-      // display name (e.g., "MacBook Air — Claude Desktop").
-      if (label != null && label.length > USER_API_KEY_LABEL_MAX_LEN) {
-        throw new GraphQLError(
-          `Label exceeds ${USER_API_KEY_LABEL_MAX_LEN}-character limit.`,
-          { extensions: { code: 'BAD_USER_INPUT' } },
-        );
-      }
-      // Single insert path shared with the OAuth /token endpoint
-      // (FR-015) — both call mintUserApiKey so the prefix, entropy,
-      // hashing primitive, and persisted-field shape never drift.
-      const { rawKey, userApiKey } = await withAuthorizedTx(
-        ctx,
-        [{ kind: 'user', id: ctx.userId }],
-        async (txCtx) => {
-          if (txCtx.userId !== ctx.userId || txCtx.impersonation) {
-            throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
-          }
-        },
-        async (tx, txCtx) => {
-          // Use the live credential under the user authority anchor, never
-          // clientId (the user's identity) or a caller-supplied parent ref.
-          const parent = txCtx.apiKeyId ? await tx.userApiKey.findFirst({
-            where: { id: txCtx.apiKeyId, userId: txCtx.userId, revokedAt: null },
-          }) : null;
-          if (txCtx.apiKeyId && !parent) {
-            throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
-          }
-          // Recheck the persisted immutable scope rather than trusting an
-          // earlier request/transport projection at this mint boundary.
-          const persistedRefusal = parent ? oauthSurfaceRefusal(parent, 'account') : null;
-          if (persistedRefusal) {
-            throw new GraphQLError('This credential cannot create API keys.', {
-              extensions: { code: 'FORBIDDEN', ...persistedRefusal },
-            });
-          }
-          return mintUserApiKeyInTx(tx, {
-            userId: txCtx.userId!,
-            label: label ?? null,
-            createdBy: txCtx.userId!,
-            issuedVia: parent ? parent.issuedVia : 'portal',
-            mintedByKeyId: parent?.id,
-            originSignInId: parent ? undefined : txCtx.signInId ?? null,
-          });
-        },
-      );
-      return { userApiKey, rawKey };
-    },
+    ) => createUserApiKeyDoor(ctx, label),
 
     // 025-oauth-for-mcp FR-004: revoke a user-scoped API key. Returns
     // the updated row (D3 — was Boolean! in PR 137). Idempotent on

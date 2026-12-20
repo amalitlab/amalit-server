@@ -1,7 +1,7 @@
 /**
  * Golden tests for the single-node renderer (#386). The expected strings are
  * transcribed from the CLI's `internal/nodedoc` golden tests so the server's
- * canonical output is pinned byte-for-byte to `hadron node export` without a
+ * canonical output is pinned byte-for-byte to `amalit node export` without a
  * network/binary dependency. computeContentHash matches the CLI's ContentHash
  * (sha256, first 8 hex), so hashes are interpolated, not hard-coded.
  */

@@ -15,17 +15,19 @@
 import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { actorManagesApp, inTaskWriteTx, loadApp, requireWritable, resolveTaskActor, taskError } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
-import { managesApp } from '../../../lib/auth/appManagement.js';
+import { actorManagesApp, loadApp, requireWritable, resolveTaskActor, taskError } from './appAccessGate.js';
+import { inTaskWriteTx } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
+import { managesApp, platformAdminManagesPersonalApp } from '../../../lib/auth/appManagement.js';
+import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { requirePersonOnlyAct, type PersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { APP_KEY_SCOPES, APP_KEY_SCOPE_CATALOGUE, isAppKeyScope, type AppKeyScopeName } from '../../../lib/appKeyScopes/scopes.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { HOST_ID_PATTERN } from '../../../../team/lib/agentTasks/hosts.js';
-import { appKeyHostUses, appKeyHostUsesPage } from '../../../../team/api/graphql/schema/resolvers.hostOperation.js';
+import { HOST_ID_PATTERN } from '../../../lib/hostId.js';
+// `team`'s host reads, asked through `platform`'s slots (`platform/needs.ts`).
+import { appKeyHostUses, appKeyHostUsesPage, isLiveTeamHost } from '../../../lib/needsCalls.js';
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { admitAppManagement, requireInstructedActKeepingRuns, readActInstruction, callerIsWorkerSession, lockCallerSession } from './resolvers.instruction.js';
-import { appendCredentialInstructionEvent } from '../../../../proj/lib/agentTasks/events.js';
-import { isLiveTeamHost } from '../../../../team/lib/hostOperations/teamHosts.js';
+import { appendCredentialInstructionEvent } from '../../../lib/agentTasks/events.js';
 import { tickBatch } from '../../../../core/api/graphql/schema/tickBatch.js';
 import { composeAppKeyUrn } from '../../../lib/entityRef/appKeyRef.js';
 
@@ -42,12 +44,71 @@ async function resolveKey(ctx: Context, id: string) {
   return { key, app, actor };
 }
 
+/**
+ * #7378 (hrn:node:hadronmemory.com:specs:cor:dmo:050:12): a platform admin does not participate in a person's App, so
+ * {@link resolveKey} hides its keys from them, yet they may revoke a key scope there as they may revoke the key. Null
+ * for everyone the platform role alone gives nothing: the caller then gets the answer `resolveKey` gave.
+ */
+async function platformAdminKey(ctx: Context, id: string) {
+  const key = typeof id === 'string' ? await ctx.db.appKey.findUnique({ where: { id } }) : null;
+  const app = key ? await loadApp(ctx, key.appId) : null;
+  if (!key || !app || app.deletedAt || ctx.appKeyId || !platformAdminManagesPersonalApp(ctx, app, 'manage')) return null;
+  if (await callerIsWorkerSession(ctx)) return null;
+  return { key, app };
+}
+
+/**
+ * #7378: the revoke for {@link platformAdminKey}'s caller, under `revokeAppKey`'s gate and the App's anchors. Not
+ * `inTaskWriteTx`, whose re-check asks participation. It only ends a scope; no grant goes through here.
+ */
+async function revokeScopeAsPlatformAdmin(
+  ctx: Context,
+  { key, app }: NonNullable<Awaited<ReturnType<typeof platformAdminKey>>>,
+  scope: string,
+  apply: ApplyScope,
+  instruction?: ActInstruction | null,
+) {
+  const refuse = () => keyNotFound(key.id);
+  const admit = async (txCtx: Context) => {
+    const fresh = await loadApp(txCtx, app.id);
+    if (!fresh || fresh.deletedAt) throw refuse();
+    // The live role is judged first: a token that still carries the platform role learns nothing else.
+    await admitAppManagement(txCtx, fresh, refuse, instruction);
+    requireWritable(txCtx, fresh);
+  };
+  await withAuthorizedTx(
+    ctx,
+    [{ kind: 'app', id: app.id }, { kind: 'user', id: app.ownerUserId! }],
+    admit,
+    async (tx, txCtx) => {
+      await lockCallerSession(tx, txCtx.sessionId);
+      await admit(txCtx);
+      requireKnownScope(scope);
+      const live = await tx.appKey.findFirst({ where: { id: key.id, appId: app.id, revokedAt: null }, select: { id: true } });
+      if (!live) throw refuse();
+      // A person as themselves (a worker session never gets here), so there is no instructed act to record.
+      await apply(tx, key.id, scope, txCtx.userId!);
+    },
+    // Admitted past the anchor so that `requireWritable` answers an uninstalled App, after the role is judged.
+    { lockMode: 'exclusive', allowUninstalledApp: true },
+  );
+  return ctx.db.appKey.findUniqueOrThrow({ where: { id: key.id } });
+}
+
+function requireKnownScope(scope: string): asserts scope is AppKeyScopeName {
+  if (!isAppKeyScope(scope)) {
+    throw new GraphQLError(`Unknown scope. The scopes are: ${APP_KEY_SCOPES.join(', ')}.`, { extensions: { code: 'BAD_USER_INPUT' } });
+  }
+}
+
+/** Resolves to true when the call changed a row (a revoke of a scope the key does not hold changes nothing). */
+type ApplyScope = (tx: Prisma.TransactionClient, keyId: string, scope: AppKeyScopeName, userId: string) => Promise<void | boolean>;
+
 async function changeScope(
   ctx: Context,
   id: string,
   scope: string,
-  /** Resolves to true when the call changed a row (a revoke of a scope the key does not hold changes nothing). */
-  apply: (tx: Prisma.TransactionClient, keyId: string, scope: AppKeyScopeName, userId: string) => Promise<void | boolean>,
+  apply: ApplyScope,
   hostId?: string | null,
   /** #3277: `grant.give` for grantAppKeyScope (person-only, cor:dmo:050:12). */
   personOnly?: PersonOnlyAct,
@@ -58,6 +119,8 @@ async function changeScope(
   try {
     resolved = await resolveKey(ctx, id);
   } catch (e) {
+    const asAdmin = revoke && (e as { extensions?: { code?: string } }).extensions?.code === 'APP_KEY_NOT_FOUND' ? await platformAdminKey(ctx, id) : null;
+    if (asAdmin) return revokeScopeAsPlatformAdmin(ctx, asAdmin, scope, apply, revoke!.instruction);
     // A worker session never learns whether a key exists: a missing key and one it may not act on answer alike.
     // Only the not-found answer is converted; an outage stays an outage.
     if (revoke && (e as { extensions?: { code?: string } }).extensions?.code === 'APP_KEY_NOT_FOUND' && await callerIsWorkerSession(ctx)) throw scopeForbidden();
@@ -68,9 +131,7 @@ async function changeScope(
   // uninstalled App answers a refused worker as a missing key does.
   if (revoke && await callerIsWorkerSession(ctx)) await admitAppManagement(ctx, app, scopeForbidden, revoke.instruction);
   requireWritable(ctx, app);
-  if (!isAppKeyScope(scope)) {
-    throw new GraphQLError(`Unknown scope. The scopes are: ${APP_KEY_SCOPES.join(', ')}.`, { extensions: { code: 'BAD_USER_INPUT' } });
-  }
+  requireKnownScope(scope);
   if (hostId !== undefined) checkHostArg(scope, hostId);
   await inTaskWriteTx(ctx, app, actor, () => keyNotFound(id), async (tx, txCtx, fresh) => {
     let admission: ActAdmission | null = null;

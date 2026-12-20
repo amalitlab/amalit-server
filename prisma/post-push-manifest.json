@@ -94,6 +94,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_act_confirmation_request_shape",
+      "kind": "check-constraint",
+      "file": "post-push.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_actions_shape",
       "kind": "check-constraint",
       "file": "grant-invariants.sql",
@@ -520,9 +526,21 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_host_key_uses_actions",
+      "kind": "check-constraint",
+      "file": "host-operation-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_host_key_uses_shape",
       "kind": "check-constraint",
       "file": "host-operation-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_host_lapsed_episodes_shape",
+      "kind": "check-constraint",
+      "file": "host-lapsed-invariants.sql",
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
@@ -1420,6 +1438,24 @@
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
+      "name": "hadron_chat_message_mention_key",
+      "kind": "function",
+      "file": "chat-message-mention-key-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "hadron_chat_message_mention_keys_of",
+      "kind": "function",
+      "file": "chat-message-mention-key-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "hadron_chat_message_mention_keys_write",
+      "kind": "function",
+      "file": "chat-message-mention-key-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "hadron_check_comment_node",
       "kind": "function",
       "file": "comment-invariants.sql",
@@ -1559,6 +1595,12 @@
     },
     {
       "name": "hadron_git_mirror_capture_node_write",
+      "kind": "function",
+      "file": "git-mirror-obligation-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "hadron_git_mirror_rearm_slug_write",
       "kind": "function",
       "file": "git-mirror-obligation-invariants.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
@@ -1793,6 +1835,12 @@
     },
     {
       "name": "hadron_node_edge_mark_after_update",
+      "kind": "function",
+      "file": "node-edge-mark-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "hadron_node_edge_mark_before_source_delete",
       "kind": "function",
       "file": "node-edge-mark-invariants.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
@@ -2080,6 +2128,12 @@
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
+      "name": "host_key_use_list_ok",
+      "kind": "function",
+      "file": "host-operation-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "host_launcher_model_ok",
       "kind": "function",
       "file": "host-operation-invariants.sql",
@@ -2212,6 +2266,12 @@
       "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {
+      "name": "agent_team_events_counted_assignment_idx",
+      "kind": "index",
+      "file": "post-push.sql",
+      "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
       "name": "agent_team_events_person_activity_idx",
       "kind": "index",
       "file": "post-push.sql",
@@ -2299,6 +2359,18 @@
       "name": "host_delivery_episodes_app_id_ended_at_idx",
       "kind": "index",
       "file": "host-delivery-invariants.sql",
+      "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "host_lapsed_episodes_app_id_ended_at_idx",
+      "kind": "index",
+      "file": "host-lapsed-invariants.sql",
+      "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "host_lapsed_episodes_task_id_idx",
+      "kind": "index",
+      "file": "host-lapsed-invariants.sql",
       "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {
@@ -2539,6 +2611,12 @@
       "name": "host_delivery_episodes",
       "kind": "table",
       "file": "host-delivery-invariants.sql",
+      "why": "Table declared in the raw-SQL corpus, including idempotent declarations of tables also modeled in Prisma."
+    },
+    {
+      "name": "host_lapsed_episodes",
+      "kind": "table",
+      "file": "host-lapsed-invariants.sql",
       "why": "Table declared in the raw-SQL corpus, including idempotent declarations of tables also modeled in Prisma."
     },
     {
@@ -3232,6 +3310,36 @@
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
+      "name": "nodes.chat_message_mention_keys_delete",
+      "kind": "trigger",
+      "file": "chat-message-mention-key-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "nodes.chat_message_mention_keys_insert",
+      "kind": "trigger",
+      "file": "chat-message-mention-key-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "nodes.chat_message_mention_keys_update",
+      "kind": "trigger",
+      "file": "chat-message-mention-key-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "nodes.git_mirror_legacy_root_hard_delete",
+      "kind": "trigger",
+      "file": "git-mirror-obligation-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "nodes.git_mirror_legacy_root_leaves",
+      "kind": "trigger",
+      "file": "git-mirror-obligation-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "nodes.git_mirror_node_remove_capture",
       "kind": "trigger",
       "file": "git-mirror-obligation-invariants.sql",
@@ -3319,6 +3427,12 @@
       "name": "nodes.node_content_change_insert",
       "kind": "trigger",
       "file": "signing-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "nodes.node_edge_mark_source_delete",
+      "kind": "trigger",
+      "file": "node-edge-mark-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
@@ -3961,6 +4075,18 @@
       "name": "host_delivery_episodes_recovered_event_id_key",
       "kind": "unique-index",
       "file": "host-delivery-invariants.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "host_lapsed_episodes_event_id_key",
+      "kind": "unique-index",
+      "file": "host-lapsed-invariants.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "host_lapsed_episodes_one_open_uniq",
+      "kind": "unique-index",
+      "file": "host-lapsed-invariants.sql",
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {

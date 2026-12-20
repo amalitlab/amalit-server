@@ -19,7 +19,6 @@ const projection = await vi.hoisted(async () => {
   return { base, root };
 });
 vi.mock('../../../../../shared/config.js', async importOriginal => ({ ...await importOriginal<typeof import('../../../../../shared/config.js')>(), GRAPHS_PATH: projection.root }));
-vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 afterAll(() => rmSync(projection.base, { recursive: true, force: true }));
 const M = resolvers.Mutation as any;
 let org: any, app: any, agent: any, admin: any, plain: any;

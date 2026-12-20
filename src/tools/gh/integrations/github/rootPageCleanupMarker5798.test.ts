@@ -4,13 +4,11 @@
  * a root-page deletion made LATER in the same transaction is a deletion the flag records. Vera's FIT condition (a):
  * the cleanup's own deletion of the root page still stamps nothing.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode, createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { runRepoWinsCleanup } from './syncGraphFromGithub.js';
-
-vi.mock('./writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let memoryId: string;
 let rootId: string;

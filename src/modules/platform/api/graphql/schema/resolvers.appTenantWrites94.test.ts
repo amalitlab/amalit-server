@@ -11,7 +11,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { IN_TEST_DIR, REPO_ROOT } from '../../../../../shared/test/layout.js';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -30,10 +30,6 @@ import { createPendingGrant, GrantCreateRefusal } from '../../../lib/grants/crea
 import { activeMemoryWriteGrant } from '../../../test/appGrants5404.js';
 import { testRunAgentId } from '../../../test/runAgent.js';
 import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
@@ -378,7 +374,10 @@ const GATE_CALLS: Record<string, number> = {
   'src/modules/core/mcp/access-control.ts': 1,
   // hadron-server#46 moved some of server.ts's fourteen calls, unchanged, into its seam-A modules; the total is still 14.
   'src/modules/core/mcp/edgeWriters.ts': 3, // addEdge (twice), assertLockedMemoryWriteAccess
-  'src/composition/mcp/server.ts': 10, // #6715: hadron_list_memories asks filterWritableMemoryIds (the batch write gate) for the access labels of read-only rows
+  // #6352: hadron_list_memories' MemoryShare fold asks the write gate for a shared memory's level (read-only listing; the
+  // gate is the one that carries the bound); #6715: hadron_list_memories asks filterWritableMemoryIds (the batch write gate)
+  // for the access labels of read-only rows. Both, so server.ts has 11.
+  'src/composition/mcp/server.ts': 11,
   'src/composition/mcp/validateTools.ts': 1, // #46 seam B: hadron_sync_graph's canWriteToMemory moved with the tool
   'src/modules/core/mcp/urnResolution.ts': 1, // isMemoryHiddenFrom
 };

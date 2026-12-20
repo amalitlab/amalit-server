@@ -5,7 +5,7 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
 import { requireAppManageAccess } from './appManageAccess.js';
 import { locateForDelete, type DeleteTarget } from './appInstallState.js';
-import { mayReadAppTasks } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
+import { mayReadAppTasks } from './appAccessGate.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 
 type App = Extract<DeleteTarget, { kind: 'app' }>['app'];

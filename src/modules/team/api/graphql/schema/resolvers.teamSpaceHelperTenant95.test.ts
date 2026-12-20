@@ -6,7 +6,7 @@
  *
  * Every pin has a same-organization control that must keep reading, so a refusal is not an error read as absence.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -16,10 +16,6 @@ import { resolveTeamSpaceMemoryForApp } from '../../../../platform/lib/channels.
 import { listUsageAccounts } from '../../../lib/accountUsage/list.js';
 import { loadAccountUsageHistory } from '../../../lib/accountUsage/load.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const Q = resolvers.Query as any;
 

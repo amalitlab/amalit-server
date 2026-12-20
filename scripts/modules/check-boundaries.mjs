@@ -32,7 +32,14 @@
 //                `src/composition` is not the server. NOT seen: the composition reached through a module's own
 //                source file (that file's tie is its `import` count) or through another test file, and the setup
 //                file `vitest.config.ts` names for every test (`src/composition/test/registerHooks.ts`), which no
-//                test file imports.
+//                test file imports, and a test that starts the server in a child process: it imports nothing of
+//                `src/composition`, has no row, and still cannot run in a lane that holds `auth` and `core` alone
+//                (today `src/modules/auth/lib/ownerLimits/boot5009.test.ts`,
+//                `src/modules/auth/test/integration/rateLimitProductionProxy1793.test.ts`,
+//                `src/modules/core/lib/nodeContentLimitBoot5019.test.ts` and
+//                `src/modules/core/test/migrations/embeddingWorkTokenInternal4.test.ts`). Whether to count that case
+//                belongs to the lane's design (#6153 D9). Also not read: `vi.importActual('…')`, and a `.mjs` test
+//                helper (a test helper must be a `.ts` file).
 //
 // Table access is a Prisma client call, `<anything>.<model>.<method>(`, read with the parser like an import: the
 // methods are the report's `READ_METHODS` and `WRITE_METHODS`. Test files and test helpers are left out, as in the

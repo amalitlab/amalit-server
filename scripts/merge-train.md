@@ -30,7 +30,7 @@ which have no shebang and are not meant to be started on their own.
 | Command | Does | Never does |
 |---|---|---|
 | `list` | Marks each open PR `ELIGIBLE` or `HELD` with every reason, and plans the next train (a P1 alone; otherwise P2, then P3, then P4, each by the arrival of its merge task, at most 6). A missing fact is a `HELD` reason. | Write anything. |
-| `build` | Fetches `origin/main` (or uses `--base`), makes a new worktree under `$TMPDIR`, merges each PR head with `git merge --no-ff`, drops a PR for one of the `DROP` reasons (a conflict, a moved or unreadable head, not ready, already in the batch), writes the build receipt. | Push. `build --push` is refused. |
+| `build` | Fetches `origin/main` (or uses `--base`), makes a new worktree under `$TMPDIR`, merges each PR head with `git merge --no-ff`, drops a PR for one of the `DROP` reasons (a conflict, a moved or unreadable head, not ready, already in the batch), writes the build receipt. A NOT_READY drop names every HELD code and its detail; a PR held only for `MERGEABILITY_UNKNOWN` is read again up to 3 times, 5 s apart, before it is dropped, and drops as HEAD_MOVED if its head moved meanwhile (#6651). | Push. `build --push` is refused. |
 | `test` | Installs, generates, typechecks and runs the full suite (slow tests included) in the batch worktree, reruns failing files once, bisects a real failure on rebuilt subsets, writes the test result. | Push, or signal any process it did not start. |
 | `push` | Default `--no-push`: reads and checks the build receipt and its mode flags, then the green result, then the head and clean tree; then runs the pre-push pass twice (readiness at the tested heads, the migration receipts, fresh `main` equal to the base, ancestry, the head and clean tree again, the window). So the head and clean tree are checked three times, the receipt and result once. It publishes nothing. It does not run the GitHub verification that follows a push, so a passing dry run does not show that the push or its verification will succeed. `--push`: pushes the tested head to `main` without force, then verifies it on GitHub and writes the push receipt. `--verify-only`: verifies a batch already on `main` and writes its receipt, with no push. | Force-push, hold a credential, or change the ruleset. |
 | `record` | After a verified push: one comment on each merged PR, one chat line for the batch, and the `task finish` commands printed for the operator to run. A rerun posts no duplicate, and a second `record` of the same batch on the same host refuses while one runs (hadron-server#6180; see "The record lock" below). It needs each PR's merge task still open, so it cannot be rerun once the printed `task finish` commands have run. | Finish the merge tasks itself. |
@@ -48,9 +48,9 @@ from there and checks it again before it acts.
 | File | Written by | Read and checked by |
 |---|---|---|
 | `merge-train-build.json` | `build`: `{repo, base, head, worktree, merged[{number, head, ref, commit}], dropped[{number, reason, detail}], historical, diagnostic, builtAt}`. A plain write, into a worktree that did not exist before, so it never replaces another build's receipt. | `test` and `push` (`readBuildState`): the shape, both mode flags present as booleans, at least one merged PR (except a diagnostic rebuild), no PR twice, and the receipt's `worktree` resolving to the `--worktree` given. |
-| `merge-train-test.json` | `test`, written atomically (temporary file, then rename). Before anything runs it writes `suite: ERROR` ("test setup in progress"), so an interrupted run never leaves an older PASS behind. The final result carries `historical`, `diagnostic`, `maxWorkers` and `testSlot`. | `push` (`assertGreenResult`) and `record` (`recordInputs`). |
-| `merge-train-push.json` | `push --push` or `--verify-only`, atomically, only after the push is verified on GitHub (`verified: true`, `status: PUSHED`). An actual push deletes the old receipt at the moment it pushes; a `--no-push` run leaves it alone. | `record`: it reads the file in the same directory as `--result`. `test`: a verified receipt for the same repository and batch head makes it refuse a retest (see "Do not run `test` again" below). |
-| `merge-train-push-attempt.json` | `push --push` only, atomically, at the irreversible boundary: after the last pre-push check and before `git push`, in the same step that deletes the old push receipt. `{version, repo, baseMain, batchHead, pushedAt}`. A `--no-push` run and `--verify-only` do not write it, and nothing deletes it afterwards, so it stays when the push is rejected. | `test` only: a readable marker for the same repository and batch head makes it refuse a retest and keep the green result. A damaged one makes it refuse too, and is never treated as absent. |
+| `merge-train-test.json` | `test`, written atomically (temporary file, then rename). Unless it refuses a retest of a pushed batch (see "Do not run `test` again" below), it writes `suite: ERROR` ("test setup in progress") before anything runs, so an interrupted run never leaves an older PASS behind. The final result carries `historical`, `diagnostic`, `maxWorkers` and `testSlot`. | `push` (`assertGreenResult`) and `record` (`recordInputs`). |
+| `merge-train-push.json` | `push --push` or `--verify-only`, atomically, only after the push is verified on GitHub (`verified: true`, `status: PUSHED`). An actual push deletes the old receipt at the moment it pushes; a `--no-push` run leaves it alone. | `record`: it reads the file in the same directory as `--result`. `test`: a verified receipt for the same repository and batch head makes it refuse a retest of that batch (see "Do not run `test` again" below). A damaged one makes it refuse too, and is never treated as absent. |
+| `merge-train-push-attempt.json` | `push --push` only, atomically, at the irreversible boundary: after the last pre-push check and before `git push`, in the same step that deletes the old push receipt. `{version, repo, baseMain, batchHead, pushedAt}`; `pushedAt` is the time of the attempt, not proof that a push happened. A `--no-push` run and `--verify-only` do not write it, and nothing deletes it afterwards, so it stays when the push is rejected. | `test` only: a readable marker for the same repository and batch head makes it refuse a retest of that batch (see "Do not run `test` again" below). A damaged one makes it refuse too, and is never treated as absent. |
 | `merge-train-test.lock` (a directory) | `test` and `push`, each for its whole run, removed when it ends. | `test` and `push`: one already present makes them refuse, saying a run is in progress or the lock needs operator inspection. |
 | `/run/lock/hadron-merge-train-record-<hash>` (a file, not in the worktree) | `record`, for its whole run, removed when it ends. It names the pid, host, repo, head and start time. | `record`: one already present for the same repo and batch head makes it refuse before any external read or write. |
 
@@ -71,6 +71,9 @@ What the checks prove, and what they do not:
   and heads), the receipt to say `verified: true`, and the result `historical: false` and `diagnostic: false`. Then,
   before it writes anything, it checks on GitHub that the head is on `main` and that each PR is merged at its head
   with its merge commit inside the batch, and that `--signature` names the bound operator.
+- **What none of them proves.** Files git ignores are not attested (the `merge-train-push.mjs` header says so). The
+  operator controls the receipts, the checkout and `origin`, which must name the batch repository (`--help`,
+  "Operator preconditions"). A preflight receipt's `Main:` line is taken at its word (`--help`, "Residual").
 
 ### The record lock (hadron-server#6180)
 
@@ -108,9 +111,6 @@ Only the local receipt files and the shape of `--signature` are checked before i
   the project lead's choice.
 - An uncertain POST (a comment or chat post whose exit is nonzero) is never retried by `record`: the run stops, and the
   rerun's history read decides what is missing.
-- **What none of them proves.** Files git ignores are not attested (the `merge-train-push.mjs` header says so). The
-  operator controls the receipts, the checkout and `origin`, which must name the batch repository (`--help`,
-  "Operator preconditions"). A preflight receipt's `Main:` line is taken at its word (`--help`, "Residual").
 
 ## `historical` and `diagnostic`
 
@@ -167,18 +167,43 @@ what is in it; `--force` deletes it with no further check.
 - **Receipts are deleted with it.** They live in the worktree's git directory, which `git worktree remove` deletes.
   Removing the worktree before `record` has finished loses the evidence `record` and `push --verify-only` need, and
   no command rebuilds it once the PRs are merged.
-- **Do not run `test` again on a batch whose push was attempted.** `test` refuses it and leaves the green result
-  untouched, so `record` and `push --verify-only` can still read it (hadron-server#6206). It looks, under the `test`
-  lock and before it writes anything, at two files in the batch's git directory for this exact repository and batch
-  head: a verified push receipt (`merge-train-push.json`) and the push-attempt marker
-  (`merge-train-push-attempt.json`, which `push --push` writes just before it pushes). Either one makes it stop with
-  "a push of this batch was attempted or finished". If the push was rejected and `main` never took the batch, the
-  marker is still there: rebuild the batch instead of retesting it.
-  If one of those two files exists but cannot be used as a record (unreadable, not JSON, not a JSON object, or
-  carrying no repository and batch head), `test` also refuses and names the file. It is then unknown whether the batch
-  was pushed: check whether the batch head is on remote `main`, and keep a copy of the file before you remove or
-  replace it, because it may be the only evidence. A push that did reach `main` is recorded with
-  `push --verify-only`, not retested.
+- **Do not run `test` again on a batch whose push was attempted.** `test` refuses the retest, with "a push of this batch
+  was attempted or finished", and leaves the green result untouched, so `record` and `push --verify-only` can still read
+  it (hadron-server#6206). Under the `test` lock and before it writes anything, it looks at two files in the batch's git
+  directory for this exact repository and batch head: a verified push receipt (`merge-train-push.json`) and the
+  push-attempt marker (`merge-train-push-attempt.json`, which `push --push` writes just before it pushes). Either one
+  makes it refuse. So does one of the two that cannot be used as a record (unreadable, not JSON, not a JSON object, or
+  carrying no repository and batch head); the message then names that file instead. Keep a copy of such a file before
+  you remove or replace it, because it may be the only evidence.
+
+  The marker does not say whether the push landed. A rejected push leaves it, and so does a push that succeeded but
+  was interrupted before the receipt was written; a damaged file leaves the question open in the same way. So do not
+  rebuild at once. First find out whether the batch head is on remote `main`:
+
+  1. **Where to run it.** In the batch worktree, or in the checkout you ran `build` from: both share one object store,
+     so both have the batch head. From any other clone, first `git fetch <worktree path> <full 40-character head>` so
+     the head is present locally. If that fetch fails (the worktree is gone, or the head is not the one you think it
+     is), the question is not answered: use the checkout you ran `build` from.
+  2. **Find the batch head.** It is the `head` field at the top level of `merge-train-build.json` in the batch's git
+     directory (not a `head` inside `merged[]`). If that file is missing or damaged, use the marker's `batchHead` when
+     the marker is valid, otherwise the batch worktree's own `HEAD` (`git -C <worktree> rev-parse HEAD`). `push`
+     refuses a worktree that is not at the built head with a clean tree, and `test` checks the same before and after
+     each run, so it is the built head unless someone committed or reset in it. When you have both the marker's
+     `batchHead` and the worktree's `HEAD` and they differ, the question is not answered: find out why before going on.
+  3. **Check `origin`, then fetch `main` now.** The scripts refuse an `origin` that does not name the batch repository
+     (hadron-server#6208), but that check runs only inside them, not in your shell. So first run
+     `git remote get-url origin` and compare it with the `repo` field of the receipt (or the marker); stop if it names
+     another repository, such as a fork. Then `git fetch origin +refs/heads/main:refs/remotes/origin/main`, the same
+     ref update `build` makes (it adds `--no-tags --quiet`). Do this just before step 4, and again just before any
+     rebuild: "did not land" holds only as of the last fetch.
+  4. **Ask git.** `git merge-base --is-ancestor <head> origin/main`, and read its exit code.
+     - 0: the head is on `main`. Run `push --verify-only`; a push that reached `main` is recorded, never retested.
+     - 1: the head is not an ancestor, so the push did not land, provided no `push` is still running. `push --push`
+       writes the marker before it pushes, and holds `merge-train-test.lock` (a directory in the batch's git directory)
+       for its whole run: if that directory exists, check that no `push` is running on this worktree before you trust
+       the 1. Then re-fetch (step 3) and rebuild the batch instead of retesting it.
+     - Any other code, or an error from the fetch: the question is not answered. 128 is the usual one (a missing
+       object or a bad ref); a failed fetch is the other. Fix that and ask again. Rebuild only on a 1.
 - **Remove only what you created.** The scripts never touch a worktree they did not make, and neither should the
   operator: another worker's worktree is theirs.
 

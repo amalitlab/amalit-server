@@ -1,3 +1,4 @@
+import { readSentByApp } from './appKeyChatTurn.js';
 import { chatNotFoundError } from '../../../lib/chatNotFound.js';
 import { readChatEngineStates } from '../../../lib/chatRootEngineState.js';
 import { readChatCounters } from '../../../lib/chatRootCounters.js';
@@ -12,7 +13,7 @@ import {
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { chatLocFilter, pickChatNode } from '../../../lib/chatLoc.js';
-import { recordNodeUsage, toUsageNodeRefs } from '../../../../analytics/lib/usageRecorder.js';
+import { nodesUsed, toNodeRefs } from '../../../../core/lib/nodeUse.js';
 import { excludeTeamChat, excludeChannelRoots } from '../../../lib/teamChatLoc.js';
 import { teamSpaceAudienceFilter } from '../../../lib/auth/teamSpace.js';
 import { appsTenantRowFilter } from '../../../../core/lib/auth/appIdTenant.js';
@@ -409,7 +410,7 @@ export const chatQueries = {
       // `decryptNodeFields`, and the caller then receives no transcript at all
       // (PR #1062 review — Codex P2, Copilot). Impersonated callers threw
       // Forbidden further up, so nothing here can land in a support session.
-      recordNodeUsage(ctx.db, 'read', toUsageNodeRefs(rows), ctx);
+      nodesUsed(ctx.db, 'read', toNodeRefs(rows), ctx);
       return rows.map((m) => {
         // Agent-agnostic role detection (Constitution Invariant #14):
         //   - Primary: data.role on the message node.
@@ -434,6 +435,7 @@ export const chatQueries = {
           content: m.content ?? '',
           seq: m.seq,
           createdAt: m.createdAt,
+          sentByApp: readSentByApp(m.data), // #7051
         };
       });
     },

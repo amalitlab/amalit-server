@@ -93,8 +93,18 @@ export type AfterCommit = () => void;
 /** How a membership of an organization ended: the person removed it themselves, or another caller did. */
 export type MemberDeparture = 'left' | 'removed';
 
-/** A readable collision; rule names describe the merge, not a recomputed winner. */
-export type UserMergeCollision = { kind: string; resourceId: string; rule: string };
+/**
+ * A collision row as the collision query reads it (#7312 item 5): `appId` names the App where the colliding row is keyed on
+ * an App and another resource together (`app-memory-link`: `resourceId` is the memory, #6915), and is null on every other
+ * kind.
+ */
+export type UserMergeCollisionRow = { kind: string; resourceId: string; rule: string; appId: string | null };
+
+/**
+ * A readable collision; rule names describe the merge, not a recomputed winner. {@link UserMergeCollisionRow} with a null
+ * `appId` left out, so the field is present only where it names an App.
+ */
+export type UserMergeCollision = Omit<UserMergeCollisionRow, 'appId'> & { appId?: string };
 
 export interface AuthNeeds {
   /** QOJ / #838: platform returns only collision rows the requester may read. Read-only; no locks. */

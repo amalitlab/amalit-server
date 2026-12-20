@@ -183,10 +183,12 @@ describe('#5003 — visibility rides the record gate, not the row\'s audience', 
             get(m, p) {
               const v = Reflect.get(m, p, m);
               if (p !== 'findMany' || typeof v !== 'function') return typeof v === 'function' ? v.bind(m) : v;
-              return async (args: { select?: { visibility?: boolean; deletedAt?: boolean } }) => {
+              return async (args: { select?: { description?: boolean; deletedAt?: boolean } }) => {
                 const rows = await (v as (a: unknown) => Promise<Array<Record<string, unknown>>>).call(m, args);
-                // Only the page read selects the gate fields: stamp one row deleted between the two reads.
-                if (args?.select?.deletedAt === true) {
+                // Only the page read selects the description beside the tombstone: stamp one row deleted between the two
+                // reads. (#7243: the read gate's own row load selects `deletedAt` too, so `deletedAt` alone no longer tells
+                // the page read apart; stamping that load as well would make the gate drop the row before the page reads it.)
+                if (args?.select?.deletedAt === true && args.select.description === true) {
                   return rows.map((r) => (r.id === mem.KnowPub ? { ...r, deletedAt: new Date() } : r));
                 }
                 return rows;

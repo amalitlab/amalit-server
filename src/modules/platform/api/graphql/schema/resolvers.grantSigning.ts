@@ -23,7 +23,7 @@ import type { Context } from '../../../../core/api/graphql/schema/resolvers.help
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { signingReadCall, signingWriteCall } from '../../../../core/api/graphql/schema/signingKeyUse5815.js';
 import { resolveGrantPerson, resolveGrantReader } from './resolvers.grant.js';
-import { loadApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
+import { loadApp } from './appAccessGate.js';
 import { lockAppManagerMemberships, managesApp } from '../../../lib/auth/appManagement.js';
 import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
 import type { Prisma } from '../../../../../generated/prisma/index.js';

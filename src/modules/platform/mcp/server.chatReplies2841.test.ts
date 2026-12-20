@@ -1,16 +1,10 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { ensureChannelWithRoot } from '../lib/channels.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-    writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-    syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 let org: {
     id: string;
     urn: string;
@@ -59,7 +53,7 @@ import { generateDataKey } from '../../../shared/lib/crypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
 import { encryptNodeFieldsWithKey } from '../../core/lib/nodeCrypto.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
-import { drainNodeUsage } from '../../analytics/lib/usageRecorder.js';
+import { drainNodeUsage } from '../../../shared/lib/pendingUsageWrites.js';
 const Q = resolvers.Query as any;
 const context = (userId = admin.id) => ({ db, userId, roles: ['READER'] });
 async function fixture(encrypted: boolean) {

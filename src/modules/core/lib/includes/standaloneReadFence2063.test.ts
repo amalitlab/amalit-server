@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -7,7 +7,6 @@ import { resolvers, type Context } from '../../../../composition/api/graphql/sch
 import { withIncludeHistoryTransaction } from './includeHistoryFence.js';
 
 /** Dependent #2063: unchanged snapshots stay lock-free; drift reconciles under the outer fence. */
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 let memoryId: string;
 let userId: string;
 const ctx = (): Context => ({ db, userId, roles: ['ADMIN'] });

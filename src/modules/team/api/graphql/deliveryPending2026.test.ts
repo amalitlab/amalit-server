@@ -22,7 +22,6 @@ import { loadDeliveryBatches } from '../../lib/tickers/deliveryBatch.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 // #2671: the footer omits BY DESIGN when a loaded runner exceeds its 20/210/180 ms budget (Prisma P2028,
 // reason 'transaction'). The presence pins therefore accept the expected meta, OR no meta TOGETHER WITH a

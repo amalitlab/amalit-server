@@ -14,7 +14,7 @@ import { compileTemplate } from '../../../../core/lib/includes/template.js';
 import { decryptNodesBatch } from '../../../../core/lib/nodeCrypto.js';
 import { edgeRunOrder } from '../../../../core/lib/edgeOrder.js';
 import { foreignIncludeReader } from '../../../../core/lib/includes/foreignIncludeReader.js';
-import { recordNodeUsage, toUsageNodeRefs } from '../../../../analytics/lib/usageRecorder.js';
+import { nodesUsed, toNodeRefs } from '../../../../core/lib/nodeUse.js';
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
 
 export const runNodeQueries = {
@@ -131,7 +131,7 @@ export const runNodeQueries = {
           onTargetInlined: (target) => inlined.push(target),
         },
       );
-      recordNodeUsage(ctx.db, 'read', toUsageNodeRefs([node, ...inlined]), ctx);
+      nodesUsed(ctx.db, 'read', toNodeRefs([node, ...inlined]), ctx);
       return bundle;
     },
 };

@@ -22,7 +22,6 @@ import { loadHostDesiredState } from './desiredState.js';
 import { agentRunsOnAnyHost, LONG_HOLD_LOG_MS, pruneRunningLog, runningLogSize, TERMINAL_FUTURE_TOLERANCE_MS, resetDesiredStartStateLog, startDesiredWorker, startDesiredWorkers, START_FAILING_EVENT_TYPE, TERMINAL_FRESH_MS, derivedTerminalFreshMs } from './desiredStart.js';
 import { joinHostForKey } from '../../test/agentTeamHost.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 // A pass-through wrapper, so a test can make one read fail (the "could not read every host" pins).
 vi.mock('./desiredState.js', async (orig) => {
   const m = await orig<typeof import('./desiredState.js')>();

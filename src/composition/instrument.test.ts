@@ -14,7 +14,10 @@ describe('Sentry production instrumentation', () => {
     else process.env.SENTRY_DSN = previousDsn;
     if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = previousNodeEnv;
-    vi.doUnmock('@sentry/node');
+    // No vi.doUnmock('@sentry/node') here: every test registers its own mock before it imports. Vitest resolves the queued
+    // mock actions concurrently (Promise.all in resolveMocks), so an unmock queued here could land after the next test's
+    // doMock and delete it; instrument.ts would then get the real SDK back after resetModules, without its exports
+    // ("init is not a function" under load).
     vi.restoreAllMocks();
     vi.resetModules();
   });

@@ -4,7 +4,7 @@
  * review verdict): their set door (whoever manages the App), their read door (the roster audience), the MCP tools, and
  * that no door reads them yet (slice B switches the doors).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -14,8 +14,6 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignat
 import { DISABLED_TEAM_TOOLS } from '../../../../../shared/mcp/disabledTools.js';
 import { mcpRoleListArgs, registerAgentTaskTools } from '../../../mcp/agentTaskTools.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;

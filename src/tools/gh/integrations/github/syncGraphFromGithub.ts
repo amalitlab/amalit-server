@@ -7,6 +7,7 @@ import { requireNodeHeadroom } from '../../../../modules/auth/lib/ownerLimits/no
 import { OWNER_LIMIT_NO_NUMBER_MESSAGE, OwnerLimitReachedError } from '../../../../modules/auth/lib/ownerLimits/errors.js';
 import { GitCommandError } from './execGit.js';
 import { GitSyncRefusalError, SYNC_REFUSAL_TEXT, syncFailureText } from './syncErrorText.js';
+import { ownerRepoOfSource } from './rootPages.js';
 import { stampEmbeddingObligation } from '../../../../modules/core/services/embedding/obligation.js';
 import { BOOT_PROMPT_NODE_TYPE, NOT_COMPILED_BOOT_PROMPT_WHERE, RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE, assertNoBootPromptRows, isBootPromptPartRole, isCompiledBootPrompt, isCompiledBootPromptRole } from '../../../../modules/platform/lib/bootPrompt.js';
 import { currentActor } from '../../../../shared/lib/requestActor.js';
@@ -39,6 +40,7 @@ import { GRAPHS_PATH } from '../../../../shared/config.js';
 import { pathUnderGraphsRoot } from '../localFs/pathUnderGraphsRoot.js';
 import { InvalidNodeNameError, loadGraphFromFs, type UnreadableFile } from '../localFs/loadGraphFromFs.js';
 import { deriveEdgeLoc, isAuthoredLoc, rekeyDerivedEdgeLoc } from '../../../../modules/core/lib/edgeLoc.js';
+import { DEFAULT_EDGE_TYPE } from '../../../../modules/core/lib/edgeType.js';
 import { derivedEdgeLocForUpsert } from '../../../../modules/core/lib/edgeLocLookup.js';
 import { validateEdgeCondition } from '../../../../modules/core/lib/edge-conditions/validator.js';
 import { entryConditionOf, validateEntryCondition } from '../../../../modules/core/lib/edge-conditions/entryCondition.js';
@@ -59,6 +61,7 @@ import { mirrorFailureMetadata } from './mirrorFailureMetadata.js';
 import { lockMemoryStructures } from '../../../../modules/core/lib/memoryStructureLock.js';
 import { deletePendingEdgesTargetingNodes, reconcilePendingEdgeCount, reconcilePendingEdgeCounts } from '../../../../modules/core/lib/pendingEdgePromotion.js';
 import { ENCRYPTED_GIT_SYNC_MESSAGE, ENCRYPTED_GIT_SYNC_UNAVAILABLE } from './encryptedGitSync.js';
+import { ArchivePlanStaleError, archiveTombstone, discoverArchivePlan, validateArchivePlan } from '../../../../modules/core/lib/tombstoneArchive.js';
 import {
   buildNodeRevisionSnapshot,
   createNodeRevision,
@@ -679,6 +682,10 @@ const syncGraphFromGithubAsSystem = async (
         .map((n) => n.loc)
         .filter((l): l is string => typeof l === 'string' && !isProtected(l));
 
+      // #7067: a soft-deleted node keeps its loc. If one holds the root page's slug loc, it is moved out of the way below,
+      // so its deleted descendants' keys belong to the one set taken here.
+      const slugPlan = rootNode && !isProtected(rootNode.loc!) ? await discoverArchivePlan(tx, graph.id, rootNode.loc!) : null;
+
       // Declare the COMPLETE loc-key set before taking any of it. Incoming
       // nodes need ancestor keys for create/delete coordination; every edge
       // source and preflighted external endpoint needs its full path (strict
@@ -690,6 +697,7 @@ const syncGraphFromGithubAsSystem = async (
         ...readmeSources.flatMap(source => [source.node.loc!, source.node.loc! + ':README']
           .map(loc => ({ memoryId: graph.id, loc }))),
         ...(rootNode ? [{ memoryId: graph.id, loc: rootNode.loc! }, { memoryId: graph.id, loc: '' }] : []),
+        ...(slugPlan?.occupant?.deletedAt ? slugPlan.descendantLocs.map((loc) => ({ memoryId: graph.id, loc })) : []),
         ...writableLocs.flatMap((loc) =>
           ancestorLocs(loc).map((ancestor) => ({ memoryId: graph.id, loc: ancestor })),
         ),
@@ -749,6 +757,7 @@ const syncGraphFromGithubAsSystem = async (
       // #1228: operator-owned rollout prerequisites, judged before any Node
       // write. Never replace a legacy root via loc fallback or silently park
       // an API node at an invalid address. README owns the slug after repair.
+      let slugTombstone: { id: string; loc: string; memoryId: string } | null = null;
       if (rootNode) {
         if (memoryState.urn !== graph.urn) {
           throw new GitSyncRefusalError(SYNC_REFUSAL_TEXT.readmeRenamed);
@@ -763,7 +772,9 @@ const syncGraphFromGithubAsSystem = async (
           where: { loc_memoryId: { loc: rootNode.loc!, memoryId: graph.id } },
         });
         if (occupant && occupant.id !== rootNode.id && occupant.ownerRepo !== ownerRepo) {
-          throw new GitSyncRefusalError(SYNC_REFUSAL_TEXT.readmeSlugOccupied);
+          // #7067: deleting the redundant node is one of the two repairs this text asks for, so a soft delete must do.
+          if (occupant.deletedAt === null || slugPlan === null) throw new GitSyncRefusalError(SYNC_REFUSAL_TEXT.readmeSlugOccupied);
+          slugTombstone = occupant;
         }
       }
 
@@ -875,6 +886,18 @@ const syncGraphFromGithubAsSystem = async (
         // duplicate-loc imports retain their existing loc-keyed semantics.
         readmeSourceRows.set(candidate.source, child.id);
         readmeSourceRows.set(parentSources[0].source, parent.id);
+      }
+      // #7067: free the slug loc, keeping the deleted node, its text and its edges (`<slug>__deleted-<id>`, the address every
+      // other door that reuses a deleted node's loc archives it at). Here, not at the check above: the archive is the
+      // sync's first row write, and every scan that takes node rows in id order comes before it, the prelock above when a
+      // file carries a role and the README candidates' scan when none does (#7075). The scan reads live rows only, so
+      // it sees the same rows whichever side of the archive it runs on.
+      if (slugTombstone && slugPlan) {
+        try { await validateArchivePlan(tx, slugPlan); } catch (err) {
+          if (err instanceof ArchivePlanStaleError) throw new EdgeEndpointPreflightStale('The root slug changed after preflight');
+          throw err;
+        }
+        await archiveTombstone(tx, slugTombstone, slugPlan);
       }
 
       // Locs of files refused for their role: nothing of theirs is written,
@@ -1672,7 +1695,7 @@ const syncGraphFromGithubAsSystem = async (
             const beforeTarget = edge.targetId === movedRoot.id ? oldLoc : edge.target.loc;
             // #4583: each edge keeps the spelling its loc carries, so twins do not land on one loc.
             // #2947: an AUTHORED loc is never rewritten, even one that equals the derivation.
-            const rekeyed = edge.locAuthored ? null : rekeyDerivedEdgeLoc(edge.loc, beforeSource, edge.name, beforeTarget, edge.source.loc, edge.target.loc);
+            const rekeyed = edge.locAuthored ? null : rekeyDerivedEdgeLoc(edge.loc, beforeSource, edge.name, beforeTarget, edge.source.loc, edge.target.loc, edge.type, edge.locAuthored);
             if (rekeyed !== null) {
               await tx.edge.update({ where: { id: edge.id }, data: { loc: rekeyed } });
             }
@@ -1723,6 +1746,7 @@ const syncGraphFromGithubAsSystem = async (
             sourceLoc: edge.sourceLoc,
             targetLoc: targetExists.loc,
             name: edge.name,
+            type: edge.type,
           });
           const edgeCondition = edge.condition ?? null;
           const edgePriority = edge.priority ?? 0;
@@ -1740,6 +1764,7 @@ const syncGraphFromGithubAsSystem = async (
               loc: edgeLoc,
               locAuthored: false, // #2947: derived from the endpoints and name
               name: edge.name,
+              ...(edge.type !== undefined ? { type: edge.type } : {}), // #721: `type:` beside `rel:`; absent = `relation`
               description: edge.description ?? null,
               ...(edge.data != null ? { data: edge.data as Prisma.InputJsonValue } : {}),
               isRunnable: edge.isRunnable ?? null,
@@ -1774,10 +1799,12 @@ const syncGraphFromGithubAsSystem = async (
             create: {
               id: generateId(), sourceId: edgeSourceId, targetId: edgeTargetId,
               name: edge.name, description: edge.description ?? null,
+              ...(edge.type !== undefined ? { type: edge.type } : {}),
               ...(edge.data != null ? { data: edge.data as Prisma.InputJsonValue } : {}),
             },
             update: {
               name: edge.name,
+              type: edge.type ?? DEFAULT_EDGE_TYPE, // #721 (BLIND P2): a re-parked edge whose file dropped `type:` goes back to `relation`
               description: edge.description ?? null,
               data: edge.data != null ? edge.data as Prisma.InputJsonValue : Prisma.DbNull,
             },
@@ -1818,6 +1845,7 @@ const syncGraphFromGithubAsSystem = async (
                 sourceLoc: pSrc.loc,
                 targetLoc: target.loc,
                 name: p.name,
+                type: p.type,
               });
               const promotedEdge = await tx.edge.upsert({
                 where: { loc_memoryId: { loc: pLoc, memoryId: pSrc.memoryId } },
@@ -1829,6 +1857,7 @@ const syncGraphFromGithubAsSystem = async (
                   loc: pLoc,
                   locAuthored: isAuthoredLoc(p.loc), // #2947: a loc the pending edge carried was supplied
                   name: p.name,
+                  type: p.type, // #721
                   description: p.description,
                   ...(p.data != null ? { data: p.data as Prisma.InputJsonValue } : {}),
                 },
@@ -2069,15 +2098,7 @@ async function checkoutReadBranch(localPath: string, branch: string): Promise<vo
   else await execGit(['checkout', '-b', branch, `origin/${branch}`], { cwd: localPath });
 }
 
-function extractOwnerRepo(gitUrl: string): string {
-  const sshMatch = gitUrl.match(/:([^/]+\/[^/]+?)(?:\.git)?$/);
-  if (sshMatch) return sshMatch[1];
-
-  const httpsMatch = gitUrl.match(/github\.com\/([^/]+\/[^/]+?)(?:\.git)?$/);
-  if (httpsMatch) return httpsMatch[1];
-
-  return gitUrl;
-}
+const extractOwnerRepo = ownerRepoOfSource;
 
 /**
  * #1610: Git sync writes the repository's content, not the requester's, and

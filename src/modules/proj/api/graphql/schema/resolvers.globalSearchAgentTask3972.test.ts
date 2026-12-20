@@ -19,9 +19,6 @@ import type { SearchPrincipal } from '../../../../platform/lib/global-search/typ
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { taskAppScopeFor, taskReadGateFor } from '../../../../platform/api/graphql/schema/resolvers.query.globalSearch.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
-
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 

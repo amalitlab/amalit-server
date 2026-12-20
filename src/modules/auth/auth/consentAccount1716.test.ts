@@ -6,13 +6,14 @@
  */
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { signJwt } from './jwt.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 import { authorizeUrl as authorizeUrlOf, openConsent, type ConsentParams } from '../test/oauthConsentFixture.js';
+import { stubGitHubSignIn } from '../test/signInProviderEnv.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -47,6 +48,8 @@ const VARIANTS: Array<{ name: string; url: () => string }> = [
   { name: 'loopback redirect', url: () => authorizeUrlOf(params(LOOPBACK)) },
   { name: 'code page', url: () => `${authorizeUrlOf(params())}&code_delivery=page` },
 ];
+
+afterEach(() => { vi.unstubAllEnvs(); });
 
 describe('#1716 consent page names the signed-in account', () => {
   it.each(VARIANTS)('shows @handle (email) on the $name variant', async ({ url }) => {
@@ -121,8 +124,64 @@ describe('#1716 consent page names the signed-in account', () => {
   it('an impersonation token still never reaches consent', async () => {
     const id = await mkUser('imp1716', 'imp1716@example.com');
     const cookie = await cookieOf(id, { imp: { sid: 'support-1716', act: 'support-actor', org: 'support-org' } });
+    // #7191: the sign-in bounce goes to GitHub only where GitHub sign-in is configured (the test env configures none).
+    stubGitHubSignIn();
     const res = await fetch(VARIANTS[0].url(), { redirect: 'manual', headers: { cookie } });
     expect(res.status).toBe(302);
     expect(res.headers.get('location')).toMatch(/^\/auth\/github\?return_to=/);
+  });
+
+  // #6844 F1: the account is the one the server resolved from the cookie, never one named by a query value or another row.
+  it.each(VARIANTS)("A's page names A and B's page names B on the $name variant", async ({ url }) => {
+    const a = await cookieOf(await mkUser('pin-a-6844', 'pin-a-6844@example.com'));
+    const b = await cookieOf(await mkUser('pin-b-6844', 'pin-b-6844@example.com'));
+    const pageA = await (await fetch(url(), { redirect: 'manual', headers: { cookie: a } })).text();
+    const pageB = await (await fetch(url(), { redirect: 'manual', headers: { cookie: b } })).text();
+    expect(pageA).toContain('Signed in as <strong>@pin-a-6844 (pin-a-6844@example.com)</strong>');
+    expect(pageA).not.toContain('pin-b-6844');
+    expect(pageB).toContain('Signed in as <strong>@pin-b-6844 (pin-b-6844@example.com)</strong>');
+    expect(pageB).not.toContain('pin-a-6844');
+  });
+
+  it.each(['login_hint', 'user', 'user_id', 'handle', 'email', 'account'])('a stray %s query value changes nothing', async (key) => {
+    await mkUser('stray-other-6844', 'stray-other-6844@example.com');
+    const cookie = await cookieOf(await mkUser('stray-me-6844', 'stray-me-6844@example.com'));
+    const plain = await (await fetch(VARIANTS[0].url(), { redirect: 'manual', headers: { cookie } })).text();
+    const strayed = await (await fetch(`${VARIANTS[0].url()}&${key}=stray-other-6844%40example.com`, { redirect: 'manual', headers: { cookie } })).text();
+    expect(strayed).toContain('Signed in as <strong>@stray-me-6844 (stray-me-6844@example.com)</strong>');
+    expect(strayed).not.toContain('stray-other-6844');
+    expect(plain).toContain('Signed in as <strong>@stray-me-6844 (stray-me-6844@example.com)</strong>');
+  });
+
+  // #6844 F2 (cor:aut:020:03): an account deleted after the session check and before the account read gets no page.
+  it('an account deleted between the session check and the account read gets the 401, with no handle, no email and no code', async () => {
+    const userId = await mkUser('gone-6844', 'gone-6844@example.com');
+    const cookie = await cookieOf(userId);
+    type Args = { where?: { id?: string }; select?: Record<string, boolean> };
+    let fired = false;
+    // Both methods, so the pin survives the read moving from findUnique to findFirst.
+    const spies = (['findUnique', 'findFirst'] as const).map((method) => {
+      const original = db.user[method].bind(db.user) as unknown as (args: Args) => Promise<unknown>;
+      return vi.spyOn(db.user, method).mockImplementation(((args: Args) => {
+        // The account read is the one that selects the handle: delete the account just before it runs.
+        if (!fired && args?.where?.id === userId && args.select?.handle) {
+          fired = true;
+          return db.user.update({ where: { id: userId }, data: { deletedAt: new Date() } }).then(() => original(args));
+        }
+        return original(args);
+      }) as never);
+    });
+    try {
+      const res = await fetch(VARIANTS[0].url(), { redirect: 'manual', headers: { cookie } });
+      expect(fired).toBe(true);
+      const body = await res.text();
+      expect(res.status).toBe(401);
+      expect(JSON.parse(body)).toEqual({ error: 'unauthorized', error_description: 'Not signed in' });
+      expect(body).not.toContain('gone-6844');
+      expect(res.headers.get('location')).toBeNull();
+      expect(await db.authCode.count()).toBe(0);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
   });
 });

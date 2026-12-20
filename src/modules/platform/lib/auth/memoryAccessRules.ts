@@ -60,7 +60,7 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
     effect: 'replaces',
     audience: async ({ db, caller, row }) => (await installAudience()).installMemoryAudience(db, caller, row),
     fencedAudience: async ({ ctx, row }) => (await installFence()).fencedInstallAudience(ctx, row),
-    readable: async ({ db, caller }) => (await installAudience()).readableInstallMemoryIds(db, caller),
+    readable: async ({ db, caller, onlyIds }) => (await installAudience()).readableInstallMemoryIds(db, caller, onlyIds),
     listable: async ({ db, caller }) => (await installAudience()).listableInstallMemoryIds(db, caller),
   },
   appIdReach: {
@@ -75,7 +75,7 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
     kind: 'app-row',
     operation: ['read', 'write', 'list', 'record'],
     effect: 'widens',
-    reach: async ({ db, caller }) => (await workingMemory()).getWorkerMemoryAccess(db, caller),
+    reach: async ({ db, caller, onlyIds }) => (await workingMemory()).getWorkerMemoryAccess(db, caller, onlyIds),
   },
   personOwnedAppIdMembers: {
     kind: 'app-row',

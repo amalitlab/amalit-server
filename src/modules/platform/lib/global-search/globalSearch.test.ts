@@ -5,12 +5,13 @@
  * (getAccessibleMemoryIds + getMemberOrgIds) end-to-end.
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { globalSearch } from './index.js';
+import { taskSearchLimits } from './entities.js';
 import type { GlobalSearchHit, SearchEntityType, SearchPrincipal } from './types.js';
 
 interface Fx {
@@ -587,5 +588,90 @@ describe('globalSearch — GraphQL resolver wiring', () => {
     await db.orgMember.create({ data: { organizationId: fx.orgB, userId: fx.admin, role: 'READER' } });
     const scoped = await resolvers.Query.globalSearch({}, { query: 'Beta', orgRef: fx.orgB }, ctxFor(fx.admin, true));
     expect(scoped.hits.some((h) => h.id === fx.memoryB)).toBe(true);
+  });
+});
+
+/**
+ * #6512 (security P3 of #6508, and two pin gaps from its seats): the task adapter's admitted-App filters. The caller's
+ * read gate is hand-built here and `taskAppScope` is left unset, so the walk itself does not narrow the Apps: what keeps
+ * an unreadable App's task out is only the filter each fetch applies. Each pin is red with its own filter removed.
+ */
+describe('#6512: the admitted-App filter on the agent-task fetches', () => {
+  /** Two App ids in ascending order: admission walks Apps in id order, so the first is judged first. */
+  const ascendingIds = () => [generateId(), generateId()].sort() as [string, string];
+  const mkApp = (id: string, urn: string) => db.app.create({ data: { id, organizationId: fx.orgA, name: urn, urn } });
+  /** The handle is minted by the database: the first top-level task of an App is `AT1`. */
+  const mkTask = (appId: string, title: string) =>
+    db.agentTask.create({ data: { id: generateId(), appId, title, ownerUserId: fx.viewer }, select: { id: true, handle: true } });
+  const gated = (readable: ReadonlySet<string>): SearchPrincipal => ({ ...viewerP(), taskReadGate: async (appId) => readable.has(appId) });
+  const search = (query: string, fields: Array<'name' | 'urn'>, principal: SearchPrincipal) =>
+    globalSearch(db, { query, entityTypes: ['agentTask'], fields, limit: 200 }, principal);
+
+  it.each([
+    // An exact handle match reaches both the exact-handle fetch and the direct fetch: each is red alone without `inDirect`.
+    ['an exact handle (the exact-handle and the direct fetch)', 'AT1'],
+    // A title-only match reaches the direct fetch alone.
+    ['a title substring (the direct fetch)', 'zeta6512'],
+  ])('a caller who reads one App gets only its hit and total for %s, though an unreadable App holds the same match', async (_case, query) => {
+    const [readId, deniedId] = ascendingIds();
+    await mkApp(readId, 'org-a:read6512');
+    await mkApp(deniedId, 'org-a:denied6512');
+    const mine = await mkTask(readId, 'the zeta6512 plan');
+    const theirs = await mkTask(deniedId, 'the zeta6512 plan');
+    expect([mine.handle, theirs.handle]).toEqual(['AT1', 'AT1']);
+    const r = await search(query, ['name'], gated(new Set([readId])));
+    expect(r.hits.map((h) => h.id)).toEqual([mine.id]);
+    expect(r.total).toBe(1);
+  });
+
+  it('a caller who reads one App gets only its App-only URN hit and total (the broad fetch)', async () => {
+    // `b6512` is in both Apps' urns and in no handle: only the broad (App-only) arm matches. The broad fetch filters by the
+    // admitted Apps twice (`appId in admittedForBroad`, and the servable subset of that same list), so this pin turns red
+    // only when both go; it guards the fetch, not one of the two spellings.
+    const [readId, deniedId] = ascendingIds();
+    await mkApp(readId, 'org-a:rb6512');
+    await mkApp(deniedId, 'org-a:db6512');
+    const mine = await mkTask(readId, 'unrelated');
+    await mkTask(deniedId, 'unrelated');
+    const r = await search('b6512', ['urn'], gated(new Set([readId])));
+    expect(r.hits.map((h) => h.id)).toEqual([mine.id]);
+    expect(r.total).toBe(1);
+  });
+
+  it('a legacy `::` App with a title match is admitted though another App\'s title match sorts before it on the page', async () => {
+    // `takesDirect` asks which unservable Apps hold a title match, one row per App, `take` = their count. Without its
+    // `appId in rest` the page is filled by the lower-id servable App and the legacy App loses its slot and its hit.
+    const [servedId, legacyId] = ascendingIds();
+    await mkApp(servedId, 'org-a:served6512');
+    await mkApp(legacyId, 'org-a::legacy6512');
+    const served = await mkTask(servedId, 'the kappa6512: notes');
+    const legacy = await mkTask(legacyId, 'the kappa6512: notes');
+    const r = await search('kappa6512:', ['name', 'urn'], gated(new Set([servedId, legacyId])));
+    expect(new Set(r.hits.map((h) => h.id))).toEqual(new Set([served.id, legacy.id]));
+    expect(r.total).toBe(2);
+  });
+
+  describe('with one admitted-App slot', () => {
+    const admittedApps = taskSearchLimits.admittedApps;
+    beforeEach(() => {
+      taskSearchLimits.admittedApps = 1;
+    });
+    afterEach(() => {
+      taskSearchLimits.admittedApps = admittedApps;
+    });
+
+    it('a legacy `::` App with only a URN match takes no slot under the default fields (name and urn)', async () => {
+      // Both Apps end in `c6512`, so `c6512:` is a direct URN match in each; only the served App can serve a task URN, and
+      // the legacy App's title does not match. Keeping every unservable App in `takesDirect` gives the slot to the legacy
+      // App, judged first, and hides the target.
+      const [legacyId, servedId] = ascendingIds();
+      await mkApp(legacyId, 'org-a::c6512');
+      await mkApp(servedId, 'org-a:c6512');
+      await mkTask(legacyId, 'unrelated');
+      const target = await mkTask(servedId, 'unrelated');
+      const r = await search('c6512:', ['name', 'urn'], gated(new Set([legacyId, servedId])));
+      expect(r.hits.map((h) => h.id)).toEqual([target.id]);
+      expect(r.total).toBe(1);
+    });
   });
 });

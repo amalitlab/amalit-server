@@ -5,13 +5,12 @@
  * jsonb write as INTERNAL_SERVER_ERROR. A well-formed surrogate pair is ordinary text and stays accepted.
  * C0/C1 labels such as U+0001 or U+0085 are out of scope (no ruling), so this file does not judge them.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { normalizeTaskReferences } from '../../../lib/agentTasks/references.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+import { normalizeTaskReferences } from '../../../../platform/lib/agentTasks/references.js';
 const M = resolvers.Mutation as any;
 let appId: string, userId: string;
 const ctx = (): Context => ({ db, userId, roles: ['READER'] });

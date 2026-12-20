@@ -21,7 +21,7 @@ import { lockTaskGraph } from '../../../proj/lib/agentTasks/blockers.js';
 import { lockWorkersForAssignment } from '../../../platform/lib/agentTasks/workerLock.js';
 import { lockAppReportsTo } from '../../../platform/lib/workerReportsTo.js';
 import { lockStopFence } from '../stopSignals/state.js';
-import { PLATFORM_ACTOR } from '../../../proj/lib/agentTasks/events.js';
+import { PLATFORM_ACTOR } from '../../../platform/lib/agentTasks/events.js';
 import { OPEN_SESSION_PLACEMENT_JOIN } from '../../../platform/lib/sessionPlacement.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { issueReset } from './contextReset.js';

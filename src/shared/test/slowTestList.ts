@@ -20,7 +20,7 @@ export const SLOW_TESTS: Readonly<Record<string, readonly string[]>> = {
     // 120.1 s / 61.7 s
     "#5168: a malformed ref is refused without quoting it, on every door with a top-level ref no door echoes the value, and every door keeps the code it answered before",
   ],
-  "src/modules/auth/lib/rateLimit/rateLimit1793.test.ts": [
+  "src/modules/core/test/refusals/rateLimit1793.test.ts": [
     // 58.3 s / 59.3 s
     "#3480 forced phase: the boundary-forcing sleep fits the site budget the config-fence site passes with under 5 s left in the window",
     // 46.0 s / 58.9 s
@@ -186,11 +186,11 @@ export const SLOW_TESTS: Readonly<Record<string, readonly string[]>> = {
     // 7.1 s / 7.1 s
     "internal#4 deploy, post-push and replay preserve legacy state and durable UUIDs",
   ],
-  "src/modules/core/api/graphql/schema/resolvers.nodeBatchMemory2758.test.ts": [
+  "src/modules/platform/test/integration/resolvers.nodeBatchMemory2758.test.ts": [
     // 7.0 s / 10.2 s
     "bounds total edge rows before concurrent sibling fields and aliases materialize them",
   ],
-  "src/modules/core/api/graphql/schema/resolvers.ownerWriters1333.test.ts": [
+  "src/modules/platform/test/integration/resolvers.ownerWriters1333.test.ts": [
     // 6.4 s / 6.4 s
     "the App, its AppAgent link and its Agent are held while the write decides (blind review F5, section-10 delta) the race helper surfaces a fast failure of the competing change as itself, and rejects a change that never waited",
   ],

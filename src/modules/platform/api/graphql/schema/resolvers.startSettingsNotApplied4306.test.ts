@@ -23,7 +23,6 @@ import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { joinHostForKey } from '../../../../team/test/agentTeamHost.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;
@@ -229,8 +228,7 @@ describe('absent, null or true: the bind inherits as before (GREEN ON MAIN BY DE
 });
 
 describe('the input is documented in the SDL (#4306)', () => {
-  it('StartSessionInput.startSettingsApplied is an optional Boolean with a description that cites the rule', async () => {
-    const { typeDefs } = await import('../../../../../composition/api/graphql/schema/typeDefs.js');
+  it('StartSessionInput.startSettingsApplied is an optional Boolean with a description that cites the rule', () => {
     const sdl = typeof typeDefs === 'string' ? typeDefs : (typeDefs as any).loc?.source?.body ?? String(typeDefs);
     const m = /"""((?:(?!""")[\s\S])*)"""\s*startSettingsApplied: Boolean\n/.exec(sdl);
     expect(m, 'a documented `startSettingsApplied: Boolean` input field').not.toBeNull();
