@@ -117,8 +117,9 @@ import {
   GeneratedAgentNotInstalledError, GeneratedNameTooLongError, GeneratedTickerLimitError, GeneratedTickerNameTakenError,
   endGeneratedTickersForWorker, instantiateAgentTickerTemplates, lockAgentTemplates, planGeneratedTickers,
 } from '../modules/team/lib/tickers/agentTickerTemplates.js';
-import { alarmReasonsOf, enumReasons, lockAppTickers } from '../modules/team/api/graphql/schema/resolvers.ticker.js';
-import { loadAppRepoAffinity } from '../modules/team/api/graphql/schema/resolvers.teamRole.js';
+import { lockAppTickers } from '../modules/team/lib/tickers/appTickerLock.js';
+import { alarmReasonsOf, enumReasons } from '../modules/team/lib/tickers/reasonViews.js';
+import { loadAppRepoAffinity } from '../modules/team/lib/roleRepoAffinity.js';
 import { workerTerminalView, type StoredWorkerTerminal } from '../modules/team/lib/workerTerminal.js';
 import { isLiveTeamHost } from '../modules/team/lib/hostOperations/teamHosts.js';
 import { appKeyHostUses, appKeyHostUsesPage } from '../modules/team/api/graphql/schema/resolvers.hostOperation.js';
