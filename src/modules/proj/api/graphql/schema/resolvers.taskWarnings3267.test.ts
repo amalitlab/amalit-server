@@ -29,8 +29,12 @@ import { emitTaskWarnings, TASK_WARNING_TEXT, type TaskWarningCode } from './res
 // so the database refuses that insert. The writer is `platform`'s (#6880), so the test does not replace its file.
 async function refuseTaskEvents(on: boolean) {
   await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS test_refuse_task_event_3267 ON agent_team_events');
+  // #7431: the function goes with its trigger, so it cannot outlive this file on the worker's database (the search_path
+  // guard, guardSearchPath5096, lists every function left in public).
+  await db.$executeRawUnsafe('DROP FUNCTION IF EXISTS test_refuse_task_event_3267()');
   if (!on) return;
   await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION test_refuse_task_event_3267() RETURNS trigger LANGUAGE plpgsql
+    SET search_path = public, pg_temp
     AS $$ BEGIN RAISE EXCEPTION 'injected task-event failure'; END $$`);
   await db.$executeRawUnsafe(`CREATE TRIGGER test_refuse_task_event_3267 BEFORE INSERT ON agent_team_events
     FOR EACH ROW WHEN (NEW.type IN ('task.started', 'task.progress')) EXECUTE FUNCTION test_refuse_task_event_3267()`);
