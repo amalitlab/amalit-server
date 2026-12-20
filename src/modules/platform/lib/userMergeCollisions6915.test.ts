@@ -26,8 +26,8 @@ let org: { id: string; urn: string };
 
 const asAdmin = (): AuthRequest => ({ db, userId: admin, roles: ['ADMIN'] } as AuthRequest);
 const rows = (ctx: AuthRequest = asAdmin()) => readableUserMergeCollisions(ctx, source, target);
-const person = async (h: string, roles: string[] = ['READER']) =>
-  (await db.user.create({ data: { handle: `${h}-${n}`, roles: roles as never } })).id;
+const person = async (h: string, roles: Array<'ADMIN' | 'READER'> = ['READER']) =>
+  (await db.user.create({ data: { handle: `${h}-${n}`, roles } })).id;
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -120,8 +120,8 @@ describe('#6915 item 3: app_security_reviewers collisions', () => {
 });
 
 describe('#6915 item 3: app_memory_links collisions', () => {
-  async function knowledge(key: string, extra: Record<string, unknown> = {}) {
-    return db.memory.create({ data: { name: key, urn: `${org.urn}:${key}`, class: 'knowledge', visibility: 'ORGANIZATION', organizationId: org.id, ...extra } as never });
+  async function knowledge(key: string, extra: { deletedAt?: Date } = {}) {
+    return db.memory.create({ data: { name: key, urn: `${org.urn}:${key}`, class: 'knowledge', visibility: 'ORGANIZATION', organizationId: org.id, ...extra } });
   }
   async function link(appId: string, memoryId: string) {
     await db.appMemoryLink.createMany({ data: [{ appId, memoryId, attachedBy: source }, { appId, memoryId, attachedBy: target }] });
@@ -132,12 +132,8 @@ describe('#6915 item 3: app_memory_links collisions', () => {
     const memory = await knowledge('shared');
     await link(a.id, memory.id);
     await link(b.id, memory.id);
-    const links = (await rows()).filter(r => r.kind === 'app-memory-link');
-    expect(links).toHaveLength(2);
-    expect(links).toEqual(expect.arrayContaining([
-      { kind: 'app-memory-link', resourceId: memory.id, rule: 'target-wins', appId: a.id },
-      { kind: 'app-memory-link', resourceId: memory.id, rule: 'target-wins', appId: b.id },
-    ]));
+    const links = (await rows()).filter(r => r.kind === 'app-memory-link').sort((x, y) => (x.appId ?? '').localeCompare(y.appId ?? ''));
+    expect(links).toEqual([a.id, b.id].sort().map(appId => ({ kind: 'app-memory-link', resourceId: memory.id, rule: 'target-wins', appId })));
     await mergeUsers(db, { sourceUserId: source, targetUserId: target, actorUserId: admin });
     expect(await db.appMemoryLink.findMany({ where: { memoryId: memory.id }, select: { appId: true, attachedBy: true }, orderBy: { appId: 'asc' } }))
       .toEqual([a.id, b.id].sort().map(appId => ({ appId, attachedBy: target })));

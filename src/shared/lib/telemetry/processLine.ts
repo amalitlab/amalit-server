@@ -1,8 +1,8 @@
 /**
  * hadron-server#7098 — one `process.minute` log line a minute: how busy this server process was over the minute.
  *
- * - CPU from `process.cpuUsage()`, user and system milliseconds and the share of one core. It counts every thread of
- *   the process, the Prisma query engine's among them, so it matches what the operating system reports for it.
+ * - CPU from `process.cpuUsage()`, user and system milliseconds and the share of one core: the process's CPU as Node
+ *   reports it (#7294).
  * - Event-loop delay, p50, p99 and max, from `monitorEventLoopDelay` (sampled every 20 ms), reset each minute.
  * - Event-loop utilisation over the minute (`performance.eventLoopUtilization`), 0 to 1.
  * - Memory at the end of the minute: RSS, heap used and heap total, in MiB.
@@ -54,7 +54,7 @@ export function processMinuteFields(s: ProcessSample): Record<string, unknown> {
 /** A running process line: `stop` ends the timer and the delay monitor. */
 export interface ProcessLine {
   stop(): void;
-  /** Tests: write the line for the time since the last one now. */
+  /** Write the line for the time since the last one now (shutdown, and tests). */
   flush(): void;
 }
 
@@ -111,7 +111,11 @@ export function startProcessMinuteLine(opts: { intervalMs?: number } = {}): Proc
   return line;
 }
 
-/** #7184 (Blind F8): stop this process's `process.minute` line, if one runs (server shutdown). */
+/**
+ * #7184 (Blind F8): stop this process's `process.minute` line, if one runs (server shutdown). #7304: it writes the line
+ * for the time since the last one first, so the last partial interval is not lost.
+ */
 export function stopProcessMinuteLine(): void {
+  running?.flush();
   running?.stop();
 }

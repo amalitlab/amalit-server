@@ -111,6 +111,49 @@ describe('#7098 the job.pass line', () => {
     expect(sink.calls).toBe(2);
   });
 
+  // #7294 item 9: a step error the job swallows leaves `outcome: ok`; `failed_steps` counts the steps that did not end ok.
+  it('counts the failed steps of a pass that ends ok: one failed step is 1, none is 0 (#7294)', async () => {
+    const lines = capture();
+    await runJobPass('task-stall', async () => {
+      await jobStep('first', () => 1);
+      await jobStep('failing', async () => { throw Object.assign(new Error('x'), { code: 'P2025' }); }).catch(() => undefined);
+      await jobStep('last', () => 2);
+    });
+    await runJobPass('task-matcher', async () => { await jobStep('only', () => 1); });
+    await runJobPass('empty', async () => undefined);
+    expect(lines.map((l) => [l.job, l.outcome, l.failed_steps])).toEqual([
+      ['task-stall', 'ok', 1], ['task-matcher', 'ok', 0], ['empty', 'ok', 0],
+    ]);
+  });
+
+  it('counts every failed step, and a pass that skips itself after a failed step counts that step (#7294)', async () => {
+    const lines = capture();
+    // The stall pass's shape: its first step throws, the job catches it and skips the rest of the pass.
+    await runJobPass('task-stall', async () => {
+      try { await jobStep('record-pass', async () => { throw new Error('x'); }); } catch { return; }
+      await jobStep('never', () => 1);
+    });
+    await runJobPass('two-failed', async () => {
+      await jobStep('a', async () => { throw new Error('x'); }).catch(() => undefined);
+      await jobStep('b', () => 1);
+      await jobStep('c', async () => { throw Object.assign(new Error('y'), { code: 'P1001' }); }).catch(() => undefined);
+    });
+    expect(lines.map((l) => [l.job, l.outcome, l.failed_steps])).toEqual([['task-stall', 'ok', 1], ['two-failed', 'ok', 2]]);
+  });
+
+  it('counts failed steps when the pass itself throws, and from the scope it is given (#7294)', async () => {
+    const lines = capture();
+    await expect(runJobPass('j', async () => {
+      await jobStep('a', async () => { throw new Error('x'); }).catch(() => undefined);
+      throw Object.assign(new Error('boom'), { code: 'P1001' });
+    })).rejects.toThrow('boom');
+    expect(lines[0]).toMatchObject({ outcome: 'P1001', failed_steps: 1 });
+
+    const scope = newWorkScope('job');
+    scope.name = 'j';
+    expect(jobPassLineFields(scope, scope.startedAt)).toMatchObject({ failed_steps: 0, steps: [] });
+  });
+
   it('sums the database work of the scope and of each step from the counters', () => {
     const scope = newWorkScope('job');
     scope.name = 'j';
@@ -149,6 +192,26 @@ describe('#7098 HADRON_LOG_DETAIL', () => {
     // The boot read still refuses: keeping the failure for the client does not turn a malformed value into "off".
     vi.stubEnv('HADRON_LOG_DETAIL', 'detail99x');
     expect(() => readLogDetail()).toThrow(/HADRON_LOG_DETAIL/);
+  });
+
+  it('a process that never booted says once that its value is malformed, without echoing it (#7304)', () => {
+    const lines = capture();
+    vi.stubEnv('HADRON_LOG_DETAIL', 'detail99x');
+    undo.push(() => vi.unstubAllEnvs());
+    undo.push(setLogDetailForTest(null));
+    expect(statementLinesOn()).toBe(false);
+    expect(statementLinesOn()).toBe(false);
+    expect(lines).toEqual([expect.objectContaining({ level: 'warn', event: 'log.detail_invalid' })]);
+    expect(JSON.stringify(lines)).not.toContain('detail99x');
+  });
+
+  it('a logger that throws on that warning does not fail the caller (#7304)', () => {
+    vi.stubEnv('HADRON_LOG_DETAIL', 'detail99x');
+    undo.push(() => vi.unstubAllEnvs());
+    undo.push(setLogDetailForTest(null));
+    const sink = throwingSink();
+    expect(statementLinesOn()).toBe(false);
+    expect(sink.threw).toBe(1);
   });
 
   it('writing a db.op line never throws, whatever the logger does (#7184, security P3-1, mutant J4)', () => {
@@ -233,9 +296,11 @@ describe('#7098 the process.minute line', () => {
     undo.push(() => line.stop());
     burnCpu(40);
     const sink = throwingSink();
+    // #7304: taken before the failing flush, which takes its baseline when it starts, so however long the failure takes,
+    // the next interval is no longer than the time since this anchor.
+    const failedAt = performance.now();
     line.flush();
     expect(sink.threw).toBe(1);
-    const failedAt = performance.now();
     undo.pop()!();
     const lines = capture();
     line.flush();
@@ -244,6 +309,15 @@ describe('#7098 the process.minute line', () => {
     // The lost line's interval (40 ms of CPU and more) is not carried into this one.
     expect(lines[0].interval_ms as number).toBeLessThanOrEqual(Math.ceil(sinceFailed));
     expect((lines[0].cpu_user_ms as number) + (lines[0].cpu_system_ms as number)).toBeLessThan(40);
+  });
+
+  it('stopping the process line writes the time since the last line first (#7304)', () => {
+    const lines = capture();
+    startProcessMinuteLine({ intervalMs: 3_600_000 });
+    undo.push(() => processLine.stopProcessMinuteLine());
+    processLine.stopProcessMinuteLine();
+    processLine.stopProcessMinuteLine(); // nothing runs: no second line
+    expect(lines.map((l) => l.event)).toEqual(['process.minute']);
   });
 
   it('starts once: a second start hands back the running line, and a stop lets the next start begin anew (#7184, Blind F8)', () => {

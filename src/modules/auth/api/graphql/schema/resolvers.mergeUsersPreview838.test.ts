@@ -131,7 +131,8 @@ describe('#838 collision privacy and merge consequences', () => {
     const input = { source: f.source.id, target: f.target.id, consentProof: f.proof };
     const result = await preview(input, f.ctx);
     expect(result.credentialEffects).toMatchObject({ signIns: 1, apiKeys: 1 });
-    expect(result.credentialsLost).toEqual(expect.arrayContaining(['signIns', 'apiKeys']));
+    // The source's email is overwritten by the target's (plan.credentialsLost), then the two effects this fixture seeds.
+    expect(result.credentialsLost).toEqual(['email', 'signIns', 'apiKeys']);
     await orgMutations.mergeUsers({}, { input }, f.ctx);
     expect(await db.signIn.count({ where: { userId: f.source.id, endedAt: null } })).toBe(0);
     expect(await db.userApiKey.count({ where: { userId: f.source.id, revokedAt: null } })).toBe(0);

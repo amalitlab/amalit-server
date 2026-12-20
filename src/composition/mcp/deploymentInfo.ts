@@ -147,7 +147,7 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // `teamAttentionSwitchoverPreview` and the `confirmTeamAttentionSwitchover`
 // mutation are gone, and with them the `hadron_team_attention*` MCP tools
 // (already wire-disabled by #3082). A router still polling must move to the
-// wake path (`dueWakes` / the CLI's `hadron team wakes`); the explicit
+// wake path (`dueWakes` / the CLI's `amalit team wakes`); the explicit
 // `markOwnTeamChatRead` mark and every wake/mark/resume rule it shared a module
 // with are unchanged.
 //
@@ -644,7 +644,16 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // an ask for instructions (`isRunnable: true`, or a role in an instruction family: every type but chat-message), the memory-class SYSTEM default, access, deleted rows and
 // comments. `findObjects` applies no node-type default (it is scoped by `objectType`), so it now also returns `system` and `chat-message` objects. The task matcher names no
 // node type. No migration.
-// 0.109.0 — ANSWER CHANGE (GraphQL and MCP) (#7269, cor:aut:040, QRC = A): at the five passkey-confirmed doors of 0.100.0 (`createUserApiKey`,
+// 0.109.0 — BEHAVIOR CHANGE (GraphQL) (#7258, cor:dmo:060:08): `updateMemoryShareRole` takes `role` optionally. Left out (or null), the stored
+// role is kept, as a left-out `endsAt` keeps the end time, so an end-time-only change cannot overwrite a role another write set in between. A call
+// with neither `role` nor `endsAt` is refused BAD_USER_INPUT and nothing is written (`endsAt: null` counts as given). Authorization and the
+// not-found answer are unchanged. Required to optional argument, so not a breaking SDL change. No migration.
+// 0.110.0 — ADDITIVE (GraphQL) (#6849, cor:acl:070:01, cor:urn:010:01): `AppSecurityReviewer.urn` and `PiiAccessActor.urn` (a person `hrn:user:<handle>`, a worker
+// `hrn:worker:<root>:<app-slug>:<worker-slug>` built on the slug; null when the account or worker no longer exists, the handle cannot form a URN, the App's URN cannot be
+// composed, or the record is read after the App was deleted or uninstalled; never null because of who reads), and `PiiAccessRecord.reviewers` (a REVIEWERS_CHANGE row's set as
+// `PiiAccessReviewer { id, name, urn, erased }` in the order of `reviewerUserIds`, which stays; the name follows cor:acl:070:01 and is the handle where the reader may not see it;
+// null on every other kind, empty when the new set names nobody). Who may read the record and the reviewers is unchanged. No migration, no MCP change.
+// 0.111.0 — ANSWER CHANGE (GraphQL and MCP) (#7269, cor:aut:040, QRC = A): at the five passkey-confirmed doors of 0.100.0 (`createUserApiKey`,
 // `deleteUser`, `addOrgMember` and `updateOrgMember` with role OWNER, `createUserInvitation` with memberRole OWNER), a caller that can never
 // confirm (a worker session, App key, run or impersonated session) is no longer refused PASSKEY_CONFIRMATION_REQUIRED with no request: it gets
 // PASSKEY_CONFIRMATION_UNAVAILABLE with `extensions.reason` from the closed set IMPERSONATION, RUN, WORKER_SESSION, APP_KEY (one reason, judged in
@@ -652,7 +661,7 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // the code. A person acting as themselves (REQUIRED with a request), a person with no passkey (REGISTRATION_REQUIRED), the cooling-off answer,
 // a caller with no user id and none of the four kinds (it keeps REQUIRED with no request; a run or an App key with no user id is one of the four), and both switches off are unchanged. `createUserApiKey` still refuses an impersonated session FORBIDDEN, before the gate.
 // No migration, no SDL shape change (descriptions only).
-export const HADRON_SERVER_VERSION = '0.109.0';
+export const HADRON_SERVER_VERSION = '0.111.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
@@ -736,13 +745,15 @@ export interface DeploymentInfo {
 }
 
 /** #5961: a full git commit SHA, the only shape `buildCommit` ever returns. */
-const COMMIT_SHA = /^[0-9a-f]{40}$/;
+const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/;
 
 /**
  * #5961 (cor:api:020:01) — the commit the running image was built from, or null when the build recorded none (a local
  * checkout, a test run) or recorded anything but 40 lowercase hex: a short SHA, padding, upper case or any other text
  * is never echoed, so a misconfigured build argument cannot put arbitrary text on the surface. The value comes from the
  * `HADRON_COMMIT_SHA` build argument, which the Dockerfile keeps in the image environment; nothing else is a source.
+ * It is trusted deployment metadata: this function checks only its shape, never where it came from, so whoever sets
+ * the build argument (or the process environment) decides which SHA is reported.
  *
  * It is NOT part of {@link getDeploymentInfo}: only a signed-in caller may read it (Holger, QCE answer B: any user or
  * key; anonymous gets null), so each surface asks for it after its own authentication check. The env is read per call
@@ -750,7 +761,7 @@ const COMMIT_SHA = /^[0-9a-f]{40}$/;
  */
 export function buildCommit(): string | null {
   const raw = process.env.HADRON_COMMIT_SHA;
-  return raw !== undefined && COMMIT_SHA.test(raw) ? raw : null;
+  return raw !== undefined && COMMIT_SHA_PATTERN.test(raw) ? raw : null;
 }
 
 /**

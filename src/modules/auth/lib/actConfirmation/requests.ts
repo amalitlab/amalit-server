@@ -11,7 +11,7 @@
  * before its first write. Without a completion in the context that stages a request and returns the coded refusal
  * PASSKEY_CONFIRMATION_REQUIRED with the request's id and ceremony link; the door returns it from the transaction (so the
  * staged row commits) and throws it after the commit ({@link deliverConfirmationRefusal}). The act happens only when the
- * requester completes the server-hosted page (`ceremony.ts`), which runs the same door again with a completion in the
+ * requester completes the server-hosted page (`api/actConfirmationCeremony.ts`), which runs the same door again with a completion in the
  * context: the gate then consumes the request and its ceremony in the door's transaction, so the act and the consumption
  * commit together or not at all, after every gate of the door has been judged again.
  *
@@ -78,7 +78,7 @@ export function passkeyRegistrationRequired(): GraphQLError {
 }
 
 /**
- * Set ONLY by the completion (`ceremony.ts`), on a context it builds for the requester. The GraphQL and MCP context builders
+ * Set ONLY by the completion (`api/actConfirmationCeremony.ts`), on a context it builds for the requester. The GraphQL and MCP context builders
  * never set it, so no request reaches a door with one.
  */
 export interface ActConfirmationCompletion {

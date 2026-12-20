@@ -20,7 +20,8 @@
  * shared by several operations (an HTTP batch) records the first of them only.
  */
 import { GraphQLError } from 'graphql';
-import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
+import type { PrismaClient } from '../../../../../generated/prisma/index.js';
+import { diagnosticErrorClass } from '../../../lib/diagnosticErrorClass.js';
 import { appKeyCaller } from '../../../../auth/lib/auth/appKeyCaller.js';
 import { hostKeyDoorRecorded, inHostKeyUseOperation } from '../../../../../shared/lib/requestHostKeyUse.js';
 import { countListOrOne, recordedCallByKey } from '../../../lib/keyCallUse.js';
@@ -69,29 +70,6 @@ export async function signingFieldReadCall<T>(ctx: Context, fn: () => Promise<T>
   } catch (e) {
     parked.failure = e;
     throw e;
-  }
-}
-
-/** The classes the settlement diagnostic may name. A fixed list: an error's own `name`, `code` or constructor is never read. */
-const DIAGNOSTIC_ERROR_CLASSES = [
-  ['PrismaClientKnownRequestError', Prisma.PrismaClientKnownRequestError],
-  ['PrismaClientUnknownRequestError', Prisma.PrismaClientUnknownRequestError],
-  ['PrismaClientValidationError', Prisma.PrismaClientValidationError],
-  ['PrismaClientInitializationError', Prisma.PrismaClientInitializationError],
-  ['PrismaClientRustPanicError', Prisma.PrismaClientRustPanicError],
-  ['TypeError', TypeError],
-  ['RangeError', RangeError],
-  ['ReferenceError', ReferenceError],
-  ['SyntaxError', SyntaxError],
-  ['Error', Error],
-] as const;
-
-function diagnosticErrorClass(thrown: unknown): string {
-  // `instanceof` reads the prototype, which a hostile value (a revoked Proxy) makes throw: the diagnostic must never fail the settlement (#7002).
-  try {
-    return DIAGNOSTIC_ERROR_CLASSES.find(([, type]) => thrown instanceof type)?.[0] ?? 'NonError';
-  } catch {
-    return 'NonError';
   }
 }
 

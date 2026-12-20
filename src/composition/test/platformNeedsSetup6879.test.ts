@@ -46,8 +46,9 @@ describe("the test setup fills platform's slot runTools", () => {
     const resets = await import('../../modules/team/lib/contextReset/contextReset.js');
     const launch = await import('../../modules/team/lib/hostOperations/launch.js');
     const templates = await import('../../modules/team/lib/tickers/agentTickerTemplates.js');
-    const ticker = await import('../../modules/team/api/graphql/schema/resolvers.ticker.js');
-    const teamRole = await import('../../modules/team/api/graphql/schema/resolvers.teamRole.js');
+    const tickerLock = await import('../../modules/team/lib/tickers/appTickerLock.js');
+    const reasonViews = await import('../../modules/team/lib/tickers/reasonViews.js');
+    const roleAffinity = await import('../../modules/team/lib/roleRepoAffinity.js');
     const terminal = await import('../../modules/team/lib/workerTerminal.js');
     for (const slot of ['stopSignals', 'workerResets', 'launchGrants', 'generatedTickers', 'roleRepoAffinity', 'workerTerminal'] as const) {
       expect(platformNeeds.providers()[slot], slot).toEqual(['team']);
@@ -64,14 +65,14 @@ describe("the test setup fills platform's slot runTools", () => {
       loadLiveGrant: launch.loadLiveGrant, sameHold: launch.sameHold, consumeGrant: launch.consumeGrant, failOperation: launch.failOperation,
     });
     same(await platformNeeds.use('generatedTickers')(), {
-      lockAppTickers: ticker.lockAppTickers, lockAgentTemplates: templates.lockAgentTemplates,
+      lockAppTickers: tickerLock.lockAppTickers, lockAgentTemplates: templates.lockAgentTemplates,
       planGeneratedTickers: templates.planGeneratedTickers, instantiateAgentTickerTemplates: templates.instantiateAgentTickerTemplates,
       endGeneratedTickersForWorker: templates.endGeneratedTickersForWorker,
-      enumReasons: ticker.enumReasons, alarmReasonsOf: ticker.alarmReasonsOf,
+      enumReasons: reasonViews.enumReasons, alarmReasonsOf: reasonViews.alarmReasonsOf,
       GeneratedTickerLimitError: templates.GeneratedTickerLimitError, GeneratedAgentNotInstalledError: templates.GeneratedAgentNotInstalledError,
       GeneratedTickerNameTakenError: templates.GeneratedTickerNameTakenError, GeneratedNameTooLongError: templates.GeneratedNameTooLongError,
     });
-    same(await platformNeeds.use('roleRepoAffinity')(), { loadAppRepoAffinity: teamRole.loadAppRepoAffinity });
+    same(await platformNeeds.use('roleRepoAffinity')(), { loadAppRepoAffinity: roleAffinity.loadAppRepoAffinity });
     const { workerTerminalView } = await platformNeeds.use('workerTerminal')();
     const stored = { host: { id: 'h1', label: 'host one' }, status: 'idle', prompt: 'empty', reason: null, lastTurnAt: null, checkedAt: '2026-12-17T09:01:00.000Z', reportedAt: '2026-12-17T09:01:05.000Z' };
     expect(workerTerminalView(stored)).toEqual(terminal.workerTerminalView(stored as never));

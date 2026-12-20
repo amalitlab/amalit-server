@@ -24,21 +24,24 @@ const SHELL = ceremonyShell({ title: 'Confirm with your passkey', scriptSrc: `${
   extraCss: '#once{display:block;overflow-wrap:anywhere;word-break:break-all;user-select:all}',
   body: '<h1 id="title" tabindex="-1">Confirm with your passkey</h1><p>Confirm it is you with your passkey to see what you asked to do. Nothing happens until you approve it.</p><noscript>This page needs JavaScript to use your passkey.</noscript><button id="start">Use passkey</button><div id="review" hidden></div><div id="result" hidden></div><p id="status" role="status" aria-live="polite"></p>' });
 
-/** The page's codes and its words for them; any other refusal reads as the generic line. */
+/**
+ * The page's codes and its words for them; any other refusal reads as the generic line. A time the page cannot read (an
+ * unparsable `windowEndsAt`) falls back to the code's generic line, never a thrown RangeError (#7240).
+ */
 const SCRIPT = `(()=>{
 const $=id=>document.getElementById(id),status=$('status'),review=$('review'),result=$('result'),start=$('start');
 const id=location.pathname.split('/').filter(Boolean).pop();
 const b64=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');
 const bytes=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
-const when=iso=>new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'long'}).format(new Date(iso));
-const messages={PASSKEY_COOLING_OFF:'This passkey was added recently and is still in its waiting period. Nothing was changed. Approve again once the waiting period ends.',ACT_CONFIRMATION_EXPIRED:'This request expired. Ask again where you started.',ACT_CONFIRMATION_STALE:'Something changed since you asked. Ask again where you started.',SOLE_ORG_OWNER:'You are the only owner of an organization. Make someone else an owner first, then ask again.',CONFLICT:'This can no longer be done as asked. Ask again where you started.',FORBIDDEN:'You can no longer do this.',NOT_FOUND:'This can no longer be done as asked. Ask again where you started.'};
-const terminal=e=>['ACT_CONFIRMATION_EXPIRED','ACT_CONFIRMATION_STALE','SOLE_ORG_OWNER','CONFLICT','NOT_FOUND'].includes(e.code);
+const when=iso=>{const d=new Date(iso);return isNaN(d.getTime())?null:new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'long'}).format(d);};
+const messages={PASSKEY_COOLING_OFF:'This passkey was added recently and is still in its waiting period. Nothing was changed. Approve again once the waiting period ends.',ACT_CONFIRMATION_EXPIRED:'This request expired. Ask again where you started.',ACT_CONFIRMATION_STALE:'Something changed since you asked. Ask again where you started.',SOLE_ORG_OWNER:'You are the only owner of an organization. Make someone else an owner first, then ask again.',CONFLICT:'This can no longer be done as asked. Ask again where you started.',FORBIDDEN:'You can no longer do this.',ACT_CONFIRMATION_REFUSED:'This could not be confirmed. Start again from the link.',NOT_FOUND:'This can no longer be done as asked. Ask again where you started.'};
+const terminal=e=>['ACT_CONFIRMATION_EXPIRED','ACT_CONFIRMATION_STALE','ACT_CONFIRMATION_REFUSED','SOLE_ORG_OWNER','CONFLICT','NOT_FOUND'].includes(e.code);
 const cancelled=e=>e.name==='NotAllowedError'||e.name==='AbortError';
 const coolingOff=e=>'This passkey was added recently and is still in its waiting period, which ends '+when(e.windowEndsAt)+'. Nothing was changed. Approve again after that; if this request has expired by then, ask again where you started.';
-const errorText=e=>cancelled(e)?'The passkey step was cancelled or did not complete. Try again when you are ready.':e.code==='PASSKEY_COOLING_OFF'&&e.windowEndsAt?coolingOff(e):messages[e.code]||'This could not be confirmed. Try again, or ask again where you started.';
+const errorText=e=>cancelled(e)?'The passkey step was cancelled or did not complete. Try again when you are ready.':e.code==='PASSKEY_COOLING_OFF'&&when(e.windowEndsAt)?coolingOff(e):messages[e.code]||'This could not be confirmed. Try again, or ask again where you started.';
 const post=async(p,body)=>{
  const r=await fetch('${PATH}/'+encodeURIComponent(id)+'/'+p,{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(body||{})});
- const out=await r.json();if(!r.ok){const e=new Error('Refused');e.code=out.code;e.windowEndsAt=out.windowEndsAt;throw e;}return out;
+ const out=await r.json();if(!r.ok){const e=new Error('Refused');e.code=out.code;e.windowEndsAt=out.windowEndsAt;e.status=r.status;throw e;}return out;
 };
 const assert=async opt=>{
  const c=await navigator.credentials.get({publicKey:{challenge:bytes(opt.challenge),rpId:opt.rpId,userVerification:'required',timeout:120000}});
@@ -59,11 +62,12 @@ start.onclick=async()=>{
   if(out.outcome==='ended'){start.hidden=true;status.textContent=endedText(out.state);return;}
   start.hidden=true;review.hidden=false;review.replaceChildren();review.tabIndex=-1;
   const h=document.createElement('h2');h.textContent='Review before you approve';review.append(h);
+  if(out.summary.note){const n=document.createElement('p');n.textContent=out.summary.note;review.append(n);}
   const dl=document.createElement('dl');
   const row=(label,value)=>{const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dd.textContent=String(value);dl.append(dt,dd);};
   row('You asked to',out.summary.change);
   for(const [label,value] of out.summary.details)row(label,value);
-  row('Request expires',when(out.summary.expiresAt));
+  const expires=when(out.summary.expiresAt);if(expires)row('Request expires',expires);
   review.append(dl);
   if(out.summary.act==='ACCOUNT_DELETE'){const w=document.createElement('p');w.textContent='Deleting an account cannot be undone.';review.append(w);}
   const approve=document.createElement('button');approve.textContent='Approve with my passkey';review.append(approve);review.focus();
@@ -76,7 +80,7 @@ start.onclick=async()=>{
     status.textContent=out.summary.done||(done.act==='ACCOUNT_DELETE'?'The account was deleted.':'Done.');$('title').focus();
    }catch(e){status.textContent=errorText(e);approve.disabled=terminal(e);}
   };
- }catch(e){status.textContent=cancelled(e)?errorText(e):'The request is unavailable, or the passkey proof did not succeed.';start.disabled=false;}
+ }catch(e){status.textContent=cancelled(e)?errorText(e):'The request is unavailable, or the passkey proof did not succeed.'+(e.status===403?' If this is not your request, close this page.':'');start.disabled=false;}
 };
 })();`;
 
@@ -111,7 +115,10 @@ export function mountActConfirmationRoutes(app: Express) {
       }
       res.json(await completeAct(db, a));
     } catch (e) {
-      if (e instanceof ActConfirmationRefused) { res.status(403).json({ code: 'FORBIDDEN' }); return; }
+      // The uniform refusal (wrong person, another browser's nonce, a consumed request or ceremony). At the completion it has
+      // its own code, so the page can say "start again from the link" rather than the door's own FORBIDDEN, which is only
+      // ever reached after the requester's passkey verified (#7240). Before the completion it stays FORBIDDEN.
+      if (e instanceof ActConfirmationRefused) { res.status(403).json({ code: operation === 'complete' ? 'ACT_CONFIRMATION_REFUSED' : 'FORBIDDEN' }); return; }
       // A door's own typed refusal (expired, stale, cooling-off, the sole-owner block, a role gate): its code only, never its text.
       if (e instanceof GraphQLError && typeof e.extensions.code === 'string' && e.extensions.code !== 'INTERNAL_SERVER_ERROR') {
         // Cooling-off also says when the window ends: it is the requester's own passkey, proved on this page.

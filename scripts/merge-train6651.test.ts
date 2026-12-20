@@ -10,7 +10,7 @@
  * - a PR whose only hold code is MERGEABILITY_UNKNOWN (GitHub still computing) is read again, a bounded number of times,
  *   before it is dropped; no other code is read again, DATA_UNAVAILABLE included (its failed reads were already retried
  *   inside `list`, by `retryingReads`, and it also covers holds a new read does not clear, such as the file cap);
- * - the head is compared again after the last read: a head that moved during the wait drops the PR as HEAD_MOVED;
+ * - the head is compared again after the last read, and on the first (#7215): a head that moved drops the PR as HEAD_MOVED;
  * - a PR that is really held is still dropped; nothing becomes eligible by default.
  *
  * Real `git` against a throwaway origin (as merge-train5904.test.ts does); `gh` and the readiness check are scripted, and
@@ -42,6 +42,12 @@ function git(dir: string, ...args: string[]): string {
   return r.stdout.trim();
 }
 
+/** #7215: a fixture command that fails loudly, so a broken `git init` or `clone` is not read as a test result. */
+function must(args: string[]): void {
+  const r = spawnSync('git', args, { encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
+}
+
 let root: string;
 beforeEach(() => {
   for (const dir of [tmpdir(), homedir()]) {
@@ -65,8 +71,8 @@ function fixture(): Fixture {
   const clone = join(root, 'clone');
   const tmp = join(root, 't');
   mkdirSync(tmp);
-  spawnSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
-  spawnSync('git', ['init', '-q', '-b', 'main', seed]);
+  must(['init', '-q', '--bare', '-b', 'main', origin]);
+  must(['init', '-q', '-b', 'main', seed]);
   writeFileSync(join(seed, 'a.txt'), 'one\n');
   git(seed, 'add', '.'); git(seed, 'commit', '-q', '-m', 'base');
   const base = git(seed, 'rev-parse', 'HEAD');
@@ -80,7 +86,7 @@ function fixture(): Fixture {
     heads[n] = git(seed, 'rev-parse', 'HEAD');
     git(seed, 'push', '-q', 'origin', `HEAD:refs/pull/${n}/head`);
   }
-  spawnSync('git', ['clone', '-q', origin, clone]);
+  must(['clone', '-q', origin, clone]);
   return { clone, tmp, heads };
 }
 
@@ -164,7 +170,7 @@ describe('#6651 MERGEABILITY_UNKNOWN alone is read again, a bounded number of ti
     expect(out.merged).toEqual([]);
     expect(drop).toMatchObject({ number: 1, reason: 'NOT_READY' });
     expect(drop!.detail).toContain(`MERGEABILITY_UNKNOWN: ${UNKNOWN.detail}`);
-    expect(drop!.detail).toContain(`${train.MERGEABILITY_REREADS} re-read`);
+    expect(drop!.detail).toContain(`after ${train.MERGEABILITY_REREADS} re-reads, first read MERGEABILITY_UNKNOWN, ${train.MERGEABILITY_REREAD_WAIT_MS / 1000} s apart`);
     expect(checkReady).toHaveBeenCalledTimes(1 + train.MERGEABILITY_REREADS);
     expect(wait).toHaveBeenCalledTimes(train.MERGEABILITY_REREADS);
   });
@@ -175,6 +181,14 @@ describe('#6651 MERGEABILITY_UNKNOWN alone is read again, a bounded number of ti
     expect(drop).toMatchObject({ number: 1, reason: 'NOT_READY' });
     expect(drop!.detail).toContain(`NOT_CLEAN: ${NOT_CLEAN.detail}`);
     expect(checkReady).toHaveBeenCalledTimes(2);
+  });
+
+  it('#7215: the suffix says the first read gave MERGEABILITY_UNKNOWN, so a different last hold is not read as a mergeability hold; one re-read is singular', () => {
+    const fx = fixture();
+    const { drop } = buildWith(fx, (f) => [held(f.heads[1], UNKNOWN), held(f.heads[1], NOT_CLEAN)]);
+    expect(drop!.detail).toContain(`NOT_CLEAN: ${NOT_CLEAN.detail}`);
+    expect(drop!.detail).toContain(`after 1 re-read, first read MERGEABILITY_UNKNOWN, ${train.MERGEABILITY_REREAD_WAIT_MS / 1000} s apart`);
+    expect(drop!.detail).not.toMatch(/re-reads?[^(]*of mergeability/);
   });
 
   it('a readiness check that fails on a re-read drops the PR as readiness unavailable', () => {
@@ -226,6 +240,38 @@ describe('#6651 the head is compared after the last read', () => {
     expect(checkReady).toHaveBeenCalledTimes(2);
   });
 
+  it('#7215: a head that differs on the FIRST read drops HEAD_MOVED at once, whatever the hold, with no wait', () => {
+    const fx = fixture();
+    const moved = 'd'.repeat(40);
+    for (const row of [held(moved, UNKNOWN), held(moved, NOT_CLEAN), eligible(moved)]) {
+      const { out, drop, checkReady, wait } = buildWith(fx, () => [row]);
+      expect(out.merged).toEqual([]);
+      expect(drop).toMatchObject({ number: 1, reason: 'HEAD_MOVED' });
+      expect(drop!.detail).toContain('dddddddd');
+      expect(drop!.detail).not.toContain('after the wait');
+      expect(checkReady).toHaveBeenCalledTimes(1);
+      expect(wait).not.toHaveBeenCalled();
+    }
+  });
+
+  it('#7215: a row with no head on the FIRST read is judged by its hold, not as a moved head', () => {
+    const fx = fixture();
+    const noHead = { status: 'HELD', head: undefined, reasons: [NOT_CLEAN] } as unknown as Row;
+    const { drop, wait } = buildWith(fx, () => [noHead]);
+    expect(drop).toMatchObject({ number: 1, reason: 'NOT_READY' });
+    expect(drop!.detail).toContain(`NOT_CLEAN: ${NOT_CLEAN.detail}`);
+    expect(wait).not.toHaveBeenCalled();
+  });
+
+  it('#7215: a row with no head AFTER a re-read is HEAD_MOVED, and the line says it was after the wait', () => {
+    const fx = fixture();
+    const noHead = { status: 'HELD', head: undefined, reasons: [NOT_CLEAN] } as unknown as Row;
+    const { drop } = buildWith(fx, (f) => [held(f.heads[1], UNKNOWN), noHead]);
+    expect(drop).toMatchObject({ number: 1, reason: 'HEAD_MOVED' });
+    expect(drop!.detail).toContain('after the wait');
+    expect(drop!.detail).toContain('after 1 re-read, first read MERGEABILITY_UNKNOWN');
+  });
+
   it('the rest of the batch continues after a drop', () => {
     const fx = fixture();
     const answers: Record<number, Row[]> = { 1: [held(fx.heads[1], NOT_CLEAN)], 2: [held(fx.heads[2], UNKNOWN), eligible(fx.heads[2])] };
@@ -234,5 +280,64 @@ describe('#6651 the head is compared after the last read', () => {
     const out = train.build(runner(fx), { repo: REPO, repoDir: fx.clone, tmpdir: fx.tmp, prs: [1, 2].map((n) => train.parsePrSpec(String(n))), operator: 'test', checkReady, wait: vi.fn() });
     expect(out.merged.map((m: { number: number }) => m.number)).toEqual([2]);
     expect(out.dropped).toEqual([expect.objectContaining({ number: 1, reason: 'NOT_READY', detail: expect.stringContaining('NOT_CLEAN') })]);
+  });
+});
+
+describe('#7215 the re-read path through the real `list`', () => {
+  /** `gh` serves PR 1's `mergeable_state` from `states` in turn (the last repeats); `hadron` answers a ready PR at its head. */
+  function realListRun(fx: Fixture, states: string[], head: () => string) {
+    const gitRunner = runner(fx);
+    let i = 0;
+    const ok = (value: unknown) => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
+    const url = `https://github.com/${REPO}/pull/1`;
+    return (cmd: string, args: string[]) => {
+      if (cmd === 'git') return gitRunner(cmd, args);
+      if (cmd === 'gh') {
+        if (args[1]?.includes('/files?') || args[1]?.includes('/comments?')) return { code: 0, stdout: '', stderr: '' };
+        if (args[1]?.endsWith('/pulls/1')) {
+          return args.includes('{label: .head.label, head: .head.sha}')
+            ? ok({ label: 'example:pr-1', head: fx.heads[1] })
+            : ok({ draft: false, head: head(), ref: 'pr-1', state: states[Math.min(i++, states.length - 1)], prState: 'open' });
+        }
+      }
+      if (cmd === 'hadron' && args[1] === 'task' && args[2] === 'list') {
+        const tasks = args.includes('--parent')
+          ? [{ id: 'c', handle: 'C', parentTaskId: 'b', status: 'STARTED', assignee: { id: 'owner' }, properties: {} }]
+          : [{ id: 'b', handle: 'B', parentTaskId: 'root', status: 'STARTED', properties: {} }, { id: 'm', handle: 'M', parentTaskId: 'c', status: 'PENDING', createdBy: { id: 'owner' }, assignee: { name: 'test' }, properties: {} }];
+        return ok({ tasks, hasMore: false });
+      }
+      if (cmd === 'hadron' && args[1] === 'events') {
+        const type = args[args.indexOf('--type') + 1];
+        return ok({ events: type === 'pr.frozen' ? (args[args.indexOf('--task') + 1] === 'b' ? [{ payload: { head: fx.heads[1], pullRequest: url } }] : []) : [{ type: 'pr.ready', payload: { head: fx.heads[1] } }], hasMore: false });
+      }
+      if (cmd === 'hadron' && args[1] === 'pr') return ok({ ready: true, slots: [] });
+      throw new Error(`unexpected command ${cmd} ${args.join(' ')}`);
+    };
+  }
+  const options = (fx: Fixture, wait: () => void) => ({ repo: REPO, repoDir: fx.clone, tmpdir: fx.tmp, prs: [train.parsePrSpec('1')], operator: 'test', wait });
+
+  it('mergeable_state unknown, then clean: the PR is read again once and merged', () => {
+    const fx = fixture();
+    const wait = vi.fn();
+    const out = train.build(realListRun(fx, ['unknown', 'clean'], () => fx.heads[1]), options(fx, wait));
+    expect(out.dropped).toEqual([]);
+    expect(out.merged.map((m: { number: number }) => m.number)).toEqual([1]);
+    expect(wait).toHaveBeenCalledTimes(1);
+  });
+
+  it('mergeable_state unknown, then dirty: dropped NOT_READY naming CONFLICTING and the first read', () => {
+    const fx = fixture();
+    const wait = vi.fn();
+    const out = train.build(realListRun(fx, ['unknown', 'dirty'], () => fx.heads[1]), options(fx, wait));
+    expect(out.dropped).toEqual([expect.objectContaining({ number: 1, reason: 'NOT_READY', detail: expect.stringContaining('CONFLICTING') })]);
+    expect(out.dropped[0].detail).toContain('after 1 re-read, first read MERGEABILITY_UNKNOWN');
+  });
+
+  it('a head that already moved on the first read: dropped HEAD_MOVED, not NOT_READY, and never waited for', () => {
+    const fx = fixture();
+    const wait = vi.fn();
+    const out = train.build(realListRun(fx, ['unknown'], () => 'c'.repeat(40)), options(fx, wait));
+    expect(out.dropped).toEqual([expect.objectContaining({ number: 1, reason: 'HEAD_MOVED' })]);
+    expect(wait).not.toHaveBeenCalled();
   });
 });

@@ -15,7 +15,7 @@ import type { Context } from '../../../../core/api/graphql/schema/resolvers.help
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { mayStillDriveWorkerApp, lapsedResumeDecision, tryResumeOwnLapsedSessionInTx, type ResumeRefusalReason } from '../../../../platform/lib/ownWorkerSessions.js';
 import { ownsSession, appPrincipalMayWriteSession } from '../../../../platform/lib/sessionOwnership.js';
-import { isSessionLive, loadLastEventBySession } from '../../../../platform/lib/sessionActivity.js';
+import { isSessionLiveNow } from '../../../../platform/lib/sessionActivity.js';
 import { loadApp, taskError, type TaskApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
@@ -121,8 +121,7 @@ export async function ownBatchSession(ctx: Context, expectedAppId?: string, lock
   if (lock) {
     if (ctx.userId && initial.appId) await ctx.db.$queryRaw`SELECT user_id FROM app_members WHERE app_id = ${initial.appId} AND user_id = ${ctx.userId} FOR SHARE`;
     if (resume === 'in-tx' && !initial.endedAt) {
-      const before = await loadLastEventBySession(ctx.db as never, [initial.id]);
-      if (!isSessionLive(initial, before.get(initial.id), new Date())) {
+      if (!(await isSessionLiveNow(ctx.db as never, initial, new Date()))) {
         const refused = await tryResumeOwnLapsedSessionInTx(ctx, ctx.db as unknown as Prisma.TransactionClient, initial.id);
         if (refused) throw batchNotLive(refused);
       }
@@ -131,7 +130,9 @@ export async function ownBatchSession(ctx: Context, expectedAppId?: string, lock
     if (initial.workerId) await ctx.db.$queryRaw`SELECT id FROM workers WHERE id = ${initial.workerId} FOR SHARE`;
     await ctx.db.$queryRaw`SELECT id FROM sessions WHERE id = ${initial.id} FOR SHARE`;
   }
-  const session = await ctx.db.session.findUnique({ where: { id: initial.id } });
+  // #7318: without the lock pass nothing ran since `initial` was read, so a second read would return the same row; the
+  // lock pass re-reads it under its locks (an end or rebind that won the race is seen there).
+  const session = lock ? await ctx.db.session.findUnique({ where: { id: initial.id } }) : initial;
   if (!session || session.deletedAt || !ownsSession(ctx, session)) throw taskError('SESSION_NOT_FOUND', 'Session not found.');
   if (session.appId !== initial.appId || session.workerId !== initial.workerId) throw taskError('SESSION_NOT_LIVE', 'Session binding changed.');
   if (!ctx.userId) {
@@ -140,8 +141,7 @@ export async function ownBatchSession(ctx: Context, expectedAppId?: string, lock
       throw taskError('SESSION_NOT_FOUND', 'Session not found.');
     }
   }
-  const events = await loadLastEventBySession(ctx.db as never, [session.id]);
-  if (!isSessionLive(session, events.get(session.id), new Date())) {
+  if (!(await isSessionLiveNow(ctx.db as never, session, new Date()))) {
     // 'check' names why the read would not resume it; every other call keeps the plain refusal it always had.
     if (resume !== 'check') throw taskError('SESSION_NOT_LIVE', 'Session is not live.');
     const decision = await lapsedResumeDecision(ctx, session.id);

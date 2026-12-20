@@ -317,6 +317,9 @@ describe('#5779: an App key, with a branch-only claimant', () => {
     // #5891 (FIT condition c): hadron_get_node reads a node inside a branch grant (#5412 section 5), so a claimant read
     // only through a branch counts as read on this door (cor:api:140:03: the door's own predicate for one memory).
     'MCP hadron_get_node',
+    // #7037 (cor:api:040:03): nodeBatch(memory:, locPrefix:) restricts a branch-only memory to its branch, as the single
+    // read does, so a claimant read only through a branch counts as read on this door too.
+    'GraphQL nodeBatch(memory:, locPrefix:)',
   ];
 
   beforeEach(async () => {

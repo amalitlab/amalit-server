@@ -527,7 +527,7 @@ describe('single-node restore', () => {
     await expect(M.restoreNode({}, { nodeRef: n.id }, ctx())).rejects.toMatchObject({ extensions: { code: 'ROLE_GOVERNED' } });
     const refusal = await M.restoreNode({}, { nodeRef: n.id }, ctx()).catch((error: any) => error);
     expect(refusal.message).toMatch(/generic restore cannot restore it/);
-    expect(refusal.message).not.toMatch(/update|revision|hadron node/);
+    expect(refusal.message).not.toMatch(/update|revision|amalit node/);
     expect(refusal.extensions).toMatchObject({ code: 'ROLE_GOVERNED', door: null, mcpDoor: null, op: 'restore' });
     expect((await db.node.findUniqueOrThrow({ where: { id: n.id } })).deletedAt).toEqual(n.deletedAt);
     expect(publishNodeWritten).not.toHaveBeenCalled();

@@ -6,7 +6,7 @@
  *
  * One pin per gate acceptance line (the spec check's red-first list and the gate's amendments), numbered as there.
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
@@ -15,7 +15,9 @@ import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../test/softPa
 import { createUserApiKeyDoor } from './graphql/schema/createUserApiKey.js';
 import { orgMutations } from './graphql/schema/resolvers.mutation.org.js';
 import { mintUserApiKey } from '../middleware/auth.js';
-import { createCeremony } from '../lib/passkeys/ceremony.js';
+import { createCeremony, newCeremonyId, verifyCeremonyAssertion } from '../lib/passkeys/ceremony.js';
+import { mountOAuthRoutes } from '../auth/oauth.js';
+import { createSignIn } from '../auth/signIn.js';
 import type { AuthRequest } from '../lib/auth/authRequest.js';
 
 const RP = 'localhost', ORIGIN = 'http://localhost:4000';
@@ -35,7 +37,7 @@ async function prove(requestId: string, key = holgerKey, nonce = 'browser-nonce-
   return c.proveAct(db, { requestId, ceremonyId: open.ceremonyId, browserNonceHash: hash(nonce), credentialId: key.credentialId,
     assertion: key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(open.challenge, 'base64url'), origin: ORIGIN, rpId: RP }) });
 }
-type Proved = { outcome: 'confirm'; nonce: string; ceremonyId: string; challenge: string; summary: { act: string; change: string; done: string; details: Array<[string, string]> } };
+type Proved = { outcome: 'confirm'; nonce: string; ceremonyId: string; challenge: string; summary: { act: string; change: string; done: string; note?: string | null; details: Array<[string, string]> } };
 async function proved(requestId: string, key = holgerKey) {
   const p = await prove(requestId, key);
   expect(p.outcome).toBe('confirm');
@@ -107,7 +109,7 @@ describe('#6560 (2) account deletion and OWNER grants go through the same page',
     expect((await db.user.findUnique({ where: { id: holger } }))?.deletedAt).toBeNull();
     const p = await proved(id);
     expect(p.summary.change).toMatch(/^Delete your own account \(@holger-/);
-    expect(p.summary.done).toMatch(/^Your account \(@holger-.*\) was deleted\.$/);
+    expect(p.summary.done).toMatch(/^Your account \(@holger-.*\) was deleted\. You are signed out everywhere\.$/);
     expect(await complete(id, p)).toEqual({ act: 'ACCOUNT_DELETE' });
     expect((await db.user.findUnique({ where: { id: holger } }))?.deletedAt).not.toBeNull();
   });
@@ -183,7 +185,7 @@ describe('#6560 (3) a caller that is not the person as themselves is refused, no
   });
 });
 
-describe('#6560 (4) only the requester completes', () => {
+describe('#6560 (4a) only the requester completes', () => {
   it('Ben proves his own passkey on Holger\'s link and learns nothing; his completion is refused', async () => {
     const id = await staged(createUserApiKeyDoor(me(), 'laptop'));
     await expect(prove(id, benKey)).rejects.toThrow();
@@ -194,7 +196,7 @@ describe('#6560 (4) only the requester completes', () => {
   });
 });
 
-describe('#6560 (4) the completion is bound to the requester, the browser and the staging credential', () => {
+describe('#6560 (4b) the completion is bound to the requester, the browser and the staging credential', () => {
   it('refuses a completion from another browser (its nonce), changing nothing', async () => {
     const id = await staged(createUserApiKeyDoor(me(), 'laptop'));
     const p = await proved(id);
@@ -269,9 +271,10 @@ describe('#6560 (6) completion re-judges', () => {
     await db.$executeRaw`UPDATE act_confirmation_requests SET expires_at = (clock_timestamp() AT TIME ZONE 'UTC') - interval '1 second' WHERE id = ${id}`;
     const c = await ceremony();
     const [row] = await db.$queryRaw<Parameters<typeof c.actConfirmChallenge>[0][]>`SELECT * FROM act_confirmation_requests WHERE id = ${id}`;
-    const challenge = c.actConfirmChallenge(row), nonce = 'browser-nonce-expired';
+    // #7240: the challenge binds the completion ceremony's id, so the id is drawn first.
+    const ceremonyId = newCeremonyId(), challenge = c.actConfirmChallenge(row, ceremonyId), nonce = 'browser-nonce-expired';
     const made = await db.$transaction((tx) => createCeremony(tx, { purpose: 'ACT_CONFIRM', browserNonceHash: hash(nonce), ttlSeconds: 600,
-      challengeHash: createHash('sha256').update(challenge).digest('hex') }));
+      challengeHash: createHash('sha256').update(challenge).digest('hex'), id: ceremonyId }));
     const p = { outcome: 'confirm', nonce, ceremonyId: made.id, challenge: challenge.toString('base64url') } as Proved;
     expect((await refusal(complete(id, p))).extensions).toMatchObject({ code: 'ACT_CONFIRMATION_EXPIRED' });
     expect(await requests()).toEqual([{ id, state: 'open' }]);
@@ -353,10 +356,32 @@ describe('#6560 (9) unchanged doors', () => {
     expect(await requests()).toEqual([]);
   });
 
-  it('the OAuth /token exchange\'s mint (mintUserApiKey) is not gated', async () => {
-    const minted = await mintUserApiKey(db, { userId: holger, label: 'OAuth: CLI', createdBy: holger, issuedVia: 'oauth:cli' });
-    expect(minted.rawKey).toMatch(/^hdr_user_/);
-    expect(await requests()).toEqual([]);
+  // #7240: driven through the real POST /oauth/token (oauth.ts, the code exchange), not by calling the mint. What it pins is
+  // a boundary, not a rule of its own: the exchange stays outside the passkey check because that is #6560's scope and
+  // hrn:node:hadronmemory.com:specs:cor:aut:040's Out of Scope (a passkey is never exchanged for a bearer token).
+  it('the OAuth /token code exchange stays outside the passkey check (#6560 scope; cor:aut:040 Out of Scope)', async () => {
+    const { default: express } = await import('express');
+    const { createServer } = await import('node:http');
+    const app = express(); mountOAuthRoutes(app);
+    const server = createServer(app); await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    try {
+      const clientId = `dcr_${'c'.repeat(32)}`, redirect = 'https://client.example.com/callback', resource = 'https://hadron.example/mcp';
+      await db.oAuthClient.create({ data: { clientId, clientName: 'CLI', redirectUris: [redirect] } });
+      const rawCode = randomBytes(32).toString('hex'), verifier = randomBytes(32).toString('base64url');
+      await db.authCode.create({ data: {
+        codeHash: hash(rawCode), clientId, userId: holger, redirectUri: redirect,
+        codeChallenge: createHash('sha256').update(verifier).digest('base64url'), resource: [resource], oauthScopes: ['mcp'],
+        expiresAt: new Date(Date.now() + 600_000), createdBy: holger, signInId: null,
+      } });
+      const { port } = server.address() as { port: number };
+      const res = await fetch(`http://127.0.0.1:${port}/oauth/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ grant_type: 'authorization_code', code: rawCode, client_id: clientId, redirect_uri: redirect,
+          code_verifier: verifier, resource }).toString() });
+      expect(res.status).toBe(200);
+      expect((await res.json() as { access_token: string }).access_token).toMatch(/^hdr_user_/);
+      expect(await db.userApiKey.count({ where: { userId: holger } })).toBe(1);
+      expect(await requests()).toEqual([]);
+    } finally { await new Promise<void>((r) => server.close(() => r())); }
   });
 
   it('updateOrgMember(role: OWNER) on someone already an owner grants nothing new and stages nothing', async () => {
@@ -376,5 +401,148 @@ describe('#6560 retention of ended requests', () => {
     await db.$executeRaw`UPDATE act_confirmation_requests SET state = 'completed', ended_at = (clock_timestamp() AT TIME ZONE 'UTC') - interval '31 days' WHERE id = ${done}`;
     expect(await sweepActConfirmationRequests(db)).toBe(2);
     expect(await requests()).toEqual([{ id: live, state: 'open' }]);
+  });
+});
+
+describe('#7240 (BLIND AT0.14313.1.2 F8) each completion ceremony has its own challenge', () => {
+  it('two proofs in one browser give two challenges; an assertion signed for ceremony A is refused on ceremony B', async () => {
+    const id = await staged(createUserApiKeyDoor(me(), 'laptop'));
+    const a = await proved(id), b = await proved(id);
+    expect(b.challenge).not.toBe(a.challenge);
+    const c = await ceremony();
+    // A's assertion, presented with ceremony B and B's browser nonce: it no longer verifies, because B's challenge binds B.
+    await expect(c.completeAct(db, { requestId: id, ceremonyId: b.ceremonyId, browserNonceHash: hash(b.nonce), credentialId: holgerKey.credentialId,
+      assertion: holgerKey.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(a.challenge, 'base64url'), origin: ORIGIN, rpId: RP }) }))
+      .rejects.toThrow('Confirmation refused.');
+    expect(await db.userApiKey.count()).toBe(0);
+    expect(await requests()).toEqual([{ id, state: 'open' }]);
+    // B's own assertion still completes.
+    await complete(id, b);
+    expect(await db.userApiKey.count()).toBe(1);
+  });
+});
+
+/** A completion as the page would put it in the context: a real assertion over `p`'s challenge, verified outside any transaction. */
+async function completionFor(requestId: string, p: Proved, key = holgerKey) {
+  const c = await db.passkeyCredential.findUniqueOrThrow({ where: { credentialId: new Uint8Array(key.credentialId) } });
+  const challenge = Buffer.from(p.challenge, 'base64url');
+  const { snapshot } = await verifyCeremonyAssertion({
+    assertion: key.assert({ payload: Buffer.alloc(0), rawChallenge: challenge, origin: ORIGIN, rpId: RP }),
+    credential: { passkeyId: c.id, ownerId: c.ownerId, credentialId: Buffer.from(c.credentialId), publicKey: Buffer.from(c.publicKey), counter: c.counter },
+    expectedChallenge: challenge, rpId: RP, origins: [ORIGIN],
+  });
+  return { requestId, ceremonyId: p.ceremonyId, browserNonceHash: hash(p.nonce), verified: snapshot };
+}
+
+describe('#7240 (LOCAL AT0.14313.1.1 F2; SECURITY AT0.14313.1.5 F1-F3) each consumeConfirmation check, on its own', () => {
+  it('the requester: Holger\'s completion in Ben\'s context is refused, and Ben gets no key', async () => {
+    const id = await staged(createUserApiKeyDoor(me(), 'laptop'));
+    const done = await completionFor(id, await proved(id));
+    await expect(createUserApiKeyDoor({ ...me(ben), actConfirmation: done } as AuthRequest, 'laptop')).rejects.toThrow('Confirmation refused.');
+    expect(await db.userApiKey.count()).toBe(0);
+    expect(await requests()).toEqual([{ id, state: 'open' }]);
+  });
+
+  it('the passkey\'s owner: Ben\'s real assertion over Holger\'s completion ceremony, in Holger\'s context, is refused', async () => {
+    // Pins the gate's two owner checks together (the request's requester against the verified passkey's owner, and against
+    // the owner the ceremony decision returns): each backs the other, so only the pair's removal acts. completeAct refuses
+    // this earlier on its own; the gate is driven directly, as a door would be.
+    const id = await staged(createUserApiKeyDoor(me(), 'laptop'));
+    const bens = await completionFor(id, await proved(id), benKey);
+    await expect(createUserApiKeyDoor({ ...me(), actConfirmation: bens } as AuthRequest, 'laptop')).rejects.toThrow('Confirmation refused.');
+    expect(await db.userApiKey.count()).toBe(0);
+    expect(await requests()).toEqual([{ id, state: 'open' }]);
+  });
+
+  it('the act: an API-key request completed through an OWNER-grant door is refused as a mismatch, not answered stale', async () => {
+    const id = await staged(createUserApiKeyDoor(me(), 'laptop'));
+    const done = await completionFor(id, await proved(id));
+    const e = await refusal(orgMutations.addOrgMember(undefined, { orgRef: orgId, userRef: ben, role: 'OWNER' }, { ...me(), actConfirmation: done } as AuthRequest));
+    expect(e.message).toBe('Confirmation refused.');
+    expect(await memberRole(ben)).toBeNull();
+    expect(await requests()).toEqual([{ id, state: 'open' }]);
+  });
+
+  it('the state: a completed request is refused as consumed even past its expiry (never answered expired), and nothing is minted again', async () => {
+    const id = await staged(createUserApiKeyDoor(me(), 'laptop'));
+    await complete(id, await proved(id));
+    // A fresh completion ceremony over the completed row's own challenge (the proof would answer "ended" and mint none).
+    const c = await ceremony();
+    await db.$executeRaw`UPDATE act_confirmation_requests SET expires_at = (clock_timestamp() AT TIME ZONE 'UTC') - interval '1 second' WHERE id = ${id}`;
+    const [row] = await db.$queryRaw<Parameters<typeof c.actConfirmChallenge>[0][]>`SELECT * FROM act_confirmation_requests WHERE id = ${id}`;
+    const ceremonyId = newCeremonyId(), challenge = c.actConfirmChallenge(row, ceremonyId), nonce = 'browser-nonce-completed';
+    await db.$transaction((tx) => createCeremony(tx, { purpose: 'ACT_CONFIRM', browserNonceHash: hash(nonce), ttlSeconds: 600,
+      challengeHash: createHash('sha256').update(challenge).digest('hex'), id: ceremonyId }));
+    const e = await refusal(complete(id, { outcome: 'confirm', nonce, ceremonyId, challenge: challenge.toString('base64url') } as Proved));
+    expect(e.message).toBe('Confirmation refused.');
+    expect(await db.userApiKey.count()).toBe(1);
+  });
+
+  it('the staging sign-in: the gate itself refuses a completion once the sign-in the request was staged under has ended', async () => {
+    // The door's own credential check refuses this first (withAuthorizedTx answers Forbidden), so the gate is called
+    // directly, as the door would call it, to pin its own liveness read.
+    const [pk] = await db.passkeyCredential.findMany({ where: { ownerId: holger } });
+    const si = await db.$transaction((tx) => createSignIn(tx, { userId: holger, method: 'passkey', passkeyId: pk.id }));
+    const id = await staged(createUserApiKeyDoor(me(holger, { signInId: si.id }), 'laptop'));
+    const done = await completionFor(id, await proved(id));
+    await db.$executeRaw`UPDATE sign_ins SET ended_at = (clock_timestamp() AT TIME ZONE 'UTC'), end_reason = 'signed_out' WHERE id = ${si.id}`;
+    const { confirmActOrStage } = await import('../lib/actConfirmation/requests.js');
+    await expect(db.$transaction((tx) => confirmActOrStage(tx, { ...me(holger, { signInId: si.id }), actConfirmation: done } as never, 'API_KEY_MINT',
+      { door: 'createUserApiKey', label: 'laptop' }))).rejects.toThrow('Confirmation refused.');
+    expect(await requests()).toEqual([{ id, state: 'open' }]);
+  });
+});
+
+describe('#7240 (BLIND F13) the three missing cases', () => {
+  it('updateOrgMember(role: OWNER) by a person with no registered passkey is refused PASSKEY_REGISTRATION_REQUIRED, nothing staged', async () => {
+    await db.orgMember.create({ data: { id: generateId(), organizationId: orgId, userId: ben, role: 'ADMIN' } });
+    await db.$executeRaw`UPDATE passkey_credentials SET revoked_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') WHERE owner_id = ${holger}`;
+    const e = await refusal(orgMutations.updateOrgMember(undefined, { orgRef: orgId, userRef: ben, role: 'OWNER' }, me()));
+    expect(e.extensions).toEqual({ code: 'PASSKEY_REGISTRATION_REQUIRED' });
+    expect(await requests()).toEqual([]);
+    expect(await memberRole(ben)).toBe('ADMIN');
+  });
+
+  it('two concurrent completions of one request: exactly one acts', async () => {
+    const id = await staged(createUserApiKeyDoor(me(), 'laptop'));
+    const p = await proved(id);
+    const outcomes = await Promise.allSettled([complete(id, p), complete(id, p)]);
+    expect(outcomes.map((o) => o.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(await db.userApiKey.count()).toBe(1);
+    expect(await requests()).toEqual([{ id, state: 'completed' }]);
+  });
+
+  it('deleteUser of someone else by a non-admin is refused FORBIDDEN, before any staging', async () => {
+    const e = await refusal(orgMutations.deleteUser(undefined, { userRef: ben, reason: 'not mine to delete' }, me()));
+    expect(e.extensions).toMatchObject({ code: 'FORBIDDEN' });
+    expect(e.extensions.requestId).toBeUndefined();
+    expect(await requests()).toEqual([]);
+    expect((await db.user.findUnique({ where: { id: ben } }))?.deletedAt).toBeNull();
+  });
+});
+
+describe('#7240 (UX AT0.14313.1.12 F7, F8) what the page is told before the approval', () => {
+  it('an OWNER grant says what an OWNER can do (cor:dmo:040:03), before the change', async () => {
+    const id = await staged(orgMutations.addOrgMember(undefined, { orgRef: orgId, userRef: ben, role: 'OWNER' }, me()));
+    const { OWNER_NOTE } = await ceremony();
+    expect((await proved(id)).summary).toMatchObject({ note: OWNER_NOTE });
+    expect(OWNER_NOTE).toBe('An OWNER can give the owner role, and demote or remove an owner, as long as one owner remains. Only owners and platform admins can do that; an organization admin cannot.');
+    const invite = await staged(orgMutations.createUserInvitation(undefined, { orgRef: orgId, memberRole: 'OWNER', email: 'x@q6560.test' }, me()));
+    expect((await proved(invite)).summary).toMatchObject({ note: OWNER_NOTE });
+  });
+
+  it('deleting one\'s own account says the person is signed out everywhere and their keys stop working; it never says the data is erased', async () => {
+    await db.orgMember.deleteMany({ where: { organizationId: orgId } });
+    const id = await staged(orgMutations.deleteUser(undefined, {}, me()));
+    const p = await proved(id);
+    expect(p.summary).toMatchObject({ note: 'You will be signed out everywhere, and your API keys will stop working.' });
+    expect(p.summary.done).toMatch(/^Your account \(@holger-.*\) was deleted\. You are signed out everywhere\.$/);
+    // the page's own lines only: the random handle in `done` can spell "data" or "eras" by chance
+    expect([p.summary.change, p.summary.done, p.summary.note].join('\n')).not.toMatch(/eras|data/i);
+  });
+
+  it('an API key mint carries no note', async () => {
+    const id = await staged(createUserApiKeyDoor(me(), 'laptop'));
+    expect((await proved(id)).summary).toMatchObject({ note: null });
   });
 });

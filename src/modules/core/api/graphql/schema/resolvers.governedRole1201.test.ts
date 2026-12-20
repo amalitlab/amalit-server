@@ -327,7 +327,7 @@ describe('the MCP surface — the threat this exists for', () => {
   it('SPEC has no MCP tool, and task/review DO — the rule follows the threat', async () => {
     // The absence rule was written for one threat: an agent reaching for the
     // GENERIC tool by habit. That is still exactly right for spec, whose
-    // authoring surface is `hadron spec` in the CLI — so neither spec door
+    // authoring surface is `amalit spec` in the CLI — so neither spec door
     // appears here. It was wrong for the other two, and the register's own
     // strength column says why:
     //

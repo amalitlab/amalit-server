@@ -4,15 +4,15 @@
  *
  * 1. a proof, over a generic challenge that reveals nothing about the request, with the requester's own passkey; only then
  *    does the page learn what the request is;
- * 2. the completion, an assertion over a challenge that binds the request's identity, act, terms and deadline, which runs
- *    the act's own door again for the requester, with the completion in the context (`requests.ts`): the door re-judges
- *    every gate and consumes the confirmation in its own transaction.
+ * 2. the completion, an assertion over a challenge that binds the request's identity, act, terms and deadline and the
+ *    completion ceremony's own id (#7240), which runs the act's own door again for the requester, with the completion in
+ *    the context (`requests.ts`): the door re-judges every gate and consumes the confirmation in its own transaction.
  *
  * A minted key's raw value and an OWNER invitation's slug exist only in the completion's answer, shown once by the page.
  */
 import { createHash, randomBytes } from 'node:crypto';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
-import { createCeremony, decideCeremonyAssertion, verifyCeremonyAssertion, type VerifiedAssertion } from '../lib/passkeys/ceremony.js';
+import { createCeremony, decideCeremonyAssertion, newCeremonyId, verifyCeremonyAssertion, type VerifiedAssertion } from '../lib/passkeys/ceremony.js';
 import type { AssertionParts } from '../lib/signing/verify.js';
 import { passkeyRpId, signingCeremonyOrigins } from '../lib/signing/config.js';
 import { lockAuthorityAnchors } from '../lib/auth/authorityAnchors.js';
@@ -30,9 +30,13 @@ import { orgMutations } from './graphql/schema/resolvers.mutation.org.js';
 const refuse = () => new ActConfirmationRefused();
 const hash = (v: string | Buffer) => createHash('sha256').update(v).digest();
 export const actProofChallenge = (requestId: string, ceremonyId: string) => hash(`hadron-act-confirmation-proof:v1\n${requestId}\n${ceremonyId}\n`);
-/** The request's identity, requester, act, terms and deadline are inside the approved challenge. */
-export const actConfirmChallenge = (r: ActConfirmationRequestRow) =>
-  hash(JSON.stringify(['hadron-act-confirmation:v1', r.id, r.requester_id, r.act, r.terms, r.expires_at.toISOString()]));
+/**
+ * The request's identity, requester, act, terms and deadline are inside the approved challenge, and so is the completion
+ * ceremony's own id (#7240): every completion ceremony of one request has its own challenge, so an assertion made for one
+ * never counts for another, even of the same request in the same browser.
+ */
+export const actConfirmChallenge = (r: ActConfirmationRequestRow, ceremonyId: string) =>
+  hash(JSON.stringify(['hadron-act-confirmation:v2', r.id, r.requester_id, r.act, r.terms, r.expires_at.toISOString(), ceremonyId]));
 
 async function request(db: Pick<PrismaClient, '$queryRaw'>, id: string): Promise<ActConfirmationRequestRow | null> {
   const [r] = await db.$queryRaw<ActConfirmationRequestRow[]>`SELECT * FROM act_confirmation_requests WHERE id = ${id}`;
@@ -65,6 +69,12 @@ type Terms = Record<string, unknown> & { door: string; credential: StagingCreden
 const termsOf = (r: ActConfirmationRequestRow) => r.terms as unknown as Terms;
 const text = (v: unknown) => (typeof v === 'string' ? v : null);
 
+/**
+ * What an OWNER can do, as hrn:node:hadronmemory.com:specs:cor:dmo:040:03 (QLM) says it: only an owner or a platform
+ * admin gives the owner role, or demotes or removes an owner (#7240).
+ */
+export const OWNER_NOTE = 'An OWNER can give the owner role, and demote or remove an owner, as long as one owner remains. Only owners and platform admins can do that; an organization admin cannot.';
+
 /** What the page shows after the proof: one plain line for the act, then its details. Read, never written. */
 async function summarize(db: Pick<PrismaClient, 'user' | 'organization'>, r: ActConfirmationRequestRow) {
   const t = termsOf(r);
@@ -77,18 +87,25 @@ async function summarize(db: Pick<PrismaClient, 'user' | 'organization'>, r: Act
     return o ? `${o.name} (${o.urn})` : 'an unknown organization';
   };
   const details: Array<[string, string]> = [];
-  // `change` is what is asked, before approval; `done` says what happened, after it (#7225 UX P2 3).
-  let change: string, done: string;
+  // `change` is what is asked, before approval; `done` says what happened, after it (#7225 UX P2 3). `note`, when there is
+  // one, is shown before the change (#7240): it says only what the specs say.
+  let change: string, done: string, note: string | null = null;
   if (r.act === 'API_KEY_MINT') {
     const label = text(t.label);
     change = label ? `Create a new API key labelled "${label}"` : 'Create a new API key with no label';
     done = label ? `The API key labelled "${label}" was created.` : 'The API key was created.';
   } else if (r.act === 'ACCOUNT_DELETE') {
     const who = await handle(t.targetUserId);
-    if (t.targetUserId === r.requester_id) { change = `Delete your own account (${who})`; done = `Your account (${who}) was deleted.`; }
+    if (t.targetUserId === r.requester_id) {
+      change = `Delete your own account (${who})`; done = `Your account (${who}) was deleted. You are signed out everywhere.`;
+      // hrn:node:hadronmemory.com:specs:cor:aut:020:03: deletion cuts off every credential at once. Not that the data is
+      // erased: most of it is kept, hidden (#6332).
+      note = 'You will be signed out everywhere, and your API keys will stop working.';
+    }
     else { change = `Delete the account of ${who}`; done = `The account of ${who} was deleted.`; details.push(['Reason', text(t.reason) ?? '']); }
   } else if (t.door === 'createUserInvitation') {
     const o = await org(t.organizationId);
+    note = OWNER_NOTE;
     change = `Create an invitation to become an OWNER of ${o}`;
     done = `The invitation to become an OWNER of ${o} was created.`;
     for (const [label, key] of [['Invitee name', 'name'], ['Invitee email', 'email'], ['Invitee GitHub user', 'githubUsername']] as const) {
@@ -96,11 +113,12 @@ async function summarize(db: Pick<PrismaClient, 'user' | 'organization'>, r: Act
     }
   } else {
     const who = await handle(t.userId), o = await org(t.organizationId);
+    note = OWNER_NOTE;
     change = `Make ${who} an OWNER of ${o}`;
     done = `${who} is now an OWNER of ${o}.`;
     if (t.door === 'updateOrgMember') details.push(['Current role', text(t.fromRole) ?? '']);
   }
-  return { act: r.act, change, done, details, expiresAt: r.expires_at.toISOString() };
+  return { act: r.act, note, change, done, details, expiresAt: r.expires_at.toISOString() };
 }
 
 /** Prove the requester's own passkey before returning any request detail; rotate the nonce for the completion ceremony. */
@@ -124,8 +142,10 @@ export async function proveAct(db: PrismaClient, a: ActAssertion) {
     if (current.state !== 'open' || current.expires_at <= now) {
       return { outcome: 'ended' as const, state: current.state === 'open' ? 'expired' : current.state };
     }
-    const nonce = randomBytes(32).toString('base64url'), challenge = actConfirmChallenge(current);
-    const ceremony = await createCeremony(tx, { purpose: 'ACT_CONFIRM', browserNonceHash: hash(nonce).toString('hex'), ttlSeconds: 600, challengeHash: hash(challenge).toString('hex') });
+    // The ceremony id is drawn first, because the challenge binds it (#7240).
+    const nonce = randomBytes(32).toString('base64url'), ceremonyId = newCeremonyId(), challenge = actConfirmChallenge(current, ceremonyId);
+    const ceremony = await createCeremony(tx, { purpose: 'ACT_CONFIRM', browserNonceHash: hash(nonce).toString('hex'), ttlSeconds: 600,
+      challengeHash: hash(challenge).toString('hex'), id: ceremonyId });
     return { outcome: 'confirm' as const, nonce, ceremonyId: ceremony.id, challenge: challenge.toString('base64url'), rpId: passkeyRpId(),
       summary: await summarize(tx, current) };
   });
@@ -143,7 +163,8 @@ export async function completeAct(db: PrismaClient, a: ActAssertion): Promise<Ac
   if (!actConfirmationEnabled()) throw refuse();
   const located = await request(db, a.requestId);
   if (!located) throw refuse();
-  const verified = await verify(db, a, actConfirmChallenge(located));
+  // Over the challenge of the ceremony the assertion is presented with: one signed for another ceremony does not verify.
+  const verified = await verify(db, a, actConfirmChallenge(located, a.ceremonyId));
   if (verified.ownerId !== located.requester_id) throw refuse();
   const user = await db.user.findUnique({ where: { id: located.requester_id }, select: { roles: true, deletedAt: true } });
   if (!user || user.deletedAt) throw refuse();

@@ -87,6 +87,36 @@ export async function sweepActConfirmationRequests(
   return total;
 }
 
+/**
+ * Bounded diagnostics only: never serialize error messages, queries or parameters. `label` names the sweep that threw, so
+ * one sweep's failure is never reported under the other's name (#7240).
+ */
+function logSweepFailure(label: 'passkey-ceremony-sweep' | 'act-confirmation-sweep', error: unknown): void {
+  const record = error && typeof error === 'object' ? error as { code?: unknown; meta?: unknown } : undefined;
+  const code = typeof record?.code === 'string' && /^P[0-9]{4}$/.test(record.code) ? record.code : 'UNKNOWN';
+  const meta = record?.meta && typeof record.meta === 'object' ? record.meta as { code?: unknown } : undefined;
+  const state = typeof meta?.code === 'string' ? meta.code : record?.code;
+  const sqlState = typeof state === 'string' &&
+    ['42501', '23503', '42703', '42P01', '42804', '22P02', '42883', '42601', '57014', '40P01', '40001'].includes(state) ? state : 'UNKNOWN';
+  console.error(`[${label}] failed`, { code, sqlState });
+}
+
+/** One tick: each sweep in its own try, so a throw in the first never skips the second (#7240). */
+export async function runPasskeyCeremonySweeps(db: PrismaClient): Promise<void> {
+  try {
+    const count = await sweepPasskeyCeremonies(db);
+    if (count) console.log(`[passkey-ceremony-sweep] deleted ${count} retired ceremonies`);
+  } catch (error) {
+    logSweepFailure('passkey-ceremony-sweep', error);
+  }
+  try {
+    const requests = await sweepActConfirmationRequests(db);
+    if (requests) console.log(`[act-confirmation-sweep] deleted ${requests} ended act confirmation requests`);
+  } catch (error) {
+    logSweepFailure('act-confirmation-sweep', error);
+  }
+}
+
 /** Serial, restart-safe schedule. Stop cancels the timer and drains the active run. */
 export function startPasskeyCeremonySweepLoop(
   db: PrismaClient,
@@ -101,23 +131,7 @@ export function startPasskeyCeremonySweepLoop(
   let timer: NodeJS.Timeout;
   const tick = () => {
     if (stopped) return;
-    running = (async () => {
-      try {
-        const count = await sweepPasskeyCeremonies(db);
-        if (count) console.log(`[passkey-ceremony-sweep] deleted ${count} retired ceremonies`);
-        const requests = await sweepActConfirmationRequests(db);
-        if (requests) console.log(`[passkey-ceremony-sweep] deleted ${requests} ended act confirmation requests`);
-      } catch (error) {
-        // Bounded diagnostics only: never serialize error messages, queries or parameters.
-        const record = error && typeof error === 'object' ? error as { code?: unknown; meta?: unknown } : undefined;
-        const code = typeof record?.code === 'string' && /^P[0-9]{4}$/.test(record.code) ? record.code : 'UNKNOWN';
-        const meta = record?.meta && typeof record.meta === 'object' ? record.meta as { code?: unknown } : undefined;
-        const state = typeof meta?.code === 'string' ? meta.code : record?.code;
-        const sqlState = typeof state === 'string' &&
-          ['42501', '23503', '42703', '42P01', '42804', '22P02', '42883', '42601', '57014', '40P01', '40001'].includes(state) ? state : 'UNKNOWN';
-        console.error('[passkey-ceremony-sweep] failed', { code, sqlState });
-      }
-    })().finally(() => {
+    running = runPasskeyCeremonySweeps(db).finally(() => {
       running = null;
       if (!stopped) timer = setTimeout(tick, intervalMs);
     });

@@ -54,7 +54,7 @@ import { endGrantsOfAgentsNoLongerInstalled, liveAppsWhereInstalled } from '../.
 import { removeAgentImport } from '../../../controller/operations/removeAgentImport.js';
 import { retryOnDeadlock } from '../../../../../shared/lib/serializableRetry.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
-import { writeAgentBase } from '../../../lib/agentBase.js';
+import { lockAgentBaseGraph, writeAgentBase } from '../../../lib/agentBase.js';
 import { AgentNotFoundError, AmbiguousLegacyUrnError, NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { absentAsWorkerRefusal, assertNoWorkerSessionAgentManagement, refuseRefusedSessionBinding } from '../../../lib/auth/agentManagementWorkerSession.js';
 import { canReadMemory } from '../../../../core/mcp/access-control.js';
@@ -1496,14 +1496,33 @@ export const agentMutations = {
       const { id } = agent;
       await requireAgentDefinitionAccess(ctx, agent); // #6902 (QPF A): the platform role alone does not set a base
       const baseId = baseRef ? (await resolveAgentRef(ctx.db, baseRef)).id : null;
-      await ctx.db.$transaction((tx) =>
-        writeAgentBase(tx, {
+      // #6902 (Joran's BLIND F1 on #7074): judge again inside the transaction, as the other Agent-shaping doors do, so a
+      // caller dropped from the owning organization after the check above cannot set a base on the platform role alone.
+      // Lock order is writeAgentBase's own: the base-graph advisory lock (after the authority anchors, before any row),
+      // then the child row FOR UPDATE; no `agent` anchor, which would take that row FOR SHARE first.
+      await withAuthorizedTx(
+        ctx,
+        [
+          ...(agent.organizationId ? [{ kind: 'org' as const, id: agent.organizationId }] : []),
+          ...(agent.ownerUserId ? [{ kind: 'user' as const, id: agent.ownerUserId }] : []),
+        ],
+        async (txCtx, tx) => {
+          const [current] = await tx.$queryRaw<Array<{ organization_id: string | null; owner_user_id: string | null; deleted_at: Date | null }>>`
+            SELECT organization_id, owner_user_id, deleted_at FROM agents WHERE id = ${id} FOR UPDATE`;
+          if (!current || current.deleted_at) throw new AgentNotFoundError(ref);
+          if (current.organization_id !== agent.organizationId || current.owner_user_id !== agent.ownerUserId) {
+            throw new Error('Agent ownership changed; retry the operation');
+          }
+          await requireAgentDefinitionAccess(txCtx, { organizationId: current.organization_id, ownerUserId: current.owner_user_id });
+        },
+        (tx) => writeAgentBase(tx, {
           childId: id,
           childRef: ref,
           baseId,
           baseRef: baseRef ?? null,
           createdBy: ctx.userId ?? ctx.clientId ?? null,
         }),
+        { afterAnchors: (tx) => lockAgentBaseGraph(tx) },
       );
       return ctx.db.agent.findUniqueOrThrow({ where: { id }, include: AGENT_INCLUDE });
     },
