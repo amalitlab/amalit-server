@@ -38,8 +38,11 @@ function keys(mapping, indentation, key) {
 // #7382: the guard reads keys by their written text, so a YAML merge key (`<<`) or an alias (`*name`) would add or
 // override keys it cannot see (`<<: *off` over `x-off: &off {disable: true}`). Refuse either in a mapping it reads.
 // The mapping is tokenised first, so a comment (`# ... *x`) and the inside of a quoted string (the healthcheck command,
-// a note) are not read as structure; a quoted `"<<"` key still is a merge key. An alias is `*name` where a node starts
-// (after `:`, `-`, `,`, `[`, `{` or the line start): `rm -rf *tmp` in a plain scalar is text.
+// a note) are not read as structure; a quoted `"<<"` key still is a merge key. A quote opens a string only where a YAML
+// node starts (the line start, or after `:`, `-`, `?`, `,`, `[` or `{`): the apostrophe in the plain scalar `it's` is
+// text. An unterminated quote fails loudly. Newlines inside a quoted string are kept, so line numbers still line up.
+// An alias is `*name` where a node starts too: `rm -rf *tmp` in a plain scalar is text.
+const NODE_START = /(^|\n|[[{,])[ \t]*$|:[ \t]+$|(^|\n|[ \t])[?-][ \t]+$/;
 function structure(mapping) {
   let out = '';
   for (let i = 0; i < mapping.length; i++) {
@@ -47,24 +50,27 @@ function structure(mapping) {
     if (c === '#' && (i === 0 || /\s/.test(mapping[i - 1]))) {
       while (i < mapping.length && mapping[i] !== '\n') i++;
       out += '\n';
-    } else if (c === '"' || c === "'") {
+    } else if ((c === '"' || c === "'") && NODE_START.test(out)) {
       let text = '';
+      let closed = false;
       for (i++; i < mapping.length; i++) {
         if (c === '"' && mapping[i] === '\\') { text += mapping[i] + (mapping[i + 1] ?? ''); i++; continue; }
-        if (mapping[i] === c) { if (c === "'" && mapping[i + 1] === "'") { text += "''"; i++; continue; } break; }
+        if (mapping[i] === c) { if (c === "'" && mapping[i + 1] === "'") { text += "''"; i++; continue; } closed = true; break; }
         text += mapping[i];
       }
-      out += text === '<<' ? '<<' : '""';
+      assert.ok(closed, 'the mapping has an unterminated quoted string, so the guard cannot read it');
+      out += (text === '<<' ? '<<' : '""') + text.replace(/[^\n]/g, '');
     } else out += c;
   }
   return out.replace(/\r/g, '');
 }
 
 function refuseMergeKeyOrAlias(mapping, where) {
-  for (const line of structure(mapping).split('\n')) {
-    assert.ok(!/(^|[\s{,])<<\s*:/.test(line), `${where} must not use a YAML merge key (<<): ${line.trim()}`);
-    assert.ok(!/(^|:\s+|-\s+|[[{,]\s*)\*[^\s,\]}]+/.test(line), `${where} must not use a YAML alias (*name): ${line.trim()}`);
-  }
+  const written = mapping.replace(/\r/g, '').split('\n');
+  structure(mapping).split('\n').forEach((line, i) => {
+    assert.ok(!/(^|[\s{,])<<\s*:/.test(line), `${where} must not use a YAML merge key (<<): ${written[i]?.trim()}`);
+    assert.ok(!/(^[ \t]*|:[ \t]+|-[ \t]+|[[{,][ \t]*)\*[^\s,\]}]+/.test(line), `${where} must not use a YAML alias (*name): ${written[i]?.trim()}`);
+  });
 }
 
 function providerHealthcheck(services) {
