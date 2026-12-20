@@ -141,7 +141,7 @@ import { assertSpecPlacement } from '../../../../core/lib/specPlacement.js';
 import { BOOT_PROMPT_COMPILED_ROLE, COMPILED_BOOT_PROMPT_WHERE, NOT_COMPILED_BOOT_PROMPT_WHERE, isCompiledBootPrompt, modernBootPromptKind } from '../../../lib/bootPrompt.js';
 import { effortFromToken, fillEmptyAppliedRunSettings, isEffortLevel, recordRunSettings, type EffortLevel } from '../../../../proj/lib/agentTasks/runSettings.js';
 import { isNodeLocUniqueViolation } from '../../../../../shared/lib/prismaErrors.js';
-import { forbiddenError, notFoundError } from '../../../../../shared/lib/refusals.js';
+import { forbiddenError, notFoundError, appUserNotFoundError } from '../../../../../shared/lib/refusals.js';
 import { requirePersonAsThemselves } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { oauthSurfaceRefusal, oauthSurfaceRefusalMessage } from '../../../../auth/middleware/auth.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
@@ -2512,7 +2512,8 @@ export const sessionMutations = {
           });
           if (!user) {
             if (app.createUserPermission !== 'IMPLICIT') {
-              throw new Error('User not found. Call createAppUser first or set createUserPermission=IMPLICIT.');
+              // #6607: IMPLICIT is excluded above, so only EXPLICIT or DENY reaches here; DENY alone gets the "does not create users" advice.
+              throw appUserNotFoundError(app.createUserPermission === 'DENY' ? 'DENY' : 'EXPLICIT');
             }
             // Handle is NOT NULL (spec 047). An implicitly-provisioned app
             // end-user gets a RANDOM handle — it's addressed by (externalAppId,
