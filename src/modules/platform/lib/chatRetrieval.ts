@@ -14,6 +14,7 @@ import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js
 import { safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { frameUntrustedMemoryContent } from './untrustedContent.js';
 import { truncateCodePoints } from './runner/tools/memorySearchTools.js';
+import { MAX_QUERY_CHARS } from '../../core/lib/retrieval/tsquery.js';
 
 /**
  * The retrieval limits (Tunable server limits, cor:cht:020:01 "Limits cut, never refuse"). Results past a limit are
@@ -29,10 +30,11 @@ export const CHAT_RETRIEVAL_LIMITS = {
   /** The most of a hit's title kept, in code points. */
   titleChars: 300,
   /**
-   * The longest query node search accepts (`MAX_QUERY_CHARS`). A user message used as the query is cut to it rather
-   * than refused; an explicit retrieval query longer than this is refused before anything is written.
+   * The longest query node search accepts (`MAX_QUERY_CHARS`), in UTF-16 units as node search measures it
+   * (`assertQueryLength`). A user message used as the query is cut to it rather than refused; an explicit retrieval
+   * query longer than this is refused before anything is written.
    */
-  queryChars: 512,
+  queryChars: MAX_QUERY_CHARS,
 } as const;
 
 /** What a turn says about its search: counts and codes only, never a memory it could not read. */
@@ -69,7 +71,14 @@ export async function retrievalMemoryIds(db: Context['db'], homeMemoryId: string
  */
 export function retrievalQueryOf(userMessage: string | null, retrievalQuery: string | null | undefined): string {
   const source = typeof retrievalQuery === 'string' ? retrievalQuery : (userMessage ?? '');
-  return truncateCodePoints(source, CHAT_RETRIEVAL_LIMITS.queryChars).trim();
+  return truncateUtf16(source.trim(), CHAT_RETRIEVAL_LIMITS.queryChars).trimEnd();
+}
+
+/** `text` cut to at most `max` UTF-16 units (node search's measure), never inside a surrogate pair. */
+function truncateUtf16(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const code = text.charCodeAt(max - 1);
+  return text.slice(0, code >= 0xd800 && code <= 0xdbff ? max - 1 : max);
 }
 
 interface HitNode {

@@ -524,8 +524,8 @@ export async function runChatTurn(
   if (userMessage != null && (typeof userMessage !== 'string' || userMessage.length === 0 || userMessage.length > limits.inputChars)) {
     throw badInput(`userMessage must be nonempty and at most ${limits.inputChars} characters, or null for a welcome.`, 'userMessage');
   }
-  // #3951: an explicit retrieval query is node search's query, bounded as node search bounds it.
-  if (retrievalQuery != null && (typeof retrievalQuery !== 'string' || [...retrievalQuery].length > CHAT_RETRIEVAL_LIMITS.queryChars)) {
+  // #3951: an explicit retrieval query is node search's query, bounded as node search bounds it (UTF-16 units).
+  if (retrievalQuery != null && (typeof retrievalQuery !== 'string' || retrievalQuery.trim().length > CHAT_RETRIEVAL_LIMITS.queryChars)) {
     throw badInput(`retrievalQuery must be at most ${CHAT_RETRIEVAL_LIMITS.queryChars} characters.`, 'retrievalQuery');
   }
   const query = retrievalQueryOf(userMessage ?? null, retrievalQuery);
