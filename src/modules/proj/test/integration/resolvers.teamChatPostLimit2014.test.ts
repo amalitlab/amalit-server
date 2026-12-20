@@ -17,9 +17,8 @@ import { ensureChannelWithRoot } from '../../../platform/lib/channels.js';
 import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { raisePostLimitAlarm } from '../../../platform/lib/agentTasks/postLimit.js';
 import { pendingTaskWakes } from '../../lib/agentTasks/taskWakes.js';
-import { type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { teamChatMutations } from '../../../platform/api/graphql/schema/resolvers.teamChat.js';
-import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
