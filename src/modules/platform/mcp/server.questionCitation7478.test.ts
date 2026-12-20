@@ -40,7 +40,7 @@ beforeEach(async () => {
 const BAD = [['a NUL byte', '\u0000'], ['a lone high surrogate', '\ud800'], ['a lone low surrogate', '\udc00']] as const;
 const LISTS = ['blocks', 'sources', 'specsTouched', 'specsMustChange'] as const;
 const OPTIONS = [{ key: 'yes', label: 'Yes' }, { key: 'no', label: 'No' }];
-const ASK = { title: 'Cite it?', options: OPTIONS, noRecommendation: 'No view' };
+const ASK = { title: 'Cite it?', options: OPTIONS, recommendation: { key: 'yes', reason: 'Because' } };
 
 /** The wire must not carry the bad character, nor any of the citation around it. */
 function expectQuotesNothing(wire: string, bad: string) {
