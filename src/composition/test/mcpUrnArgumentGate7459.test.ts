@@ -143,7 +143,8 @@ describe('#7459 a malformed URN argument answers a typed refusal, on every MCP t
     if (URN_IN_PROSE.test(text)) found.push({ tool, path });
     const shape = typeof def?.shape === 'function' ? (def.shape as () => Record<string, Walker>)() : def?.shape as Record<string, Walker> | undefined;
     if (shape) for (const [k, v] of Object.entries(shape)) walkSchema(v, [...path, k], tool, found);
-    const inner = (def?.innerType ?? def?.schema ?? def?.type ?? def?.element) as Walker | undefined;
+    // An array's items (`element`) first: on Zod 4 `type` is the kind's name, a string, and would hide them.
+    const inner = [def?.element, def?.innerType, def?.schema, def?.type].find((x) => x !== null && typeof x === 'object') as Walker | undefined;
     if (!shape && inner && typeof inner === 'object') walkSchema(inner, path, tool, found);
   }
   /** `{ a: { b: { c: bad } } }` for the path a.b.c: what a caller sends, as far as the gate can tell (a list item is read as its object). */
@@ -162,8 +163,9 @@ describe('#7459 a malformed URN argument answers a typed refusal, on every MCP t
     // Reached, not only named: a value with a NUL sent at the argument's full path has to be refused by the gate.
     const unplaced = found
       .filter((f) => !(f.path.at(-1)! in NOT_A_REFERENCE) && malformedUrnArgument(nest(f.path, 'a\u0000')) === null
-        // A container (install, instruction) holds the references and is not one: it counts when it, and every key above it, is read.
-        && !f.path.every((key) => isUrnArgumentName(key)))
+        // A container (install, instruction) holds the references and is not one: it counts when a URN-named field put under it, at
+        // its full path, is refused (so every key above it is read and it is itself a container, not a string the gate skips).
+        && malformedUrnArgument(nest([...f.path, 'urn'], 'a\u0000')) === null)
       .map((f) => `${f.tool}.${f.path.join('.')}`);
     expect(unplaced, 'arguments that speak of a URN, that the gate does not reach, and that are not named as not a reference').toEqual([]);
     // The allowlist holds nothing the gate already judges, and nothing that no tool declares any more.
