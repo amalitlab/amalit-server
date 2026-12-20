@@ -86,6 +86,7 @@ export type NewLinkLookup = (links: NewLink[]) => Promise<ReverseEdgeAdvice[]>;
 export const REVERSE_EDGE_LINK_LIMIT = 500;
 export const REVERSE_EDGE_SKIPPED_EVENT = JSON.stringify({ event: 'edge.create.reverse_warning.skipped' });
 const UNAVAILABLE_EVENT = JSON.stringify({ event: 'edge.create.reverse_warning.unavailable' });
+const DROPPED_EVENT = JSON.stringify({ event: 'edge.create.reverse_warning.dropped' });
 
 const at = (memoryId: string, loc: string) => `${memoryId}\u0000${loc}`;
 const triple = (sourceId: string, targetId: string, name: string) => `${sourceId}\u0000${targetId}\u0000${name}`;
@@ -242,7 +243,8 @@ export const REVERSE_EDGE_LOOKUP_CONCURRENCY = 4;
 /**
  * #7327: the response's shared time for starting lookups. A lookup that cannot start before it ends is dropped (its
  * operation carries no advice, cor:agt:110:02 rule 7) and is never retried after the response; a lookup that has
- * started keeps its own time limit.
+ * started keeps its own time limit. A response therefore waits at most this budget plus one lookup's own limit
+ * (REVERSE_EDGE_READ_TIMEOUT_MS), and a dropped lookup logs the fixed dropped event, never a path or an error.
  */
 export const REVERSE_EDGE_RESPONSE_START_BUDGET_MS = 4000;
 export async function responseNewLinkWarnings(
@@ -259,9 +261,15 @@ export async function responseNewLinkWarnings(
   const worker = async (): Promise<void> => {
     for (;;) {
       const i = next++;
-      if (i >= todo.length || Date.now() >= startBy) return;
+      if (i >= todo.length) return;
+      if (Date.now() >= startBy) { console.warn(DROPPED_EVENT); return; }
       const [path, entry] = todo[i];
-      perPath[i] = (await entry.lookup(entry.links)).map(warning => ({ path, ...warning }));
+      try {
+        perPath[i] = (await entry.lookup(entry.links)).map(warning => ({ path, ...warning }));
+      } catch {
+        // A warning never fails the call (cor:agt:110:02 rule 7): this operation carries none, the others still answer.
+        console.warn(UNAVAILABLE_EVENT);
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(REVERSE_EDGE_LOOKUP_CONCURRENCY, todo.length) }, worker));
