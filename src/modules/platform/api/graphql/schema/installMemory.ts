@@ -32,11 +32,13 @@ import { isInstallMemoryRow } from '../../../../core/lib/auth/installMemoryRow.j
 import { lockAgentDefinitionAuthority } from '../../../lib/auth/managedSystemMemory.js';
 import { liveTxContext, withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { resolveMemoryRoot, sharedMemoryName } from './chat-scope.js';
-import { memoryWriteForbidden, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { canReadMemoryRecord, memoryWriteForbidden, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { InstallTarget } from '../../../../core/needs.js';
+import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
 
-/** The GraphQL `InstallTargetInput`, and the MCP `install: { app, agent }` after renaming. */
-export type InstallTarget = { appRef: string; agentRef: string };
+/** The GraphQL `InstallTargetInput`, and the MCP `install: { app, agent }` after renaming: `core`'s, since #6153. */
+export type { InstallTarget };
 
 function installError(code: string, message: string): GraphQLError {
   return new GraphQLError(message, { extensions: { code } });
@@ -67,6 +69,29 @@ export async function findInstallMemory(
   return db.memory.findFirst({
     where: { class: 'system', appId, installOfAgentId: agentId, deletedAt: null },
   });
+}
+
+/**
+ * The caller's view of an App's install memory, creating nothing: a miss and a refusal read the same. Moved unchanged
+ * from `core`'s node doors (#6153), where nothing called it.
+ */
+export async function findCallerInstallMemory(ctx: Context, install: InstallTarget): Promise<{ id: string }> {
+  let ids: { appId: string; agentId: string };
+  try {
+    ids = await resolveInstallTarget(ctx.db, install);
+  } catch (e) {
+    // #4893/#2975: a name-resolution failure on either arm — typed miss, malformed or
+    // ambiguous ref — is the same "not customised yet"; a database fault propagates.
+    if (refNamesNothing(e, { ambiguousNamesNothing: true })) {
+      throw new GraphQLError('This App has not customised that Agent yet.', { extensions: { code: 'INSTALL_MEMORY_NOT_FOUND' } });
+    }
+    throw e;
+  }
+  const row = await findInstallMemory(ctx.db, ids.appId, ids.agentId);
+  if (!row || !(await canReadMemoryRecord(ctx, row))) {
+    throw new GraphQLError('This App has not customised that Agent yet.', { extensions: { code: 'INSTALL_MEMORY_NOT_FOUND' } });
+  }
+  return row;
 }
 
 /**

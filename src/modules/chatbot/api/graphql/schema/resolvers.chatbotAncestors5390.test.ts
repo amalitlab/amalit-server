@@ -13,11 +13,9 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { retrofitAgentSkeletons } from '../../../../platform/lib/agentSkeleton.js';
 import { chatbotContainerLocs, missingChatbotContainers } from '../../../lib/chatbotAncestors.js';
-import { pickUnnamedStartConversation, topLevelConversations } from '../../../../platform/lib/chatConversationOrder.js';
+import { pickEntryConversation, topLevelConversations } from '../../../../platform/lib/chatConversationOrder.js';
 import { reloadOwnerDefaultLimitsForTests } from '../../../../auth/lib/ownerLimits/defaults.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const ORG = 'org-5390';
@@ -244,11 +242,11 @@ describe('#5390 skeleton and retrofit', () => {
 });
 
 describe('#5390 chat start reads the same conversations', () => {
-  it('a depth-1 `conversations` or a `prompts` parent is never a conversation', () => {
+  it('a depth-1 `conversations` or a `prompts` parent is never a conversation', async () => {
     const nodes = [{ loc: 'conversations' }, { loc: 'prompts' }, { loc: 'prompts:welcome' }, { loc: 'conversations:welcome' }, { loc: 'conversations:welcome:greet' }];
     // #5435 item 2: the selection itself filters; the pin no longer pre-filters the nodes it hands in.
     expect(topLevelConversations(nodes).map((n) => n.loc)).toEqual(['conversations:welcome']);
-    expect(pickUnnamedStartConversation(nodes)?.loc).toBe('conversations:welcome');
-    expect(pickUnnamedStartConversation(nodes.filter((n) => n.loc !== 'conversations:welcome' && n.loc !== 'conversations:welcome:greet'))).toBeNull();
+    expect((await pickEntryConversation(nodes, async () => true))?.loc).toBe('conversations:welcome');
+    expect(await pickEntryConversation(nodes.filter((n) => n.loc !== 'conversations:welcome' && n.loc !== 'conversations:welcome:greet'), async () => true)).toBeNull();
   });
 });

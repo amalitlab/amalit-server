@@ -9,8 +9,9 @@
  * retired ruling B on #92 and the #2441 pre-transfer shape): a row under any organization is not its own.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, sep } from 'node:path';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { join, relative, sep } from 'node:path';
+import { IN_TEST_DIR, REPO_ROOT } from '../../../../../shared/test/layout.js';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -29,10 +30,6 @@ import { createPendingGrant, GrantCreateRefusal } from '../../../lib/grants/crea
 import { activeMemoryWriteGrant } from '../../../test/appGrants5404.js';
 import { testRunAgentId } from '../../../test/runAgent.js';
 import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
@@ -350,7 +347,8 @@ const GATE_CALLS: Record<string, number> = {
   'src/modules/core/api/graphql/schema/resolvers.helpers.ts': 6,
   'src/modules/platform/api/graphql/schema/resolvers.mutation.agent.ts': 1,
   'src/modules/platform/api/graphql/schema/resolvers.mutation.agentMemory.ts': 1,
-  'src/modules/platform/api/graphql/schema/resolvers.mutation.chat.ts': 6,
+  // #6383: the five chat doors and chatWriteTx's in-transaction re-check all call the gate through requireChatHostWrite.
+  'src/modules/platform/api/graphql/schema/resolvers.mutation.chat.ts': 1,
   'src/modules/platform/api/graphql/schema/resolvers.mutation.importNode.ts': 1,
   'src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts': 4,
   'src/modules/core/api/graphql/schema/resolvers.mutation.node.ts': 29,
@@ -362,6 +360,7 @@ const GATE_CALLS: Record<string, number> = {
   'src/modules/core/api/graphql/schema/resolvers.signing.ts': 1,
   'src/modules/specs/api/graphql/schema/resolvers.specCorpus.ts': 6,
   'src/modules/platform/api/graphql/schema/resolvers.teamChat.ts': 2,
+  'src/modules/team/api/graphql/schema/resolvers.accountLogin.ts': 1, // #6309: reportAccountLoginExpiry, the usage collector's own team-space write gate
   'src/modules/team/api/graphql/schema/resolvers.teamRole.ts': 2,
   'src/modules/core/api/graphql/schema/resolvers.validationTaskSet.ts': 1,
   'src/modules/core/controller/operations/assetMemoryWriteGate.ts': 1,
@@ -369,16 +368,21 @@ const GATE_CALLS: Record<string, number> = {
   'src/modules/platform/controller/operations/chatTurn.ts': 1, // #1418: the chat's host memory, as sendChatMessage gates it
   'src/modules/core/controller/operations/createAssetReferenceNode.ts': 1,
   'src/modules/platform/jobs/appRunDeps.ts': 1,
-  'src/modules/team/lib/resolveRegister.ts': 1,
+  'src/modules/platform/lib/resolveRegister.ts': 1,
   'src/modules/platform/lib/runner/tools/storeTools.ts': 1,
   'src/modules/core/lib/signing/requestCeremony.ts': 1,
   'src/modules/core/mcp/access-control.ts': 1,
   // hadron-server#46 moved some of server.ts's fourteen calls, unchanged, into its seam-A modules; the total is still 14.
   'src/modules/core/mcp/edgeWriters.ts': 3, // addEdge (twice), assertLockedMemoryWriteAccess
-  'src/composition/mcp/server.ts': 10,
+  // #6352: hadron_list_memories' MemoryShare fold asks the write gate for a shared memory's level (read-only listing; the
+  // gate is the one that carries the bound); #6715: hadron_list_memories asks filterWritableMemoryIds (the batch write gate)
+  // for the access labels of read-only rows. Both, so server.ts has 11.
+  'src/composition/mcp/server.ts': 11,
+  'src/composition/mcp/validateTools.ts': 1, // #46 seam B: hadron_sync_graph's canWriteToMemory moved with the tool
   'src/modules/core/mcp/urnResolution.ts': 1, // isMemoryHiddenFrom
 };
-const CALL = /(?<!\bfunction\s+)\b(?:canWriteToMemory|requireMemoryWriteAccess)\s*\(/g;
+// #6715: filterWritableMemoryIds is the batch form of canWriteToMemory (the same row gate), so its callers are listed too.
+const CALL = /(?<!\bfunction\s+)\b(?:canWriteToMemory|filterWritableMemoryIds|requireMemoryWriteAccess)\s*\(/g;
 const withoutComments = (src: string): string => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
 const walk = (dir: string): string[] => readdirSync(dir).flatMap((f) => {
   const p = join(dir, f);
@@ -388,10 +392,13 @@ const walk = (dir: string): string[] => readdirSync(dir).flatMap((f) => {
 describe('hadron-internal#94 every caller of the write gates is listed', () => {
   it('the list and the source agree, by file and count', () => {
     const found: Record<string, number> = {};
-    for (const p of walk('src')) {
-      if (!p.endsWith('.ts') || p.endsWith('.test.ts') || /^src\/(?:modules\/[^/]+|shared|composition|tools\/gh)\/test\//.test(p)) continue;
-      const n = (withoutComments(readFileSync(p, 'utf8')).match(CALL) ?? []).length;
-      if (n) found[p.split(sep).join('/')] = n;
+    // #6160 p15f2: walk from REPO_ROOT (not the working directory) and normalize to a repo-relative,
+    // forward-slash path BEFORE the test-directory exclusion and the inventory key, which both assume '/'.
+    for (const abs of walk(join(REPO_ROOT, 'src'))) {
+      const p = relative(REPO_ROOT, abs).split(sep).join('/');
+      if (!p.endsWith('.ts') || p.endsWith('.test.ts') || IN_TEST_DIR.test(p)) continue;
+      const n = (withoutComments(readFileSync(abs, 'utf8')).match(CALL) ?? []).length;
+      if (n) found[p] = n;
     }
     expect(found).toEqual(GATE_CALLS);
   });

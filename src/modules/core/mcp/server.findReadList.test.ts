@@ -31,7 +31,7 @@
  * canReadMemory + nodeUrn rendering) without an HTTP transport.
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
@@ -39,15 +39,6 @@ import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { deriveEdgeLoc } from '../lib/edgeLoc.js';
-
-// The MCP tools don't write to git in this surface, but other parts of the
-// codebase do — pin to a no-op so the test doesn't try to push.
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 interface Fixture {
   admin: { id: string };

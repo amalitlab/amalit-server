@@ -31,13 +31,6 @@ import { sessionActivityAt, loadLastEventBySession, isSessionLive } from '../../
 import { lockWorkerNames } from '../../../lib/workerName.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
-
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 const W = (resolvers as any).Worker;
@@ -398,10 +391,10 @@ describe('#1024 — Worker.repos (resolved role affinity)', () => {
     });
 
   it('resolves the affinity of the worker\'s role', async () => {
-    await roleNodeRepos('backend-engineer', ['hadron-memory/hadron-server']);
+    await roleNodeRepos('backend-engineer', ['amalitlab/hadron-server']);
     const worker = await cast({ agentRef: roleAgent.id, name: 'Iris' });
     expect(await W.repos(worker, {}, ctx(admin.id))).toEqual([
-      'hadron-memory/hadron-server',
+      'amalitlab/hadron-server',
     ]);
   });
 
@@ -592,7 +585,7 @@ describe('#1024 — Worker.repos (resolved role affinity)', () => {
     // green. The mask is defence-in-depth against those two gates diverging
     // (see the field's JSDoc); this test guarantees the outsider sees nothing,
     // by whichever gate gets there first.
-    await roleNodeRepos('backend-engineer', ['hadron-memory/hadron-server']);
+    await roleNodeRepos('backend-engineer', ['amalitlab/hadron-server']);
     const worker = await cast({ agentRef: roleAgent.id, name: 'Iris' });
     expect(await W.repos(worker, {}, ctx(outsider.id))).toEqual([]);
   });
@@ -607,7 +600,7 @@ describe('castWorker — naming (#1050: the register is gone)', () => {
       await cast({ role: 'backend-engineer' });
       expect.fail('expected WORKER_NAME_REQUIRED');
     } catch (e) {
-      expect((e as GraphQLError).message).toMatch(/permanent within the App/);
+      expect((e as GraphQLError).message).toMatch(/stays bound to its worker within the App/);
     }
   });
 
@@ -1337,7 +1330,7 @@ describe('Worker field resolvers', () => {
   it('prompt binds {{worker.name}}/{{worker.role}} in the served text', async () => {
     const worker = await cast({ agentRef: roleAgent.id, name: 'Zoe' });
     const prompt = await W.prompt(worker, {}, ctx(admin.id));
-    expect(prompt).toBe('You are Zoe, a backend-engineer on this team.\nWork from your own memories.');
+    expect(prompt.replace(/\n\n## Working memory\n[^\n]*$/, '')).toBe('You are Zoe, a backend-engineer on this team.\nWork from your own memories.');
   });
 
   it('prompt binds the CASTING role, which is the agent personaRole (#2458, R222)', async () => {

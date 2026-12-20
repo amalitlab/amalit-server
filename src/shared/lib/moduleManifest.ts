@@ -45,11 +45,33 @@ export interface ModuleManifest<R extends ModuleResolvers = ModuleResolvers> {
 const SEGMENT = /^[a-z][a-z0-9]*$/;
 
 /**
+ * First path segments that existing routes of the server occupy (#6363). A module is served under `/<name>/…`, so a name
+ * that is one of these reads like an existing route: a route with a parameter (`/hooks/:secret/:name`, `/assets/:id`, `/signing/:id`,
+ * `/sessions/:id/outcome`, `/schemas/team/:version.json`, `/passkeys/sign-in/:provider/start`) or a prefix mount
+ * (`/graphql`, `/github/webhook`) would answer, or shadow, what the module serves; the exact routes (`/mcp`, `/oauth/…`,
+ * `/health`, `/modules` …) are kept clear too, so the module's paths never read like them. The rule is "no route with a
+ * parameter under a module's name", not these words: the words are today's inventory of it, and
+ * `src/composition/test/moduleManifestRouteNames6363.test.ts` fails when a route with a parameter appears under a root that is not listed (it does
+ * not find a new exact route: that is a hand edit of this list).
+ * `auth` is deliberately absent: it is a module, and the routes under `/auth/` are literal (the provider names).
+ */
+export const RESERVED_ROUTE_ROOTS: readonly string[] = [
+  'assets', 'capabilities', 'github', 'graphql', 'health', 'hooks', 'internal', 'mcp', 'modules', 'oauth', 'passkeys',
+  'confirmations', 'ready', 'register', 'reload', 'schemas', 'sessions', 'signing',
+  // Not a path segment a module may have (hyphens), listed so the inventory is whole: the ceremony pages' own roots.
+  'grant-selection-signing', 'grant-signing', 'secret-changes', 'secret-reveal',
+];
+
+/**
  * States a module's manifest. The manifest is returned as given, with its exact types, so the composition reads a
- * module's resolvers with the types the module wrote. Refuses a name or a version that could not stand in a path.
+ * module's resolvers with the types the module wrote. Refuses a name or a version that could not stand in a path, and a name that reads like an existing route
+ * (`RESERVED_ROUTE_ROOTS`).
  */
 export function defineModule<const M extends ModuleManifest>(manifest: M): M {
   if (!SEGMENT.test(manifest.name)) throw new Error(`A module's name must be one lower-case path segment: ${JSON.stringify(manifest.name)}`);
+  if (RESERVED_ROUTE_ROOTS.includes(manifest.name)) {
+    throw new Error(`A module's name must not read like an existing route: ${JSON.stringify(manifest.name)} is the first segment of routes the server already serves`);
+  }
   if (manifest.graphql && !SEGMENT.test(manifest.graphql.version)) {
     throw new Error(`Module ${manifest.name}: the API version must be one lower-case path segment: ${JSON.stringify(manifest.graphql.version)}`);
   }

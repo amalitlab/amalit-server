@@ -6,20 +6,17 @@
  * judgment `attachMemoryToApp` applies one memory at a time, so it can neither offer a memory attach refuses nor hide one
  * attach accepts (bar the two exclusions the door adds on purpose: class `app` per R3, and an existing link).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
+import { untilBeforeRateBoundary, withinOneRateWindow } from '../../../../../shared/test/rateWindow.js';
 import { seedRateConfig } from '../../../../auth/lib/rateLimit/index.js';
 import { getAccessibleMemoryIds, memoryIdsHeldIndependently, holdsContentReadIndependently } from './resolvers.helpers.js';
 import { LIST_PAGE_MAX } from '../../../../../shared/api/graphql/listTake.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 const M = resolvers.Mutation as any;
@@ -191,8 +188,8 @@ describe('#5393 pin 3: class filter (no system, no app — R3)', () => {
     const classes = new Set(offered.items.map((x) => x.class));
     expect(classes.has('system')).toBe(false);
     expect(classes.has('app')).toBe(false);
-    // the admin reads them: attach accepts the app-class one today (the mutation's own R3 tightening is out of scope)
-    expect(await attach(asUser(admin, { roles: ['ADMIN'] }), m.viaOtherAppOnly.id, orgApp.id)).toBe(true);
+    // the admin reads them, and the mutation refuses the app-class one too (#6562, R3)
+    expect(await attach(asUser(admin, { roles: ['ADMIN'] }), m.viaOtherAppOnly.id, orgApp.id)).toBe(false);
     expect(offered.items.some((x) => x.id === m.knowledge.id)).toBe(true);
   });
 });
@@ -329,22 +326,36 @@ describe('#5393 pin 6: text match', () => {
 });
 
 describe('#5393 pin 7: rate admission', () => {
-  it('one FAN_OUT_READS admission per call; a rate-refused call reads nothing', async () => {
-    await fixture();
-    await db.$transaction(seedRateConfig);
-    await page(asUser(alice), { appRef: orgApp.id, limit: 0 });
-    const buckets = await db.rateLimitBucket.findMany({ where: { fieldClass: 'FAN_OUT_READS', dimension: 'principal' } });
-    expect(buckets.map((b) => b.used)).toEqual([1n]);
-    await db.rateLimitPolicy.update({ where: { fieldClass: 'FAN_OUT_READS' }, data: { principalLimit: 1, enforcementMode: 'ENFORCING' } });
-    let memoryReads = 0;
-    const counted = new Proxy(db, {
-      get(target, key, receiver) {
-        if (key === 'memory' || key === 'app' || key === 'appMember') memoryReads++;
-        return Reflect.get(target, key, receiver);
-      },
-    });
-    const refused = await refusal(asUser(alice, { db: counted as never }), { appRef: orgApp.id });
-    expect(refused).toMatchObject({ code: 'RATE_LIMITED' });
-    expect(memoryReads).toBe(0);
-  });
+  it.each([['ordinary', false], ['controlled boundary', true]])(
+    'one FAN_OUT_READS admission per call; a rate-refused call reads nothing (%s)', async (_label, forceBoundary) => {
+      await fixture();
+      await db.$transaction(seedRateConfig);
+      let nextBoundary: number | undefined;
+      if (forceBoundary) {
+        // Place the sequence close to a real DB-clock boundary; the guard must cross it before admission.
+        await untilBeforeRateBoundary(db, 60, 1_500);
+        const [{ now }] = await db.$queryRaw<Array<{ now: Date }>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
+        nextBoundary = (Math.floor(now.getTime() / 60_000) + 1) * 60_000;
+      }
+      // The limiter uses the DB clock. Start with enough of its policy window left for both calls.
+      await withinOneRateWindow(db, 'FAN_OUT_READS');
+      await page(asUser(alice), { appRef: orgApp.id, limit: 0 });
+      const buckets = await db.rateLimitBucket.findMany({ where: { fieldClass: 'FAN_OUT_READS', dimension: 'principal' } });
+      expect(buckets.map((b) => b.used)).toEqual([1n]);
+      if (nextBoundary !== undefined) {
+        expect(buckets[0]!.windowStart.getTime()).toBeGreaterThanOrEqual(nextBoundary);
+        await new Promise((resolve) => setTimeout(resolve, 1_750));
+      }
+      await db.rateLimitPolicy.update({ where: { fieldClass: 'FAN_OUT_READS' }, data: { principalLimit: 1, enforcementMode: 'ENFORCING' } });
+      let memoryReads = 0;
+      const counted = new Proxy(db, {
+        get(target, key, receiver) {
+          if (key === 'memory' || key === 'app' || key === 'appMember') memoryReads++;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+      const refused = await refusal(asUser(alice, { db: counted as never }), { appRef: orgApp.id });
+      expect(refused).toMatchObject({ code: 'RATE_LIMITED' });
+      expect(memoryReads).toBe(0);
+  }, 150_000);
 });

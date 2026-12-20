@@ -22,7 +22,6 @@ import { isGrantLive } from '../../../lib/grants/live.js';
 import { dropTestActions, seedReadableNodes, seedWorld, type World } from '../../../lib/grants/grantFixtures3668.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 let http: Server;
@@ -380,7 +379,7 @@ describe('#3829: the post-wait judgments, each pinned where it alone catches the
     expect(r.data?.createGrant ?? null).toBeNull();
     expect(r.errors).toHaveLength(1);
     expect(code(r)).toBe('GRANT_REQUESTER_NOT_WORKER');
-    expect(r.errors[0].message).toBe('A grant can be requested only from a bound worker session in its own App.');
+    expect(r.errors[0].message).toBe('A grant can be requested only by a bound worker session for its own App, or by a person who manages the App and names it.');
     expect(await rowCount()).toBe(0);
   });
 

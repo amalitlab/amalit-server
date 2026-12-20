@@ -1,7 +1,9 @@
 import { openThreadsWhere } from '../../../lib/comments/openThreads.js';
 import { admitOperationRate, withRegexSearchSlot } from '../../../../auth/lib/rateLimit/index.js';
+import { unrelatedPublicWhere } from '../../../lib/auth/unrelatedPublicMemory.js';
 import { transportRateIdentity } from '../../../../auth/lib/rateLimit/identity.js';
 import { normalizeFindNodesPaging } from '../../../lib/findNodesPaging.js';
+import { selectsFieldBelow } from '../../../../../shared/lib/selectsField.js';
 import { liveTxContext, liveReadSnapshotContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { withReconciledNodeRead } from '../../../lib/includes/reconciledNodeRead.js';
 import { markBatchReadNodes } from './resolvers.nodeBatchEdges.js';
@@ -58,9 +60,11 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import { sortSiblings } from '../../../lib/siblingOrder.js';
 import { escapePrismaLikePattern } from '../../../lib/literalLocPrefix.js';
 import { isDirectChildLoc } from '../../../lib/childLoc.js';
+import { splitNodeUrnTolerant } from '../../../lib/splitNodeUrnTolerant.js';
 import {
   parseUrnInput,
   validateUrnType,
+  assertFullyQualifiedUrn,
   splitNodeUrn,
   UrnNotQualifiedError,
   UrnParseError,
@@ -72,16 +76,16 @@ import { branchAdmitsLoc } from '../../../lib/auth/locPrefix.js';
 import { branchAwareScopeWhere, branchesWithin, branchSqlRows, branchRestrictionWhere, NO_BRANCHES, type BranchScopes } from '../../../lib/auth/branchRead.js';
 import { resolveNodeRevRef } from '../../../lib/entityRef/nodeRevRef.js';
 import { urnKindFor } from '../../../lib/urnKinds.js';
-import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../lib/entityRef/memoryRef.js';
+import { isConcealedMemoryRefAmbiguity, resolveMemoryRef, resolveReadableMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { recoveryMemoryIds } from './resolvers.recovery.js';
 import { AmbiguousLegacyUrnError, NodeNotFoundError, NodeRevisionNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
-import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
+import { isOrgRefResolutionFailure, resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
 import { resolveUserRef } from '../../../../auth/lib/entityRef/userRef.js';
 import { refHasUnstorableChars, refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
-import { GraphQLError } from 'graphql';
+import { GraphQLError, type GraphQLResolveInfo } from 'graphql';
 import {
   deserializeTags,
   tagsFilter,
@@ -107,7 +111,7 @@ import { nodesUsed, toNodeRef, toNodeRefs } from '../../../lib/nodeUse.js';
 import { approvalStatePrismaWhere, type NodeApprovalState } from '../../../lib/nodeApproval.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { INDEXED_MEMORY_WHERE } from '../../../lib/embedding/indexing.js';
-import { edgeDisplayOrder } from '../../../lib/edgeOrder.js';
+import { edgeDisplayOrder, outgoingEdgeRows } from '../../../lib/edgeOrder.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../../../lib/auth/publicKnowledgeRead.js';
 
 /**
@@ -279,8 +283,14 @@ export async function resolveNodeReadScopeIds(
       scopeIds = rows.map((m) => m.id);
     }
   } else {
+    // #470 (cor:api:100:01): a search that names no memory leaves out the PUBLIC memories the caller has no tie to.
     const rows = await ctx.db.memory.findMany({
-      where: { id: { in: accessible }, ...(memClassClause ? { class: memClassClause as never } : {}), ...orgWhere },
+      where: {
+        id: { in: accessible },
+        NOT: await unrelatedPublicWhere(ctx.db, ctx),
+        ...(memClassClause ? { class: memClassClause as never } : {}),
+        ...orgWhere,
+      },
       select: { id: true },
     });
     scopeIds = rows.map((m) => m.id);
@@ -332,6 +342,63 @@ export async function nodeRevisionsScope(ctx: Context, nodeRef: string) {
 function accessIdsOf(access: Awaited<ReturnType<typeof memoryAccessFilter>>): string[] {
   const m = access.memoryId as { in?: unknown } | undefined;
   return m && typeof m === 'object' && Array.isArray(m.in) ? (m.in as string[]) : [];
+}
+
+/**
+ * #6509 (cor:urn:030:02, cor:api:040:03): judges a node URN's memory address BEFORE node resolution, for both the single read
+ * and the batch. An address held by several live memories refuses (AmbiguousLegacyUrnError, naming no memory and no count) when
+ * `readsClaimant` admits ANY claimant; it returns for an address the caller reads none of (concealed: resolution then answers as
+ * for a missing one and still finds a moved node under it), and for one that is missing or not a memory address. Any other
+ * failure is rethrown, so resolution can never settle an ambiguity by picking a claimant. `readsClaimant` is the door's own
+ * single-read predicate for one memory.
+ */
+async function judgeNodeRefMemoryAddress(
+  db: Context['db'],
+  memoryUrn: string,
+  readsClaimant: (memoryId: string) => Promise<boolean>,
+): Promise<void> {
+  try {
+    await resolveMemoryRef(db, memoryUrn);
+  } catch (err) {
+    if (err instanceof MemoryNotFoundError || err instanceof UrnNotQualifiedError) return;
+    if (err instanceof AmbiguousLegacyUrnError && await isConcealedMemoryRefAmbiguity(err, readsClaimant)) return;
+    throw err;
+  }
+}
+
+/**
+ * #7053: the caller's node-content access for one read. The list of EVERY readable memory costs some fifty statements, and
+ * a read that names one memory needs one answer. So a named memory is asked alone, through the same gate narrowed to it
+ * (`isMemoryReadableCached`). The list is loaded at most once, by a read that needs it: an unscoped loc, or a batch over
+ * several memories, which never asks them one by one.
+ *
+ * A caller without a user always gets the list: for it the narrowed gate also admits a named PUBLIC memory (0114 B),
+ * which the list leaves to each surface. Branch grants (#5412) are in neither form; a surface asks `nodeBranchScopes`.
+ */
+function nodeMemoryAccess(ctx: Context) {
+  let list: ReturnType<typeof memoryAccessFilter> | undefined;
+  const everything = () => (list ??= memoryAccessFilter(ctx));
+  const listed = async (memoryId: string) => accessIdsOf(await everything()).includes(memoryId);
+  const reads = async (memoryId: string): Promise<boolean> => {
+    if (!ctx.userId || list) return listed(memoryId);
+    // #4763: only a plain yes admits. Any other shape the gate might one day answer fails CLOSED, as a filter without an
+    // `in` list does (`accessIdsOf`).
+    return (await isMemoryReadableCached(ctx, memoryId)) === true;
+  };
+  return {
+    /** The `where` filter over every readable memory. */
+    everything,
+    /** Is this memory in the list? Always loads the list. */
+    listed,
+    /** The same answer, asked about this memory alone where that is cheaper. */
+    reads,
+    /** The `where` filter over the readable ones among these memories. */
+    among: async (memoryIds: readonly string[]): Promise<Record<string, unknown>> => {
+      const distinct = [...new Set(memoryIds)];
+      if (distinct.length !== 1) return distinct.length === 0 ? { memoryId: { in: [] } } : everything();
+      return { memoryId: { in: (await reads(distinct[0]!)) ? distinct : [] } };
+    },
+  };
 }
 
 /**
@@ -568,17 +635,9 @@ export const nodeQueries = {
             select: { memoryId: true },
           });
           if (!node) return null;
-          // Same access gate as nodeById. memoryAccessFilter returns either an
-          // explicit allow-list filter (`{ memoryId: { in: [...] } }`) — which
-          // for platform ADMIN/OWNER still carves out other users' personal/
-          // private memories (034) — or `{}` (no `memoryId` key) when the
-          // caller's access is genuinely unrestricted. We only apply the
-          // allow-list when the `memoryId` key is present; an empty filter
-          // falls through and admits the node, exactly as nodeById does.
-          const access = await memoryAccessFilter(ctx);
-          if (access.memoryId && typeof access.memoryId === 'object' && 'in' in access.memoryId) {
-            if (!(access.memoryId.in as string[]).includes(node.memoryId)) return null;
-          }
+          // Same access gate as node(ref:); for platform ADMIN/OWNER it still carves out other users' personal/private
+          // memories (034).
+          if (!(await nodeMemoryAccess(ctx).reads(node.memoryId))) return null;
           return { kind: 'node', id, memoryId: node.memoryId, ...(fragment ? { fragment } : {}) };
         }
         case 'org': {
@@ -684,14 +743,16 @@ export const nodeQueries = {
       { ref, memoryRef, raw }: { ref: string; memoryRef?: string | null; raw?: boolean | null },
       ctx: Context,
     ) => {
-      const access = await memoryAccessFilter(ctx);
+      const access = nodeMemoryAccess(ctx);
       const include = {
-        outgoingEdges: { include: { target: true }, orderBy: edgeDisplayOrder() },
+        outgoingEdges: outgoingEdgeRows(),
         incomingEdges: { include: { source: true }, orderBy: edgeDisplayOrder() },
       };
       // Denied ≡ not-found (null) — same non-disclosure the old queries had.
       // #4139: the gate is shared with nodeExport (nodeReadMemoryAllowed).
-      const allowed = (memoryId: string): Promise<boolean> => nodeReadMemoryAllowed(ctx, access, memoryId);
+      // #7053: the PUBLIC arm of that gate is for a caller without a user only.
+      const allowed = async (memoryId: string): Promise<boolean> =>
+        ctx.userId ? access.reads(memoryId) : nodeReadMemoryAllowed(ctx, await access.everything(), memoryId);
       // #5412 section 5: a memory read only through `branch` grants admits a node inside its branch and nothing else; outside the
       // branch every form below ends in the same null as a missing node (no inheritance, no other answer).
       const branches = await nodeBranchScopes(ctx);
@@ -798,6 +859,15 @@ export const nodeQueries = {
       // malformed input propagates as UrnNotQualifiedError rather than
       // masking as not-found).
       if (parsed.type === 'node') {
+        // #6509: the address is judged first, under this door's own predicate for one memory (the one the `memory:` form
+        // below applies), so an ambiguous memory address answers as MCP hadron_get_node does and not as a quiet null.
+        let addressUrn: string | null = null;
+        try {
+          addressUrn = splitNodeUrn(ref).memoryUrn;
+        } catch {
+          // not a node address: resolution below answers as before
+        }
+        if (addressUrn) await judgeNodeRefMemoryAddress(ctx.db, addressUrn, async (id) => branches.has(id) || (await allowed(id)));
         return movedUrnRead();
       }
 
@@ -872,7 +942,7 @@ export const nodeQueries = {
       // soft-deleted rows so node(ref:) matches resolveUrn.
       const candidates = await ctx.db.node.findMany({
         // loc-scope-ok: deliberately cross-memory — scoped to the caller's readable set by ...access, then fails loud with AMBIGUOUS_NODE_LOC on >1 (#335)
-        where: { loc: value, ...branchAwareScopeWhere(accessIdsOf(access), branches), deletedAt: null },
+        where: { loc: value, ...branchAwareScopeWhere(accessIdsOf(await access.everything()), branches), deletedAt: null },
         include,
       });
       if (candidates.length === 0) return null;
@@ -910,7 +980,8 @@ export const nodeQueries = {
       const { id } = await resolveNodeRefForCaller(ctx, ref);
       const node = await ctx.db.node.findUnique({
         where: { id },
-        include: { outgoingEdges: { include: { target: true }, orderBy: edgeDisplayOrder() } },
+        // #6635: a soft-deleted edge in the file would come back on an import with edges (cor:dmo:010:04).
+        include: { outgoingEdges: { where: { deletedAt: null }, include: { target: true }, orderBy: edgeDisplayOrder() } },
       });
       // Denied ≡ not-found, the identical refusal for every shape of miss.
       if (!node || node.deletedAt || !(await nodeReadMemoryAllowed(ctx, access, node.memoryId))) {
@@ -1044,6 +1115,8 @@ export const nodeQueries = {
         appRef?: string | null;
       },
       ctx: Context,
+      /** #7093: absent for an internal caller (an MCP tool, the object list), which reads the rows itself and gets every relation. */
+      resolveInfo?: GraphQLResolveInfo,
     ) => {
       // #1793: one outer search attempt, shared by MCP delegation and all core/fallback paths.
       // Shape validation is side-effect-free and precedes admission; retrieval never begins on refusal.
@@ -1070,6 +1143,12 @@ export const nodeQueries = {
 
       // ── (spec 049 scope handling lives in the wrapper at the end of core) ──
       const { limit: finalLimit, offset: off } = normalizeFindNodesPaging(limit, offset);
+      /**
+       * #7093 (hrn:node:hadronmemory.com:specs:cor:api:120:04, "every page says whether more rows exist"): a read that asked
+       * for one row past the page, split into the page and that answer.
+       */
+      const pageOf = <T>(rows: T[]): { page: T[]; hasMore: boolean } =>
+        ({ page: rows.length > finalLimit ? rows.slice(0, finalLimit) : rows, hasMore: rows.length > finalLimit });
       // #497 — optional absolute relevance floor. Applied to the ranked scores
       // before paging (a NaN guard so a bad arg is simply ignored, never throws).
       // Scores are NOT commensurable across modes, so the meaningful floor scale
@@ -1137,10 +1216,10 @@ export const nodeQueries = {
                   throw e;
                 });
           const named = await refId(identifierQuery.memoryRef);
-          if (named == null) return { hits: [], passages: [], total: 0, reason: null, degraded: null };
+          if (named == null) return { hits: [], passages: [], total: 0, hasMore: false, reason: null, degraded: null };
           if (f.memoryRefs && f.memoryRefs.length > 0) {
             const requested = await Promise.all(f.memoryRefs.map(refId));
-            if (!requested.includes(named)) return { hits: [], passages: [], total: 0, reason: null, degraded: null };
+            if (!requested.includes(named)) return { hits: [], passages: [], total: 0, hasMore: false, reason: null, degraded: null };
           }
           f = { ...f, memoryRefs: [named] };
         }
@@ -1154,13 +1233,15 @@ export const nodeQueries = {
       // its own App's org. AND-narrowing only: it can never widen the caller's
       // accessible set. Combined with filter.isRunnable: true this is the
       // "runnable task nodes in one org" query (there is no separate myTasks).
-      const emptyResult = { hits: [], passages: [], total: 0, reason: null, degraded: null };
+      const emptyResult = { hits: [], passages: [], total: 0, hasMore: false, reason: null, degraded: null };
       let orgScopeId: string | null = null;
       if (orgRef != null) {
         let resolvedOrgId: string;
         try {
           ({ id: resolvedOrgId } = await resolveOrgRef(ctx.db, orgRef));
-        } catch {
+        } catch (e) {
+          // #6213: only a reference that names nothing reads as a foreign org; a fault propagates.
+          if (!isOrgRefResolutionFailure(e)) throw e;
           return emptyResult;
         }
         let authorized = false;
@@ -1187,7 +1268,7 @@ export const nodeQueries = {
       // base), and every leg below restricts their rows to the branch inside the statement (sqlFilter / structuredWhere).
       let branchScope = await findNodesBranchScope(ctx, f, orgScopeId);
       if (scopeIds.length === 0 && branchScope.size === 0) {
-        return { hits: [], passages: [], total: 0, reason: null, degraded: null };
+        return { hits: [], passages: [], total: 0, hasMore: false, reason: null, degraded: null };
       }
       // #1885 (cor:dmo:050:14) — a system memory in the scope reads as its
       // effective memory: its bases' inherited nodes join it, under their own
@@ -1210,7 +1291,7 @@ export const nodeQueries = {
           scopeIds = scopeIds.filter((id) => !out.has(id));
           wholeScopeIds = wholeScopeIds.filter((id) => !out.has(id)); // recovery and `expand` neighbours must not reach a left-out memory either
           branchScope = new Map([...branchScope].filter(([id]) => !out.has(id))) as BranchScopes;
-          if (scopeIds.length === 0) return { hits: [], passages: [], total: 0, reason: null, degraded: null };
+          if (scopeIds.length === 0) return { hits: [], passages: [], total: 0, hasMore: false, reason: null, degraded: null };
         }
       }
       const branchWhere = branchRestrictionWhere(branchScope);
@@ -1266,11 +1347,27 @@ export const nodeQueries = {
           ...(threadWhere ? [threadWhere] : []),
         ],
       };
-      const nodeInclude = {
+      // #7093: a hit's edges, and the whole node at the far end of each, are loaded only for a selection that asks for that
+      // edge list (`Node.outgoingEdges` and `Node.incomingEdges` answer from these rows). A list that selects neither, the
+      // portal's task list for one, used to load both for every hit and drop them.
+      // The rows' type says so: each list is optional on them, so the compiler names every reader of one. Prisma cannot
+      // infer that from a conditional include (it types both lists as always present), so every read of this resolver goes
+      // through `findRows`, whose result is the full row with the two lists made optional: the one widening is here.
+      const everyRelation = {
         memory: true,
-        outgoingEdges: { include: { target: true }, orderBy: edgeDisplayOrder() },
+        outgoingEdges: outgoingEdgeRows(),
         incomingEdges: { include: { source: true }, orderBy: edgeDisplayOrder() },
       } as const;
+      const nodeInclude = {
+        memory: true,
+        ...(selectsFieldBelow(resolveInfo, 'outgoingEdges') ? { outgoingEdges: everyRelation.outgoingEdges } : {}),
+        ...(selectsFieldBelow(resolveInfo, 'incomingEdges') ? { incomingEdges: everyRelation.incomingEdges } : {}),
+      };
+      type RowRead = Omit<Prisma.NodeFindManyArgs, 'include' | 'select'>;
+      const readRows = (read: RowRead) => ctx.db.node.findMany({ ...read, include: nodeInclude as typeof everyRelation });
+      type FullRow = Awaited<ReturnType<typeof readRows>>[number];
+      type FoundRow = Omit<FullRow, 'outgoingEdges' | 'incomingEdges'> & Partial<Pick<FullRow, 'outgoingEdges' | 'incomingEdges'>>;
+      const findRows = async (read: RowRead): Promise<FoundRow[]> => readRows(read);
       // #2832: every path re-reads its candidates by id through the Prisma `structuredWhere`, which cannot express the
       // direct-children rule. Re-assert it on the rows read back, so a node that moved or was renamed between ranking
       // and hydration is never returned against the filter, and an id list from any ranker stays exact.
@@ -1285,6 +1382,8 @@ export const nodeQueries = {
       const sqlFilter: NodeSqlFilter = {
         ...(f.includeDeleted ? { tombstoneMemoryIds: recoverableIds } : {}),
         ...(branchScope.size > 0 ? { branches: branchSqlRows(branchScope) } : {}),
+        // #1885: the same exclusion `structuredWhere` carries, applied by the SQL legs before ranking and paging.
+        ...(inheritance.excludeNodeIds.length > 0 ? { excludeNodeIds: inheritance.excludeNodeIds } : {}),
         nodeType: f.nodeType ?? null,
         nodeTypes,
         allNodeTypes: f.allNodeTypes === true, // #5637 (validated above: never with nodeType/nodeTypes)
@@ -1340,11 +1439,12 @@ export const nodeQueries = {
         if (f.where != null || sortProperty != null || f.childrenOf != null) {
           const browseSort: BrowseSort | undefined =
             sort === 'seq' ? 'seq' : sort === 'updatedAt' ? 'updatedAt' : (sort == null || sort === 'relevance') && f.childrenOf != null ? 'seq' : undefined;
-          const ids = await provider.filterSearch({
+          // #7093: one row past the page says whether more exist; its id is split off here and it is never read.
+          const { page: ids, hasMore } = pageOf(await provider.filterSearch({
             db: ctx.db, memoryIds: scopeIds, filter: sqlFilter,
             includeDeleted: !!f.includeDeleted, sort: browseSort,
-            propertySort: sortProperty ?? undefined, offset: off, limit: finalLimit,
-          });
+            propertySort: sortProperty ?? undefined, offset: off, limit: finalLimit + 1,
+          }));
           // Re-assert the memory scope on hydration (defense-in-depth): the ids
           // are already scoped by filterSearch's `memory_id IN (scopeIds)`, but
           // re-scoping here means a concurrent cross-memory move (cf. #409) can
@@ -1353,28 +1453,29 @@ export const nodeQueries = {
           // #1345 review (@copilot): the structured filters too, not only scope,
           // so a node that stopped matching (e.g. its role changed) between the
           // SQL filter and this read is not returned against the filter.
-          const rows = childrenOnly(await ctx.db.node.findMany({
+          const rows = childrenOnly(await findRows({
             where: { id: { in: ids }, memoryId: { in: scopeIds }, ...structuredWhere },
-            include: nodeInclude,
           }));
           await decryptNodesBatch(ctx.db, rows);
           const byId = new Map(rows.map((n) => [n.id, n]));
           const ordered = ids.map((id) => byId.get(id)).filter((n): n is NonNullable<typeof n> => !!n);
           const browseHits = ordered.map((n) => ({ node: n, score: null, vector: null }));
           await recordSearchHits(browseHits);
-          return { hits: browseHits, passages: [], total, reason: null, degraded: null };
+          return { hits: browseHits, passages: [], total, hasMore, reason: null, degraded: null };
         }
-        const orderBy =
-          sort === 'seq' ? { seq: 'asc' as const }
-          : sort === 'updatedAt' ? { updatedAt: 'desc' as const }
-          : { loc: 'asc' as const }; // relevance is meaningless without a query → deterministic browse order
-        const rows = await ctx.db.node.findMany({
+        // #7175 (cor:api:090:04): a TOTAL order: the sort key, then loc, then the memory, then the node id, the order the SQL
+        // browse path takes. loc is unique only inside one memory, so rows of different memories tie on it.
+        const orderBy = [
+          ...(sort === 'seq' ? [{ seq: 'asc' as const }] : sort === 'updatedAt' ? [{ updatedAt: 'desc' as const }] : []),
+          { loc: 'asc' as const }, { memoryId: 'asc' as const }, { id: 'asc' as const },
+        ]; // relevance is meaningless without a query → deterministic browse order
+        // #7093: one row past the page says whether more exist; it is dropped before anything reads it.
+        const { page: rows, hasMore } = pageOf(await findRows({
           where: { memoryId: { in: scopeIds }, ...structuredWhere },
           orderBy,
           skip: off,
-          take: finalLimit,
-          include: nodeInclude,
-        });
+          take: finalLimit + 1,
+        }));
         await decryptNodesBatch(ctx.db, rows);
         const listHits = rows.map((n) => ({ node: n, score: null, vector: null }));
         await recordSearchHits(listHits);
@@ -1382,6 +1483,7 @@ export const nodeQueries = {
           hits: listHits,
           passages: [],
           total,
+          hasMore,
           reason: null,
           degraded: null,
         };
@@ -1476,9 +1578,8 @@ export const nodeQueries = {
         // #1345 review (@copilot): re-assert the memory scope at hydration. The
         // candidates were scoped when RANKED, in a separate query; a node moved
         // to another memory in between must not come back from outside scope.
-        const rows = childrenOnly(await ctx.db.node.findMany({
+        const rows = childrenOnly(await findRows({
           where: { id: { in: candidateIds }, memoryId: { in: scopeIds }, ...structuredWhere },
-          include: nodeInclude,
         }));
         await decryptNodesBatch(ctx.db, rows);
         // #719 — a property-path sort re-orders the ranked candidate WINDOW in
@@ -1528,9 +1629,8 @@ export const nodeQueries = {
             // #1608 — neighbours stay in the content scope too: a comment's
             // governed edge must not pull it into a content search, or its
             // target into a comments-only one (cor:dmo:110:08).
-            const nRows = await ctx.db.node.findMany({
+            const nRows = await findRows({
               where: { id: { in: neighbourIds }, memoryId: { in: wholeScopeIds }, deletedAt: null, ...((scopeWhere || threadWhere) ? { AND: [...(scopeWhere ? [scopeWhere] : []), ...(threadWhere ? [threadWhere] : [])] } : {}) },
-              include: nodeInclude,
             });
             await decryptNodesBatch(ctx.db, nRows);
             const nById = new Map(nRows.map((n) => [n.id, n]));
@@ -1541,7 +1641,7 @@ export const nodeQueries = {
           }
         }
         await recordSearchHits(hits);
-        return { hits, passages: [], total: null, reason, degraded };
+        return { hits, passages: [], total: null, hasMore: null, reason, degraded };
       };
 
       // `sqlFilter` (built above, incl. the JSONB `where`) is passed to the lexical
@@ -1560,15 +1660,18 @@ export const nodeQueries = {
         // The lexical provider already applied offset/limit in SQL, so the floor
         // trims sub-threshold hits from the returned page (it does not backfill
         // from deeper ranks — a floor returns fewer, never weaker, results).
-        ranked = applyFloor(ranked);
+        // #7093: the lexical read (`common`, below) asked for one row past the page; pageOf splits it off here, before anything reads it. With a
+        // score floor the rows past the page are not judged against it, so whether more rows exist is not known (null).
+        const lexicalPage = pageOf(ranked);
+        const hasMore = scoreFloor == null ? lexicalPage.hasMore : null;
+        ranked = applyFloor(lexicalPage.page);
         const scoreById = new Map(ranked.map((r) => [r.nodeId, r.score]));
         // #1345 review (@copilot): the lexical/regex SQL applied scope and the
         // structured filters when RANKING; re-assert them at hydration, as
         // buildResult does, so a node whose role (or memory, or deletion) changed
         // in between is not returned against the filter it no longer meets.
-        const rows = childrenOnly(await ctx.db.node.findMany({
+        const rows = childrenOnly(await findRows({
           where: { id: { in: ranked.map((r) => r.nodeId) }, memoryId: { in: scopeIds }, ...structuredWhere },
-          include: nodeInclude,
         }));
         await decryptNodesBatch(ctx.db, rows);
         const byId = new Map(rows.map((n) => [n.id, n]));
@@ -1588,14 +1691,14 @@ export const nodeQueries = {
             ctx.db, pageRows.map((n) => n.id), expandDepth, { memoryIds: wholeScopeIds },
           )).filter((id) => !shown.has(id) && !inheritanceExcluded.has(id));
           if (neighbourIds.length > 0) {
-            const nRows = await ctx.db.node.findMany({ where: { id: { in: neighbourIds }, memoryId: { in: wholeScopeIds }, deletedAt: null, ...((scopeWhere || threadWhere) ? { AND: [...(scopeWhere ? [scopeWhere] : []), ...(threadWhere ? [threadWhere] : [])] } : {}) }, include: nodeInclude }); // #1608
+            const nRows = await findRows({ where: { id: { in: neighbourIds }, memoryId: { in: wholeScopeIds }, deletedAt: null, ...((scopeWhere || threadWhere) ? { AND: [...(scopeWhere ? [scopeWhere] : []), ...(threadWhere ? [threadWhere] : [])] } : {}) } }); // #1608
             await decryptNodesBatch(ctx.db, nRows);
             const nById = new Map(nRows.map((n) => [n.id, n]));
             for (const id of neighbourIds) { const n = nById.get(id); if (n) hits.push({ node: n, score: null, vector: null }); }
           }
         }
         await recordSearchHits(hits);
-        return { hits, passages: [], total: null, reason, degraded };
+        return { hits, passages: [], total: null, hasMore, reason, degraded };
       };
 
       // Literal fallback for malformed boolean syntax: run the literalized
@@ -1618,7 +1721,9 @@ export const nodeQueries = {
         const common = {
           db: ctx.db, memoryIds: scopeIds, fields: lexFields, weighting, filter: sqlFilter,
           includeDeleted: !!f.includeDeleted, sort: lexSort,
-          propertySort: sortProperty ?? undefined, offset: off, limit: finalLimit,
+          // #7093: one row past the page, split off by pageOf at the top of hydrateInOrder (every reader of `common` goes
+          // through it) before anything reads it. The hybrid keyword half builds its own arguments and is not affected.
+          propertySort: sortProperty ?? undefined, offset: off, limit: finalLimit + 1,
         };
         try {
           if (effectiveMode === 'regex') {
@@ -1711,13 +1816,13 @@ export const nodeQueries = {
         if (effectiveMode === 'hybrid') {
           return await buildResult(await runKeywordRanked({ relax: true }), null, null, mergeDegraded('no_vector_index'));
         }
-        return { hits: [], passages: [], total: 0, reason: 'no_vector_index', degraded: null };
+        return { hits: [], passages: [], total: 0, hasMore: null, reason: 'no_vector_index', degraded: null };
       }
       if (!isEmbeddingConfigured()) {
         if (effectiveMode === 'hybrid') {
           return await buildResult(await runKeywordRanked({ relax: true }), null, null, mergeDegraded('embedding_unavailable'));
         }
-        return { hits: [], passages: [], total: 0, reason: 'embedding_unavailable', degraded: null };
+        return { hits: [], passages: [], total: 0, hasMore: null, reason: 'embedding_unavailable', degraded: null };
       }
 
       let qvec: number[] | undefined;
@@ -1728,10 +1833,10 @@ export const nodeQueries = {
         if (effectiveMode === 'hybrid') {
           return await buildResult(await runKeywordRanked({ relax: true }), null, null, mergeDegraded('embedding_unavailable'));
         }
-        return { hits: [], passages: [], total: 0, reason: 'embedding_unavailable', degraded: null };
+        return { hits: [], passages: [], total: 0, hasMore: null, reason: 'embedding_unavailable', degraded: null };
       }
       if (!qvec) {
-        return { hits: [], passages: [], total: 0, reason: 'embedding_unavailable', degraded: null };
+        return { hits: [], passages: [], total: 0, hasMore: null, reason: 'embedding_unavailable', degraded: null };
       }
       // #4779 (BLIND P2-2, Bianca): ONE work budget for this request's vector work: the vector leg, a hybrid page's rank
       // lookups and the one re-ranking all spend what is left of it (provider `deadlineAt`), never a fresh budget each.
@@ -1835,7 +1940,7 @@ export const nodeQueries = {
             };
           });
         const chunkEnv = stoppedEnvelope(passages.length, null);
-        return { hits: [], passages, total: null, reason: chunkEnv.reason, degraded: chunkEnv.degraded };
+        return { hits: [], passages, total: null, hasMore: null, reason: chunkEnv.reason, degraded: chunkEnv.degraded };
       }
 
       const vectorOpts = { db: ctx.db, queryEmbedding: qvec, memoryIds: indexedIds, contentScope, hasOpenThreads: f.hasOpenThreads, syntheticCommentMemoryIds, filter: sqlFilter, includeDeleted: !!f.includeDeleted, excludeNodeIds: inheritance.excludeNodeIds, deadlineAt: vectorDeadlineAt };
@@ -2014,7 +2119,7 @@ export const nodeQueries = {
           requested = scopeRes.memoryIds.filter((id) => explicit.includes(id));
         }
         if (requested.length === 0) {
-          return { hits: [], passages: [], total: 0, reason: null, degraded: narrowed, scope: info };
+          return { hits: [], passages: [], total: 0, hasMore: false, reason: null, degraded: narrowed, scope: info };
         }
         innerFilter = { ...f, memoryRefs: requested };
       }
@@ -2074,7 +2179,9 @@ export const nodeQueries = {
         );
       }
 
-      const access = await memoryAccessFilter(ctx);
+      const gate = nodeMemoryAccess(ctx);
+      // The filter both identity reads below apply; each form sets it once it knows which memories it names.
+      let access: Record<string, unknown>;
       // Select identities before reconciliation and packing. A response-size cap
       // checked AFTER loading every body does not bound the allocating read.
       const identity = { id: true, loc: true, memoryId: true, deletedAt: true, revSeq: true, role: true } as const;
@@ -2096,10 +2203,6 @@ export const nodeQueries = {
       // #1885 — explicit refs that read through a child's effective system
       // memory (as node(ref:) does), with the child each came through.
       const explicitInherited = new Map<string, InheritedFrom>();
-      const memoryAllowed = (memoryId: string) => {
-        const scoped = access.memoryId as { in: string[] } | undefined;
-        return !scoped || scoped.in.includes(memoryId);
-      };
 
       if (hasSet) {
         // Count cap (cor:api:040:02) — caller knows the count; fail loud up front.
@@ -2109,26 +2212,19 @@ export const nodeQueries = {
             { extensions: { code: 'BAD_USER_INPUT' } },
           );
         }
-        // #5268 — a wrong-type URN (`hrn:mem:…`, `hrn:app:…`) is a coercion
-        // bug, not a miss, and the refusal names the failing ref by its
-        // POSITION: the 0-based index in the caller's `refs` as sent, of the
-        // FIRST wrong-type ref in caller order (first occurrence). The screen
-        // runs as a synchronous PRE-PASS over the raw list, before any
-        // resolution (#5268 spec-FIT condition), so the index can never
-        // depend on which rejection `Promise.all` below surfaces first. An
-        // unqualified ref is NOT screened here (the spec-FIT left it out);
-        // since the screen covers the whole list first, a wrong-type ref is
-        // named even when an unqualified ref precedes it — the same
-        // precedence this resolver had before #5268, when the screen's
-        // rejection (thrown before any await) beat the per-ref
-        // UrnNotQualifiedError out of `Promise.all`. The position is not
-        // caller-typed, so the no-echo rule of #5168 / cor:api:140:01 holds;
-        // the shared parser reports only the URN KIND, never the value.
-        // Without this screen, resolveNodeRef reports a wrong-type prefix
-        // with the SAME NodeNotFoundError a genuinely absent node raises, so
-        // it would file a caller's type error under `unavailable`: the exact
-        // silence this surface just removed (matching the single-node
-        // node(ref:) read — PR #815 review, Codex P2).
+        // #5268 / #6116 — a bad SHAPE is a caller mistake, not a miss, and the refusal names the failing ref by its
+        // POSITION: the 0-based index in the caller's `refs` as sent, of the FIRST bad ref in caller order (first
+        // occurrence), whatever its kind (ruling QDG A). A wrong-type URN (`hrn:mem:…`, `hrn:app:…`) answers
+        // BAD_USER_INPUT with the parser's kind refusal; a malformed or unqualified ref answers URN_NOT_QUALIFIED; both
+        // carry `extensions.index` and a message ending `(the ref at index N)`. The screen is ONE synchronous PRE-PASS over
+        // the raw list, judging each ref's kind and then its qualification, before any resolution and before the dedup, so
+        // the index can never depend on which rejection `Promise.all` below surfaces first, and an earlier malformed ref
+        // beats a later wrong-type one and the reverse. A federated URN keeps its own typed refusal (#700), which carries
+        // no position (it propagates unchanged). The position is not caller-typed, so the no-echo rule of #5168 /
+        // cor:api:140:01 holds; the shared parser reports only the URN KIND, never the value. Without the kind screen,
+        // resolveNodeRef reports a wrong-type prefix with the SAME NodeNotFoundError a genuinely absent node raises, so
+        // it would file a caller's type error under `unavailable`: the exact silence this surface removed (matching the
+        // single-node node(ref:) read — PR #815 review, Codex P2).
         for (let i = 0; i < refs!.length; i++) {
           const ref = refs![i];
           if (isId(ref)) continue;
@@ -2138,12 +2234,28 @@ export const nodeQueries = {
               extensions: { code: 'BAD_USER_INPUT', index: i },
             });
           }
+          try {
+            assertFullyQualifiedUrn(ref, 'node');
+            // The tolerant split the read runs for a node URN (a stored loc may itself contain `#`), so a ref it would refuse
+            // (an empty loc before a fragment) is named here, by its own index, and not after a later wrong-type ref.
+            splitNodeUrnTolerant(ref);
+          } catch (e) {
+            if (!(e instanceof UrnNotQualifiedError)) throw e;
+            // #700: a federated `<urn>@<instance>` keeps its own typed refusal, with no position. The `fed` module's
+            // predicate is above `core`, so the library's reason is read here as `src/shared/lib/refEcho.ts` reads it.
+            if (e.parseCause?.reason === 'federation-not-supported') throw e;
+            throw new GraphQLError(`nodeBatch: the ref is not fully qualified (not a fully qualified node URN: expected an id or hrn:node:<root>:<memory>:<loc>) (the ref at index ${i})`, {
+              extensions: { code: 'URN_NOT_QUALIFIED', expectedType: 'node', index: i },
+            });
+          }
         }
         // Dedup the raw input first (a repeated ref costs nothing to resolve
         // twice), then again on the RESOLVED id below — a PK and that node's
         // URN are different strings naming one node, and the single nodeById
         // can't duplicate, so neither should the batch.
         const uniqueRefs = [...new Set(refs!)];
+        // #7053: one ref asks about its one memory; several may name several, so they ask the list, once.
+        const memoryAllowed = uniqueRefs.length === 1 ? gate.reads : gate.listed;
         // Resolve every ref concurrently. A ref that names no live node
         // (NodeNotFoundError) is reported in `unavailable` exactly like a
         // denied one — one bad ref never fails the batch. A malformed /
@@ -2155,17 +2267,48 @@ export const nodeQueries = {
         // That keeps the heavy PK callers (`spec lint --all`, `memory export` —
         // 200 ids straight off a findNodes page) at exactly one query, and
         // makes the added round trips proportional to the URNs actually passed.
+        // The door's own predicate for one memory (the access filter's), in the async shape the fold takes.
+        // #6509: and it is the single read's predicate (node(ref:) and MCP hadron_get_node): the memory read whole, PUBLIC
+        // included, or a `branch` grant. The access filter alone leaves out a branch-only memory and a PUBLIC one.
+        // The branch map is asked only when an address is actually judged (an id-only batch stays at its one query).
+        const readsMemory = async (id: string) => (await nodeBranchScopes(ctx)).has(id) || nodeReadMemoryAllowed(ctx, await gate.everything(), id);
+        // Judges a ref's memory address once per distinct address of this request. Throws the ambiguity (the batch's
+        // refusal) when the address is held by several live memories and the caller reads ANY of them. Otherwise it
+        // returns, also for an address the caller reads none of (concealed): node resolution below then answers as it
+        // does for a missing one, and still finds a moved node under that address. Only an address that is missing or
+        // not a memory address is let through; any other failure (a database fault) is rethrown, so node resolution can
+        // never settle an ambiguity by picking a claimant.
+        const judged = new Map<string, Promise<void>>();
+        const judgePrefixAmbiguity = (ref: string): Promise<void> => {
+          let memoryUrn: string;
+          try {
+            memoryUrn = splitNodeUrn(ref).memoryUrn;
+          } catch {
+            return Promise.resolve();
+          }
+          let p = judged.get(memoryUrn);
+          if (!p) {
+            p = judgeNodeRefMemoryAddress(ctx.db, memoryUrn, readsMemory);
+            judged.set(memoryUrn, p);
+          }
+          return p;
+        };
         const resolved = await Promise.all(
           uniqueRefs.map(async (ref) => {
             if (isId(ref)) return { ref, id: ref as string | null };
             // A wrong-type URN never reaches here: the synchronous pre-pass
             // above already refused it with the caller's index (#5268), so
             // this map only resolves refs whose type screen passed.
+            // #6059 (cor:api:040:03 r8; cor:urn:030:02): the ref's memory address is judged FIRST.
+            // Held by several live memories (a legacy column or the rename map) it refuses the whole batch when the
+            // caller reads ANY claimant, and is concealed (answered as a missing address) when it reads none. It
+            // has to come before node resolution: that returns the one claimant that has the node and never sees the
+            // ambiguity. Every other outcome of the address (missing, malformed) is left to the code below, as before.
+            await judgePrefixAmbiguity(ref);
             try {
               const { id } = await resolveNodeRefForCaller(ctx, ref);
               return { ref, id: id as string | null };
             } catch (e) {
-              if (e instanceof AmbiguousLegacyUrnError) return { ref, id: null };
               if (!(e instanceof NodeNotFoundError)) throw e;
               // #1885 (cor:dmo:050:14) — no node of its own and none moved:
               // a child URN reads through to the base that passes the loc
@@ -2177,7 +2320,7 @@ export const nodeQueries = {
                 return { ref, id: null };
               }
               const child = await resolveMemoryRef(ctx.db, parts.memoryUrn).catch(() => null);
-              if (!child || !memoryAllowed(child.id)) return { ref, id: null };
+              if (!child || !(await memoryAllowed(child.id))) return { ref, id: null };
               const effective = await inheritedNodeAtLoc(ctx.db, child.id, parts.loc);
               if (!effective) return { ref, id: null };
               explicitInherited.set(effective.id, effective.inheritedFrom);
@@ -2198,12 +2341,15 @@ export const nodeQueries = {
         // The access filter scopes to readable memories, so a denied node is
         // simply absent from the result — reported indistinguishably from a
         // ref that never resolved.
-        const rows = await ctx.db.node.findMany({
-          where: explicitInherited.size > 0
-            ? { id: { in: [...refByNodeId.keys()] }, deletedAt: null, OR: [access, { id: { in: [...explicitInherited.keys()] } }] }
-            : { id: { in: [...refByNodeId.keys()] }, deletedAt: null, ...access },
+        const found = await ctx.db.node.findMany({
+          where: { id: { in: [...refByNodeId.keys()] }, deletedAt: null },
           select: identity,
         });
+        // #7053: the gate is asked about the memories the refs name, so it is asked after the rows are known. An inherited
+        // node was admitted through its child's memory above; its own memory is not judged.
+        access = await gate.among(found.filter((n) => !explicitInherited.has(n.id)).map((n) => n.memoryId));
+        const admitted = new Set(accessIdsOf(access));
+        const rows = found.filter((n) => explicitInherited.has(n.id) || admitted.has(n.memoryId));
         const byId = new Map(rows.map((n) => [n.id, n]));
         for (const [id, ref] of refByNodeId) {
           const n = byId.get(id);
@@ -2215,6 +2361,7 @@ export const nodeQueries = {
         // missing one; the FORBIDDEN it used to throw disclosed existence.
         // Gated on `access`, the node-content filter computed above, rather
         // than a second authorization round (@copilot, #1350).
+        access = await gate.everything();
         const accessibleIds = access.memoryId as { in: string[] } | undefined;
         // #5779: an ambiguous memory ref with no claimant inside `access` answers the same MEMORY_NOT_FOUND.
         const { id: memId } = await resolveReadableMemoryRef(

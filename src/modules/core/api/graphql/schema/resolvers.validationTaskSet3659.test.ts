@@ -5,7 +5,7 @@
  * real recorder too: the read lists exactly what the recorder accepts.
  */
 import { GraphQLError } from 'graphql';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { PrismaClient } from '../../../../../generated/prisma/index.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -14,8 +14,6 @@ import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
 import { INSTALL_CONCEALED } from './installConcealment.js';
 import { getAccessibleMemoryIds } from './resolvers.helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 type Fn = (p: unknown, a: unknown, c: Context) => Promise<any>;
 const M = resolvers.Mutation as unknown as Record<string, Fn>;
@@ -248,8 +246,10 @@ describe('#3659 inherited', () => {
     const base = await db.agent.create({ data: { organizationId: orgId, name: 'base', urn: 'vt-org:base', visibility: 'ORGANIZATION', systemMemoryId: baseMem } });
     await db.agent.create({ data: { organizationId: orgId, name: 'child', urn: 'vt-org:child', visibility: 'ORGANIZATION', systemMemoryId: childMem, extendsAgentId: base.id } });
     await db.node.create({ data: { memoryId: baseMem, loc: 'guide-node', name: 'G', content: 'x' } });
-    const admin = (await db.user.create({ data: { handle: 'vt-admin', roles: ['ADMIN'] } })).id;
-    const c = person(admin, { roles: ['ADMIN'] } as Partial<Context>);
+    // A reader of both Agents' instructions: an ADMIN of the organization that owns them (#6715: no longer a platform admin).
+    const admin = (await db.user.create({ data: { handle: 'vt-admin', roles: ['READER'] } })).id;
+    await db.orgMember.create({ data: { organizationId: orgId, userId: admin, role: 'ADMIN' } });
+    const c = person(admin, { roles: ['READER'] } as Partial<Context>);
     const got = await Q.node({}, { ref: 'guide-node', memoryRef: childMem }, c);
     expect(await N.inheritedFrom(got, {}, c)).not.toBeNull();
     expect(await N.validationTasks(got, {}, c)).toBeNull();

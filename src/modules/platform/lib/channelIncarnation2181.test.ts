@@ -19,9 +19,7 @@ import { resolvers, type Context } from '../../../composition/api/graphql/schema
 import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.setConfig({ testTimeout: 30_000 });
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
@@ -113,6 +111,8 @@ beforeEach(async () => {
     asDefaultOfAppId: app.id,
   });
   channel = { id: made.channel.id, memoryId: memory.id, loc: 'chats:team', chatRootNodeId: made.rootId };
+  // These fence tests exercise legacy attendees with no cursor; #6398 seeds new attendance.
+  await db.channelReadState.deleteMany({ where: { workerId: worker.id, channelId: channel.id } });
   await db.registerEntry.create({
     data: { id: generateId(), appId: app.id, channelId: channel.id, attendeeWorkerId: worker.id, role: 'BOTH' },
   });

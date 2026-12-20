@@ -4,7 +4,7 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { runContext } from '../../../jobs/appRunDeps.js';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -12,8 +12,6 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { testRunAgentId } from '../../../test/runAgent.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as any;
 const api = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError, includeStacktraceInErrorResponses: false });
@@ -128,12 +126,14 @@ describe('#3982 updateApp reach versus act (Holger model A)', () => {
     } finally { vi.restoreAllMocks(); }
   });
 
-  it('user-owned Apps: owner updates, ordinary/owner-role members only reach, platform admin has no shortcut', async () => {
+  it('user-owned Apps: owner updates, ordinary/owner-role members only reach, and (#1734) a platform admin updates', async () => {
     await db.app.update({ where: { id: app.id }, data: { organizationId: null, ownerUserId: admin.id } });
     await db.appMember.create({ data: { appId: app.id, userId: orgMember.id, role: 'owner' } });
     expect(await refusal(update(app.id, ctx(orgMember.id)))).toEqual(denied);
-    expect(await refusal(update(app.id, ctx(stranger.id, ['ADMIN'])))).toEqual(unknown(app.id));
+    expect(await refusal(update(app.id, ctx(stranger.id)))).toEqual(unknown(app.id));
     expect((await update(app.id, ctx(admin.id))).name).toBe('changed');
+    await db.app.update({ where: { id: app.id }, data: { name: 'Before' } });
+    expect((await update(app.id, ctx(stranger.id, ['ADMIN']))).name).toBe('changed');
   });
 
   it('platform authority on org Apps is preserved; impersonation stays in its shared org', async () => {

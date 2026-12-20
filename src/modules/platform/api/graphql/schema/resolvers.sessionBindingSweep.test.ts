@@ -19,9 +19,9 @@
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'fs';
-import { join, dirname } from 'path';
+import { join, dirname, relative } from 'path';
 import { fileURLToPath } from 'url';
-import { absDirsOf } from '../../../../../shared/test/layout.js';
+import { absDirsOf, REPO_ROOT } from '../../../../../shared/test/layout.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ROOTS = [...absDirsOf('api/graphql/schema'), ...absDirsOf('mcp')];
@@ -37,12 +37,14 @@ const PAIR = /(ctx|auth)\.appId\s*&&\s*\1\.sessionId/;
 describe('#934 — session-binding authority sweep', () => {
   it('every appId && sessionId conditional guards on the pure App-key shape', () => {
     const violations: string[] = [];
+    const sites = new Set<string>();
     for (const dir of ROOTS) {
       for (const file of sourceFiles(dir)) {
         const lines = readFileSync(file, 'utf8').split('\n');
         lines.forEach((line, i) => {
           const m = PAIR.exec(line);
           if (!m) return;
+          sites.add(relative(REPO_ROOT, file));
           const principal = m[1];
           if (line.includes(`!${principal}.userId`)) return;
           if (line.includes('session-binding-sweep-ok:')) return;
@@ -51,5 +53,12 @@ describe('#934 — session-binding authority sweep', () => {
       }
     }
     expect(violations, violations.join('\n')).toEqual([]);
+    // #6160 p18f1: the sweep must reach the known sites on BOTH surfaces, or a discovery that dropped a
+    // tree would pass on the files it still returned.
+    expect([...sites]).toEqual(expect.arrayContaining([
+      'src/modules/platform/api/graphql/schema/resolvers.mutation.chat.ts',
+      'src/modules/core/api/graphql/schema/resolvers.helpers.ts',
+      'src/modules/core/mcp/access-control.ts',
+    ]));
   });
 });

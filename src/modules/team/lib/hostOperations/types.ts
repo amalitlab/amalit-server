@@ -12,7 +12,7 @@
  * shapes (prisma/host-operation-invariants.sql `host_operation_args_ok`).
  */
 
-import { normalizeFamily } from '../../../proj/lib/agentTasks/family.js';
+import { normalizeFamily } from '../../../platform/lib/family.js';
 
 /** The closed set (cor:agt:070:03). #2162 adds `worker.reset-context` (cor:agt:050:27), issued only by the platform. */
 export const HOST_OPERATION_TYPES = [
@@ -38,8 +38,8 @@ export type HostOperationStatus = (typeof HOST_OPERATION_STATUSES)[number];
 
 /** A name argument. Same shape as `host_operation_token_ok` in prisma/agent-task-matching-invariants.sql. */
 export const HOST_TOKEN_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/@+-]{0,255}$/;
-/** A host's id within its App (cor:agt:070:04): the one its key's host:operate scope names. */
-export const HOST_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+/** A host's id within its App (cor:agt:070:04). The format is `platform`'s (`platform/lib/hostId.ts`, hadron-server#6884). */
+export { HOST_ID_PATTERN } from '../../../platform/lib/hostId.js';
 /** An id argument (a worker, session, event or task id). */
 export const HOST_ID_ARG_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 /** At most this many worktrees per worker in one registration. */

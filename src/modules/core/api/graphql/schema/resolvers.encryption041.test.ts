@@ -20,9 +20,6 @@ import { requestKeyStorage } from '../../../lib/requestKeys.js';
 import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
 import { encryptWithSecret } from '../../../../platform/test/encryptMemoryWithSecret.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({
   getBusClient: vi.fn(async () => null),
 }));

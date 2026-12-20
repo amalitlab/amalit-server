@@ -14,10 +14,6 @@ import { mergeMemoryGraph } from '../../../controller/operations/mergeMemories.j
 import { lockMemoryStructure } from '../../../lib/memoryStructureLock.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 let org: { id: string; urn: string };
 let admin: { id: string };
 let srcMem: { id: string; urn: string };

@@ -67,7 +67,8 @@ const NEVER_SELF_GRANTED = 'owner';
 
 export async function joinApp(
   db: PrismaClient | Prisma.TransactionClient,
-  args: { appId: string; userId: string },
+  /** `closedToJoiner`: the caller's own standing closes self-join to them, whatever the App's policy (#1734, #7044). */
+  args: { appId: string; userId: string; closedToJoiner?: boolean },
 ): Promise<{ appId: string; userId: string; role: string }> {
   // Verify the App exists, isn't soft-deleted, and isn't in the
   // soft-uninstalled lifecycle phase (spec 021 FR-026) before either
@@ -99,6 +100,7 @@ export async function joinApp(
     };
   }
 
+  if (args.closedToJoiner) throw new SelfJoinNotAllowedError(args.appId);
   // #1714 gate: runs before ensureAppMember, so capacity and orphan errors
   // are reachable only by a caller the App admits.
   const selfJoinRole = await resolveSelfJoinRole(db, args.appId);

@@ -9,7 +9,7 @@
  * Record: an admitted instructed act writes exactly one `app.manager-act` AgentTeamEvent in its own transaction, ids
  * only (cor:agt:050:11); a refusal, a no-op, a direct person and a worker admitted on its own arm write none.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -19,7 +19,6 @@ import { GraphQLError } from 'graphql';
 import { actorManagesApp, inTaskWriteTx } from './resolvers.agentTask.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 let f: any;
 const live = { kind: 'LIVE_CHAT', ref: 'client-chat:turn-3323' };
@@ -477,14 +476,14 @@ describe('#3323 the choke point\'s fences', () => {
 
   it('an impersonated person is refused with no instruction', async () => {
     const c = ctx({ impersonation: { sessionId: generateId(), actorUserId: f.other.id, orgId: f.org.id, expiresAt: new Date('2099-01-01') } } as never);
-    expect(await actorManagesApp(c, await app(), { kind: 'user', userId: f.holder.id })).toBe(false);
+    expect(await actorManagesApp(c, await app(), { kind: 'user', userId: f.holder.id }, 'manage')).toBe(false);
   });
 
   it('an admission for one worker never admits another actor', async () => {
     const stranger = { kind: 'worker', workerId: f.target.id, agentId: f.agent.id, userId: f.holder.id } as const;
     const instructed = claim();
     await db.$transaction(async (tx) => {
-      expect(await asWorker(async () => actorManagesApp(bound({ db: tx as never }), await app(), stranger, instructed))).toBe(false);
+      expect(await asWorker(async () => actorManagesApp(bound({ db: tx as never }), await app(), stranger, 'manage', instructed))).toBe(false);
     });
     expect(instructed.admitted).toBeNull();
   });

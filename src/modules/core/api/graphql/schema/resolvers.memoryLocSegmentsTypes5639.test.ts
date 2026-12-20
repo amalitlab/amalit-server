@@ -3,15 +3,11 @@
  * `nodeTypes` list that narrows the read. Soft-deleted and comment nodes stay out; the list validates like
  * findNodes' `filter.nodeTypes` (cor:api:090:02).
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const admin = (): Context => ({ db, roles: ['ADMIN'], userId: 'admin-5639' } as Context);
 const segs = (args: Record<string, unknown>) => (resolvers.Query as any).memoryLocSegments(null, args, admin());

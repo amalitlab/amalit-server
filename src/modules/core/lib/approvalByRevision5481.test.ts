@@ -8,7 +8,7 @@
  * Every node here is written through the real resolvers (`updateNode`, `approveNode`), so each history row is what
  * the revision writer makes of it.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
@@ -17,10 +17,6 @@ import { revisionsExemptFromPruning } from './nodeRevisionSnapshot.js';
 import { computeApprovalHash } from './approvalHash.js';
 import { plainPinWarnings } from './includes/plainPinWarnings.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 let admin: { id: string };
 let orgId: string;
@@ -310,7 +306,9 @@ describe('#5481 pruning keeps the revision the serve picks', () => {
     expect(await newest(n.id)).toMatchObject({ revNo: 2, source: 'snapshot' });
   });
 
-  it('non-content revisions under a standing approval do not pile up: only the record\'s own revision and the newest approved are kept', async () => {
+  // #6235 restated: revision 1, where the approval was recorded, was kept beside revision 9. Revision 9 carries the same
+  // record (D3, QEO A), so only revision 9 is kept for it now.
+  it('non-content revisions under a standing approval do not pile up: only the newest revision carrying the record is kept', async () => {
     await db.memory.update({ where: { id: memory.id }, data: { maxRevCount: 2 } });
     const n = await mk('p:2', 'A');
     await approve(n.id); // rev 1
@@ -318,9 +316,9 @@ describe('#5481 pruning keeps the revision the serve picks', () => {
     await edit(n.id, 'B'); // rev 10, unapproved: rev 9 is the newest approved
     for (let i = 0; i < 4; i++) await edit(n.id, `more ${i}`);
     const kept = (await db.nodeRevision.findMany({ where: { nodeId: n.id }, select: { revNo: true }, orderBy: { revNo: 'asc' } })).map((r) => r.revNo);
-    expect(kept).toContain(1); // the revision the approval was recorded at
-    expect(kept).toContain(9); // the newest approved revision
-    expect(kept.filter((r) => r != null && r > 1 && r < 9)).toEqual([]);
+    expect(kept).not.toContain(1); // #6235: the revision the approval was recorded at; revision 9 carries its record
+    expect(kept).toContain(9); // the newest approved revision, and the newest carrier of the record
+    expect(kept.filter((r) => r != null && r < 9)).toEqual([]);
     expect(await newest(n.id)).toMatchObject({ revNo: 9, record: { revision: 1 } });
   });
 });

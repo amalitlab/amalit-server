@@ -847,6 +847,9 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- 20261101090000_agent_task_hand_back (pinned by src/lib/agentTasks/invariants.test.ts).
 \ir agent-task-hand-back-invariants.sql
 
+-- #6054: the latest rejection (code, optional text, time).
+\ir agent-task-rejection-invariants.sql
+
 -- #4856: a task's stated end conditions are words of the closed set. One source, shared verbatim with migration
 -- 20261202190000_agent_task_end_conditions (pinned by src/lib/agentTasks/invariants.test.ts).
 \ir agent-task-end-conditions-invariants.sql
@@ -862,6 +865,12 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- #3125 S2: a task's external id (1..512) and its per-App partial unique index. One source, shared verbatim with
 -- migration 20261101160000_agent_task_external_id (pinned by src/lib/agentTasks/invariants.test.ts).
 \ir agent-task-external-id-invariants.sql
+
+-- #6207: a task's waiting mark (a reason and an end, on a started task only), its end when the task leaves `started` or
+-- changes assignee, and the App's cap on its end. Built validated here; migration 20261211160000_agent_task_waiting_mark
+-- carries the same text with both CHECKs NOT VALID, and 20261211160100 validates them (pinned by
+-- src/modules/proj/lib/agentTasks/stallWaiting6207.test.ts).
+\ir agent-task-waiting-invariants.sql
 
 -- #1706: stall alarms (one per episode), alarm wakes, availability for work and
 -- per-App stall windows. One source, shared verbatim with migration
@@ -978,6 +987,19 @@ CREATE INDEX IF NOT EXISTS usage_events_session_activity_idx
 CREATE INDEX IF NOT EXISTS agent_team_events_person_activity_idx
   ON agent_team_events (actor_user_id, app_id, created_at) WHERE actor_worker_id IS NULL AND task_id IS NOT NULL;
 
+-- #6855: pendingTaskWakes' reads of unacknowledged alarms by event type (the wake budget and the task-less alarms);
+-- agent_team_events_unacked_alarms_idx holds the same alarms by id. Partial, so Prisma's schema language can't model it.
+-- Same definition as migration 20261216190000_agent_team_events_unacked_alarm_type_idx, which builds it CONCURRENTLY
+-- for production.
+CREATE INDEX IF NOT EXISTS agent_team_events_unacked_alarm_type_idx
+  ON agent_team_events (type) WHERE severity = 'alarm' AND acknowledged_at IS NULL;
+
+-- #7161: the lead-cadence clock's read of each lead's newest counted assignment (`lastCountedAssignments`), by actor,
+-- App and time. Partial, so Prisma's schema language can't model it. Same definition as migration
+-- 20261218060000_agent_team_events_counted_assignment_idx, which builds it CONCURRENTLY for production.
+CREATE INDEX IF NOT EXISTS agent_team_events_counted_assignment_idx
+  ON agent_team_events (actor_worker_id, app_id, created_at) WHERE type IN ('task.assigned', 'task.reassigned');
+
 -- #5011 (Billing A4): expiring grants by organization, for the settlement probe and the hourly expiry job. Partial, so
 -- Prisma's schema language can't model it. Same definition as migration
 -- 20261125140000_credit_ledger_expiring_grants_idx, which builds it CONCURRENTLY for production.
@@ -1025,6 +1047,17 @@ DROP TRIGGER IF EXISTS agent_clone_audits_immutable ON agent_clone_audits;
 CREATE TRIGGER agent_clone_audits_immutable
   BEFORE UPDATE OR DELETE ON agent_clone_audits
   FOR EACH ROW EXECUTE FUNCTION hadron_agent_clone_audit_immutable();
+
+-- #5839: the Agent-purge audit is append-only (Prisma cannot model it; the migration carries the same statements).
+CREATE OR REPLACE FUNCTION hadron_agent_purge_audit_immutable() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  RAISE EXCEPTION 'agent_purge_audits is append-only';
+END $$;
+DROP TRIGGER IF EXISTS agent_purge_audits_immutable ON agent_purge_audits;
+CREATE TRIGGER agent_purge_audits_immutable
+  BEFORE UPDATE OR DELETE ON agent_purge_audits
+  FOR EACH ROW EXECUTE FUNCTION hadron_agent_purge_audit_immutable();
 
 -- #1162: newly introduced typed Worker/session references fence hard deletion.
 \ir worker-reference-invariants.sql
@@ -1074,6 +1107,9 @@ CREATE INDEX IF NOT EXISTS "edges_source_id_idx" ON "edges"("source_id");
 
 -- #5735: the host-delivery episodes, the acknowledgement clock and the App's host alarm window.
 \ir host-delivery-invariants.sql
+
+-- #5900: the wake-ceiling episodes, the budget alarm's day claim and the App's sustained-hold window.
+\ir wake-alarm-invariants.sql
 
 -- #3997 (S2 of #3991): App-owned secrets, versions, events, tombstones. One source, shared verbatim with migration
 -- 20261114120000_app_secret_versions. After worker-reference-invariants.sql: it puts the #1162 fence on its three tables.
@@ -1161,6 +1197,7 @@ UPDATE agent_tasks SET unresolved_finding_ids = ARRAY[]::text[] WHERE unresolved
 UPDATE app_wake_reservations SET absorbed_keys = ARRAY[]::text[] WHERE absorbed_keys IS NULL;
 UPDATE host_registration_workers SET worktrees = ARRAY[]::text[] WHERE worktrees IS NULL;
 UPDATE tickers SET reasons = ARRAY['read-team-channel']::text[] WHERE reasons IS NULL;
+UPDATE tickers SET event_reasons = ARRAY[]::text[] WHERE event_reasons IS NULL;
 -- home_assistant_instances.op_allowlist and mcp_servers.tool_allowlist are NOT backfilled either: haOpAllowed and mcpToolAllowed read an
 -- empty list as "no restriction" (src/lib/homeAssistant.ts, src/lib/mcpServers.ts), so inventing '{}' for a NULL would silently widen an
 -- allowlist to allow-all. A NULL there makes the ALTER fail loudly instead.
@@ -1178,6 +1215,7 @@ ALTER TABLE host_registration_workers ALTER COLUMN worktrees SET NOT NULL;
 ALTER TABLE mcp_servers ALTER COLUMN tool_allowlist SET NOT NULL;
 ALTER TABLE rate_limit_manifests ALTER COLUMN key_ids SET NOT NULL;
 ALTER TABLE tickers ALTER COLUMN reasons SET NOT NULL;
+ALTER TABLE tickers ALTER COLUMN event_reasons SET NOT NULL;
 ALTER TABLE user_api_keys ALTER COLUMN oauth_scopes SET NOT NULL;
 
 -- S4 R22, after S3 client guards.
@@ -1204,6 +1242,9 @@ DROP INDEX IF EXISTS chat_tool_teardown_intents_kind_tool_connection_id_key;
 -- #5018 (Billing A14): a node's recorded size, kept by triggers on nodes and node_revisions.
 \ir node-bytes-invariants.sql
 
+-- #6049: a node's edge-set freshness marker, kept by triggers on edges and folded at commit.
+\ir node-edge-mark-invariants.sql
+
 -- #5078 (Billing A7d): per-memory live node totals: the triggers, then a refill no node write can fall into.
 \ir memory-node-total-invariants.sql
 BEGIN;
@@ -1224,8 +1265,55 @@ COMMIT;
 -- After worker-reference-invariants.sql, whose fence function its trigger uses.
 \ir relaunch-stuck-invariants.sql
 
+-- #6366: the host-lapsed episodes. One source, shared verbatim with migration 20261219000000_host_lapsed_alarm.
+\ir host-lapsed-invariants.sql
+
+-- #3672: the carried finish of a person's task (its CHECK, immutability trigger and the carrier's place in agent_tasks'
+-- #1162 fence). One source, shared verbatim with migration 20261215050000_agent_task_carried_finish. After
+-- worker-reference-invariants.sql, whose agent_tasks fence trigger it re-creates with the carrier added.
+\ir agent-task-carried-finish-invariants.sql
+
+-- #1880 (S1): a worker session's credential (its CHECK, one live per session, the write-once guard, the revoke at the
+-- session's end and its #1162 fence). One source, shared verbatim with migration 20261215150000_worker_session_credentials.
+-- After worker-reference-invariants.sql, whose fence function its trigger uses.
+\ir worker-session-credential-invariants.sql
+
 -- #5899: a worker's own ticker opt-out. One source, shared verbatim with migration 20261203030000_worker_ticker_exclusions.
 \ir worker-ticker-exclusion-invariants.sql
+\ir account-login-invariants.sql
+
+-- #6321: the personal-data access record's shapes and append-only guard. One source, shared verbatim with migration
+-- 20261215180000_pii_access_records. After worker-reference-invariants.sql, whose fence function its trigger uses.
+\ir pii-access-invariants.sql
+
+-- #1077: the names a worker has had (their uniqueness, the triggers that record them, the backfill and the #1162 fence). One
+-- source, shared verbatim with migration 20261215210000_worker_names. After worker-reference-invariants.sql.
+\ir worker-name-invariants.sql
+
+-- #6737: the owner of a deleted App that has such a record. One source, shared verbatim with migration
+-- 20261216010000_pii_access_app_owners.
+\ir pii-access-app-owner-invariants.sql
+
+-- #7169: the mention keys of every live team-chat message: the triggers, then a refill no node write can fall into.
+-- One DO block, so one transaction, with no COMMIT of its own (the #5078 test reads its fill up to the file's last COMMIT).
+\ir chat-message-mention-key-invariants.sql
+DO $mention_key_refill$
+BEGIN
+  LOCK TABLE nodes IN SHARE ROW EXCLUSIVE MODE;
+  DELETE FROM chat_message_mention_keys;
+  INSERT INTO chat_message_mention_keys (channel_id, key, seq, node_id)
+    SELECT n.message_channel_id, k, n.seq, n.id FROM nodes n CROSS JOIN LATERAL hadron_chat_message_mention_keys_of(n.data) k
+    WHERE n.node_type = 'chat-message' AND n.message_channel_id IS NOT NULL AND n.seq IS NOT NULL AND n.deleted_at IS NULL;
+END $mention_key_refill$;
+
+-- #6560 (cor:aut:040, cor:sec:070:02): the shape of a staged passkey-confirmed act; the same CHECK as migration
+-- 20261219030000_act_confirmation_requests.
+ALTER TABLE "act_confirmation_requests" DROP CONSTRAINT IF EXISTS "chk_act_confirmation_request_shape";
+ALTER TABLE "act_confirmation_requests" ADD CONSTRAINT "chk_act_confirmation_request_shape" CHECK (
+  "act" IN ('API_KEY_MINT', 'ACCOUNT_DELETE', 'OWNER_GRANT')
+  AND "state" IN ('open', 'completed')
+  AND (("state" = 'open') = ("ended_at" IS NULL))
+);
 
 -- #5096: pin every guard function's search path; LAST, after every file above that (re)creates a function.
 \ir guard-search-path-invariants.sql

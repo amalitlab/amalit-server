@@ -29,8 +29,9 @@
 import type { GraphQLResolveInfo } from 'graphql';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { withoutRequestCaches, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { appendTaskEvent, eventActor, RECORDED_TASK_WARNING_CODES, type EventActor, type RecordedTaskWarningCode } from '../../../lib/agentTasks/events.js';
-import { currentActor } from '../../../../../shared/lib/requestActor.js';
+import { appendTaskEvent, eventActor, RECORDED_TASK_WARNING_CODES, type EventActor, type RecordedTaskWarningCode } from '../../../../platform/lib/agentTasks/events.js';
+import { currentActor, requestActorStorage } from '../../../../../shared/lib/requestActor.js';
+import { takeNodeWriteWarnings, TASK_USED_MISSING_CODE } from '../../../../core/lib/taskUsed.js';
 import { loadAvailabilityByFamily } from '../../../lib/agentTasks/availability.js';
 import { loadWorkerCheckStatuses } from '../../../../platform/lib/workerCheckStatus.js';
 import { maySeeWorkerInternals } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
@@ -54,6 +55,8 @@ export const TASK_WARNING_CODES = [
   // #2607 (action register phase 3): ungated, fixed text, about the caller's own act.
   'task.cancel.open-children',
   'alarm.ack.outside-chain',
+  // #6360: a worker session's node write named no role task (core/lib/taskUsed.ts files it; this carrier sends it).
+  'node.write.task-used-missing',
   'ticker.code.unmapped',
 ] as const;
 export type TaskWarningCode = (typeof TASK_WARNING_CODES)[number];
@@ -72,6 +75,7 @@ export const TASK_WARNING_TEXT: Record<TaskWarningCode, string> = {
   'task.cancel.open-children': 'This task still has open child tasks; cancelling it does not end them.',
   'alarm.ack.outside-chain': 'You acknowledged an alarm outside its chain, as a manager of the App.',
   'ticker.code.unmapped': "No register entry you can read maps this ticker's code to a task, so its wakes will say no task is mapped.",
+  'node.write.task-used-missing': 'This write names no role task. Pass the task you followed, or none with a reason; find one with `hadron agent tasks list <agent> --phrase "<what you see>"`',
 };
 
 export type TaskWarningRegister =
@@ -401,6 +405,25 @@ export function shapeResponseWarnings(
     out.push({ path, code: warning.code, text: warning.text, ...(warning.register ? { register: warning.register } : {}) });
   }
   return out;
+}
+
+/**
+ * #6360 — send the warnings `core` filed for this request's committed node writes on the task carrier, each answered
+ * for the worker that wrote (the request's actor scope has closed by the time a GraphQL response is sent).
+ */
+export async function emitNodeWriteWarnings(ctx: TaskWarningsContext, writes = takeNodeWriteWarnings(ctx)): Promise<void> {
+  for (const filed of writes) {
+    let appId: string | undefined;
+    try {
+      appId = (await ctx.db.worker.findUnique({ where: { id: filed.workerId }, select: { appId: true } }))?.appId;
+    } catch {
+      // Advice never fails a committed write: without the App the register is simply not answered.
+    }
+    await requestActorStorage.run({ workerId: filed.workerId, agentId: filed.agentId }, () => emitTaskWarnings(
+      ctx, filed.path === 'mcp' ? null : { path: { prev: undefined, key: filed.path, typename: 'Mutation' } }, appId ?? '',
+      { codes: [TASK_USED_MISSING_CODE] },
+    ));
+  }
 }
 
 /** The MCP rendering: extra lines after the task text, same list and order. */

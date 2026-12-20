@@ -10,19 +10,12 @@
  * "read-only" in the portal and made `hadron team init -m <memory>` unrunnable
  * (the memory it needs did not exist yet).
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 const M = resolvers.Mutation as any;
 
@@ -126,27 +119,65 @@ describe('#951 — createApp provisions the app-class shared memory', () => {
     expect(memories[0].organizationId).toBeNull();
   });
 
-  it("honors the Agent's memoryProvisioning declaration (spec 008 FR-008)", async () => {
-    // An Agent that declares appMemory 'none' (or 'user') published a contract
-    // saying it expects no shared per-App memory — eagerly creating shared
-    // writable storage for it would contradict that (Codex P1).
+  it("provisions the shared memory whatever a legacy memory_provisioning column holds (#6388)", async () => {
+    // The option to decline is removed (cor:dmo:060:14): an old row that still
+    // carries { appMemory: 'none' | 'user' } is ignored, and a new App is
+    // usable at once.
     for (const mode of ['none', 'user'] as const) {
-      const declining = await db.agent.create({
+      const legacy = await db.agent.create({
         data: {
           id: generateId(),
           organizationId: org.id,
-          urn: `${org.urn}:declines-${mode}`,
-          name: `Declines ${mode}`,
+          urn: `${org.urn}:legacy-${mode}`,
+          name: `Legacy ${mode}`,
           visibility: 'ORGANIZATION',
           memoryProvisioning: { appMemory: mode },
         },
       });
       const app = await M.createApp(
         null,
-        { orgRef: org.id, agentRef: declining.id, name: `App ${mode}` },
+        { orgRef: org.id, agentRef: legacy.id, name: `App ${mode}` },
         ctx(admin.id),
       );
-      expect(await appMemories(app.id)).toHaveLength(0);
+      expect(await appMemories(app.id)).toHaveLength(1);
+    }
+  });
+
+  it("provisions a cascaded dependency App's shared memory whatever a legacy column holds (#6388)", async () => {
+    for (const mode of ['none', 'user'] as const) {
+      const dep = await db.agent.create({
+        data: {
+          id: generateId(),
+          organizationId: org.id,
+          urn: `${org.urn}:dep-${mode}`,
+          name: `Dep ${mode}`,
+          visibility: 'ORGANIZATION',
+          memoryProvisioning: { appMemory: mode },
+        },
+      });
+      const parent = await db.agent.create({
+        data: {
+          id: generateId(),
+          organizationId: org.id,
+          urn: `${org.urn}:parent-${mode}`,
+          name: `Parent ${mode}`,
+          visibility: 'ORGANIZATION',
+        },
+      });
+      await db.agentOrgGrant.create({ data: { orgId: org.id, agentId: dep.id, activatedAt: new Date() } });
+      await db.agentImport.create({
+        data: {
+          parentAgentId: parent.id,
+          importedAgentId: dep.id,
+          position: 1,
+          required: true,
+          agentOrgGrantOrgId: org.id,
+          agentOrgGrantAgentId: dep.id,
+        },
+      });
+      await M.createApp(null, { orgRef: org.id, agentRef: parent.id, name: `Cascade ${mode}` }, ctx(admin.id));
+      const cascaded = await db.app.findFirstOrThrow({ where: { organizationId: org.id, name: { contains: `Dep ${mode} (cascaded` } } });
+      expect(await appMemories(cascaded.id)).toHaveLength(1);
     }
   });
 

@@ -11,7 +11,7 @@ const CLEAN = JSON.stringify({ version: 1, unhandledErrors: 0 });
 const REPORTER = fileURLToPath(new URL('./merge-train-unhandled-reporter.mjs', import.meta.url));
 type Pr = { number: number };
 const batch = {
-  repo: 'hadron-memory/hadron-server', base: 'a'.repeat(40), head: 'b'.repeat(40),
+  repo: 'amalitlab/hadron-server', base: 'a'.repeat(40), head: 'b'.repeat(40),
   worktree: '/disk/train', historical: false, diagnostic: false,
   merged: [1, 2, 3, 4].map((n) => ({ number: n, head: String(n).repeat(40), ref: `w/p${n}`, commit: 'c'.repeat(40) })),
   dropped: [],

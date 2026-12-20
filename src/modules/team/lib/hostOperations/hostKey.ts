@@ -13,13 +13,14 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { EntityNotFoundError } from '../../../../shared/lib/entityRef/entityNotFound.js';
+import { markHostKeyDoorRecorded, markHostKeyTxRow } from '../../../../shared/lib/requestHostKeyUse.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
 /** An App key operating as one host of its App. */
 export type HostKey = { appKeyId: string; appId: string; hostId: string };
 
-/** What a host key did, for the use record (cor:agt:070:07). #2162: `reset` is a context reset's protocol step. #5799: `wake_ack` is `acknowledgeWakes`. #5810: `task_write` is a task write a host key is REFUSED (no key is admitted at those doors), recorded with its refusal code. #5815: `signing` is a call of a signing WRITE door (request or withdraw of a node, grant or selection signature), admitted (no count) or refused (its code). #5817: `app_write` is an App write a host key is REFUSED (`updateApp`, which admits no key), recorded with its refusal code. #5814: `mcp` is an MCP tool call no door of its own recorded (answered or refused), count null. */
+/** What a host key did, for the use record (cor:agt:070:07). #2162: `reset` is a context reset's protocol step. #5799: `wake_ack` is `acknowledgeWakes`. #5810: `task_write` is a task write a host key is REFUSED (no key is admitted at those doors), recorded with its refusal code. #5815: `signing` is a call of a signing WRITE door (request or withdraw of a node, grant or selection signature), admitted (no count) or refused (its code). #5817: `app_write` is an App write a host key is REFUSED (`updateApp`, which admits no key), recorded with its refusal code. #5814: `mcp` is an MCP tool call by a host key (one that holds or held `host:operate`; any other key records nothing, a failed write is logged and the answer stands), recorded by outcome: an answered call only when no door of its own committed a row (admitted or refused), a refused call with its code unless a door committed a refusal, so a door's admitted row and the tool's refusal leave two rows; count always null. #6716: every tool call by a host key is now refused before any tool, recorded `mcp` with HOST_KEY_MCP_REFUSED. */
 export type HostKeyAction = 'register' | 'collect' | 'report' | 'availability' | 'read' | 'session' | 'issue' | 'deliver' | 'stop' | 'reset' | 'terminal' | 'checkpoint' | 'sweep' | 'wake_ack' | 'task_write' | 'signing' | 'app_write' | 'mcp';
 
 /**
@@ -54,6 +55,58 @@ export async function keyEverHeldHostOperate(db: Db, appKeyId: string): Promise<
   return row !== null;
 }
 
+/** #6716 (cor:agt:070:04, QMV = A): the typed refusal every MCP tool call by a host key gets. A cross-repo contract. */
+export const HOST_KEY_MCP_REFUSED = 'HOST_KEY_MCP_REFUSED';
+/** Fixed text: it names no tool, host or key, and says what to do instead. */
+export const HOST_KEY_MCP_REFUSED_MESSAGE =
+  'This App key holds, or once held, the host:operate scope, and a host key gets no MCP tools. No tool was run. Use a separate App key for MCP.';
+
+/**
+ * #6716: a host key's answer at `tools/call`. The SDK answers a handler that throws an error with a numeric `code` as that
+ * JSON-RPC error, `data` included (as `McpCallDeadlineError`, #6356), so this reaches the caller as `-32000` with
+ * `data.code = HOST_KEY_MCP_REFUSED`, whatever the tool name or its arguments.
+ */
+export class HostKeyMcpRefusedError extends Error {
+  readonly code = -32000;
+  readonly data = { code: HOST_KEY_MCP_REFUSED };
+  constructor() {
+    super(HOST_KEY_MCP_REFUSED_MESSAGE);
+    this.name = 'HostKeyMcpRefusedError';
+  }
+}
+
+/** #6716: the answer when the key's scopes cannot be read. The call is refused, never admitted unchecked. */
+export class HostKeyMcpCheckFailedError extends Error {
+  readonly code = -32603;
+  readonly data = { code: 'INTERNAL_SERVER_ERROR' };
+  constructor() {
+    super('This App key could not be checked, so the call was refused. No tool was run. Retry later.');
+    this.name = 'HostKeyMcpCheckFailedError';
+  }
+}
+
+/**
+ * #6716 (cor:agt:070:04, QMV = A; the record is cor:agt:070:07): refuse an MCP tool call by a key that holds or EVER held
+ * `host:operate`, before anything else looks at the call. Called once per `tools/call`, in front of every tool (the
+ * request handler `server.ts` wraps), so a scope granted while a connection is open refuses its next call, and a revoke
+ * never reopens MCP (the key is replaced for ordinary access). Writes the call's one use row itself (action `mcp`, the
+ * code, no count), because the call never reaches `recordedMcpToolCall`. A key that never held the scope passes, and
+ * nothing is written. A failed lookup refuses the call ({@link HostKeyMcpCheckFailedError}).
+ */
+export async function refuseHostKeyOnMcp(db: PrismaClient, key: { appKeyId: string; appId: string }): Promise<void> {
+  let host: boolean;
+  try {
+    host = await keyEverHeldHostOperate(db, key.appKeyId);
+  } catch (err) {
+    console.error('[host-key] the MCP host-key check failed; the call is refused:', err);
+    await recordHostKeyUseApart(db, key, 'mcp', { refusedCode: 'INTERNAL_SERVER_ERROR' });
+    throw new HostKeyMcpCheckFailedError();
+  }
+  if (!host) return;
+  await recordHostKeyUseApart(db, key, 'mcp', { refusedCode: HOST_KEY_MCP_REFUSED });
+  throw new HostKeyMcpRefusedError();
+}
+
 /**
  * #5814: what the recorders wrote during ONE MCP tool call. `recordedMcpToolCall` opens it; the recorders below mark it, so
  * a tool that delegates to a door that already records (a #5810 wrapper, a `recordingRefusal` door, a wake ack) is not
@@ -86,6 +139,9 @@ export async function recordHostKeyUse(
       refusedCode: detail.refusedCode ?? null,
     },
   });
+  // After the write. It stands for the request only if the transaction COMMITTED (checked by id, from the outer client, at the
+  // operation's end), so a failed write or a rollback leaves the field's row as the call's record.
+  markHostKeyTxRow(async (outer) => (await outer.hostKeyUse.count({ where: { id } })) > 0);
 }
 
 /**
@@ -150,6 +206,7 @@ export async function recordHostKeyUseApart(
         refusedCode: detail.refusedCode ?? null,
       },
     });
+    markHostKeyDoorRecorded(); // only once the row is written: a failed record is logged and must not also hide the field's row
     mark();
   } catch (err) {
     console.error('[host-key] recording a use failed:', action, err);
@@ -194,8 +251,10 @@ export { countListOrOne } from '../../../core/lib/keyCallUse.js';
  * being recorded (an outer wrapper, or a `recordingRefusal` door that records for itself) it records nothing, so one
  * call is one row. `countOf` is the door's own counter of the rows its answer carried (#5988: required, never inferred;
  * {@link countListOrOne} for a list or a single object); null records refusals only (a door that admits no key: an
- * admitting door must record its admitted call too). #5815: `countOf` may answer null, for a write whose admitted call
- * carries no count (`signing`).
+ * admitting door must record its admitted call too). Two different nulls (#6147): a `countOf` FUNCTION that answers null
+ * records an ADMITTED call with no count (#5815: the `signing` write doors; a signing FIELD read's operation row is also
+ * written with a null count, by `settleSigningFieldUse`, through the same slot); a `countOf` that IS null records
+ * refusals only and writes nothing for an admitted call.
  */
 export async function recordedKeyCall<T>(
   db: PrismaClient,

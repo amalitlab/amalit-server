@@ -29,7 +29,9 @@ import {
 } from '../../../lib/specDocument/render.js';
 import { SPEC_DOCUMENT_MAX_NODES, SPEC_DOCUMENT_MAX_BYTES, SPEC_DOCUMENT_MAX_LINK_TARGETS, SPEC_DOCUMENT_TOO_LARGE } from '../../../lib/specDocument/limits.js';
 import { resolveNodeUrnField } from '../../../../core/api/graphql/schema/resolvers.typeFields.js';
-import { typeResolvers } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
+import { resolveNodeRevision } from '../../../../core/api/graphql/schema/resolvers.nodeRevision.js';
+import { resolveNodeContent } from '../../../../core/lib/includes/resolveNodeContent.js';
+import { CONTENT_RAW_DEFAULT } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { nodeApprovalFieldResolvers } from '../../../../core/api/graphql/schema/resolvers.nodeApproval.js';
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
 
@@ -136,9 +138,11 @@ export async function specDocumentOf(ctx: Context, memoryRef: string, loc: strin
   let served = 0;
   const reads = await inChunks(ordered, async (n) => {
     const [revision, approval, content] = await Promise.all([
-      asField<number>(typeResolvers.Node.revision)(n, {}, ctx),
+      asField<number>(resolveNodeRevision)(n, {}, ctx),
       asField<ApprovalOut>(nodeApprovalFieldResolvers.Node.approvalStatus)(n, {}, ctx),
-      n.isPlaceholder ? Promise.resolve(null) : asField<string | null>(typeResolvers.Node.content)(n, {}, ctx),
+      n.isPlaceholder ? Promise.resolve(null) : resolveNodeContent(ctx, n as Parameters<typeof resolveNodeContent>[1], {
+          raw: (n as { [CONTENT_RAW_DEFAULT]?: boolean })[CONTENT_RAW_DEFAULT] ?? false,
+        }),
     ]);
     return { n, revision, approval, content, urn: await resolveNodeUrnField(n, ctx) };
   }, (chunk) => {

@@ -20,7 +20,6 @@ import { pageArgs } from '../../../../core/api/graphql/schema/resolvers.helpers.
 import { hadronListEstimator } from '../../../../../composition/api/graphql/admissionComplexity.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { ensureProjectZero } from '../../../lib/agentTasks/projectZero.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let appId: string; let otherAppId: string; let userId: string; let outsiderId: string;
 const ctx = (): Context => ({ db, userId, roles: ['READER'] });
@@ -132,9 +131,9 @@ describe('#2212 A3 agentTasksPage', () => {
 
   it('limit 0 is count-only; a past-the-end offset is an empty page with the real total', async () => {
     for (let i = 0; i < 3; i++) await task(`c${i}`);
-    expect(await page({ limit: 0 })).toEqual({ items: [], total: 3, hasMore: true });
-    expect(await page({ limit: 5, offset: 10 })).toEqual({ items: [], total: 3, hasMore: false });
-    expect(await page({ tag: 'none' })).toEqual({ items: [], total: 0, hasMore: false });
+    expect(await page({ limit: 0 })).toEqual({ items: [], total: 3, hasMore: true, nextCursor: null });
+    expect(await page({ limit: 5, offset: 10 })).toEqual({ items: [], total: 3, hasMore: false, nextCursor: null });
+    expect(await page({ tag: 'none' })).toEqual({ items: [], total: 0, hasMore: false, nextCursor: null });
   });
 
   it('items and total come from ONE snapshot: a task deleted between the two reads changes neither (Beckett P2)', async () => {

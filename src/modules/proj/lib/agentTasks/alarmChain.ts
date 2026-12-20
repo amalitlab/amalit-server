@@ -7,7 +7,7 @@
 
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { appManagerUserIds } from '../../../platform/lib/auth/appManagement.js';
-import type { AlarmChain } from './events.js';
+import type { AlarmChain } from '../../../platform/lib/agentTasks/events.js';
 
 /** The live same-App reporting line, nearest first; only an empty line falls back to App managers (cor:agt:050:18/:26, #3358). */
 export async function darkAlarmChain(db: Prisma.TransactionClient | PrismaClient, app: { id: string; organizationId: string | null; ownerUserId: string | null }, workerId: string): Promise<AlarmChain> {

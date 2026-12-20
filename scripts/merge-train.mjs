@@ -5,10 +5,18 @@
  * The merge-train operator (role `merge-train-operator`) merges ready PRs into `main` in local batches. This script does
  * the mechanical steps and leaves the operator only the judgement calls: which PRs go in, and whether to push. Slice 4 (#5906) adds guarded `push`; slice 5 (#5907) adds `record`.
  *
+ * The operator contract (the receipts each step hands to the next, `historical` and `diagnostic`, scratch-worktree
+ * ownership and cleanup, Git hooks and signing, the scratch directory) is in scripts/merge-train.md (#6044).
+ *
  *   node scripts/merge-train.mjs list --operator <worker name> [--pr <n>]... [--json]
  *   TMPDIR=<short on-disk dir> node scripts/merge-train.mjs build <n>[@<sha>]... --operator <worker> [--json]
  *   TMPDIR=<short on-disk dir> node scripts/merge-train.mjs build <n>... --historical --base <commit> --no-push [--json]
  *   TMPDIR=<short on-disk dir> node scripts/merge-train.mjs test --worktree <absolute path> --operator <worker> [--workers <n>] [--test-slot]
+ *
+ * A live `build` reads each PR's readiness again (`list` for that PR) and drops a PR that is not ELIGIBLE as NOT_READY,
+ * naming every HELD code and its detail (#6651). A PR whose only code is MERGEABILITY_UNKNOWN is read again first, at
+ * most `MERGEABILITY_REREADS` (3) times, `MERGEABILITY_REREAD_WAIT_MS` (5 s) apart; every other code drops at once. A
+ * head that moved during that wait drops the PR as HEAD_MOVED.
  *
  * The test default is 12 workers for the merge-train operator's explicitly authorized train only. Other full suites
  * on orca1 use `--workers 4 --test-slot`; the operator must confirm its current host-load grant before running 12.
@@ -35,11 +43,15 @@
  *   created with only `--source` has no pull-request reference (the completion task on hadron-server#5773, AT0.11999.14).
  * - The build task: the root among those tasks (its parent is not one of them) with a `pr.frozen` event for this PR
  *   (`hadron team events --task <id> --type pr.frozen --newest --limit 1 --json`; payload `{head, pullRequest}`). The
- *   newest one is the frozen head.
+ *   newest one is the frozen head. A replaced build task is left out (#7048, `buildTaskCandidacy`): a root whose task
+ *   row says `status` `CANCELLED`, or `FINISHED` with `result.outcome` exactly `superseded`, is not a candidate, since
+ *   an ended task refuses edits and its pull-request reference cannot be taken off. Any other readable row stays a
+ *   candidate; a row whose status, or a FINISHED row whose result, cannot be read is never left out and holds the PR.
+ *   `list` and `record` pick the build task by this same rule.
  * - Seats at the head: `hadron team pr readiness <build> --head <sha> --json` (`{ready, head, slots}`; exit 5 with
  *   PR_HEAD_NOT_FROZEN when the head is not the frozen one). Printed per seat (slot, verdict, seat task, counts).
  * - The ready call: `hadron team events --task <build> --type pr.ready --newest --limit 200 --json`, payload `{head}`.
- *   **`pr.ready` is the BUILD ASSIGNEE's ready call** (`recordReadyCall`, src/api/graphql/schema/resolvers.prProtocol.ts,
+ *   **`pr.ready` is the BUILD ASSIGNEE's ready call** (`recordReadyCall`, src/modules/proj/api/graphql/schema/resolvers.prProtocol.ts,
  *   which only the build task's assignee may call, at the frozen head, once readiness is READY). A coordinator's ready
  *   call is a different act and is not read as one (#5903, Xenophon's CHECKED condition; confirmed on AT0.12170.1,
  *   hadron-server#5860, whose `pr.ready` actor is the build assignee).
@@ -96,11 +108,14 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, statfsSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, fstatSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmdirSync, statfsSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const DEFAULT_REPO = 'hadron-memory/hadron-server';
+import { DEFAULT_REPO, pullRequestUrls } from './merge-train-repo.mjs';
+
+export { DEFAULT_REPO };
 
 /** Every HELD reason `list` can give. Each one has a test that turns red when its check is removed. */
 export const HELD = Object.freeze({
@@ -283,7 +298,10 @@ export function classify(facts) {
   const head = pr?.head;
 
   const builds = facts.buildTasks ?? [];
-  if (builds.length === 0) held(HELD.NO_BUILD_TASK, 'no task carrying this PR has a pr.frozen event for it');
+  if (builds.length === 0) {
+    const left = facts.excludedBuilds ?? [];
+    held(HELD.NO_BUILD_TASK, `no task carrying this PR has a pr.frozen event for it (a CANCELLED or superseded one is left out, #7048)${left.length ? `; left out: ${left.join(', ')}` : ''}`);
+  }
   else if (builds.length > 1) held(HELD.BUILD_TASK_AMBIGUOUS, `${builds.length} tasks froze this PR: ${builds.map((b) => b.handle).join(', ')}`);
   const build = builds.length === 1 ? builds[0] : null;
 
@@ -401,26 +419,55 @@ export function recordInputs(result, receipt, signature) {
     dropped: result.dropped.map((p) => p.number), pushedAt: receipt.pushedAt, signature };
 }
 
+/**
+ * #7048: whether a root task that froze the PR is a build-task candidate, judged from its task row alone. Both pickers
+ * use it: `collect` (for `list`) and `resolveRecordTask` (for `record`).
+ *
+ * - `{ excluded: true }` only when the row PROVES the task was replaced: `status` exactly `CANCELLED`, or `status` exactly
+ *   `FINISHED` with `result.outcome` exactly `superseded` (no case folding or trimming).
+ * - `{ excluded: false, unreadable: <why> }` when the status is not a non-empty string, or the task is FINISHED and its
+ *   result has no string outcome. Such a row stays a candidate and the caller holds the PR on it: fail closed.
+ * - `{ excluded: false, unreadable: null }` for every other row: a STARTED task (no result yet), a task FINISHED with
+ *   any other outcome, any other status.
+ */
+export function buildTaskCandidacy(task) {
+  const status = task?.status;
+  if (typeof status !== 'string' || status === '') return { excluded: false, unreadable: `the status of ${task?.handle ?? task?.id ?? 'a task'} cannot be read` };
+  if (status === 'CANCELLED') return { excluded: true, unreadable: null };
+  if (status !== 'FINISHED') return { excluded: false, unreadable: null };
+  const outcome = task.result !== null && typeof task.result === 'object' ? task.result.outcome : undefined;
+  if (typeof outcome !== 'string') return { excluded: false, unreadable: `the result of the finished ${task.handle ?? task.id} cannot be read` };
+  return { excluded: outcome === 'superseded', unreadable: null };
+}
+
 /** Find the one open merge task using the same build/completion/creator invariant as list. */
 export function resolveRecordTask(run, repo, number, expectedHead, operator) {
-  const url = `https://github.com/${repo}/pull/${number}`;
+  const urls = pullRequestUrls(repo, number);
   const page = (args) => {
     const v = runJson(run, 'hadron', ['team', 'task', 'list', ...args, '--limit', '200', '--json']).value;
     if (!Array.isArray(v?.tasks) || v.hasMore !== false) throw new DataError(`task list for #${number} incomplete`);
     return v.tasks;
   };
   const byId = new Map();
-  for (const t of [...page(['--ref', url, '--ref-kind', 'pull-request']), ...page(['--source', url])]) {
+  for (const t of urls.flatMap((url) => [...page(['--ref', url, '--ref-kind', 'pull-request']), ...page(['--source', url])])) {
     if (typeof t?.id !== 'string' || !t.id) throw new DataError(`task identity for #${number} unavailable`);
     byId.set(t.id, t);
   }
   const builds = [];
+  const excluded = [];
   for (const t of [...byId.values()].filter((x) => !byId.has(x.parentTaskId))) {
     const ev = runJson(run, 'hadron', ['team', 'events', '--task', t.id, '--type', 'pr.frozen', '--newest', '--limit', '1', '--json']).value;
     if (!Array.isArray(ev?.events)) throw new DataError(`frozen event for #${number} unavailable`);
     const payload = ev.events[0]?.payload;
-    if (payload?.pullRequest === url) builds.push({ id: t.id, handle: t.handle, frozenHead: payload.head });
+    if (!urls.includes(payload?.pullRequest)) continue;
+    const candidacy = buildTaskCandidacy(t);
+    if (candidacy.unreadable) throw new DataError(`build task for #${number}: ${candidacy.unreadable}`);
+    if (candidacy.excluded) excluded.push(t.handle ?? t.id);
+    else builds.push({ id: t.id, handle: t.handle, frozenHead: payload.head });
   }
+  // #7064: no candidate at all is not ambiguity; say which roots were left out.
+  if (builds.length === 0)
+    throw new DataError(`no build task for #${number}${excluded.length ? ` (left out as superseded or cancelled: ${excluded.join(', ')})` : ''}`);
   if (builds.length !== 1 || builds[0].frozenHead !== expectedHead)
     throw new DataError(`build task or frozen head for #${number} is ambiguous`);
   const children = page(['--parent', builds[0].id]);
@@ -432,17 +479,138 @@ export function resolveRecordTask(run, repo, number, expectedHead, operator) {
   return matches[0].id;
 }
 
-/** Record one verified pushed batch. Reads the actual remote before the first write. */
-export function recordTrain(run, batch, repo = DEFAULT_REPO) {
+/**
+ * #6180: where `record` takes its per-batch lock. `/run/lock` is the host's lock directory (FHS; world-writable with the
+ * sticky bit, cleared at boot), so one lock there covers every worktree, clone, operator and OS user on the host.
+ *
+ * DEPLOYMENT DOMAIN: ONE HOST. The lock does not coordinate with another host: two hosts recording the same batch at
+ * once can still both post. Trains run on orca1 only (scripts/merge-train.md, "Platforms and the scratch directory").
+ * A host without a writable `/run/lock` fails closed: record refuses before any read.
+ */
+export const RECORD_LOCK_ROOT = '/run/lock';
+
+/** #6180: the lock file's name for one batch: the repository (without case) and the batch head, hashed. */
+export function recordLockName(repo, head) {
+  return `hadron-merge-train-record-${createHash('sha256').update(`${repo.toLowerCase()}\n${head}`).digest('hex').slice(0, 32)}`;
+}
+
+const errCode = (e) => e?.code ?? 'unknown error';
+
+/**
+ * #6180: take the record lock for one batch, or refuse. The lock is a file created with one atomic exclusive open
+ * (`O_CREAT|O_EXCL`), holding pid, host, repo, head and start time for the operator to inspect. An existing lock is
+ * refused, never judged stale or taken over: it is a record still running, or one that was killed before it could
+ * release (a SIGKILL, a crash), and only the operator can tell which. Any other failure to create it refuses too.
+ *
+ * Ownership is the file's identity (device and inode), not its contents, and the descriptor stays open until release so
+ * the inode cannot be freed and reused meanwhile. Release ({@link releaseRecordLock}) deletes only a file it has just
+ * checked is this run's (#6739 BLIND F1, QA F1, as ruled). Returns the held lock `{ path, fd, dev, ino }`.
+ */
+function takeRecordLock(lockRoot, repo, head) {
+  const path = join(lockRoot, recordLockName(repo, head));
+  let fd;
+  try { fd = openSync(path, 'wx', 0o600); }
+  catch (e) {
+    if (e?.code === 'EEXIST')
+      throw new DataError(`batch ${head} is already being recorded on this host, or its lock needs operator inspection: ${path} (remove it only once no record for this batch is running)`);
+    throw new DataError(`cannot take the record lock ${path} (${errCode(e)}); refusing before any read or write`);
+  }
+  let identity;
+  try { identity = fstatSync(fd); }
+  catch (e) {
+    try { closeSync(fd); } catch { /* the refusal below is what the operator needs */ }
+    throw new DataError(`cannot identify the record lock ${path} just created (${errCode(e)}); left it in place for operator inspection; refusing before any read or write`);
+  }
+  const lock = { path, fd, dev: identity.dev, ino: identity.ino };
+  try {
+    // #6739 BLIND N2: writeFileSync on a descriptor writes until every byte is out (writeSync may write fewer).
+    writeFileSync(fd, `${JSON.stringify({ pid: process.pid, host: hostname(), repo, head, startedAt: new Date().toISOString() })}\n`);
+  } catch (e) {
+    let cleanup = 'removed it';
+    try { releaseRecordLock(lock); } catch (r) { cleanup = r.message; }
+    throw new DataError(`cannot write the record lock ${path} (${errCode(e)}); ${cleanup}; refusing before any read or write`);
+  }
+  return lock;
+}
+
+/**
+ * #6180: release a held record lock. Ruled by Bruce on #6739 (team chat #184704, option a): check, then delete, so the
+ * lock's path stays occupied until this run's own file is removed and exclusion is never weakened. The file at the path
+ * is deleted only when it is this run's (same device and inode, the descriptor still held); a file that is not (the
+ * lock was removed and taken again during the run) is left in place and reported, and a missing one is reported.
+ *
+ * RESIDUAL (stated in scripts/merge-train.md, "The record lock"): between the identity check and the unlink, someone
+ * else deleting this run's lock and creating a new one would have that new lock deleted. That needs a held lock removed
+ * by hand mid-run, which merge-train.md forbids, inside a window of two system calls. Closing it needs an OS-managed
+ * lock, a host dependency left to the project lead (the follow-up issue named in the PR).
+ *
+ * Every failure is a DataError naming the path and the error code (#6739 BLIND F3). The descriptor is closed in every case.
+ */
+function releaseRecordLock({ path, fd, dev, ino }) {
+  try {
+    let current;
+    try { current = statSync(path); }
+    catch (e) {
+      if (e?.code === 'ENOENT') throw new DataError(`record lock ${path} was removed by someone else during the run`);
+      throw new DataError(`cannot check the record lock ${path} (${errCode(e)}); left it in place: remove it once no record for this batch is running`);
+    }
+    if (current.dev !== dev || current.ino !== ino)
+      throw new DataError(`record lock ownership changed during the run; left ${path} in place for operator inspection`);
+    try { unlinkSync(path); }
+    catch (e) { throw new DataError(`cannot remove the record lock ${path} (${errCode(e)}); remove it once no record for this batch is running`); }
+  } finally {
+    try { closeSync(fd); } catch { /* the descriptor is this process's own; the lock state is what was reported */ }
+  }
+}
+
+/**
+ * #6180: run `fn` while holding the batch's record lock. Released after `fn` on success and on every thrown error. A
+ * failed run keeps its own error, and a release problem is added on stderr; after a successful run a release problem is
+ * a stderr warning saying the recording completed, and the result is still returned, so the operator still gets the
+ * finish commands (#6739 BLIND F3).
+ */
+export function withRecordLock(recordLockRoot, repo, head, fn) {
+  const lock = takeRecordLock(recordLockRoot, repo, head);
+  let result;
+  try { result = fn(); }
+  catch (e) {
+    try { releaseRecordLock(lock); }
+    catch (r) { process.stderr.write(`record lock: ${r.message}\n`); }
+    throw e;
+  }
+  try { releaseRecordLock(lock); }
+  catch (r) { process.stderr.write(`recording completed, but ${r.message}\n`); }
+  return result;
+}
+
+/** recordTrain's input check: the shape of a batch, before any lock or remote call. */
+function assertRecordBatch(batch, repo) {
   const { head, prs, suite, wallSeconds, dropped, pushedAt, signature, mergeTasks, prHeads } = batch ?? {};
   if (!/^[0-9a-f]{40}$/.test(head ?? '') || !Array.isArray(prs) || !prs.length ||
       prs.some((n) => !Number.isSafeInteger(n) || n < 1) || new Set(prs).size !== prs.length ||
       suite !== 'PASS' || !Number.isFinite(wallSeconds) || wallSeconds < 0 || !Array.isArray(dropped) ||
       dropped.some((n) => !Number.isSafeInteger(n) || n < 1) || (!Number.isFinite(Date.parse(pushedAt ?? '')) || Date.parse(pushedAt) > Date.now()) ||
-      typeof signature !== 'string' || !/^— \S[^\n]*$/.test(signature) || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ||
+      typeof signature !== 'string' || !/^— \S[^\n]*$/.test(signature) || typeof repo !== 'string' || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ||
       !mergeTasks || prs.some((n) => !/^(?:AT\d+(?:\.\d+)+|[a-f0-9]{32})$/.test(mergeTasks[n] ?? '')) ||
       !prHeads || prs.some((n) => !/^[0-9a-f]{40}$/.test(prHeads[n] ?? '')))
     throw new DataError('invalid batch result');
+}
+
+/**
+ * Record one verified pushed batch. Reads the actual remote before the first write.
+ *
+ * #6180: the whole run holds the batch's host lock ({@link withRecordLock}), taken before the first remote read and
+ * released after the last attempted write, on success and on every thrown error. A second record of the same repo and
+ * head on this host refuses without reading or writing; a later run re-reads the history and posts only what is missing.
+ * The `record` command takes the lock earlier still, before its identity and task reads, and calls the body directly.
+ */
+export function recordTrain(run, batch, repo = DEFAULT_REPO, { recordLockRoot = RECORD_LOCK_ROOT } = {}) {
+  assertRecordBatch(batch, repo);
+  return withRecordLock(recordLockRoot, repo, batch.head, () => recordUnderLock(run, repo, batch));
+}
+
+/** The body of {@link recordTrain}, run while the batch's record lock is held. */
+function recordUnderLock(run, repo, { head, prs, suite, wallSeconds, dropped, pushedAt, mergeTasks, prHeads, signature }) {
   const comparison = runJson(run, 'gh', ['api', `repos/${repo}/compare/${head}...main`]).value;
   if (comparison.behind_by !== 0 || !['ahead', 'identical'].includes(comparison.status))
     throw new DataError('batch head is not proven pushed to main');
@@ -460,7 +628,14 @@ export function recordTrain(run, batch, repo = DEFAULT_REPO) {
   if ([...prior.values()].some((comments) => comments.some((c) => !c || typeof c.body !== 'string' || typeof c.assoc !== 'string')))
     throw new DataError('batch comment history malformed');
   const marker = `Merge train batch ${head}`;
-  // The push timestamp bounds the backwards scan. --before never changes the worker's chat read cursor.
+  // Scan the chat backwards until a page holds this batch's announcement or a message older than the push.
+  // The first call is the newest-page read with no cursor; each later call passes the previous page's prevBefore
+  // as --before. Per `hadron team chat read --help` (CLI 0.67.0, still so in 1.1.1), both kinds of read mark nothing and leave the
+  // worktree's rendering cache alone, so the scan never moves the worker's read position. The CLI still sends the
+  // worker session, so each read counts as activity. A newest page is not a read watermark either
+  // (hrn:node:hadronmemory.com:hadron-server:findings:newest-chat-page-is-not-a-read-watermark).
+  // A stale newest-page read (the CLI exits 5, or readState.suspectedStale is not false) fails the scan instead of
+  // reading as "not announced", which would post the announcement a second time.
   let before = null;
   let announced = false;
   do {
@@ -481,7 +656,12 @@ export function recordTrain(run, batch, repo = DEFAULT_REPO) {
   } while (before !== null);
   const summary = `${marker}\nSuite: ${suite}; wall time: ${wallSeconds} seconds; dropped: ${dropped.length ? dropped.map((n) => `#${n}`).join(', ') : 'none'}.`;
   for (const n of prs) {
-    if (prior.get(n).some((c) => ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.assoc) && c.body.startsWith(`${marker}\n`) && /\n\n— \S[^\n]*$/.test(c.body))) continue;
+    // #6178: an editor may have turned the stored receipt's line endings into CRLF; normalise them for recognition only
+    // (the stored comment is never rewritten), so the retry is recognised and no second receipt is posted.
+    if (prior.get(n).some((c) => {
+      const body = c.body.replace(/\r\n/g, '\n');
+      return ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.assoc) && body.startsWith(`${marker}\n`) && /\n\n— \S[^\n]*$/.test(body);
+    })) continue;
     const result = run('gh', ['api', commentPath(n), '--method', 'POST', '-f', `body=${summary}\n\n${signature}`]);
     if (result.code !== 0) throw new DataError(`comment on #${n} failed`);
   }
@@ -505,6 +685,58 @@ export function spawnRunner(cmd, args) {
 }
 
 class DataError extends Error {}
+
+/**
+ * #6208: `origin` must name the batch repository. Git fetches the base and each `refs/pull/<n>/head` from, and pushes the
+ * batch to, `origin`, while GitHub is read through `--repo` / `batch.repo`; nothing else links the two (#6041). So every
+ * fetch URL and every push URL (`remote.origin.pushurl` can differ, and several are all pushed to) must be a github.com
+ * URL for the repository: https (userinfo allowed, never printed), scp-style ssh or `ssh://git@`, owner and name compared
+ * without case. A local path, `file://` mirror, other host, fork or anything unparsable is refused: a mirror origin is not
+ * a supported configuration. `get-url` already applies `insteadOf` rewrites, so what is judged is what git will use.
+ */
+const GITHUB_URL_FORMS = [
+  /^https:\/\/(?:[^/@\s]*@)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i,
+  /^git@github\.com:([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i,
+  /^ssh:\/\/git@github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i,
+];
+/** `owner/name` (lower case) of a supported github.com URL, else null. */
+export function githubRepoOfUrl(url) {
+  for (const form of GITHUB_URL_FORMS) {
+    const m = form.exec(url);
+    if (m) return `${m[1]}/${m[2]}`.toLowerCase();
+  }
+  return null;
+}
+/**
+ * What an error message may show of a refused URL. Never the text itself unless it is one of two shapes that cannot carry
+ * a credential: a supported github.com URL (shown as its normalized `github.com/<owner>/<name>`, so userinfo, query and
+ * port are gone), or a plain local path or `scheme://host/path` with no `@`, `:` after the scheme, `?` or `#`. Anything
+ * else, however it looks, is withheld: an unparsable URL can hold a secret anywhere (`https://user:token`).
+ */
+function describeUrl(url) {
+  const repo = githubRepoOfUrl(url);
+  if (repo) return `github.com/${repo}`;
+  const plain = /^(?:[a-z][a-z0-9+.-]*:\/\/[a-z0-9.-]*)?\/[\w.\/-]*$/i.test(url) || /^[a-z][a-z0-9+.-]*:\/\/[a-z0-9.-]+(?:\/[\w.\/-]*)?$/i.test(url);
+  return plain ? url.slice(0, 200) : '(not shown)';
+}
+const ACCEPTED_FORMS = 'accepted: https://github.com/<owner>/<name>, git@github.com:<owner>/<name>, ssh://git@github.com/<owner>/<name>';
+/**
+ * Refuse unless every fetch URL and every push URL of origin (as git resolves them, insteadOf applied) is a github.com URL
+ * for repo. Throws a DataError naming the label, what describeUrl allows and repo; never a credential (#6208).
+ */
+export function assertOriginIsRepo(run, dir, repo) {
+  if (typeof repo !== 'string' || repo === '') throw new DataError('the batch repository is not set; cannot check that origin names it');
+  for (const [label, extra] of [['fetch', []], ['push', ['--push']]]) {
+    const r = run('git', ['-C', dir, 'remote', 'get-url', '--all', ...extra, 'origin']);
+    const urls = r.code === 0 ? r.stdout.split('\n').map((u) => u.replace(/\r$/, '')).filter((u) => u !== '') : [];
+    if (urls.length === 0) throw new DataError(`origin ${label} URL could not be read (git remote get-url exited ${r.code}); origin does not name ${repo}`);
+    for (const url of urls) {
+      if (githubRepoOfUrl(url) !== repo.toLowerCase()) {
+        throw new DataError(`origin ${label} URL ${describeUrl(url)} does not name ${repo}; refusing before any fetch or push (origin must be the batch repository; ${ACCEPTED_FORMS})`);
+      }
+    }
+  }
+}
 
 /** #5954: what a final exit 7 adds to its DATA_UNAVAILABLE detail, so the operator knows to run again. */
 const exitNote = (code) => (code === TRANSPORT_EXIT ? ` (transport error after ${READ_TRIES} tries; run again)` : '');
@@ -590,14 +822,20 @@ export function collect(run, repo, number, operator, now = Date.now()) {
   collectMigrations(run, repo, facts, entries ?? [], step);
 
   const byId = new Map();
-  for (const t of [...page('tasks by reference', ['--ref', url, '--ref-kind', 'pull-request']), ...page('tasks by source', ['--source', url])]) byId.set(t.id, t);
+  const urls = pullRequestUrls(repo, number);
+  for (const u of urls) for (const t of [...page('tasks by reference', ['--ref', u, '--ref-kind', 'pull-request']), ...page('tasks by source', ['--source', u])]) byId.set(t.id, t);
   facts.tasks = [...byId.values()];
 
   facts.buildTasks = [];
+  facts.excludedBuilds = [];
   for (const t of facts.tasks.filter((x) => !byId.has(x.parentTaskId))) {
     const ev = step(`pr.frozen of ${t.handle}`, () => runJson(run, 'hadron', ['team', 'events', '--task', t.id, '--type', 'pr.frozen', '--newest', '--limit', '1', '--json']).value);
     const last = ev?.events?.[0];
-    if (last && last.payload?.pullRequest === url) facts.buildTasks.push({ id: t.id, handle: t.handle, frozenHead: last.payload.head });
+    if (!last || !urls.includes(last.payload?.pullRequest)) continue;
+    const candidacy = buildTaskCandidacy(t);
+    if (candidacy.unreadable) facts.errors.push(`build task: ${candidacy.unreadable}`);
+    if (candidacy.excluded) facts.excludedBuilds.push(t.handle ?? t.id);
+    else facts.buildTasks.push({ id: t.id, handle: t.handle, frozenHead: last.payload.head });
   }
 
   if (facts.buildTasks.length === 1) {
@@ -715,7 +953,14 @@ function render(rows, plan) {
 export const DROP = Object.freeze({
   /** `git merge` stopped on a conflict; the merge was aborted and the worktree is back at the commit before it. */
   CONFLICT: 'CONFLICT',
+  /**
+   * A live build only: `list`'s verdict for the PR, read again at build time, was not ELIGIBLE, or could not be read
+   * (the detail then says `readiness unavailable: ...`). The detail names every HELD code with its detail, as `list`
+   * prints them (#6651). A PR whose only code is MERGEABILITY_UNKNOWN is read again first, at most
+   * {@link MERGEABILITY_REREADS} times. A historical build skips this check.
+   */
   NOT_READY: 'NOT_READY',
+  /** The fetched PR head is already an ancestor of the batch so far: merging it would add no commit. */
   ALREADY_INCLUDED: 'ALREADY_INCLUDED',
   /** `git fetch origin pull/<n>/head` failed (no such PR, or the fetch itself). */
   FETCH_FAILED: 'FETCH_FAILED',
@@ -724,6 +969,30 @@ export const DROP = Object.freeze({
   /** The fetched head is not the head the operator pinned (`<n>@<sha>`), or not the head GitHub reports for the PR. */
   HEAD_MOVED: 'HEAD_MOVED',
 });
+
+/**
+ * #6651: how many more times `build` reads a PR's readiness when its only HELD code is MERGEABILITY_UNKNOWN (GitHub is
+ * still computing `mergeable_state`), before it drops the PR. No other code is read again: DATA_UNAVAILABLE's failed
+ * reads were already retried inside `list` ({@link retryingReads}), and it also covers holds a new read does not clear
+ * (the file cap).
+ */
+export const MERGEABILITY_REREADS = 3;
+/** #6651: the fixed wait before each of those re-reads. */
+export const MERGEABILITY_REREAD_WAIT_MS = 5000;
+
+/** #6651: a HELD row whose every reason is MERGEABILITY_UNKNOWN (and that has at least one). */
+function onlyMergeabilityUnknown(row) {
+  const reasons = row?.reasons;
+  return row?.status !== 'ELIGIBLE' && Array.isArray(reasons) && reasons.length > 0 && reasons.every((x) => x?.code === HELD.MERGEABILITY_UNKNOWN);
+}
+
+/** #6651: the NOT_READY drop detail: every HELD code and its detail, in `list`'s order. */
+function describeHolds(row) {
+  if (!row) return 'readiness unavailable: the check returned no row for the PR';
+  const reasons = Array.isArray(row.reasons) ? row.reasons : [];
+  if (reasons.length === 0) return `not eligible at build time (status ${row.status ?? 'missing'}, no reason given)`;
+  return `not eligible at build time: ${reasons.map((x) => `${x?.code ?? '?'}: ${x?.detail ?? '(no detail)'}`).join('; ')}`;
+}
 
 /**
  * The longest Unix socket path Postgres accepts: `sun_path` is 108 bytes with its NUL (UNIXSOCK_PATH_BUFLEN).
@@ -834,8 +1103,17 @@ export function shellQuote(s) {
  * `build`: a NEW worktree (mkdtemp under TMPDIR, so never one it did not create) detached at fresh `origin/main` (or
  * `base`), then for each PR in order: fetch `pull/<n>/head`, check it is the head pinned and the head GitHub reports,
  * and `git merge --no-ff` it with `Merge pull request #<n> from <owner>/<head ref>`. A conflict is aborted and dropped;
- * any other git failure stops the build. It never pushes. Returns (and records in the worktree's git dir)
- * `{ repo, base, head, worktree, merged: [{number, head, ref, commit}], dropped: [{number, reason, detail}], builtAt }`.
+ * any other git failure stops the build. It never pushes. Returns (and records in the worktree's git dir as
+ * BUILD_STATE_FILE, the receipt `test` and `push` read) `{ repo, base, head, worktree, merged: [{number, head, ref,
+ * commit}], dropped: [{number, reason, detail}], historical, diagnostic, builtAt }`:
+ * - `base`: the commit the worktree started from (fresh `origin/main`, or `base` when given); `head`: the batch head.
+ * - `merged[].commit`: the PR's merge commit, whose parents are checked to be exactly the batch before it and the PR head.
+ * - `dropped[].reason`: one of DROP.
+ * - `historical`: a replay on an explicit base with no readiness check (`--historical --base <commit> --no-push`).
+ * - `diagnostic`: a bisect subset rebuilt by `merge-train-test.mjs`'s `makeDiagnosticRebuilder`, the one caller in the
+ *   scripts that passes it; the command-line parser has no option for it.
+ * `push` reads a build receipt with either flag set and refuses it, and `push` and `record` refuse a test result with
+ * either set; `test` is the only command that accepts such a build. The rest of the contract is in scripts/merge-train.md.
  */
 export function build(run, { repo = DEFAULT_REPO, repoDir = process.cwd(), tmpdir, base = null, prs = [], now = new Date(), operator = null, historical = false, diagnostic = false, wait = sleepSync, checkReady = (r, repoName, n, who) => list(r, { repo: repoName, prs: [n], operator: who })[0] } = {}) {
   if (historical && !base) throw new UsageError('historical build requires an explicit base');
@@ -844,6 +1122,7 @@ export function build(run, { repo = DEFAULT_REPO, repoDir = process.cwd(), tmpdi
   if (!historical && !operator) throw new UsageError('live build requires --operator');
   if (prs.length === 0 && !diagnostic) throw new UsageError('build needs at least one PR');
   checkTmpdir(tmpdir);
+  assertOriginIsRepo(run, repoDir, repo);
   let baseSha;
   if (base) {
     baseSha = gitOk(run, repoDir, ['rev-parse', '--verify', '--quiet', `${base}^{commit}`], `base ${base} is not a commit here`);
@@ -884,10 +1163,20 @@ export function build(run, { repo = DEFAULT_REPO, repoDir = process.cwd(), tmpdi
     if (info.head !== fetched) { drop(n, DROP.HEAD_MOVED, `GitHub reports head ${short(info.head)}, pull/${n}/head fetched ${short(fetched)}`); continue; }
 
     if (!historical) {
-      let ready;
-      try { ready = checkReady(run, repo, n, operator); }
-      catch (e) { drop(n, DROP.NOT_READY, `readiness unavailable: ${e.message}`); continue; }
-      if (ready?.status !== 'ELIGIBLE') { drop(n, DROP.NOT_READY, 'PR is not eligible at build time'); continue; }
+      const read = () => { try { return { row: checkReady(run, repo, n, operator) }; } catch (e) { return { error: e }; } };
+      // #6651: only a sole MERGEABILITY_UNKNOWN, at the fetched head, is read again; a moved head stops the wait.
+      let r = read();
+      let rereads = 0;
+      while (!r.error && onlyMergeabilityUnknown(r.row) && r.row.head === fetched && rereads < MERGEABILITY_REREADS) {
+        wait(MERGEABILITY_REREAD_WAIT_MS);
+        rereads += 1;
+        r = read();
+      }
+      const after = rereads ? ` (after ${rereads} re-read${rereads === 1 ? '' : 's'} of mergeability, ${MERGEABILITY_REREAD_WAIT_MS / 1000} s apart)` : '';
+      if (r.error) { drop(n, DROP.NOT_READY, `readiness unavailable: ${r.error.message}${after}`); continue; }
+      const ready = r.row;
+      if (rereads && ready?.head !== fetched) { drop(n, DROP.HEAD_MOVED, `GitHub reports head ${short(ready?.head)} after the wait, pull/${n}/head fetched ${short(fetched)}${after}`); continue; }
+      if (ready?.status !== 'ELIGIBLE') { drop(n, DROP.NOT_READY, `${describeHolds(ready)}${after}`); continue; }
       if (ready.head !== fetched) { drop(n, DROP.HEAD_MOVED, 'readiness was checked at a different head'); continue; }
     }
 
@@ -975,7 +1264,7 @@ const required = (v, flag) => { if (!v || v.startsWith('--')) throw new UsageErr
 const positiveInt = (v, flag) => { if (!/^[1-9]\d*$/.test(v ?? '')) throw new UsageError(`${flag} needs a PR number`); return Number(v); };
 
 const COMMANDS = {
-  record: (run, opts) => {
+  record: (run, opts, { recordLockRoot = RECORD_LOCK_ROOT } = {}) => {
     if (!opts.result || !opts.signature) throw new DataError('record requires --result and --signature');
     let result, receipt;
     try {
@@ -984,27 +1273,36 @@ const COMMANDS = {
     } catch { throw new DataError('cannot read test result and push receipt'); }
     const batch = recordInputs(result, receipt, opts.signature);
     if (batch.repo !== opts.repo) throw new DataError('result repository does not match --repo');
-    const session = runJson(run, 'hadron', ['team', 'session', 'whoami', '--check', '--json']).value;
-    if (session?.checked !== true || session?.active !== true || typeof session?.workerName !== 'string' || !session.workerName.trim() ||
-        typeof session?.workerId !== 'string' || !session.workerId ||
-        (opts.operator && opts.operator.toLowerCase() !== session.workerName.toLowerCase()))
-      throw new DataError('bound operator session unavailable or mismatched');
-    // #6179: the session supplies the worker ID; the server's worker read supplies
-    // its canonical URN and portal URL. Do not derive identity from the display name.
-    const worker = runJson(run, 'hadron', ['team', 'worker', 'get', session.workerId, '--json']).value;
+    // #6182: the signature's shape needs no identity read, so a malformed one (a second line, say) is refused before any
+    // external call; whether it names the bound worker is checked against the worker read below.
     const signature = /^— \[[^\]\r\n]+\]\(([^()\s]+)\) · \S[^\r\n]*$/.exec(opts.signature);
-    if (worker?.id !== session.workerId || typeof worker?.urn !== 'string' || !worker.urn.startsWith('hrn:worker:') ||
-        typeof worker.portalUrl !== 'string' || !signature || signature[1] !== worker.portalUrl)
-      throw new DataError('signature does not identify the bound worker');
-    let target;
-    try { target = new URL(worker.portalUrl); } catch { throw new DataError('bound worker URL unavailable'); }
-    let path;
-    try { path = decodeURIComponent(target.pathname); } catch { throw new DataError('bound worker URL unavailable'); }
-    if (!['https:', 'http:'].includes(target.protocol) || target.username || target.password || target.search || target.hash ||
-        path !== `/app/u/${worker.urn}`)
-      throw new DataError('bound worker URL does not match worker URN');
-    batch.mergeTasks = Object.fromEntries(batch.prs.map((n) => [n, resolveRecordTask(run, batch.repo, n, batch.prHeads[n], session.workerName)]));
-    return recordTrain(run, batch, batch.repo).finishCommands.join('\n');
+    if (!signature) throw new DataError('signature does not identify the bound worker');
+    // #6180 (#6739 LOCAL F1, BLIND F2): the batch lock is taken here, before the first external read (the session,
+    // worker and task reads below), and held through the last write. A record of a batch that is already being recorded
+    // on this host refuses with no external call at all.
+    return withRecordLock(recordLockRoot, batch.repo, batch.head, () => {
+      const session = runJson(run, 'hadron', ['team', 'session', 'whoami', '--check', '--json']).value;
+      if (session?.checked !== true || session?.active !== true || typeof session?.workerName !== 'string' || !session.workerName.trim() ||
+          typeof session?.workerId !== 'string' || !session.workerId ||
+          (opts.operator && opts.operator.toLowerCase() !== session.workerName.toLowerCase()))
+        throw new DataError('bound operator session unavailable or mismatched');
+      // #6179: the session supplies the worker ID; the server's worker read supplies
+      // its canonical URN and portal URL. Do not derive identity from the display name.
+      const worker = runJson(run, 'hadron', ['team', 'worker', 'get', session.workerId, '--json']).value;
+      if (worker?.id !== session.workerId || typeof worker?.urn !== 'string' || !worker.urn.startsWith('hrn:worker:') ||
+          typeof worker.portalUrl !== 'string' || signature[1] !== worker.portalUrl)
+        throw new DataError('signature does not identify the bound worker');
+      let target;
+      try { target = new URL(worker.portalUrl); } catch { throw new DataError('bound worker URL unavailable'); }
+      let path;
+      try { path = decodeURIComponent(target.pathname); } catch { throw new DataError('bound worker URL unavailable'); }
+      if (!['https:', 'http:'].includes(target.protocol) || target.username || target.password || target.search || target.hash ||
+          path !== `/app/u/${worker.urn}`)
+        throw new DataError('bound worker URL does not match worker URN');
+      batch.mergeTasks = Object.fromEntries(batch.prs.map((n) => [n, resolveRecordTask(run, batch.repo, n, batch.prHeads[n], session.workerName)]));
+      assertRecordBatch(batch, batch.repo);
+      return recordUnderLock(run, batch.repo, batch).finishCommands.join('\n');
+    });
   },
   list: (run, opts) => {
     const rows = list(run, opts);
@@ -1031,8 +1329,11 @@ export const HELP = [
   'record reads the test result and merge-train-push.json in the same git directory, verifies the batch on main, posts the',
   'per-PR receipts and one batch message, then prints task-finish commands. --signature must be a single line',
   '— [name, role](worker portal URL) · model, linking to the current bound worker’s server-provided URL.',
+  'record holds a lock in /run/lock for the repo and batch head for its whole run: a second record of the same batch on',
+  'this host refuses while one runs. The lock covers ONE host; run record on the train host only.',
   '',
-  'Operator preconditions: origin names the batch repository; the local checkout/test receipts are operator-controlled.',
+  'build and push refuse unless every origin fetch and push URL names the batch repository on github.com.',
+  'Operator preconditions: the local checkout/test receipts are operator-controlled.',
   'Invoke the canonical script path. --verify-only checks an already-published batch and reconstructs its receipt without pushing.',
   '',
   'A migration PR boards only on a member PASS receipt for it whose hashes match the head. Main at the receipt is the',
@@ -1045,7 +1346,7 @@ export const HELP = [
 ].join('\n');
 
 /** Run the command line; returns the exit code. */
-export function main(argv, { run = spawnRunner, out = console.log, err = console.error, cwd = process.cwd(), env = process.env, checkReady } = {}) {
+export function main(argv, { run = spawnRunner, out = console.log, err = console.error, cwd = process.cwd(), env = process.env, checkReady, recordLockRoot } = {}) {
   let opts;
   try {
     opts = parseArgs(argv);
@@ -1077,7 +1378,7 @@ export function main(argv, { run = spawnRunner, out = console.log, err = console
   }
   if (!command) { err(USAGE); return 2; }
   try {
-    out(command(run, opts, { cwd, env, checkReady }));
+    out(command(run, opts, { cwd, env, checkReady, recordLockRoot }));
     return 0;
   } catch (e) {
     if (!(e instanceof DataError)) throw e;

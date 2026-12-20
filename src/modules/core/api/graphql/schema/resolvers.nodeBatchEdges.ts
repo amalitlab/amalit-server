@@ -1,13 +1,26 @@
 import { GraphQLError } from 'graphql';
 import { BATCH_READ_MAX_EDGES } from '../../../lib/batchRead.js';
 import { edgeDisplayOrder } from '../../../lib/edgeOrder.js';
-import { isMemoryReadableCached, loadEdgeEndpointNode, type Context } from './resolvers.helpers.js';
+import { PUBLIC_KNOWLEDGE_WHERE, readsPublicKnowledgeWithoutUser } from '../../../lib/auth/publicKnowledgeRead.js';
+import { getAccessibleMemoryIds, isMemoryReadableCached, loadEdgeEndpointNode, type Context } from './resolvers.helpers.js';
 import type { Edge } from '../../../../../generated/prisma/index.js';
 import type { InheritedFrom } from '../../../lib/inheritedFrom.js';
 
 type Parent = { id: string; memoryId: string; outgoingEdges?: unknown; incomingEdges?: unknown };
 type Budget = { remaining: number; pending: Map<string, Promise<Edge[]>>; tail: Promise<void>; failed: boolean; failure?: unknown };
 const budgets = new WeakMap<object, Budget>();
+const readableByRequest = new WeakMap<Context, Promise<string[]>>();
+
+function requestReadableMemories(ctx: Context): Promise<string[]> {
+  let pending = readableByRequest.get(ctx);
+  if (!pending) {
+    pending = getAccessibleMemoryIds(ctx);
+    readableByRequest.set(ctx, pending);
+    pending.catch(() => readableByRequest.delete(ctx));
+  }
+  return pending;
+}
+
 type EndpointIdentity = { id: string; memoryId: string; loc: string; deletedAt: Date | null; role?: string | null; inheritedFrom?: InheritedFrom };
 const inheritedEndpoints = new WeakMap<object, Partial<Record<'source' | 'target', { endpoint: EndpointIdentity; via: string }>>>();
 
@@ -79,6 +92,21 @@ export function markAdmittedMemories(nodes: object[], memoryIds: ReadonlySet<str
 }
 
 /**
+ * hadron-server#2946 (cor:dmo:060:03): an edge listed on an `appNodes` row carries the memories that row's read admitted, so its far end
+ * resolves where the App scope admitted that memory. The set stays with the edge object: it is never written to the request's read cache,
+ * and `edge`, `edges` and `node` list no marked edge.
+ */
+const edgeAdmitted = new WeakMap<object, ReadonlySet<string>>();
+export function edgeAdmittedMemories(edge: object): ReadonlySet<string> | undefined {
+  return edgeAdmitted.get(edge);
+}
+function markEdgesAdmittedBy<T extends object>(parent: object, rows: T[]): T[] {
+  const admitted = admittedMemories.get(parent);
+  if (admitted) for (const row of rows) edgeAdmitted.set(row, admitted);
+  return rows;
+}
+
+/**
  * Of `memoryIds`, those whose edges and nodes may be listed: one the reader may read, and for a list on a `parent` node also its own (the read
  * that returned it was gated) or an admitted one. The one predicate of the node lists, `edge` and `edges` (hadron-internal#79).
  */
@@ -99,33 +127,45 @@ export const edgeWithin = (ids: string[], ends: ReadonlyArray<'source' | 'target
  * here, batch or not, but an inherited node's, which `resolveInheritedEdges` answers with the same two questions over
  * its inheritance chain (no admitted set there). Both are asked: a stored `Edge.memoryId` is the source side,
  * and may differ from either end after a move.
+ *
+ * #6635 (cor:dmo:010:04): an edge whose own row is soft-deleted is never listed, whichever read loaded it. A live edge to a
+ * soft-deleted far node still is, with that end null (cor:dmo:060:03).
  */
-export async function batchReadEdges(parent: Parent, ctx: Context, direction: 'out' | 'in'): Promise<unknown> {
+export async function batchReadEdges(
+  parent: Parent,
+  ctx: Context,
+  direction: 'out' | 'in',
+  /** hadron-server#6049: rows read after the caller's own marker read, in place of the rows the parent was loaded with. */
+  freshRows?: unknown[],
+): Promise<unknown> {
   const field = direction === 'out' ? 'outgoingEdges' : 'incomingEdges';
   const far = direction === 'out' ? 'target' : 'source';
   const where = direction === 'out'
-    ? { sourceId: parent.id, source: { memoryId: parent.memoryId, deletedAt: null } }
-    : { targetId: parent.id, target: { memoryId: parent.memoryId, deletedAt: null } };
+    ? { deletedAt: null, sourceId: parent.id, source: { memoryId: parent.memoryId, deletedAt: null } }
+    : { deletedAt: null, targetId: parent.id, target: { memoryId: parent.memoryId, deletedAt: null } };
   const pending = loadBatchReadEdges(parent, direction, async (remaining) => {
-    // The filter is in the query, so a capped read counts and returns listed edges only. The grouping runs in the database.
-    const [holderMemories, farMemories] = await Promise.all([
-      ctx.db.edge.groupBy({ by: ['memoryId'], where }),
-      ctx.db.node.groupBy({ by: ['memoryId'], where: direction === 'out' ? { incomingEdges: { some: where } } : { outgoingEdges: { some: where } } }),
-    ]);
-    const ids = [...await listableMemories(parent, ctx, [...holderMemories, ...farMemories].map((r) => r.memoryId))];
-    return ctx.db.edge.findMany({
-      where: { AND: [where, edgeWithin(ids, [far])] },
+    // Per-parent grants remain local; the reader's ordinary reach is shared only
+    // within this request. A pure App key can also read a named public memory,
+    // which its enumerable accessible set deliberately does not include.
+    const ids = [...new Set([...(await requestReadableMemories(ctx)), parent.memoryId, ...(admittedMemories.get(parent) ?? [])])];
+    const publicKnowledge = readsPublicKnowledgeWithoutUser(ctx);
+    const memoryMatch = publicKnowledge
+      ? { OR: [{ id: { in: ids } }, PUBLIC_KNOWLEDGE_WHERE] }
+      : { id: { in: ids } };
+    return markEdgesAdmittedBy(parent, await ctx.db.edge.findMany({
+      where: { AND: [where, ...(publicKnowledge ? [{ memory: memoryMatch }, { [far]: { memory: memoryMatch } }] : [edgeWithin(ids, [far])])] },
       // #2967 — order before the take, so the overflow probe sees the same edges in the same order
       // as the single `node` read (cor:api:040:01 parity).
       orderBy: edgeDisplayOrder(),
       take: remaining + 1,
-    });
+    }));
   });
   if (pending) return pending;
-  const rows = parent[field] as Array<Edge & Partial<Record<'source' | 'target', { memoryId?: string } | null>>> | undefined;
-  if (!rows?.length) return rows;
+  const loaded = (freshRows ?? parent[field]) as Array<Edge & Partial<Record<'source' | 'target', { memoryId?: string } | null>>> | undefined;
+  if (!loaded?.length) return loaded;
+  const rows = loaded.filter((e) => !e.deletedAt);
   const farIds = await Promise.all(rows.map(async (e) =>
     e[far]?.memoryId ?? (await loadEdgeEndpointNode(ctx, direction === 'out' ? e.targetId : e.sourceId, true) as { memoryId: string } | null)?.memoryId ?? null));
   const ids = await listableMemories(parent, ctx, [...rows.map((e) => e.memoryId), ...farIds.filter((id) => id !== null)]);
-  return rows.filter((e, i) => ids.has(e.memoryId) && farIds[i] !== null && ids.has(farIds[i]));
+  return markEdgesAdmittedBy(parent, rows.filter((e, i) => ids.has(e.memoryId) && farIds[i] !== null && ids.has(farIds[i])));
 }

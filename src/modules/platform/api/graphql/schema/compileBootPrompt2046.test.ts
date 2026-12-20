@@ -15,8 +15,6 @@ import type { Context } from '../../../../core/api/graphql/schema/resolvers.help
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 let orgId: string;
 const ctxOf = (userId: string | undefined, extra: Partial<Context> = {}): Context =>
   ({ db, userId, roles: [], clientId: userId ? `user:${userId}` : undefined, ...extra }) as Context;

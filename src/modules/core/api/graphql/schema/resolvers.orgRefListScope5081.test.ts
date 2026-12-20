@@ -315,7 +315,9 @@ describe('#5081 — behaviour through real GraphQL', () => {
       expect(bytes(missing)).not.toBe(bytes(real));
     });
 
-    it.each(['findNodes', 'globalSearch'])('%s with scope:"global": unknown and non-member orgRef differ today (ORG_REQUIRED memberOrgIds) — pinned, URN and PK', async (name) => {
+    // #6213 (gate answer https://github.com/amalitlab/hadron-server/issues/6213#issuecomment-7718216373): an unknown org
+    // now carries the caller's own member list too, so it no longer differs from a non-member org (it used to carry []).
+    it.each(['findNodes', 'globalSearch'])('%s with scope:"global": unknown and non-member orgRef answer the same bytes (#6213) — URN and PK', async (name) => {
       const withScope = (ref: string) =>
         `query { ${name}(query: "zzz-5081", scope: "global", orgRef: ${lit(ref)}) { total } }`;
       // `both` is a member of A and B, so use a caller of ONE org against the other for the real non-member case.
@@ -326,7 +328,8 @@ describe('#5081 — behaviour through real GraphQL', () => {
         expect(rReal.errors?.[0].extensions?.code).toBe('ORG_REQUIRED');
         expect(rUnknown.errors?.[0].extensions?.code).toBe('ORG_REQUIRED');
         expect(rReal.errors?.[0].extensions?.memberOrgIds).toEqual([orgA.id]);
-        expect(rUnknown.errors?.[0].extensions?.memberOrgIds).toEqual([]);
+        expect(rUnknown.errors?.[0].extensions?.memberOrgIds).toEqual([orgA.id]);
+        expect(bytes(rUnknown)).toBe(bytes(rReal));
       }
     });
   });

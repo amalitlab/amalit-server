@@ -7,7 +7,7 @@
  * anything the verdict call supplies, null (never 'unknown') wherever nothing is recorded, a snapshot, and never read
  * for readiness (cor:agt:130:03).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -16,7 +16,6 @@ import { resolvers } from '../../../../../composition/api/graphql/schema/resolve
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 
 const M = resolvers.Mutation as Record<string, (...args: any[]) => Promise<any>>;
 const Q = resolvers.Query as Record<string, (...args: any[]) => Promise<any>>;

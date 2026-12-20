@@ -1,15 +1,16 @@
 import { refuseSeatFinishWithoutVerdict } from '../../../lib/agentTasks/seatVerdictGate.js';
 import { TASK_END_CONDITIONS, endConditionName, endConditionFromName, endConditionUnmet, storedEndConditions, type StoredTaskEndCondition } from '../../../lib/agentTasks/endConditions.js';
 import { unmetEndConditions } from './resolvers.prProtocol.js';
-import { hasUnstorableJsonText } from '../../../lib/agentTasks/references.js';
-import { appendAppActionEvent } from '../../../lib/agentTasks/events.js';
+import { hasUnstorableJsonText } from '../../../../platform/lib/agentTasks/references.js';
+import { ALARM_HAS_RECORDED_END_SQL, effectiveWindows, waitingInEffect as waitingMarkInEffect } from '../../../lib/agentTasks/stall.js';
+import { appendAppActionEvent } from '../../../../platform/lib/agentTasks/events.js';
 import { escapePrismaLikePattern } from '../../../../core/lib/literalLocPrefix.js';
 import { requireAppActionCode } from '../../../../team/lib/actionRegister/appCode.js';
 import { resolveActionAnswer } from '../../../../team/lib/actionRegister/answer.js';
-import { runMayReadTeam } from '../../../lib/auth/runTeamRead.js';
+import { runMayReadTeam } from '../../../../platform/lib/auth/runTeamRead.js';
 import { retryOnSerializationFailure } from '../../../../../shared/lib/serializableRetry.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
-import { finishFindings, countFindings, type TaskFinding } from '../../../lib/agentTasks/findings.js';
+import { finishFindings, countFindings, type TaskFinding } from '../../../../platform/lib/agentTasks/findings.js';
 import { finishRoleTaskRefs } from '../../../lib/agentTasks/roleTaskRefs.js';
 import { isDeepStrictEqual } from 'node:util';
 import { lockTaskGraph, taskPriority, addTaskBlocker, removeTaskBlocker } from '../../../lib/agentTasks/blockers.js';
@@ -88,16 +89,20 @@ import { taskListDateTime } from '../../../lib/agentTasks/listDateTime.js';
 // An App the caller does not participate in reads exactly like an absent one:
 // APP_NOT_FOUND (#1713 review, Rook P3-1; the resolvePilotApp posture).
 
-import { normalizeFamily } from '../../../lib/agentTasks/family.js';
+import { normalizeFamily } from '../../../../platform/lib/family.js';
 import {
   checkRunSettingsAgainst, restampAppliedRunSettings, RunSettingsError, stampAppliedRunSettings, taskRunSettingsOf, validateTaskRunSettings, type TaskRunSettings,
 } from '../../../lib/agentTasks/runSettings.js';
 import { GraphQLError } from 'graphql';
 import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
 import { lockWakeBudget } from '../../../../team/lib/tickers/dueWakes.js';
-import { tickBatch } from '../../../../team/api/graphql/schema/tickBatch.js';
+import { tickBatch } from '../../../../core/api/graphql/schema/tickBatch.js';
 import { type Context, withoutRequestCaches, pageArgs, pageEnvelope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
+import { createHash } from 'node:crypto';
+import { listPage, listPageArgs, type ListWindow } from '../../../../../shared/lib/listPage.js';
+import { PAGE_ARGS_MAX } from '../../../../../shared/api/graphql/pageBounds.js';
+import { normalizeSort, prismaSortOrder, type SortInput } from '../../../../../shared/lib/listSort.js';
 import { clampListTake, LIST_PAGE_MAX } from '../../../../../shared/api/graphql/listTake.js';
 import { loadAppUrn } from '../../../../platform/api/graphql/schema/resolvers.helpers.app.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
@@ -109,26 +114,28 @@ import { parseTaskHandle, composeTaskHandle, handleDepth, MAX_HANDLE_DEPTH, MAX_
 import { UrnParseError, UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 import { composeAppEventUrn } from '../../../../platform/lib/entityRef/appEventRef.js';
 import { ensureProjectZero, PROJECT_ZERO_HANDLE, rootTaskWhere } from '../../../lib/agentTasks/projectZero.js';
-import { resolveWorkerRef as resolveWorkerRefId } from '../../../../platform/lib/entityRef/workerRef.js';
+import { resolveWorkerRef as resolveWorkerRefId, resolveWorkerRefsInApp } from '../../../../platform/lib/entityRef/workerRef.js';
 import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
-import { resolveWorkerIdByName } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
+import { resolveWorkerIdByName, resolveWorkerIdsByName } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
-import { managesApp } from '../../../../platform/lib/auth/appManagement.js';
+import { managesApp, type AppManagerAct } from '../../../../platform/lib/auth/appManagement.js';
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
-import { appendManagerInstructionEvent, PLATFORM_ACTOR, type ManagerAct, type ManagerActSubject } from '../../../lib/agentTasks/events.js';
+import { appendManagerInstructionEvent, PLATFORM_ACTOR, type ManagerAct, type ManagerActSubject } from '../../../../platform/lib/agentTasks/events.js';
 import { lockCallerSession, readActInstruction, requireInstructedActKeepingRuns } from '../../../../platform/api/graphql/schema/resolvers.instruction.js';
 import { lockAppReportsTo } from '../../../../platform/lib/workerReportsTo.js';
 import { lockStopFence } from '../../../../team/lib/stopSignals/state.js';
 import { refuseStoppedAssignee } from '../../../../team/lib/stopSignals/enforce.js';
 import type { AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { mayStillDriveWorkerApp } from '../../../../platform/lib/ownWorkerSessions.js';
+import { isAgentInstalledAndLicensed } from '../../../../platform/lib/appAgent.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { touchSessionIfLive } from '../../../../platform/lib/sessionActivity.js';
 import { appKeyCaller, refuseSessionBound } from '../../../../platform/lib/appKeyScopes/scopes.js';
-import { countListOrOne, keyHostId, recordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js';
+import { countListOrOne, keyHostId, recordedKeyCall, runAsSelfRecordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js';
+import { fieldReadHasOperation, operationFieldReadCall } from '../../../../core/api/graphql/schema/signingKeyUse5815.js';
 import { launchForAssignment } from '../../../../team/lib/hostOperations/launch.js';
-import { requestSessionEnd } from '../../../../team/lib/hostOperations/sessionEnd.js';
+import { requestSessionEnd, withdrawSessionEndRequests } from '../../../../team/lib/hostOperations/sessionEnd.js';
 import { lockWorkersForAssignment } from '../../../../platform/lib/agentTasks/workerLock.js';
 import { isWorkerResetting, requestContextResetSafely } from '../../../../team/lib/contextReset/contextReset.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
@@ -141,15 +148,16 @@ import {
   type TaskEditField,
   type TaskHandBackCode,
   type EventActor,
+  type WaitingEndCause,
   type TaskEventPayload,
   type TaskParty,
-} from '../../../lib/agentTasks/events.js';
+} from '../../../../platform/lib/agentTasks/events.js';
 import { loadAppModelGroups, matchAfterChange, matchTaskNow, matchTaskNowInTx } from '../../../lib/agentTasks/matcher.js';
 import { normalizeModelGroupName } from '../../../lib/agentTasks/modelGroups.js';
-import { checkAgainstTeamSchema, normalizeTaskProperties, propertiesFingerprint, type PropertiesFingerprint } from '../../../lib/agentTasks/properties.js';
+import { checkAgainstTeamSchema, normalizeTaskProperties, propertiesFingerprint, type PropertiesFingerprint } from '../../../../platform/lib/agentTasks/properties.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
 import { checkOutcomeInTeamSet } from '../../../lib/agentTasks/outcomeSet.js';
-import { checkExternalIdText, normalizeExternalId, normalizeTaskReferences, referenceKind, storedTaskReferences, REFERENCE_KIND_TO_GQL, TaskReferenceError, TASK_EXTERNAL_ID_MAX, TASK_REFERENCE_TARGET_MAX, type TaskReference } from '../../../lib/agentTasks/references.js';
+import { checkExternalIdText, normalizeExternalId, normalizeTaskReferences, referenceKind, storedTaskReferences, REFERENCE_KIND_TO_GQL, TaskReferenceError, TASK_EXTERNAL_ID_MAX, TASK_REFERENCE_TARGET_MAX, type TaskReference } from '../../../../platform/lib/agentTasks/references.js';
 import { isUniqueViolationOn } from '../../../../auth/auth/userProvision.js';
 import { emitTaskWarnings, readAssigneeFacts, type TaskWarningCode } from './resolvers.taskWarnings.js';
 import type { GraphQLResolveInfo } from 'graphql';
@@ -216,7 +224,49 @@ const notFound = (_taskRef: string): GraphQLError =>
 export const taskNotFound = notFound;
 /** #2664: the longest `text` filter, after trimming. */
 const TASK_TEXT_FILTER_MAX = 200;
-const badInput = (message: string): GraphQLError => taskError('BAD_USER_INPUT', message);
+export const badInput = (message: string): GraphQLError => taskError('BAD_USER_INPUT', message);
+/** #6207: a waiting mark's reason, trimmed (chk_agent_tasks_waiting_mark). */
+const TASK_WAITING_REASON_MAX = 2000;
+
+/** #6207 / #6591: judge `setAgentTaskWaiting`'s `reason` and `until` (trimmed text, parsed end or null); a bad one is BAD_USER_INPUT. */
+function taskWaitingInput(reason: unknown, until: Date | string | null | undefined): { text: string; askedUntil: Date | null } {
+  const text = typeof reason === 'string' ? reason.trim() : '';
+  if (text.length < 1 || text.length > TASK_WAITING_REASON_MAX) {
+    throw badInput(`reason is required: 1 to ${TASK_WAITING_REASON_MAX} characters, not blank.`);
+  }
+  // #6346 BLIND F4: a NUL (or a lone surrogate) cannot be stored in TEXT; refuse it as input, not as a storage error.
+  if (hasUnstorableJsonText(text)) throw badInput('reason holds a character that cannot be stored (NUL or a lone surrogate).');
+  const askedUntil = until == null ? null : new Date(until);
+  if (askedUntil && Number.isNaN(askedUntil.getTime())) throw badInput('until is not a valid time.');
+  return { text, askedUntil };
+}
+/** #6207: the task's waiting mark is set and its end has not passed (the evaluator's own reading, stall.ts). */
+const waitingInEffect = (t: Pick<TaskRow, 'waitingReason' | 'waitingUntil'>): boolean => waitingMarkInEffect(t, new Date());
+/**
+ * #6207 (cor:agt:050:15, QEC B; #6346 BLIND F3): a lifecycle write that ends a started task's waiting mark (a finish, a
+ * cancel, a hand-back, a reassignment, the platform's finish-with-child) clears it in its own update, stamped with when
+ * the wait ended ({@link waitingEndData}), and records one `task.waiting.cleared` naming that write's actor and cause, in
+ * the same transaction ({@link recordWaitingEnded}). `task` is the row read under the task's lock, so a mark set or cleared
+ * concurrently is serialized with this write. trg_agent_tasks_waiting_mark_end stays as the fallback for a writer that does
+ * not know the columns (the previous image); it records no event.
+ *
+ * The columns that end a waiting mark at `at`: `waitingEndedAt` is `at`, or the mark's own end if that had already passed.
+ * A wait that is over cannot end a second time, so a late clear never restarts the no-progress window (#6590; QEC B).
+ */
+const waitingEndData = (task: Pick<TaskRow, 'waitingReason' | 'waitingUntil'>, at: Date) =>
+  task.waitingReason != null
+    ? { waitingReason: null, waitingUntil: null, waitingEndedAt: task.waitingUntil && task.waitingUntil < at ? task.waitingUntil : at }
+    : {};
+async function recordWaitingEnded(
+  tx: Prisma.TransactionClient,
+  task: Pick<TaskRow, 'id' | 'waitingReason'>,
+  appId: string,
+  actor: EventActor,
+  cause: WaitingEndCause,
+): Promise<void> {
+  if (task.waitingReason == null) return;
+  await appendTaskEvent(tx, { appId, taskId: task.id, actor, event: { type: 'task.waiting.cleared', cause } });
+}
 /**
  * #4291 (cor:agt:050:01, Proposed): a task's run settings refused by their shape or against the task's own requirements.
  * One code, with the closed `reason` (src/lib/agentTasks/runSettings.ts RUN_SETTINGS_REFUSALS); the refusal depends only
@@ -779,11 +829,12 @@ class ManagerArmRefused extends Error {}
  * fenced first): the request user holds the worker, the session is hand-started in this App, the claim is valid, and
  * `managesApp` holds for that holder. An admitted worker is noted in `instructed.admitted` for the door's record.
  * A person with an instruction is judged by the same check (a present claim is validated), and records nothing.
+ * `act` is `managesApp`'s (#1734): it decides only a platform admin's reach into a user-owned App.
  */
-export async function actorManagesApp(ctx: Context, app: TaskApp, actor: TaskActor, instructed?: ManagerInstruction): Promise<boolean> {
+export async function actorManagesApp(ctx: Context, app: TaskApp, actor: TaskActor, act: AppManagerAct, instructed?: ManagerInstruction): Promise<boolean> {
   if (ctx.impersonation) return false;
-  if (!instructed) return actor.kind === 'user' && managesApp(ctx, app);
-  return admitOnHolderRight(ctx, app, actor, instructed, () => managesApp(ctx, app));
+  if (!instructed) return actor.kind === 'user' && managesApp(ctx, app, act);
+  return admitOnHolderRight(ctx, app, actor, instructed, () => managesApp(ctx, app, act));
 }
 
 /**
@@ -793,7 +844,7 @@ export async function actorManagesApp(ctx: Context, app: TaskApp, actor: TaskAct
  */
 export async function managerArmAfterOwn(ctx: Context, app: TaskApp, actor: TaskActor, ownArm: () => boolean): Promise<boolean> {
   if (actor.kind === 'worker' && ownArm()) return false;
-  return actorManagesApp(ctx, app, actor, actor.instructed);
+  return actorManagesApp(ctx, app, actor, 'manage', actor.instructed);
 }
 
 /**
@@ -852,7 +903,7 @@ async function actorCoordinatesOwner(tx: Prisma.TransactionClient, actor: TaskAc
  * last, so a worker the other arms admit needs no instruction and writes no instructed-act record.
  */
 export async function mayDirectTask(tx: Prisma.TransactionClient, txCtx: Context, app: TaskApp, actor: TaskActor, task: Pick<TaskRow, 'ownerWorkerId' | 'ownerUserId'>): Promise<boolean> {
-  return isOwner(actor, task) || (await actorCoordinatesOwner(tx, actor, task)) || (await actorManagesApp(txCtx, app, actor, actor.instructed));
+  return isOwner(actor, task) || (await actorCoordinatesOwner(tx, actor, task)) || (await actorManagesApp(txCtx, app, actor, 'manage', actor.instructed));
 }
 
 /**
@@ -866,6 +917,55 @@ async function mayWriteProperties(
   task: Pick<TaskRow, 'ownerWorkerId' | 'ownerUserId' | 'assigneeWorkerId' | 'assigneeUserId'>,
 ): Promise<boolean> {
   return isAssignee(actor, task) || (await mayDirectTask(tx, txCtx, app, actor, task));
+}
+
+/**
+ * #5902 (gate rule, Xabat 2026-12-06: "the arm admits only the update door's descriptive fields"; Proposed in
+ * cor:agt:050:09): the ONLY fields the Agent-setting arm admits. An allowlist, so a field the update door gains later is
+ * refused here until someone decides it is descriptive (fail closed, QBS "editing only"). Left out on purpose:
+ * `requirements` (decides who may be matched to the task) and `closeSessionWhenDone` (decides the assignee's session
+ * lifecycle), both direction (#6530 BLIND F1); `endConditions`, `startBy`, `finishBy` and `finishWithChild` (each decides
+ * when a task may finish or when its alarms fire); `properties`, written under cor:agt:050:28 alone (owner set or
+ * assignee). A call naming any other field is refused whole, as on main.
+ */
+const AGENT_SETTING_ALLOWED_FIELDS: readonly string[] = ['title', 'description', 'tags', 'references'];
+
+/**
+ * #5902 (hrn:node:hadronmemory.com:specs:cor:agt:050:09, D-2026-12-06 R4-R6; QBS, QBT, QBU each A): the Agent's "edit
+ * any task" setting, one arm of the update door ONLY (never of {@link mayDirectTask}, which also gates assign,
+ * reassign, cancel, park, ready, priority, blockers, findings and the external-id release: R4, editing only).
+ *
+ * Admits a worker actor when, judged in the write's transaction:
+ * - the call names only {@link AGENT_SETTING_ALLOWED_FIELDS} fields;
+ * - the worker row is live and belongs to the task's App (R5: the App it works in; `resolveTaskActor` already refused a
+ *   worker of another App, this re-reads it under the write's locks);
+ * - the worker's OWN recorded Agent (`Worker.agentId`, not the request's published agent id, and never a base Agent via
+ *   `extendsAgentId`: R6) is not deleted and has `mayEditAnyTask` on, read `FOR SHARE` so a manager turning it off either
+ *   committed first or waits for this edit (the last lock this door takes; `updateAgent` locks no task row);
+ * - #6551 (QKC = A, QKP = A): that Agent has the App's own owner, the same organization or the same person. The owner
+ *   PAIR is compared, by the App's ownership class: `organizationId` alone would match two user-owned rows, both null;
+ * - that Agent is installed and licensed in the task's App (`isAgentInstalledAndLicensed`, the installation predicate
+ *   plus the App-holder licence: a removed or revoked installation authorizes nothing).
+ *
+ * Asked LAST, after the assignee and {@link mayDirectTask} arms, so a worker another rule admits records no marker and
+ * the manager arm's instructed-act record is unchanged.
+ */
+async function mayEditViaAgentSetting(
+  tx: Prisma.TransactionClient, app: TaskApp, actor: TaskActor, named: readonly string[],
+): Promise<boolean> {
+  if (actor.kind !== 'worker') return false;
+  if (named.length === 0 || named.some(k => !AGENT_SETTING_ALLOWED_FIELDS.includes(k))) return false;
+  const worker = await tx.worker.findUnique({ where: { id: actor.workerId }, select: { appId: true, agentId: true, retiredAt: true } });
+  if (!worker || worker.retiredAt || worker.appId !== app.id) return false;
+  const rows = await tx.$queryRaw<Array<{ may_edit_any_task: boolean; deleted_at: Date | null; organization_id: string | null; owner_user_id: string | null }>>`
+    SELECT may_edit_any_task, deleted_at, organization_id, owner_user_id FROM agents WHERE id = ${worker.agentId} FOR SHARE`;
+  const agent = rows[0];
+  if (!agent || agent.deleted_at || !agent.may_edit_any_task) return false;
+  const sameOwner = app.ownerUserId !== null
+    ? agent.owner_user_id === app.ownerUserId
+    : app.organizationId !== null && agent.organization_id === app.organizationId;
+  if (!sameOwner) return false;
+  return isAgentInstalledAndLicensed(tx, app.id, worker.agentId);
 }
 
 function sameActor(a: TaskActor, b: TaskActor): boolean {
@@ -937,6 +1037,17 @@ export async function resolveTaskWorkerId(ctx: Context, appId: string, ref: stri
     }
   }
   return resolveWorkerIdByName(ctx.db, appId, ref);
+}
+
+/**
+ * #7063 — {@link resolveTaskWorkerId} for a batch, in a fixed number of queries when its URNs name one App. Every reference
+ * has an entry, in the order given. It answers for workers of `appId` only: another App's worker is null, like an absent one.
+ */
+export async function resolveTaskWorkerIds(ctx: Context, appId: string, refs: readonly string[]): Promise<Map<string, string | null>> {
+  const isRef = (ref: string) => isId(ref) || ref.startsWith('hrn:');
+  const byRef = await resolveWorkerRefsInApp(ctx.db, appId, refs.filter(isRef));
+  const byName = await resolveWorkerIdsByName(ctx.db, appId, refs.filter((ref) => !isRef(ref)));
+  return new Map(refs.map((ref) => [ref, byRef.get(ref) ?? byName.get(ref) ?? null]));
 }
 
 function partyColumns(prefix: 'owner' | 'assignee' | 'creator', p: TaskParty | null) {
@@ -1433,7 +1544,7 @@ export function refuseEnded(task: TaskRow, remedy?: string): void {
 /** #2646: the overrides of a clone; every field is optional, and a field left out keeps the source's value. */
 type CloneInput = Partial<Pick<CreateInput, 'title' | 'description' | 'source' | 'tags' | 'references' | 'closeSessionWhenDone' | 'finishWithChild' | 'endConditions' | 'priority' | 'properties' | 'requirements' | 'owner' | 'assignee' | 'status' | 'startBy' | 'finishBy' | 'project' | 'isProject' | 'parentTaskRef'>>;
 
-type CreateInput = {
+export type CreateInput = {
   match?: boolean | null;
   appRef?: string | null;
   parentTaskRef?: string | null;
@@ -1519,9 +1630,7 @@ async function insertTask(
   let parentHandle: string | null = null;
   if (parentId) {
     parentHandle = (await tx.agentTask.findUnique({ where: { id: parentId }, select: { handle: true } }))?.handle ?? null;
-    if (parentHandle && handleDepth(parentHandle) >= MAX_HANDLE_DEPTH) {
-      throw taskError('TASK_TOO_DEEP', `Tasks nest at most ${MAX_HANDLE_DEPTH} levels deep, counting the project; create this task under a shallower parent.`, { taskId: parentId });
-    }
+    refuseTooDeep(parentHandle, parentId);
   }
   const [counter] = parentId
     ? await tx.$queryRaw<Array<{ last_number: bigint }>>`
@@ -1576,6 +1685,11 @@ async function insertTask(
     }
     throw e;
   });
+  // #7057 (cor:agt:050:10, short-lived): a worker given an open task has its open session-end request withdrawn.
+  // Every caller holds the named assignee's per-worker lock (`lockWorkerIds: [lockedAssignee]`).
+  if (a.assignee?.workerId && (a.status ?? 'pending') !== 'backlog') {
+    await withdrawSessionEndRequests(tx, a.assignee.workerId, new Date());
+  }
   await appendTaskEvent(tx, {
     appId: a.app.id, taskId: created.id, actor: a.evActor, forParty: a.evFor,
     // The owner rides the event (#1757): a named owner is visible to the
@@ -1667,8 +1781,10 @@ export async function createRootTaskForRun(
 
 /** #2644: priority/blockers use exactly the existing assigner set, never the assignee alone. */
 async function requireTaskDirection(tx: Prisma.TransactionClient, txCtx: Context, app: TaskApp, actor: TaskActor, task: TaskRow) {
-  if (!(await mayDirectTask(tx, txCtx, app, actor, task))) throw taskError('TASK_NOT_OWNER', 'Only whoever may assign this task sets its priority or blockers.', { taskId: task.id });
+  if (!(await mayDirectTask(tx, txCtx, app, actor, task))) throw notTaskDirector({ taskId: task.id });
 }
+const notTaskDirector = (ext: Record<string, unknown> = {}): GraphQLError =>
+  taskError('TASK_NOT_OWNER', 'Only whoever may assign this task sets its priority or blockers.', ext);
 /** Unknown, unreadable and cross-App blocker refs have the same concealed answer. */
 async function blockerRef(ctx: Context, appId: string, ref: string): Promise<string> {
   const id = await resolveTaskRef(ctx, ref, appId);
@@ -1728,7 +1844,7 @@ export const TASK_BATCH_MAX = 25;
  */
 type CloneCopy = { sourceId: string; priorityCopied: boolean; propertiesCopied: boolean; requirements?: Prisma.JsonValue | null };
 
-type PreparedCreate = {
+export type PreparedCreate = {
   input: CreateInput;
   /** #2646: set only by cloneAgentTask, after the create is prepared. */
   clone?: CloneCopy;
@@ -1762,7 +1878,7 @@ type PreparedCreate = {
  * parent's readability, and the fields. `inApp` (#2653) is the App a createAgentTasks call names: a parent in another
  * App reads as not found, and a root task naming another App is refused as that App is.
  */
-async function prepareTaskCreate(
+export async function prepareTaskCreate(
   ctx: Context, input: CreateInput, inApp?: { app: TaskApp; actor: TaskActor },
   /** #4997: a clone decides the marker itself from the source and its overrides ({@link cloneProjectMarker}). */
   opts?: { isProject: boolean },
@@ -1942,6 +2058,50 @@ async function resolveCreateParties(tx: Prisma.TransactionClient, txCtx: Context
   return { requirements, runSettings, owner, assignee, properties };
 }
 
+/** The parent gate of a child create (cor:agt:050:07): the parent is in the App, its assignee is the caller, and it has not ended. */
+function judgeCreateParent(app: TaskApp, p: PreparedCreate, parent: TaskRow | null): void {
+  const { actor, parentRef } = p;
+  if (!parent || parent.appId !== app.id) throw notFound(parentRef!);
+  if (!isAssignee(actor, parent)) {
+    throw notAssignee(actor, "Only the parent task's assignee creates its child tasks.", { taskId: parentRef });
+  }
+  // #4494: only a PR build task (one carrying a pull_request reference) gets the review-seat remedy; any other ended parent keeps the generic refusal.
+  const isPrBuild = storedTaskReferences(parent.references).some(r => r.kind === 'pull_request');
+  refuseEnded(parent, isPrBuild ? `A child task cannot be created under an ended build task. If it was meant as a review seat, ${SEAT_RECEIPT_REMEDY.charAt(0).toLowerCase()}${SEAT_RECEIPT_REMEDY.slice(1)}` : undefined);
+}
+
+/** A child's handle sits one level below its parent's, and the depth is bounded. */
+function refuseTooDeep(parentHandle: string | null, parentId: string): void {
+  if (parentHandle && handleDepth(parentHandle) >= MAX_HANDLE_DEPTH) {
+    throw taskError('TASK_TOO_DEEP', `Tasks nest at most ${MAX_HANDLE_DEPTH} levels deep, counting the project; create this task under a shallower parent.`, { taskId: parentId });
+  }
+}
+
+/**
+ * #6431 (cor:agt:060:10, a preview of the match): what {@link applyTaskCreate} would refuse for this create, raised the
+ * same way and in the same order, with NOTHING written and no row or advisory lock taken. Every judgement is the
+ * create's own function; only the writes between them are left out. Returns the facts matching reads, and whether an
+ * existing task it names still blocks it. A change to the create's refusals belongs in both.
+ */
+export async function judgeTaskCreate(
+  tx: Prisma.TransactionClient, txCtx: Context, app: TaskApp, p: PreparedCreate, namesCallBlockers: boolean, now: Date,
+): Promise<{ requirements: Prisma.InputJsonObject | null; runSettings: TaskRunSettings | null; assignee: TaskParty | null; createdByWorkerId: string | null; blocked: boolean }> {
+  const parent = p.parentTaskId ? await tx.agentTask.findUnique({ where: { id: p.parentTaskId } }) : null;
+  if (p.parentRef) judgeCreateParent(app, p, parent);
+  const { requirements, runSettings, owner, assignee } = await resolveCreateParties(tx, txCtx, app, p);
+  await refuseResettingAssignee(tx, app.id, assignee?.workerId);
+  if (assignee?.workerId) await refuseStoppedAssignee(tx, app.id, assignee.workerId, now);
+  if (parent) refuseTooDeep(parent.handle, parent.id);
+  if (p.input.priority !== undefined || p.input.blockedBy !== undefined || namesCallBlockers) {
+    if (!(await mayDirectTask(tx, txCtx, app, p.actor, { ownerWorkerId: owner.workerId ?? null, ownerUserId: owner.userId ?? null }))) throw notTaskDirector();
+  }
+  const blockerIds: string[] = [];
+  for (const ref of new Set(p.input.blockedBy ?? [])) blockerIds.push(await blockerRef(txCtx, app.id, ref));
+  // The rule of prisma/task-blocker-invariants.sql: a blocker that has ended blocks nothing.
+  const blocked = blockerIds.length > 0 && (await tx.agentTask.count({ where: { id: { in: blockerIds }, status: { notIn: [...ENDED] as TaskStatus[] } } })) > 0;
+  return { requirements, runSettings, assignee, createdByWorkerId: createdStamp(txCtx).createdByWorkerId, blocked };
+}
+
 /**
  * The write of one prepared create inside its transaction: the parent gate on the locked parent, the parties, the
  * row and its events ({@link insertTask}), the priority authority and blocker links, and the finish-by check, in
@@ -1959,13 +2119,7 @@ async function applyTaskCreate(
     // Lock the parent so its assignee and status can't move under us,
     // then authorize against the locked row — the one assignee check.
     const parent = await lockTask(tx, parentTaskId!);
-    if (!parent || parent.appId !== app.id) throw notFound(parentRef);
-    if (!isAssignee(actor, parent)) {
-      throw notAssignee(actor, "Only the parent task's assignee creates its child tasks.", { taskId: parentRef });
-    }
-    // #4494: only a PR build task (one carrying a pull_request reference) gets the review-seat remedy; any other ended parent keeps the generic refusal.
-    const isPrBuild = storedTaskReferences(parent.references).some(r => r.kind === 'pull_request');
-    refuseEnded(parent, isPrBuild ? `A child task cannot be created under an ended build task. If it was meant as a review seat, ${SEAT_RECEIPT_REMEDY.charAt(0).toLowerCase()}${SEAT_RECEIPT_REMEDY.slice(1)}` : undefined);
+    judgeCreateParent(app, p, parent);
   }
   if (p.clone) {
     // The source is revalidated under the write: one that is gone refuses like an unknown task, never a foreign-key error.
@@ -2057,9 +2211,26 @@ async function afterTaskCreate(
 }
 
 /** #2653: a refusal about one task of a createAgentTasks call names that task's 1-based position in the list. */
-function atPosition(e: unknown, position: number): unknown {
+export function atPosition(e: unknown, position: number): unknown {
   if (!(e instanceof GraphQLError)) return e;
   return new GraphQLError(e.message, { extensions: { ...e.extensions, position } });
+}
+
+/** #2653: a call names 1 to {@link TASK_BATCH_MAX} tasks. Shared with the match preview (#6431). */
+export function requireBatchSize(tasks: readonly unknown[]): void {
+  if (!Array.isArray(tasks) || tasks.length === 0) throw badInput('Name at least one task.');
+  if (tasks.length > TASK_BATCH_MAX) {
+    throw taskError('TASK_BATCH_TOO_LARGE', `One call creates at most ${TASK_BATCH_MAX} tasks; this one names ${tasks.length}.`, { max: TASK_BATCH_MAX });
+  }
+}
+
+/** #2653: the positions one task names as its blockers, each once and inside the list. */
+export function batchPositions(named: readonly number[] | null | undefined, size: number): number[] {
+  const positions = [...new Set(named ?? [])];
+  for (const n of positions) {
+    if (!Number.isInteger(n) || n < 1 || n > size) throw badInput(`blockedByPositions names a task of this call by its position, 1 to ${size}.`);
+  }
+  return positions;
 }
 
 /** #2653: one task of a createAgentTasks call. */
@@ -2110,8 +2281,12 @@ export const agentTaskMutations = {
       // cor:agt:050:09 set, and is refused whole.
       const named = input && typeof input === 'object' && !Array.isArray(input) ? Object.keys(input) : [];
       const assigneeWrites = named.length > 0 && named.every(k => k === 'properties' || k === 'references') && isAssignee(actor, task);
+      // #5902 (cor:agt:050:09, D-2026-12-06 R4-R6): the Agent's "edit any task" setting is the LAST arm, so it marks
+      // only an edit nothing else admitted. Its refusal is the existing one, byte for byte.
+      let viaAgentSetting = false;
       if (!assigneeWrites && !(await mayDirectTask(tx, txCtx, app, actor, task))) {
-        throw taskError('TASK_NOT_OWNER', "Only the task's owner, a worker the owner reports to, or whoever manages the App, edits it; its assignee may write only its properties and references.", { taskId });
+        viaAgentSetting = await mayEditViaAgentSetting(tx, app, actor, named);
+        if (!viaAgentSetting) throw taskError('TASK_NOT_OWNER', "Only the task's owner, a worker the owner reports to, or whoever manages the App, edits it; its assignee may write only its properties and references.", { taskId });
       }
       refuseEnded(task);
       if (!input || typeof input !== 'object' || Array.isArray(input) || named.some(k => k !== 'properties' && !(TASK_EDIT_FIELDS as readonly string[]).includes(k))) {
@@ -2183,7 +2358,7 @@ export const agentTaskMutations = {
       const [{ at }] = await tx.$queryRaw<Array<{ at: Date }>>`SELECT clock_timestamp() AS at`;
       await tx.agentTask.update({ where: { id: task.id }, data: { ...data, ...updatedStamp(ctx) } });
       if (fields.length > 0) {
-        await appendTaskEvent(tx, { appId: app.id, taskId: task.id, actor: eventActor(ctx.userId), event: { type: 'task.edited', fields }, createdAt: at });
+        await appendTaskEvent(tx, { appId: app.id, taskId: task.id, actor: eventActor(ctx.userId), event: { type: 'task.edited', fields, ...(viaAgentSetting ? { authority: 'agent-property' as const } : {}) }, createdAt: at });
       }
       if (propertiesChange) {
         await appendTaskEvent(tx, { appId: app.id, taskId: task.id, actor: eventActor(ctx.userId), event: { type: 'task.properties-changed', ...propertiesChange }, createdAt: at });
@@ -2191,7 +2366,12 @@ export const agentTaskMutations = {
       await recordInstructedManagerAct(tx, app.id, actor, 'task.update', { taskId: task.id });
     }, {}, instruction),
   setAgentTaskPriority: async (_: unknown, { taskRef: taskId, priority, instruction }: { taskRef: string; priority: number; instruction?: ActInstruction | null }, ctx: Context) => {
-    const value = taskPriority(priority);
+    // #6062 (cor:agt:070:07): the input refusal comes before `mutateTask`, where a host key's refused write is recorded, so it is
+    // recorded here; a refusal never reaches `mutateTask`, so one call stays one row.
+    const key = appKeyCaller(ctx);
+    const value = key
+      ? await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', async () => taskPriority(priority), null)
+      : taskPriority(priority);
     const task = await mutateTask(ctx, taskId, async (tx, task, actor, app, txCtx) => {
       await setTaskPriorityInTx(tx, txCtx, app, actor, task, value);
       // #3323 (acceptance 6): a no-op writes no instructed-act record. The door's own event stays as it was.
@@ -2275,10 +2455,7 @@ export const agentTaskMutations = {
     ctx: Context,
     info?: GraphQLResolveInfo,
   ) => {
-    if (!Array.isArray(tasks) || tasks.length === 0) throw badInput('Name at least one task.');
-    if (tasks.length > TASK_BATCH_MAX) {
-      throw taskError('TASK_BATCH_TOO_LARGE', `One call creates at most ${TASK_BATCH_MAX} tasks; this one names ${tasks.length}.`, { max: TASK_BATCH_MAX });
-    }
+    requireBatchSize(tasks);
     const inApp = await resolveParticipatedApp(ctx, appRef);
     requireWritable(ctx, inApp.app);
     const prepared: PreparedCreate[] = [];
@@ -2289,12 +2466,7 @@ export const agentTaskMutations = {
     for (const [i, t] of tasks.entries()) {
       try {
         if (!t || typeof t !== 'object' || !t.task) throw badInput('Each item names its task.');
-        const positions = [...new Set(t.blockedByPositions ?? [])];
-        for (const n of positions) {
-          if (!Number.isInteger(n) || n < 1 || n > tasks.length) {
-            throw badInput(`blockedByPositions names a task of this call by its position, 1 to ${tasks.length}.`);
-          }
-        }
+        const positions = batchPositions(t.blockedByPositions, tasks.length);
         prepared.push(await prepareTaskCreate(ctx, t.task, inApp));
         withinCall.push(positions);
       } catch (e) {
@@ -2527,6 +2699,8 @@ export const agentTaskMutations = {
       if (n.count === 0) {
         throw taskError('TASK_INVALID_TRANSITION', 'This task already has an assignee; reassign it instead.', { taskId });
       }
+      // #7057 (cor:agt:050:10, short-lived): the new assignee's open session-end request is withdrawn (its lock is held).
+      await withdrawSessionEndRequests(tx, party.workerId, new Date());
       const evActor = eventActor(ctx.userId);
       if (fromBacklog) {
         // The uniform left-the-backlog signal (#1790 review, Emerson P3-1):
@@ -2655,18 +2829,24 @@ export const agentTaskMutations = {
       const close = closeSessionWhenDone ?? task.closeSessionWhenDone;
       await tx.agentTask.update({
         where: { id: task.id },
-        data: { ...partyColumns('assignee', party), matchPending: false, matchFailedAt: null, matchFailedReason: null, closeSessionWhenDone: close, ...assignedStamp(ctx, new Date()), ...updatedStamp(ctx) },
+        data: {
+          ...partyColumns('assignee', party), matchPending: false, matchFailedAt: null, matchFailedReason: null, closeSessionWhenDone: close,
+          ...waitingEndData(task, new Date()), ...assignedStamp(ctx, new Date()), ...updatedStamp(ctx),
+        },
       });
       await appendTaskEvent(tx, {
         appId: app.id, taskId: task.id, actor: eventActor(ctx.userId),
         event: { type: 'task.reassigned', from, to: party, closeSessionWhenDone: close },
       });
+      await recordWaitingEnded(tx, task, app.id, eventActor(ctx.userId), 'reassigned');
       // #4301: a started task shows the run it is on now, so the previous assignee's applied settings do not stay.
       if (task.status === 'started') await restampAppliedRunSettings(tx, task.id);
       // #4223 (cor:agt:050:10, Proposed; Peter, team chat #108497): a short-lived worker whose last open task moves
       // away is asked to end its session, as on a finish or a cancel. `task` is the row before the move, so its
       // assignee is the worker that lost it; that worker's per-worker lock is held (`assignee: true`).
       await requestSessionEnd(tx, { appId: app.id, task, actor: eventActor(ctx.userId), now: new Date(), cause: 'reassigned' });
+      // #7057 (cor:agt:050:10, short-lived): the new assignee's open session-end request is withdrawn (its lock is held).
+      await withdrawSessionEndRequests(tx, party.workerId, new Date());
       await recordInstructedManagerAct(tx, app.id, actor, 'task.reassign', { taskId: task.id });
     }, { assignee: true, workers: async (appId) => [await partyWorkerForLock(ctx, appId, assignee)] }, instruction);
     await launchAssignee(ctx.db, reassigned);
@@ -2740,6 +2920,70 @@ export const agentTaskMutations = {
     return recorded;
   },
 
+  /**
+   * #6207 (hrn:node:hadronmemory.com:specs:cor:agt:050:15, exception "A task waiting on a gate"; Holger QEA A, QEB A, QEC B):
+   * set, or renew, the waiting mark on a STARTED task. While it is set and not past its end, stall.no-progress skips the task
+   * (cor:agt:060:07). The assignee, or whoever may assign the task (cor:agt:050:01); anyone else TASK_NOT_OWNER (S7). `until`
+   * defaults to now plus the App's cap (`waitingMaxMinutes`); one later than the cap, or not in the future, is refused. A set
+   * on a marked task replaces its reason and end. One `task.waiting.set` event naming the actor; never the reason text
+   * (cor:agt:050:11).
+   */
+  setAgentTaskWaiting: async (
+    _: unknown,
+    { taskRef, reason, until }: { taskRef: string; reason: string; until?: Date | string | null },
+    ctx: Context,
+  ) => {
+    // #6591 (cor:agt:070:07): the input refusal comes before `mutateTask`, where a host key's refused write is recorded, so it is
+    // recorded here (the code only, never the reason text); a refusal never reaches `mutateTask`, so one call stays one row.
+    const key = appKeyCaller(ctx);
+    const { text, askedUntil } = key
+      ? await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', async () => taskWaitingInput(reason, until), null)
+      : taskWaitingInput(reason, until);
+    return mutateTask(ctx, taskRef, async (tx, task, actor, app, txCtx) => {
+      if (!isAssignee(actor, task) && !(await mayDirectTask(tx, txCtx, app, actor, task))) {
+        throw taskError('TASK_NOT_OWNER', "Only the task's assignee, or whoever may assign it, marks it waiting.", { taskId: task.id });
+      }
+      refuseEnded(task);
+      if (task.status !== 'started') {
+        throw taskError('TASK_INVALID_TRANSITION', 'Only a started task can be marked waiting.', { taskId: task.id, status: task.status });
+      }
+      const { waitingMaxMinutes } = effectiveWindows(
+        await tx.agentTaskStallSchedule.findUnique({ where: { appId: app.id }, select: { waitingMaxMinutes: true } }),
+      );
+      const now = new Date();
+      const cap = new Date(now.getTime() + waitingMaxMinutes * 60_000);
+      if (askedUntil && (askedUntil.getTime() <= now.getTime() || askedUntil.getTime() > cap.getTime())) {
+        throw badInput(
+          `until must be in the future and no later than the App's cap of ${waitingMaxMinutes} minutes from now (waitingMaxMinutes); ` +
+            'omit it for the cap, and set the mark again to renew it.',
+        );
+      }
+      const end = askedUntil ?? cap;
+      await tx.agentTask.update({ where: { id: task.id }, data: { waitingReason: text, waitingUntil: end, ...updatedStamp(ctx) } });
+      await appendTaskEvent(tx, {
+        appId: app.id, taskId: task.id, actor: eventActor(ctx.userId),
+        event: { type: 'task.waiting.set', until: end, renewed: task.waitingReason != null },
+      });
+    });
+  },
+
+  /**
+   * #6207: clear a task's waiting mark: the same setters as {@link setAgentTaskWaiting}. The no-progress window then counts
+   * from this instant (`waitingEndedAt`, acceptance 3), or still from the mark's own end if that had already passed (#6590,
+   * scenario S8): the clear is then no new end. A late clear by the assignee itself counts as its activity (cor:agt:050:12).
+   * Idempotent: a clear of an unmarked task changes nothing and writes no event; otherwise one `task.waiting.cleared` event
+   * naming the actor. Two clears serialize on the task's row lock (mutateTask), so only the first writes an event.
+   */
+  clearAgentTaskWaiting: async (_: unknown, { taskRef }: { taskRef: string }, ctx: Context) =>
+    mutateTask(ctx, taskRef, async (tx, task, actor, app, txCtx) => {
+      if (!isAssignee(actor, task) && !(await mayDirectTask(tx, txCtx, app, actor, task))) {
+        throw taskError('TASK_NOT_OWNER', "Only the task's assignee, or whoever may assign it, clears its waiting mark.", { taskId: task.id });
+      }
+      if (task.waitingReason == null) return;
+      await tx.agentTask.update({ where: { id: task.id }, data: { ...waitingEndData(task, new Date()), ...updatedStamp(ctx) } });
+      await recordWaitingEnded(tx, task, app.id, eventActor(ctx.userId), 'cleared');
+    }),
+
   /** #2663 / hrn:node:hadronmemory.com:specs:cor:agt:050:30: assigners dispose a finished finding, never its result. */
   disposeAgentTaskFinding: async (
     _: unknown,
@@ -2772,10 +3016,17 @@ export const agentTaskMutations = {
    * Finishing without starting is refused (050:02 Proposed; #1705 interim).
    * #1709: with `closeSessionWhenDone`, the assignee is asked to end its session
    * (cor:agt:050:10, src/lib/hostOperations/sessionEnd.ts).
+   *
+   * #3672 (hrn:node:hadronmemory.com:specs:cor:agt:050:08 exception, ruling 0241; the move in
+   * hrn:node:hadronmemory.com:specs:cor:agt:050:02): a CARRIED finish. Any worker of the task's App (the actor gate
+   * already holds a worker to its own App) may finish a task assigned to a PERSON by quoting that person's words in
+   * `result.carriedWords`. See {@link carriedFinishBy} for who carries; a pending task is started and finished in this
+   * one act ({@link startCarriedTask}); every other finish check below applies unchanged, and any refusal rolls the
+   * start back with the rest of the transaction. Never activates a grant (ruling 0099): nothing here touches one.
    */
   finishAgentTask: async (
     _: unknown,
-    { taskRef: taskId, result }: { taskRef: string; result: { outcome: string; summary?: string | null; evidence?: string | null; findings?: unknown; workedFromRoleTaskRefs?: unknown } },
+    { taskRef: taskId, result }: { taskRef: string; result: { outcome: string; summary?: string | null; evidence?: string | null; findings?: unknown; workedFromRoleTaskRefs?: unknown; carriedWords?: string | null } },
     ctx: Context,
     info?: GraphQLResolveInfo,
   ) => {
@@ -2791,19 +3042,20 @@ export const agentTaskMutations = {
         summary: optionalText(result?.summary, TASK_SUMMARY_MAX, 'summary'),
         evidence: optionalText(result?.evidence, TASK_EVIDENCE_MAX, 'evidence'),
         findings: finishFindings(result?.findings),
+        carriedWords: carriedWordsInput(result?.carriedWords),
       };
     };
     const key = appKeyCaller(ctx);
-    const { outcome, summary, evidence, findings } = key
+    const { outcome, summary, evidence, findings, carriedWords } = key
       ? await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', judgeInput, null)
       : await judgeInput();
     const warn: TaskWarningCode[] = [];
     const finished = await mutateTask(ctx, taskId, async (tx, task, actor, app, txCtx) => {
-      if (!isAssignee(actor, task)) {
-        throw notAssignee(actor, "Only the task's assignee finishes it and sets its result.", { taskId });
-      }
+      const carrier = carriedFinishBy(actor, task, carriedWords, taskId);
       refuseEnded(task);
-      if (task.status !== 'started') {
+      if (carrier && task.status === 'pending') {
+        await startCarriedTask(tx, ctx, app.id, task, carrier);
+      } else if (task.status !== 'started') {
         throw taskError('TASK_INVALID_TRANSITION', 'Start the task before finishing it.', { taskId, status: task.status });
       }
       // #4856: the end conditions the task's owner stated must hold; judged after the assignee, ended and started checks
@@ -2817,6 +3069,8 @@ export const agentTaskMutations = {
       const roleTaskRefs = await finishRoleTaskRefs(txCtx, result?.workedFromRoleTaskRefs);
       // #2198: finishing with open children still succeeds (as it always has); the response says so.
       if ((await tx.agentTask.count({ where: { parentTaskId: task.id, status: { in: OPEN } } })) > 0) warn.push('task.finish.open-children');
+      // #6334: the parents the climb below may finish are locked here, before the first write (see lockParentForClimb).
+      await lockParentsForClimb(tx, app.id, task.parentTaskId);
       await tx.agentTask.update({
         where: { id: task.id },
         data: {
@@ -2824,12 +3078,20 @@ export const agentTaskMutations = {
           resultOutcome: outcome, resultSummary: summary, resultEvidence: evidence,
           ...(findings !== undefined ? { resultFindings: findings } : {}),
           ...(roleTaskRefs !== undefined ? { resultWorkedFromRoleTaskRefs: roleTaskRefs } : {}),
+          ...(carrier ? { resultCarriedWords: carriedWords, resultCarriedByWorkerId: carrier } : {}),
+          ...waitingEndData(task, new Date()),
           ...updatedStamp(ctx),
         },
       });
       await appendTaskEvent(tx, {
-        appId: app.id, taskId: task.id, actor: eventActor(ctx.userId), event: { type: 'task.finished', outcome, ...(findings !== undefined ? { findingCounts: countFindings(findings) } : {}) },
+        appId: app.id, taskId: task.id, actor: eventActor(ctx.userId),
+        event: {
+          type: 'task.finished', outcome,
+          ...(findings !== undefined ? { findingCounts: countFindings(findings) } : {}),
+          ...(carrier ? { carriedByWorkerId: carrier } : {}),
+        },
       });
+      await recordWaitingEnded(tx, task, app.id, eventActor(ctx.userId), 'finished');
       // #5910 (cor:agt:050:08 exception): a parent marked finishWithChild whose direct children are now all finished is
       // finished by the platform in THIS transaction, and so on up while each parent carries the flag.
       await finishParentsWithChildren(tx, {
@@ -2865,12 +3127,16 @@ export const agentTaskMutations = {
       if (openChildCount > 0) warn.push('task.cancel.open-children');
       await tx.agentTask.update({
         where: { id: task.id },
-        data: { status: 'cancelled', cancelledAt: new Date(), matchPending: false, matchFailedAt: null, matchFailedReason: null, ...updatedStamp(ctx) },
+        data: {
+          status: 'cancelled', cancelledAt: new Date(), matchPending: false, matchFailedAt: null, matchFailedReason: null,
+          ...waitingEndData(task, new Date()), ...updatedStamp(ctx),
+        },
       });
       await appendTaskEvent(tx, {
         appId: app.id, taskId: task.id, actor: eventActor(ctx.userId),
         event: { type: 'task.cancelled', fromStatus: task.status as 'backlog' | 'pending' | 'started', openChildCount },
       });
+      await recordWaitingEnded(tx, task, app.id, eventActor(ctx.userId), 'cancelled');
       // #1709 (cor:agt:050:10): cancelling asks the assignee to end its session too.
       const ending = await requestSessionEnd(tx, { appId: app.id, task, actor: eventActor(ctx.userId), now: new Date() });
       // #2162 (cor:agt:050:27, R117): a started-then-cancelled task resets too; one never started requests none.
@@ -2914,6 +3180,58 @@ export const agentTaskMutations = {
       await recordInstructedManagerAct(tx, app.id, actor, 'task.release-external-id', { taskId: task.id });
     }, {}, instruction),
 
+  /** #6054: the assignee rejects to backlog; the rejected task never enters the matcher. */
+  rejectAgentTask: async (
+    _: unknown,
+    { taskRef, reason }: { taskRef: string; reason: { code: string; text?: string | null } },
+    ctx: Context,
+  ) => {
+    // Input refusals precede mutateTask, so record a host key's refused task write here exactly once.
+    const judgeInput = async () => ({
+      code: handBackCode(reason?.code),
+      text: optionalText(reason?.text, TASK_HAND_BACK_TEXT_MAX, 'reason.text'),
+    });
+    const key = appKeyCaller(ctx);
+    const { code, text } = key
+      ? await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', judgeInput, null)
+      : await judgeInput();
+    const rejected = await mutateTask(ctx, taskRef, async (tx, task, actor, app) => {
+      if (!isAssignee(actor, task)) throw notAssignee(actor, "Only the task's assignee rejects it.", { taskId: taskRef });
+      refuseEnded(task);
+      if (task.status !== 'pending' && task.status !== 'started') {
+        throw taskError('TASK_INVALID_TRANSITION', 'Only a pending or started task is rejected.', { taskId: taskRef, status: task.status });
+      }
+      const now = new Date();
+      const n = await tx.agentTask.updateMany({
+        where: { id: task.id, appId: app.id, status: task.status, assigneeWorkerId: task.assigneeWorkerId, assigneeUserId: task.assigneeUserId },
+        data: { status: 'backlog', startedAt: null, assignedAt: null, assignedBy: null, assignedByWorkerId: null, assignedByAgentId: null, assigneeWorkerId: null, assigneeUserId: null,
+          appliedFamily: null, appliedModel: null, appliedEffort: null, matchPending: false, matchClaimedAt: null,
+          matchFailedAt: null, matchFailedReason: null, rejectionReasonCode: code, rejectionReasonText: text, rejectedAt: now, ...waitingEndData(task, now), ...updatedStamp(ctx) },
+      });
+      if (!n.count) throw taskError('TASK_INVALID_TRANSITION', 'Only a pending or started task is rejected.', { taskId: taskRef });
+      // Seal the worker recipients at rejection, so a later ownership change cannot redirect a pending notice.
+      let root = task;
+      while (root.parentTaskId) {
+        const parent = await tx.agentTask.findFirst({ where: { id: root.parentTaskId, appId: app.id } });
+        if (!parent) throw new Error('Task parent missing');
+        if (parent.handle === PROJECT_ZERO_HANDLE) break;
+        root = parent;
+      }
+      const recipientIds = [...new Set([task.ownerWorkerId, task.createdByWorkerId, root.ownerWorkerId].filter((id): id is string => id != null && id !== task.assigneeWorkerId))];
+      // Creator stamps are not foreign keys: a legacy dangling or foreign stamp is not a deliverable worker.
+      const workerRecipients = await tx.worker.findMany({ where: { id: { in: recipientIds }, appId: app.id }, select: { id: true } });
+      const evActor = eventActor(ctx.userId);
+      const eventId = await appendTaskEvent(tx, { appId: app.id, taskId: task.id, actor: evActor, event: { type: 'task.rejected', code } });
+      await recordWaitingEnded(tx, task, app.id, evActor, 'rejected');
+      // Each pending delivery seals a recipient without placing recipient metadata or free text in the event.
+      if (workerRecipients.length) await tx.workerDeliveryTaskEvent.createMany({ data: workerRecipients.map(({ id: workerId }) => ({ workerId, eventId, chainIndex: 0 })) });
+      await requestSessionEnd(tx, { appId: app.id, task, actor: evActor, now, cause: 'rejected' });
+    }, { assignee: true });
+    // The rejected task is backlog and cannot match; the freed worker may take other queued work.
+    await matchAfterChange(ctx.db, rejected.appId);
+    return rejected;
+  },
+
   /**
    * #2651 (hrn:node:hadronmemory.com:specs:cor:agt:050:29, Proposed details): hand a STARTED task back, by its
    * assignee only. The task loses its assignee, goes back to pending and re-enters the queue (cor:agt:050:03), with
@@ -2936,8 +3254,16 @@ export const agentTaskMutations = {
     { taskRef, reason }: { taskRef: string; reason: { code: string; text?: string | null } },
     ctx: Context,
   ) => {
-    const code = handBackCode(reason?.code);
-    const text = optionalText(reason?.text, TASK_HAND_BACK_TEXT_MAX, 'reason.text');
+    // #6062 (cor:agt:070:07): both input refusals (the code, then the text) come before `mutateTask`, where a host key's refused
+    // write is recorded, so they are recorded here; a refusal never reaches `mutateTask`, so one call stays one row.
+    const judgeInput = async () => ({
+      code: handBackCode(reason?.code),
+      text: optionalText(reason?.text, TASK_HAND_BACK_TEXT_MAX, 'reason.text'),
+    });
+    const key = appKeyCaller(ctx);
+    const { code, text } = key
+      ? await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', judgeInput, null)
+      : await judgeInput();
     const handedBack = await mutateTask(ctx, taskRef, async (tx, task, actor, app) => {
       if (!isAssignee(actor, task)) {
         throw notAssignee(actor, "Only the task's assignee hands it back.", { taskId: taskRef });
@@ -2959,6 +3285,7 @@ export const agentTaskMutations = {
           appliedFamily: null, appliedModel: null, appliedEffort: null,
           ...(requirements ? { requirements } : {}),
           handBackReasonCode: code, handBackReasonText: text, handedBackAt: now,
+          ...waitingEndData(task, now),
           ...updatedStamp(ctx),
         },
       });
@@ -2967,6 +3294,7 @@ export const agentTaskMutations = {
       }
       const evActor = eventActor(ctx.userId);
       await appendTaskEvent(tx, { appId: app.id, taskId: task.id, actor: evActor, event: { type: 'task.handed-back', code } });
+      await recordWaitingEnded(tx, task, app.id, evActor, 'handed-back');
       // #1707: it enters the queue again, and this event is the unassignable rule's queue-entry stamp (cor:agt:050:17).
       await appendTaskEvent(tx, { appId: app.id, taskId: task.id, actor: evActor, event: { type: 'assignment.queued' } });
       // #4265 (hrn:node:hadronmemory.com:specs:cor:agt:050:10 r20, Proposed; Peter, team chat #109434): a short-lived
@@ -2983,6 +3311,55 @@ export const agentTaskMutations = {
 };
 
 /** #5910: the finishWithChild input. Omitted or null is false (the default, and how an update clears it); anything else but a boolean is refused. */
+/**
+ * #3672: `result.carriedWords`, judged before any gate as input only. Absent, null or blank is none (null); otherwise
+ * the words are kept EXACTLY as given (a quote is not trimmed), up to {@link TASK_SUMMARY_MAX} characters, and never
+ * a character TEXT cannot store. The platform checks that words are present, not that they are the person's
+ * (cor:agt:050:08).
+ */
+function carriedWordsInput(value: string | null | undefined): string | null {
+  if (value == null || value.trim() === '') return null;
+  if (value.length > TASK_SUMMARY_MAX) throw badInput(`carriedWords is longer than ${TASK_SUMMARY_MAX} characters.`);
+  if (hasUnstorableJsonText(value)) throw badInput('carriedWords holds a character that cannot be stored (NUL or a lone surrogate).');
+  return value;
+}
+
+/**
+ * #3672 (hrn:node:hadronmemory.com:specs:cor:agt:050:08 exception): who finishes this task, judged first, before any
+ * write. The assignee finishes as on main and gives no carried words (BAD_USER_INPUT: its result is its own). Anyone
+ * else is a carrier only when ALL hold, and is otherwise refused TASK_NOT_ASSIGNEE exactly as on main:
+ * - the caller acts as a WORKER (only a worker carries: a person other than the assignee, a human owner included, never
+ *   does). The actor gate already holds a worker to its own App, so a worker of another App never reaches here;
+ * - the task is assigned to a PERSON (a worker's task, or one with no assignee, is not covered);
+ * - the call carries the person's words (absent or blank is refused).
+ * Returns the carrying worker's id, or null for the assignee's own finish.
+ */
+function carriedFinishBy(actor: TaskActor, task: TaskRow, carriedWords: string | null, taskRef: string): string | null {
+  if (isAssignee(actor, task)) {
+    if (carriedWords !== null) {
+      throw badInput("carriedWords is only for a worker finishing a person's task with that person's words; the assignee finishes with its own result.");
+    }
+    return null;
+  }
+  const personTask = task.assigneeUserId !== null && task.assigneeWorkerId === null;
+  if (actor.kind === 'worker' && personTask && carriedWords !== null) return actor.workerId;
+  const hint = actor.kind === 'worker' && personTask
+    ? " A worker finishes a person's task only by quoting that person's words in result.carriedWords."
+    : '';
+  throw notAssignee(actor, `Only the task's assignee finishes it and sets its result.${hint}`, { taskId: taskRef });
+}
+
+/**
+ * #3672 (hrn:node:hadronmemory.com:specs:cor:agt:050:02, R107): a carried finish of a PENDING task starts it first, in
+ * the same transaction, so no task is finished without being started. Refused as starting it is when it is blocked
+ * (TASK_BLOCKED). The start event names the carrying worker. No run settings are stamped: the assignee is a person.
+ */
+async function startCarriedTask(tx: Prisma.TransactionClient, ctx: Context, appId: string, task: TaskRow, carrier: string): Promise<void> {
+  if (task.blocked) throw taskError('TASK_BLOCKED', 'This task has an open blocker.', { taskId: task.id });
+  await tx.agentTask.update({ where: { id: task.id }, data: { status: 'started', startedAt: new Date(), ...updatedStamp(ctx) } });
+  await appendTaskEvent(tx, { appId, taskId: task.id, actor: eventActor(ctx.userId), event: { type: 'task.started', carriedByWorkerId: carrier } });
+}
+
 function finishWithChildInput(value: unknown): boolean {
   if (value != null && typeof value !== 'boolean') throw badInput('finishWithChild must be a boolean.');
   return value ?? false;
@@ -3023,6 +3400,28 @@ async function refuseUnmetEndConditions(tx: Prisma.TransactionClient, task: Pick
 }
 
 /**
+ * One level of the {@link finishParentsWithChildren} climb: the parent row, locked, when the climb may finish it, else
+ * null. AT0 is never finished by its children, so it is never locked (#6334); its handle is immutable, so that is read
+ * without a lock. Everything else is judged on the row as read under the lock.
+ */
+async function lockParentForClimb(tx: Prisma.TransactionClient, appId: string, parentId: string): Promise<TaskRow | null> {
+  const head = await tx.agentTask.findUnique({ where: { id: parentId }, select: { handle: true } });
+  if (!head || head.handle === PROJECT_ZERO_HANDLE) return null;
+  const parent = await lockTask(tx, parentId);
+  return parent && parent.appId === appId && parent.finishWithChild && parent.status === 'started' ? parent : null;
+}
+
+/**
+ * #6334: lock every parent {@link finishParentsWithChildren} will lock, upward, in the order it takes them. It also
+ * locks a finishWithChild parent's own parent when that parent turns out to have an unfinished child, which the climb
+ * then leaves alone. The immediate parent is locked even without the flag, so that the flag is judged under the lock.
+ */
+async function lockParentsForClimb(tx: Prisma.TransactionClient, appId: string, parentTaskId: string | null): Promise<void> {
+  let parentId = parentTaskId;
+  while (parentId) parentId = (await lockParentForClimb(tx, appId, parentId))?.parentTaskId ?? null;
+}
+
+/**
  * #5910 (hrn:node:hadronmemory.com:specs:cor:agt:050:08, a second exception beside the carried finish; Holger's rulings
  * of 2026-12-02 in the issue body): finish, as the platform, the parent of a task that has just finished, when that
  * parent is marked finishWithChild, and then its parent by the same rule, one level at a time.
@@ -3033,6 +3432,10 @@ async function refuseUnmetEndConditions(tx: Prisma.TransactionClient, task: Pick
  * which sees its sibling finished, finishes it: exactly once. The lock order is upward only (child, parent,
  * grandparent), as the finishing paths that reach here take it.
  *
+ * #6334: the caller takes these parent locks BEFORE its first write ({@link lockParentsForClimb}). A write naming a
+ * worker holds that worker's `worker_reference_fence_1162` row (a database trigger) until commit, and a create under a
+ * parent locks the parent first and then takes the same row, so a parent locked after a write deadlocks (40P01).
+ *
  * The parent is finished only when it carries the flag, is STARTED (not pending, parked or ended; never AT0), has at
  * least one DIRECT child, and every direct child is FINISHED: a cancelled, open or backlog child blocks (cor:agt:050:04
  * treats a backlog child as not open, but it is not finished). It takes the outcome, summary and evidence of the child
@@ -3041,7 +3444,8 @@ async function refuseUnmetEndConditions(tx: Prisma.TransactionClient, task: Pick
  * parent started, so its owner is woken as today, and stops the climb.
  *
  * Nothing else a hand finish does is done: no session end or context reset (closeSessionWhenDone stays a client act),
- * and no per-worker lock is taken (it precedes every row lock, and a finish only frees a worker). The event's actor is
+ * and no per-worker lock is taken (it precedes every row lock, and a finish only frees a worker). The fence row above is
+ * not that lock: the trigger takes it on any write that newly names a worker. The event's actor is
  * {@link PLATFORM_ACTOR}. A parent ended here leaves no CHILD_FINISHED wake and no owner-didn't-react alarm, since both
  * hold only while the parent is open (taskWakes.ts, stall.ts).
  *
@@ -3058,9 +3462,8 @@ export async function finishParentsWithChildren(
   let parentId = args.parentTaskId;
   let last = args.last;
   while (parentId) {
-    const parent = await lockTask(tx, parentId);
-    if (!parent || parent.appId !== args.appId || parent.handle === PROJECT_ZERO_HANDLE) break;
-    if (!parent.finishWithChild || parent.status !== 'started') break;
+    const parent = await lockParentForClimb(tx, args.appId, parentId);
+    if (!parent) break;
     const outcome = last.resultOutcome;
     if (!outcome) break;
     const [children, unfinished] = await Promise.all([
@@ -3087,6 +3490,7 @@ export async function finishParentsWithChildren(
       data: {
         status: 'finished', finishedAt: new Date(),
         resultOutcome: outcome, resultSummary: summary, resultEvidence: last.resultEvidence,
+        ...waitingEndData(parent, new Date()),
         updatedBy: null, updatedByWorkerId: null, updatedByAgentId: null,
       },
     });
@@ -3095,6 +3499,7 @@ export async function finishParentsWithChildren(
       appId: args.appId, taskId: parent.id, actor: PLATFORM_ACTOR,
       event: { type: 'task.finished', outcome, finishedByChildTaskId: last.id },
     });
+    await recordWaitingEnded(tx, parent, args.appId, PLATFORM_ACTOR, 'finished');
     done.push(parent.id);
     last = { id: parent.id, handle: parent.handle, resultOutcome: outcome, resultSummary: summary, resultEvidence: last.resultEvidence };
     parentId = parent.parentTaskId;
@@ -3176,6 +3581,7 @@ const EXTERNAL_ID_CHANGE_KINDS = {
   'assignment.matched': 'ASSIGNED',
   'task.reassigned': 'REASSIGNED',
   'task.handed-back': 'HANDED_BACK',
+  'task.rejected': 'REJECTED',
   'task.cancelled': 'CANCELLED',
   'task.finished': 'FINISHED',
   [EXTERNAL_ID_RELEASED]: 'RELEASED',
@@ -3243,6 +3649,8 @@ async function dbNowFor(c: { db: { $queryRaw: (...a: any[]) => Promise<any> } })
 }
 
 type ListArgs = {
+  /** #603: the sort keys (see {@link AGENT_TASK_SORT_COLUMNS}); the field type is the schema enum's. */
+  sort?: SortInput<AgentTaskSortField>[] | null;
   matchFailed?: boolean | null;
   appRef: string;
   status?: string[] | null;
@@ -3268,10 +3676,14 @@ type ListArgs = {
   finishedAfter?: unknown;
   finishedBefore?: unknown;
   parentTaskRef?: string | null;
+  /** #6316: the tasks whose project is this one (the project itself included). */
+  projectRef?: string | null;
   rootsOnly?: boolean | null;
   queued?: boolean | null;
   limit?: number | null;
   offset?: number | null;
+  /** #2753: the cursor of the previous page (agentTasksPage only). */
+  after?: string | null;
 };
 
 const STATUS_FROM_GQL: Record<string, TaskStatus> = {
@@ -3296,6 +3708,16 @@ async function partyFilter(ctx: Context, app: TaskApp, input: PartyInput, prefix
  * caller may already read (cor:agt:050:21); refusals keep their order. AT0 is never listed (#2553).
  */
 async function agentTaskListWhere(c: Context, app: TaskApp, args: ListArgs): Promise<Prisma.AgentTaskWhereInput> {
+  return (await agentTaskListQuery(c, app, args)).where;
+}
+
+/**
+ * The filter of {@link agentTaskListWhere} plus `filterKey`: a digest of what every filter RESOLVED to (the App's id, the
+ * parent's id for `parentTaskRef: "AT3"` and for that task's id alike, the project's rows, the party columns), so a cursor
+ * can be bound to the list it came from (#2753, cor:api:120:05 point 5). The overdue arm is left out of the digest (it
+ * carries the request's database clock, which differs between pages) and enters it as the stated boolean instead.
+ */
+async function agentTaskListQuery(c: Context, app: TaskApp, args: ListArgs): Promise<{ where: Prisma.AgentTaskWhereInput; filterKey: string }> {
   // Narrow only after the existing App read gate. All filters run in SQL before paging.
   const filters: Prisma.AgentTaskWhereInput[] = [];
   if (args.matchFailed != null) filters.push({ matchFailedAt: args.matchFailed ? { not: null } : null });
@@ -3349,6 +3771,7 @@ async function agentTaskListWhere(c: Context, app: TaskApp, args: ListArgs): Pro
     if (args.reference.kind != null) element.kind = refKind(args.reference.kind);
     filters.push({ references: { array_contains: [element] } });
   }
+  if (args.projectRef != null) filters.push(await projectMemberWhere(c, app, args.projectRef));
   if (args.unresolvedFindings === true) filters.push({ status: 'finished', unresolvedFindingIds: { isEmpty: false } });
   if (args.text != null) {
     // #2664: a case-insensitive substring over title and description. Trimmed, 1..TASK_TEXT_FILTER_MAX; the refusal
@@ -3377,6 +3800,7 @@ async function agentTaskListWhere(c: Context, app: TaskApp, args: ListArgs): Pro
     if (range.gte && range.lte && range.gte > range.lte) throw badInput(`${prefix}After must not be later than ${prefix}Before.`);
     if (range.gte || range.lte) filters.push({ [field]: range });
   }
+  let overdueFilter: Prisma.AgentTaskWhereInput | null = null;
   if (args.overdue != null) {
     // One database-clock snapshot per request, shared with the `overdue` field, so a deadline crossing mid-request
     // cannot make the filter and the field disagree.
@@ -3384,7 +3808,7 @@ async function agentTaskListWhere(c: Context, app: TaskApp, args: ListArgs): Pro
     const late = overdueWhere(now);
     // SQL NOT over nullable startBy / finishBy alone would also discard tasks with no deadline: the negation is
     // written out so a task with neither time is never overdue and always falls in `false`.
-    filters.push(args.overdue ? late : notOverdueWhere(now));
+    overdueFilter = args.overdue ? late : notOverdueWhere(now);
   }
   const statuses = args.status?.map((s) => STATUS_FROM_GQL[s] ?? s);
   const where: Prisma.AgentTaskWhereInput = {
@@ -3404,7 +3828,9 @@ async function agentTaskListWhere(c: Context, app: TaskApp, args: ListArgs): Pro
   const ownerWhere = await partyFilter(c, app, args.owner, 'owner');
   const assigneeWhere = await partyFilter(c, app, args.assignee, 'assignee');
   const creatorWhere = await partyFilter(c, app, args.creator, 'creator');
-  return { AND: [where, noZero, rootsWhere, ownerWhere, assigneeWhere, creatorWhere, ...filters] };
+  const parts = [where, noZero, rootsWhere, ownerWhere, assigneeWhere, creatorWhere, ...filters];
+  const filterKey = createHash('sha256').update(JSON.stringify({ appId: app.id, parts, overdue: args.overdue ?? null })).digest('hex');
+  return { where: { AND: overdueFilter ? [...parts, overdueFilter] : parts }, filterKey };
 }
 
 /**
@@ -3416,7 +3842,100 @@ function agentTaskListTake(args: ListArgs, take: number): number {
   return args.limit == null && args.externalIds?.length ? LIST_PAGE_MAX : take;
 }
 
+/**
+ * #6316: the condition for the tasks whose project is `ref` (cor:agt:150: a task belongs to its NEAREST marked ancestor, counted
+ * once): the project itself and its descendants reached WITHOUT passing through another marked task, so a nested project and
+ * everything under it is that project's own. It is a WHERE condition, not an id list, so it ANDs with every other filter and
+ * paging in the database and a project of any size stays pageable. A stored handle is the parent's handle plus a segment, fixed
+ * at creation (a trigger refuses a parent change), so a descendant is a handle that starts with `<project handle>.`; the nested
+ * projects (marked tasks under it) are excluded by a parent condition of fixed depth. Runs only after the App read gate, and the list's own `app_id`
+ * condition keeps it in this App. A ref that is not usable answers like a blocker ref (cor:agt:050:01): an unknown id, a task of
+ * another App and one the caller cannot read are all TASK_NOT_FOUND; a readable task of this App that is not marked is
+ * BAD_USER_INPUT (every participant reads the App's tasks, cor:agt:050:21, so this discloses nothing).
+ */
+async function projectMemberWhere(c: Context, app: TaskApp, ref: unknown): Promise<Prisma.AgentTaskWhereInput> {
+  const id = await resolveTaskRef(c, ref, app.id);
+  const row = id ? await c.db.agentTask.findFirst({ where: { id, appId: app.id }, select: { id: true, handle: true, isProject: true } }) : null;
+  if (!row) throw notFound(String(ref));
+  if (!row.isProject) throw badInput('projectRef names a task that is not a project (it carries no project marker).');
+  if (!row.handle) throw badInput('projectRef names a task that has no handle.');
+  const prefix = `${row.handle}.`;
+  // A handle stops at MAX_HANDLE_DEPTH segments, so the rows below the project sit at most this many parent links down.
+  const levels = Math.max(0, MAX_HANDLE_DEPTH - handleDepth(row.handle));
+  // inP(0) = the project; inP(k) = the project, or an UNMARKED task of this App whose parent is inP(k-1). A marked task between
+  // the project and a row fails `isProject: false`, a parent in another App fails `appId`: both exclusions are in the condition.
+  let inProject: Prisma.AgentTaskWhereInput = { id: row.id };
+  for (let k = 1; k <= levels; k += 1) {
+    inProject = { OR: [{ id: row.id }, { isProject: false, parent: { is: { appId: app.id, ...inProject } } }] };
+  }
+  // The handle prefix keeps the candidate set to the project's subtree.
+  return { AND: [{ OR: [{ id: row.id }, { handle: { startsWith: prefix } }] }, inProject] };
+}
+
+/**
+ * #6316: `AgentTask.project`: the nearest marked ancestor (the task itself when marked), batched per request so a page of
+ * tasks costs one walk, not one per row. The walk stays in the task's own App at every step, so a parent planted in another App
+ * (the API cannot make one; R107 is application code only) is never returned.
+ */
+const pendingProjectLookupsByContext = new WeakMap<object, { pending: Map<string, Array<{ resolve: (v: unknown) => void; reject: (e: unknown) => void }>>; scheduled: boolean }>();
+function projectOf(c: Context, t: { id: string; appId: string }): Promise<unknown> {
+  let loader = pendingProjectLookupsByContext.get(c);
+  if (!loader) { loader = { pending: new Map(), scheduled: false }; pendingProjectLookupsByContext.set(c, loader); }
+  const state = loader;
+  return new Promise((resolve, reject) => {
+    state.pending.set(t.id, [...(state.pending.get(t.id) ?? []), { resolve, reject }]);
+    if (state.scheduled) return;
+    state.scheduled = true;
+    queueMicrotask(async () => {
+      const batch = [...state.pending.entries()];
+      state.pending = new Map();
+      state.scheduled = false;
+      try {
+        const ids = batch.map(([id]) => id);
+        const found = await c.db.$queryRaw<{ id: string; project_id: string | null }[]>`
+          WITH RECURSIVE up AS (
+            SELECT t.id AS origin, t.id AS cur, t.parent_task_id AS parent, t.is_project AS marked, t.app_id AS app_id, ARRAY[t.id] AS path
+            FROM agent_tasks t WHERE t.id = ANY(${ids}::text[])
+            UNION ALL
+            SELECT up.origin, p.id, p.parent_task_id, p.is_project, p.app_id, up.path || p.id
+            FROM up JOIN agent_tasks p ON p.id = up.parent
+            WHERE NOT up.marked AND p.app_id = up.app_id AND NOT p.id = ANY(up.path)
+          )
+          SELECT origin AS id, cur AS project_id FROM up WHERE marked`;
+        const projectIds = new Map(found.map((r) => [r.id, r.project_id]));
+        const rows = await c.db.agentTask.findMany({ where: { id: { in: [...new Set([...projectIds.values()].filter((v): v is string => !!v))] } }, omit: { resultFindings: true } });
+        const byId = new Map(rows.map((r) => [r.id, r]));
+        for (const [id, waiting] of batch) {
+          const pid = projectIds.get(id);
+          for (const w of waiting) w.resolve((pid && byId.get(pid)) || null);
+        }
+      } catch (e) { for (const [, waiting] of batch) for (const w of waiting) w.reject(e); }
+    });
+  });
+}
+
+const AGENT_TASK_CURSOR_ORDER = 'createdAt-desc-id-desc' as const;
 const AGENT_TASK_LIST_ORDER: Prisma.AgentTaskOrderByWithRelationInput[] = [{ createdAt: 'desc' }, { id: 'desc' }];
+
+/** #603: the fields `agentTasks` and `agentTasksPage` sort by, each with its column and whether the column can be NULL. */
+const AGENT_TASK_SORT_COLUMNS = {
+  title: { column: 'title', nullable: false },
+  status: { column: 'status', nullable: false },
+  createdAt: { column: 'createdAt', nullable: false },
+  updatedAt: { column: 'updatedAt', nullable: true },
+  startBy: { column: 'startBy', nullable: true },
+  finishBy: { column: 'finishBy', nullable: true },
+} as const;
+type AgentTaskSortField = keyof typeof AGENT_TASK_SORT_COLUMNS;
+const AGENT_TASK_SORT_FIELDS = Object.keys(AGENT_TASK_SORT_COLUMNS) as AgentTaskSortField[];
+
+/** The order a task list reads in: the caller's `sort` (id last), or today's newest first. Judged before any read. */
+function agentTaskOrder(sort: readonly SortInput<AgentTaskSortField>[] | null | undefined): { orderBy: Prisma.AgentTaskOrderByWithRelationInput[]; sorted: boolean } {
+  const keys = normalizeSort(sort, AGENT_TASK_SORT_FIELDS);
+  return keys
+    ? { orderBy: prismaSortOrder(keys, AGENT_TASK_SORT_COLUMNS) as Prisma.AgentTaskOrderByWithRelationInput[], sorted: true }
+    : { orderBy: AGENT_TASK_LIST_ORDER, sorted: false };
+}
 
 export const agentTaskQueries = {
   /** One task, or null when it does not exist or the caller may not read it (cor:agt:050:21). */
@@ -3425,17 +3944,20 @@ export const agentTaskQueries = {
   },
 
   /** An App's tasks, newest first, for its participants and the App's own key (cor:agt:050:21, #1755). */
-  agentTasks: async (_: unknown, args: ListArgs, ctx: Context) =>
-    withReadableApp(ctx, args.appRef, async (c, app) => {
+  agentTasks: async (_: unknown, args: ListArgs, ctx: Context) => {
+    // #603: a bad sort is refused before the App is read, like a bad cursor on the page below.
+    const { orderBy } = agentTaskOrder(args.sort);
+    return withReadableApp(ctx, args.appRef, async (c, app) => {
     const where = await agentTaskListWhere(c, app, args);
     return c.db.agentTask.findMany({
       omit: { resultFindings: true },
       where,
-      orderBy: AGENT_TASK_LIST_ORDER,
+      orderBy,
       take: agentTaskListTake(args, clampListTake(args.limit)),
       skip: Math.max(0, args.offset ?? 0),
     });
-    }, true),
+    }, true);
+  },
 
   /**
    * #2212 A3 (hrn:node:hadronmemory.com:specs:cor:api:120:04): agentTasks as a page, `{ items, total, hasMore }`. The same
@@ -3448,14 +3970,42 @@ export const agentTaskQueries = {
    * The rows and the total come from ONE repeatable-read snapshot (withReadableApp's `coherent`, #4224), so a task written or
    * deleted between the two reads cannot make total and hasMore disagree with the rows served (Beckett BLIND P2 on #4622).
    */
-  agentTasksPage: async (_: unknown, args: ListArgs, ctx: Context) =>
-    withReadableApp(ctx, args.appRef, async (c, app) => {
-    const where = await agentTaskListWhere(c, app, args);
+  agentTasksPage: async (_: unknown, args: ListArgs, ctx: Context) => {
+    // cor:api:120:05 point 4 and the #2753 delta 7: judged before the App read gate, so nothing is read for a call that is bad
+    // whatever it points at. A cursor continues a page of at least one row; offset and cursor never mix.
+    if (args.after != null) {
+      if (args.offset != null) throw badInput('Invalid page cursor or size.');
+      if (args.limit != null && !(args.limit >= 1)) throw badInput('Invalid page cursor or size.');
+    }
+    // #603 (cor:api:120:02 Sorting, cor:api:120:05): a cursor belongs to the order it was made under. The cursors this page
+    // makes are the newest-first ones, so one used with a `sort` is another order's cursor and is refused; a sorted page
+    // makes none (nextCursor null) and continues by offset.
+    const { orderBy, sorted } = agentTaskOrder(args.sort);
+    if (sorted && args.after != null) throw badInput('A cursor cannot be used with sort: continue a sorted page with offset.');
+    return withReadableApp(ctx, args.appRef, async (c, app) => {
+    const { where, filterKey } = await agentTaskListQuery(c, app, args);
+    // The cursor scope names the filter set only, not the sort: a cursor is made on unsorted pages alone, and `after` beside a sort is refused above.
+    const scope = `agentTasksPage:${app.id}:${filterKey}`;
     const { take, skip } = pageArgs(args);
-    const items = take === 0 ? [] : await c.db.agentTask.findMany({ omit: { resultFindings: true }, where, orderBy: AGENT_TASK_LIST_ORDER, take, skip });
+    // Count-only: no rows, no cursor.
+    if (take === 0) return { ...pageEnvelope([], await c.db.agentTask.count({ where }), skip), nextCursor: null as string | null };
+    // The cursor part of the shared helper (listPage.ts); the size stays this list's own (default 20, cap 200).
+    const window: ListWindow = args.after != null
+      ? listPageArgs({ first: take, after: args.after }, scope, AGENT_TASK_CURSOR_ORDER, PAGE_ARGS_MAX)
+      : { take, offset: skip, after: null, scope, order: AGENT_TASK_CURSOR_ORDER };
+    const at = window.after ? new Date(window.after.createdAt!) : null;
+    const boundary: Prisma.AgentTaskWhereInput = at
+      ? { OR: [{ createdAt: { lt: at } }, { createdAt: at, id: { lt: window.after!.id } }] }
+      : {};
+    const rows = await c.db.agentTask.findMany({
+      omit: { resultFindings: true }, where: { AND: [where, boundary] }, orderBy,
+      take: window.take + 1, skip: window.offset,
+    });
     const total = await c.db.agentTask.count({ where });
-    return pageEnvelope(items, total, skip);
-    }, true, undefined, { coherent: true, countOf: (page) => page.items.length }),
+    const page = listPage(rows, window, total, (row) => ({ id: row.id, createdAt: row.createdAt.toISOString() }));
+    return sorted ? { ...page, nextCursor: null } : page;
+    }, true, undefined, { coherent: true, countOf: (page) => page.items.length });
+  },
 
   /**
    * A task and every task below it, root first then by creation. Null when the
@@ -3839,7 +4389,7 @@ export async function readTeamEvents(c: Context, app: { id: string }, args: Team
       ${args.types?.length ? Prisma.sql`AND e.type IN (${Prisma.join(args.types)})` : Prisma.empty}
       ${args.codePrefix != null ? Prisma.sql`AND starts_with(e.type,${args.codePrefix})` : Prisma.empty}
       ${args.alarmsOnly || args.alarmsInEffect ? Prisma.sql`AND e.severity='alarm'` : Prisma.empty}
-      ${args.alarmsInEffect ? Prisma.sql`AND e.acknowledged_at IS NULL AND NOT EXISTS (SELECT 1 FROM alarm_escalation_ends z WHERE z.event_id=e.id)` : Prisma.empty}
+      ${args.alarmsInEffect ? Prisma.sql`AND e.acknowledged_at IS NULL AND NOT ${ALARM_HAS_RECORDED_END_SQL}` : Prisma.empty}
       ${taskId ? Prisma.sql`AND e.task_id=${taskId}` : Prisma.empty}
     ORDER BY e.tx_id,e.created_at,e.id
     LIMIT ${take}`;
@@ -4168,7 +4718,12 @@ export const agentTaskFieldResolvers = {
      */
     clonedFrom: async (task: TaskRow, _: unknown, ctx: Context) => {
       if (!task.clonedFromId) return null;
-      return withReadableTask(ctx, task.clonedFromId, async (c, r) => (r.task.appId === task.appId ? r.task : null), true);
+      const source = () => withReadableTask(ctx, task.clonedFromId!, async (c, r) => (r.task.appId === task.appId ? r.task : null), true);
+      // #5989 (cor:agt:070:07, QCM): a host key's call is one use, and this nested read is part of the operation that selected
+      // it, not a call of its own: it joins the operation's per-request settlement (a door of the operation records its row;
+      // else the operation's one null-count row is written at its end), whichever of the two resolves first. Outside a GraphQL
+      // request there is no operation to join, so the read records for itself as any call does.
+      return fieldReadHasOperation() ? operationFieldReadCall(ctx, () => runAsSelfRecordedKeyCall(source)) : source();
     },
     /** #2553: the per-App handle. Never null in the database; the column is optional only in the client type. */
     handle: (t: TaskRow) => t.handle!,
@@ -4188,7 +4743,16 @@ export const agentTaskFieldResolvers = {
     assignee: (t: TaskRow, _: unknown, ctx: Context) => partyView(ctx, t.assigneeWorkerId, t.assigneeUserId),
     result: (t: TaskRow, _: unknown, ctx: Context) => {
       const view = (row: TaskRow) => row.status === 'finished' && row.resultOutcome
-        ? { outcome: row.resultOutcome, summary: row.resultSummary, evidence: row.resultEvidence, ...(row.resultFindings != null ? { findings: row.resultFindings } : {}), ...(row.resultWorkedFromRoleTaskRefs != null ? { workedFromRoleTaskRefs: row.resultWorkedFromRoleTaskRefs } : {}) }
+        ? {
+            outcome: row.resultOutcome, summary: row.resultSummary, evidence: row.resultEvidence,
+            ...(row.resultFindings != null ? { findings: row.resultFindings } : {}),
+            ...(row.resultWorkedFromRoleTaskRefs != null ? { workedFromRoleTaskRefs: row.resultWorkedFromRoleTaskRefs } : {}),
+            // #3672: a carried finish's words and carrier (a sanitized worker projection); absent (null in GraphQL) for every
+            // other finish, so an ordinary result keeps its shape.
+            ...(row.resultCarriedByWorkerId != null
+              ? { carriedWords: row.resultCarriedWords, carriedBy: partyView(ctx, row.resultCarriedByWorkerId, null) }
+              : {}),
+          }
         : null;
       if (t.status !== 'finished' || !t.resultOutcome || Object.hasOwn(t, 'resultFindings')) return view(t);
       // #2662: wide list/tree/relation rows omit the large payload. Only a selected result loads it, under the
@@ -4203,6 +4767,14 @@ export const agentTaskFieldResolvers = {
       t.handBackReasonCode && t.handedBackAt
         ? { code: t.handBackReasonCode.toUpperCase(), text: t.handBackReasonText, handedBackAt: t.handedBackAt }
         : null,
+    /** #6054: the latest rejection, under the task's own read gate. */
+    rejection: (t: TaskRow) =>
+      t.rejectionReasonCode && t.rejectedAt
+        ? { code: t.rejectionReasonCode.toUpperCase(), text: t.rejectionReasonText, rejectedAt: t.rejectedAt }
+        : null,
+    /** #6207 (cor:agt:050:15): the waiting mark while it is in effect; null when unset or past its end (it has ended). */
+    waitingReason: (t: TaskRow) => (waitingInEffect(t) ? t.waitingReason : null),
+    waitingUntil: (t: TaskRow) => (waitingInEffect(t) ? t.waitingUntil : null),
     requirements: (t: TaskRow) => {
       const r = (t.requirements ?? null) as Record<string, unknown> | null;
       if (!r) return null;
@@ -4247,6 +4819,8 @@ export const agentTaskFieldResolvers = {
       });
       return r ? { ...r, resolution: r.resolution ? r.resolution.toUpperCase().replace(/-/g, '_') : null } : null;
     },
+    /** #6316: the nearest marked ancestor, the task itself when marked, else null (see {@link projectOf}). */
+    project: (t: TaskRow, _: unknown, ctx: Context) => projectOf(ctx, t),
     /** cor:agt:050:03 — pending with no assignee. Derived, never stored. */
     queued: (t: TaskRow) => t.status === 'pending' && !t.assigneeWorkerId && !t.assigneeUserId,
     /** cor:agt:050:04 — started with at least one open child. Derived, never stored. */

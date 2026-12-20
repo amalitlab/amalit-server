@@ -235,7 +235,7 @@ export async function seedWorld(): Promise<void> {
   // - app-x (O1) installs three Agents in this order: agent-x of O2 (a cross-organization install, licensed by an
   //   AgentOrgGrant of O1), agent-z of O1 (a second installed Agent, same organization), agent-y of O2 (a third, cross-
   //   organization with no grant: unlicensed). Its participants read the system memory of every licensed Agent
-  //   (participantSystemMemoryFolds); a key of app-x reads its first Agent's only (getAppMemoryAccess's primary).
+  //   (participantSystemMemoryFolds); a key of app-x reads every installed licensed Agent's too (#6690).
   //   x-member is an AppMember of app-x and an O1 READER: a participant by its member row alone.
   // - po-app is po-owner's own App (person-owned; po-owner is an O1 READER) installing two ORGANIZATION Agents of O1:
   //   agent-po, licensed by po-owner's subscription (the text licence of #1148, ruling 0235), and agent-po2, held by no
@@ -393,7 +393,7 @@ export async function recordListIds(auth: AuthContext): Promise<Set<string>> {
 }
 
 export async function decide(
-  auth: AuthContext, memoryName: string, batch: Set<string>, mcpList: string[] | null, gqlList: Set<string>, listed: Set<string> | string,
+  auth: AuthContext, memoryName: string, batch: Set<string>, mcpList: string[], gqlList: Set<string>, listed: Set<string> | string,
   recordList: Set<string>,
 ): Promise<Row> {
   const { id, urn } = memories[memoryName]!;
@@ -413,7 +413,7 @@ export async function decide(
     mRx: yn(await canReadMemory(db, auth, id, EXPLICIT_REF)),
     mW: yn(await canWriteToMemory(db, auth, id, EXPLICIT_REF)),
     mF: yn(batch.has(id)),
-    mL: mcpList === null ? '*' : yn(mcpList.includes(id)),
+    mL: yn(mcpList.includes(id)),
     gN: yn((await gqlAccessibleMemoryIds(gctx(auth), id)).includes(id)),
     gL: yn(gqlList.has(id)),
     gRec: yn(await canReadMemoryRecord(gctx(auth), row)),

@@ -23,6 +23,7 @@ const GUARDED: Record<string, (parent: any, args?: any) => unknown> = {
   memory: () => null,
   outgoingEdges: () => [],
   incomingEdges: () => [],
+  edgeSetSeq: () => null, // hadron-server#6049: the marker of edges a branch-only read never lists
   inheritedFrom: () => null,
   asComment: () => null,
   asset: () => null,
@@ -35,6 +36,7 @@ const GUARDED: Record<string, (parent: any, args?: any) => unknown> = {
   // Revisions and the records kept about them (closed surfaces for a branch-only memory).
   revisionBytes: () => null,
   authorship: () => null,
+  updatedUsing: () => null, // #6360: the authoring claim of the base row, as authorship
   createdByWorker: () => null,
   createdByAgent: () => null,
   updatedByWorker: () => null,

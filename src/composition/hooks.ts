@@ -8,8 +8,8 @@
  *
  * | Hook | Declared by | Handlers, in run order |
  * |---|---|---|
- * | `ownerRootRenamed` | `auth` (`lib/hooks/ownerRoot.ts`) | `platform` |
- * | `usersMerged` | `auth` (`lib/hooks/ownerRoot.ts`) | `platform` |
+ * | `ownerRootRenamed` | `auth` (`lib/hooks/ownerRoot.ts`) | `core`, then `platform` |
+ * | `usersMerged` | `auth` (`lib/hooks/ownerRoot.ts`) | `core`, then `platform` |
  *
  * The same holds for a module's typed register (`needs.ts`, decision D2 of the design discussion of #6153): the
  * lower module declares slots, and this file fills them. `auth`'s register is the first; the hook files above
@@ -24,6 +24,7 @@
  * | `beforePersonMemoriesErased` | `core` (asks its own slot below for each memory) |
  * | `erasePersonOwnedData`, `releasePersonHoldsAndSessions`, `erasePersonConnections`, `erasePersonMemberships`, `deleteOwnerSecrets`, `endPersonGrants`, `removeOrganizationChatTools` | `platform` (which calls `core` for `core`'s tables) |
  * | A member leaves an organization, required: `endDepartedMemberGrants` | `platform` (the grants the person holds in that organization's Apps) |
+ * | A person's access is reduced, required: `personAccessReduced` | `platform` (the session credentials of workers the person may no longer hold) |
  *
  * | Slot of `core` (`needs.ts`) | Filled by |
  * |---|---|
@@ -43,7 +44,13 @@
  * | `beforeMemoryVisibilityChange`, `memoryVisibilityChanged` | `platform` (a PUBLIC Agent of the memory's own tenant refuses the narrowing, before and inside the transaction; then the Agent links the new visibility no longer justifies are soft-deleted in it) |
  * | `appRowActs` (an answer that takes locks and writes, required) | `platform+proj`, joined in `appRowActs.ts` (who acts on an `app` row's App for the asset link switch and its locks are `platform`'s; the record of an instructed act, a team event written in `core`'s transaction, is `proj`'s) |
  * | `memoryInheritance` (an answer the node reads ask, optional) | `platform` (what a memory inherits: an Agent's base chain, so a derived Agent's system memory reads its base's nodes; without it a read sees the memory's own nodes) |
+ * | `mergedPropertyKeys` (an answer, optional) | `platform` (the key of a node's `properties` whose object patch merges member by member: `exports`, a task's skill exports keyed by host; without it a patch replaces every key whole) |
+ * | `taskCreateExtras` (a record, optional) | `platform` (the task create's two extras: the edge that lists the task in an Agent's task list, and the skill export switched on; without it a create that asks for either is refused) |
+ * | `containerParents` (a record, optional) | `chatbot` (the empty container parents a write adds above a chatbot Agent's conversation, stage or prompt node; without it a write adds no parent) |
+ * | `agentListsTask` (an answer, required) | `platform` (whether an Agent's task list holds the task a worker's write names) |
+ * | `installTarget` (a record, optional) | `platform` (where a write that names an App's install memory runs: the App's gates and authority, the installed and licensed Agent, the memory's creation on the first customisation; without it a write that names `install` is refused) |
  * | `memoryGitFields` (an answer, required) | `tools/gh` (whether a value may be stored in a memory's Git source or one of its two branches: a GitHub repository address; a branch name `git` cannot read as an option) |
+ * | `clientErrorMappings`, `toolRefusal` (answers, required) | the composition (`api/graphql/clientErrorMappings.ts`: the ordered classes of error that are a caller's refusal, whose classes every module raises; `mcp/toolRefusals.ts`: the MCP refusals `platform` and `fed` build) |
  *
  * One registration is neither a hook nor a slot: `platform`'s App-link judge and read-grant judge
  * (`platform/lib/appMemoryLinks.ts`) ask whether a person reads a memory in their own right
@@ -56,16 +63,87 @@
  * | `authoredNodeFields` | `core` (which node fields make an authored edit) |
  * | `refusalOfDatabaseError` | `platform` (the refusal for a reference to a worker that no longer exists) |
  *
+ * | Slot of `analytics` (`needs.ts`) | Filled by |
+ * |---|---|
+ * | `requestCountsAsActivity`, required | `platform` (whether a request counts as live activity of its session) |
+ *
+ * | Slot of `platform` (`needs.ts`) | Filled by |
+ * |---|---|
+ * | `runTools`, required | the composition (`lib/runner/tools/index.ts`: the run tools of every module) |
+ * | `usageActivity`, required | `analytics` (the `usageActivity` query and its bucket-size guard, for the dashboard's widget) |
+ * | `stopSignals`, `workerResets`, `launchGrants`, `generatedTickers`, `roleRepoAffinity`, `workerTerminal`, all required | `team` (its own functions, for a session start and a worker write) |
+ * | `teamHosts`, `hostKeyUseReads`, `postStamps`, `actionAnswers`, `pendingChecks`, all required | `team` (its own functions, for App key scopes, a team-chat post, the task-match instruction and the worker check status) |
+ * | `hostKeys`, required | `team` (which App keys are host keys, and the record of a host key's use; for the session write gate and `updateApp`) |
+ *
+ * | Slot of `proj` (`needs.ts`) | Filled by |
+ * |---|---|
+ * | `matcherTickSteps`, `stallTickSteps`, both required | `team` (its steps of the matcher tick and the stall tick, its own functions, each run by `proj` at its place in the pass) |
+ *
+ * **Counted beside the transaction inventory.** `pnpm modules:transactions` does not follow a call through a slot
+ * (hadron-server#7128), so it no longer shows what these members of `platform`'s slots write in their CALLER's
+ * transaction. They write it all the same, in one transaction with `platform`'s own rows:
+ *
+ * | Member | Tables it writes | `platform`'s transactions that call it |
+ * |---|---|---|
+ * | `launchGrants.failOperation` | `HostOperation`, `LaunchGrant`, `AgentTeamEvent` | a refused launch (`withLaunch`, `resolvers.mutation.session.ts`) |
+ * | `launchGrants.consumeGrant` | `LaunchGrant` | session start (`startSession`) |
+ * | `stopSignals.reconcileStopCoverage` | `TeamStopSignal`, `TeamStopCoverage` | session start; cast, retire and set reports-to (`createWithSlug`, `retireWorker`, `setWorkerReportsTo`, `resolvers.worker.ts`) |
+ * | `generatedTickers.instantiateAgentTickerTemplates` | `Ticker`, `TickerSubscription` | cast; change of a worker's Agent (`changeWorkerAgent`) |
+ * | `generatedTickers.endGeneratedTickersForWorker` | `Ticker`, `TickerSubscription`, `WorkerTickerExclusion` | retire; change of a worker's Agent |
+ *
  * Importing this module registers them. `registerOwnerRootHooks` is exported for a test that cleared them.
  */
 import { registerOwnerRootRenamedHandler, registerUsersMergedHandler } from '../modules/auth/lib/hooks/ownerRoot.js';
+import { coreOwnerRootRenamed, coreUsersMerged } from '../modules/core/lib/ownerRootHandlers.js';
 import { platformOwnerRootRenamed, platformUsersMerged } from '../modules/platform/lib/ownerRootHandlers.js';
 import { authNeeds } from '../modules/auth/needs.js';
+import { readableUserMergeCollisions } from '../modules/platform/lib/userMergeCollisions.js';
+import { userMergeOpenAlarmCount } from '../modules/proj/lib/agentTasks/userMergeAlarmCount.js';
 import { markNeedsComposed } from '../shared/lib/needs.js';
 import { refuseReservedTeamHandle } from '../modules/platform/lib/teamTagSnapshot.js';
 import { organizationsOnceNamed } from '../modules/core/lib/urnAlias.js';
 import { coreNeeds } from '../modules/core/needs.js';
 import { dbClientNeeds } from '../shared/integrations/db/needs.js';
+import {
+  platformNeeds, type GeneratedTickersNeed, type LaunchGrantsNeed, type RoleRepoAffinityNeed, type StopSignalsNeed,
+  type UsageActivityRead, type WorkerResetsNeed, type WorkerTerminalNeed,
+  type ActionAnswersNeed, type HostKeyUseReadsNeed, type HostKeysNeed, type PendingChecksNeed, type PostStampsNeed, type TeamHostsNeed,
+} from '../modules/platform/needs.js';
+import { appStopSignalLive, lockStopFence } from '../modules/team/lib/stopSignals/state.js';
+import { reconcileStopCoverage } from '../modules/team/lib/stopSignals/lifecycle.js';
+import { isWorkerResetting } from '../modules/team/lib/contextReset/contextReset.js';
+import { consumeGrant, failOperation, loadLiveGrant, sameHold } from '../modules/team/lib/hostOperations/launch.js';
+import {
+  GeneratedAgentNotInstalledError, GeneratedNameTooLongError, GeneratedTickerLimitError, GeneratedTickerNameTakenError,
+  endGeneratedTickersForWorker, instantiateAgentTickerTemplates, lockAgentTemplates, planGeneratedTickers,
+} from '../modules/team/lib/tickers/agentTickerTemplates.js';
+import { alarmReasonsOf, enumReasons, lockAppTickers } from '../modules/team/api/graphql/schema/resolvers.ticker.js';
+import { loadAppRepoAffinity } from '../modules/team/api/graphql/schema/resolvers.teamRole.js';
+import { workerTerminalView, type StoredWorkerTerminal } from '../modules/team/lib/workerTerminal.js';
+import { isLiveTeamHost } from '../modules/team/lib/hostOperations/teamHosts.js';
+import { appKeyHostUses, appKeyHostUsesPage } from '../modules/team/api/graphql/schema/resolvers.hostOperation.js';
+import { lockStampAuthority, wakeStampsFor } from '../modules/team/lib/tickers/postStamp.js';
+import { askingAgentId } from '../modules/team/api/graphql/schema/resolvers.actionRegisterIndex.js';
+import { resolveActionAnswer } from '../modules/team/lib/actionRegister/answer.js';
+import { loadPendingReasons } from '../modules/team/lib/tickers/checkPending.js';
+import { analyticsNeeds } from '../modules/analytics/needs.js';
+import { projNeeds, type MatcherTickSteps, type StallTickSteps } from '../modules/proj/needs.js';
+import { sweepLostHosts } from '../modules/team/lib/agentTasks/hosts.js';
+import { sweepExpiredStopSignals } from '../modules/team/lib/stopSignals/sweep.js';
+import { contextCapTick } from '../modules/team/lib/contextReset/capSweep.js';
+import { startDesiredWorkers } from '../modules/team/lib/desiredState/desiredStart.js';
+import { evaluateHostDelivery } from '../modules/team/lib/agentTasks/hostDelivery.js';
+import { evaluateDarkWorkers } from '../modules/team/lib/agentTasks/darkWorker.js';
+import { evaluateStaleSweeps } from '../modules/team/lib/agentTasks/sweepRuns.js';
+import { evaluateTeamDark } from '../modules/team/lib/agentTasks/teamDark.js';
+import { evaluateRelaunchStuck } from '../modules/team/lib/agentTasks/relaunchStuck.js';
+import { sweepSessionEndRequests } from '../modules/team/lib/hostOperations/sessionEnd.js';
+import { sweepUnreportedHostOperations } from '../modules/team/lib/hostOperations/settle.js';
+import { sweepContextResets } from '../modules/team/lib/contextReset/contextReset.js';
+import { attributedRequestActivity } from '../modules/platform/lib/requestActivity.js';
+import { resolveRunTools } from './lib/runner/tools/index.js';
+import { usageQueries } from '../modules/analytics/api/graphql/schema/resolvers.query.usage.js';
+import { isUsageActivityBucketSize } from '../modules/analytics/lib/usageActivity.js';
 import { authoredNodeFields } from '../modules/core/lib/nodeTrackedFields.js';
 import { workerReferenceError } from '../modules/platform/lib/workerReferenceError.js';
 import { questionLogBeforeMemoryReconfigured, questionsBeforeMemoryRemoved } from '../modules/platform/lib/questions/memoryContainment.js';
@@ -74,8 +152,13 @@ import { recordNodeUsage } from '../modules/analytics/lib/usageRecorder.js';
 import { mirrorMovedNodes } from '../tools/gh/integrations/github/nodesMovedFiller.js';
 import { gitHubMemoryGitFields } from '../tools/gh/lib/memoryGitFields.js';
 import { agentBaseInheritance } from '../modules/platform/lib/agentBaseInheritance.js';
+import { skillExportMergedKeys } from '../modules/platform/lib/skilldoc/exportsMerge.js';
+import { agentTaskCreateExtras } from '../modules/platform/lib/taskCreateExtras.js';
+import { chatbotContainerParents } from '../modules/chatbot/lib/containerParents.js';
+import { agentListsTask } from '../modules/platform/lib/agentListsTask.js';
+import { appInstallTargetWrites } from '../modules/platform/lib/installTarget.js';
 import { recordEmbeddingSpend } from '../modules/billing/lib/metering/embeddingSpend.js';
-import { recordedKeyCall } from '../modules/team/lib/hostOperations/hostKey.js';
+import { keyEverHeldHostOperate, recordHostKeyUseApart, recordedKeyCall } from '../modules/team/lib/hostOperations/hostKey.js';
 import { platformUrnKindList } from '../modules/platform/lib/urnKinds.js';
 import { projUrnKindList } from '../modules/proj/lib/urnKinds.js';
 import { urnKindsByWord } from '../modules/core/lib/urnKinds.js';
@@ -84,11 +167,14 @@ import { ownerKindsByWord } from '../modules/core/lib/ownerKinds.js';
 import { declaredMemoryWideFields } from '../modules/platform/lib/declaredMemoryWideFields.js';
 import { platformAccessRules } from '../modules/platform/lib/auth/memoryAccessRules.js';
 import { chatEncryptionHeldBack, chatOfNodeEncrypted, chatsEncryptedOnPromotion } from '../modules/platform/lib/chatEncryption.js';
+import { CLIENT_ERROR_MAPPINGS } from './api/graphql/clientErrorMappings.js';
+import { moduleToolRefusal } from './mcp/toolRefusals.js';
 import { agentLinksBeforeVisibilityChange, agentLinksOnVisibilityChanged } from '../modules/platform/lib/agentPublicCongruence.js';
 import { registerOwnRightReader } from '../modules/platform/lib/appMemoryLinks.js';
 import { APP_ROW_ACTS_PROVIDER, fullAppRowActs } from './appRowActs.js';
 import { holdsContentReadIndependently } from '../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { endDepartedMemberGrants } from '../modules/platform/lib/grants/departure.js';
+import { personAccessReduced } from '../modules/platform/lib/workerSessionCredential.js';
 import { assertLedgerSnapshotFresh, detachOwnerFromLedger } from '../modules/billing/lib/metering/ledgerOwner.js';
 import { assertPersonMemoriesMayBeErased } from '../modules/core/controller/operations/erasePersonMemories.js';
 import {
@@ -97,6 +183,8 @@ import {
 } from '../modules/platform/controller/operations/erasePersonData.js';
 
 export function registerOwnerRootHooks(): void {
+  registerOwnerRootRenamedHandler('core', coreOwnerRootRenamed);
+  registerUsersMergedHandler('core', coreUsersMerged);
   registerOwnerRootRenamedHandler('platform', platformOwnerRootRenamed);
   registerUsersMergedHandler('platform', platformUsersMerged);
 }
@@ -114,10 +202,12 @@ export function registerLinkReader(): void {
 
 registerLinkReader();
 
-/** `auth`'s slots (`auth/needs.ts`): what `auth` asks of the modules above it. */
+/** `auth`'s slots: QOJ's merge-preview collision answer is filled by platform and alarm count by proj; absent providers refuse the call. */
 export function provideAuthNeeds(): void {
   authNeeds.provide('refuseReservedHandle', 'platform', refuseReservedTeamHandle);
   authNeeds.provide('organizationsOnceNamed', 'core', organizationsOnceNamed);
+  authNeeds.provide('userMergeCollisions', 'platform', readableUserMergeCollisions);
+  authNeeds.provide('userMergeOpenAlarmCount', 'proj', userMergeOpenAlarmCount);
   // Deleting an owner (`auth/needs.ts`, "Deleting an owner"): `auth` owns the transaction and asks each module for its part.
   authNeeds.provide('ownerLedgerSnapshotFresh', 'billing', assertLedgerSnapshotFresh);
   authNeeds.provide('beforePersonMemoriesErased', 'core', assertPersonMemoriesMayBeErased);
@@ -131,6 +221,8 @@ export function provideAuthNeeds(): void {
   authNeeds.provide('removeOrganizationChatTools', 'platform', removeOrganizationChatTools);
   // A member leaves an organization (`auth/needs.ts`, "A member leaves an organization").
   authNeeds.provide('endDepartedMemberGrants', 'platform', endDepartedMemberGrants);
+  // A person's access is reduced (`auth/needs.ts`, "A person's access is reduced").
+  authNeeds.provide('personAccessReduced', 'platform', personAccessReduced);
 }
 
 provideAuthNeeds();
@@ -165,11 +257,117 @@ export function provideCoreNeeds(): void {
   coreNeeds.provide('appRowActs', APP_ROW_ACTS_PROVIDER, fullAppRowActs);
   // Which Git source and branches a memory may be given: the integration's own check (required).
   coreNeeds.provide('memoryGitFields', 'tools/gh', gitHubMemoryGitFields);
+  // Which errors are a caller's refusal, and the MCP refusals a module above builds (required; `core/needs.ts`, #6871).
+  coreNeeds.provide('clientErrorMappings', 'composition', () => CLIENT_ERROR_MAPPINGS);
+  coreNeeds.provide('toolRefusal', 'composition', moduleToolRefusal);
   // What a memory inherits: an Agent's base chain (optional; without it a read sees the memory's own nodes).
   coreNeeds.provide('memoryInheritance', 'platform', () => agentBaseInheritance);
+  // Which keys of a node's `properties` merge member by member: the skill exports' key (optional; without it, none).
+  coreNeeds.provide('mergedPropertyKeys', 'platform', skillExportMergedKeys);
+  // The task create's two Agent extras: its task-list edge and its skill export (optional; without it either is refused).
+  coreNeeds.provide('taskCreateExtras', 'platform', () => agentTaskCreateExtras);
+  // The parents a write adds above a chatbot Agent's conversation, stage or prompt node (optional; without it, none).
+  coreNeeds.provide('containerParents', 'chatbot', () => chatbotContainerParents);
+  // Whether an Agent's task list holds the task a worker's write names (required).
+  coreNeeds.provide('agentListsTask', 'platform', agentListsTask);
+  // Where a write that names an App's install memory runs (optional; without it such a write is refused).
+  coreNeeds.provide('installTarget', 'platform', () => appInstallTargetWrites);
 }
 
 provideCoreNeeds();
+
+// The records below are frozen: every caller of a slot is handed the same object, and none may change it.
+/** What fills `platform`'s slot `usageActivity`: `analytics`' query and guard, nothing added. */
+const analyticsUsageActivity: UsageActivityRead = Object.freeze<UsageActivityRead>({
+  query: (args, ctx) => usageQueries.usageActivity(null, args, ctx),
+  isBucketSize: isUsageActivityBucketSize,
+});
+
+const teamStopSignals: StopSignalsNeed = Object.freeze({ lockStopFence, appStopSignalLive, reconcileStopCoverage });
+const teamWorkerResets: WorkerResetsNeed = Object.freeze({ isWorkerResetting });
+/** The launch grant decision (cor:agt:070:04) is these four functions of `team`, handed over as they are. */
+const teamLaunchGrants: LaunchGrantsNeed = Object.freeze({ loadLiveGrant, sameHold, consumeGrant, failOperation });
+const teamGeneratedTickers: GeneratedTickersNeed = Object.freeze({
+  lockAppTickers, lockAgentTemplates, planGeneratedTickers, instantiateAgentTickerTemplates, endGeneratedTickersForWorker,
+  enumReasons, alarmReasonsOf,
+  GeneratedTickerLimitError, GeneratedAgentNotInstalledError, GeneratedTickerNameTakenError, GeneratedNameTooLongError,
+});
+const teamRoleRepoAffinity: RoleRepoAffinityNeed = Object.freeze({ loadAppRepoAffinity });
+const teamHostsRecord: TeamHostsNeed = Object.freeze({ isLiveTeamHost });
+const teamHostKeyUseReads: HostKeyUseReadsNeed = Object.freeze({ appKeyHostUses, appKeyHostUsesPage });
+const teamPostStamps: PostStampsNeed = Object.freeze({ lockStampAuthority, wakeStampsFor });
+const teamActionAnswers: ActionAnswersNeed = Object.freeze({ askingAgentId, resolveActionAnswer });
+const teamPendingChecks: PendingChecksNeed = Object.freeze({ loadPendingReasons });
+const teamHostKeys: HostKeysNeed = Object.freeze({ keyEverHeldHostOperate, recordHostKeyUseApart, recordedKeyCall });
+/** `workers.terminal` is JSON that only `team` writes; the filler names its type and does nothing else. */
+const teamWorkerTerminal: WorkerTerminalNeed = Object.freeze<WorkerTerminalNeed>({
+  workerTerminalView: (stored) => workerTerminalView(stored as StoredWorkerTerminal | null | undefined),
+});
+
+/**
+ * `platform`'s slot (`platform/needs.ts`), required: which run tools this server has. The list is the composition's
+ * because it joins the tools of `platform`, `proj` and `tools/gh`, so the composition is the provider it names. The
+ * test setup fills the slot under the same name (`test/registerHooks.ts`).
+ */
+export function providePlatformNeeds(): void {
+  platformNeeds.provide('runTools', 'composition', async (names) => resolveRunTools(names));
+  // The dashboard's usage widget runs `analytics`' own query with the caller's context, passed on unchanged: the
+  // query's memory read gate judges the caller (`platform/needs.ts`, "`usageActivity`").
+  platformNeeds.provide('usageActivity', 'analytics', () => analyticsUsageActivity);
+  // What a session start and a worker write ask of `team` (`platform/needs.ts`, "The six slots of `team`"): each
+  // record below holds `team`'s own functions, so the call runs on the client the caller hands it, in the caller's
+  // transaction, with the locks `team`'s function takes and no other.
+  platformNeeds.provide('stopSignals', 'team', async () => teamStopSignals);
+  platformNeeds.provide('workerResets', 'team', async () => teamWorkerResets);
+  platformNeeds.provide('launchGrants', 'team', async () => teamLaunchGrants);
+  platformNeeds.provide('generatedTickers', 'team', async () => teamGeneratedTickers);
+  platformNeeds.provide('roleRepoAffinity', 'team', async () => teamRoleRepoAffinity);
+  platformNeeds.provide('workerTerminal', 'team', async () => teamWorkerTerminal);
+  // Five more (`platform/needs.ts`, "Five more slots of `team`"): `team`'s own functions again. Four of them judge
+  // or lock for the caller, on the context and the transaction `platform` hands on unchanged.
+  platformNeeds.provide('teamHosts', 'team', async () => teamHostsRecord);
+  platformNeeds.provide('hostKeyUseReads', 'team', async () => teamHostKeyUseReads);
+  platformNeeds.provide('postStamps', 'team', async () => teamPostStamps);
+  platformNeeds.provide('actionAnswers', 'team', async () => teamActionAnswers);
+  platformNeeds.provide('pendingChecks', 'team', async () => teamPendingChecks);
+  // Host keys (`platform/needs.ts`, "`hostKeys`"): `team`'s three functions as they are. `recordedKeyCall` is the
+  // one `core`'s slot `recordedCall` is filled with above, so one call is one use row whichever module's door ran it.
+  platformNeeds.provide('hostKeys', 'team', async () => teamHostKeys);
+}
+
+providePlatformNeeds();
+
+/**
+ * `analytics`' slot (`analytics/needs.ts`), required: whether a request counts as live activity of the session it is
+ * attributed to. Sessions are `platform`'s, so the judgment is.
+ */
+export function provideAnalyticsNeeds(): void {
+  analyticsNeeds.provide('requestCountsAsActivity', 'platform', attributedRequestActivity);
+}
+
+provideAnalyticsNeeds();
+
+/** `team`'s steps of the matcher tick, its own functions as they are (`proj/needs.ts`). */
+const teamMatcherTickSteps: MatcherTickSteps = Object.freeze<MatcherTickSteps>({
+  sweepLostHosts, sweepExpiredStopSignals, contextCapTick, startDesiredWorkers,
+});
+/** `team`'s steps of the stall tick, its own functions as they are (`proj/needs.ts`). */
+const teamStallTickSteps: StallTickSteps = Object.freeze<StallTickSteps>({
+  evaluateHostDelivery, evaluateDarkWorkers, evaluateStaleSweeps, evaluateTeamDark, evaluateRelaunchStuck,
+  sweepSessionEndRequests, sweepUnreportedHostOperations, sweepContextResets,
+});
+
+/**
+ * `proj`'s two slots (`proj/needs.ts`), required: the steps of `team` that `proj`'s matcher tick and stall tick run,
+ * each at its place in the pass (hadron-server#6887). The test setup fills them under the same name
+ * (`test/registerHooks.ts`).
+ */
+export function provideProjNeeds(): void {
+  projNeeds.provide('matcherTickSteps', 'team', async () => teamMatcherTickSteps);
+  projNeeds.provide('stallTickSteps', 'team', async () => teamStallTickSteps);
+}
+
+provideProjNeeds();
 
 /** The database client's two required slots (`shared/integrations/db/needs.ts`): what it does for a module on every write. */
 export function provideDbClientNeeds(): void {

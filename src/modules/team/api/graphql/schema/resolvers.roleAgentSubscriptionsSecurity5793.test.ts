@@ -10,8 +10,6 @@ import { registerTickerTools } from '../../../mcp/tickerTools.js';
 import { getAccessibleMemoryIds } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { mayReadAppTasks } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn() }));
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 const ctx = (userId: string, roles: string[] = ['READER']): Context => ({ db, userId, roles }) as Context;

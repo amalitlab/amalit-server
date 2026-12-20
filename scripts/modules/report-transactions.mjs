@@ -8,6 +8,8 @@
 // Reads every source file under `src/` (no test files, no test helpers) with the TypeScript PARSER (no type checker) and
 // follows each transaction from where it opens:
 //   - a root is `<client>.$transaction(<callback>)` or `<client>.$transaction([<operations>])`;
+//   - in a batch (`[<operations>]`), an operation counts when its receiver is the batch's `<client>` or a name bound by a
+//     direct `const alias = <client>` (by lexical binding; #6663); an operation on any other receiver is not counted;
 //   - inside a callback, a write counts when its receiver IS the transaction client. Where the client sits is tracked
 //     as a property path: `tx` itself, `txCtx.db` after `const txCtx = { ...ctx, db: tx }`, `opts.transaction.tx` after
 //     `{ transaction: { tx, pooledDb } }` (and so `opts.transaction.pooledDb` is not the client), through local names,
@@ -49,7 +51,8 @@ function read(root, rel) {
 
 /**
  * Every transaction of the tree under `root`, with the tables it writes and reads and their owners:
- * `{ summary, unresolvedRoots, roots }`. Throws when the schema, the owner list or `src/` cannot be read.
+ * `{ summary, unresolvedRoots, roots }`, plus `truncatedPaths` when binding paths hit a bound.
+ * Throws when the schema, the owner list or `src/` cannot be read.
  */
 export function buildTransactionInventory(root) {
   // ---------- models and owners
@@ -237,8 +240,50 @@ export function buildTransactionInventory(root) {
     return null;
   }
 
+  // Give each lexical binding its own identity, including shadows of a callback parameter. Build scopes before the
+  // dataflow pass so a declaration shadows throughout its block, even when it appears after a reference.
+  const scopeBindings = new WeakMap();
+  const declaredNames = new WeakMap();
+  function declare(scope, name) {
+    if (ts.isIdentifier(name)) {
+      let names = scopeBindings.get(scope);
+      if (!names) scopeBindings.set(scope, names = new Map());
+      if (!names.has(name.text)) names.set(name.text, name);
+      declaredNames.set(name, names.get(name.text));
+    } else if (ts.isObjectBindingPattern(name) || ts.isArrayBindingPattern(name)) {
+      for (const el of name.elements) if (ts.isBindingElement(el)) declare(scope, el.name);
+    }
+  }
+  function variableScope(decl) {
+    const list = decl.parent;
+    const blockScoped = ts.isVariableDeclarationList(list) && (list.flags & ts.NodeFlags.BlockScoped) !== 0;
+    for (let p = list.parent; p; p = p.parent) {
+      if (blockScoped && (ts.isBlock(p) || ts.isSourceFile(p) || ts.isForStatement(p) || ts.isForInStatement(p) || ts.isForOfStatement(p) || ts.isCaseBlock(p))) return p;
+      if (!blockScoped && (isFn(p) || ts.isSourceFile(p))) return p;
+    }
+    return decl.getSourceFile();
+  }
+  for (const info of files.values()) {
+    (function indexBindings(node) {
+      if (isFn(node)) for (const p of node.parameters) declare(node, p.name);
+      if ((ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) && node.name) declare(node.parent, node.name);
+      if ((ts.isFunctionExpression(node) || ts.isClassExpression(node)) && node.name) declare(node, node.name);
+      if (ts.isVariableDeclaration(node) && !ts.isCatchClause(node.parent)) declare(variableScope(node), node.name);
+      if (ts.isCatchClause(node) && node.variableDeclaration) declare(node, node.variableDeclaration.name);
+      ts.forEachChild(node, indexBindings);
+    })(info.sf);
+  }
+  function bindingOf(id) {
+    if (declaredNames.has(id)) return declaredNames.get(id);
+    for (let p = id.parent; p; p = p.parent) {
+      const binding = scopeBindings.get(p)?.get(id.text);
+      if (binding) return binding;
+    }
+    return id.text; // unresolved globals retain their previous name-based behavior
+  }
+
   // ---------- where the client sits
-  // An environment maps a name to the property paths at which that name holds the transaction client: '' when the name
+  // An environment maps a lexical binding to the property paths at which that binding holds the transaction client: '' when the name
   // IS the client, 'db' when `name.db` is, 'transaction.tx' when `name.transaction.tx` is. A path that ends in '!' marks a
   // property that is known to be there and NOT to be the client (`pooledDb!` after `{ tx, pooledDb: ctx.db }`), so that
   // `opts.pooledDb ?? ctx.db` is read as the pooled client and not as the transaction.
@@ -260,7 +305,7 @@ export function buildTransactionInventory(root) {
   function pathsOf(info, expr, env) {
     expr = unwrap(expr);
     if (!expr) return EMPTY;
-    if (ts.isIdentifier(expr)) return env.get(expr.text) ?? EMPTY;
+    if (ts.isIdentifier(expr)) return env.get(bindingOf(expr)) ?? EMPTY;
     if (ts.isPropertyAccessExpression(expr)) {
       const base = pathsOf(info, expr.expression, env);
       return base.size ? step(base, expr.name.text) : EMPTY;
@@ -280,7 +325,7 @@ export function buildTransactionInventory(root) {
       };
       for (const p of expr.properties) {
         if (ts.isPropertyAssignment(p) && keyText(p.name) !== null) put(keyText(p.name), pathsOf(info, p.initializer, env));
-        else if (ts.isShorthandPropertyAssignment(p)) put(p.name.text, env.get(p.name.text) ?? EMPTY);
+        else if (ts.isShorthandPropertyAssignment(p)) put(p.name.text, env.get(bindingOf(p.name)) ?? EMPTY);
         else if (ts.isSpreadAssignment(p)) for (const q of pathsOf(info, p.expression, env)) if (q !== '' && q !== '!') out.add(q);
       }
       return out;
@@ -325,25 +370,36 @@ export function buildTransactionInventory(root) {
     for (const [i, paths] of out) if (!anyReal(paths)) out.delete(i);
     return out;
   }
-  function bindPattern(name, paths, env) {
+  // Cyclic object initializers can generate infinitely many client paths. Bound
+  // both depth and breadth; the inventory reports each affected binding.
+  const MAX_BINDING_PATH_DEPTH = 12;
+  const MAX_BINDING_PATHS = 128;
+  const truncatedPaths = new Map();
+  function bindPattern(name, paths, env, onTruncate) {
     let grew = false;
     if (ts.isIdentifier(name)) {
-      const have = env.get(name.text) ?? env.set(name.text, new Set()).get(name.text);
-      for (const q of paths) if (!have.has(q)) (have.add(q), (grew = true));
+      const key = bindingOf(name);
+      const have = env.get(key) ?? env.set(key, new Set()).get(key);
+      for (const q of paths) if (!have.has(q)) {
+        const reason = q && q.split('.').length > MAX_BINDING_PATH_DEPTH ? 'path depth' : have.size >= MAX_BINDING_PATHS ? 'paths per binding' : null;
+        if (reason) { onTruncate(name, q, reason); continue; }
+        have.add(q);
+        grew = true;
+      }
     } else if (ts.isObjectBindingPattern(name)) {
       for (const el of name.elements) {
-        if (el.dotDotDotToken) grew = bindPattern(el.name, paths, env) || grew;
+        if (el.dotDotDotToken) grew = bindPattern(el.name, paths, env, onTruncate) || grew;
         else {
           const key = keyText(el.propertyName) ?? keyText(el.name);
           const sub = key === null ? EMPTY : step(paths, key);
-          if (sub.size) grew = bindPattern(el.name, sub, env) || grew;
+          if (sub.size) grew = bindPattern(el.name, sub, env, onTruncate) || grew;
         }
       }
     } else if (ts.isArrayBindingPattern(name)) {
       name.elements.forEach((el, i) => {
         if (ts.isOmittedExpression(el)) return;
         const sub = step(paths, String(i));
-        if (sub.size) grew = bindPattern(el.name, sub, env) || grew;
+        if (sub.size) grew = bindPattern(el.name, sub, env, onTruncate) || grew;
       });
     }
     return grew;
@@ -355,20 +411,26 @@ export function buildTransactionInventory(root) {
     const key = `${fnKey(fn)}|${argsKey(args)}`;
     if (envMemo.has(key)) return envMemo.get(key);
     const env = new Map();
+    const onTruncate = (name, path, reason) => {
+      const line = lineOf(info, name);
+      const entry = { file: info.path, line, binding: name.text, path, reason };
+      const noteKey = `${info.path}:${line}:${name.text}:${reason}`;
+      if (!truncatedPaths.has(noteKey)) truncatedPaths.set(noteKey, entry);
+    };
     envMemo.set(key, env);
     const lastAt = fn.parameters.length - 1;
     const last = fn.parameters[lastAt];
     for (const [i, paths] of args) {
       // an argument at or past a rest parameter (`...args`) lands inside it, at a known position
-      if (last?.dotDotDotToken && i >= lastAt) bindPattern(last.name, new Set([...paths].map((q) => joinPath(String(i - lastAt), q))), env);
-      else if (fn.parameters[i]) bindPattern(fn.parameters[i].name, paths, env);
+      if (last?.dotDotDotToken && i >= lastAt) bindPattern(last.name, new Set([...paths].map((q) => joinPath(String(i - lastAt), q))), env, onTruncate);
+      else if (fn.parameters[i]) bindPattern(fn.parameters[i].name, paths, env, onTruncate);
     }
     for (let grew = true; grew; ) {
       grew = false;
       (function scan(node) {
         if (ts.isVariableDeclaration(node) && node.initializer) {
           const paths = pathsOf(info, node.initializer, env);
-          if (paths.size && bindPattern(node.name, paths, env)) grew = true;
+          if (paths.size && bindPattern(node.name, paths, env, onTruncate)) grew = true;
         }
         ts.forEachChild(node, scan);
       })(fn.body ?? fn);
@@ -575,7 +637,7 @@ export function buildTransactionInventory(root) {
   }
 
   // ---------- roots
-  const rootAt = new Map(); // `${file}:${line}` -> root
+  const rootAt = new Map(); // source node identity -> root
   const unresolvedRoots = [];
   for (const info of files.values()) {
     (function index(node) {
@@ -587,7 +649,7 @@ export function buildTransactionInventory(root) {
     })(info.sf);
   }
   function addRoot(info, node, kind, acc, via) {
-    const key = `${info.path}:${lineOf(info, node)}`;
+    const key = `${info.path}:${node.getStart(info.sf)}`;
     const r = rootAt.get(key) ?? rootAt.set(key, { file: info.path, line: lineOf(info, node), folder: folderOf(info.path), in: nameOf(node), kind, via, writes: new Set(), reads: new Set(), unresolved: new Set(), why: new Map() }).get(key);
     absorb(r, acc);
   }
@@ -633,6 +695,61 @@ export function buildTransactionInventory(root) {
     }
   }
 
+  /**
+   * Whether two expressions name the same thing: the same lexical binding (`bindingOf`), stepped through the same
+   * property names, with the parenthesized and TypeScript wrappers `unwrap` strips ignored. `this` matches `this` only
+   * when both bind the same `this` (`thisContainerOf`): an ordinary function has its own, an arrow inherits it.
+   */
+  function sameRef(a, b) {
+    a = unwrap(a);
+    b = unwrap(b);
+    if (!a || !b) return false;
+    if (ts.isIdentifier(a) && ts.isIdentifier(b)) return bindingOf(a) === bindingOf(b);
+    if (a.kind === ts.SyntaxKind.ThisKeyword && b.kind === ts.SyntaxKind.ThisKeyword) return thisContainerOf(a) === thisContainerOf(b);
+    if (ts.isPropertyAccessExpression(a) && ts.isPropertyAccessExpression(b)) return a.name.text === b.name.text && sameRef(a.expression, b.expression);
+    if (ts.isElementAccessExpression(a) && ts.isElementAccessExpression(b)) {
+      const k = keyText(unwrap(a.argumentExpression));
+      return k !== null && k === keyText(unwrap(b.argumentExpression)) && sameRef(a.expression, b.expression);
+    }
+    return false;
+  }
+  /**
+   * The node that binds a `this`: the nearest enclosing function, method, accessor, constructor, class member
+   * initializer, static block, class, namespace or file, stepping through arrow functions (they inherit `this`). Two
+   * `this` with different containers are treated as different receivers, even where a call could make them equal.
+   */
+  function thisContainerOf(node) {
+    for (let n = node.parent; n; n = n.parent) {
+      if (ts.isArrowFunction(n)) continue;
+      if (ts.isFunctionLike(n) || ts.isPropertyDeclaration(n) || ts.isClassStaticBlockDeclaration(n) || ts.isClassLike(n) || ts.isModuleDeclaration(n) || ts.isSourceFile(n)) return n;
+    }
+    return null;
+  }
+  const constDecls = new Map(); // file path -> every `const <name> = <initializer>` in it
+  /**
+   * The test for "this receiver is the batch client" of `<receiver>.$transaction([...])` (#6663): the receiver itself
+   * (`sameRef`), or a name bound by a direct `const alias = <receiver>`, resolved by its lexical binding, so a parameter,
+   * a nested declaration or a same-named name elsewhere that shadows or merely spells `alias` is not the client.
+   * Only one direct immutable alias step: no `let`/`var` (it can be reassigned), no `const b = alias` chain, no alias
+   * the receiver itself was taken from. Anything else is not the client and is not attributed to the batch.
+   */
+  function batchClientOf(info, receiver) {
+    if (!constDecls.has(info.path)) {
+      const list = [];
+      (function scan(n) {
+        if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && ts.isVariableDeclarationList(n.parent) && (n.parent.flags & ts.NodeFlags.Const) !== 0) list.push(n);
+        ts.forEachChild(n, scan);
+      })(info.sf);
+      constDecls.set(info.path, list);
+    }
+    const aliases = new Set(constDecls.get(info.path).filter((d) => sameRef(d.initializer, receiver)).map((d) => bindingOf(d.name)));
+    return (expr) => {
+      if (sameRef(expr, receiver)) return true;
+      const e = unwrap(expr);
+      return !!e && ts.isIdentifier(e) && aliases.has(bindingOf(e));
+    };
+  }
+
   let sites = 0;
   let wrapperSites = 0;
   const CLIENT_FIRST = new Map([[0, new Set([''])]]);
@@ -643,16 +760,26 @@ export function buildTransactionInventory(root) {
         const arg = unwrap(node.arguments[0]);
         if (arg && ts.isArrayLiteralExpression(arg)) {
           const acc = newAcc();
+          const isBatchClient = batchClientOf(info, unwrap(node.expression).expression);
           (function ops(n) {
             if (ts.isCallExpression(n)) {
               const c = unwrap(n.expression);
-              if (ts.isPropertyAccessExpression(c) && ts.isPropertyAccessExpression(unwrap(c.expression))) {
+              if (ts.isPropertyAccessExpression(c) && ts.isPropertyAccessExpression(unwrap(c.expression)) && isBatchClient(unwrap(c.expression).expression)) {
                 const model = byClientName.get(unwrap(c.expression).name.text);
                 if (model && WRITE.has(c.name.text)) (acc.writes.add(model), witness(acc, [model], info, n));
                 else if (model && READ.has(c.name.text)) acc.reads.add(model);
               }
+              if (ts.isPropertyAccessExpression(c) && /^\$(?:executeRaw|queryRaw)(?:Unsafe)?$/.test(c.name.text) && isBatchClient(c.expression)) {
+                for (const a of n.arguments) (sqlAccess(a.getText(info.sf), acc), witness(acc, acc.writes, info, n));
+              }
             }
-            if (ts.isTaggedTemplateExpression(n)) (sqlAccess(n.template.getText(info.sf), acc), witness(acc, acc.writes, info, n));
+            if (ts.isTaggedTemplateExpression(n)) {
+              const tag = unwrap(n.tag);
+              if (ts.isPropertyAccessExpression(tag) && /^\$(?:executeRaw|queryRaw)$/.test(tag.name.text) && isBatchClient(tag.expression)) {
+                sqlAccess(n.template.getText(info.sf), acc);
+                witness(acc, acc.writes, info, n);
+              }
+            }
             ts.forEachChild(n, ops);
           })(arg);
           addRoot(info, node, 'batch', acc, '');
@@ -717,7 +844,8 @@ export function buildTransactionInventory(root) {
     topUnfollowed: Object.fromEntries([...unresolvedNames].sort((a, b) => b[1] - a[1]).slice(0, 40)),
     modelsInCross: count(cross, (r) => r.writes),
   };
-  return { summary, unresolvedRoots, roots };
+  const truncations = [...truncatedPaths.values()].sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.binding.localeCompare(b.binding) || a.reason.localeCompare(b.reason));
+  return { summary, unresolvedRoots, roots, ...(truncations.length ? { truncatedPaths: truncations } : {}) };
 }
 
 const code = (s) => `\`${s}\``;
@@ -755,6 +883,11 @@ export function renderMarkdown(inv) {
     `${S.writingRootsWithUnfollowedCalls} of the writing transactions hand the client to at least one call that could not be followed${Object.keys(S.topUnfollowed).length ? `; the most common: ${Object.entries(S.topUnfollowed).slice(0, 5).map(([k, v]) => `${code(k)} (${v})`).join(', ')}` : ''}.`,
     '',
   );
+  if (inv.truncatedPaths?.length) {
+    out.push(`Client paths were truncated at ${inv.truncatedPaths.length} binding(s); additional paths and their accesses may be absent:`, '');
+    for (const t of inv.truncatedPaths) out.push(`- ${code(`${shortPath(t.file)}:${t.line}`)} ${code(t.binding)}: ${t.reason}; omitted path ${code(t.path)} (and possibly others).`);
+    out.push('');
+  }
   if (inv.unresolvedRoots.length) {
     out.push(`${inv.unresolvedRoots.length} place(s) could not be followed from where the transaction opens:`, '');
     for (const u of inv.unresolvedRoots) out.push(`- ${code(`${shortPath(u.file)}:${u.line}`)}: ${u.why}`);

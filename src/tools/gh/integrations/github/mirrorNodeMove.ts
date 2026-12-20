@@ -38,7 +38,9 @@ import { deserializeTags } from '../../../../shared/integrations/db/provider.js'
 import { withMirrorCheckout } from './gitMirrorCheckout.js';
 import { logEncryptedGitSyncRefusal } from './encryptedGitSync.js';
 import type { MirrorObligationRef } from './mirrorObligations.js';
-import { removeNodeFile, writeNodeFile, nodePayloadHasCiphertext, type NodeForGit } from './writeNodeToGit.js';
+import { removeNodeFile, restoreLegacyRootFile, writeNodeFile, nodePayloadHasCiphertext, type NodeForGit } from './writeNodeToGit.js';
+import { loadLegacyRootAheadOf } from './nodeWrittenSubscriber.js';
+import { LegacyRootOwnsReadmeError, RepositoryOwnsReadmeError, legacyRootAheadOf, repositoryReadmeAheadOf } from './rootPages.js';
 
 /** One relocated node: its stable id and the loc it occupied before the move. */
 export interface MovedNodeRef {
@@ -163,6 +165,13 @@ async function mirrorMove(
           console.warn(`[git-mirror] Deferring move into memory ${destMemoryId}: ciphertext payload`);
           return false;
         }
+        // #7067: a node moved onto the slug loc does not take README.md from a live legacy root. Thrown before any file is
+        // touched; the whole move stays owed, and the retry sweep then applies every other file row by row.
+        for (const row of live) {
+          if (await legacyRootAheadOf(db, destMemoryId, memoryUrn, row.loc)) throw new LegacyRootOwnsReadmeError(row.id);
+          // #7069: nor from the repository's own README.md.
+          if (await repositoryReadmeAheadOf(db, localPath, destMemoryId, memoryUrn, row.loc, row.id)) throw new RepositoryOwnsReadmeError(row.id);
+        }
         const children = live.length ? await db.node.findMany({
           where: { memoryId: destMemoryId, deletedAt: null, loc: { in: live.map(row => row.loc + ':README') } }, select: { loc: true },
         }) : [];
@@ -181,7 +190,7 @@ async function mirrorMove(
         // `a:b:b` on the vacated `a:b`), and removing after writing would delete
         // the file just written.
         if (!crossMemory) {
-          for (const m of moved) removeNodeFile(localPath, m.previousLoc, m.id, memoryUrn);
+          for (const m of moved) await vacate(db, srcMemoryId, localPath, memoryUrn, m);
         }
         for (const row of live) writeNodeFile(localPath, toNodeForGit(row), memoryUrn, liveChildLocs.has(row.loc + ':README'));
       },
@@ -198,11 +207,18 @@ async function mirrorMove(
         // #430: the source repository still owes the removal of each old path.
         obligations: removals(moved),
       },
-      ({ localPath, memoryUrn }) => {
-        for (const m of moved) removeNodeFile(localPath, m.previousLoc, m.id, memoryUrn);
+      async ({ localPath, memoryUrn }) => {
+        for (const m of moved) await vacate(db, srcMemoryId, localPath, memoryUrn, m);
       },
     );
   }
+}
+
+/** Remove the file a moved node left; a slug-loc README.md goes back to the live legacy root, if there is one (#7067). */
+async function vacate(db: PrismaClient, memoryId: string, localPath: string, memoryUrn: string | undefined, m: MovedNodeRef): Promise<void> {
+  const legacyRoot = await loadLegacyRootAheadOf(db, memoryId, memoryUrn, m.previousLoc);
+  if (legacyRoot) restoreLegacyRootFile(localPath, legacyRoot, m.id, memoryUrn);
+  removeNodeFile(localPath, m.previousLoc, m.id, memoryUrn);
 }
 
 /** The REMOVE obligations of a move. A root has no loc to vacate (removeNodeFile refuses it), so it owes nothing. */

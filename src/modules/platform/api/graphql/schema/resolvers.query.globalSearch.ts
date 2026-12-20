@@ -7,9 +7,10 @@ import { type Context, getAccessibleMemoryIds, recordedKeyRead } from '../../../
 import { SCOPE_NARROWED, type SearchScopeResolution, resolveNamedScopeForQuery, scopeInfoOf } from '../../../../core/lib/scopes.js';
 import { type SearchEntityType, type SearchField, type SearchPrincipal, globalSearch as runGlobalSearch } from '../../../lib/global-search/index.js';
 import { getMemberOrgIds } from '../../../../auth/lib/auth/memberOrgIds.js';
-import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
+import { isOrgRefResolutionFailure, resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
+import { unrelatedPublicWhere } from '../../../../core/lib/auth/unrelatedPublicMemory.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { mayReadAppTasks } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
@@ -126,7 +127,9 @@ export const globalSearchQueries = {
         let resolvedOrgId: string;
         try {
           ({ id: resolvedOrgId } = await resolveOrgRef(ctx.db, orgId));
-        } catch {
+        } catch (e) {
+          // #6193: only a reference that names nothing is the concealed empty page; a fault propagates.
+          if (!isOrgRefResolutionFailure(e)) throw e;
           return { hits: [], total: 0, degraded: [] };
         }
         // An App key's organization is its credential (cor:api:100): it may
@@ -154,6 +157,9 @@ export const globalSearchQueries = {
         // so an admin still finds a hidden org they belong to.
         viewerOrgIds: callerOrgIds,
         orgScopeId,
+        // #470: unrelated PUBLIC memories leave an unscoped search (platform admin included); a saved scope that lists
+        // memories names them, so it keeps searching them.
+        leaveOutWhere: scopeRes?.memoryIds ? null : await unrelatedPublicWhere(ctx.db, ctx),
         impersonationOrgId: ctx.impersonation?.orgId ?? null,
         // #3945: the per-kind task read gate, reused as-is, minus the ruled userless carve-out: an App key or a userless run
         // gets no task hits even where the direct read would admit it (every admitting arm of resolveTaskActor needs a user).

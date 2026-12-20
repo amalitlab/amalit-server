@@ -15,7 +15,6 @@ import { evaluateStalls } from '../../../proj/lib/agentTasks/stall.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as any;
 const MIN = 60_000;
@@ -217,7 +216,7 @@ describe('a kind added to an existing subscription (Proposed: Vera, for Holger t
 describe('alarm.relaunch-stuck (added to main by #5704): delivered while its episode is open, never after it ended', () => {
   const stuck = async (endedAt: Date | null) => {
     const ev = await postLimitAlarm({ type: 'alarm.relaunch-stuck', payload: { repair: 'RELAUNCH_FAILED' } });
-    await db.relaunchStuckEpisode.create({ data: { appId: app.id, workerId: rook.id, eventId: ev.id, repair: 'RELAUNCH_FAILED', openedAt: new Date(Date.now() - 90 * MIN), endedAt } });
+    await db.relaunchStuckEpisode.create({ data: { appId: app.id, workerId: rook.id, eventId: ev.id, repair: 'RELAUNCH_FAILED', repairReason: 'TIMEOUT', openedAt: new Date(Date.now() - 90 * MIN), endedAt } });
     return ev;
   };
   it('wakes the subscriber of alarm:alarm.relaunch-stuck while the episode is open', async () => {

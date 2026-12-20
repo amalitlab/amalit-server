@@ -14,7 +14,7 @@ import {
   GraphQLError, GraphQLInt, GraphQLNonNull, GraphQLObjectType, GraphQLScalarType, GraphQLSchema, GraphQLString, getVariableValues, parse,
   type GraphQLFormattedError, type OperationDefinitionNode,
 } from 'graphql';
-import { formatGraphQLError, isExpectedClientError } from './formatError.js';
+import { formatGraphQLError, isExpectedClientError } from '../../../modules/core/api/graphql/formatError.js';
 import { UrnNotQualifiedError, UrnParseError } from '../../../shared/lib/urn.js';
 import {
   AgentNotFoundError,
@@ -205,7 +205,7 @@ describe('isExpectedClientError — mapped and silenced are DIFFERENT questions'
 
   // #1140 residual (the "when this lands" step of @Holger's 2026-09-06 split): the wire half of #918 shipped then, and
   // the Sentry half waited for an alarm where a missing object is DISCOVERED. That alarm now exists: the bytes-missing
-  // sweep (src/jobs/sweepAssetBytes.ts, slice B) and the restore path raise `asset.bytes_missing`. So every asset
+  // sweep (src/modules/core/jobs/sweepAssetBytes.ts, slice B) and the restore path raise `asset.bytes_missing`. So every asset
   // refusal, ASSET_BYTES_GONE included, is mapped for the wire AND silenced in the formatter's Sentry stream.
   it.each([
     ['NOT_FOUND', new AssetUploadError('NOT_FOUND', 'x')],

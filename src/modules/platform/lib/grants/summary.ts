@@ -11,6 +11,7 @@ import { isSecretUseHeaderName, isSecretUsePrefix } from '../secrets/useBinding.
  */
 import { parseSecretUrnV2, parseUrnV2 } from '@hadron-memory/urn-lib-js';
 import type { ActionParameter } from './actions.js';
+import { CLOSED_VALUE_PARAMETER_TYPES } from './actions.js';
 
 export type GrantSummaryReason =
   | 'MISSING_VALUE' | 'UNSUPPORTED_TYPE' | 'WILDCARD' | 'UNKNOWN_PLACEHOLDER' | 'MALFORMED_TEMPLATE' | 'NOT_CANONICAL';
@@ -174,6 +175,16 @@ export function renderGrantSummary(input: SummaryInput, fmt: SummaryFormatters =
     if (param.type === 'loc-prefix') {
       if (Array.isArray(value) || typeof value !== 'string') throw new GrantSummaryError('UNSUPPORTED_TYPE', `summary placeholder {${name}} has a list value`);
       resolved.set(name, value === '*' ? 'any loc' : `the loc ${value} and below it`);
+      continue;
+    }
+    // #6405: a closed-set value (`prod.read`'s target and query shape) is written as its own token, and only one in its set: a list, the
+    // wildcard and any other string are refused, so the person signs exactly the words the grant allows.
+    const closedSet = CLOSED_VALUE_PARAMETER_TYPES.get(param.type);
+    if (closedSet) {
+      if (Array.isArray(value)) throw new GrantSummaryError('UNSUPPORTED_TYPE', `summary placeholder {${name}} has a list value`);
+      if (value === '*' || typeof value === 'object') throw new GrantSummaryError('WILDCARD', `summary placeholder {${name}} has a wildcard or structured value`);
+      if (typeof value !== 'string' || !closedSet.includes(value)) throw new GrantSummaryError('NOT_CANONICAL', `summary placeholder {${name}} is not one of its allowed values`);
+      resolved.set(name, value);
       continue;
     }
     const written: string[] = [];

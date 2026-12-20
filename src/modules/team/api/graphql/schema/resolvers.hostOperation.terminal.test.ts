@@ -1,5 +1,5 @@
 /**
- * #2771 (proposed cor:agt:070:09) — a host reports its workers' terminal status (`setHostWorkerTerminals`) and
+ * #2771 (cor:agt:070:01) — a host reports its workers' terminal status (`setHostWorkerTerminals`) and
  * `Worker.terminal`. Gate: cor:agt:070:04, :07; registration test: cor:agt:060:08; read gate: cor:dmo:050:11.
  */
 
@@ -20,7 +20,6 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { renderRosterEntry } from '../../../../proj/mcp/agentTaskTools.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;
@@ -488,5 +487,61 @@ describe('the SDL: results are references, not Worker objects (G1)', () => {
     expect(fields('TeamRosterEntry')).toContain('terminal');
     expect(Object.keys((schema.getMutationType() as any).getFields())).toContain('setHostWorkerTerminals');
     void graphql;
+  });
+});
+
+describe('#6306 a refusal of the whole batch names the offending worker as the sender wrote it', () => {
+  async function message(p: Promise<unknown>): Promise<string> {
+    try {
+      await p;
+    } catch (e) {
+      expect((e as GraphQLError).extensions?.code).toBe('BAD_USER_INPUT');
+      return (e as GraphQLError).message;
+    }
+    throw new Error('expected a refusal');
+  }
+
+  const bad: [string, (name: string) => Record<string, unknown>][] = [
+    ['an unknown status', () => ({ status: 'asleep' })],
+    ['an unknown prompt', () => ({ prompt: 'typing' })],
+    ['a reason outside the closed list', () => ({ status: 'locked', reason: 'rate-limited' })],
+    ['a locked report with no reason', () => ({ status: 'locked' })],
+    ['checkedAt in the future', () => ({ checkedAt: new Date(Date.now() + 3 * 60_000), lastTurnAt: null })],
+  ];
+  for (const [name, extra] of bad) {
+    it(`${name}: the sender's name for the worker is in the message, and nothing is stored`, async () => {
+      const m = await message(send(orca1, [rep('Kit'), rep('Ada', extra('Ada'))]));
+      expect(m).toContain('"Ada"');
+      expect(m).not.toContain('"Kit"');
+      expect(await stored(kit.id)).toBeNull();
+      expect(await stored(ada.id)).toBeNull();
+    });
+  }
+
+  it('a name the host does not register still appears verbatim, never resolved', async () => {
+    const m = await message(send(orca1, [rep('Kit'), rep('Nobody-Here', { status: 'asleep' })]));
+    expect(m).toContain('"Nobody-Here"');
+  });
+
+  it('an id the sender used is named as an id, not as the worker\'s name', async () => {
+    const m = await message(send(orca1, [rep(ada.id, { prompt: 'typing' })]));
+    expect(m).toContain(`"${ada.id}"`);
+    expect(m).not.toContain('Ada');
+  });
+
+  it('a worker reported twice is named', async () => {
+    expect(await message(send(orca1, [rep('Kit'), rep('Kit')]))).toContain('"Kit"');
+  });
+
+  it('an id and a name for one worker: both references as sent are named', async () => {
+    const m = await message(send(orca1, [rep(kit.id), rep('Kit')]));
+    expect(m).toContain(`"${kit.id}"`);
+    expect(m).toContain('"Kit"');
+    expect(await stored(kit.id)).toBeNull();
+  });
+
+  it('an entry that names no worker stays unnamed', async () => {
+    expect(await message(send(orca1, [rep('Kit'), rep('')]))).toBe('Each report names a worker.');
+    expect(await message(send(orca1, [rep('Kit'), null]))).toBe('Each report must be an object.');
   });
 });

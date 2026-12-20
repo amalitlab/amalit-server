@@ -20,9 +20,6 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { upsertPlatformActions } from './actions.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
-
 const M = resolvers.Mutation as any;
 const ctxOf = (userId: string): Context => ({ db, userId, roles: ['READER'], clientId: `user:${userId}` }) as Context;
 
@@ -311,10 +308,18 @@ describe('#4175 the licence doors and App reinstall (Byron)', () => {
     await createDbAgentImport(db, parent.id, child.id);
     await createDbAgentOrgGrant(db, orgId, parent.id);
     await db.appAgent.create({ data: { appId, agentId: parent.id } });
-    const req = await request(child, 'daily', await node(child.mem, 'processes:daily'));
+    const entry = await node(child.mem, 'processes:daily');
+    const req = await request(child, 'a', entry);
+    const duplicate = await request(child, 'b', entry);
+    // The properties override deliberately discards entry: this request has no action.
+    const free = await request(child, 'free', entry, { properties: { text: 'free' } });
     const result = await M.createAgentOrgGrantWithGrantReport(null, { agentRef: child.id, orgRef: orgId }, ctxOf(admin));
     expect(result.agentOrgGrant.agentId).toBe(child.id);
-    expect(result.grantRequests.written).toEqual([expect.objectContaining({ appId, requestNodeId: req })]);
+    expect(result.grantRequests.written).toEqual([expect.objectContaining({ appId })]);
+    expect(result.grantRequests.alreadyPending).toEqual([expect.objectContaining({ appId })]);
+    expect([result.grantRequests.written[0].requestNodeId, result.grantRequests.alreadyPending[0].requestNodeId].sort())
+      .toEqual([req, duplicate].sort());
+    expect(result.grantRequests.skipped).toEqual([{ appId, requestNodeId: free, reason: 'NO_ACTION' }]);
     expect(await grantsOf(child.id)).toHaveLength(1);
   });
 
@@ -572,11 +577,111 @@ describe('#5525 successor install reports', () => {
     await createDbAgentOrgGrant(db, other.id, parent.id);
     await createDbAgentOrgGrant(db, other.id, child.id);
     await db.appAgent.createMany({ data: [{ appId, agentId: parent.id }, { appId: foreign.id, agentId: parent.id }] });
-    const req = await request(child, 'daily', await node(child.mem, 'processes:daily'));
+    const entry = await node(child.mem, 'processes:daily');
+    const req = await request(child, 'a', entry);
+    const duplicate = await request(child, 'b', entry);
+    // The properties override deliberately discards entry: this request has no action.
+    const free = await request(child, 'free', entry, { properties: { text: 'free' } });
     const result = await M.publishAgentImportWithGrantReport(null, { parentAgentRef: parent.id, importedAgentRef: child.id, position: 0 }, ctxOf(admin));
-    expect(result.grantRequests.written).toEqual([expect.objectContaining({ appId, requestNodeId: req })]);
-    expect(result.grantRequests.skipped).toEqual([]);
-    expect(result.grantRequests.alreadyPending).toEqual([]);
+    expect(result.grantRequests.written).toEqual([expect.objectContaining({ appId })]);
+    expect(result.grantRequests.alreadyPending).toEqual([expect.objectContaining({ appId })]);
+    expect([result.grantRequests.written[0].requestNodeId, result.grantRequests.alreadyPending[0].requestNodeId].sort())
+      .toEqual([req, duplicate].sort());
+    expect(result.grantRequests.skipped).toEqual([{ appId, requestNodeId: free, reason: 'NO_ACTION' }]);
     expect((await grantsOf(child.id)).map((r) => r.app_id).sort()).toEqual([appId, foreign.id].sort());
+  });
+});
+
+describe('#6048 report authorization after a competing change', () => {
+  it.each(['membership', 'ownership'] as const)('waits for %s change and suppresses all report buckets', async (kind) => {
+    const { collectInstallGrantReport, emptyInstallGrantReport } = await import('./installRequests.js');
+    const { waitForLockWaitersBlockedBy } = await import('../../../../shared/test/lockWait.js');
+    const caller = await db.user.create({ data: { id: generateId(), handle: `report-caller-${generateId()}`, roles: ['READER'] } });
+    let target: string;
+    if (kind === 'membership') {
+      target = appId;
+      await db.orgMember.create({ data: { organizationId: orgId, userId: caller.id, role: 'CONTRIBUTOR' } });
+      await db.appMember.create({ data: { appId: target, userId: caller.id, role: 'owner' } });
+    } else {
+      target = (await db.app.create({ data: { id: generateId(), name: 'Personal', urn: `personal-${generateId()}:app`, ownerUserId: caller.id } })).id;
+    }
+    let ready!: (pid: number) => void; let release!: () => void;
+    const locked = new Promise<number>(resolve => { ready = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const changing = db.$transaction(async tx => {
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      if (kind === 'membership') await tx.appMember.update({ where: { appId_userId: { appId: target, userId: caller.id } }, data: { role: 'member' } });
+      else await tx.app.update({ where: { id: target }, data: { ownerUserId: admin } });
+      ready(pid); await gate;
+    }, { timeout: 30000 });
+    const collected = emptyInstallGrantReport();
+    let collecting: Promise<unknown> | undefined;
+    try {
+      const pid = await Promise.race([locked, changing.then(() => { throw new Error('change transaction ended before lock'); })]);
+      collecting = db.$transaction(tx => collectInstallGrantReport({ ...ctxOf(caller.id), db: tx as never, installGrantReportCollector: collected }, {
+        written: [{ appId: target, requestNodeId: 'w', grantId: 'gw' }],
+        alreadyPending: [{ appId: target, requestNodeId: 'p', grantId: 'gp' }],
+        skipped: [{ appId: target, requestNodeId: 's', reason: 'NO_ACTION' }],
+      }), { timeout: 30000 });
+      await waitForLockWaitersBlockedBy(db, pid, 1, 5000);
+    } finally { release(); await Promise.all([changing, ...(collecting ? [collecting] : [])]); }
+    expect(collected).toEqual({ written: [], alreadyPending: [], skipped: [] });
+  }, 40000);
+});
+
+describe('#6048 report holds its decision until commit', () => {
+  it.each(['membership', 'ownership'] as const)('holds the %s row until the report transaction commits', async (kind) => {
+    const { collectInstallGrantReport, emptyInstallGrantReport } = await import('./installRequests.js');
+    const { waitForLockWaitersBlockedBy } = await import('../../../../shared/test/lockWait.js');
+    const caller = await db.user.create({ data: { id: generateId(), handle: `owner-${generateId()}`, roles: ['READER'] } });
+    let target: string;
+    if (kind === 'membership') {
+      target = appId;
+      await db.orgMember.create({ data: { organizationId: orgId, userId: caller.id, role: 'CONTRIBUTOR' } });
+      await db.appMember.create({ data: { appId: target, userId: caller.id, role: 'owner' } });
+    } else target = (await db.app.create({ data: { id: generateId(), name: 'Personal', urn: `personal-${generateId()}:app`, ownerUserId: caller.id } })).id;
+    let ready!: (pid: number) => void; let release!: () => void;
+    const locked = new Promise<number>(resolve => { ready = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const report = emptyInstallGrantReport();
+    const collecting = db.$transaction(async tx => {
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      await collectInstallGrantReport({ ...ctxOf(caller.id), db: tx as never, installGrantReportCollector: report }, {
+        written: [{ appId: target, requestNodeId: 'w', grantId: 'g' }], alreadyPending: [], skipped: [],
+      });
+      ready(pid); await gate;
+    }, { timeout: 30000 });
+    let changing: Promise<unknown> | undefined;
+    try {
+      const pid = await Promise.race([locked, collecting.then(() => { throw new Error('report transaction ended before lock'); })]);
+      // Prisma operations are lazy: attaching then starts the competing update before the lock probe.
+      changing = kind === 'membership'
+        ? db.appMember.update({ where: { appId_userId: { appId: target, userId: caller.id } }, data: { role: 'member' } }).then(row => row)
+        : db.app.update({ where: { id: target }, data: { ownerUserId: admin } }).then(row => row);
+      await waitForLockWaitersBlockedBy(db, pid, 1, 5000);
+      expect(report.written).toEqual([{ appId: target, requestNodeId: 'w', grantId: 'g' }]);
+    } finally { release(); await Promise.all([collecting, ...(changing ? [changing] : [])]); }
+  }, 40000);
+});
+
+describe('#6048 no-op and legacy report doors', () => {
+  it('an import already installed in the App emits no new request or report', async () => {
+    const parent = await agent('existing-parent');
+    const child = await agent('existing-child');
+    await db.appAgent.create({ data: { appId, agentId: parent.id } });
+    await install(child);
+    const entry = await node(child.mem, 'processes:daily');
+    await request(child, 'new-after-install', entry);
+    const result = await M.publishAgentImportWithGrantReport(null, { parentAgentRef: parent.id, importedAgentRef: child.id, position: 0 }, ctxOf(admin));
+    expect(result.grantRequests).toEqual({ written: [], alreadyPending: [], skipped: [] });
+    expect(await grantsOf(child.id)).toEqual([]);
+  });
+  it('the legacy add door still writes its grant without a collector or payload wrapper', async () => {
+    const a = await agent('legacy-no-collector');
+    await request(a, 'daily', await node(a.mem, 'processes:daily'));
+    const result = await M.addAgentToApp(null, { appRef: appId, agentRef: a.id }, ctxOf(admin));
+    expect(result.id).toBe(appId);
+    expect(result.grantRequests).toBeUndefined();
+    expect(await grantsOf(a.id)).toHaveLength(1);
   });
 });

@@ -25,7 +25,8 @@ import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/res
 import { fetchWebPage } from '../../../lib/webFetch.js';
 import { extractArticle } from '../../../lib/articleExtract.js';
 import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
-import { attestedAuthoring, type AuthoredWith } from '../../../../core/lib/authoringAttestation.js';
+import { attestedAuthoring } from '../../../../core/lib/authoringAttestation.js';
+import { claimingDoor, type AuthoredWithInput } from '../../../../core/lib/taskUsed.js';
 import { assertManualRunAllowed, mintManualRun } from './resolvers.appRun.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
 import { publishRunRequested } from '../../../jobs/appRuns.js';
@@ -36,7 +37,7 @@ import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 
 export interface ImportNodeInput {
   /** #1328 — import always attests, from any surface. */
-  authoredWith?: AuthoredWith | null;
+  authoredWith?: AuthoredWithInput | null;
   // Target — (memoryRef + loc) XOR nodeUrn. The URN may name a
   // not-yet-existing node (import creates it), so it is SPLIT into
   // memory-URN + loc rather than resolved via resolveNodeRef.
@@ -63,7 +64,9 @@ export interface ImportNodeInput {
 }
 
 export const importNodeMutations = {
-  importNode: async (_: unknown, { input }: { input: ImportNodeInput }, ctx: Context) => {
+  importNode: claimingDoor(
+      ({ input }: { input: ImportNodeInput }) => input.authoredWith,
+      async (_: unknown, { input }: { input: ImportNodeInput }, ctx: Context) => {
     // ── Source dispatch: exactly one of url | content ──────────────────
     const hasUrl = input.url != null && input.url !== '';
     const hasContent = input.content != null && input.content !== '';
@@ -303,5 +306,5 @@ export const importNodeMutations = {
       console.error('[import-node] committed run wake failed; sweep will recover');
     }
     return result;
-  },
+  }),
 };

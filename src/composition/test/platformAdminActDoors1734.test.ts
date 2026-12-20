@@ -1,0 +1,33 @@
+/**
+ * #1734: the doors that admit a platform admin on an App a person owns (hrn:node:hadronmemory.com:specs:cor:dmo:050:12).
+ * The act a door names decides that, and an ordinary pin does not notice when one door's act is widened, so this
+ * inventory counts every call that names an admitting act. A count that rises means a door now admits an admin there:
+ * raise it only when nothing the door returns or does is refused in the table of `appManagement.ts`.
+ */
+import { describe, expect, it } from 'vitest';
+import { productionFiles, readCode } from '../../shared/test/sourceScan.js';
+
+/** A call of the manager decision that names an act the table admits, or one of the tenant gate's twins, which always do. */
+const ADMITTING = /\b(?:managesApp|managesAppBatch|actorManagesApp|isAppKeyManager|requireAppKeyManager|platformAdminManagesPersonalApp)\([^;]*?'(?:manage|host-remove|app-lifecycle)'|(?<!function )\brequireApp(?:Manage|Lifecycle)Access\(/g;
+
+/** By file name, not path, so moving a file between modules changes nothing here. */
+const DOORS: Record<string, number> = {
+  'appDeleteAccess.ts': 2, 'appInstallState.ts': 2, 'appKeyManagement.ts': 2, 'appManageAccess.ts': 2, 'appUpdateAccess.ts': 1, 'effectiveAccess.ts': 2, 'installMemory.ts': 1,
+  'resolvers.agentTask.ts': 2, 'resolvers.agentTaskAlarms.ts': 8, 'resolvers.appKeyScope.ts': 2, 'resolvers.appProperties.ts': 1,
+  'resolvers.appRun.ts': 1, 'resolvers.appViewerManages.ts': 1, 'resolvers.chatbotAiConfig.ts': 1, 'resolvers.grantManage.ts': 4,
+  'resolvers.helpers.agentInstall.ts': 2, 'resolvers.hostOperation.ts': 1, 'resolvers.instruction.ts': 1, 'resolvers.modelGroup.ts': 2,
+  'resolvers.mutation.app.ts': 4, 'resolvers.mutation.appMemory.ts': 1, 'resolvers.prProtocol.ts': 2, 'resolvers.query.session.ts': 1,
+  'resolvers.registerRolePick.ts': 1, 'resolvers.stopSignal.ts': 2, 'resolvers.ticker.ts': 5,
+};
+
+describe('the doors that admit a platform admin on a person\'s App', () => {
+  it('are these and no others', () => {
+    const found: Record<string, number> = {};
+    for (const file of productionFiles()) {
+      const n = readCode(file).match(ADMITTING)?.length ?? 0;
+      const name = file.slice(file.lastIndexOf('/') + 1);
+      if (n > 0) found[name] = (found[name] ?? 0) + n;
+    }
+    expect(found).toEqual(DOORS);
+  });
+});

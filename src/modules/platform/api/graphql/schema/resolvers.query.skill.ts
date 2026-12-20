@@ -19,7 +19,7 @@ import { assertFullyQualifiedUrn, splitNodeUrn } from '../../../../../shared/lib
 import { safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { isCiphertext } from '../../../../../shared/lib/crypto.js';
 import { canReadScope, explainScope } from '../../../../core/lib/scopes.js';
-import { recordNodeUsage, toUsageNodeRefs } from '../../../../analytics/lib/usageRecorder.js';
+import { nodesUsed, toNodeRefs } from '../../../../core/lib/nodeUse.js';
 import { reconcileNodeWithIncludeHistory } from '../../../../core/lib/nodeRevisionSnapshot.js';
 import {
   classifyDeclaration,
@@ -1225,7 +1225,7 @@ async function planSkills(input: SkillPlanInput, ctx: Context, selectedRefs?: st
       .map((e) => declaredRows.find((r) => r.id === e.nodeId))
       .filter((r): r is NonNullable<typeof r> => r != null);
     if (returnedContent.length > 0) {
-      recordNodeUsage(ctx.db, 'read', toUsageNodeRefs(returnedContent), ctx);
+      nodesUsed(ctx.db, 'read', toNodeRefs(returnedContent), ctx);
     }
 
     // ── Unrecognised exports keys (#1292) ────────────────────────────────

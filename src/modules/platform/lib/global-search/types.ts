@@ -2,7 +2,7 @@
  * Global search — shared types for the cross-entity search engine that backs
  * both the GraphQL `globalSearch` query and the MCP `hadron_search` tool.
  *
- * Lives in `src/lib/` with NO MCP / GraphQL deps (mirrors `src/modules/core/lib/search.ts`)
+ * Lives in `src/modules/platform/lib/` with NO MCP / GraphQL deps (mirrors `src/modules/core/lib/search.ts`)
  * so both consumers import from a leaf module. Each surface builds a
  * `SearchPrincipal` with its own access gate, then hands it to `globalSearch`.
  */
@@ -105,6 +105,13 @@ export interface SearchPrincipal {
    * before this is set — the engine trusts it as an already-authorized scope.
    */
   orgScopeId?: string | null;
+  /**
+   * #470 (cor:api:100:01): the memories a search that names no memory leaves out (PUBLIC ones the caller has no tie to),
+   * as a Memory `where`; the Memory + Node slices AND `NOT` of it onto the scope. A predicate, not an id list, because
+   * the MCP admin path holds `accessibleMemoryIds: null` and only the engine can filter it. Unset ⇒ nothing is left out
+   * (a search that names its memories, or a caller outside the feature).
+   */
+  leaveOutWhere?: Record<string, unknown> | null;
   /**
    * Admin impersonation: the single org the impersonated (read-only) session
    * may see into. Threaded into the User slice's visibility context so
