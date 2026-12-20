@@ -2,11 +2,11 @@
  * #6153: the module boundary check. The counts per file may only fall. A fixture tree pins the counting rules and the
  * three verdicts (holds, rose, stale), and fixture texts pin what is a tie and what is not.
  *
- * NO TEST HERE READS THE REAL TREE'S COUNTS. The check is not a required check, and this suite runs in the required
- * `test` job, so it must not compare the tree with the stored numbers (that is the workflow step's work). The check
- * reads files with the compiler's parser, so there is no reading of its own to hold against one either. The tests of
- * `report-boundaries.test.ts` that read the real tree compare the report with the check's parser, never with the
- * stored numbers.
+ * NO TEST HERE READS THE REAL TREE'S COUNTS. The real tree is judged by its own required check, `module-boundaries`
+ * (#6868), and this suite runs in the required `test` job, so it must not compare the tree with the stored numbers
+ * (that is the workflow step's work): one outcome, one check. The check reads files with the compiler's parser, so
+ * there is no reading of its own to hold against one either. The tests of `report-boundaries.test.ts` that read the
+ * real tree compare the report with the check's parser, never with the stored numbers.
  */
 import { describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';

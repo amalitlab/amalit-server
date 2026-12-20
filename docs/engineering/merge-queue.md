@@ -7,8 +7,8 @@ in #4819's PR body). The queue builds `main` plus the entry, and plus the entrie
 and runs the required checks on that merged tree through the `merge_group` event, so two PRs that are green alone and
 break together fail in the queue and not on `main`.
 
-- **Required checks:** `test` (Unit Tests), `tsc`, `no-agent-specific-code`, `no-station-refs` and `urn-rename-aliased`
-  (read the live ruleset for the current list). Only these gate a queue
+- **Required checks:** `test` (Unit Tests), `tsc`, `no-agent-specific-code`, `no-station-refs`, `urn-rename-aliased` and
+  `module-boundaries` (Module Boundaries, since #6868; read the live ruleset for the current list). Only these gate a queue
   entry. The other workflows that list `merge_group` report a result on the merged tree but do **not** block the merge, so a red
   one is a finding to act on, not a stop. `tsc` has no `paths:` filter on any trigger on purpose: a required check that a path
   filter keeps from running never reports, so it would block every PR (and every queue entry) that touches no `.ts` file.
