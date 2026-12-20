@@ -12822,8 +12822,8 @@ const restTypeDefs = `#graphql
 
     """
     Workers CURRENTLY held by userRef across Apps the caller may inspect
-    (#1344), oldest casting first. userRef accepts a user id, handle, URN, or
-    email. Missing users, no holds, and holds confined to unreadable Apps all
+    (#1344), oldest casting first. userRef accepts a user id, handle or URN; an
+    email is refused (URN_NOT_QUALIFIED). Missing users, no holds, and holds confined to unreadable Apps all
     return the same empty page; total and pagination are computed only after
     the App authorization filter.
 
@@ -17596,7 +17596,7 @@ const restTypeDefs = `#graphql
     ensureAppMember(
       "#764 — the App as an id / URN."
       appRef: ID!
-      "#764 — the user as an id / email / handle / hrn:user:<handle> URN."
+      "The user as an id, handle or hrn:user:<handle> URN. An email is refused (URN_NOT_QUALIFIED)."
       userRef: ID!
       role: String!
           "#3308: worker sessions need a validated instruction or a live signed app.members Grant held by the worker or its role Agent, including self-leave; the holder still needs the original manager/self right. Refusal precedes target-user resolution. Instructed no-ops record a claim only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, hrn:node:hadronmemory.com:specs:cor:agt:080:24)."
@@ -17614,7 +17614,7 @@ const restTypeDefs = `#graphql
     removeAppMember(
       "#764 — the App as an id / URN."
       appRef: ID!
-      "#764 — the user as an id / email / handle / hrn:user:<handle> URN."
+      "The user as an id, handle or hrn:user:<handle> URN. An email is refused (URN_NOT_QUALIFIED)."
       userRef: ID!
           "#3308: worker sessions need a validated instruction or a live signed app.members Grant held by the worker or its role Agent, including self-leave; the holder still needs the original manager/self right. Refusal precedes target-user resolution. Instructed no-ops record a claim only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, hrn:node:hadronmemory.com:specs:cor:agt:080:24)."
       instruction: ActInstructionInput
@@ -18008,10 +18008,11 @@ const restTypeDefs = `#graphql
     org. Side effect: empty personal Memory of (user, agent) is hard-
     deleted; non-empty is retained with userMemoryOfAgentId preserved.
 
-    userRef and agentRef accept what their argument descriptions list (the user as an id, email, handle or URN; the Agent as an id or URN).
+    userRef and agentRef accept what their argument descriptions list (the user as an id, handle or URN; the Agent as an id or URN).
+    A user with no subscription to the Agent answers NOT_FOUND.
     """
     revokeAgentSubscription(
-      "#764 — the user as an id / email / handle / hrn:user:<handle> URN."
+      "The user as an id, handle or hrn:user:<handle> URN. An email is refused (URN_NOT_QUALIFIED)."
       userRef: ID!
       "#764 — the Agent as an id / URN."
       agentRef: ID!
