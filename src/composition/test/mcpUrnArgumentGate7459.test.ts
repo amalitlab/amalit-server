@@ -8,8 +8,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
-import { createTestableMcpServer } from '../mcp/server.js';
+import { createMcpServerInstance, createTestableMcpServer } from '../mcp/server.js';
 import { withToolErrorBoundary } from '../../modules/core/mcp/toolError.js';
+import { isUrnArgumentName, malformedUrnArgument } from '../../modules/core/mcp/urnArgumentGate.js';
 
 type ToolResult = { content: Array<{ text: string }>; isError?: boolean; structuredContent?: { error?: { code?: string; message?: string } } };
 
@@ -51,20 +52,25 @@ const SAMPLES: Array<[tool: string, args: Record<string, unknown>, kind: keyof t
   ['hadron_update_nodes', { urns: ['hrn:node:acme.com:gates:a', '$'], reason: 'r', nodeType: 'info' }, 'node', 'urns'],
   ['hadron_get_nodes', { refs: ['$'] }, 'node', 'refs'],
   ['hadron_run_task', { memory: '$' }, 'mem', 'memory'],
+  ['hadron_list_questions', { assigneeId: '$' }, 'node', 'assigneeId'],
+  ['hadron_get_next_node', { parent: 'hrn:node:acme.com:gates:a', current: '$' }, 'node', 'current'],
+  ['hadron_update_node', { urn: 'hrn:node:acme.com:gates:a', reason: 'r', removeEdges: ['$'] }, 'node', 'removeEdges'],
   // One level down, where a URN sits inside an object the tool declares.
-  ['hadron_update_node', { urn: 'hrn:node:acme.com:gates:a', reason: 'r', addEdges: [{ targetUrn: '$', name: 'documents' }] }, 'node', 'targetUrn (in addEdges)'],
-  ['hadron_update_node', { urn: 'hrn:node:acme.com:gates:a', reason: 'r', install: { app: '$', agent: 'x' } }, 'app', 'app (in install)'],
+  ['hadron_update_node', { urn: 'hrn:node:acme.com:gates:a', reason: 'r', addEdges: [{ targetUrn: '$', name: 'documents' }] }, 'node', 'addEdges.targetUrn'],
+  ['hadron_update_node', { urn: 'hrn:node:acme.com:gates:a', reason: 'r', install: { app: '$', agent: 'x' } }, 'app', 'install.app'],
 ];
 
 describe('#7459 a malformed URN argument answers a typed refusal, on every MCP tool', () => {
   for (const [what, bad] of BAD) {
-    it.each(SAMPLES)(`${what} in %s %j`, async (tool, args, kind) => {
+    it.each(SAMPLES)(`${what} in %s %j`, async (tool, args, kind, arg) => {
       const value = URN_OF[kind](bad);
       const filled = JSON.parse(JSON.stringify(args).replaceAll('"$"', JSON.stringify(value)));
       const res = await call(tool, filled);
       const text = res.content[0].text;
       expect(res.isError, text).toBe(true);
       expect(text).toMatch(/^\[bad_user_input\] /);
+      // The refusal names the argument that was bad, not another one.
+      expect(text).toContain(`\`${arg}\``);
       expect(text).not.toContain('INTERNAL_SERVER_ERROR');
       expect(res.structuredContent?.error?.code).toBe('URN_NOT_QUALIFIED');
       // Nothing the caller sent comes back: not the bad character, nor any part of the URN around it.
@@ -74,6 +80,18 @@ describe('#7459 a malformed URN argument answers a typed refusal, on every MCP t
       for (const part of ['gates', 'acme', 'site']) expect(wire, part).not.toContain(part);
     });
   }
+
+  it('a container nested deeper than the limit is left to the tool and never overflows the stack', () => {
+    let deep: Record<string, unknown> = { targetUrn: 'a\u0000' };
+    for (let i = 0; i < 100_000; i++) deep = { install: deep };
+    expect(malformedUrnArgument(deep)).toBeNull();
+    expect(malformedUrnArgument({ install: { install: { targetUrn: 'a\u0000' } } })).toBe('install.install.targetUrn');
+  });
+
+  it('a caller-chosen key that is not identifier-shaped is never named', () => {
+    expect(malformedUrnArgument({ install: { ['x\u0000Urn']: 'a' } })).toBeNull();
+    expect(malformedUrnArgument({ install: { ['<script>' + 'x'.repeat(60) + 'Urn']: 'a\u0000' } })).toBe('install.a URN argument');
+  });
 
   it('the tool never runs: the refusal comes from the boundary, before the callback', async () => {
     const callback = vi.fn();
@@ -99,5 +117,47 @@ describe('#7459 a malformed URN argument answers a typed refusal, on every MCP t
   it('a well-formed URN still reads', async () => {
     const res = await call('hadron_list_nodes', { memoryUrn: 'hrn:mem:acme.com:gates' });
     expect(res.isError).not.toBe(true);
+  });
+
+  // F1 of the blind seat: the gate's name list is held to what the registered tools declare. An argument whose description
+  // speaks of a URN has to be judged by the gate or named here as not a reference, so a new tool fails this until it is placed.
+  const NOT_A_REFERENCE: Record<string, string> = {
+    granularity: 'a search mode, whose description mentions nodes by URN',
+    loc: 'an edge or node loc, a path that is not a URN',
+    name: 'a display name whose slug becomes a URN tail',
+    overwrite: 'a flag',
+    query: 'search text, which may be a URN or free text and has the search tool\'s own handling',
+    recursive: 'a flag',
+    edgeIds: 'edge ids',
+    task: 'the authoredWith claim, whose own NUL refusal is #7267\'s',
+  };
+  const URN_IN_PROSE = /\burns?\b|hrn:/i;
+  type Walker = { description?: string; _def?: { description?: string; innerType?: unknown; schema?: unknown; type?: unknown; element?: unknown; shape?: unknown }; def?: unknown };
+  function walkSchema(z: Walker, leaf: string, tool: string, found: Array<{ tool: string; leaf: string }>) {
+    const def = (z?._def ?? (z as { def?: Walker['_def'] })?.def) as NonNullable<Walker['_def']> | undefined;
+    const text = String(z?.description ?? def?.description ?? '');
+    if (URN_IN_PROSE.test(text)) found.push({ tool, leaf });
+    const shape = typeof def?.shape === 'function' ? (def.shape as () => Record<string, Walker>)() : def?.shape as Record<string, Walker> | undefined;
+    if (shape) for (const [k, v] of Object.entries(shape)) walkSchema(v, k, tool, found);
+    const inner = (def?.innerType ?? def?.schema ?? def?.type ?? def?.element) as Walker | undefined;
+    if (!shape && inner && typeof inner === 'object') walkSchema(inner, leaf, tool, found);
+  }
+  it('every registered argument that speaks of a URN is judged by the gate or named as not a reference', () => {
+    const server = (createMcpServerInstance as unknown as (...a: unknown[]) => { _registeredTools: Record<string, { inputSchema?: { shape?: Record<string, Walker> } & Record<string, Walker> }> })(
+      { userId: 'x', roles: ['ADMIN'], clientId: 'user:x' }, () => undefined, null, {},
+    );
+    const found: Array<{ tool: string; leaf: string }> = [];
+    for (const [tool, t] of Object.entries(server._registeredTools)) {
+      const shape = (t.inputSchema?.shape ?? t.inputSchema ?? {}) as Record<string, Walker>;
+      for (const [arg, z] of Object.entries(shape)) walkSchema(z, arg, tool, found);
+    }
+    expect(found.length, 'the walk reads the tools').toBeGreaterThan(50);
+    const unplaced = found.filter((f) => !isUrnArgumentName(f.leaf) && !(f.leaf in NOT_A_REFERENCE)).map((f) => `${f.tool}.${f.leaf}`);
+    expect(unplaced, 'arguments that speak of a URN and are neither judged nor named as not a reference').toEqual([]);
+    // The allowlist holds nothing the gate already judges, and nothing that no tool declares any more.
+    for (const name of Object.keys(NOT_A_REFERENCE)) {
+      expect(isUrnArgumentName(name), name).toBe(false);
+      expect(found.some((f) => f.leaf === name), `${name} is still declared`).toBe(true);
+    }
   });
 });

@@ -9,25 +9,35 @@ import { findUnstorableText } from '../../../shared/lib/unstorableTextInput.js';
 
 /**
  * The arguments that carry a reference to an entity (a URN, or an ID-shape key in its place): by the name every tool declares
- * them under. Free text (`query`, `content`, `name`) keeps its own refusal where it is written.
+ * them under. Free text (`query`, `content`, `name`) keeps its own refusal where it is written. The list is held to the tools'
+ * own schemas by `mcpUrnArgumentGate7459.test.ts`: a registered argument whose description speaks of a URN has to match here
+ * or be named there as not a reference, so a new tool cannot slip past it unseen.
  */
-const URN_ARGUMENT = /^(?:urn|urns|ref|refs|app|org|memory|agent|scope|parent|parentRel|reportsTo)$|(?:Urn|Urns|Ref|Refs)$/;
-/** Objects whose own fields are URN arguments, one level down (`install.app`, `addEdges[].targetUrn`). */
-const URN_CONTAINERS = new Set(['install', 'edges', 'addEdges']);
+const URN_ARGUMENT = /^(?:urn|urns|ref|refs|node|app|org|memory|agent|scope|parent|parentRel|reportsTo|worker|owner|attendee|channel|assignee|assigneeId|taskId|grant|source|monitorFor|blockedBy|current|removeEdges)$|(?:Urn|Urns|Ref|Refs)$/;
+/** Objects whose own fields are URN arguments (`install.app`, `addEdges[].targetUrn`, `instruction.ref`). */
+const URN_CONTAINERS = new Set(['install', 'edges', 'addEdges', 'instruction', 'input']);
 /** What an argument name may look like and still be named in the refusal: it comes from the caller in a nested object. */
 const NAMEABLE = /^[A-Za-z][A-Za-z0-9]{0,39}$/;
+/** Containers nest at most this deep; deeper is left to the tool, which refuses an `args` nested too deep on its own. */
+const MAX_DEPTH = 4;
+
+/** Whether `name` is judged as a URN argument. */
+export function isUrnArgumentName(name: string): boolean {
+  return URN_ARGUMENT.test(name) || URN_CONTAINERS.has(name);
+}
 
 /** The name of the first URN argument that holds a NUL or an unpaired surrogate, or null. Only names are read back. */
-export function malformedUrnArgument(args: unknown): string | null {
+export function malformedUrnArgument(args: unknown, depth = 0): string | null {
   if (args === null || typeof args !== 'object' || Array.isArray(args)) return null;
   for (const [key, value] of Object.entries(args as Record<string, unknown>)) {
     if (URN_ARGUMENT.test(key)) {
       const texts = Array.isArray(value) ? value : [value];
       if (texts.some((t) => typeof t === 'string' && findUnstorableText({ [key]: t }) !== null)) return NAMEABLE.test(key) ? key : 'a URN argument';
-    } else if (URN_CONTAINERS.has(key)) {
+    }
+    if ((URN_CONTAINERS.has(key) || URN_ARGUMENT.test(key)) && depth < MAX_DEPTH) {
       for (const item of Array.isArray(value) ? value : [value]) {
-        const inner = malformedUrnArgument(item);
-        if (inner !== null) return `${key}.${inner}`;
+        const inner = malformedUrnArgument(item, depth + 1);
+        if (inner !== null) return `${NAMEABLE.test(key) ? key : 'a URN argument'}.${inner}`;
       }
     }
   }
