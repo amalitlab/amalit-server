@@ -10,7 +10,7 @@
  * - a PR whose only hold code is MERGEABILITY_UNKNOWN (GitHub still computing) is read again, a bounded number of times,
  *   before it is dropped; no other code is read again, DATA_UNAVAILABLE included (its failed reads were already retried
  *   inside `list`, by `retryingReads`, and it also covers holds a new read does not clear, such as the file cap);
- * - the head is compared again after the last read: a head that moved during the wait drops the PR as HEAD_MOVED;
+ * - the head is compared again after the last read, and on the first (#7215): a head that moved drops the PR as HEAD_MOVED;
  * - a PR that is really held is still dropped; nothing becomes eligible by default.
  *
  * Real `git` against a throwaway origin (as merge-train5904.test.ts does); `gh` and the readiness check are scripted, and
@@ -170,7 +170,7 @@ describe('#6651 MERGEABILITY_UNKNOWN alone is read again, a bounded number of ti
     expect(out.merged).toEqual([]);
     expect(drop).toMatchObject({ number: 1, reason: 'NOT_READY' });
     expect(drop!.detail).toContain(`MERGEABILITY_UNKNOWN: ${UNKNOWN.detail}`);
-    expect(drop!.detail).toContain(`after ${train.MERGEABILITY_REREADS} re-reads (first read: MERGEABILITY_UNKNOWN, ${train.MERGEABILITY_REREAD_WAIT_MS / 1000} s apart)`);
+    expect(drop!.detail).toContain(`after ${train.MERGEABILITY_REREADS} re-reads (first read: MERGEABILITY_UNKNOWN), ${train.MERGEABILITY_REREAD_WAIT_MS / 1000} s apart`);
     expect(checkReady).toHaveBeenCalledTimes(1 + train.MERGEABILITY_REREADS);
     expect(wait).toHaveBeenCalledTimes(train.MERGEABILITY_REREADS);
   });
@@ -187,7 +187,7 @@ describe('#6651 MERGEABILITY_UNKNOWN alone is read again, a bounded number of ti
     const fx = fixture();
     const { drop } = buildWith(fx, (f) => [held(f.heads[1], UNKNOWN), held(f.heads[1], NOT_CLEAN)]);
     expect(drop!.detail).toContain(`NOT_CLEAN: ${NOT_CLEAN.detail}`);
-    expect(drop!.detail).toContain(`after 1 re-read (first read: MERGEABILITY_UNKNOWN, ${train.MERGEABILITY_REREAD_WAIT_MS / 1000} s apart)`);
+    expect(drop!.detail).toContain(`after 1 re-read (first read: MERGEABILITY_UNKNOWN), ${train.MERGEABILITY_REREAD_WAIT_MS / 1000} s apart`);
     expect(drop!.detail).not.toMatch(/re-reads?[^(]*of mergeability/);
   });
 
@@ -311,7 +311,7 @@ describe('#7215 the re-read path through the real `list`', () => {
     const wait = vi.fn();
     const out = train.build(realListRun(fx, ['unknown', 'dirty'], () => fx.heads[1]), options(fx, wait));
     expect(out.dropped).toEqual([expect.objectContaining({ number: 1, reason: 'NOT_READY', detail: expect.stringContaining('CONFLICTING') })]);
-    expect(out.dropped[0].detail).toContain('after 1 re-read (first read: MERGEABILITY_UNKNOWN');
+    expect(out.dropped[0].detail).toContain('after 1 re-read (first read: MERGEABILITY_UNKNOWN)');
   });
 
   it('a head that already moved on the first read: dropped HEAD_MOVED, not NOT_READY, and never waited for', () => {
