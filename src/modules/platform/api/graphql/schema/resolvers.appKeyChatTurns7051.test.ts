@@ -377,7 +377,7 @@ describe('#7051 through the real request path (the key is resolved by the server
     expect(no.errors?.[0]?.extensions?.code).toBe('CHAT_NOT_FOUND');
   });
 
-  it('a personal App\'s raw key is refused as a key and keeps its owner\'s rights path', async () => {
+  it('a personal App\'s raw key gets no key turn in an organization App\'s shared chat', async () => {
     const owner = await db.user.create({ data: { githubId: 70515, githubUsername: 'owner2-7051', roles: ['READER'] } });
     const solo = await createDbAppWithKey(db, 'solo2', org.id);
     await db.app.update({ where: { id: solo.app.id }, data: { organizationId: null, ownerUserId: owner.id } as never });
