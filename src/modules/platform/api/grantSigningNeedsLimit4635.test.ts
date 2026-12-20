@@ -140,6 +140,20 @@ describe('#4635 SECRET_AUTO_DELETE_NEEDS_LIMIT over the signing HTTP transport',
     expect([b.status, await b.text()]).toEqual([403, '{"error":"forbidden"}']);
   });
 
+  // #6781 item 1 (security F3 of #6745): the issuer check is judged BEFORE the limit check, so a signer who lost the right to issue
+  // between the challenge and the completion learns nothing of the grant's terms. Mutation control: judge the limit before mayIssue
+  // in lockAndJudge and this answers 409 SECRET_AUTO_DELETE_NEEDS_LIMIT instead.
+  it('#6781 a signer demoted between the challenge and the completion of an unbounded mark gets SIGNER_NOT_ELIGIBLE, never NEEDS_LIMIT', async () => {
+    const g = await historicalMark({ expiresInSeconds: null });
+    const req = await openRequest(g);
+    const { cookie, body } = await readyToComplete(req.id);
+    await db.orgMember.updateMany({ where: { userId: admin.id }, data: { role: 'READER' } });
+    const r = await post(req.id, 'complete', body, cookie);
+    expect([r.status, await r.json()]).toEqual([403, { error: 'SIGNER_NOT_ELIGIBLE' }]);
+    expect((await grantRow(g)).activatedAt).toBeNull();
+    expect(await db.grantSignature.count({ where: { grantId: g } })).toBe(0);
+  });
+
   it('negative control: the same mark with a finite end completes and activates', async () => {
     const g = await historicalMark({ expiresInSeconds: 3600 });
     const req = await openRequest(g);
