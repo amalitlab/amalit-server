@@ -678,7 +678,7 @@ const restTypeDefs = `#graphql
   server-attributed — a platform entity, created one-to-one with its chat root.
   Creating it RESERVES and PROTECTS the address: generic node writes under it
   are refused (LOC_PROTECTED); its own operations (createTeamChatMessage, which
-  the CLI reaches as hadron team chat post) are the only writers. The audience is the host
+  the CLI reaches as amalit team chat post) are the only writers. The audience is the host
   memory's (cor:acl:030:01) — a Channel has no access layer of its own.
   \`lastSeq\` / \`lastMessageAt\` are the platform-maintained watermark.
   """
@@ -10906,7 +10906,7 @@ const restTypeDefs = `#graphql
     """
     issue #323: resolve the effective access a single user has to a single
     resource, with the grants that confer it. The authoritative backing for
-    the 'hadron access check <user> <resource>' audit command — one resolver
+    the 'amalit access check <user> <resource>' audit command — one resolver
     that reuses the server's authorization rules instead of re-deriving them
     client-side.
 
@@ -10973,8 +10973,8 @@ const restTypeDefs = `#graphql
     """
     Render one node to a portable, self-contained file (spec cor:api).
     full: true (default) returns the CANONICAL form — byte-identical to
-      "hadron node export <urn>", all sections, round-trippable via
-      "hadron node import". Requires MD or JSON; sections is ignored.
+      "amalit node export <urn>", all sections, round-trippable via
+      "amalit node import". Requires MD or JSON; sections is ignored.
     full: false returns a PRESENTATION render of the selected sections
       (default: all); not guaranteed round-trippable.
     format: PDF is always a presentation render and \`full\` does not apply
@@ -10988,7 +10988,7 @@ const restTypeDefs = `#graphql
     Edges: an outgoing edge is exported only when the caller can read its
     TARGET's memory (the Edge.target rule, denied ≡ absent), so a
     partial-access caller's file — full: true included — omits those edges.
-    The round trip is additive: "hadron node import --with-edges" wires the
+    The round trip is additive: "amalit node import --with-edges" wires the
     edges the file carries and never deletes an edge the file lacks, so an
     omitted edge survives a restore into a memory that still has it. The
     PDF's Edges section applies the same readability rule and additionally
@@ -11777,7 +11777,7 @@ const restTypeDefs = `#graphql
     deletedAppsWithPiiAccessRecord(limit: Int, after: String): DeletedAppsWithPiiAccessRecordPage!
 
     """
-    Paginated secret list for ONE owner scope (the hadron secret ls
+    Paginated secret list for ONE owner scope (the amalit secret ls
     surface). ownerRef accepts ID or URN (cor:api:140) and defaults to the
     caller for ownerType user. An unresolvable ref or a non-entitled owner
     (for an App: anyone who is neither a member nor a manager of it, an App
@@ -13873,7 +13873,7 @@ const restTypeDefs = `#graphql
     every finish. Both are judged after the assignee and status checks and before any write or event: the task
     stays started. With no set, any one word is accepted. The set is read only at finish.
     #5036: a task bound as a PR review seat (pr seat) with no verdict recorded at its assigned head is refused with
-    SEAT_VERDICT_REQUIRED, whose message names hadron team pr verdict; record the verdict, then finish. Exempt: a
+    SEAT_VERDICT_REQUIRED, whose message names amalit team pr verdict; record the verdict, then finish. Exempt: a
     seat never bound, a seat superseded by a later seat, and a task finished with outcome failed or cancelled (any
     case). Judged at the assigned head of the seat, not the current frozen head of the build task, after the assignee and status
     checks and before any write or event: the task stays started. Rule: the team memory
@@ -14140,8 +14140,8 @@ const restTypeDefs = `#graphql
     refuses it.
 
     PURE ROUTING: it validates nothing and knows nothing beyond which kind it is
-    the door for. The authoring RULES stay in the tool that owns them ('hadron
-    spec', 'hadron coding'), which is a closed-list exception on the audience
+    the door for. The authoring RULES stay in the tool that owns them ('amalit
+    spec', 'amalit coding'), which is a closed-list exception on the audience
     ground.
 
     STRENGTH: DILIGENCE. This is the intended authoring door for spec tools (#1152); the server does not attest which client binary called it. A determined caller may omit the label, and a citation resolves without it. Specs are deliberately not treated as a security concern; the destructive half is closed by #1182/#1184, which made createNode mint-or-refuse and race-safe.
@@ -14180,7 +14180,7 @@ const restTypeDefs = `#graphql
     """
     #1178 — allocate the next citation under parentLoc and reserve it as a
     placeholder, in one transaction, so a client never reads
-    sibling numbers and writes the next. Numbers follow hadron spec new:
+    sibling numbers and writes the next. Numbers follow amalit spec new:
     features in tens (010..990), rules and flows by one (01..99), rule 00 never,
     after lands strictly above it. Locations held by a row or a historical
     alias are skipped. Refuses SPEC_PARENT_NOT_FOUND, SPEC_PARENT_NOT_NUMBERED
@@ -14220,8 +14220,8 @@ const restTypeDefs = `#graphql
     refuses it.
 
     PURE ROUTING: it validates nothing and knows nothing beyond which kind it is
-    the door for. The authoring RULES stay in the tool that owns them ('hadron
-    spec', 'hadron coding'), which is a closed-list exception on the audience
+    the door for. The authoring RULES stay in the tool that owns them ('amalit
+    spec', 'amalit coding'), which is a closed-list exception on the audience
     ground.
 
     STRENGTH: SECURITY. A review is not coding-specific — any work performed can be reviewed, and a review may be a SAFETY CHECK. So an attacker can modify a work assignment AND remove the reviews meant to catch that. Omitting the label is self-defeating in its own way: an unlabelled check is invisible to the review tooling, so it is not a check.
@@ -14255,8 +14255,8 @@ const restTypeDefs = `#graphql
     refuses it.
 
     PURE ROUTING: it validates nothing and knows nothing beyond which kind it is
-    the door for. The authoring RULES stay in the tool that owns them ('hadron
-    spec', 'hadron coding'), which is a closed-list exception on the audience
+    the door for. The authoring RULES stay in the tool that owns them ('amalit
+    spec', 'amalit coding'), which is a closed-list exception on the audience
     ground.
 
     STRENGTH: CAPABILITY. The only one of the three whose gate cannot be evaded by omission, which is why it carries the security case. It keys on 'isRunnable' rather than on 'role': a label is caller-set and freely dropped, while omitting the capability means the node does not run. The threat is a memory shared with someone who authors a runnable node that reads the owner's data when the OWNER runs it (#1202).
@@ -17462,7 +17462,7 @@ const restTypeDefs = `#graphql
     collection on first write, but deliberately leaves an ALREADY-declared one
     untouched — a deployment that tightened it governs that surface too, which
     is the point of schema governance. A declaration is not always a
-    deployment decision though: 'hadron team init' shipped a client-side copy
+    deployment decision though: 'amalit team init' shipped a client-side copy
     of this schema that has since drifted from the server's (its kind enum
     predates the 'repo' kind), so on a CLI-bootstrapped memory a
     recordTeamWork(kind: 'repo') is refused by a rule nobody chose.

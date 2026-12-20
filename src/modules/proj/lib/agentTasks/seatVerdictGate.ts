@@ -48,7 +48,7 @@ export async function refuseSeatFinishWithoutVerdict(
   if (verdict) return;
   throw new GraphQLError(
     `This review seat has no verdict recorded at its assigned head ${head}, so it cannot be finished yet (it would read FINISHED with no verdict and not count). `
-    + `Record it first: hadron team pr verdict <seat> --head ${head} --verdict <APPROVE|CHANGES_REQUESTED|FAIL|...>, then finish. `
+    + `Record it first: amalit team pr verdict <seat> --head ${head} --verdict <APPROVE|CHANGES_REQUESTED|FAIL|...>, then finish. `
     + 'A seat that could not review finishes with outcome failed or cancelled. Rule: team memory coordination:pr-finishing, "Finishing a review seat".',
     { extensions: { code: 'SEAT_VERDICT_REQUIRED', taskId: task.id, head, slot: typeof payload.slot === 'string' ? payload.slot : null } },
   );

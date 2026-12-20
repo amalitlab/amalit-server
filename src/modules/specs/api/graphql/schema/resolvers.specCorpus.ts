@@ -196,7 +196,7 @@ export const specCorpusMutations = {
    * transaction: mint-or-refuse, server-side, so no client has to read sibling
    * numbers and write the next one (a client cannot make that atomic, and
    * `createNode` overwrites on a collision instead of refusing). The number
-   * grammar is `hadron spec new`'s: features in tens (010..990), rules and flows
+   * grammar is `amalit spec new`'s: features in tens (010..990), rules and flows
    * by one (01..99), rule `00` never allocated, `after` lands strictly above it.
    *
    * Existing node addresses and historical aliases are skipped; they keep resolving after minting is retired.

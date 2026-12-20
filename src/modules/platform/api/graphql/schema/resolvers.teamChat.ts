@@ -633,7 +633,7 @@ function sessionNotLiveError(sessionRef: string, reason?: ResumeRefusalReason): 
     return new GraphQLError(
       `Session "${sessionRef}" is DORMANT — nothing has driven it for longer than its App's dormancy threshold, ` +
         'so no agent act resumes it. Its holder must start a new session for this worker ' +
-        '(CLI: `hadron team session start --as <worker>`; MCP: `hadron_start_session`), which ends this one as superseded.',
+        '(CLI: `amalit team session start --as <worker>`; MCP: `hadron_start_session`), which ends this one as superseded.',
       { extensions: { code: 'SESSION_NOT_LIVE', reason: 'DORMANT' } },
     );
   }
@@ -641,7 +641,7 @@ function sessionNotLiveError(sessionRef: string, reason?: ResumeRefusalReason): 
     `Session "${sessionRef}" is not live — nothing has driven it inside its idle window, and it cannot be resumed here. ` +
       'Only the person holding the worker\'s name can resume their own lapsed session, by posting, reading or marking read ' +
       'through it, and only while no other session on that worker is live. Otherwise start a new session for this worker ' +
-      '(CLI: `hadron team session start --as <worker>`; MCP: `hadron_start_session`). While a session is live, ' +
+      '(CLI: `amalit team session start --as <worker>`; MCP: `hadron_start_session`). While a session is live, ' +
       'posting, reading and marking read through it keep it live.',
     // #5000: the failed condition as a code, never another worker or session (cor:agt:020:09).
     { extensions: { code: 'SESSION_NOT_LIVE', ...(reason ? { reason } : {}) } },

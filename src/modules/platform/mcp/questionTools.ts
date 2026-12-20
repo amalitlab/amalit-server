@@ -53,7 +53,7 @@ const L = questionFieldResolvers.QuestionLog as unknown as Record<string, (v: Qu
 export const MCP_ANSWER_VIA = 'MCP';
 /** How many earlier answer entries a read prints before summarising the rest. */
 const EARLIER_ENTRIES_SHOWN = 5;
-const NO_LOG = 'This App has no question log yet. A manager of the memory or an owner of the App creates one (portal: the App\'s Questions tab; CLI: hadron question log create).';
+const NO_LOG = 'This App has no question log yet. A manager of the memory or an owner of the App creates one (portal: the App\'s Questions tab; CLI: amalit question log create).';
 /** One answer for a question that is missing and one the caller cannot read: the resolver returns null for both. */
 const NOT_FOUND_TEXT = '[question_not_found] No readable question.';
 class QuestionNotFound extends Error {}
