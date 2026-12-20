@@ -6,7 +6,7 @@
  * See src/modules/proj/api/graphql/schema/resolvers.taskWarnings.ts and src/modules/core/lib/includes/plainPinWarnings.ts.
  */
 
-import { takeReverseEdgeWarning, type ReverseEdgeWarning } from '../../../core/lib/reverseEdgeWarning.js';
+import { resetNewLinkWarnings, responseNewLinkWarnings, takeReverseEdgeWarnings, type ReverseEdgeAdvice } from '../../../core/lib/reverseEdgeWarning.js';
 import { beginIncludeWarningPath, responseIncludePinWarnings, resetIncludePinWarnings } from '../../../core/lib/includes/plainPinWarnings.js';
 import type { ApolloServerPlugin } from '@apollo/server';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
@@ -14,8 +14,11 @@ import { emitNodeWriteWarnings, flushTaskWarningHistory, MAX_WARNINGS_PER_RESPON
 
 export const taskWarningsPlugin: ApolloServerPlugin<Context> = {
   async requestDidStart(requestContext) {
-    if (requestContext.contextValue) resetIncludePinWarnings(requestContext.contextValue);
-    const edgeWarnings: Array<{ path: string } & ReverseEdgeWarning> = [];
+    if (requestContext.contextValue) {
+      resetIncludePinWarnings(requestContext.contextValue);
+      resetNewLinkWarnings(requestContext.contextValue);
+    }
+    const edgeWarnings: Array<{ path: string } & ReverseEdgeAdvice> = [];
     return {
       async executionDidStart() {
         return {
@@ -26,8 +29,7 @@ export const taskWarningsPlugin: ApolloServerPlugin<Context> = {
             return (_error: Error | null, result: unknown) => {
               finish();
               if (result && typeof result === 'object') {
-                const warning = takeReverseEdgeWarning(result);
-                if (warning) edgeWarnings.push({ path, ...warning });
+                for (const warning of takeReverseEdgeWarnings(result)) edgeWarnings.push({ path, ...warning });
               }
             };
           },
@@ -52,7 +54,7 @@ export const taskWarningsPlugin: ApolloServerPlugin<Context> = {
         const data = body.singleResult.data as Record<string, unknown> | null | undefined;
         const failedWrites = new Set([...errored].filter((head) => data?.[head] == null));
         // The shared response cap applies in carrier order; edge advice can be truncated.
-        const warnings = [...shapeResponseWarnings(collected ?? [], errored), ...await responseIncludePinWarnings(ctx, failedWrites), ...edgeWarnings.filter(warning => !failedWrites.has(warning.path))].slice(0, MAX_WARNINGS_PER_RESPONSE);
+        const warnings = [...shapeResponseWarnings(collected ?? [], errored), ...await responseIncludePinWarnings(ctx, failedWrites), ...edgeWarnings.filter(warning => !failedWrites.has(warning.path)), ...await responseNewLinkWarnings(ctx, failedWrites)].slice(0, MAX_WARNINGS_PER_RESPONSE);
         if (warnings.length === 0) return;
         body.singleResult.extensions = { ...body.singleResult.extensions, warnings };
       },

@@ -21,6 +21,9 @@ import { approvedMergeProof } from '../../auth/test/mergeConsent.js';
 import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
 import { checkWorkerSessionCredential, issueWorkerSessionCredential } from './workerSessionCredential.js';
+import { endDepartedMemberGrants } from './grants/departure.js';
+import { joinApp } from '../controller/operations/joinApp.js';
+import { ensureAppMember } from '../controller/operations/ensureAppMember.js';
 
 const M = resolvers.Mutation as any;
 const S = (resolvers as any).Session;
@@ -309,6 +312,164 @@ describe('#1880 S2b: a door judges only the Apps it holds the anchors of', () =>
     await orgRole('CONTRIBUTOR');
     await M.removeOrgMember({}, { orgRef: orgId, userRef: holder.id }, as(owner));
     expect((await row(b.session.id)).revokedAt).toBeNull();
+  });
+});
+
+describe('#6862: the departure end judges this organization only, and only after it ended an owner role', () => {
+  // The fixtures below are states no correct path produces: a credential whose standing was taken away through no door. Under
+  // QNB the door that took the access away should already have ended it. The tests pin what THIS door touches, not that such a
+  // credential may stay live.
+  async function standingGoneRaw(t: { appId: string; workerId: string }) {
+    await appRole(t.appId, 'member');
+    const bound = await bind(t);
+    await db.appMember.deleteMany({ where: { appId: t.appId, userId: holder.id } });
+    return bound;
+  }
+
+  it('this door judges only this organization\'s Apps: a credential elsewhere is left to the door that took its access away', async () => {
+    const here = await team({ organizationId: orgId });
+    const elsewhere = (await db.organization.create({ data: { id: generateId(), name: 'else', urn: `else-${generateId()}` } })).id;
+    const far = await team({ organizationId: elsewhere });
+    await orgRole('READER');
+    await appRole(here.appId, 'owner');
+    const a = await bind(here);
+    const b = await standingGoneRaw(far);
+    await M.removeOrgMember({}, { orgRef: orgId, userRef: holder.id }, as(owner));
+    // The owner role ended, so the door did judge (a departure with no owner role never calls it: next test).
+    expect(await db.appMember.count({ where: { appId: here.appId, userId: holder.id } })).toBe(0);
+    expect((await row(a.session.id)).revokedAt).not.toBeNull();
+    expect((await row(b.session.id)).revokedAt).toBeNull();
+  });
+
+  // `removeOrgMember` asks `personAccessReduced` first, with the same organization scope, so the guard is seen only where the slot is
+  // called on its own, as here.
+  it('a departure that ended no owner role judges no credential; one that ended an owner role judges them', async () => {
+    const t = await team({ organizationId: orgId });
+    await orgRole('READER');
+    const { session } = await standingGoneRaw(t);
+    await db.$transaction((tx) => endDepartedMemberGrants(tx, orgId, holder.id, 'removed'));
+    expect((await row(session.id)).revokedAt).toBeNull();
+    const other = await team({ organizationId: orgId });
+    await appRole(other.appId, 'owner');
+    await db.$transaction((tx) => endDepartedMemberGrants(tx, orgId, holder.id, 'removed'));
+    expect((await row(session.id)).revokedAt).not.toBeNull();
+  });
+});
+
+describe('#6862: a self-join never changes a role the person already holds', () => {
+  const setPolicy = async (t: { appId: string; workerId: string }, maxMembers: number | 'unlimited' = 'unlimited') => {
+    await db.agent.updateMany({
+      where: { appAgents: { some: { appId: t.appId } } },
+      data: { installationPolicy: { maxMembers, memberRoles: ['owner', 'member'], selfJoinRole: 'member' } },
+    });
+  };
+  /** The controller's first read says "not a member"; `grant` then commits the owner role, before the write. */
+  const racing = (grant: () => Promise<void>) => {
+    let fired = false;
+    return new Proxy(db, {
+      get(target, key) {
+        if (key === 'appMember') {
+          return { ...target.appMember, findUnique: async (args: never) => {
+            const found = await target.appMember.findUnique(args);
+            if (!fired) { fired = true; await grant(); }
+            return found;
+          } };
+        }
+        const value = Reflect.get(target, key);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    }) as typeof db;
+  };
+  const grantOwner = (t: { appId: string; workerId: string }, sessionId: string) => async () => {
+    await db.$transaction(async (tx) => {
+      await tx.appMember.create({ data: { appId: t.appId, userId: holder.id, role: 'owner' } });
+      await issue(tx, t, sessionId);
+    });
+  };
+  async function issue(tx: Prisma.TransactionClient, t: { appId: string; workerId: string }, sessionId: string) {
+    const { heldAt } = await tx.worker.findUniqueOrThrow({ where: { id: t.workerId } });
+    await tx.session.create({ data: { id: sessionId, userId: holder.id, appId: t.appId } });
+    await issueWorkerSessionCredential(tx, { sessionId, workerId: t.workerId, appId: t.appId, holderUserId: holder.id, holdAt: heldAt, lineage: { kind: 'token' } });
+  }
+
+  it('creates the membership with the self-join role, and answers with it', async () => {
+    const t = await team({ ownerUserId: owner.id });
+    expect(await joinApp(db, { appId: t.appId, userId: holder.id })).toEqual({ appId: t.appId, userId: holder.id, role: 'member' });
+    expect(await db.appMember.findUniqueOrThrow({ where: { appId_userId: { appId: t.appId, userId: holder.id } } })).toMatchObject({ role: 'member', createdBy: holder.id });
+  });
+
+  it('returns an existing member as stored: a role the App no longer offers, or an App at its limit, refuses nothing', async () => {
+    const t = await team({ ownerUserId: owner.id });
+    await setPolicy(t, 1);
+    await appRole(t.appId, 'owner');
+    expect(await ensureAppMember(db, t.appId, holder.id, 'member', { actorId: holder.id, createOnly: true })).toEqual({ priorRole: 'owner', role: 'owner' });
+    expect(await ensureAppMember(db, t.appId, holder.id, 'nonesuch', { actorId: holder.id, createOnly: true })).toEqual({ priorRole: 'owner', role: 'owner' });
+    expect((await db.appMember.findUniqueOrThrow({ where: { appId_userId: { appId: t.appId, userId: holder.id } } })).role).toBe('owner');
+  });
+
+  it('the managers\' path still writes the role it is given, and answers with it and the prior one', async () => {
+    const t = await team({ ownerUserId: owner.id });
+    await appRole(t.appId, 'owner');
+    expect(await ensureAppMember(db, t.appId, holder.id, 'member')).toEqual({ priorRole: 'owner', role: 'member' });
+    expect((await db.appMember.findUniqueOrThrow({ where: { appId_userId: { appId: t.appId, userId: holder.id } } })).role).toBe('member');
+  });
+
+  it('keeps an owner role granted between its read and its write, answers owner, and leaves a live credential live', async () => {
+    const t = await team({ ownerUserId: owner.id });
+    const sessionId = generateId();
+    const answer = await joinApp(racing(grantOwner(t, sessionId)), { appId: t.appId, userId: holder.id });
+    expect(answer.role).toBe('owner');
+    expect((await db.appMember.findUniqueOrThrow({ where: { appId_userId: { appId: t.appId, userId: holder.id } } })).role).toBe('owner');
+    expect((await row(sessionId)).revokedAt).toBeNull();
+  });
+
+  it('does the same with the App at its member limit: the existing membership, not MaxMembersExceededError', async () => {
+    const t = await team({ ownerUserId: owner.id });
+    await setPolicy(t, 1);
+    const sessionId = generateId();
+    const answer = await joinApp(racing(grantOwner(t, sessionId)), { appId: t.appId, userId: holder.id });
+    expect(answer.role).toBe('owner');
+    expect((await row(sessionId)).revokedAt).toBeNull();
+  });
+
+  it('keeps an owner role another transaction is committing at the very insert (an App with no capacity lock)', async () => {
+    const t = await team({ ownerUserId: owner.id });
+    const sessionId = generateId();
+    const held = await holdInTransaction(db, async (tx) => {
+      await tx.appMember.create({ data: { appId: t.appId, userId: holder.id, role: 'owner' } });
+      await issue(tx, t, sessionId);
+    });
+    const joining = joinApp(db, { appId: t.appId, userId: holder.id });
+    joining.catch(() => {});
+    try { await waitForLockWaitersBlockedBy(db, held.pid, 1, 5_000); } finally { held.release(); await held.done; }
+    expect((await joining).role).toBe('owner');
+    expect((await db.appMember.findUniqueOrThrow({ where: { appId_userId: { appId: t.appId, userId: holder.id } } })).role).toBe('owner');
+    expect((await row(sessionId)).revokedAt).toBeNull();
+  });
+
+  it('joinApp reads fresh after waiting for its anchors, whatever the database defaults to', async () => {
+    const t = await team({ ownerUserId: owner.id });
+    const url = new URL(process.env.DATABASE_URL!);
+    url.searchParams.set('options', '-c default_transaction_isolation=repeatable\\ read');
+    const repeatable = new PrismaClient({ datasourceUrl: url.toString() });
+    try {
+      const [{ iso }] = await repeatable.$queryRaw<Array<{ iso: string }>>`SELECT current_setting('default_transaction_isolation') AS iso`;
+      expect(iso).toBe('repeatable read'); // the client really defaults to it, so the test cannot pass for want of the setting
+      const observed = observeTransactionBackend(repeatable);
+      const sessionId = generateId();
+      let running!: Promise<unknown>;
+      await db.$transaction(async (tx) => {
+        await lockAuthorityAnchors(tx, [{ kind: 'user', id: holder.id }], 'exclusive');
+        running = M.joinApp({}, { appRef: t.appId }, { ...as(holder), db: observed.db } as Context);
+        running.catch(() => {});
+        const pid = await observed.backendFor(running);
+        await waitForAdvisoryWaiter(db, { pid, key: { form: 'int-pair', first: authorityAnchorDomain('user'), second: holder.id } });
+        await tx.appMember.create({ data: { appId: t.appId, userId: holder.id, role: 'owner' } });
+        await issue(tx, t, sessionId);
+      }, { timeout: 20_000 });
+      expect(await running).toMatchObject({ appMember: { role: 'owner' } });
+      expect((await row(sessionId)).revokedAt).toBeNull();
+    } finally { await repeatable.$disconnect(); }
   });
 });
 
