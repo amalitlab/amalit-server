@@ -22,7 +22,7 @@ import { testCleanupNeeds } from '../../shared/test/cleanupSteps.js';
 import { dbClientNeeds } from '../../shared/integrations/db/needs.js';
 import { platformNeeds, type UsageActivityRead, type WorkerTerminalNeed } from '../../modules/platform/needs.js';
 import { analyticsNeeds } from '../../modules/analytics/needs.js';
-import { projNeeds, type MatcherTickSteps, type StallTickSteps } from '../../modules/proj/needs.js';
+import { projNeeds, type MatcherTickSteps, type StallTickSteps, type StoppedAndHeld } from '../../modules/proj/needs.js';
 import { isUsageActivityBucketSize } from '../../modules/analytics/lib/usageActivity.js';
 import { authoredNodeFields } from '../../modules/core/lib/nodeTrackedFields.js';
 import { workerReferenceError } from '../../modules/platform/lib/workerReferenceError.js';
@@ -433,6 +433,20 @@ projNeeds.provide('stallTickSteps', 'team', async () => {
     evaluateStaleSweeps: sweepRuns.evaluateStaleSweeps, evaluateTeamDark: teamDark.evaluateTeamDark,
     evaluateRelaunchStuck: relaunch.evaluateRelaunchStuck, sweepSessionEndRequests: sessionEnd.sweepSessionEndRequests,
     sweepUnreportedHostOperations: settle.sweepUnreportedHostOperations, sweepContextResets: contextReset.sweepContextResets,
+  });
+});
+// `proj`'s slot `stoppedAndHeld` (hadron-server#6889), the same way: `team`'s own functions and values, loaded on the call.
+projNeeds.provide('stoppedAndHeld', 'team', async () => {
+  const state = await import('../../modules/team/lib/stopSignals/state.js');
+  const hosts = await import('../../modules/team/lib/agentTasks/hosts.js');
+  const hostDelivery = await import('../../modules/team/lib/agentTasks/hostDelivery.js');
+  const sessionEnd = await import('../../modules/team/lib/hostOperations/sessionEnd.js');
+  const checkPending = await import('../../modules/team/lib/tickers/checkPending.js');
+  const darkWorker = await import('../../modules/team/lib/agentTasks/darkWorker.js');
+  return Object.freeze<StoppedAndHeld>({
+    lockStopFence: state.lockStopFence, coveringSignals: state.coveringSignals, timeStoppedWorkers: state.timeStoppedWorkers,
+    liveSql: state.liveSql, pendingSessionEndSql: sessionEnd.PENDING_SESSION_END_SQL, heldWorkerSql: hostDelivery.heldWorkerSql,
+    loadLaunchable: hosts.loadLaunchable, loadPendingReasons: checkPending.loadPendingReasons, exemptPending: darkWorker.EXEMPT_PENDING,
   });
 });
 

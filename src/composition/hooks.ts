@@ -109,7 +109,7 @@ import {
   type UsageActivityRead, type WorkerResetsNeed, type WorkerTerminalNeed,
   type ActionAnswersNeed, type HostKeyUseReadsNeed, type HostKeysNeed, type PendingChecksNeed, type PostStampsNeed, type TeamHostsNeed,
 } from '../modules/platform/needs.js';
-import { appStopSignalLive, lockStopFence } from '../modules/team/lib/stopSignals/state.js';
+import { appStopSignalLive, coveringSignals, liveSql, lockStopFence, timeStoppedWorkers } from '../modules/team/lib/stopSignals/state.js';
 import { reconcileStopCoverage } from '../modules/team/lib/stopSignals/lifecycle.js';
 import { isWorkerResetting } from '../modules/team/lib/contextReset/contextReset.js';
 import { consumeGrant, failOperation, loadLiveGrant, sameHold } from '../modules/team/lib/hostOperations/launch.js';
@@ -127,17 +127,17 @@ import { askingAgentId } from '../modules/team/api/graphql/schema/resolvers.acti
 import { resolveActionAnswer } from '../modules/team/lib/actionRegister/answer.js';
 import { loadPendingReasons } from '../modules/team/lib/tickers/checkPending.js';
 import { analyticsNeeds } from '../modules/analytics/needs.js';
-import { projNeeds, type MatcherTickSteps, type StallTickSteps } from '../modules/proj/needs.js';
-import { sweepLostHosts } from '../modules/team/lib/agentTasks/hosts.js';
+import { projNeeds, type MatcherTickSteps, type StallTickSteps, type StoppedAndHeld } from '../modules/proj/needs.js';
+import { loadLaunchable, sweepLostHosts } from '../modules/team/lib/agentTasks/hosts.js';
 import { sweepExpiredStopSignals } from '../modules/team/lib/stopSignals/sweep.js';
 import { contextCapTick } from '../modules/team/lib/contextReset/capSweep.js';
 import { startDesiredWorkers } from '../modules/team/lib/desiredState/desiredStart.js';
-import { evaluateHostDelivery } from '../modules/team/lib/agentTasks/hostDelivery.js';
-import { evaluateDarkWorkers } from '../modules/team/lib/agentTasks/darkWorker.js';
+import { evaluateHostDelivery, heldWorkerSql } from '../modules/team/lib/agentTasks/hostDelivery.js';
+import { evaluateDarkWorkers, EXEMPT_PENDING } from '../modules/team/lib/agentTasks/darkWorker.js';
 import { evaluateStaleSweeps } from '../modules/team/lib/agentTasks/sweepRuns.js';
 import { evaluateTeamDark } from '../modules/team/lib/agentTasks/teamDark.js';
 import { evaluateRelaunchStuck } from '../modules/team/lib/agentTasks/relaunchStuck.js';
-import { sweepSessionEndRequests } from '../modules/team/lib/hostOperations/sessionEnd.js';
+import { PENDING_SESSION_END_SQL, sweepSessionEndRequests } from '../modules/team/lib/hostOperations/sessionEnd.js';
 import { sweepUnreportedHostOperations } from '../modules/team/lib/hostOperations/settle.js';
 import { sweepContextResets } from '../modules/team/lib/contextReset/contextReset.js';
 import { attributedRequestActivity } from '../modules/platform/lib/requestActivity.js';
@@ -356,15 +356,21 @@ const teamStallTickSteps: StallTickSteps = Object.freeze<StallTickSteps>({
   evaluateHostDelivery, evaluateDarkWorkers, evaluateStaleSweeps, evaluateTeamDark, evaluateRelaunchStuck,
   sweepSessionEndRequests, sweepUnreportedHostOperations, sweepContextResets,
 });
+/** `team`'s answers about stopped and held workers, its own functions and values as they are (`proj/needs.ts`, #6889). */
+const teamStoppedAndHeld: StoppedAndHeld = Object.freeze<StoppedAndHeld>({
+  lockStopFence, coveringSignals, timeStoppedWorkers, liveSql, pendingSessionEndSql: PENDING_SESSION_END_SQL, heldWorkerSql,
+  loadLaunchable, loadPendingReasons, exemptPending: EXEMPT_PENDING,
+});
 
 /**
- * `proj`'s two slots (`proj/needs.ts`), required: the steps of `team` that `proj`'s matcher tick and stall tick run,
- * each at its place in the pass (hadron-server#6887). The test setup fills them under the same name
- * (`test/registerHooks.ts`).
+ * `proj`'s three slots (`proj/needs.ts`), required: the steps of `team` that `proj`'s matcher tick and stall tick run,
+ * each at its place in the pass (hadron-server#6887), and `team`'s answers about stopped and held workers
+ * (hadron-server#6889). The test setup fills them under the same name (`test/registerHooks.ts`).
  */
 export function provideProjNeeds(): void {
   projNeeds.provide('matcherTickSteps', 'team', async () => teamMatcherTickSteps);
   projNeeds.provide('stallTickSteps', 'team', async () => teamStallTickSteps);
+  projNeeds.provide('stoppedAndHeld', 'team', async () => teamStoppedAndHeld);
 }
 
 provideProjNeeds();
