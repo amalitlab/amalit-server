@@ -33,13 +33,6 @@ import type { AuthContext } from '../../auth/middleware/auth.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { BATCH_READ_MAX_NODES } from '../lib/batchRead.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
-
 interface Fixture {
   admin: { id: string };
   user2: { id: string };

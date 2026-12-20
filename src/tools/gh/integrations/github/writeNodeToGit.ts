@@ -12,6 +12,7 @@ import {
 } from './nodeFrontmatter.js';
 import { buildNodeFrontmatter } from '../../../../modules/core/lib/nodeFrontmatterBuilders.js';
 import { removeLegacySidecar } from './legacySidecar.js';
+import { LegacyRootOwnsReadmeError, RepositoryOwnsReadmeError, legacyRootAheadOf, repositoryReadmeAheadOf } from './rootPages.js';
 
 export interface NodeForGit {
   id: string;
@@ -74,6 +75,8 @@ export interface NodeForGit {
     condition?: unknown;
     /** Resolution-order hook (lower fires first), DB default 0. */
     priority?: number | null;
+    /** #721: the edge's type (a scalar column, loaded with the edge). */
+    type?: string | null;
   }>;
 }
 
@@ -136,6 +139,11 @@ export function writeNodeFile(localPath: string, node: NodeForGit, memoryUrn?: s
     role: node.role,
     isRunnable: node.isRunnable,
     isPlaceholder: node.isPlaceholder,
+    // The verified authoring claim crosses the mirror on both export paths (cor:int:020:01);
+    // without it a governed node's later repository edit is refused as unattested.
+    authorshipKind: node.authorshipKind,
+    authoredByTask: node.authoredByTask,
+    authoredByRevision: node.authoredByRevision,
   }, node.outgoingEdges);
   preserveUnmanagedFrontmatter(frontmatter, mdPath);
 
@@ -196,6 +204,17 @@ export function removeNodeFile(localPath: string, loc: string, expectedNodeId: s
 }
 
 /**
+ * #7067: called before {@link removeNodeFile} when the memory's live legacy root owns the file at the loc a node left (the
+ * slug loc, so README.md). If that file still names the node that left, the legacy root is written over it, so the removal
+ * finds nothing of its own there. Nothing else owes the root's text back (a root owes no WRITE): removing the file would
+ * leave the repository without its front page until the next full push.
+ */
+export function restoreLegacyRootFile(localPath: string, legacyRoot: NodeForGit, leftNodeId: string, memoryUrn: string | undefined): void {
+  if (readNodeFileId(nodeFilePath(localPath, legacyRoot.loc, memoryUrn)) !== leftNodeId) return;
+  if (!writeNodeFile(localPath, legacyRoot, memoryUrn, false)) throw new Error('The legacy root payload cannot be written');
+}
+
+/**
  * Write a node to the appropriate git repo and branch, then push.
  * Fire-and-forget safe — errors are logged, not thrown.
  */
@@ -236,7 +255,12 @@ export async function writeNodeToGit(
       const latest = refresh ? await refresh() : ('loc' in node ? node : null);
       if (!latest) return false;
       if (!checkoutMemoryId) throw new Error('Mirror checkout omitted memory identity');
-      const child = latest.loc ? await (retryOptions.db ?? defaultDb).node.findFirst({
+      const db = retryOptions.db ?? defaultDb;
+      // #7067: thrown before any file is touched, so the attempt settles FAILED and the node's file stays owed.
+      if (await legacyRootAheadOf(db, checkoutMemoryId, memoryUrn, latest.loc)) throw new LegacyRootOwnsReadmeError(latest.id);
+      // #7069: likewise when the repository's own README.md is the root page and this API-made node was not made from it.
+      if (await repositoryReadmeAheadOf(db, localPath, checkoutMemoryId, memoryUrn, latest.loc, latest.id)) throw new RepositoryOwnsReadmeError(latest.id);
+      const child = latest.loc ? await db.node.findFirst({
         where: { memoryId: checkoutMemoryId, loc: latest.loc + ':README', deletedAt: null }, select: { id: true },
       }) : null;
       return writeNodeFile(localPath, latest, memoryUrn, child !== null);

@@ -16,7 +16,6 @@ import { resolvers, type Context } from '../../../../composition/api/graphql/sch
 
 const deleteObjectMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('../../integrations/objectstore/index.js', () => ({ deleteObject: deleteObjectMock }));
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as any;
 let org: { id: string; urn: string };

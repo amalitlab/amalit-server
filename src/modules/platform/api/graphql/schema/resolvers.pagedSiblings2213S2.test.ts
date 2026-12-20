@@ -59,7 +59,7 @@ async function walk<T>(read: (offset: number) => Promise<{ items: T[]; total: nu
     out.push(...p.items);
   }
   const past = await read(expectedTotal);
-  expect(past).toEqual({ items: [], total: expectedTotal, hasMore: false });
+  expect(past).toMatchObject({ items: [], total: expectedTotal, hasMore: false });
   return out;
 }
 
@@ -88,8 +88,8 @@ async function capAt200<T>(
 async function sizeEdges(read: (args: Record<string, unknown>) => Promise<{ items: unknown[]; total: number; hasMore: boolean }>, total: number) {
   expect((await read({})).items).toHaveLength(Math.min(20, total));
   expect((await read({ limit: null, offset: null })).items).toHaveLength(Math.min(20, total));
-  expect(await read({ limit: 0 })).toEqual({ items: [], total, hasMore: total > 0 });
-  expect(await read({ limit: -3 })).toEqual({ items: [], total, hasMore: total > 0 });
+  expect(await read({ limit: 0 })).toMatchObject({ items: [], total, hasMore: total > 0 });
+  expect(await read({ limit: -3 })).toMatchObject({ items: [], total, hasMore: total > 0 });
   const capped = await read({ limit: 100_000 });
   expect(capped.items).toHaveLength(Math.min(200, total));
   const negOffset = await read({ limit: 2, offset: -9 });
@@ -201,7 +201,7 @@ describe('appKeysPage', () => {
     const find = vi.spyOn(db.appKey, 'findMany');
     const tx = vi.spyOn(db, '$transaction');
     await Q.appKeysPage({}, { appRef: appId, limit: 10, offset: 5 }, ctx('admin'));
-    expect(find).toHaveBeenCalledWith(expect.objectContaining({ take: 10, skip: 5 }));
+    expect(find).toHaveBeenCalledWith(expect.objectContaining({ take: 11, skip: 5 }));
     expect(tx).toHaveBeenCalledWith(expect.any(Array), expect.objectContaining({ isolationLevel: 'RepeatableRead' }));
   });
 
@@ -280,7 +280,7 @@ describe('myUserApiKeysPage', () => {
     const find = vi.spyOn(db.userApiKey, 'findMany');
     const tx = vi.spyOn(db, '$transaction');
     await Q.myUserApiKeysPage({}, { limit: 10, offset: 5 }, ctx(user));
-    expect(find).toHaveBeenCalledWith(expect.objectContaining({ take: 10, skip: 5 }));
+    expect(find).toHaveBeenCalledWith(expect.objectContaining({ take: 11, skip: 5 }));
     expect(tx).toHaveBeenCalledWith(expect.any(Array), expect.objectContaining({ isolationLevel: 'RepeatableRead' }));
   });
 

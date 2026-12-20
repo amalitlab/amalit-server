@@ -10,7 +10,7 @@ Refer to the [README.md](./README.md) for setup and how to run it locally.
 
 - `src/modules/<name>/` holds the source, one folder per module (`auth`, `core`, `specs`, `platform`, `proj`, `team`,
   `chatbot`, `analytics`, `fed`, `billing`), each with `api/graphql/`, `mcp/`, `lib/`, `jobs/`, `test/`;
-  `scripts/modules/map.tsv` says which module a file belongs to.
+  a file's path says which module it belongs to.
 - `src/composition/` wires them into one server (`server.ts`, `api/graphql/schema/typeDefs.ts`, `mcp/server.ts`).
 - `src/shared/` holds code every module may use, and the test harness.
 - `prisma/` holds the schema, the migrations and the raw SQL Prisma can't express; `scripts/` holds dev, CI and E2E
@@ -30,8 +30,8 @@ The source is split into modules (#6153). The rules, the tools and what to do wh
   `scripts/modules/boundary-baseline.tsv` to let a new tie pass: move the code or ask through a slot instead. A rise
   that is right is a hand edit with its reason in the pull request, for the reviewers to judge (README, "The boundary
   check"). When a count fell, lower it in the same pull request (`node scripts/modules/check-boundaries.mjs --lower`).
-- **Rows travel with files.** A new or moved file has its row in `scripts/modules/map.tsv`, a new Prisma model its
-  owner in `scripts/modules/table-owners.tsv`. No check enforces these: `pnpm modules:report` lists what is missing.
+- **A new table has an owner.** A new Prisma model has its row in `scripts/modules/table-owners.tsv`; `modules:check`
+  stops on a model with no owner.
 - **Tests** sit in the folder of the highest module they need and do not `vi.mock` another module's file.
 - **A stand-alone entry point** (a script, a seed, a hand-run job) that uses the shared database client starts with a
   static `import '<path>/src/composition/hooks.js';`. `pnpm modules:slots` names one that does not.
@@ -47,7 +47,7 @@ conventions baked into several places). Relevant memories:
 
 - `hrn:mem:hadronmemory.com:dev` — findings, conventions, ops, tasks (the routing index)
 - `hrn:mem:hadronmemory.com:hadron-server` — newer server findings/conventions
-- `hrn:mem:hadronmemory.com:specs` — product specs (loc-as-citation; `hadron spec …`)
+- `hrn:mem:hadronmemory.com:specs` — product specs (loc-as-citation; `amalit spec …`)
 - `hrn:mem:hadronmemory.com:hadron-portal` — portal-specific info
 
 (1) **Before you read the code for a change or draft its plan, check Hadron for the area you'll touch.**
@@ -68,7 +68,7 @@ node that turned out to be wrong — capture, fix, or delete it immediately via
 `hadron_create_node` / `hadron_update_node` (don't batch to end-of-session; context decays).
 
 (4) The **Hadron CLI is a superset of the MCP tools** — use it as needed, e.g.
-`hadron node get hrn:node:hadronmemory.com:dev:preflight`, `hadron spec ls -m hadronmemory.com:specs`.
+`amalit node get hrn:node:hadronmemory.com:dev:preflight`, `amalit spec ls -m hadronmemory.com:specs`.
 (A **bare** v2 node URN is ambiguous to the CLI — keep the `hrn:node:` prefix, or pass
 `-m <org:memory>` with a bare loc.)
 When referring a human to a node, link `https://hadronmemory.com/app/u/<URN>`.
@@ -179,7 +179,7 @@ personal-memory isolation). It prints each App's raw `hdr_app_…` key at the en
   `prisma/*.sql`, applied by `post-push.sql`.
 - **Migrations**: `prisma/migrations/<YYYYMMDDHHMMSS>_<name>/migration.sql`, hand-edited where Prisma can't express it,
   with a hand-typed timestamp prefix.
-- **Specs**: the platform law corpus `hrn:mem:hadronmemory.com:specs` (`hadron spec get <citation>`). The old Spec Kit
+- **Specs**: the platform law corpus `hrn:mem:hadronmemory.com:specs` (`amalit spec get <citation>`). The old Spec Kit
   trees and the server constitution were retired on 2026-09-22; code comments citing them are history, not law.
   `no-agent-specific-code` exemptions: `.github/no-agent-specific-exemptions.txt`.
 

@@ -16,16 +16,14 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
-import { formatGraphQLError } from '../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../core/api/graphql/formatError.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { drainNodeUsage } from '../../analytics/lib/usageRecorder.js';
+import { drainNodeUsage } from '../../../shared/lib/pendingUsageWrites.js';
 import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
 

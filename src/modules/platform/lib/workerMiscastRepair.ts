@@ -2,7 +2,7 @@
 import { decryptJson } from '../../../shared/lib/crypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
 import { Prisma } from '../../../generated/prisma/index.js';
-import { SELF_BOOKKEEPING_EVENT_TYPES, STAFFING_EVENT_TYPES } from '../../proj/lib/agentTasks/events.js';
+import { SELF_BOOKKEEPING_EVENT_TYPES, STAFFING_EVENT_TYPES } from './agentTasks/events.js';
 
 type Reader = Pick<Prisma.TransactionClient, '$queryRaw' | 'session' | 'node' | 'asset'>;
 const quoted = (name: string) => Prisma.raw(`"${name.replaceAll('"', '""')}"`);
@@ -23,11 +23,16 @@ const JSON_REFERENCES = [
  * not change what `deleteWorker` admits (gate: admission unchanged). Two shapes are exempt: the cast / retirement
  * events about THIS worker (it is their subject), and any staffing event THIS worker performed (it is the actor).
  * Written null-safe: a NULL subject must not turn the exclusion into NULL and drop the row from the census.
+ * #4312: a third shape, the `worker.reports-to` event the cast records for its own reporting choice (`setBy: 'cast'`, subject
+ * THIS worker), and the one retirement records when it clears that line (`setBy: 'retirement'`, subject THIS worker; retirement's
+ * acts are bookkeeping, #3959). The same event set by a holder, a manager or the worker itself (any other `setBy`, or none) is a later act and
+ * counts; the `COALESCE` keeps a missing `setBy` from turning the predicate NULL, which would drop the row from the census (fail-open).
  * Everything else still counts, including a worker named inside another event's payload.
  */
 const selfBookkeeping = (workerId: string) => Prisma.sql`(
   (type IN (${Prisma.join([...SELF_BOOKKEEPING_EVENT_TYPES])}) AND subject_worker_id IS NOT DISTINCT FROM ${workerId})
-  OR (type IN (${Prisma.join([...STAFFING_EVENT_TYPES])}) AND actor_worker_id IS NOT DISTINCT FROM ${workerId}))`;
+  OR (type IN (${Prisma.join([...STAFFING_EVENT_TYPES])}) AND actor_worker_id IS NOT DISTINCT FROM ${workerId})
+  OR (type = 'worker.reports-to' AND subject_worker_id IS NOT DISTINCT FROM ${workerId} AND COALESCE(payload ->> 'setBy', '') IN ('cast', 'retirement')))`;
 
 /**
  * #4809: ONE pass over the column for every identity. The path walks each row's document once and tests every string
@@ -90,6 +95,23 @@ async function encryptedHistoryMayReference(db: Reader, worker: { id: string }, 
       JOIN nodes n ON n.id = r.node_id
     WHERE r.data ? '__enc' AND r.created_at >= ${since}::timestamp`);
   const identities = new Set([worker.id, ...sessionIds]);
+  // QNY A (#6744): session rows are read first by census. Person erasure deletes its sessions and tombstones the User
+  // in one transaction (erasePersonData.ts:94, deleteUser.ts:381). A tombstone anywhere on the platform since this cast
+  // makes absence of a session inconclusive. The five-minute margin assumes server and database clocks differ by less
+  // than that; an observed tombstone, session, or missing worker fails closed.
+  let canSkipUnreadable: boolean | undefined;
+  const neverStarted = async () => {
+    if (sessionIds.length) return false;
+    if (canSkipUnreadable !== undefined) return canSkipUnreadable;
+    await arm();
+    // Compare the two database timestamps directly. Casting a JavaScript Date parameter to timestamp uses the
+    // connection timezone and can shift the cutoff (and admit a worker after an erasure).
+    const [{ present, erased }] = await db.$queryRaw<Array<{ present: boolean; erased: boolean }>>`
+      SELECT EXISTS (SELECT 1 FROM workers WHERE id = ${worker.id}) AS present,
+        EXISTS (SELECT 1 FROM users u JOIN workers w ON w.id = ${worker.id}
+          WHERE u.deleted_at >= w.created_at - INTERVAL '5 minutes') AS erased`;
+    return canSkipUnreadable = present && !erased;
+  };
   const contains = (value: unknown): boolean => {
     if (typeof value === 'string') return identities.has(value);
     if (Array.isArray(value)) return value.some(contains);
@@ -98,9 +120,16 @@ async function encryptedHistoryMayReference(db: Reader, worker: { id: string }, 
   for (const row of rows) {
     const ciphertext = (row.data as { __enc?: unknown } | null)?.__enc;
     const key = sessionKeyCache.getByMemoryId(row.memoryId);
-    if (!key || typeof ciphertext !== 'string' || ciphertext.length === 0) return true;
-    try { const decoded = decryptJson(ciphertext, key); if (decoded === null || contains(decoded)) return true; }
-    catch { return true; } // cannot establish never-used from unreadable history
+    if (!key || typeof ciphertext !== 'string' || ciphertext.length === 0) {
+      if (!(await neverStarted())) return true;
+      continue;
+    }
+    let decoded: unknown;
+    try { decoded = decryptJson(ciphertext, key); }
+    catch { decoded = null; }
+    if (decoded === null) {
+      if (!(await neverStarted())) return true;
+    } else if (contains(decoded)) return true;
   }
   return false;
 }
@@ -178,6 +207,8 @@ async function census(db: Reader, worker: { id: string; memoryId: string | null;
   const pristine = await removableGeneratedTickerIds(db, worker.id);
   for (const ref of workerReferenceInventory) {
     if (ref.model === 'Session') continue; // empty ended bindings are disposable
+    // #1077: the names a worker has had are the casting's own record, deleted with it (the FK cascades), never use of it.
+    if (ref.model === 'WorkerName') continue;
     // #3690 (cor:acl:140:03, ruling 0255 item 3): HOLDING a grant is not use of the worker; a holder that goes ends its grant, so the
     // delete is not refused for it (the AFTER DELETE trigger stamps the departure). ONLY the holder column: the requester
     // (`requested_by_worker_id`) and the events' worker still count, and a worker that asked for or used a grant is retired instead.
@@ -194,12 +225,20 @@ async function census(db: Reader, worker: { id: string; memoryId: string | null;
       : ref.table === 'tickers' ? Prisma.sql` AND id NOT IN (${Prisma.join(pristine)})`
       : ref.table === 'ticker_subscriptions' ? Prisma.sql` AND ticker_id NOT IN (${Prisma.join(pristine)})`
       : Prisma.empty;
+    // #4312: the channel position the cast seeds at the channel's head (`initializeCastChannelHeads`) is the cast's own
+    // bookkeeping while (a) the worker never checked it through its own session (`last_checked_at` is written only by
+    // `stampChannelCheck`) and (b) it was last written within seconds of the casting (10 s: the cast transaction): `advanceReadState` raises a worker's
+    // position without stamping a check, and such a later write is not the cast's. The FK cascades the row with the worker.
+    // The clause names the rows that STILL COUNT: a checked position, or one written after the casting window.
+    const countedPosition = ref.table === 'channel_read_states'
+      ? Prisma.sql` AND (last_checked_at IS NOT NULL OR updated_at > (SELECT w.created_at + INTERVAL '10 seconds' FROM workers w WHERE w.id = ${worker.id}))`
+      : Prisma.empty;
     // #2766: the staffing acts' own events are bookkeeping, not use (see `selfBookkeeping`).
     const skipEvents = ref.table === 'agent_team_events'
       ? Prisma.sql` AND NOT (${selfBookkeeping(worker.id)})` : Prisma.empty;
     await arm();
     const rows = await db.$queryRaw<Array<{ present: boolean }>>(Prisma.sql`
-      SELECT EXISTS (SELECT 1 FROM ${quoted(ref.table)} WHERE ${quoted(ref.column)} = ${worker.id}${skip}${skipEvents}${ownBind}) AS present`);
+      SELECT EXISTS (SELECT 1 FROM ${quoted(ref.table)} WHERE ${quoted(ref.column)} = ${worker.id}${skip}${skipEvents}${ownBind}${countedPosition}) AS present`);
     if (rows[0].present) return true;
   }
   if (sessionIds.length) {

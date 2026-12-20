@@ -34,6 +34,7 @@ import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js
 import { managesApp, platformAdminManagesPersonalApp, OWNER_MEMBER_OF_LIVE_APP_OWNER } from './appManagement.js';
 import { participantAppWhere } from './appParticipation.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
+import type { MembershipReads } from '../../../auth/lib/auth/liveMemberships.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { isInstallMemoryRow } from '../../../core/lib/auth/installMemoryRow.js';
 
@@ -45,6 +46,8 @@ export type InstallPrincipal = {
   /** A pure App key bound to a session: confined to its session reach, never an install memory. */
   appId?: string | null;
   sessionId?: string | null;
+  /** #7053: set only while a GraphQL query operation executes (`liveMemberships.ts`). */
+  membershipReadsCache?: MembershipReads;
 };
 
 export type InstallAudience = {
@@ -147,12 +150,15 @@ async function participantAppIds(
 export async function readableInstallMemoryIds(
   db: PrismaClient,
   principal: InstallPrincipal,
+  /** #7109: judge only these memories. */
+  onlyIds?: readonly string[],
 ): Promise<string[]> {
   if (!principal.userId || isRunPrincipal(principal)) return [];
   const where = await participantAppWhere(db, principal, { includeMemberships: true });
   if (!where) return [];
   const rows = await db.memory.findMany({
     where: {
+      ...(onlyIds ? { id: { in: [...onlyIds] } } : {}),
       class: 'system', deletedAt: null, isInstallMemory: true, appId: { not: null },
       app: { is: where },
     },

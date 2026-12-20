@@ -26,8 +26,6 @@ import { Client as PgClient } from 'pg';
 import { evaluateStalls, loadStallInputs, raiseStallAlarm, stallCandidates, STALL_EVENT_TYPE, STALL_WINDOW_DEFAULTS } from './stall.js';
 import { taskStallTick } from '../../jobs/taskStallEvaluator.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 const M = resolvers.Mutation as any;
 const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
 const at = (hhmm: string): Date => new Date(`2026-10-09T${hhmm}:00Z`);
@@ -375,7 +373,10 @@ describe('#4273 — acceptance 4(c) on the WHOLE tick: session rows read do not 
   it('#4285: a reader still connected when the window opens makes the measurement refuse, never count its rows silently', async () => {
     for (let i = 0; i < 4; i++) await pending('10:00', i % 2 ? anne : liam);
     await endedSessions(1, 400);
-    const lingering = new PgClient({ connectionString: process.env.DATABASE_URL!, application_name: 'lingering-reader' });
+    // #6697: the worker URL carries an application_name tag, and a URL's wins over the option: strip it.
+    const lingeringUrl = new URL(process.env.DATABASE_URL!);
+    lingeringUrl.searchParams.delete('application_name');
+    const lingering = new PgClient({ connectionString: lingeringUrl.toString(), application_name: 'lingering-reader' });
     await lingering.connect();
     try {
       await lingering.query('SELECT count(*) FROM sessions'); // its counters publish only on its idle timer or its exit

@@ -6,7 +6,11 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { encryptToken } from '../../../../../shared/lib/tokenCrypto.js';
 import { parsePolicyLink } from '@hadron-memory/access-control';
 import { resolveOrgRef } from '../../../lib/entityRef/orgRef.js';
-import { resolveUserRef } from '../../../lib/entityRef/userRef.js';
+import { resolveUserRef, resolveUserRefOrEmail } from '../../../lib/entityRef/userRef.js';
+import { requirePersonAsThemselves } from '../../../lib/auth/personAsThemselves.js';
+import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
+import { AmbiguousUserRefError, UserNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
+import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 import {
   normalizeHandle,
   normalizeHandleOrNull,
@@ -14,10 +18,12 @@ import {
 } from '../../../lib/userHandle.js';
 import { runOwnerRootRenamed } from '../../../lib/hooks/ownerRoot.js';
 import { mergeUsers } from '../../../controller/operations/mergeUsers.js';
+import { isEmailSenderConfigured, sendContactFormMessage } from '../../../auth/email.js';
 import { beginUserMergeConsent, approveUserMergeConsent } from '../../../lib/userMergeConsent.js';
 import {
   deleteUserAccount,
   SoleOrgOwnerError,
+  soleOrgOwnerScan,
 } from '../../../controller/operations/deleteUser.js';
 import { logOwnerLimitChanges, type OwnerLimitChange } from '../../../lib/ownerLimits/changes.js';
 import { runAfterCommit } from '../../../lib/runAfterCommit.js';
@@ -37,6 +43,7 @@ import {
 } from '../../../../../generated/prisma/index.js';
 import type { AuthRequest } from '../../../lib/auth/authRequest.js';
 import { isPlatformAdmin, requireRole } from '../../../lib/auth/platformRole.js';
+import { orgRoleAtLeast } from '../../../lib/auth/orgRole.js';
 import { requireOrgRole } from '../../../lib/auth/requireOrgRole.js';
 import { resolveRequiredOrgRef, resolveRequiredUserRef } from './refArgs.js';
 import { ORG_OWN_INCLUDE } from './orgInclude.js';
@@ -50,10 +57,76 @@ import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 import { assertInviteLimits, inviteExpiresAt, inviteMaxActivations } from '../../../lib/invitationLimits.js';
 import { authNeeds } from '../../../needs.js';
+import {
+  actConfirmationEnabled,
+  confirmActOrStage,
+  deliverConfirmationRefusal,
+  type ConfirmationContext,
+} from '../../../lib/actConfirmation/requests.js';
+
+/** The sole-owner block as the API answers it: every organization that needs another owner first, in one answer. */
+function soleOrgOwnerRefusal(error: SoleOrgOwnerError): GraphQLError {
+  return new GraphQLError(error.message, {
+    extensions: { code: 'SOLE_ORG_OWNER', organizations: error.organizations.map((o) => ({ id: o.id, name: o.name })) },
+  });
+}
+
+/**
+ * #2822 (QIG = A): the `organizations.urn` unique is a second holder of an org root besides the principal pool: an org
+ * that never got a principal still holds its root here. Its violation is the same fact as the pool's, "that name is
+ * held", so it maps to the same `RootNameTakenError` and so the same `CONFLICT`, byte for byte, whoever holds it.
+ */
+const ORG_URN_TARGETS = ['urn', 'organizations_urn_key'] as const;
+function rethrowOrgUrnTaken(err: unknown, urn: string): never {
+  if (isUniqueViolationOn(err, ORG_URN_TARGETS)) throw new RootNameTakenError(urn);
+  throw err;
+}
 
 /** #2871: expected org-member refusals are typed so the boundary does not mask them. */
 const orgMemberRefusal = (code: 'CONFLICT' | 'NOT_FOUND', message: string) =>
   new GraphQLError(message, { extensions: { code } });
+
+/**
+ * #6857: does `userRef` name the caller? A ref that names nobody, or no one person, is "not me", so that the role gate
+ * answers it: a caller below ADMIN learns nothing about which users exist. Any other failure is thrown.
+ */
+async function namesCaller(db: AuthRequest['db'], userRef: string, userId: string): Promise<boolean> {
+  try {
+    return (await resolveUserRefOrEmail(db, userRef.trim())).id === userId;
+  } catch (e) {
+    if (e instanceof UserNotFoundError || e instanceof AmbiguousUserRefError || e instanceof UrnNotQualifiedError) return false;
+    throw e;
+  }
+}
+
+/**
+ * #6857 (hrn:node:hadronmemory.com:specs:cor:dmo:040:03, "Who may leave", QAW A; question QPE A): may this caller end
+ * their OWN membership whatever their role? Only a person acting as themselves who holds a live membership. A worker
+ * session, an impersonation, an App run, a refused or ambiguous binding and a principal with no user do not, and
+ * neither does a non-member or an ex-member: each is judged by the role gate, as before. The last-owner guard is the
+ * write's, not this gate's.
+ */
+async function mayLeaveOnOwn(ctx: AuthRequest, orgId: string): Promise<boolean> {
+  const notInPerson = new Error('not a person acting as themselves');
+  let userId: string;
+  try {
+    userId = await requirePersonAsThemselves(ctx, () => notInPerson);
+  } catch (e) {
+    if (e === notInPerson) return false;
+    throw e;
+  }
+  const live = await ctx.db.orgMember.findFirst({
+    where: { organizationId: orgId, userId, ...LIVE_ORG_MEMBERSHIP },
+    select: { id: true },
+  });
+  return live !== null;
+}
+
+/** The gate of `removeOrgMember`, asked before the transaction and again inside it. `self` is the caller's own id when the ref names them. */
+async function requireRemovalStanding(ctx: AuthRequest, orgId: string, self: string | null): Promise<void> {
+  if (self && (await mayLeaveOnOwn(ctx, orgId))) return;
+  await requireOrgRole(ctx, orgId, 'ADMIN');
+}
 
 /** #2867: acceptInvitation's typed refusals, so the boundary does not mask them. */
 const invitationNotFound = () =>
@@ -167,10 +240,14 @@ export const orgMutations = {
           // Read under the FOR UPDATE afterLock took, so `before` is the row this write replaces.
           const prior = await tx.user.findUnique({ where: { id: userId }, select: { roles: true } });
           const updated = await tx.user.update({ where: { id: userId }, data: { roles: unique } });
+          // #1880 S2b: a platform role taken away can end what the person held through it, in any organization. No outside
+          // client: this transaction is READ COMMITTED (set below), so it has no snapshot to compare and needs no second connection.
+          if (prior?.roles.some((role) => !unique.includes(role))) await authNeeds.use('personAccessReduced')(tx, null, userId, null);
           return { user: updated, before: prior?.roles ?? [] };
         },
         {
           lockMode: 'exclusive',
+          isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
           afterLock: async (tx) => {
             // The actor's role was already read under FOR SHARE. Upgrade only
             // the target row: upgrading a shared actor row in two unrelated
@@ -289,17 +366,39 @@ export const orgMutations = {
         }
         auditReason = trimmed;
       }
-      try {
-        await deleteUserAccount(ctx.db, { targetUserId, actorUserId: ctx.userId, reason: auditReason });
-      } catch (error) {
-        if (error instanceof SoleOrgOwnerError) {
-          throw new GraphQLError(error.message, {
-            extensions: {
-              code: 'SOLE_ORG_OWNER',
-              organizations: error.organizations.map((o) => ({ id: o.id, name: o.name })),
-            },
+      // #6560 (hrn:node:hadronmemory.com:specs:cor:aut:040, QJR = A): the deletion needs the acting person's passkey
+      // confirmation. Judged after every refusal above; the call stages a request and answers with its link, and the
+      // completion runs this door again, consuming the confirmation inside the deletion transaction.
+      const terms = { door: 'deleteUser', targetUserId, reason: auditReason ?? null };
+      const cctx = ctx as AuthRequest & ConfirmationContext;
+      if (actConfirmationEnabled() && !cctx.actConfirmation) {
+        const actorId = ctx.userId;
+        const staged = await withAuthorizedTx(ctx, [{ kind: 'user', id: targetUserId }],
+          async (txCtx) => { if (txCtx.userId !== actorId) throw forbidden(); },
+          async (tx, txCtx) => {
+            // #7225: the sole-owner block is told before any passkey prompt; the deletion judges it again under its locks.
+            // Advisory (#7240): this scan runs without the deletion's locks (the target's memberships and their
+            // organizations, `runDeletionTxn`), so a membership may change after it; the completion re-runs the deletion,
+            // which judges the block again under those locks and refuses SOLE_ORG_OWNER if it appeared since.
+            // By design, a caller that is not a person as themselves but may delete this account (an App key, a worker
+            // session, a run) is answered SOLE_ORG_OWNER here before confirmActOrStage refuses it
+            // PASSKEY_CONFIRMATION_REQUIRED: the gate's off answer is the same refusal, so nothing new is disclosed.
+            const { blockers } = await soleOrgOwnerScan(tx, targetUserId);
+            if (blockers.length > 0) throw soleOrgOwnerRefusal(new SoleOrgOwnerError(blockers));
+            return confirmActOrStage(tx, txCtx, 'ACCOUNT_DELETE', terms);
           });
-        }
+        // With the gate on and no completion in the context, staging always refuses. Anything else fails closed: this
+        // branch never reaches the deletion below (#7225 BLIND P2-3).
+        throw staged instanceof GraphQLError ? staged
+          : new GraphQLError('The deletion could not be staged for confirmation.', { extensions: { code: 'INTERNAL_SERVER_ERROR' } });
+      }
+      try {
+        await deleteUserAccount(ctx.db, {
+          targetUserId, actorUserId: ctx.userId, reason: auditReason,
+          ...(cctx.actConfirmation ? { confirm: async (tx: Prisma.TransactionClient) => { await confirmActOrStage(tx, cctx, 'ACCOUNT_DELETE', terms); } } : {}),
+        });
+      } catch (error) {
+        if (error instanceof SoleOrgOwnerError) throw soleOrgOwnerRefusal(error);
         throw error;
       }
       return true;
@@ -322,14 +421,16 @@ export const orgMutations = {
       const org = await ctx.db
         .$transaction(async (tx) => {
           const principal = await mintPrincipal(tx, { kind: 'org', name: urn });
-          const created = await tx.organization.create({
-            data: {
-              name,
-              urn,
-              principalId: principal.id,
-              createdBy: ctx.userId ?? ctx.clientId ?? null,
-            },
-          });
+          const created = await tx.organization
+            .create({
+              data: {
+                name,
+                urn,
+                principalId: principal.id,
+                createdBy: ctx.userId ?? ctx.clientId ?? null,
+              },
+            })
+            .catch((err: unknown) => rethrowOrgUrnTaken(err, urn));
           if (ctx.userId) {
             await tx.orgMember.create({
               data: { organizationId: created.id, userId: ctx.userId, role: 'OWNER', canInvite: true, createdBy: ctx.userId },
@@ -418,11 +519,13 @@ export const orgMutations = {
             if (locked?.principal_id) await releasePrincipal(tx, locked.principal_id);
             updateData = { ...data, principalId: principal.id };
           }
-          const updated = await tx.organization.update({
-            where: { id: resolvedId },
-            data: updateData,
-            include: ORG_OWN_INCLUDE,
-          });
+          const updated = await tx.organization
+            .update({
+              where: { id: resolvedId },
+              data: updateData,
+              include: ORG_OWN_INCLUDE,
+            })
+            .catch((err: unknown) => (renaming ? rethrowOrgUrnTaken(err, urn) : Promise.reject(err)));
           if (renaming) {
             // The organization's own alias (#1079) and the cascade over its memories, Agents and Apps are recorded by
             // the hook's handlers, in this transaction; with none registered the hook refuses and the rename rolls back.
@@ -547,6 +650,16 @@ export const orgMutations = {
           assertInviteLimits({ expiresInDays, maxActivations });
           // #5012: BILLING is a platform role, never an invitation's (judged after the gate, before the write).
           refuseBillingMemberRole(memberRole);
+          // #6560 (hrn:node:hadronmemory.com:specs:cor:aut:040): an OWNER offer needs the sender's passkey confirmation,
+          // given when the invitation is created. Judged last, before the write; the completed page shows the slug once.
+          if (memberRole === 'OWNER') {
+            const staged = await confirmActOrStage(tx, txCtx, 'OWNER_GRANT', {
+              door: 'createUserInvitation', organizationId: resolvedOrgId, memberRole: 'OWNER',
+              name: name ?? null, email: email ?? null, githubUsername: githubUsername ?? null,
+              maxActivations: maxActivations ?? null, expiresInDays: expiresInDays ?? null,
+            });
+            if (staged) return staged;
+          }
           return tx.userInvitation.create({
             data: {
               id: generateId(),
@@ -565,7 +678,8 @@ export const orgMutations = {
           });
         },
       );
-      return { ...invite, activationCount: invite.activations.length };
+      const created = deliverConfirmationRefusal(invite);
+      return { ...created, activationCount: created.activations.length };
     },
 
     inviteUser: async (
@@ -725,7 +839,7 @@ export const orgMutations = {
       const resolvedOrgId = await resolveRequiredOrgRef(ctx.db, orgRef);
       await requireOrgRole(ctx, resolvedOrgId, 'ADMIN');
       const resolvedUserId = await resolveRequiredUserRef(ctx.db, userRef);
-      return withAuthorizedTx(
+      return deliverConfirmationRefusal(await withAuthorizedTx(
         ctx,
         [{ kind: 'org', id: resolvedOrgId }, { kind: 'user', id: resolvedUserId }],
         (txCtx) => requireOrgRole(txCtx, resolvedOrgId, 'ADMIN'),
@@ -742,6 +856,14 @@ export const orgMutations = {
           });
           if (existing && !existing.deletedAt) {
             throw orgMemberRefusal('CONFLICT', 'User is already a member of this organization');
+          }
+          // #6560 (hrn:node:hadronmemory.com:specs:cor:aut:040): giving the OWNER role needs the acting person's passkey
+          // confirmation. Judged after every refusal above, before the write.
+          if (role === 'OWNER') {
+            const staged = await confirmActOrStage(tx, txCtx, 'OWNER_GRANT', {
+              door: 'addOrgMember', organizationId: resolvedOrgId, userId: resolvedUserId, role: 'OWNER',
+            });
+            if (staged) return staged;
           }
           if (existing) {
             return tx.orgMember.update({
@@ -765,7 +887,7 @@ export const orgMutations = {
         { afterLock: async (tx) => {
           await tx.$queryRaw`SELECT id FROM org_members WHERE organization_id = ${resolvedOrgId} AND user_id = ${resolvedUserId} FOR UPDATE`;
         } },
-      );
+      ));
     },
 
     updateOrgMember: async (
@@ -793,7 +915,7 @@ export const orgMutations = {
       // Postgres aborts one side and the retry re-decides on the winner's
       // committed state (conventions:count-then-act-serializable-txn).
       let existingRole: Role | null = null;
-      return retryOnSerializationFailure(() => withAuthorizedTx(
+      return deliverConfirmationRefusal(await retryOnSerializationFailure(() => withAuthorizedTx(
         ctx,
         [{ kind: 'org', id: resolvedOrgId }, { kind: 'user', id: resolvedUserId }],
         (txCtx) => requireOrgRole(txCtx, resolvedOrgId, 'ADMIN'),
@@ -807,6 +929,15 @@ export const orgMutations = {
         // runs before this write: a caller revoked before or while queued must
         // get FORBIDDEN (or 40001), never learn the target is absent (#2871).
         if (!existingRole) throw orgMemberRefusal('NOT_FOUND', 'User is not a member of this organization');
+        // #6560 (hrn:node:hadronmemory.com:specs:cor:aut:040): giving the OWNER role to someone who is not one needs the
+        // acting person's passkey confirmation. Judged after the gates and the typed miss, before any write; the role the
+        // member had is part of the terms, so a change of it before completion makes the request stale.
+        if (role === 'OWNER' && existingRole !== 'OWNER') {
+          const staged = await confirmActOrStage(tx, txCtx, 'OWNER_GRANT', {
+            door: 'updateOrgMember', organizationId: resolvedOrgId, userId: resolvedUserId, role: 'OWNER', fromRole: existingRole,
+          });
+          if (staged) return staged;
+        }
         // Demoting the last LIVE owner would leave the org unmanageable — same
         // invariant removeOrgMember enforces (PR-480 Gemini review; the gap
         // predates the lifecycle change but this is its home).
@@ -825,11 +956,14 @@ export const orgMutations = {
             tx, resolvedOrgId, resolvedUserId, ctx.userId ?? ctx.clientId ?? null,
           );
         }
-        return tx.orgMember.update({
+        const updated = await tx.orgMember.update({
           where: { organizationId_userId: { organizationId: resolvedOrgId, userId: resolvedUserId } },
           data: { role: role as Role },
           include: { user: true },
         });
+        // #1880 S2b: asked unless the new role covers the old one. BILLING has no rank to compare with, so it is asked.
+        if (existingRole === 'BILLING' || !orgRoleAtLeast(role, existingRole)) await authNeeds.use('personAccessReduced')(tx, ctx.db, resolvedUserId, resolvedOrgId);
+        return updated;
         },
         {
           afterLock: async (tx) => {
@@ -856,7 +990,7 @@ export const orgMutations = {
           lockMode: 'exclusive',
           isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
         },
-      ));
+      )));
     },
 
     removeOrgMember: async (
@@ -872,14 +1006,17 @@ export const orgMutations = {
     ) => {
       // #764: orgRef/userRef accept id / URN / (org) handle / (user) email.
       const resolvedOrgId = await resolveRequiredOrgRef(ctx.db, orgRef);
-      await requireOrgRole(ctx, resolvedOrgId, 'ADMIN');
-      const resolvedUserId = await resolveRequiredUserRef(ctx.db, userRef);
+      // #6857: ending one's own membership needs no role; removing anyone else needs ADMIN. When the ref names the
+      // caller, the target IS the caller's id, never a second read of the ref.
+      const self = ctx.userId && (await namesCaller(ctx.db, userRef, ctx.userId)) ? ctx.userId : null;
+      await requireRemovalStanding(ctx, resolvedOrgId, self);
+      const resolvedUserId = self ?? (await resolveRequiredUserRef(ctx.db, userRef));
       // #1544: one SERIALIZABLE transaction for the read, the last-owner count
       // and the revocation, for the reason updateOrgMember gives above.
       await retryOnSerializationFailure(() => withAuthorizedTx(
         ctx,
         [{ kind: 'org', id: resolvedOrgId }, { kind: 'user', id: resolvedUserId }],
-        (txCtx) => requireOrgRole(txCtx, resolvedOrgId, 'ADMIN'),
+        (txCtx) => requireRemovalStanding(txCtx, resolvedOrgId, self),
         async (tx, txCtx) => {
         const member = await tx.orgMember.findUnique({
           where: { organizationId_userId: { organizationId: resolvedOrgId, userId: resolvedUserId } },
@@ -917,13 +1054,15 @@ export const orgMutations = {
         await revokeOrgInvitationsByIssuer(
           tx, resolvedOrgId, resolvedUserId, ctx.userId ?? ctx.clientId ?? null,
         );
+        // #1880 S2b: before the grants, whose row locks are this transaction's last.
+        await authNeeds.use('personAccessReduced')(tx, ctx.db, resolvedUserId, resolvedOrgId);
         // #4171 (Holger ruling A, epic #1975): leaving the organization ends the person's grants in this organization's Apps, in
         // this transaction, AFTER the membership soft delete (the SQL guard admits the stamp only on proof the person is no longer
         // a live member). Not in the already-removed early return above; a rejoin revives nothing.
-        // #4180: the cause tells leaving (the person removed themselves) from being removed by an administrator. This door is
-        // ADMIN-gated, so `left` (recorded ORG_LEFT) here means an administrator removing their own membership (a non-admin has
-        // no leave door yet). The comparison is on ctx.userId, the acting person: a worker session acts as its holder, so a
-        // holder removing themselves through their worker is `left`; an App-key caller has no userId and is always `removed`
+        // #4180: the cause tells leaving (the person removed themselves) from being removed by an administrator: `left`
+        // (recorded ORG_LEFT) is any member leaving (#6857) or an administrator removing their own membership. The comparison
+        // is on ctx.userId, the acting person: a worker session acts as its holder, so an ADMIN holder removing themselves
+        // through their worker is `left`; an App-key caller has no userId and is always `removed`
         // (recorded ORG_REMOVED). #6153: the grants are `platform`'s, so the door asks through `auth`'s register (`needs.ts`).
         await authNeeds.use('endDepartedMemberGrants')(tx, resolvedOrgId, resolvedUserId, ctx.userId === resolvedUserId ? 'left' : 'removed');
         },
@@ -967,23 +1106,10 @@ export const orgMutations = {
       _: unknown,
       { name, email, message }: { name: string; email: string; message: string },
     ) => {
-      const apiKey = process.env.RESEND_API_KEY;
-      if (!apiKey) throw new Error('Email service not configured');
-      const contactEmail = process.env.CONTACT_EMAIL ?? 'info@baragaun.com';
-
-      await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          from: 'Hadron <noreply@hadronmemory.com>',
-          to: contactEmail,
-          subject: `Contact from ${name}`,
-          text: `New contact form submission:\n\nFrom: ${name} <${email}>\n\n${message}`,
-        }),
-      });
+      const contactEmail = process.env.CONTACT_EMAIL?.trim();
+      if (!isEmailSenderConfigured() || !contactEmail) throw new Error('Email service not configured');
+      // #7110 (Joran, #7153): through the shared sender, so a message the provider refuses is an error, not `true`.
+      await sendContactFormMessage(contactEmail, { name, email, message });
       return true;
     },
 

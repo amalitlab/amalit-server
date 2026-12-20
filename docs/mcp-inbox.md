@@ -4,8 +4,8 @@
 rest of the agent-team MCP tools are disabled: the agent team works through the CLI and the portal, and MCP carries
 agents, not workers. A call to one answers the MCP unknown-tool error. Use the CLI:
 
-- read: `hadron team chat inbox`, display the returned text unchanged;
-- acknowledge: the same command acknowledges only after complete output (see `hadron team chat inbox --help`).
+- read: `amalit team chat inbox`, display the returned text unchanged;
+- acknowledge: the same command acknowledges only after complete output (see `amalit team chat inbox --help`).
 
 Reading never acknowledges a delivery and changes neither its delivery mark nor the worker's read position.
 

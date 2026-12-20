@@ -17,11 +17,17 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
+import { configureGitHubSignInEnv } from '../../../../composition/test/githubSignInEnv.js';
 
 let server: Server;
 let baseUrl: string;
 
+// #7190: /auth/github answers 503 unless GitHub sign-in is configured (client id AND secret), so this file's GitHub
+// logins configure it. The helper restores it in afterAll.
+let restoreGitHubEnv: () => void;
+
 beforeAll(async () => {
+  restoreGitHubEnv = configureGitHubSignInEnv();
   // createServer() returns the Express app. Wrap it in a Node HTTP
   // server so we can bind a random port and tear down cleanly.
   const app = await createServerOnCleanDb();
@@ -32,6 +38,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  restoreGitHubEnv();
   await closeServerIfStarted(server);
 });
 

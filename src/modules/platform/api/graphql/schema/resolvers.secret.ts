@@ -2,7 +2,7 @@ import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { requireProtectedSecretHolder } from '../../../lib/secrets/protection.js';
 /**
  * General-secret-store GraphQL surface (#677) — the write path backing the
- * v1 CLI (`hadron secret create/ls/rm`) plus the inspectable read surface.
+ * v1 CLI (`amalit secret create/ls/rm`) plus the inspectable read surface.
  * The value is WRITE-ONLY: `valueEncrypted` is a column no field here ever
  * selects or exposes (redaction by construction — same posture as the
  * aiConfig / HA / Resend / MCP registries); `kind` + `metadata` are the
@@ -61,13 +61,13 @@ import {
   secretActorOf,
 } from '../../../lib/secrets/appSecrets.js';
 import { stageSecretChange, requireStagingPerson, changeSnapshot, changeSnapshotFor, needsPasskey, deliverStaged } from '../../../lib/secrets/changeRequests.js';
-import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
+import { withAuthorizedTx, assertAuthorityAnchorsLive } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { createPendingGrant, GrantCreateRefusal } from '../../../lib/grants/create.js';
 import { requireSecretReadClientIssuer } from '../../../lib/secrets/readClientIssuer.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { revealWithReadClient } from '../../../lib/secrets/readClientReveal.js';
 import { myReadClients, readClientPages, readClientViewer, type ReadClientPageRequest } from '../../../lib/secrets/readClientList.js';
-import { tickBatch } from '../../../../team/api/graphql/schema/tickBatch.js';
+import { tickBatch } from '../../../../core/api/graphql/schema/tickBatch.js';
 
 function badInput(message: string): GraphQLError {
   return new GraphQLError(message, { extensions: { code: 'BAD_USER_INPUT' } });
@@ -648,6 +648,20 @@ async function issueSecretReadClient(ctx: Context, input: IssueReadClientInput) 
         });
         return { clientId, grantId, secretName: issuance.secretName, selfIssued, issuedToOwnWorker:null };
       },
+      {
+        // #6781: an App deleted or uninstalled between the lookup and the anchor check is a missing App: the same uniform refusal
+        // `denied()` gives (marked SECRET_AUTO_DELETE_NOT_ALLOWED, unmarked FORBIDDEN; cor:sec:060:01), never the generic anchor FORBIDDEN
+        // only a marked request could tell apart. Judged under the anchors' row locks, just before the shared liveness check.
+        // `appAnchors(app)` is the App row and its organization row, exactly the two things `loadLiveApp` (LIVE_APP: not deleted, not uninstalled,
+        // organization not deleted) already answers `denied()` for, so a delete of either in the race window answers the same. `afterLock` is an
+        // existing `withAuthorizedTx` option, run after the anchor row locks and before the shared liveness check, which this does not change.
+        afterLock: async (tx) => {
+          try { await assertAuthorityAnchorsLive(tx, appAnchors(app)); } catch (e) {
+            if (e instanceof GraphQLError && e.extensions?.code === 'FORBIDDEN') throw denied();
+            throw e;
+          }
+        },
+      },
     );
   } catch (error) {
     if (error instanceof GrantCreateRefusal) throw readClientRefusal(error.code, error.message);
@@ -676,7 +690,7 @@ export const secretQueries = {
   },
 
   /**
-   * Paginated list for ONE owner scope (the `hadron secret ls` surface).
+   * Paginated list for ONE owner scope (the `amalit secret ls` surface).
    * An unresolvable ref or a non-entitled owner yields an EMPTY page — no
    * existence disclosure (cor:api:100:01 posture).
    */

@@ -14,7 +14,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { formatGraphQLError, isTrustedRefusal } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError, isTrustedRefusal } from '../../../../core/api/graphql/formatError.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { generateDataKey } from '../../../../../shared/lib/crypto.js';
 

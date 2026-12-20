@@ -106,6 +106,13 @@ export interface SearchPrincipal {
    */
   orgScopeId?: string | null;
   /**
+   * #470 (cor:api:100:01): the memories a search that names no memory leaves out (PUBLIC ones the caller has no tie to),
+   * as a Memory `where`; the Memory + Node slices AND `NOT` of it onto the scope. A predicate, not an id list, because
+   * the MCP admin path holds `accessibleMemoryIds: null` and only the engine can filter it. Unset ⇒ nothing is left out
+   * (a search that names its memories, or a caller outside the feature).
+   */
+  leaveOutWhere?: Record<string, unknown> | null;
+  /**
    * Admin impersonation: the single org the impersonated (read-only) session
    * may see into. Threaded into the User slice's visibility context so
    * name/email co-membership is judged within this org only — the caller's

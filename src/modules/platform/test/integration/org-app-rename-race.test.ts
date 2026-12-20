@@ -14,8 +14,6 @@ import { propagateOrgUrnRename } from '../../lib/org/propagateOrgUrnRename.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { aliasesOf, pauseAfter, raceUnderPause, type Pause } from '../../../../shared/test/integration/orgRenameRaceHarness.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 const M = resolvers.Mutation as any;
 const OLD = 'race-org';
 const NEW = 'race-new';

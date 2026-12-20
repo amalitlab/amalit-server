@@ -27,11 +27,11 @@ beforeEach(async () => { await cleanDb(db); await dropTestActions(); });
 afterAll(async () => { await dropTestActions(); });
 
 describe('the platform list', () => {
-  it('#3707 (S1b): the shipped list is exactly the ten seeded actions (#5321 added memory.read, #5404 memory.write, #6405 prod.read), and a repeat of the upsert changes nothing (terms: seed3707.test.ts)', async () => {
-    expect(PLATFORM_ACTIONS.map((a) => a.name).sort()).toEqual(['bootprompt.compile.approve', 'bootprompt.source.edit', 'memory.read', 'memory.write', 'prod.read', 'schedule.create', 'secret.reveal', 'secret.use', 'webhook.create', 'worker.session.restart']);
+  it('#3707 (S1b): the shipped list is exactly the twelve seeded actions (#5321 added memory.read, #5404 memory.write, #6405 prod.read), and a repeat of the upsert changes nothing (terms: seed3707.test.ts)', async () => {
+    expect(PLATFORM_ACTIONS.map((a) => a.name).sort()).toEqual(['app.members', 'bootprompt.compile.approve', 'bootprompt.source.edit', 'memory.read', 'memory.write', 'prod.read', 'schedule.create', 'secret.reveal', 'secret.use', 'webhook.create', 'worker.session.restart', 'workers.staff']);
     await upsertPlatformActions(db);
     const before = await db.$queryRawUnsafe<Array<{ n: number }>>(`SELECT count(*)::int AS n FROM actions`);
-    expect(await upsertPlatformActions(db)).toEqual({ inserted: 0, updated: 0, unchanged: 10 });
+    expect(await upsertPlatformActions(db)).toEqual({ inserted: 0, updated: 0, unchanged: 12 });
     expect(await db.$queryRawUnsafe(`SELECT count(*)::int AS n FROM actions`)).toEqual(before);
   });
 });
@@ -156,25 +156,26 @@ describe('action-register and grant GraphQL surface inventory', () => {
 // request rows, never a grant or an action; grantSigningSelection reads one) and GrantSigningSelection(State).
 // #3649 slice D added the READ projection of a grant's signatures: GrantSignature, GrantSignatureState, GrantSignatureStatus
 // (Grant.signatureStatus). Types only, no query or mutation.
+// #7219 adds Query.appWorkerGrants (a manager's read of the AppGrant rows, gated as appGrants) with AppGrantsPage and AppGrantState; no writer.
 // #3690 added createGrant; #4175 and #5525 add install-derived writes and report successors.
 const BASELINE = [
   'Mutation.addAgentToAppWithGrantReport', 'Mutation.cloneAgentWithGrantReport', 'Mutation.createAgentOrgGrant', 'Mutation.createAgentOrgGrantWithGrantReport', 'Mutation.createAppWithGrantReport',
   'Mutation.createConnectionGrant', 'Mutation.createGrant', 'Mutation.createPrincipalGrant', 'Mutation.grantApp', 'Mutation.grantAppKeyScope',
-  'Mutation.grantCredits', 'Mutation.mintActionTickets', 'Mutation.publishAgentImportWithGrantReport', 'Mutation.recordAppAction', 'Mutation.recordGrantUse', 'Mutation.requestGrantSelectionSignature',
+  'Mutation.grantCredits', 'Mutation.mintActionTickets', 'Mutation.publishAgentImportWithGrantReport', 'Mutation.recordAppAction', 'Mutation.recordGrantUse', 'Mutation.reinstallAppWithGrantReport', 'Mutation.requestGrantSelectionSignature',
   'Mutation.requestGrantSignature', 'Mutation.revokeAgentOrgGrant', 'Mutation.revokeAppGrant', 'Mutation.revokeAutomationTeamSnapshotGrant', 'Mutation.revokeConnectionGrant',
   'Mutation.revokeGrant', 'Mutation.revokePrincipalGrant', 'Mutation.setAutomationTeamSnapshotGrant', 'Mutation.withdrawGrant', 'Mutation.withdrawGrantSigningRequest',
-  'Mutation.withdrawGrantSigningSelection', 'Query.action', 'Query.actionRegisterIndex', 'Query.actionTickets', 'Query.appGrants',
+  'Mutation.withdrawGrantSigningSelection', 'Query.action', 'Query.actionRegisterIndex', 'Query.actionTickets', 'Query.appGrants', 'Query.appWorkerGrants',
   'Query.automationTeamSnapshotGrant', 'Query.automationTeamSnapshotGrants', 'Query.connectionGrant', 'Query.connectionGrants', 'Query.effectiveActionPolicy',
   'Query.grant', 'Query.grantActions', 'Query.grantSigningRequest', 'Query.grantSigningSelection', 'Query.grants',
   'Query.myGrants', 'Query.principalGrant', 'Query.principalGrants', 'TYPE AccessGrant', 'TYPE ActionRegisterIndexEntry',
   'TYPE ActionRegisterIndexPage', 'TYPE ActionRegisterIndexState', 'TYPE ActionTicket', 'TYPE ActionTicketsPage', 'TYPE AddAgentToAppWithGrantReportPayload',
-  'TYPE AgentOrgGrant', 'TYPE AppGrant', 'TYPE AppGrantName', 'TYPE AutomationTeamSnapshotGrant', 'TYPE AutomationTeamSnapshotGrantPage',
+  'TYPE AgentOrgGrant', 'TYPE AppGrant', 'TYPE AppGrantName', 'TYPE AppGrantState', 'TYPE AppGrantsPage', 'TYPE AutomationTeamSnapshotGrant', 'TYPE AutomationTeamSnapshotGrantPage',
   'TYPE CloneAgentWithGrantReportPayload', 'TYPE ConnectionGrant', 'TYPE ConnectionGrantsPage', 'TYPE CreateAgentOrgGrantWithGrantReportPayload', 'TYPE CreateAppWithGrantReportPayload',
   'TYPE CreateGrantInput', 'TYPE EffectiveActionPolicy', 'TYPE Grant', 'TYPE GrantAction', 'TYPE GrantActionParameter',
   'TYPE GrantActionsPage', 'TYPE GrantAnnouncement', 'TYPE GrantCreditsInput', 'TYPE GrantHolderDepartureReason', 'TYPE GrantHolderKind',
   'TYPE GrantSignature', 'TYPE GrantSignatureState', 'TYPE GrantSignatureStatus', 'TYPE GrantSigningRequest', 'TYPE GrantSigningRequestState',
   'TYPE GrantSigningSelection', 'TYPE GrantSigningSelectionState', 'TYPE GrantState', 'TYPE GrantUseReceipt', 'TYPE GrantsPage', 'TYPE InstallGrantRequestsReport',
   'TYPE InstallGrantSkipReason', 'TYPE InstallGrantSkipped', 'TYPE InstallGrantWritten', 'TYPE MintActionTicketsInput', 'TYPE PrProtocolAction',
-  'TYPE PrincipalGrant', 'TYPE PrincipalGrantsPage', 'TYPE PublishAgentImportWithGrantReportPayload', 'TYPE RecordAppActionResult', 'TYPE SkillExportAction',
+  'TYPE PrincipalGrant', 'TYPE PrincipalGrantsPage', 'TYPE PublishAgentImportWithGrantReportPayload', 'TYPE RecordAppActionResult', 'TYPE ReinstallAppWithGrantReportPayload', 'TYPE SkillExportAction',
   'TYPE TickAction', 'TYPE TickActionState',
 ];

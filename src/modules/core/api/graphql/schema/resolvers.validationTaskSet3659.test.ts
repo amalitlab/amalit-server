@@ -5,7 +5,7 @@
  * real recorder too: the read lists exactly what the recorder accepts.
  */
 import { GraphQLError } from 'graphql';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { PrismaClient } from '../../../../../generated/prisma/index.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -14,8 +14,6 @@ import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
 import { INSTALL_CONCEALED } from './installConcealment.js';
 import { getAccessibleMemoryIds } from './resolvers.helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 type Fn = (p: unknown, a: unknown, c: Context) => Promise<any>;
 const M = resolvers.Mutation as unknown as Record<string, Fn>;
@@ -248,8 +246,10 @@ describe('#3659 inherited', () => {
     const base = await db.agent.create({ data: { organizationId: orgId, name: 'base', urn: 'vt-org:base', visibility: 'ORGANIZATION', systemMemoryId: baseMem } });
     await db.agent.create({ data: { organizationId: orgId, name: 'child', urn: 'vt-org:child', visibility: 'ORGANIZATION', systemMemoryId: childMem, extendsAgentId: base.id } });
     await db.node.create({ data: { memoryId: baseMem, loc: 'guide-node', name: 'G', content: 'x' } });
-    const admin = (await db.user.create({ data: { handle: 'vt-admin', roles: ['ADMIN'] } })).id;
-    const c = person(admin, { roles: ['ADMIN'] } as Partial<Context>);
+    // A reader of both Agents' instructions: an ADMIN of the organization that owns them (#6715: no longer a platform admin).
+    const admin = (await db.user.create({ data: { handle: 'vt-admin', roles: ['READER'] } })).id;
+    await db.orgMember.create({ data: { organizationId: orgId, userId: admin, role: 'ADMIN' } });
+    const c = person(admin, { roles: ['READER'] } as Partial<Context>);
     const got = await Q.node({}, { ref: 'guide-node', memoryRef: childMem }, c);
     expect(await N.inheritedFrom(got, {}, c)).not.toBeNull();
     expect(await N.validationTasks(got, {}, c)).toBeNull();
@@ -322,6 +322,37 @@ describe('#3659 parity: one test drives the read and the recorder', () => {
   });
 });
 
+/** #7000: the statements one call issued that the other did not (a multiset difference), with the counts, for the failure message. */
+function differingStatements(few: string[], many: string[]): string {
+  const left = new Map<string, number>();
+  for (const q of few) left.set(q, (left.get(q) ?? 0) + 1);
+  const only: string[] = [];
+  for (const q of many) {
+    const n = left.get(q) ?? 0;
+    if (n > 0) left.set(q, n - 1); else only.push(`  + many only: ${q}`);
+  }
+  for (const [q, n] of left) for (let i = 0; i < n; i++) only.push(`  - few only:  ${q}`);
+  return `4 nodes issued ${few.length} statements, 20 nodes ${many.length}; the statements that differ:\n${only.join('\n')}`;
+}
+
+describe('#7000 the cost case names the statement that differs', () => {
+  it('a statement only the 20-node call issued is named, with both counts', () => {
+    const msg = differingStatements(['SELECT 1', 'SELECT 2'], ['SELECT 1', 'SELECT 2', 'SELECT 3']);
+    expect(msg).toContain('4 nodes issued 2 statements, 20 nodes 3');
+    expect(msg).toContain('+ many only: SELECT 3');
+    expect(msg).not.toContain('few only');
+  });
+  it('a statement only the 4-node call issued is named (the direction of the CI failure: 31 vs 30)', () => {
+    const msg = differingStatements(['SELECT 1', 'SELECT warm', 'SELECT 2'], ['SELECT 1', 'SELECT 2']);
+    expect(msg).toContain('- few only:  SELECT warm');
+    expect(msg).not.toContain('many only');
+  });
+  it('a repeated statement is counted, not collapsed to one', () => {
+    const msg = differingStatements(['SELECT m', 'SELECT m', 'SELECT m'], ['SELECT m', 'SELECT m']);
+    expect(msg.match(/few only:  SELECT m/g)).toHaveLength(1);
+  });
+});
+
 describe('#3659 cost', () => {
   it('j. selecting the field on a list costs the same for 4 nodes as for 20, and each memory keeps its own set', async () => {
     const other = (await db.memory.create({ data: { id: generateId(), organizationId: orgId, urn: 'vt-org:mem2', name: 'mem2', class: 'knowledge', visibility: 'ORGANIZATION' } })).id;
@@ -333,18 +364,19 @@ describe('#3659 cost', () => {
     const second = await make(other, 10);
 
     const counted = new PrismaClient({ log: [{ emit: 'event', level: 'query' }] });
-    let queries = 0;
-    (counted as any).$on('query', () => { queries += 1; });
+    // #7000: keep the SQL text of each call, so a count mismatch names the statement that differs (the count alone cannot).
+    let statements: string[] = [];
+    (counted as any).$on('query', (e: { query: string }) => { statements.push(e.query); });
     const cost = async (nodes: typeof first) => {
       const c = person(leo, { db: counted as never });
-      queries = 0;
+      statements = [];
       const out = await Promise.all(nodes.map((n) => N.validationTasks(n, {}, c)));
-      return { out, queries };
+      return { out, statements, queries: statements.length };
     };
     try {
       const few = await cost([...first.slice(0, 2), ...second.slice(0, 2)]);
       const many = await cost([...first, ...second]);
-      expect(many.queries).toBe(few.queries);
+      expect(many.queries, differingStatements(few.statements, many.statements)).toBe(few.queries);
       expect(many.out.slice(0, 10).every((s) => s.tasks[0].taskId === v)).toBe(true);
       expect(many.out.slice(10).every((s) => s.tasks[0].taskId === w)).toBe(true);
     } finally {

@@ -1,7 +1,7 @@
 /**
  * #1301 — a governed refusal must name a route its reader can actually take.
  *
- * A customer PM ran `hadron node update --data-merge` on a spec node and was
+ * A customer PM ran `amalit node update --data-merge` on a spec node and was
  * told only `updateSpecNode` may update it, a GraphQL mutation no command she
  * had names. The protection was right; the message sent her to a door she
  * could not see, and for a MERGE it was wrong outright: the door REPLACES, so
@@ -12,17 +12,13 @@
  * defect. The caller is a real customer shape: default platform roles
  * (`[READER]`), OWNER of her organisation.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer, GOVERNED_MCP_DOOR_FIELDS, mcpDoorCanReplay } from '../../../../../composition/mcp/server.js';
 import { GOVERNED_KINDS, RoleGovernedError } from '../../../lib/governedRole.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const M = resolvers.Mutation as unknown as Record<string, (...a: unknown[]) => Promise<any>>;
 let memoryId: string;
@@ -52,7 +48,7 @@ beforeEach(async () => {
 const spec = () =>
   M.createSpecNode({}, { input: { memoryRef: memoryId, loc: 'app:onb:010', name: 'f', role: 'spec', data: { version: '0.0.1' } } }, ctx());
 
-describe('a data MERGE on a spec node (what `hadron node update --data-merge` sends)', () => {
+describe('a data MERGE on a spec node (what `amalit node update --data-merge` sends)', () => {
   it('says no door merges and names the REPLACE route, with every surface', async () => {
     const n = await spec();
     const r = await refusal(M.updateNodeData({}, { nodeRef: n.id, data: { provenance: 'x' } }, ctx()));
@@ -62,7 +58,7 @@ describe('a data MERGE on a spec node (what `hadron node update --data-merge` se
     expect(r.message).toContain('no door merges');
     expect(r.message).toContain('updateSpecNode REPLACES data');
     expect(r.message).toContain('including the keys it already has');
-    expect(r.message).toContain("`hadron node update <ref> --data '<object>'`");
+    expect(r.message).toContain("`amalit node update <ref> --data '<object>'`");
     // A GraphQL refusal names no MCP tool: the MCP doors carry fewer fields
     // than this input, so they could not replay it (@codex, #1305 round 7).
     expect(r.message).not.toContain('MCP');
@@ -70,7 +66,7 @@ describe('a data MERGE on a spec node (what `hadron node update --data-merge` se
 
   it('TRUTHFUL: the route it names works for the same caller, and keeps what was resent', async () => {
     const n = await spec();
-    // What `hadron node update <ref> --data '<object>'` does for a spec node:
+    // What `amalit node update <ref> --data '<object>'` does for a spec node:
     // the CLI routes the replace through updateSpecNode by the node's kind.
     await M.updateSpecNode({}, { input: { ref: n.id, data: { version: '0.0.1', provenance: 'x' } } }, ctx());
     const after = await db.node.findUniqueOrThrow({ where: { id: n.id } });
@@ -98,8 +94,8 @@ describe('a generic (non-merge) write on a spec node', () => {
     expect(r.code).toBe('ROLE_GOVERNED');
     expect(r.ext).not.toHaveProperty('merge');
     expect(r.message).toContain('which only updateSpecNode may update');
-    expect(r.message).toContain('`hadron node update` routes to it by itself');
-    expect(r.message).toContain('`hadron spec new` and `hadron spec edit` are the spec commands');
+    expect(r.message).toContain('`amalit node update` routes to it by itself');
+    expect(r.message).toContain('`amalit spec new` and `amalit spec edit` are the spec commands');
     expect(r.message).not.toContain('MCP');
   });
 });
@@ -265,7 +261,7 @@ describe('GraphQL-side cases from review round 4 (@copilot, PR #1305)', () => {
     const r = await refusal(M.updateObject({}, { ref: t.id, fields: { a: 1 } }, ctx()));
     expect(r.code).toBe('ROLE_GOVERNED');
     expect(r.ext.mcpDoor).toBeNull();
-    expect(r.message).not.toMatch(/hadron node update|Over MCP|no door merges/);
+    expect(r.message).not.toMatch(/(hadron|amalit) node update|Over MCP|no door merges/);
   });
 
   it('updateNode on a TOMBSTONED governed node offers no route', async () => {
@@ -398,7 +394,7 @@ describe('a GraphQL create that RESURRECTS a governed tombstone (@codex, PR #130
 
   it('CONTROL: a create onto a FREE loc still names the CLI route', async () => {
     const r = await refusal(M.createNode({}, { input: { memoryRef: memoryId, loc: 'tasks:free', name: 'f', isRunnable: true } }, ctx()));
-    expect(r.message).toContain('`hadron node create` routes to it by itself');
+    expect(r.message).toContain('`amalit node create` routes to it by itself');
   });
 });
 

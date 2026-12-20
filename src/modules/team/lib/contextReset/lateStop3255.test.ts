@@ -8,7 +8,6 @@ import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js
 import { reportContextResetAgentStopped } from './contextReset.js';
 useTeamEventHorizonTimeout(); // #4316: this file waits on the horizon; its own 30 s timeout, not an import side effect.
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const EVENT = 'task.context-reset-late-stop';

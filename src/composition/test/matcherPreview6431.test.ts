@@ -13,6 +13,7 @@ import { runAsActor } from '../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { lockWorkersForAssignment } from '../../modules/platform/lib/agentTasks/workerLock.js';
 import { lockTaskGraph } from '../../modules/proj/lib/agentTasks/blockers.js';
+import { TEAM_READ_TX_TIMEOUT_MS } from '../../modules/proj/lib/agentTasks/teamReadBudget.js';
 import { registerHost } from '../../modules/team/lib/agentTasks/hosts.js';
 import { resolvers } from '../api/graphql/schema/resolvers.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
@@ -104,6 +105,52 @@ describe('#6431 the pick is the real create\'s', () => {
     await hold(u);
     expect((await one({})).pick?.workerId).toBe(u.id);
     expect(await one({ closeSessionWhenDone: true })).toMatchObject({ pick: null, failureReason: 'NOBODY_FREE' });
+  });
+});
+
+describe('#6642 a worker free only as a family the task does not allow', () => {
+  /** Unbound workers the App's hosts can launch as each of their `families`, with no family recorded: a recorded one would leave it only that one. */
+  async function launchable(workers: { name: string; families: string[]; daysAgo: number }[]) {
+    const made = [];
+    for (const { name, daysAgo } of workers) { const w = await worker(name, 'reviewer', { session: false }); await lastAssigned(w, daysAgo); made.push(w); }
+    for (const family of new Set(workers.flatMap((w) => w.families))) { // a host launches a worker as one family, so one host per family
+      await registerHost(db, { appId: app.id, hostId: `h-${family}`, label: family, pollIntervalSeconds: 60,
+        workers: made.filter((_w, i) => workers[i]!.families.includes(family)).map((w) => ({ workerId: w.id, family, worktrees: ['r/w'] })) }, new Date());
+    }
+    return made;
+  }
+  const claudeUnavailable = () => db.modelFamilyAvailability.create({ data: { appId: app.id, family: 'claude', state: 'unavailable', reason: 'other', setAt: new Date() } });
+
+  it.each([
+    ['a single create', (t: any) => preview([t]), async (t: any) => [await create(t)]],
+    ['a batch', (t: any) => preview([t]), (t: any) => batch([t])],
+    ['a distinct batch', (t: any) => preview([t], true), (t: any) => batch([t], true)],
+  ] as const)('is passed over for the next worker, by the preview and by %s', async (_how, ask, make) => {
+    const [x, y] = await launchable([{ name: 'Xavier', families: ['claude', 'codex'], daysAgo: 9 }, { name: 'Yara', families: ['glm'], daysAgo: 1 }]);
+    await claudeUnavailable();
+    // The control: Xavier is ranked first, and is free as codex.
+    expect((await one()).pick).toMatchObject({ workerId: x!.id, family: 'codex' });
+    const task = { requirements: { familyIn: ['claude', 'glm'] } };
+    const p = await ask(task);
+    expect(p.refusal).toBeNull();
+    expect(p.items[0].pick).toEqual({ workerId: y!.id, name: 'Yara', family: 'glm', live: false, needsHostStart: true });
+    expect((await make(task)).map((t: any) => t.assigneeWorkerId)).toEqual([y!.id]);
+  });
+
+  it('is nobody\'s pick when no other worker is left: both answer NOBODY_FREE', async () => {
+    const [x] = await launchable([{ name: 'Xavier', families: ['claude', 'codex'], daysAgo: 9 }]);
+    await claudeUnavailable();
+    const task = { requirements: { familyIn: ['claude'] } };
+    const p = await preview([task]), distinct = await preview([task], true);
+    // The whole answers: the preview and the single create list the same reason (#6640).
+    const item = { position: 1, named: false, pick: null, failureReason: 'NOBODY_FREE',
+      candidates: [{ workerId: x!.id, name: 'Xavier', eligible: false, reasons: ['FAMILY_UNAVAILABLE'], takenByPosition: null }] };
+    expect([p.items, p.refusal]).toEqual([[item], null]);
+    expect([distinct.items, distinct.refusal]).toEqual([[item], { position: 1, reason: 'NOBODY_FREE' }]);
+    expect((await refusal(batch([task], true))).extensions).toMatchObject({ code: 'TASK_MATCH_FAILED', position: 1, reason: 'NOBODY_FREE' });
+    const single = await create(task), [inBatch] = await batch([task]);
+    expect([single.assigneeWorkerId, single.matchFailedReason, single.matchSkipped]).toEqual([null, 'NOBODY_FREE', [{ workerId: x!.id, name: 'Xavier', reasons: ['FAMILY_UNAVAILABLE'] }]]);
+    expect([inBatch.assigneeWorkerId, inBatch.matchFailedReason, inBatch.matchSkipped ?? null]).toEqual([null, 'NOBODY_FREE', null]); // a batch answers no list
   });
 });
 
@@ -248,6 +295,22 @@ describe('#6431 the create\'s gates and refusals', () => {
     expect(await one({ blockedBy: [ended.id] })).toMatchObject({ position: 1, named: false });
   });
 
+  it('#6642 the first item refused decides, whichever step of the create refuses it', async () => {
+    await worker('Free');
+    const halted = await worker('Halted'); await stop(halted, 'halt');
+    // The create prepares every item first (`priority`), and checks the others as it writes each one.
+    const items = { preparing: { priority: 9 }, requirements: { requirements: { roles: [] } }, assignee: { assignee: { worker: halted.id } } };
+    const kinds = Object.keys(items) as (keyof typeof items)[];
+    const alone = Object.fromEntries(await Promise.all(kinds.map(async (k) => [k, await refusal(batch([items[k]]))])));
+    expect(new Set(kinds.map((k) => alone[k].message)).size).toBe(3);
+    for (const first of kinds) for (const later of kinds.filter((k) => k !== first)) for (const before of [[], [{}]]) {
+      const tasks = [...before, items[first], items[later]], how = `${before.length} free, ${first}, ${later}`;
+      const got = await refusal(preview(tasks));
+      expect(got, how).toEqual(await refusal(batch(tasks)));
+      expect(got, how).toEqual({ message: alone[first].message, extensions: { ...alone[first].extensions, position: before.length + 1 } });
+    }
+  });
+
   it('a worker resetting its context and a parent at the depth limit are refused alike', async () => {
     const shedding = await worker('Shedding', 'reviewer', { session: false }); // a live session would end the reset
     const ago = new Date(Date.now() - 600_000);
@@ -297,6 +360,18 @@ describe('#6431 it writes nothing and waits for nobody', () => {
     }, opts));
     expect((await one({}, c)).pick.workerId).toBe(w.id);
     expect(seen).toEqual({ ro: 'on', iso: 'repeatable read' });
+  });
+
+  it('#6642 each statement is bounded by the team-read budget, in the preview\'s own transaction', async () => {
+    await worker('Alpha');
+    let bound: number | undefined;
+    const c = through((fn, opts) => db.$transaction(async (tx) => {
+      const r = await fn(tx);
+      [{ bound }] = await tx.$queryRaw<any[]>`SELECT setting::int AS bound FROM pg_settings WHERE name = 'statement_timeout'`; // in ms
+      return r;
+    }, opts));
+    await one({}, c);
+    expect(bound).toBe(TEAM_READ_TX_TIMEOUT_MS);
   });
 
   it('a store too busy to answer is TEAM_READ_BUSY, and any other failure is left as it is', async () => {

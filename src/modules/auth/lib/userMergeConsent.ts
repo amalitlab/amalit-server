@@ -140,3 +140,21 @@ export async function sweepRetiredMergeConsents(db: PrismaClient,
   const { count } = await db.userMergeConsent.deleteMany({ where: { ...eligible, id: { in: batch.map(r => r.id) } } });
   return count;
 }
+
+/** Read an approved proof without spending or extending it, before resolving any account references. */
+export async function readApprovedUserMergeConsent(db: PrismaClient, proof: string | null | undefined, requestedBy: string) {
+  if (!proof) throw denied();
+  const proofHash = digest(proof);
+  const rows = await db.$queryRaw<{ sourceUserId: string; targetUserId: string }[]>`
+    SELECT source_user_id AS "sourceUserId", target_user_id AS "targetUserId"
+    FROM user_merge_consents
+    WHERE proof_hash = ${proofHash} AND requested_by = ${requestedBy} AND scope = ${SCOPE}
+      AND consumed_at IS NULL AND expires_at > (clock_timestamp() AT TIME ZONE 'UTC')
+      AND source_login_at >= created_at AND target_login_at >= created_at
+      AND source_login_method IS NOT NULL AND target_login_method IS NOT NULL`;
+  if (rows.length !== 1) throw denied();
+  return rows[0];
+}
+
+/** One non-enumerating refusal for all invalid preview proof and account combinations. */
+export const mergeConsentRequired = denied;

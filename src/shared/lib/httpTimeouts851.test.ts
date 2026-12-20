@@ -15,7 +15,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { createServer as createTcpServer, type AddressInfo, type Socket } from 'node:net';
 import { clearPortFile, writePortFile, DEFAULT_PORT_FILE, portFilePath } from './portFile.js';
 import {
   applyHttpTimeouts,
@@ -139,6 +139,19 @@ describe('#851 Dockerfile readiness HEALTHCHECK', () => {
     };
   };
 
+  // #7421: a port that "nothing serves" must stay HELD for the whole probe. Closing a listener and probing its freed port lets
+  // another process (a parallel test file, the host) bind it first and answer 200, and the probe then reports healthy. This holder
+  // keeps the port bound and answers no HTTP status: it destroys every connection, so the probe's fetch rejects and it exits 1.
+  const unanswering = async () => {
+    const sockets = new Set<Socket>();
+    const server = createTcpServer((socket) => { sockets.add(socket); socket.on('close', () => sockets.delete(socket)); socket.destroy(); });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    return {
+      port: String((server.address() as AddressInfo).port),
+      close: () => new Promise<void>((r) => { for (const s of sockets) s.destroy(); server.close(() => r()); }),
+    };
+  };
+
   it('falls back to the container\'s PORT when no port file exists, and is healthy only on a 200', async () => {
     const ok = await listener(200);
     expect(await probe(ok.port)).toBe(0);
@@ -172,13 +185,12 @@ describe('#851 Dockerfile readiness HEALTHCHECK', () => {
 
   it('a port file naming a port nothing serves is not healthy, whatever PORT says', async () => {
     const live = await listener(200);
-    const dead = await listener(200);
-    const deadPort = dead.port;
-    await dead.close();
+    const dead = await unanswering(); // held, never freed: the port file's port stays bound and answers no status
     const dir = mkdtempSync(join(tmpdir(), 'hadron-851-'));
     const file = join(dir, 'port');
-    writeFileSync(file, deadPort);
-    expect(await probe(live.port, file)).toBe(1);
+    writeFileSync(file, dead.port);
+    expect(await probe(live.port, file)).toBe(1); // the live PORT would answer 200: the port file wins
+    await dead.close();
     await live.close();
     rmSync(dir, { recursive: true, force: true });
   });
@@ -190,10 +202,9 @@ describe('#851 Dockerfile readiness HEALTHCHECK', () => {
   });
 
   it('is not healthy when nothing is listening', async () => {
-    const l = await listener(200);
-    const { port } = l;
-    await l.close();
-    expect(await probe(port)).toBe(1);
+    const held = await unanswering();
+    expect(await probe(held.port)).toBe(1);
+    await held.close();
   });
 
   it('defaults to the server\'s own default port, 4000, when PORT is unset', () => {

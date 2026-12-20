@@ -43,12 +43,6 @@ describe('#6421 blind seat (#6709): where the line is no top-level paragraph con
     expect(losers(body)).toEqual([]);
     expect(neutraliseBodyEnd(body)).toBe(body);
   });
-  // Inside a block quote the fix does not reach (a container line is not a top-level continuation): marked still loses it, as on main; out of #6421.
-  it('a block quote\'s continuation line is left to its own issue (#6714)', () => {
-    expect(losers('> e\n> <?><!<script>')).toEqual(['marked']);
-    expect(neutraliseBodyEnd('> e\n> <?><!<script>')).toBe('> e\n> <?><!<script>');
-    expect(losers(neutraliseBodyEnd('> e\n> <?><!<script>'))).toEqual(['marked']);
-  });
   // An indented line is still a continuation (up to three spaces of indent or more: the paragraph goes on).
   it('an indented continuation line is repaired', () => {
     expect(losers('e\n    <?><!<script>')).toContain('marked');

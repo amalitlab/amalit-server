@@ -14,10 +14,9 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { TEAM_READ_TX_TIMEOUT_MS } from '../../../../proj/lib/agentTasks/teamReadBudget.js';
-import { appendAlarmEvent } from '../../../../proj/lib/agentTasks/events.js';
+import { appendAlarmEvent } from '../../../../platform/lib/agentTasks/events.js';
 import { METRICS_DEFAULT_WINDOW_MS, METRICS_GROUP_CAP, METRICS_IDS_CAP, METRICS_MAX_WINDOW_MS, METRICS_MAX_PROJECT_DEPTH } from '../../../lib/agentTasks/teamMetrics.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 beforeAll(() => server.start());

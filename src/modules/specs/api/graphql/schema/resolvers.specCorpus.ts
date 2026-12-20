@@ -5,9 +5,10 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 // Draft spec corpora (#1447): the server-owned spec-corpus operations.
 //
 // #1450 — reserveSpecCitation. Contract:
-// https://github.com/hadron-memory/hadron-server/issues/1447#issuecomment-5895948862 §4.
+// https://github.com/amalitlab/hadron-server/issues/1447#issuecomment-5895948862 §4.
 import { GraphQLError } from 'graphql';
-import { mirrorNodeMoveToGit, type MovedNodeRef } from '../../../../../tools/gh/integrations/github/mirrorNodeMove.js';
+import { announceNodesMoved } from '../../../../core/lib/nodesMoved.js';
+import type { NodesMoved } from '../../../../core/needs.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { nodeMoveOps, writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import {
@@ -55,7 +56,7 @@ import {
 // Draft spec corpora (#1447): the server-owned spec-corpus operations.
 //
 // #1450 — reserveSpecCitation. Contract:
-// https://github.com/hadron-memory/hadron-server/issues/1447#issuecomment-5895948862 §4.
+// https://github.com/amalitlab/hadron-server/issues/1447#issuecomment-5895948862 §4.
 
 export const specCorpusMutations = {
   /**
@@ -195,7 +196,7 @@ export const specCorpusMutations = {
    * transaction: mint-or-refuse, server-side, so no client has to read sibling
    * numbers and write the next one (a client cannot make that atomic, and
    * `createNode` overwrites on a collision instead of refusing). The number
-   * grammar is `hadron spec new`'s: features in tens (010..990), rules and flows
+   * grammar is `amalit spec new`'s: features in tens (010..990), rules and flows
    * by one (01..99), rule `00` never allocated, `after` lands strictly above it.
    *
    * Existing node addresses and historical aliases are skipped; they keep resolving after minting is retired.
@@ -1185,7 +1186,7 @@ export const specCorpusRenumberMutations = {
     }
     let nodes = await loadCorpusNodes(ctx.db, corpus.id);
     const scannedIds = nodes.map((node) => node.id);
-    let movedForMirror: MovedNodeRef[] = [];
+    let movedForMirror: NodesMoved['moved'] = [];
     const source = nodes.find((n) => n.loc === fromLoc);
     if (!source) {
       throw new GraphQLError(`No spec at "${fromLoc}" in this corpus.`, {
@@ -1247,7 +1248,7 @@ export const specCorpusRenumberMutations = {
           // once after the revisioned rewrites, from the final database state.
           mirrorAfterMove: false,
         });
-        movedForMirror = relocated.map((node) => ({ id: node.id, previousLoc: node.previousLoc }));
+        movedForMirror = relocated.map((node) => ({ id: node.id, previousLoc: node.previousLoc, loc: node.loc }));
         nodes = await reloadCorpusNodesById(ctx.db, corpus.id, scannedIds);
         // (@codex P2, #1453) Report exactly what the atomic mover relocated,
         // with the loc each node left, not a reconstruction from a later read.
@@ -1291,8 +1292,8 @@ export const specCorpusRenumberMutations = {
       // step throws, still remove the old mirror paths from the committed move.
       // The helper re-reads the latest DB state and never throws to the caller.
       if (movedForMirror.length > 0) {
-        void mirrorNodeMoveToGit(ctx.db, {
-          srcMemoryId: corpus.id, destMemoryId: corpus.id,
+        announceNodesMoved(ctx.db, {
+          fromMemoryId: corpus.id, toMemoryId: corpus.id,
           moved: movedForMirror, clientId: ctx.clientId ?? null,
         });
       }

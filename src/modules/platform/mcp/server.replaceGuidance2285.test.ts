@@ -1,11 +1,10 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { ensureChannelWithRoot } from '../lib/channels.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js',()=>({writeNodeToGit:vi.fn().mockResolvedValue(undefined)}));
 let memoryId:string, userId:string;
 beforeEach(async()=>{
  await cleanDb(db);
@@ -24,8 +23,8 @@ for(const selector of ['id','urn','prefix'])for(const dryRun of [true,false]){
   expect(text).toContain('Coverage: 1 selected; 0 scanned; 1 skipped/protected (1 governed, 0 protected address).');
   expect(text).toContain('Selected nodes were skipped before text scanning');
   expect(text).toContain('not found');
-  expect(text).toContain('hadron_update_task');expect(text).toContain('hadron_update_review');expect(text).toContain('CLI hadron spec');
-  expect(text).toContain('From the CLI, `hadron node update <urn>` routes a node of one governed kind (task, review or spec) through its own door by itself.');
+  expect(text).toContain('hadron_update_task');expect(text).toContain('hadron_update_review');expect(text).toContain('CLI amalit spec');
+  expect(text).toContain('From the CLI, `amalit node update <urn>` routes a node of one governed kind (task, review or spec) through its own door by itself.');
   expect(text).not.toContain('are not a workaround');
   expect(text).not.toContain('--content-file');
   expect(text).not.toContain('updateSpecNode');

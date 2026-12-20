@@ -5,7 +5,10 @@
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import type { PurgeBounds } from '../secrets/purge.js';
 
-/** Delete rows older than 13 months, in bounded batches; a backlog beyond them waits for the next pass. Returns the count. */
+/**
+ * Delete rows older than 13 months, in bounded batches; a backlog beyond them waits for the next pass. Returns the count.
+ * Then forget the owner and name of each deleted App whose record is empty (#6737): they are kept only so it can be read.
+ */
 export async function purgeExpiredPiiAccessRecords(db: PrismaClient, { batchSize = 500, maxBatches = 20 }: PurgeBounds = {}): Promise<number> {
   let purged = 0;
   for (let batch = 0; batch < maxBatches; batch++) {
@@ -23,5 +26,7 @@ export async function purgeExpiredPiiAccessRecords(db: PrismaClient, { batchSize
     purged += n;
     if (n < batchSize) break;
   }
+  await db.$executeRaw`
+    DELETE FROM pii_access_app_owners o WHERE NOT EXISTS (SELECT 1 FROM pii_access_records r WHERE r.app_id = o.app_id)`;
   return purged;
 }

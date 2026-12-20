@@ -3,7 +3,7 @@
  * with no change of behavior. Thin over the SAME resolvers GraphQL serves (`resolvers.channel.ts`).
  *
  * Both tools are disabled in the MCP team cut (#3082), so they register through `off`, which registers nothing:
- * the handlers, shapes and imports stay, and turning one back on is `off(` to `server.tool(` (see ./disabledTools.ts).
+ * the handlers, shapes and imports stay, and turning one back on is `off(` to `server.tool(` (see src/shared/mcp/disabledTools.ts).
  * `scopeCtx` and `scopeErrorResult` stay defined in `createMcpServerInstance` (the scope and register tools share them),
  * so they arrive through `deps`.
  */
@@ -13,8 +13,8 @@ import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { nodeUrnRoundTrips, safeNodeUrnV2 } from '../../shared/lib/urnEmit.js';
 import { safeEmitEntityUrnV2 } from '../../modules/core/mcp/urnResolution.js';
 import { textResult } from '../../shared/mcp/textResult.js';
-import { offTeamTool } from './disabledTools.js';
-import { refusalResult } from './toolError.js';
+import { offTeamTool } from '../../shared/mcp/disabledTools.js';
+import { refusalResult } from '../../modules/core/mcp/toolError.js';
 import { SHAPE_HADRON_LIST_CHANNELS, SHAPE_HADRON_CREATE_CHANNEL } from '../../modules/platform/mcp/platformToolShapes.js';
 
 export function registerChannelTools(

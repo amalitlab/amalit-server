@@ -3,24 +3,17 @@ import { admitCredentialList } from './resolvers.instruction.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 // appQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
-import { decryptToken } from '../../../../../shared/lib/tokenCrypto.js';
-import { DEFAULT_AI_CONFIG_NAME } from '../../../lib/aiConfig.js';
-import { getDeploymentInfo } from '../../../../../composition/mcp/deploymentInfo.js';
-import { CEREMONY_NEXT_PAGES } from '../../../../auth/api/freshSignInRoutes.js';
-import { serverInfoFieldPresence } from '../../../../auth/lib/signing/surface.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { AgentNotFoundError, AmbiguousLegacyUrnError, UrnNotQualifiedError } from '../../../../../shared/lib/entityRef/errors.js';
-import { readableNestedAgent } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
+import { readableNestedAgent } from './resolvers.helpers.nestedAgent.js';
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import {
   type Context,
   pageArgs,
-  pageEnvelope,
   requireOrgRole,
-  requireOwnerOrOrgRole,
   requireAppRead,
   APP_OWNER_MEMBER_ROLE,
   liveOrgAppWhere,
@@ -28,8 +21,51 @@ import {
   APP_INCLUDE,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
+import { pageTake } from '../../../../../shared/api/graphql/pageBounds.js';
+import { listPage, listPageArgs, type ListWindow } from '../../../../../shared/lib/listPage.js';
 import { recordAppAdmission, userOwnedAppMemberWhere, orgAppMemberWhere } from './resolvers.helpers.app.js';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
+
+/**
+ * #3232 (cor:api:120:05): keyset continuation of the two key inventories, alongside offset and never instead. One helper
+ * (`src/shared/lib/listPage.ts`, #4193) carries the cursor; these lists keep their own `limit` (cap 200, 0 = count only).
+ * Shape refusals come first and read nothing: `after` with `offset`, or with a `limit` of 0 or less (the helper would
+ * raise that size to 1, so it is refused here instead). Everything the cursor is bound to (list, resolved App id or
+ * user, `includeHidden`) goes in `scope`, so a cursor from another list, App or filter is refused as one with a
+ * tampered one, and only AFTER the inventory gate has run: a cursor carries no authority.
+ */
+function refuseKeyCursorMisuse(args: { after?: string | null; limit?: number | null; offset?: number | null }): void {
+  if (args.after == null) return;
+  if (args.offset != null || (args.limit != null && args.limit <= 0)) {
+    throw new GraphQLError('Invalid page cursor or size.', { extensions: { code: 'BAD_USER_INPUT' } });
+  }
+}
+
+/** The window of one key page: an offset page when no cursor is stated, else the decoded, scope-bound cursor. */
+function keyPageWindow(args: { after?: string | null; limit?: number | null; offset?: number | null }, scope: string): ListWindow {
+  const take = pageTake(args.limit);
+  if (args.after == null) return { take, offset: pageArgs(args).skip, after: null, scope, order: 'createdAt-desc-id-desc' };
+  return { ...listPageArgs({ after: args.after }, scope, 'createdAt-desc-id-desc'), take };
+}
+
+/**
+ * Rows strictly after the cursor's anchor in (createdAt desc, id desc), the order both inventory scopes use (their `orderBy`
+ * and the 'createdAt-desc-id-desc' cursor order above must change together); the anchor row itself need not exist.
+ * `listPageArgs` has already checked the anchor: `id` a non-empty string and `createdAt` an exact ISO string, inside an
+ * authenticated cursor, so no unchecked payload reaches this `new Date`. The cursor keeps milliseconds, which is the whole
+ * precision of these columns (Prisma `DateTime` is `timestamp(3)`).
+ */
+function keyBoundary(window: ListWindow) {
+  if (!window.after) return {};
+  const createdAt = new Date(window.after.createdAt!);
+  return { OR: [{ createdAt: { lt: createdAt } }, { createdAt, id: { lt: window.after.id } }] };
+}
+
+/** `{ items, total, hasMore, nextCursor }`; a count-only page (`take` 0) has no rows and no cursor. */
+function keyPageResult<T extends { id: string; createdAt: Date }>(rows: T[], window: ListWindow, total: number) {
+  if (window.take === 0) return { items: [] as T[], total, hasMore: window.offset < total, nextCursor: null };
+  return listPage(rows, window, total, row => ({ id: row.id, createdAt: row.createdAt.toISOString() }));
+}
 
 /**
  * #2213 S2 — the admission and row scope of `appKeys`, built once so `appKeys`
@@ -115,15 +151,6 @@ async function recordListAppAdmissions(
 }
 
 export const appQueries = {
-    serverInfo: async (_: unknown, __: unknown, ___: Context) => {
-      const info = await getDeploymentInfo();
-      // #4051: on-only, like passkeyRegistration (the field is removed from the schema while off). One origin: this same
-      // response's baseUrl, never the request's Host; the path is the revoke page's own constant.
-      return serverInfoFieldPresence().passkeyRevokeUrl
-        ? { ...info, passkeyRevokeUrl: `${info.baseUrl}${CEREMONY_NEXT_PAGES.revoke}` }
-        : info;
-    },
-
     // #473 — the uniform paginated app list; replaces the org-ADMIN
     // apps(orgRef!) and the member myApps. App doesn't carry a userId, so org
     // membership is the routing; platform ADMIN/OWNER unscoped get every
@@ -263,7 +290,7 @@ export const appQueries = {
       // #473: org MEMBER (or platform ADMIN) — the myApps exposure bar; the
       // pre-473 org-ADMIN gate was stricter than the list a plain member
       // could already read this App through. Admin-only material (keys,
-      // decrypted AI config) keeps its own gates (appKeys / appAIConfig).
+      // decrypted AI config) keeps its own gates (appKeys / resolveAIConfig).
       // #2089: the App-specific read gate (org arms unchanged, plus a current
       // owner-role member of a user-owned App). Children stay gated per field.
       const admission = await requireAppRead(ctx, app);
@@ -281,28 +308,6 @@ export const appQueries = {
       });
     },
 
-    appAIConfig: async (_: unknown, { appRef }: { appRef: string }, ctx: Context) => {
-      // 007-entity-id-or-urn: appRef may be ID, bare URN, or prefixed URN.
-      const { id: resolvedAppId } = await resolveAppRef(ctx.db, appRef);
-      const app = await ctx.db.app.findUniqueOrThrow({ where: { id: resolvedAppId } });
-      // Auth via the shared gate (unconditional): it grants a platform admin on
-      // an ORG-owned App but enforces OWNER-ONLY on a user-owned App. The old
-      // `if (!isPlatformAdmin)` skip leaked a user-owned App's decrypted AI key
-      // to a platform admin (spec 047 blocker 3, #682 security review).
-      await requireOwnerOrOrgRole(ctx, app, 'ADMIN');
-      // 036-ai-service-config: registry-backed — the App's 'default'
-      // config (single-entity contract preserved; no resolution walk).
-      const config = await ctx.db.aiServiceConfig.findFirst({
-        where: { appId: resolvedAppId, name: DEFAULT_AI_CONFIG_NAME },
-      });
-      if (!config?.apiKeyEncrypted) return null;
-      return {
-        provider: config.provider,
-        apiKey: decryptToken(config.apiKeyEncrypted),
-        model: config.model,
-      };
-    },
-
     appKeys: async (_: unknown, { appRef, instruction }: { appRef: string; instruction?: ActInstruction | null }, ctx: Context) => {
       // #1744: inventory is manager-only, including under impersonation.
       return ctx.db.appKey.findMany(await appKeyInventoryScope(ctx, appRef, instruction));
@@ -311,16 +316,17 @@ export const appQueries = {
     // #2213 S2: `appKeys` as a page — the same gate, rows and order, with the real total.
     appKeysPage: async (
       _: unknown,
-      args: { appRef: string; limit?: number | null; offset?: number | null; instruction?: ActInstruction | null },
+      args: { appRef: string; limit?: number | null; offset?: number | null; after?: string | null; instruction?: ActInstruction | null },
       ctx: Context,
     ) => {
+      refuseKeyCursorMisuse(args);
       const { where, orderBy } = await appKeyInventoryScope(ctx, args.appRef, args.instruction);
-      const { take, skip } = pageArgs(args);
+      const window = keyPageWindow(args, `appKeysPage:${where.appId}`);
       const [total, items] = await ctx.db.$transaction([
         ctx.db.appKey.count({ where }),
-        ctx.db.appKey.findMany({ where, orderBy, take, skip }),
+        ctx.db.appKey.findMany({ where: { AND: [where, keyBoundary(window)] }, orderBy, take: window.take + 1, skip: window.offset }),
       ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
-      return pageEnvelope(items, total, skip);
+      return keyPageResult(items, window, total);
     },
 
     // 025-oauth-for-mcp FR-004: list caller's own user-scoped API keys
@@ -340,15 +346,16 @@ export const appQueries = {
     // #2213 S2: `myUserApiKeys` as a page — the same refusals, rows and order, with the real total.
     myUserApiKeysPage: async (
       _: unknown,
-      args: { includeHidden?: boolean | null; limit?: number | null; offset?: number | null },
+      args: { includeHidden?: boolean | null; limit?: number | null; offset?: number | null; after?: string | null },
       ctx: Context,
     ) => {
+      refuseKeyCursorMisuse(args);
       const { where, orderBy } = userApiKeyInventoryScope(ctx, args.includeHidden);
-      const { take, skip } = pageArgs(args);
+      const window = keyPageWindow(args, `myUserApiKeysPage:${where.userId}:${args.includeHidden ? 'hidden' : 'visible'}`);
       const [total, items] = await ctx.db.$transaction([
         ctx.db.userApiKey.count({ where }),
-        ctx.db.userApiKey.findMany({ where, orderBy, take, skip }),
+        ctx.db.userApiKey.findMany({ where: { AND: [where, keyBoundary(window)] }, orderBy, take: window.take + 1, skip: window.offset }),
       ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
-      return pageEnvelope(items, total, skip);
+      return keyPageResult(items, window, total);
     },
 };

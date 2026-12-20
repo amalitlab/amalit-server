@@ -269,7 +269,7 @@
  *
  * | Rule | Kind | Operations | Effect | Asked where |
  * |---|---|---|---|---|
- * | `definitionManagers` | a `system` row | write, read, record | widens | the write gates' arms for a `system` row (MCP `canWriteToMemory`, GraphQL `requireMemoryWriteAccess`), the org-readable set (`getOrgReadableMemoryIds`), the platform-admin arm of the record gate for an owner-owned `system` row |
+ * | `definitionManagers` | a `system` row | write, read, record | widens | the write gates' arms for a `system` row (MCP `canWriteToMemory`, GraphQL `requireMemoryWriteAccess`), the org-readable set (`getOrgReadableMemoryIds`); and (`definitions`, #6715) where the platform role's shortcut skips an Agent's instructions: the row read gate (`canReadMemoryRow`, point and batch), MCP `canWriteToMemory` and both branches of `requireMemoryWriteAccess` |
  * | `strictOwnerHold` | a personal or private row | read, write | narrows | MCP `canWriteToMemory` and the row read gate (`canReadMemoryRow`, point and batch), after the call's `app_id` is fixed |
  * | `installedRow` | an installed row (`isInstallMemoryRow`) | read, write, delete, list | replaces | the row read gate (`canReadMemoryRow`), the MCP access map (`getMemoryAccess`), the GraphQL readable set (`getAccessibleMemoryIds`), both branches of `requireMemoryWriteAccess`, `requireMemoryDeleteAccess`, the `Query.memories` listing, and a write's response (`concealWriteBeyondRead`) |
  * | `appIdReach` | any row | read, write, list, record | widens | the MCP access map (`getMemoryAccess`: the reach, and the `app` rows a participant writes), MCP `canWriteToMemory` for an `app` row, a write refusal's hint (`explainWriteRefusal`), and the GraphQL App-derived set (`appDerivedMemoryIds`, read by `getAccessibleMemoryIds` and so by the record gate) |
@@ -474,6 +474,34 @@
  *   row can arrive by another way (a migration, a restore, a direct write).
  * - A process that reads the slot without having loaded the composition is refused (`NeedsNotComposedError`).
  *
+ * ## Which errors are a caller's refusal (an answer, required)
+ *
+ * A refusal a caller may read in full, its code and its text, and a server fault it may not (#1789, cor:api:260:01), are told
+ * apart by the class of the error: `formatGraphQLError`, `isTrustedRefusal` and `isExpectedClientError`
+ * (`api/graphql/formatError.ts`) at the GraphQL boundary, and `toolErrorResult` and `withToolErrorBoundary`
+ * (`mcp/toolError.ts`) at the MCP one. The classes belong to every module (`platform`'s template depth, `proj`'s team read
+ * budget, `fed`'s federation refusal, `tools/gh`'s Git failure), so `core` cannot list them and declares two slots instead
+ * (#6871; Holger's blanket ruling for slots that carry existing behaviour byte-identically, QOS = A, 2026-12-16). The
+ * functions moved down from the composition word for word; the modules' MCP tools import them from here.
+ *
+ * | Slot | What `core` asks | Filled by | When nothing fills it |
+ * |---|---|---|---|
+ * | `clientErrorMappings` | The ordered list of the classes of error that are a caller's refusal: for each, its code, its extensions, its fixed text if it has one, and whether Sentry skips it. | the composition (`composition/api/graphql/clientErrorMappings.ts`) | **Refused.** The slot is required: the server does not start, and every read of the list throws (`NeedsUnfilledError`). |
+ * | `toolRefusal` | Is this error a refusal that an MCP tool answers in a form of its own that `core` cannot build: a superseded session, a federated URN, an `args` nesting past the limit? | the composition (`composition/mcp/toolRefusals.ts`, over `platform` and `fed`) | **Refused.** The slot is required: the server does not start, and every MCP tool error that reaches it throws (`NeedsUnfilledError`). |
+ *
+ * **Why an empty slot refuses.** `isTrustedRefusal` trusts a `GraphQLError` that carries a code of its own, so an entry
+ * that is missing does not simply conceal a class: `AuthStoreBusyError` would answer with its thrown text instead of its
+ * fixed one. A class that is mapped but absent from the list answers as a fault, and a refusal a caller should read is
+ * reported as one. An absent list must not mean an empty list, so the slot is required and no deployment runs without it.
+ *
+ * **What the filler can rely on, and must keep to:**
+ * - **Order.** The mappings are tried in the order given and the first match answers. The composition's list is the list
+ *   that `formatError.ts` held before the move, in the same order; `clientErrorMappings6871.test.ts` pins every entry's
+ *   class, order, code, fixed text and Sentry column.
+ * - **Answers at once, reads and writes nothing.** Both slots are read on every error; neither takes a client.
+ * - **Each entry states its Sentry column** (`silenceInSentry`), so adding a mapping forces the question.
+ * - `toolRefusal` answers null for an error that is none of its three, and `core` goes on to its own classes.
+ *
  * ## What a memory inherits (an answer the node reads ask; optional)
  *
  * An Agent that extends another reads the base's nodes in its own system memory, live and under the base's addresses,
@@ -583,7 +611,7 @@
  *
  * | Slot | What `core` asks | Filled by | When nothing fills it |
  * |---|---|---|---|
- * | `containerParents` (one, optional) | A record of two answers: which parents a write of nodes at given locs must add in a memory, and the adding of them. | `chatbot` (`chatbot/lib/containerParents.ts` over `chatbotAncestors.ts`) | Its stated default, `NO_CONTAINER_PARENTS`: no parent is added. |
+ * | `containerParents` (one, optional) | A record of three answers: which parents a write of nodes at given locs must add in a memory, the adding of them, and the retrofit of one Agent's memory (#6885: `platform`'s Agent skeleton asks it). | `chatbot` (`chatbot/lib/containerParents.ts` over `chatbotAncestors.ts`) | Its stated default, `NO_CONTAINER_PARENTS`: no parent is added. |
  *
  * **Why "no parent" is the default, and not a refusal.** The caller never asks for a parent: it writes one node, and
  * the parents are a convenience of the feature whose nodes those are. With the default the write adds exactly the node
@@ -653,6 +681,7 @@ import type { EncryptionKey } from '../../shared/lib/crypto.js';
 import type { V2UrnType } from '../../shared/lib/urn.js';
 import type { AppKeyCaller } from '../auth/lib/auth/appKeyCaller.js';
 import type { AuthContext } from '../auth/middleware/auth.js';
+import type { MembershipReads } from '../auth/lib/auth/liveMemberships.js';
 import type { AuthorityAnchor } from '../auth/lib/auth/authorityAnchors.js';
 import type { Context } from './api/graphql/schema/resolvers.helpers.js';
 import type { DataHostMemory } from './lib/memoryDataView.js';
@@ -660,6 +689,8 @@ import type { EffectiveScope, InheritedFrom } from './lib/inheritedFrom.js';
 import type { OnlyMemoryIds } from './lib/auth/memoryIdScope.js';
 import type { WriteDestination } from './lib/auth/writeDestination.js';
 import type { ActAdmission, ActInstruction } from './lib/auth/actInstruction.js';
+import type { ClientErrorMapping } from './lib/clientErrorMapping.js';
+import type { ToolRefusalResult } from './mcp/toolError.js';
 
 /** The memory about to go, and the words for the operation that removes it (they end up in the refusal's text). */
 export interface MemoryRemoval {
@@ -1054,9 +1085,18 @@ export interface MemoryAccessRules {
     /** Write: may this caller write the row as whoever manages its definition? Re-reads the caller's live roles. */
     manages(ask: AccessAsk & { caller: AccessCaller; memoryId: string }): Promise<boolean>;
     /** Read: the `system` rows whose definition this user manages, narrowed as `onlyMemoryId` says (an empty string matches none). */
-    managed(ask: AccessAsk & { userId: string; onlyMemoryId?: OnlyMemoryIds; restrictToOrgId?: string }): Promise<readonly string[]>;
-    /** Record: is this owner-owned `system` row a definition (the platform-admin arm of the record gate)? */
-    personOwnedDefinition(ask: AccessAsk & { memoryId: string }): Promise<boolean>;
+    managed(ask: AccessAsk & {
+      userId: string; onlyMemoryId?: OnlyMemoryIds; restrictToOrgId?: string;
+      /** #7053: the request's own membership memo (`core` keeps it; the filler only reads memberships through it). */
+      memberships?: MembershipReads;
+    }): Promise<readonly string[]>;
+    /**
+     * #6715 (QMT A, QMX A; cor:dmo:050:13): which of these `system` rows hold an Agent's instructions, i.e. a live
+     * Agent points at them, whoever owns it and whatever its tenant. The platform role's shortcut skips exactly these
+     * rows (it neither reads nor writes an Agent's instructions) and still covers a `system` row no live Agent points at,
+     * which is nobody's instructions. A record that cannot tell answers every row it is asked about (the narrower answer).
+     */
+    definitions(ask: AccessAsk & { memoryIds: readonly string[] }): Promise<readonly string[]>;
   };
   /**
    * The hold on a strict owner's row made under an `app_id` (or under `user_memory_of_agent_id` alone), reached under
@@ -1083,8 +1123,8 @@ export interface MemoryAccessRules {
      * see "Client" above for the locks, `installWritePreflight` and `installWritePreview`).
      */
     fencedAudience(ask: { ctx: Context; row: InstalledRow }): Promise<InstalledRowAudience>;
-    /** Read set: the installed rows this caller reads the content of. */
-    readable(ask: AccessAsk & { caller: InstalledRowCaller }): Promise<readonly string[]>;
+    /** Read set: the installed rows this caller reads the content of (those in `onlyIds`, when given). */
+    readable(ask: AccessAsk & { caller: InstalledRowCaller; onlyIds?: readonly string[] }): Promise<readonly string[]>;
     /** List set: the installed rows whose record a listing shows this caller. */
     listable(ask: AccessAsk & { caller: InstalledRowCaller }): Promise<readonly string[]>;
   };
@@ -1110,7 +1150,8 @@ export interface MemoryAccessRules {
    * and written at the place it is asked; a miss lets the gate's next check run.
    */
   workingMemoryReach: AccessRuleKey<'app-row', readonly ['read', 'write', 'list', 'record'], 'widens'> & {
-    reach(ask: AccessAsk & { caller: WorkingMemoryCaller }): Promise<readonly string[]>;
+    /** The caller's working memories (those in `onlyIds`, when given). */
+    reach(ask: AccessAsk & { caller: WorkingMemoryCaller; onlyIds?: readonly string[] }): Promise<readonly string[]>;
   };
   /**
    * Whether the caller is a member of the person-owned App whose team space an `app` row is (not its owner). WIDENS: a
@@ -1181,8 +1222,8 @@ export interface MemoryAccessRules {
    * place it is asked; a miss lets the gate's next check run.
    */
   personalKeyReach: AccessRuleKey<'strict-owner-row', readonly ['read', 'list', 'record'], 'widens'> & {
-    /** The memories (`onlyId` alone, when given). */
-    reach(ask: AccessAsk & { caller: AuthContext; onlyId?: string }): Promise<readonly string[]>;
+    /** The memories (`onlyId` alone, one id or a list, when given). */
+    reach(ask: AccessAsk & { caller: AuthContext; onlyId?: OnlyMemoryIds }): Promise<readonly string[]>;
   };
   /**
    * Who opens the record of a `system` row (an installed row included): the Agent's or App's audience, or whoever
@@ -1449,7 +1490,13 @@ export interface MemoryInheritance {
   /** An inherited node's edges in one direction, resolved through the child `via`; an end outside the chain shows only when `canReadMemory` admits its memory. */
   inheritedEdges(
     db: Pick<PrismaClient, '$queryRaw' | 'edge' | 'node'>,
-    ask: { nodeId: string; via: string; direction: 'out' | 'in'; canReadMemory: (memoryId: string) => Promise<boolean> },
+    ask: {
+      nodeId: string; via: string; direction: 'out' | 'in'; canReadMemory: (memoryId: string) => Promise<boolean>;
+      /** A budget on the edges returned: the walk throws once more would be admitted (#2854). */
+      maxResults?: number;
+      /** #2854: apply the projection's concealment before an edge counts toward `maxResults`. */
+      concealFrom?: { nodeMemoryId: string };
+    },
   ): Promise<InheritedEdge[]>;
 }
 
@@ -1484,6 +1531,11 @@ export interface ContainerParents {
   missing(tx: Prisma.TransactionClient, memoryId: string, locs: readonly string[]): Promise<string[]>;
   /** Adds the parents `missing` answered, in the write's transaction. */
   create(tx: Prisma.TransactionClient, memoryId: string, locs: readonly string[], createdBy: string | null): Promise<void>;
+  /**
+   * The retrofit of one Agent system memory (#5390 Wanted 3, #6885): adds the parents its live nodes lack and returns the
+   * locs created. Idempotent. The caller holds the memory row lock and has re-judged the memory under it.
+   */
+  seed(tx: Prisma.TransactionClient, memoryId: string, createdBy: string | null): Promise<string[]>;
 }
 
 /** A write's target in an App's install memory: the App and the Agent, as the caller named them (#2044). */
@@ -1507,6 +1559,7 @@ export interface InstallTargetWrites {
 export const NO_CONTAINER_PARENTS: ContainerParents = Object.freeze({
   missing: async () => [],
   create: async () => {},
+  seed: async () => [],
 });
 
 export interface CoreNeeds {
@@ -1559,6 +1612,11 @@ export interface CoreNeeds {
   // A required answer: see "Which Git source and branches a memory may be given" above.
   /** Whether the given values may be stored in a memory's Git fields: null, or the first refusal. Answers at once; reads nothing. */
   memoryGitFields: (fields: MemoryGitFields) => MemoryGitFieldRefusal | null;
+  // A required answer: see "Which errors are a caller's refusal" above.
+  /** The ordered classes of error that are a caller's refusal (#6871). Answers at once. */
+  clientErrorMappings: () => readonly ClientErrorMapping[];
+  /** An MCP tool's answer for the refusals only a module above can build, or null for any other error. Answers at once. */
+  toolRefusal: (error: unknown) => ToolRefusalResult | null;
   // An optional answer: see "What a memory inherits" above.
   /** What the requested memories inherit, as a record of five answers. Answers at once. Default: nothing is inherited. */
   memoryInheritance: () => MemoryInheritance;
@@ -1599,6 +1657,8 @@ export const coreNeeds = defineNeeds<CoreNeeds>('core', {
   memoryVisibilityChanged: { required: true },
   appRowActs: { required: true },
   memoryGitFields: { required: true },
+  clientErrorMappings: { required: true },
+  toolRefusal: { required: true },
   memoryInheritance: { otherwise: () => NO_INHERITANCE },
   mergedPropertyKeys: { otherwise: () => NO_MERGED_KEYS },
   taskCreateExtras: { otherwise: () => null },

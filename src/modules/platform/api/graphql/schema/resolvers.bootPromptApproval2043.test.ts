@@ -11,7 +11,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
@@ -25,10 +25,6 @@ import { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_NODE_TYPE, withCompileWrite } fr
 import { bootPromptApprovalGate } from '../../../lib/bootPromptApproval.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const M = resolvers.Mutation as any;
 
@@ -116,18 +112,21 @@ describe('#2043 S6 — the manager approves a placed boot prompt, as themselves'
     expect(await codeOf(approve(node.id, ctxOf(f.owner.id)))).toBe('NO_ERROR');
   });
 
-  it("a platform admin approves a user-owned Agent's source (cor:dmo:050:13), and a plain org ADMIN still cannot", async () => {
+  // #6715 (QMT A, cor:dmo:050:13): a platform admin, by that role, neither reads nor approves an Agent's instructions.
+  it("a platform admin does not approve a user-owned Agent's source (#6715), nor does a plain org ADMIN", async () => {
     const f = await fixture();
     const node = await bootSource(f.ownedMem.id);
     expect(await codeOf(approve(node.id, ctxOf(f.admin.id)))).not.toBe('NO_ERROR');
-    expect(await codeOf(approve(node.id, ctxOf(f.platform.id, { roles: ['ADMIN'] })))).toBe('NO_ERROR');
+    // The node is unreadable to them, so the approval answers as for a node they cannot see.
+    expect(await codeOf(approve(node.id, ctxOf(f.platform.id, { roles: ['ADMIN'] })))).toBe('NODE_NOT_FOUND');
+    expect((await db.node.findUniqueOrThrow({ where: { id: node.id } })).approvedRevNo).toBeNull();
   });
 
-  it("a platform admin's bulk approval of a user-owned Agent's memory places the boot prompt too", async () => {
+  it("a platform admin's bulk approval of a user-owned Agent's memory is refused and places nothing (#6715)", async () => {
     const f = await fixture();
     const node = await bootSource(f.ownedMem.id);
-    expect(await codeOf(bulk(f.ownedMem.id, ctxOf(f.platform.id, { roles: ['ADMIN'] })))).toBe('NO_ERROR');
-    expect((await db.node.findUniqueOrThrow({ where: { id: node.id } })).approvedRevNo).not.toBeNull();
+    expect(await codeOf(bulk(f.ownedMem.id, ctxOf(f.platform.id, { roles: ['ADMIN'] })))).toBe('FORBIDDEN');
+    expect((await db.node.findUniqueOrThrow({ where: { id: node.id } })).approvedRevNo).toBeNull();
   });
 
   it('a compiled node in the Agent system memory takes the same gate', async () => {
@@ -252,7 +251,9 @@ describe('#2043 S6 — the gate decides on its own, whatever the write gate admi
     }
     expect(await decide(ctxOf(f.appOwner.id), f.agentMem.id)).toEqual({ placed: true, refusal: 'BOOT_PROMPT_APPROVAL_FORBIDDEN' });
     expect(await decide(ctxOf(f.admin.id), f.ownedMem.id)).toEqual({ placed: true, refusal: 'BOOT_PROMPT_APPROVAL_FORBIDDEN' });
-    expect(await decide(ctxOf(f.platform.id, { roles: ['ADMIN'] }), f.ownedMem.id)).toEqual({ placed: true, refusal: null });
+    // #6715 (QMT A, QMX A): the platform role approves neither kind of Agent's boot prompt.
+    expect(await decide(ctxOf(f.platform.id, { roles: ['ADMIN'] }), f.ownedMem.id)).toEqual({ placed: true, refusal: 'BOOT_PROMPT_APPROVAL_FORBIDDEN' });
+    expect(await decide(ctxOf(f.platform.id, { roles: ['ADMIN'] }), f.agentMem.id)).toEqual({ placed: true, refusal: 'BOOT_PROMPT_APPROVAL_FORBIDDEN' });
     expect(await decide(ctxOf(f.writer.id, { roles: ['ADMIN'], impersonation: { sessionId: generateId(), actorUserId: generateId(), organizationId: orgId } }), f.ownedMem.id))
       .toEqual({ placed: true, refusal: 'BOOT_PROMPT_APPROVAL_FORBIDDEN' });
     expect(await decide(ctxOf(f.writer.id), f.group.id)).toEqual({ placed: false });

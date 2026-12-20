@@ -23,7 +23,8 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import { inTaskWriteTx, loadApp, requireWritable, resolveTaskActor, type TaskApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
+import { loadApp, requireWritable, resolveTaskActor, type TaskApp } from './appAccessGate.js';
+import { inTaskWriteTx } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { lockCallerSession, readActInstruction } from './resolvers.instruction.js';
 import { requireInstructedAct } from '../../../lib/auth/instructedAct.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
@@ -32,7 +33,7 @@ import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js'
 import { lockAppManagerMemberships, managesApp } from '../../../lib/auth/appManagement.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
-import { appendCredentialInstructionEvent } from '../../../../proj/lib/agentTasks/events.js';
+import { appendCredentialInstructionEvent } from '../../../lib/agentTasks/events.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { getGrantForManager, getGrantForWorker, listGrantsForManager } from '../../../lib/grants/read.js';

@@ -21,7 +21,7 @@
  * and a new fixture, never a change to this one.
  */
 import { createHash } from 'node:crypto';
-import { canonicalizeTeamJson } from '../../../team/lib/teamSpec/canonicalize.js';
+import { canonicalizeTeamJson } from '../../../../shared/lib/canonicalizeTeamJson.js';
 
 export const GRANT_TERMS_V1 = 'hadron-grant-terms-v1';
 

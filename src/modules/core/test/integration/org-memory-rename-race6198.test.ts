@@ -73,17 +73,26 @@ describe('#6198 memory and organization renames', () => {
     await expect(resolveMemoryRef(db, `hrn:mem:${OLD}:notes`)).resolves.toMatchObject({ id: memoryId });
   }, 60_000);
 
-  async function promotionFixture(handle: string, held: boolean) {
+  async function promotionFixture(handle: string, withPrincipal: boolean) {
     const app = await db.app.create({ data: { name: 'Promotion', urn: `${OLD}:app`, organizationId: orgId } });
     const agent = await db.agent.create({ data: { name: 'Promotion', urn: `${OLD}:agent`, organizationId: orgId } });
     const memory = await db.memory.create({ data: { name: 'Anonymous', urn: `${OLD}:anonymous`, organizationId: orgId,
       appId: app.id, userMemoryOfAgentId: agent.id, class: 'app', anonymousExpiresAt: new Date(Date.now() + 86400000) } });
-    const principal = held ? await db.principal.create({ data: { name: handle, kind: 'user', status: 'active' } }) : null;
+    const principal = withPrincipal ? await db.principal.create({ data: { name: handle, kind: 'user', status: 'active' } }) : null;
     const user = await db.user.create({ data: { externalAppId: app.id, externalId: 'promotion6198', identityProvider: 'APP', handle, principalId: principal?.id } });
     const link = () => M.linkMemoryToUser({}, { memoryRef: memory.id, externalUserId: 'promotion6198' }, { db, appId: app.id, roles: [] });
     const promote = () => withTestOperationKey(Buffer.alloc(32, 67).toString('base64'), app.id, link);
     return { memory, user, link, promote };
   }
+
+  /** A refused promotion writes nothing: the row is still the anonymous scratch memory. */
+  async function expectStillAnonymous(id: string) {
+    const row = await db.memory.findUniqueOrThrow({ where: { id } });
+    expect(row).toMatchObject({ userId: null, createdBy: null, class: 'app', isEncrypted: false, urn: `${NEW}:anonymous` });
+    expect(row.anonymousExpiresAt).not.toBeNull();
+  }
+  /** The retry must run unpaused. */
+  function unpause() { pause?.release(); pause?.restore(); pause = undefined; }
 
   it('plaintext promotion racing an organization rename refuses a stale snapshot', async () => {
     const fixture = await promotionFixture('promo6198', true);
@@ -91,8 +100,18 @@ describe('#6198 memory and organization renames', () => {
     const result = await raceUnderPause(pause, renameOrg, fixture.link);
     expect(result[0].status).toBe('fulfilled');
     expect(result[1]).toMatchObject({ status: 'rejected', reason: { extensions: { code: 'MEMORY_WRITE_CONFLICT' } } });
-    expect((await db.memory.findUniqueOrThrow({ where: { id: fixture.memory.id } })).urn).toBe(`${NEW}:anonymous`);
+    await expectStillAnonymous(fixture.memory.id);
     await expect(resolveMemoryRef(db, `hrn:mem:${OLD}:anonymous`)).resolves.toMatchObject({ id: fixture.memory.id });
+
+    unpause();
+    await fixture.link();
+    const linked = await db.memory.findUniqueOrThrow({ where: { id: fixture.memory.id } });
+    // A plaintext promotion stays an App memory with no single owner, under the organization root.
+    expect(linked).toMatchObject({ createdBy: fixture.user.id, userId: null, anonymousExpiresAt: null, class: 'app', isEncrypted: false });
+    expect(linked.urn).toMatch(/^new6198\.test:[0-9a-f]{32}$/);
+    for (const urn of [`${OLD}:anonymous`, `${NEW}:anonymous`]) {
+      await expect(resolveMemoryRef(db, `hrn:mem:${urn}`)).resolves.toMatchObject({ id: fixture.memory.id });
+    }
   }, 60_000);
 
   it('encrypted promotion waits for a concurrent handle rename and uses the settled handle', async () => {
@@ -102,7 +121,8 @@ describe('#6198 memory and organization renames', () => {
       () => M.updateMyProfile({}, { handle: 'promonew6198' }, { db, userId: fixture.user.id, roles: [] }), fixture.promote);
     expect(result.map(r => r.status)).toEqual(['fulfilled', 'fulfilled']);
     const moved = await db.memory.findUniqueOrThrow({ where: { id: fixture.memory.id } });
-    expect(moved.urn).toMatch(/^promonew6198:/);
+    // The slug is a fresh opaque id, so only its form is knowable in advance.
+    expect(moved.urn).toMatch(/^promonew6198:[0-9a-f]{32}$/);
     await expect(resolveMemoryRef(db, `hrn:mem:${OLD}:anonymous`)).resolves.toMatchObject({ id: fixture.memory.id });
   }, 60_000);
 
@@ -112,7 +132,18 @@ describe('#6198 memory and organization renames', () => {
     const result = await raceUnderPause(pause, renameOrg, fixture.promote);
     expect(result[0].status).toBe('fulfilled');
     expect(result[1]).toMatchObject({ status: 'rejected', reason: { extensions: { code: 'MEMORY_WRITE_CONFLICT' } } });
-    expect((await db.memory.findUniqueOrThrow({ where: { id: fixture.memory.id } })).urn).toBe(`${NEW}:anonymous`);
+    await expectStillAnonymous(fixture.memory.id);
+    await expect(resolveMemoryRef(db, `hrn:mem:${OLD}:anonymous`)).resolves.toMatchObject({ id: fixture.memory.id });
+
+    unpause();
+    await fixture.promote();
+    const promoted = await db.memory.findUniqueOrThrow({ where: { id: fixture.memory.id } });
+    expect(promoted).toMatchObject({ userId: fixture.user.id, anonymousExpiresAt: null, class: 'private', isEncrypted: true });
+    // No principal holds the handle, so the organization stays the root.
+    expect(promoted.urn).toMatch(/^new6198\.test:[0-9a-f]{32}$/);
+    for (const urn of [`${OLD}:anonymous`, `${NEW}:anonymous`]) {
+      await expect(resolveMemoryRef(db, `hrn:mem:${urn}`)).resolves.toMatchObject({ id: fixture.memory.id });
+    }
   }, 60_000);
 
 });

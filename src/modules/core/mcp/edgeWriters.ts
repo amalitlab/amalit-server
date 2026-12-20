@@ -6,15 +6,20 @@
  * share with the node tools, the write-time error classes those transactions throw, and the edge update read-back
  * (`describeEdgeUpdate`). server.ts imports and re-exports what it used to export; this module never imports ./server.js.
  */
+
+import { linkKey, liveOutgoingLinkKeys, reverseEdgeWarning, reverseEdgeWarnings, type NewLink, type ReverseEdgeAdvice, type ReverseEdgeWarning } from '../lib/reverseEdgeWarning.js';
+import { edgeQueries } from '../api/graphql/schema/resolvers.query.edge.js';
+import { getAccessibleMemoryIds as getGraphqlReadableMemoryIds, withoutRequestCaches, type Context } from '../api/graphql/schema/resolvers.helpers.js';
 import { settleEdgeSetMark } from '../lib/edgeSetMark.js';
 import { GraphQLError } from 'graphql';
 import { assertEdgeSourceWritersById, roleWriterRefusalText } from '../lib/nodeRoleWriters.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { nodesUsed } from '../lib/nodeUse.js';
 import { assertFullyQualifiedUrn, splitNodeUrn, UrnNotQualifiedError } from '../../../shared/lib/urn.js';
-import { validateLoc, InvalidLocError } from '../lib/validateLoc.js';
 import { deriveEdgeLoc, isAuthoredLoc, normalizeAuthoredEdgeLoc } from '../lib/edgeLoc.js';
+import { InvalidLocError, validateLoc } from '../lib/validateLoc.js';
 import { validateLocOrThrow } from '../lib/validateLocOrThrow.js';
+import { DEFAULT_EDGE_TYPE, readEdgeType } from '../lib/edgeType.js';
 import { liveEdgeEndpointSet, lockEdgeEndpointMemories, lockLiveEdgeEndpoints } from '../lib/edgeEndpointLock.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { mirrorEdgeSourceAfterCommit } from '../lib/events/mirrorEdgeSource.js';
@@ -41,6 +46,8 @@ export type ResolvedEdge = {
   loc: string | null;
   description: string | null;
   isRunnable: boolean | null;
+  /** #721: the edge's type (trimmed), or undefined for the default `relation`. */
+  type?: string;
 };
 
 /**
@@ -79,6 +86,7 @@ export async function resolveEdgeRefs(
     loc?: string | null;
     description?: string | null;
     isRunnable?: boolean | null;
+    type?: string | null;
   }>,
   sourceMemoryId: string,
   auth: AuthContext,
@@ -99,6 +107,14 @@ export async function resolveEdgeRefs(
         throw e;
       }
     }
+    // #721: the same trimmed-and-never-empty reading as the GraphQL inline-edge door, refused before any write.
+    let type: string | undefined;
+    try {
+      type = readEdgeType(edge.type);
+    } catch (e) {
+      if (e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT') return { error: e.message };
+      throw e;
+    }
     try {
       const { id: targetNodeId } = await resolveNodeRefForAuth(edge.targetId, auth, sourceMemoryId);
       // Fetch the target's loc so the edge loc can be derived at write time.
@@ -117,6 +133,7 @@ export async function resolveEdgeRefs(
         loc, // #4738/#4813: '' is no authored loc, it derives
         description: edge.description ?? null,
         isRunnable: edge.isRunnable ?? null,
+        ...(type !== undefined ? { type } : {}),
       });
     } catch (err) {
       if (err instanceof NodeNotFoundError) {
@@ -158,7 +175,7 @@ export async function resolveEdgeRefs(
  */
 export type AddEdgeResult =
   | { error: string }
-  | { sourceUrn: string; targetUrn: string; edgeUrn: string; name: string | null; loc: string; sourceEdgeSetSeq: number | null };
+  | { sourceUrn: string; targetUrn: string; edgeUrn: string; name: string | null; loc: string; sourceEdgeSetSeq: number | null; reverseWarning?: ReverseEdgeWarning | null };
 
 export async function addEdge(args: {
   sourceUrn: string;
@@ -167,6 +184,8 @@ export async function addEdge(args: {
   loc?: string | null;
   description?: string | null;
   isRunnable?: boolean | null;
+  /** #721: the edge's type; omitted/null = `relation`. */
+  type?: string | null;
   auth: AuthContext;
 }): Promise<AddEdgeResult> {
   const {
@@ -176,6 +195,7 @@ export async function addEdge(args: {
     loc: authoredLoc = null,
     description = null,
     isRunnable = null,
+    type: rawType = null,
     auth,
   } = args;
 
@@ -272,13 +292,34 @@ export async function addEdge(args: {
   // the loc derives from `name`; `loc` itself is validated just below.
   const unstorable = findUnstorableText({ name, loc: authoredLoc, description });
   if (unstorable) return { error: `[bad_user_input] ${unstorableTextMessage(unstorable)}` };
-  const edgeLoc =
-    authoredLoc != null && authoredLoc !== '' ? authoredLoc : deriveEdgeLoc(sourceNode.loc, name, target.loc);
+  // #721: trimmed; an empty or non-string type is refused typed, before anything is written.
+  let edgeType: string | undefined;
   try {
-    validateLoc(edgeLoc);
+    edgeType = readEdgeType(rawType);
   } catch (e) {
-    if (e instanceof InvalidLocError) return { error: `Invalid edge loc: ${e.message}` };
+    if (e instanceof GraphQLError) return { error: `[bad_user_input] ${e.message}` };
     throw e;
+  }
+  const edgeLoc =
+    authoredLoc != null && authoredLoc !== '' ? authoredLoc : deriveEdgeLoc(sourceNode.loc, name, target.loc, edgeType);
+  // An absent or empty loc derives from the endpoints. As with GraphQL's
+  // createEdge door, the total cap applies only to a caller-authored loc.
+  if (isAuthoredLoc(authoredLoc)) {
+    try {
+      validateLocOrThrow(authoredLoc, 'loc');
+    } catch (e) {
+      if (e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT') return { error: e.message };
+      throw e;
+    }
+  } else {
+    // Existing endpoint locs can predate today's grammar. Preserve the old
+    // per-atom check without imposing the authored-loc total-length cap.
+    try {
+      validateLoc(edgeLoc);
+    } catch (e) {
+      if (e instanceof InvalidLocError) return { error: 'The loc derived from the endpoints is not valid. Pass a loc to create this edge.' };
+      throw e;
+    }
   }
 
   const written = await db.$transaction(async (tx): Promise<string | { sourceEdgeSetSeq: number | null }> => {
@@ -328,6 +369,7 @@ export async function addEdge(args: {
         // #2947: authored iff the caller supplied the loc (even one equal to the derivation).
         locAuthored: isAuthoredLoc(authoredLoc),
         name,
+        ...(edgeType !== undefined ? { type: edgeType } : {}),
         description,
         isRunnable,
         createdBy: auth.clientId ?? null,
@@ -343,6 +385,7 @@ export async function addEdge(args: {
       // behavior is not an idempotent replay, even if its endpoints match.
       if (!occupant || occupant.deletedAt || occupant.sourceId !== locked.source.id ||
           occupant.targetId !== locked.target.id || occupant.name !== name ||
+          occupant.type !== (edgeType ?? DEFAULT_EDGE_TYPE) ||
           occupant.description !== description || occupant.isRunnable !== isRunnable ||
           occupant.condition !== null || occupant.priority !== 0 || occupant.data !== null) {
         return `[edge_loc_conflict] Edge loc "${edgeLoc}" is occupied; choose another loc.`;
@@ -365,11 +408,33 @@ export async function addEdge(args: {
   const savedSourceUrn = await nodeUrn(sourceNode.loc, sourceNode.memoryId);
   const savedTargetUrn = await nodeUrn(target.loc, target.memoryId);
   const savedEdgeUrn = await edgeUrn(edgeLoc, sourceNode.memoryId);
+  const reverseWarning = await reverseEdgeWarning(db, sourceNode.id, targetNodeId, name,
+    { memoryId: sourceNode.memoryId, loc: edgeLoc },
+    tx => getGraphqlReadableMemoryIds(withoutRequestCaches({ db, ...auth } as Context, tx)),
+    async (tx, id, memoryId) => {
+      if (!await canReadMemory(tx as typeof db, auth, memoryId, EXPLICIT_REF)) return false;
+      return !!await edgeQueries.edge(null, { ref: id }, withoutRequestCaches({ db, ...auth } as Context, tx));
+    });
   return {
     sourceUrn: savedSourceUrn, targetUrn: savedTargetUrn, edgeUrn: savedEdgeUrn, name, loc: edgeLoc,
-    sourceEdgeSetSeq: written.sourceEdgeSetSeq,
+    sourceEdgeSetSeq: written.sourceEdgeSetSeq, ...(reverseWarning ? { reverseWarning } : {}),
   };
 }
+
+/**
+ * #6948: the reverse-link lookup behind the MCP caller's read gate, the one hadron_create_edge uses (GraphQL-readable
+ * memories, the explicit-ref memory read, then edgeQueries.edge per link). Post-commit only; never fails the write.
+ */
+export function mcpReverseEdgeWarnings(auth: AuthContext, links: NewLink[]): Promise<ReverseEdgeAdvice[]> {
+  return reverseEdgeWarnings(db, links,
+    tx => getGraphqlReadableMemoryIds(withoutRequestCaches({ db, ...auth } as Context, tx)),
+    async (tx, id, memoryId) => {
+      if (!await canReadMemory(tx as typeof db, auth, memoryId, EXPLICIT_REF)) return false;
+      return !!await edgeQueries.edge(null, { ref: id }, withoutRequestCaches({ db, ...auth } as Context, tx));
+    });
+}
+
+export { liveOutgoingLinkKeys };
 
 /**
  * Replace the outgoing edges of `sourceNodeId` with `resolved`, in a
@@ -488,6 +553,8 @@ export async function replaceOutgoingEdgesInTransaction(
     resolved: ResolvedEdge[];
     createdBy: string | null;
   },
+  /** #6948: filled with the links this replacement made new (none that the set already held). */
+  newLinks?: NewLink[],
 ): Promise<string | null> {
   const source = {
     id: args.sourceNodeId,
@@ -504,19 +571,23 @@ export async function replaceOutgoingEdgesInTransaction(
   const missing = args.resolved.find((edge) => !live.has(edge.targetNodeId));
   if (missing) return 'Edge target not found';
 
+  // #6948: the set as it stood before this replacement, read before the delete.
+  const before = newLinks ? await liveOutgoingLinkKeys(tx, args.sourceNodeId) : null;
+  const locs = args.resolved.map((e) => e.loc ?? deriveEdgeLoc(args.sourceLoc, e.name, e.targetLoc, e.type));
   // Derived INCLUDE edges (#2040) belong to the content writer.
   await tx.edge.deleteMany({ where: { sourceId: args.sourceNodeId, governedKind: null } });
   await tx.pendingEdge.deleteMany({ where: { sourceId: args.sourceNodeId } });
   if (args.resolved.length > 0) {
     const { count } = await tx.edge.createMany({
-      data: args.resolved.map((e) => ({
+      data: args.resolved.map((e, i) => ({
         id: generateId(),
         memoryId: args.sourceMemoryId,
         sourceId: args.sourceNodeId,
         targetId: e.targetNodeId,
-        loc: e.loc ?? deriveEdgeLoc(args.sourceLoc, e.name, e.targetLoc),
+        loc: locs[i]!,
         locAuthored: isAuthoredLoc(e.loc), // #2947
         name: e.name,
+        ...(e.type !== undefined ? { type: e.type } : {}),
         description: e.description,
         isRunnable: e.isRunnable,
         createdBy: args.createdBy,
@@ -529,6 +600,14 @@ export async function replaceOutgoingEdgesInTransaction(
     if (count !== args.resolved.length) {
       throw new EdgeLocConflictError('[edge_loc_conflict] An edge loc is already occupied; choose unique edge locs.');
     }
+  }
+  if (newLinks && before) {
+    newLinks.length = 0;
+    args.resolved.forEach((e, i) => {
+      if (!before.has(linkKey(e.targetNodeId, e.name))) {
+        newLinks.push({ sourceId: args.sourceNodeId, targetId: e.targetNodeId, name: e.name, memoryId: args.sourceMemoryId, loc: locs[i]! });
+      }
+    });
   }
   return null;
 }
@@ -543,6 +622,11 @@ export async function replaceOutgoingEdgesInTransaction(
 export async function addOutgoingEdgesInTransaction(
   tx: Prisma.TransactionClient,
   args: { sourceNodeId: string; sourceLoc: string; sourceMemoryId: string; resolved: ResolvedEdge[]; createdBy: string | null },
+  /**
+   * #6948: filled with the links this call made new: an item reported `unchanged` never is, nor one whose (target,
+   * exact name) `existedBefore` holds (the source's set as the call found it, before any removal it made).
+   */
+  newLinks?: { out: NewLink[]; existedBefore: Set<string> },
 ): Promise<{ error: string } | { added: number; unchanged: number }> {
   const source = { id: args.sourceNodeId, loc: args.sourceLoc, memoryId: args.sourceMemoryId };
   const targets = args.resolved.map((edge) => ({ id: edge.targetNodeId, loc: edge.targetLoc, memoryId: edge.targetMemoryId }));
@@ -553,7 +637,7 @@ export async function addOutgoingEdgesInTransaction(
   let added = 0;
   let unchanged = 0;
   for (const e of args.resolved) {
-    const loc = e.loc ?? deriveEdgeLoc(args.sourceLoc, e.name, e.targetLoc);
+    const loc = e.loc ?? deriveEdgeLoc(args.sourceLoc, e.name, e.targetLoc, e.type);
     const { count } = await tx.edge.createMany({
       data: [{
         id: generateId(),
@@ -563,16 +647,23 @@ export async function addOutgoingEdgesInTransaction(
         loc,
         locAuthored: isAuthoredLoc(e.loc), // #2947
         name: e.name,
+        ...(e.type !== undefined ? { type: e.type } : {}),
         description: e.description,
         isRunnable: e.isRunnable,
         createdBy: args.createdBy,
       }],
       skipDuplicates: true,
     });
-    if (count === 1) { added += 1; continue; }
+    if (count === 1) {
+      added += 1;
+      if (newLinks && !newLinks.existedBefore.has(linkKey(e.targetNodeId, e.name))) {
+        newLinks.out.push({ sourceId: args.sourceNodeId, targetId: e.targetNodeId, name: e.name, memoryId: args.sourceMemoryId, loc });
+      }
+      continue;
+    }
     const occupant = await tx.edge.findUnique({ where: { loc_memoryId: { loc, memoryId: args.sourceMemoryId } } });
     if (!occupant || occupant.deletedAt || occupant.sourceId !== args.sourceNodeId || occupant.targetId !== e.targetNodeId ||
-        occupant.name !== e.name || occupant.description !== e.description || occupant.isRunnable !== e.isRunnable ||
+        occupant.name !== e.name || occupant.type !== (e.type ?? DEFAULT_EDGE_TYPE) || occupant.description !== e.description || occupant.isRunnable !== e.isRunnable ||
         occupant.condition !== null || occupant.priority !== 0 || occupant.data !== null) {
       throw new EdgeLocConflictError('[edge_loc_conflict] An edge loc is already occupied; choose unique edge locs.');
     }
@@ -596,6 +687,7 @@ export interface EdgeUpdateReadback {
   priority?: number | null;
   condition?: unknown;
   data?: unknown;
+  type?: string | null;
 }
 
 export const clip = (text: string, max = 80): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
@@ -607,13 +699,14 @@ export const clip = (text: string, max = 80): string => (text.length > max ? `${
  * their contents.
  */
 export function describeEdgeUpdate(
-  passed: { name?: unknown; loc?: unknown; description?: unknown; isRunnable?: unknown; priority?: unknown; condition?: unknown; data?: unknown },
+  passed: { name?: unknown; loc?: unknown; description?: unknown; isRunnable?: unknown; priority?: unknown; condition?: unknown; data?: unknown; type?: unknown },
   e: EdgeUpdateReadback,
 ): string {
   const parts: string[] = [];
   const text = (field: string, value: string | null | undefined) =>
     parts.push(value == null ? `${field} cleared` : `${field} → "${clip(value)}"`);
   if (passed.name !== undefined) text('name', e.name);
+  if (passed.type !== undefined && passed.type !== null) text('type', e.type);
   if (passed.loc !== undefined) text('loc', e.loc);
   if (passed.description !== undefined) text('description', e.description);
   if (passed.isRunnable !== undefined) parts.push(`isRunnable → ${e.isRunnable ?? false}`);

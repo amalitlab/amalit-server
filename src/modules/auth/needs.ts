@@ -12,6 +12,11 @@
  * | `refuseReservedHandle` | May a user take this handle, or does a module above reserve it? The filler throws its own refusal. | `platform` (the team tag prefix) | No handle is reserved. |
  * | `organizationsOnceNamed` | Which organizations did this URN name before a rename? (P4 of the discussion, turn 077) | `core` (the alias map, `urn_aliases`) | No organization has an old name. |
  *
+ * | `userMergeCollisions` | Readable collision rows for an approved merge preview | `platform` (which asks core for its rows) | Preview refuses per call. |
+ * | `userMergeOpenAlarmCount` | Count open alarms naming an approved pair | `proj` | Preview refuses per call. |
+ *
+ * QOJ: both answers are read-only and awaited after the proof and caller gate; no writes or row locks.
+ *
  * ## Deleting an owner (slice D; Holger, 2026-12-08, turn 140 of the discussion)
  *
  * Erasing a person (`controller/operations/deleteUser.ts`) and deleting an organization
@@ -52,15 +57,35 @@
  * and revokes the invitations the person issued, in one SERIALIZABLE transaction, and then asks the module above for
  * what the person held in that organization. Required, for the reason the deletion slots are: an absent module must
  * never mean that a removed member silently kept something. The filler runs in the caller's transaction, AFTER the
- * membership row is soft-deleted, and may be run again with the whole transaction.
+ * membership row is soft-deleted, and may be run again with the whole transaction. It is asked after
+ * `personAccessReduced` (below).
  *
  * | Slot | Filled by | What it does there |
  * |---|---|---|
- * | `endDepartedMemberGrants` | `platform` | Ends the person's `owner`-role memberships of the organization's Apps (#6516, cor:dmo:050:04: never refused, deleted not demoted, no one made owner), then the grants the person holds in those Apps (#4171), recording whether the person left or was removed (#4180). The last statements of the transaction. |
+ * | `endDepartedMemberGrants` | `platform` | Ends the person's `owner`-role memberships of the organization's Apps (#6516, cor:dmo:050:04: never refused, deleted not demoted, no one made owner) and the session credentials that rested on them (#1880), then the grants the person holds in those Apps (#4171), recording whether the person left or was removed (#4180). The last statements of the transaction. |
+ *
+ * ## A person's access is reduced
+ *
+ * Three doors (`api/graphql/schema/resolvers.mutation.org.ts`) lower what a person may do without deleting them:
+ * `removeOrgMember`, `updateOrgMember` to a lower role, and `updateUserRoles` when it takes a platform role away. Each
+ * states the fact here, and the module above ends what rested on the access the person no longer has (#1880 S2b).
+ * Required: an absent module must never mean that a person silently kept something.
+ *
+ * The filler runs in the caller's transaction, AFTER the write, so it judges what is left. It is never asked for a
+ * change that took nothing away. It has no effect outside the database, because the transaction may be run again. Two
+ * of the doors are SERIALIZABLE and keep the snapshot from before they waited for their locks, so a filler that finds
+ * its rows stale throws `AuthoritySnapshotStale` and the caller's retry runs the whole transaction again. In
+ * `removeOrgMember` it comes BEFORE `endDepartedMemberGrants`, whose grant rows are the last locks of the transaction;
+ * that filler takes more access away, so it ends what rested on it itself.
+ *
+ * | Slot | Filled by | What it does there |
+ * |---|---|---|
+ * | `personAccessReduced` | `platform` | Ends the session credentials of the workers the person may no longer hold. |
  */
 import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { defineNeeds } from '../../shared/lib/needs.js';
 import type { OwnerRef } from './lib/owner.js';
+import type { AuthRequest } from './lib/auth/authRequest.js';
 
 /** What a filler leaves to be done once the deletion has committed: started by the caller through `runAfterCommit` (`lib/runAfterCommit.ts`), never awaited, never failing the deletion: a callback that throws or rejects is logged and the next still runs. */
 export type AfterCommit = () => void;
@@ -68,7 +93,24 @@ export type AfterCommit = () => void;
 /** How a membership of an organization ended: the person removed it themselves, or another caller did. */
 export type MemberDeparture = 'left' | 'removed';
 
+/**
+ * A collision row as the collision query reads it (#7312 item 5): `appId` names the App where the colliding row is keyed on
+ * an App and another resource together (`app-memory-link`: `resourceId` is the memory, #6915), and is null on every other
+ * kind.
+ */
+export type UserMergeCollisionRow = { kind: string; resourceId: string; rule: string; appId: string | null };
+
+/**
+ * A readable collision; rule names describe the merge, not a recomputed winner. {@link UserMergeCollisionRow} with a null
+ * `appId` left out, so the field is present only where it names an App.
+ */
+export type UserMergeCollision = Omit<UserMergeCollisionRow, 'appId'> & { appId?: string };
+
 export interface AuthNeeds {
+  /** QOJ / #838: platform returns only collision rows the requester may read. Read-only; no locks. */
+  userMergeCollisions: (ctx: AuthRequest, sourceId: string, targetId: string) => Promise<UserMergeCollision[]>;
+  /** QOJ / #838: proj counts unacknowledged alarm chains for the pair; no IDs, writes or locks. */
+  userMergeOpenAlarmCount: (db: PrismaClient, sourceId: string, targetId: string) => Promise<number>;
   /**
    * Called with a handle already trimmed and lowercased, before `auth`'s own checks of it. Not in a transaction.
    * A filler that reserves the handle throws the refusal the caller should see; otherwise it returns.
@@ -106,9 +148,24 @@ export interface AuthNeeds {
    * caller that is no person, did. Asked only for a membership this transaction ended, never for one already ended.
    */
   endDepartedMemberGrants: (tx: Prisma.TransactionClient, organizationId: string, userId: string, departure: MemberDeparture) => Promise<void>;
+
+  // A person's access is reduced: see the head of this file. Runs in the caller's transaction `tx`.
+  /**
+   * `organizationId` is the organization the person's role fell in, or `null` when a platform role was taken away, which
+   * can matter in every organization. `db` is a client outside the transaction, for the fresh read a SERIALIZABLE
+   * snapshot is compared with; a READ COMMITTED caller passes `null`, because each of its statements already reads fresh
+   * and the outside read would take a second pooled connection for nothing. Throws `AuthoritySnapshotStale`.
+   */
+  personAccessReduced: (tx: Prisma.TransactionClient, db: PrismaClient | null, userId: string, organizationId: string | null) => Promise<void>;
 }
 
+const previewUnavailable = async (): Promise<never> => {
+  throw new Error('Merge preview is unavailable because its owning module is not installed.');
+};
+
 export const authNeeds = defineNeeds<AuthNeeds>('auth', {
+  userMergeCollisions: { otherwise: previewUnavailable },
+  userMergeOpenAlarmCount: { otherwise: previewUnavailable },
   refuseReservedHandle: { otherwise: () => {} },
   organizationsOnceNamed: { otherwise: async () => [] },
   ownerLedgerSnapshotFresh: { required: true },
@@ -122,4 +179,5 @@ export const authNeeds = defineNeeds<AuthNeeds>('auth', {
   endPersonGrants: { required: true },
   removeOrganizationChatTools: { required: true },
   endDepartedMemberGrants: { required: true },
+  personAccessReduced: { required: true },
 });

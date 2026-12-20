@@ -22,22 +22,24 @@ import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js
 import { generateId } from '../../../../shared/lib/id.js';
 import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
-import { appendHostEvent } from '../../../proj/lib/agentTasks/events.js';
+import { appendHostEvent } from '../../../platform/lib/agentTasks/events.js';
 import { FAMILY_PATTERN } from '../../../proj/lib/agentTasks/availability.js';
 import { normalizeFamily } from '../../../platform/lib/family.js';
 import { HOST_CAPABILITIES, HOST_ID_PATTERN, HOST_WORKTREES_MAX, isHostCapability, isHostToken } from '../hostOperations/types.js';
+import { endEpisodesOfReturnedHost, evaluateHostLapsed, restartHeldTasks } from './hostLapsed.js';
 import {
   ASSIGNMENT_FAMILY, ASSIGNMENT_IN_EFFECT, ASSIGNMENT_JOIN, assignedWorkerIds, loadHostSetupSource, lockHostSetup,
 } from '../hostOperations/assignments.js';
+
+import { HOST_LAPSE_CHECK_INS_DEFAULT, HOST_LAPSE_CHECK_INS_MAX, HOST_LAPSE_CHECK_INS_MIN } from '../../../proj/lib/agentTasks/alarmWords.js';
 
 /**
  * cor:agt:070:01 (#1763; Holger, team chat #10405) — a registration lapses
  * after its App's number of poll intervals without a refresh: a whole number
  * from MIN to MAX, set on the App's stall schedule, DEFAULT when unset.
+ * #6888: the three bounds are `proj`'s words (the schedule is its table); handed out here under the same names.
  */
-export const HOST_LAPSE_CHECK_INS_DEFAULT = 3;
-export const HOST_LAPSE_CHECK_INS_MIN = 2;
-export const HOST_LAPSE_CHECK_INS_MAX = 10;
+export { HOST_LAPSE_CHECK_INS_DEFAULT, HOST_LAPSE_CHECK_INS_MAX, HOST_LAPSE_CHECK_INS_MIN };
 
 /** The App's lapse count, in SQL: `s` is a LEFT JOIN of agent_task_stall_schedule on the registration's App. */
 const LAPSE_SQL = Prisma.sql`COALESCE(s.host_lapse_check_ins, ${HOST_LAPSE_CHECK_INS_DEFAULT})`;
@@ -172,7 +174,8 @@ export async function registerHost(
 
   // `now` is the caller's sample, taken just before this call (it defaults to one here): its monotonic half.
   const anchor = anchorNow();
-  return db.$transaction(async (tx) => {
+  let held: { taskId: string; workerId: string }[] = [];
+  const result = await db.$transaction(async (tx) => {
     await lockAuthorityAnchors(tx, [{ kind: 'app', id: input.appId }], 'shared');
     if (hooks.authorize) await hooks.authorize(tx);
     // #2022: the stop fence, exclusive, before the lapse lock (src/lib/stopSignals/state.ts): a host signal covers the
@@ -248,8 +251,17 @@ export async function registerHost(
         appId: input.appId, type: 'host.registered', registrationId: cur.id, hostId, workerCount: workers.size, createdAt: now,
       });
     }
+    // #6366 (QGD A): the tasks held on this host's lapse are held no longer; their workers are started again after the commit.
+    held = await endEpisodesOfReturnedHost(tx, { appId: input.appId, hostId, now });
     return { registrationId: cur.id, registered, notAssigned };
   });
+  // After the commit, through launchForAssignment (never throws), so every start guard applies and a failure never undoes the registration.
+  try {
+    await restartHeldTasks(db, input.appId, held, now);
+  } catch (err) {
+    console.error('[host-lapsed] restarting held tasks failed:', err);
+  }
+  return result;
 }
 
 /**
@@ -347,6 +359,13 @@ export async function sweepLostHosts(db: PrismaClient, now: Date): Promise<numbe
   let lost = 0;
   for (const r of await readLostCandidates(db, now)) {
     if (await recordHostLost(db, r, now)) lost += 1;
+  }
+  // #6366: after the stamps, so a task held by a host stamped in this very pass is alarmed in it. A failure here never
+  // undoes a stamp, and the next tick judges again.
+  try {
+    await evaluateHostLapsed(db, now);
+  } catch (err) {
+    console.error('[host-lapsed] evaluating held tasks failed:', err);
   }
   return lost;
 }

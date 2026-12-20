@@ -10,7 +10,7 @@
  */
 import type { AppRowActs } from '../../../core/needs.js';
 
-const events = () => import('./events.js');
+const events = () => import('../../../platform/lib/agentTasks/events.js');
 
 export const recordInstructedAppRowAct: AppRowActs['recordAct'] = async ({ tx, appId, admission, act }) =>
   (await events()).appendCredentialInstructionEvent(tx, { appId, admission, act });

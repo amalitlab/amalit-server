@@ -1,9 +1,12 @@
+import { readEdgeType } from '../../../lib/edgeType.js';
 import { assertMoveWithinSizeLimit, mapMoveExpiry, SubtreeMoveTimedOutError, SubtreeMoveTooLargeError } from '../../../lib/moveSizeLimit.js';
 import { attachEdgeSetMark, settleEdgeSetMark } from '../../../lib/edgeSetMark.js';
 import { safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { stampEmbeddingObligation } from '../../../services/embedding/obligation.js';
 // nodeMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
-import { edgeDisplayOrder } from '../../../lib/edgeOrder.js';
+import { attachReverseEdgeWarning, attachReverseEdgeWarnings, linkKey, liveOutgoingLinkKeys, recordNewLinks, reverseEdgeWarning, reverseEdgeWarnings, type NewLink } from '../../../lib/reverseEdgeWarning.js';
+import { edgeQueries } from './resolvers.query.edge.js';
+import { edgeDisplayOrder, outgoingEdgeRows } from '../../../lib/edgeOrder.js';
 import { foreignEdgeMemoryIds } from '../../../lib/foreignEdgeMemories.js';
 import {
   asStoredByFamily, assertGenericNodeWriteAllowed, assertGenericSeqWriteAllowed, assertNoKeptRecords, assertNoKeptRecordsAmong,
@@ -65,6 +68,7 @@ import {
 } from '../../../lib/searchReplace.js';
 import { enqueueNodeEmbedding, pendingAtForRevival } from '../../../services/embedding/enqueue.js';
 import { canReadMemory, isWriteBeyondRead } from '../../../mcp/access-control.js';
+import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
 import { enforceNodeSchemaOnWrite, normalizeObjectType, normalizeRole } from '../../../lib/enforceNodeSchema.js';
 import {
@@ -108,6 +112,7 @@ import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { resolveEdgeRef } from '../../../lib/entityRef/edgeRef.js';
 import { GraphQLError } from 'graphql';
 import { mapDeadlockToWriteConflict } from '../../../lib/memoryLockConflict.js';
+import { screenUpdateNodesRequest, type NodeClassificationPatch, type UpdateNodesEntry, type UpdateNodesRequest } from '../../../lib/batchUpdate.js';
 import { convertHtmlToMarkdown, convertPdfToMarkdown } from '../../../lib/pdfClient.js';
 import { type InputJsonValue } from '../../../../../generated/prisma/runtime/library.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
@@ -120,7 +125,7 @@ import { publishNodeWritten } from '../../../lib/events/nodeWritten.js';
 import { nodesUsed, toNodeRef, toNodeRefs } from '../../../lib/nodeUse.js';
 import { assertRootAllocationAllowed, lockRootSiblings, markNodeWrittenInTx, nextSiblingSeq } from '../../../lib/nodeSeq.js';
 import { assertAuthoring, attestedAuthoring, authoringFromRequest, type AuthoringContext } from '../../../lib/authoringAttestation.js';
-import { assertTaskUsed, claimingDoor, recordTaskUsed, type AuthoredWithInput } from '../../../lib/taskUsed.js';
+import { assertTaskUsed, claimingDoor, judgeTaskUsedAtDoor, recordTaskUsed, type AuthoredWithInput } from '../../../lib/taskUsed.js';
 import { authoredContentChanged, carryNodeAuthorship, clearNodeAuthorship, type NodeAuthorshipStamp } from '../../../lib/nodeAuthorship.js';
 import { patchProperties } from '../../../lib/propertiesPatch.js';
 import {
@@ -136,7 +141,7 @@ import {
   ALL_NODE_MERGE_FIELDS,
   type NodeMergeField,
 } from '../../../lib/nodeMerge.js';
-import { mapChatSeqConflict } from '../../../../../shared/lib/prismaErrors.js';
+import { mapChatSeqConflict, isNodeIdUniqueViolation } from '../../../../../shared/lib/prismaErrors.js';
 import { assertStorableText, edgeTextFields } from '../../../../../shared/lib/unstorableTextInput.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
 import {
@@ -168,7 +173,7 @@ import {
 } from './resolvers.helpers.js';
 import { withInstallTarget } from '../../../lib/installTarget.js';
 import type { InstallTarget } from '../../../needs.js';
-import { concealWriteBeyondRead } from './installConcealment.js';
+import { concealWriteBeyondRead, INSTALL_CONCEALED } from './installConcealment.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import { liveReadSnapshotContext, liveTxContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { attachIncludePinWarnings, carryIncludePinWarnings, captureIncludePinWarningLifetime } from '../../../lib/includes/plainPinWarnings.js';
@@ -360,6 +365,15 @@ export async function classifyFailedUpdate(
   return { kind: 'moved', memoryId: row.memoryId, loc: row.loc };
 }
 
+/**
+ * #6948: the reverse-link lookup behind the caller's GraphQL read gate, the one #6762's createEdge door uses (the
+ * caller's readable memories, then edgeQueries.edge per link). Post-commit only; never fails the write.
+ */
+export function graphqlReverseEdgeWarnings(ctx: Context, links: NewLink[]) {
+  return reverseEdgeWarnings(ctx.db, links, tx => getAccessibleMemoryIds(withoutRequestCaches(ctx, tx)),
+    async (tx, id) => !!await edgeQueries.edge(null, { ref: id }, withoutRequestCaches(ctx, tx)));
+}
+
 async function writeNodeCoreRaw(
   rawInput: NodeWriteInput,
   ctx: Context,
@@ -415,6 +429,12 @@ async function writeNodeCoreRaw(
     targetNodeId?: string;
     guardRevSeq?: number;
     /**
+     * #332 — an OUT parameter of the update arm: set to whether the write that committed (or, in a caller-owned transaction,
+     * is about to) wrote a revision. The batch update reads it to tell `UPDATED` from `UNCHANGED` on the locked row, which
+     * a read before the lock cannot.
+     */
+    outcome?: { revised?: boolean };
+    /**
      * #2046 (S9-4): write a revision even when no field changed. The compile
      * must leave one revision per compile, and the generic writer skips an
      * identical-content save. Honoured ONLY inside `withCompileWrite`; outside
@@ -458,7 +478,7 @@ async function writeNodeCoreRaw(
      * the kind doors, the two merges), whose refusal can honestly name a
      * node-write route. Every other caller (clone, import, run tools, session
      * handoffs, asset references…) leaves it unset and its refusal offers no
-     * route: "use hadron node create" does not perform a clone or a run step
+     * route: "use amalit node create" does not perform a clone or a run step
      * (@codex, PR #1305).
      */
     governedContext?: GovernedContext;
@@ -853,6 +873,7 @@ async function writeNodeCoreRaw(
         loc: string | null;
         description: string | null;
         isRunnable: boolean | null;
+        type: string | undefined;
       }> | null = null;
       if (input.edges !== undefined) {
         resolvedEdges = [];
@@ -905,6 +926,7 @@ async function writeNodeCoreRaw(
               loc: edgeLoc, // #4738/#4813: '' is no authored loc, it derives
               description: e.description ?? null,
               isRunnable: e.isRunnable ?? null,
+              type: readEdgeType(e.type), // #721: trimmed; empty is BAD_USER_INPUT; omitted = the default `relation`
             });
           } catch (err) {
             if (err instanceof NodeNotFoundError) {
@@ -1123,7 +1145,7 @@ async function writeNodeCoreRaw(
       // moves (D3), and on the update-by-PK path writing the caller-supplied
       // loc back could undo a concurrent move.
       const include = {
-        outgoingEdges: { include: { target: true }, orderBy: edgeDisplayOrder() },
+        outgoingEdges: outgoingEdgeRows(),
         incomingEdges: { include: { source: true }, orderBy: edgeDisplayOrder() },
       };
       const inWriteTransaction = <T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> =>
@@ -1193,6 +1215,8 @@ async function writeNodeCoreRaw(
       const includeWarningLifetime = captureIncludePinWarningLifetime(includeWarningContext);
       let includeWarningContentSaved = false;
       let includeWarningStoredContent: string | null = null;
+      // #6948: the links this write made new (set by replaceInlineEdges, read after the commit).
+      let inlineNewLinks: NewLink[] = [];
       // #2041 S2b — `storedPlaintext` is the includer's plaintext from the row
       // this write locked and revalidated, before its update; null for a create
       // or a resurrected tombstone, whose old text is not the includer's.
@@ -1236,20 +1260,30 @@ async function writeNodeCoreRaw(
           });
         }
 
+        const inlineLocs = resolvedEdges.map((edge) => edge.loc ?? deriveEdgeLoc(writtenNode.loc, edge.name, edge.targetLoc, edge.type));
+        // #6948: the set as it stood just before this write, read in the write's own transaction before the delete, so
+        // a save that sends its links again makes none of them new. Only a GraphQL operation gets advice (afterCommit).
+        if (includeWarningLifetime.graphql) {
+          const before = await liveOutgoingLinkKeys(tx, writtenNode.id);
+          inlineNewLinks = resolvedEdges.flatMap((edge, i) => before.has(linkKey(edge.targetNodeId, edge.name)) ? [] : [{
+            sourceId: writtenNode.id, targetId: edge.targetNodeId, name: edge.name, memoryId: writtenNode.memoryId, loc: inlineLocs[i]!,
+          }]);
+        }
         // Derived INCLUDE edges (#2040) belong to the content writer, not the
         // client's edge list: they survive an inline-edge replacement.
         await tx.edge.deleteMany({ where: { sourceId: writtenNode.id, governedKind: null } });
         await tx.pendingEdge.deleteMany({ where: { sourceId: writtenNode.id } });
         if (resolvedEdges.length > 0) {
           const { count } = await tx.edge.createMany({
-            data: resolvedEdges.map((edge) => ({
+            data: resolvedEdges.map((edge, i) => ({
               memoryId: writtenNode.memoryId,
               sourceId: writtenNode.id,
               targetId: edge.targetNodeId,
-              loc: edge.loc ?? deriveEdgeLoc(writtenNode.loc, edge.name, edge.targetLoc),
+              loc: inlineLocs[i]!,
               // #2947: a loc the caller supplied is AUTHORED, even when it equals the derivation.
               locAuthored: isAuthoredLoc(edge.loc),
               name: edge.name,
+              ...(edge.type !== undefined ? { type: edge.type } : {}),
               description: edge.description,
               isRunnable: edge.isRunnable,
               createdBy,
@@ -1552,6 +1586,7 @@ async function writeNodeCoreRaw(
                 where: { id: current.id },
                 include,
               });
+              if (opts?.outcome) opts.outcome.revised = false;
               return { conflict: false, node: unchanged };
             }
 
@@ -1636,6 +1671,7 @@ async function writeNodeCoreRaw(
                   deletedAt: null,
                 };
             const updated = await tx.node.update({ where, data, include });
+            if (opts?.outcome) opts.outcome.revised = needsRevision;
             if (opts?.transaction) await markNodeWrittenInTx(tx);   // #443: a shared transaction's later root allocation is refused
             return { conflict: false, node: await finalizeNodeWrite(tx, updated, currentForDiff.content ?? null) };
           });
@@ -2027,6 +2063,13 @@ async function writeNodeCoreRaw(
             { extensions: { code: 'NODE_NOT_FOUND', loc: input.loc, memoryId: input.memoryId } },
           );
         }
+        // #6994 — the caller chose an `id` some node already holds, in a memory they may not read. The answer names only
+        // what they sent: nothing of the holder, and the same whether or not they can read it.
+        if (input.id && isNodeIdUniqueViolation(e)) {
+          throw new GraphQLError(`A node with id "${input.id}" already exists. Send another id, or omit it.`, {
+            extensions: { code: 'CONFLICT' },
+          });
+        }
         throw e;
       }
 
@@ -2046,6 +2089,12 @@ async function writeNodeCoreRaw(
       const afterCommit = () => {
         const pooledDb = opts?.transaction?.pooledDb ?? ctx.db;
         if (includeWarningContentSaved) attachIncludePinWarnings(includeWarningContext, finalNode, input.content, includeWarningStoredContent, { ...ctx, db: pooledDb }, includeWarningLifetime);
+        // #6948: reverse-link advice for the links this write made new, looked up once per operation at the response.
+        // A write with no GraphQL operation (an MCP or internal caller) has no response path, so it gives none.
+        if (inlineNewLinks.length && includeWarningLifetime.graphql) {
+          const readCtx = { ...ctx, db: pooledDb };
+          recordNewLinks(includeWarningContext, includeWarningLifetime.path, inlineNewLinks, links => graphqlReverseEdgeWarnings(readCtx, links));
+        }
         void publishNodeWritten({
           nodeId: finalNode.id,
           memoryId: input.memoryId,
@@ -2192,7 +2241,7 @@ async function updateNodeCore(
      * `mergeExports` argument; every other door and the generic `updateNode` leave it unset and replace the whole bag.
      */
     mergeProperties?: boolean;
-  } & Pick<Parameters<typeof writeNodeCore>[3], 'transaction'>,
+  } & Pick<Parameters<typeof writeNodeCore>[3], 'transaction' | 'outcome'>,
 ) {
   const { id, memoryId, loc, expectedRevision, ...fields } = input;
   // GraphQL guarantees a signed 32-bit integer on the wire, but resolver tests
@@ -2278,6 +2327,7 @@ async function updateNodeCore(
     targetNodeId,
     guardRevSeq: expectedRevision ?? undefined,
     transaction: opts?.transaction,
+    outcome: opts?.outcome,
     ownsKind: opts?.ownsKind,
     governedContext: opts?.governedContext,
     concealUnreadable: {
@@ -2598,6 +2648,21 @@ export async function nodeDoorTxContext(ctx: Context, tx: Prisma.TransactionClie
 }
 
 /**
+ * #6352: a MemoryShare lets its grantee read, and a writer write, the owner's personal memory in place. Whether a grantee
+ * may also take content into another memory over MCP (`hadron_move_node`, `cloneNode`'s and `mergeNodes`' copy) is not
+ * decided yet, so those doors stay refused to a grantee, as before MCP honoured shares. GraphQL `moveNode` asks write
+ * access to both memories and admits a writer grantee (cor:api:190:02). Only a share admits a person other than the owner
+ * to write a personal memory (canWriteToMemory), so "not the owner" here means "admitted by a share".
+ */
+export const SHARE_MOVE_OUT_REFUSAL = 'Forbidden: moving content out of a shared memory is not yet open to a grantee of the share';
+export const SHARE_COPY_OUT_REFUSAL = 'Forbidden: copying content out of a shared memory is not yet open to a grantee of the share';
+export async function isShareMoveOut(db: Context['db'], userId: string | null | undefined, sourceMemoryId: string): Promise<boolean> {
+  if (!userId) return false;
+  const memory = await db.memory.findUnique({ where: { id: sourceMemoryId }, select: { class: true, userId: true } });
+  return memory?.class === 'personal' && memory.userId !== userId;
+}
+
+/**
  * The pre-lock write check of the merge and history doors, answering by cor:api:140:03: `notFound` is the door's own
  * missing-node answer. This permission is provisional: only the door's own fenced transaction makes its write decision.
  */
@@ -2699,7 +2764,7 @@ export const nodeMoveOps = {
       const isSameSlot = !crossMemory && destLoc === source.loc;
 
       const withEdges = {
-        outgoingEdges: { include: { target: true }, orderBy: edgeDisplayOrder() },
+        outgoingEdges: outgoingEdgeRows(),
         incomingEdges: { include: { source: true }, orderBy: edgeDisplayOrder() },
       } as const;
 
@@ -2763,7 +2828,11 @@ export const nodeMoveOps = {
                   OR: [{ id: source.id }, { loc: { startsWith: `${source.loc}:` } }] } });
                 relocated = subtree.map(n => ({ id: n.id, previousLoc: n.loc, loc: n.loc }));
               }
-              return tx.node.findUniqueOrThrow({ where: { id: source.id }, include: planOnly ? undefined : withEdges });
+              // #6994 — a move to the node's own address takes no row lock, so a hard delete can commit under it
+              // (cor:api:190:02, concurrent source change). Every other shape refuses in `lockSourceForMove`.
+              const unmoved = await tx.node.findUnique({ where: { id: source.id }, include: planOnly ? undefined : withEdges });
+              if (!unmoved) throw new SubtreeMoveSourceChangedError(source.id);
+              return unmoved;
             }
 
             // Rebase the whole loc-subtree via the shared helper (it locks +
@@ -2915,6 +2984,133 @@ async function resolveRevisionIdOrNotFound(
   }
 }
 
+/** Thrown inside a dry run's transaction to roll it back; carries the node the real write would have returned. */
+class DryRunRollback extends Error {
+  constructor(readonly node: { revSeq: number }) { super('dry run rollback'); }
+}
+
+/**
+ * #332 — the batch classification update (`updateNodes`, Holger's QJD answer B): one shared patch over an explicit list.
+ *
+ * Every node goes through `updateNodeCore`, the single update's own path, so every gate of the single update applies per
+ * node, in its order, and a gate added there later applies here without a change. The request is judged first, before any
+ * read (`screenUpdateNodesRequest`); then every reference is resolved, so an ambiguous old address refuses the whole call
+ * BEFORE any node is written; then each node is its own transaction (not all-or-nothing).
+ *
+ * Outcomes (cor:api:040:03's posture, for writes): a node the caller cannot see, a missing one and a deleted one are ONE
+ * answer, `UNAVAILABLE`, with no reason; a node the caller can see but a gate refuses is `SKIPPED` with the code the single
+ * update refused it with. A dry run runs the real write inside a transaction it rolls back, so it shares the real call's
+ * every gate and computation (the authoring stamp included) and leaves no node, revision, event, usage row or receipt line.
+ */
+async function updateNodesBatch(rawInput: UpdateNodesRequest, ctx: Context): Promise<{ dryRun: boolean; results: UpdateNodesEntry[] }> {
+  requireCallerIdentity(ctx);
+  const dryRun = rawInput?.dryRun === true;
+  const { nodes, patch, reason } = screenUpdateNodesRequest(rawInput);
+  // #7040 — the batch's one claim is judged here, once, before any node is resolved, read or written (a dry run too): a
+  // claim naming a task the worker does not list, or none under `refuse`, refuses the whole call. Each node's own
+  // transaction judges it again (`assertTaskUsed`), and only a task list that changed mid-call can refuse there.
+  await judgeTaskUsedAtDoor(ctx);
+  const authoredWith = rawInput.authoredWith ?? undefined;
+
+  // Pass 1 — resolution, no write. A reference that names no node the caller can see is UNAVAILABLE. An old address held by
+  // several memories refuses the whole call when the caller can read one of them (resolveNodeRefForCaller already answers
+  // the unreadable-only case as a missing node), and that is judged here, before the first write.
+  const resolved: Array<string | null> = [];
+  for (const ref of nodes) {
+    try {
+      resolved.push((await resolveNodeRefForCaller(ctx, ref)).id);
+    } catch (e) {
+      if (e instanceof NodeNotFoundError) { resolved.push(null); continue; }
+      throw e;
+    }
+  }
+
+  // Pass 2 — each distinct node once, in request order. A second reference to a node already handled takes that node's
+  // outcome (an applied change reads UNCHANGED, as the node then already carries the patch); it never refuses the call.
+  const byNode = new Map<string, UpdateNodesEntry>();
+  const results: UpdateNodesEntry[] = [];
+  for (let i = 0; i < nodes.length; i++) {
+    const ref = nodes[i]!;
+    const nodeId = resolved[i];
+    if (nodeId === null) { results.push({ ref, status: 'UNAVAILABLE' }); continue; }
+    const seen = byNode.get(nodeId);
+    if (seen) {
+      const again = seen.status === 'UPDATED' || seen.status === 'WOULD_UPDATE'
+        ? { ref, status: 'UNCHANGED' as const }
+        : { ...seen, ref };
+      results.push(again);
+      continue;
+    }
+    let outcome: Omit<UpdateNodesEntry, 'ref'>;
+    try {
+      outcome = await updateOneOfBatch(ctx, nodeId, patch, reason, dryRun, authoredWith);
+    } catch (e) {
+      // A fault is not a caller outcome, and it may have struck after this node was committed, so it is never reported as a
+      // refusal (SKIPPED means a gate said no). The call fails loudly; the log names the node and every one already handled.
+      const handled = results.map((r) => `${r.ref}=${r.status}`).join(', ');
+      console.error(`updateNodes: unexpected failure on node ${nodeId} (ref ${ref}, request position ${i}); earlier nodes of this call: [${handled}]`, e);
+      throw e;
+    }
+    const entry = { ...outcome, ref };
+    byNode.set(nodeId, entry);
+    results.push(entry);
+  }
+  return { dryRun, results };
+}
+
+async function updateOneOfBatch(
+  ctx: Context, nodeId: string, patch: NodeClassificationPatch, reason: string, dryRun: boolean, authoredWith?: AuthoredWithInput,
+): Promise<Omit<UpdateNodesEntry, 'ref'>> {
+  const outcome: { revised?: boolean } = {};
+  const input = { id: nodeId, ...patch, reason, ...(authoredWith ? { authoredWith } : {}) } as UpdateNodeInput;
+  try {
+    // A caller who may write a memory without reading its content (a user-owned Agent's system memory, an App's install
+    // memory) must not learn, through UNCHANGED against UPDATED or a free dry run, whether a value equals the stored one:
+    // the single update blanks tags and seq for them, so the batch answers as for a missing node (#2206, as `searchReplace`).
+    const placed = await ctx.db.node.findUnique({ where: { id: nodeId }, select: { memoryId: true, deletedAt: true } });
+    if (!placed || placed.deletedAt) return { status: 'UNAVAILABLE' };
+    if ((await concealWriteBeyondRead(ctx, { memoryId: placed.memoryId }) as Record<string, unknown>)[INSTALL_CONCEALED] === true) {
+      return { status: 'UNAVAILABLE' };
+    }
+    let node: { revSeq: number };
+    if (!dryRun) {
+      node = await updateNodeCore(input, ctx, 'updateNodes', { governedContext: 'node-write', outcome });
+    } else {
+      const row = placed;
+      // The door's own preflight, before any lock is taken: a caller with no access never waits on another tenant's authority.
+      await nodeDoorWritePreflight(ctx, row.memoryId, () => nodeNotFoundError(nodeId));
+      try {
+        node = await mapDeadlockToWriteConflict(row.memoryId, () => ctx.db.$transaction(async (tx) => {
+          // The real write's own prefix (writeNodeCore's `inWriteTransaction`): the memory's authority before any lock.
+          await memoryAccessRules().writeAuthorityLocks.first({ tx, ctx, memoryId: row.memoryId });
+          const txCtx = await nodeDoorTxContext(ctx, tx, [row.memoryId]);
+          const written = await updateNodeCore(input, txCtx, 'updateNodes', {
+            governedContext: 'node-write',
+            outcome,
+            transaction: { tx, pooledDb: ctx.db, requestContext: ctx, afterCommit: () => { /* a dry run publishes nothing */ } },
+          });
+          throw new DryRunRollback(written);
+        }));
+      } catch (e) {
+        if (!(e instanceof DryRunRollback)) throw e;
+        node = e.node;
+      }
+    }
+    // Node.revision is the live revision number: the node's own revSeq after the write (createNodeRevision advanced it).
+    if (outcome.revised === true) return dryRun ? { status: 'WOULD_UPDATE' } : { status: 'UPDATED', revision: node.revSeq };
+    return { status: 'UNCHANGED' };
+  } catch (e) {
+    if (e instanceof GraphQLError) {
+      const code = typeof e.extensions?.code === 'string' ? e.extensions.code : 'REFUSED';
+      // One answer for a node that is missing, deleted or not the caller's to see (cor:api:140:02, cor:api:040:03).
+      if (code === 'NODE_NOT_FOUND') return { status: 'UNAVAILABLE' };
+      return { status: 'SKIPPED', reason: code };
+    }
+    // Not a GraphQLError: a fault, not a gate's refusal. `updateNodesBatch` logs it with the node id and fails the call.
+    throw e;
+  }
+}
+
 export const nodeMutations = {
     // Create a single node (spec 039 Phase 0 D1/D4). Create-only: a live
     // node at (memoryId, loc) rejects with NodeLocConflictError; a
@@ -2943,7 +3139,7 @@ export const nodeMutations = {
     //
     // PURE ROUTING, deliberately (@Holger): a door validates nothing and knows
     // nothing beyond which kind it is the door for. The authoring RULES stay in
-    // the tool that owns them — `hadron spec` and `hadron coding` are
+    // the tool that owns them — `amalit spec` and `amalit coding` are
     // closed-list exceptions on the audience ground, so porting their logic
     // here is exactly what we are NOT doing.
     //
@@ -3044,6 +3240,12 @@ export const nodeMutations = {
       return updateNodeCore(toUpdateNodeInput(input) as UpdateNodeInput, ctx, 'updateNode', { governedContext: 'node-write' });
     }),
 
+
+    // #332 — the batch classification update: one shared patch over an explicit node list (see updateNodesBatch).
+    updateNodes: claimingDoor(
+      ({ input }: { input: UpdateNodesRequest }) => input?.authoredWith,
+      async (_: unknown, { input }: { input: UpdateNodesRequest }, ctx: Context) => updateNodesBatch(input, ctx),
+    ),
 
     // Shallow-merge a JSON patch into a node's `data` bag (issue #366).
     // The supplied object's top-level keys overwrite the node's existing
@@ -4118,7 +4320,7 @@ export const nodeMutations = {
 
     createEdge: async (
       _: unknown,
-      { sourceRef, targetRef, name, loc, description, isRunnable, condition, priority, data }: {
+      { sourceRef, targetRef, name, loc, description, isRunnable, condition, priority, data, type }: {
         sourceRef: string;
         targetRef: string;
         // GraphQL nullable args: non-JS clients send explicit nulls.
@@ -4129,8 +4331,10 @@ export const nodeMutations = {
         condition?: unknown;
         priority?: number | null;
         data?: Record<string, unknown> | null;
+        type?: string | null;
       },
       ctx: Context,
+      info?: { path: { key: string | number } },
     ) => {
       requireCallerIdentity(ctx);
       // #1300 (Holger, 2026-09-24): NO platform-role gate here. The global
@@ -4200,8 +4404,9 @@ export const nodeMutations = {
       // #4106: caller text a NUL or lone surrogate would make Postgres reject (22021 / 22P05 in jsonb) is refused typed,
       // after the gates above and before the loc derives from `name` or anything is written. `loc` and `condition`
       // already refuse with their own typed codes.
-      assertStorableText({ name, loc, description, data, condition });
+      assertStorableText({ name, loc, description, data, condition, type });
       assertNoReservedJsonKey({ data, condition }); // #5733: after the gates, before any write
+      const edgeType = readEdgeType(type); // #721: trimmed; empty or non-string is BAD_USER_INPUT; null/omitted = default
       // #4461: only a CALLER-SUPPLIED loc is held to the contract (incl. the total cap). A derived loc is
       // `<src>:<name>:<tgt>`: two already-valid node locs and the name slugified to one valid atom of at most 64
       // characters (`deriveEdgeLoc`), so it is valid by construction and only its TOTAL can exceed the cap, through
@@ -4209,7 +4414,7 @@ export const nodeMutations = {
       // accepted).
       const callerLoc = loc != null && loc !== '';
       if (callerLoc) validateLocOrThrow(loc, 'loc');
-      const edgeLoc = callerLoc ? loc : deriveEdgeLoc(src.loc, name ?? null, tgt.loc);
+      const edgeLoc = callerLoc ? loc : deriveEdgeLoc(src.loc, name ?? null, tgt.loc, edgeType);
       const edge = await ctx.db.$transaction(async (tx) => {
         await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [src.memoryId, tgt.memoryId] });
         const locked = await lockLiveEdgeEndpoints(
@@ -4263,6 +4468,7 @@ export const nodeMutations = {
               // #2947: authored iff the caller supplied the loc (even one equal to the derivation).
               locAuthored: isAuthoredLoc(loc),
               name: name ?? null,
+              ...(edgeType !== undefined ? { type: edgeType } : {}), // #721: omitted = the column default `relation`
               description: description ?? null,
               isRunnable: isRunnable ?? null,
               condition: (condition ?? null) as InputJsonValue,
@@ -4301,12 +4507,19 @@ export const nodeMutations = {
         ctx,
       );
       await mirrorEdgeSourceAfterCommit(ctx.db, edge.source, ctx.clientId);
+      // Direct internal calls have no GraphQL response path and therefore no response warning.
+      if (info) {
+        const warning = await reverseEdgeWarning(ctx.db, resolvedSourceId, resolvedTargetId, name, edge,
+          tx => getAccessibleMemoryIds(withoutRequestCaches(ctx, tx)),
+          async (tx, id) => !!await edgeQueries.edge(null, { ref: id }, withoutRequestCaches(ctx, tx)));
+        if (warning) attachReverseEdgeWarning(edge, warning);
+      }
       return edge;
     },
 
     updateEdge: async (
       _: unknown,
-      { edgeRef, name, loc, description, isRunnable, condition, priority, data }: {
+      { edgeRef, name, loc, description, isRunnable, condition, priority, data, type }: {
         edgeRef: string;
         name?: string | null;
         loc?: string | null;
@@ -4315,6 +4528,7 @@ export const nodeMutations = {
         condition?: unknown;
         priority?: number | null;
         data?: Record<string, unknown> | null;
+        type?: string | null;
       },
       ctx: Context,
     ) => {
@@ -4386,8 +4600,12 @@ export const nodeMutations = {
         });
       }
       await requireMemoryWriteAccess({ ...ctx, installWritePreflight: true }, edgeMem.memoryId);
-      assertStorableText({ name, description, data, condition }); // #4106: after the gates, before any write
+      assertStorableText({ name, description, data, condition, type }); // #4106: after the gates, before any write
       assertNoReservedJsonKey({ data, condition }); // #5733: after the gates, before any write
+      // #721: null and omitted both KEEP the stored type (the column is NOT NULL); a type change moves no loc (a derived
+      // loc is not rewritten by it) and appends no revision to the source node.
+      const nextType = readEdgeType(type);
+      let priorName: string | null = null;
       const updatedEdge = await ctx.db.$transaction(async (tx) => {
         await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [edgeMem.memoryId] });
         await tx.$queryRaw`SELECT id FROM memories WHERE id = ${edgeMem.memoryId} FOR SHARE`;
@@ -4411,10 +4629,13 @@ export const nodeMutations = {
         await assertEdgeWriteMemory(tx, resolvedEdgeId, edgeMem.memoryId);
         await assertNoOwnerWrittenNodes(tx, [current.source_id], 'update');
         await refuseGovernedEdge(tx, resolvedEdgeId);
+        // #6948: the name as the edge held it just before this write (read under the edge lock).
+        priorName = (await tx.edge.findUnique({ where: { id: resolvedEdgeId }, select: { name: true } }))?.name ?? null;
         const updated = await tx.edge.update({
           where: { id: resolvedEdgeId },
           data: {
             ...(name !== undefined ? { name: name ?? null } : {}),
+            ...(nextType !== undefined ? { type: nextType } : {}),
             // #2947: a caller-supplied loc is authored from now on.
             ...(isAuthoredLoc(loc) ? { loc, locAuthored: true } : {}),
             ...(description !== undefined ? { description: description ?? null } : {}),
@@ -4432,6 +4653,11 @@ export const nodeMutations = {
       // #1061 — attributed to the source node, as createEdge is.
       nodesUsed(ctx.db, 'write', toNodeRef(updatedEdge.source), ctx);
       await mirrorEdgeSourceAfterCommit(ctx.db, updatedEdge.source, ctx.clientId);
+      // #6948: renaming a link warns as creating one does; an unchanged name, or a change of other fields only, does
+      // not. Carried on the returned edge, for the GraphQL response and for hadron_update_edge alike.
+      if (name !== undefined && updatedEdge.name !== priorName) {
+        attachReverseEdgeWarnings(updatedEdge, await graphqlReverseEdgeWarnings(ctx, [updatedEdge]));
+      }
       return updatedEdge;
     },
 
@@ -4509,12 +4735,20 @@ export const nodeMutations = {
         });
       }
       const { destMemoryId, destLoc } = await resolveRelocationTarget(ctx, selectedSource, targetUrn, targetMemoryRef);
+      // #6352: a MemoryShare lets its grantee read (and a writer write) the owner's personal memory in place. A copy into
+      // another memory is not yet open to a grantee (as before MCP honoured shares), so it must be readable without the
+      // share arm; a clone inside the shared memory is an ordinary write there.
+      if (destMemoryId !== selectedSource.memoryId &&
+        !(await canReadMemory(ctx.db, ctx, selectedSource.memoryId, { withoutShare: true }))) {
+        throw forbiddenError(SHARE_COPY_OUT_REFUSAL);
+      }
       const effects: Array<() => void> = [];
       const written = await ctx.db.$transaction(async tx => {
         await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [selectedSource.memoryId, destMemoryId] });
         await lockMemoryStructures(tx, [selectedSource.memoryId, destMemoryId]);
         const txCtx = await nodeDoorTxContext(ctx, tx, [selectedSource.memoryId, destMemoryId]);
-        if (!(await canReadMemory(txCtx.db, txCtx, selectedSource.memoryId))) {
+        if (!(await canReadMemory(txCtx.db, txCtx, selectedSource.memoryId,
+          { withoutShare: destMemoryId !== selectedSource.memoryId }))) {
           throw nodeNotFoundError(sourceRef);
         }
         // A raw writer may have changed the source's content while leaving its
@@ -4577,6 +4811,7 @@ export const nodeMutations = {
             name: e.name,
             description: e.description,
             isRunnable: e.isRunnable,
+            type: e.type, // #721: a clone keeps the edge's type
           });
         }
 
@@ -4711,6 +4946,9 @@ export const nodeMutations = {
           await nodeDoorWritePreflight(ctx, source.memoryId, sourceNotFound);
         } else if (!(await canReadMemory(ctx.db, ctx, source.memoryId))) {
           throw sourceNotFound();
+        } else if (!(await canReadMemory(ctx.db, ctx, source.memoryId, { withoutShare: true }))) {
+          // #6352: a share admits reading the source; copying it into another memory is not yet open (cloneNode parity).
+          throw forbiddenError(SHARE_COPY_OUT_REFUSAL);
         }
       }
       authedMemories.add(source.memoryId);
@@ -4856,6 +5094,7 @@ export const nodeMutations = {
       // ── Atomic write: revision snapshot → target update → edge re-point →
       //    source delete ──────────────────────────────────────────────────
       let pendingSourceMemories: string[] = []; // #449
+      let movedLinks: NewLink[] = []; // #6948: the links whose source or target this merge changed
       await mapDeadlockToWriteConflict(target.memoryId, () => ctx.db.$transaction(async (tx) => {
         await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [...authedMemories] });
         // #1213: an owning merge joins regardless of its earlier signal snapshots.
@@ -5045,7 +5284,7 @@ export const nodeMutations = {
           // (possibly foreign) memory, changing only its loc + targetId.
           const toDrop: string[] = [];
           const planned: Array<{
-            id: string; sourceId: string; targetId: string; memoryId: string; loc: string;
+            id: string; sourceId: string; targetId: string; memoryId: string; loc: string; name: string | null;
           }> = [];
           const landingMemories = new Set<string>();
           for (const e of srcEdges) {
@@ -5065,7 +5304,8 @@ export const nodeMutations = {
               sourceId: newSourceId,
               targetId: newTargetId,
               memoryId: newMemoryId,
-              loc: deriveEdgeLoc(newSourceLoc, e.name, newTargetLoc),
+              loc: deriveEdgeLoc(newSourceLoc, e.name, newTargetLoc, e.type),
+              name: e.name, // #6948: for the reverse-link advice; the re-point below never changes it
             });
           }
 
@@ -5123,6 +5363,10 @@ export const nodeMutations = {
               select: { id: true },
             });
           }
+          // #6948: the final endpoints, memory and loc each relocated edge was just written with. Nothing later in this
+          // transaction moves or drops one (deleteSource removes the source node, which no relocated edge still
+          // touches), and the transaction is not retried, so this is the committed state.
+          movedLinks = relocations;
         }
 
         if (deleteSource) {
@@ -5147,7 +5391,7 @@ export const nodeMutations = {
       const finalNode = (await ctx.db.node.findUnique({
         where: { id: target.id },
         include: {
-          outgoingEdges: { include: { target: true }, orderBy: edgeDisplayOrder() },
+          outgoingEdges: outgoingEdgeRows(),
           incomingEdges: { include: { source: true }, orderBy: edgeDisplayOrder() },
         },
       }))!;
@@ -5199,6 +5443,8 @@ export const nodeMutations = {
       }
 
       if (contentChanged) attachIncludePinWarnings(ctx, finalNode, finalNode.content, tgtPt.content);
+      // #6948: a reverse pair this merge created warns; a pair that moved with both its ends does not.
+      attachReverseEdgeWarnings(finalNode, await graphqlReverseEdgeWarnings(ctx, movedLinks));
       return finalNode;
     }),
 
@@ -5540,7 +5786,7 @@ export const nodeMutations = {
         const restored = await tx.node.update({
           where: { id: current.id },
           data: writeData,
-          include: { outgoingEdges: { include: { target: true }, orderBy: edgeDisplayOrder() }, incomingEdges: { include: { source: true }, orderBy: edgeDisplayOrder() } },
+          include: { outgoingEdges: outgoingEdgeRows(), incomingEdges: { include: { source: true }, orderBy: edgeDisplayOrder() } },
         });
         // #2040 — the restored text is re-checked: an old revision can hold a tag
         // that would now make a cycle. A refusal rolls the restore back.

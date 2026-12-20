@@ -6,7 +6,7 @@ import { systemMemoryReadGrants } from './systemMemoryRead.js';
  * resource Y?" composition (issue #323).
  *
  * Backs the GraphQL `effectiveAccess(user, resource)` query and the planned
- * `hadron access check` CLI command. The whole point is to CENTRALIZE the
+ * `amalit access check` CLI command. The whole point is to CENTRALIZE the
  * per-resource grant rules here — composed from the same grant tables the
  * dedicated queries read — so an audit tool never has to re-derive (and
  * inevitably drift from) the server's real authorization decision.
@@ -73,6 +73,7 @@ export type {
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { orgRoleAtLeast } from '../../../auth/lib/auth/orgRole.js';
 import { SUBSCRIPTION_EXCLUDED_CLASSES, SUBSCRIPTION_WRITE_CLASSES } from '../../../core/lib/auth/memorySubscriptionAccess.js';
+import { findLiveMemoryShare } from '../../../core/lib/memoryShareEnd.js';
 import { isUserOwnedTeamSpaceMember } from './appParticipation.js';
 
 // #329: MEMORY_SUBSCRIPTION exists on the wire (the AccessSource SDL enum)
@@ -189,10 +190,8 @@ async function memoryGrants(
     }
     // personal is shareable via MemoryShare; private is never shareable.
     if (memory.class === 'personal' && memory.userId !== subject.id) {
-      const share = await db.memoryShare.findUnique({
-        where: { memoryId_granteeId: { memoryId: memory.id, granteeId: subject.id } },
-        select: { role: true },
-      });
+      // #6561: a share past its end time grants nothing.
+      const share = await findLiveMemoryShare(db, memory.id, subject.id);
       // #5389: a share admits at its role, App personal memories included: no AgentSubscription licence (the old
       // "step 3c"), in lockstep with granteeShareAccess and getAccessibleMemoryIds (cor:dmo:060:20 S6). On an
       // org-set row the grantee must also be a live member of that org, the same mirror those two apply, so this
@@ -281,7 +280,9 @@ async function memoryGrants(
   // gates (getOrgReadableMemoryIds / requireMemoryWriteAccess) exclude it from
   // every org-role and PUBLIC grant, so this audit surface MUST too or it
   // over-reports read/write the gate denies (the effectiveAccess-drift tell).
-  // ADMIN/OWNER keep access — they bypass those gates on the enforced side too.
+  // No org role bypasses that scope: only a PLATFORM role does, and cor:acl:010:01
+  // (R2, 2026-11-27) says no admin role adds a read or write of a memory's
+  // contents. An org ADMIN/OWNER keeps manage and delete there (#6354).
   const isAppScopedShared =
     memory.appId !== null && (memory.class === 'knowledge' || memory.class === 'group');
   const isAppTeamRow = memory.class === 'app' && memory.appId !== null &&
@@ -293,7 +294,8 @@ async function memoryGrants(
 
   // Owning-org role. Mirrors the ENFORCED gates, not the (narrower) predicate:
   //   - ADMIN/OWNER → full: requireMemoryWriteAccess grants write,
-  //     deleteMemory/cloneMemory grant manage/delete.
+  //     deleteMemory/cloneMemory grant manage/delete; on App-scoped knowledge
+  //     (#653, cor:acl:010:01) manage and delete only, no read or write (#6354).
   //   - CONTRIBUTOR → read+write on ordinary knowledge and App team rows;
   //     Worker/session rows cannot be reached by an org role.
   //   - READER → read on knowledge/group org memories only
@@ -314,7 +316,7 @@ async function memoryGrants(
         source: 'ORG_ROLE',
         role: memberRole,
         via: await orgUrn(db, memory.organizationId),
-        caps: FULL,
+        caps: isAppScopedShared ? MANAGE_WITHOUT_CONTENT : FULL,
       });
     } else if (memberRole === 'CONTRIBUTOR' && !isAppScopedShared && !isWorkerRow) {
       grants.push({
