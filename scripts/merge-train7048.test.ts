@@ -12,7 +12,7 @@
  * the PR (DATA_UNAVAILABLE in `list`, a refusal in `record`). Both places that pick the build task apply it: `collect`
  * (for `list`) and `resolveRecordTask` (for `record`).
  *
- * Every case drives the real script through its injectable runner with fake `gh` and `hadron` output shaped like the live
+ * Every case drives the real script through its injectable runner with fake `gh` and `amalit` output shaped like the live
  * task rows of #6860 (`status`, `result: {outcome, summary, evidence}`, `result: null` on a CANCELLED row).
  */
 // @ts-expect-error — plain .mjs script, no type declarations by design
@@ -75,20 +75,20 @@ function runnerFor(w: World) {
       if (args[1] === `repos/${REPO}/pulls/${N}/files?per_page=100`) return ok(JSON.stringify({ f: 'src/lib/x.ts', p: null, s: 'modified' }));
       if (args[1] === `repos/${REPO}/issues/${N}/comments?per_page=100`) return ok('');
     }
-    if (cmd === 'hadron' && args[1] === 'task' && args[2] === 'list') {
+    if (cmd === 'amalit' && args[1] === 'task' && args[2] === 'list') {
       const page = (tasks: Task[]) => ok(JSON.stringify({ tasks, total: tasks.length, hasMore: false }));
       if (args.includes('--parent')) return page(w.tasks.filter((t) => t.parentTaskId === args[args.indexOf('--parent') + 1]));
       // Every task carries the PR as a pull-request reference, as on #6860; --source finds none of them.
       if (args.includes('--ref')) return page(w.tasks);
       if (args.includes('--source')) return page([]);
     }
-    if (cmd === 'hadron' && args[1] === 'events') {
+    if (cmd === 'amalit' && args[1] === 'events') {
       const task = args[args.indexOf('--task') + 1];
       const type = args[args.indexOf('--type') + 1];
       if (type === 'pr.frozen') return ok(JSON.stringify({ events: (w.frozen[task] ?? []).map((payload) => ({ type, taskId: task, payload })), hasMore: false }));
       if (type === 'pr.ready') return ok(JSON.stringify({ events: task === LIVE ? [{ type, taskId: task, payload: { head: HEAD } }] : [], hasMore: false }));
     }
-    if (cmd === 'hadron' && args[1] === 'pr' && args[2] === 'readiness') {
+    if (cmd === 'amalit' && args[1] === 'pr' && args[2] === 'readiness') {
       const build = args[3];
       const ready = build === LIVE;
       return ok(JSON.stringify({ ready, head: HEAD, slots: [{ slot: 'local', currentTaskId: ready ? SEAT : OLD_SEAT, state: 'FINISHED', verdict: 'APPROVE', head: ready ? HEAD : OLD, counts: ready }] }));

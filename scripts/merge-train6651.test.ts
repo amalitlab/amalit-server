@@ -108,7 +108,7 @@ type Row = { status: string; head: string | null; reasons: Reason[] };
 const UNKNOWN: Reason = { code: 'MERGEABILITY_UNKNOWN', detail: 'mergeable_state is unknown: ask again' };
 const NOT_CLEAN: Reason = { code: 'NOT_CLEAN', detail: 'mergeable_state is blocked' };
 const NO_READY_CALL: Reason = { code: 'NO_READY_CALL', detail: 'no pr.ready event at 1234abcd' };
-const DATA: Reason = { code: 'DATA_UNAVAILABLE', detail: 'hadron team task list exited 7 (transport error after 3 tries; run again)' };
+const DATA: Reason = { code: 'DATA_UNAVAILABLE', detail: 'amalit team task list exited 7 (transport error after 3 tries; run again)' };
 
 const held = (head: string, ...reasons: Reason[]): Row => ({ status: 'HELD', head, reasons });
 const eligible = (head: string): Row => ({ status: 'ELIGIBLE', head, reasons: [] });
@@ -194,10 +194,10 @@ describe('#6651 MERGEABILITY_UNKNOWN alone is read again, a bounded number of ti
   it('a readiness check that fails on a re-read drops the PR as readiness unavailable', () => {
     const fx = fixture();
     let i = 0;
-    const checkReady = vi.fn(() => { if (i++ === 0) return held(fx.heads[1], UNKNOWN); throw new Error('hadron exited 7'); });
+    const checkReady = vi.fn(() => { if (i++ === 0) return held(fx.heads[1], UNKNOWN); throw new Error('amalit exited 7'); });
     const out = train.build(runner(fx), { repo: REPO, repoDir: fx.clone, tmpdir: fx.tmp, prs: [train.parsePrSpec('1')], operator: 'test', checkReady, wait: vi.fn() });
     expect(out.merged).toEqual([]);
-    expect(out.dropped).toEqual([expect.objectContaining({ number: 1, reason: 'NOT_READY', detail: expect.stringContaining('readiness unavailable: hadron exited 7') })]);
+    expect(out.dropped).toEqual([expect.objectContaining({ number: 1, reason: 'NOT_READY', detail: expect.stringContaining('readiness unavailable: amalit exited 7') })]);
   });
 });
 
@@ -284,7 +284,7 @@ describe('#6651 the head is compared after the last read', () => {
 });
 
 describe('#7215 the re-read path through the real `list`', () => {
-  /** `gh` serves PR 1's `mergeable_state` from `states` in turn (the last repeats); `hadron` answers a ready PR at its head. */
+  /** `gh` serves PR 1's `mergeable_state` from `states` in turn (the last repeats); `amalit` answers a ready PR at its head. */
   function realListRun(fx: Fixture, states: string[], head: () => string) {
     const gitRunner = runner(fx);
     let i = 0;
@@ -300,17 +300,17 @@ describe('#7215 the re-read path through the real `list`', () => {
             : ok({ draft: false, head: head(), ref: 'pr-1', state: states[Math.min(i++, states.length - 1)], prState: 'open' });
         }
       }
-      if (cmd === 'hadron' && args[1] === 'task' && args[2] === 'list') {
+      if (cmd === 'amalit' && args[1] === 'task' && args[2] === 'list') {
         const tasks = args.includes('--parent')
           ? [{ id: 'c', handle: 'C', parentTaskId: 'b', status: 'STARTED', assignee: { id: 'owner' }, properties: {} }]
           : [{ id: 'b', handle: 'B', parentTaskId: 'root', status: 'STARTED', properties: {} }, { id: 'm', handle: 'M', parentTaskId: 'c', status: 'PENDING', createdBy: { id: 'owner' }, assignee: { name: 'test' }, properties: {} }];
         return ok({ tasks, hasMore: false });
       }
-      if (cmd === 'hadron' && args[1] === 'events') {
+      if (cmd === 'amalit' && args[1] === 'events') {
         const type = args[args.indexOf('--type') + 1];
         return ok({ events: type === 'pr.frozen' ? (args[args.indexOf('--task') + 1] === 'b' ? [{ payload: { head: fx.heads[1], pullRequest: url } }] : []) : [{ type: 'pr.ready', payload: { head: fx.heads[1] } }], hasMore: false });
       }
-      if (cmd === 'hadron' && args[1] === 'pr') return ok({ ready: true, slots: [] });
+      if (cmd === 'amalit' && args[1] === 'pr') return ok({ ready: true, slots: [] });
       throw new Error(`unexpected command ${cmd} ${args.join(' ')}`);
     };
   }

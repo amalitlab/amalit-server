@@ -315,7 +315,7 @@ describe('#5906 composed with #5914 receipt/Main-SHA collector', () => {
         if (path === `repos/${repo}/git/trees/main:prisma/migrations`) return ok({ truncated: false, dirs: kind === 'new migration' ? ['old', 'new'] : ['old'] });
         if (path === `repos/${repo}/git/trees/${base}:prisma/migrations`) return ok({ truncated: false, dirs: ['old'] });
       }
-      if (cmd === 'hadron') {
+      if (cmd === 'amalit') {
         if (args[1] === 'task' && args[2] === 'list') return ok({ tasks: args.includes('--parent') ? [completion] : args.includes('--source') ? [] : [build, completion, merge], hasMore: false });
         if (args[1] === 'events') {
           const type = args[args.indexOf('--type') + 1];
