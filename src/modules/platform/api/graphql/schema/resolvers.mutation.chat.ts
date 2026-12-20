@@ -175,7 +175,7 @@ async function chatWriteTx(
    * says both that this is a key turn and for whom); the transaction asks the key's admission again instead of the memory
    * write check, and refuses when it now names another person.
    */
-  keyTurn?: { chat: { id: string; memoryId: string }; sentByApp: SentByApp },
+  keyAdmission?: { chatId: string; sentByApp: SentByApp },
 ): Promise<ChatTxRunner> {
   const authorityChanged = () => new GraphQLError('Chat authority changed; retry with fresh context.', { extensions: { code: 'CHAT_AUTHORITY_SCOPE_CHANGED' } });
   const memory = await ctx.db.memory.findUnique({ where: { id: memoryId }, select: { appId: true, isEncrypted: true } });
@@ -184,10 +184,10 @@ async function chatWriteTx(
     ctx, memoryId, anchors,
     async (txCtx) => {
       // #6383: the door's own wrapper, on the transaction. #7051: for the key, its admission on the transaction.
-      if (keyTurn) {
+      if (keyAdmission) {
         // The messages carry the person admitted before the transaction, so the recheck must admit that same person.
-        const { forUserId } = await admitAppKeyChatTurn(txCtx, keyTurn.chat);
-        if (forUserId !== keyTurn.sentByApp.forUserId) throw authorityChanged();
+        const { forUserId } = await admitAppKeyChatTurn(txCtx, { id: keyAdmission.chatId, memoryId });
+        if (forUserId !== keyAdmission.sentByApp.forUserId) throw authorityChanged();
       } else await requireChatHostWrite(txCtx, memoryId);
       const fresh = await txCtx.db.memory.findUnique({ where: { id: memoryId }, select: { isEncrypted: true } });
       if (!fresh || fresh.isEncrypted !== memory?.isEncrypted) throw authorityChanged();
@@ -1238,7 +1238,7 @@ export const chatMutations = {
       // lookup's author and memory-creator arms only narrow candidates; they
       // outlive membership, so they must never be the grant.
       if (!sentByApp) await requireChatHostWrite(ctx, chatNode.memoryId);
-      const inTx = fencedChatTx(await chatWriteTx(ctx, chatNode.memoryId, sentByApp ? { chat: { id: chatNode.id, memoryId: chatNode.memoryId }, sentByApp } : undefined), turnFence);
+      const inTx = fencedChatTx(await chatWriteTx(ctx, chatNode.memoryId, sentByApp ? { chatId: chatNode.id, sentByApp } : undefined), turnFence);
 
       // Decrypt the chat node's metadata (`data`; the engine names live in the state row, #3557) if the memory is encrypted.
       const memEncInfo = await getMemoryEncryptionInfo(ctx.db, chatNode.memoryId);
@@ -1783,7 +1783,7 @@ export const chatMutations = {
       // lookup's author and memory-creator arms only narrow candidates; they
       // outlive membership, so they must never be the grant.
       if (!sentByApp) await requireChatHostWrite(ctx, chatNode.memoryId);
-      const inTx = fencedChatTx(await chatWriteTx(ctx, chatNode.memoryId, sentByApp ? { chat: { id: chatNode.id, memoryId: chatNode.memoryId }, sentByApp } : undefined), turnFence);
+      const inTx = fencedChatTx(await chatWriteTx(ctx, chatNode.memoryId, sentByApp ? { chatId: chatNode.id, sentByApp } : undefined), turnFence);
 
       const memEncInfo = await getMemoryEncryptionInfo(ctx.db, chatNode.memoryId);
       if (memEncInfo.isEncrypted) translateSessionExpired(memEncInfo.id, () => decryptNodeFields(chatNode, memEncInfo));

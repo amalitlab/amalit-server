@@ -415,29 +415,65 @@ describe('#7426 pins the #7206 seats deferred', () => {
     }
   });
 
-  it('a chat stamped with a scope other than shared is CHAT_NOT_FOUND, and a chat with no scope (older than the stamp) is read by where it is kept', async () => {
+  it('a chat stamped with a scope other than shared is CHAT_NOT_FOUND', async () => {
     const stamped = await plantChat(sharedHome, 'priv');
     await db.node.updateMany({ where: { loc: stamped, memoryId: sharedHome }, data: { data: { scope: 'private', userId: ann, conversationName: 'flow', stageName: 'step' } as never } });
     const before = await writes();
     for (const call of [() => send(key, stamped), () => respond(key, stamped)]) expect((await refusal(call())).code).toBe('CHAT_NOT_FOUND');
     expect(await writes()).toEqual(before);
-    const legacy = await db.node.findFirstOrThrow({ where: { loc: sharedChat, memoryId: sharedHome } });
-    const { scope: _scope, ...withoutScope } = legacy.data as Record<string, unknown>;
-    await db.node.update({ where: { id: legacy.id }, data: { data: withoutScope as never } });
-    await expect(admitAppKeyChatTurn(key, { id: legacy.id, memoryId: sharedHome })).resolves.toEqual({ appId: app.id, forUserId: ann });
   });
 
-  it('the key\'s turn does not read a value in the person\'s own personal memory', async () => {
+  it('a value in the person\'s own personal memory is read by no turn, and the same value in the shared memory is read by hers', async () => {
     await db.node.update({ where: { loc_memoryId: { loc: 'prompts:step', memoryId: agent.systemMemoryId } }, data: { content: 'KEY TURN STAGE industry={{industry}};' } });
-    const personal = await mkMemory({ class: 'personal', userId: ann, appId: app.id, userMemoryOfAgentId: agent.id, createdBy: ann });
-    await db.node.create({ data: { id: generateId(), memoryId: personal.id, loc: 'data', name: 'data', nodeType: 'data', data: { industry: 'PERSONAL-MEMORY-7426', users: { [ann]: { industry: 'PERSONAL-MEMORY-7426' } } } as never } });
+    const filed = { users: { [ann]: { industry: 'PERSONAL-MEMORY-7426' } } };
+    const put = (memoryId: string, data: unknown) => db.node.upsert({
+      where: { loc_memoryId: { loc: 'data', memoryId } },
+      update: { data: data as never },
+      create: { id: generateId(), memoryId, loc: 'data', name: 'data', nodeType: 'data', data: data as never },
+    });
+    const hers = (await M.startChat({}, { agentRef: agent.id, scope: 'shared', appRef: app.id, conversationName: 'flow' }, asUser(ann))).chatId;
+    // Positive control, asserted on what the turn returns: the same node shape in the shared memory is served to her own turn.
+    await put(sharedHome, filed);
+    expect((await send(asUser(ann), hers)).systemMessage).toContain('industry=PERSONAL-MEMORY-7426;');
+    // Moved to her personal memory (her private chat creates it), it is served to nobody: not to her, not to the key.
+    await put(sharedHome, {});
+    await M.startChat({}, { agentRef: agent.id, scope: 'private', appRef: app.id, conversationName: 'flow' }, asUser(ann));
+    const personal = await db.memory.findFirstOrThrow({ where: { class: 'personal', userId: ann, appId: app.id } });
+    await put(personal.id, filed);
+    expect((await send(asUser(ann), hers)).systemMessage).toContain('industry=;');
     const sent = await send(key, sharedChat);
     expect(sent.systemMessage).toContain('KEY TURN STAGE industry=;');
-    expect(JSON.stringify(sent)).not.toContain('PERSONAL-MEMORY-7426');
-    await respond(key, sharedChat, { message: 'ok', data: { industry: 'x', region: 'north' }, onTrack: true });
+    const answered = await respond(key, sharedChat, { message: 'ok', data: { industry: 'x', region: 'north' }, onTrack: true });
+    expect(JSON.stringify([sent, answered])).not.toContain('PERSONAL-MEMORY-7426');
     expect(JSON.stringify(await db.node.findMany({ where: { memoryId: sharedHome } }))).not.toContain('PERSONAL-MEMORY-7426');
-    // Control: the person's own value is where the template engine reads it for her (the host memory's `data`), not here.
-    expect(JSON.stringify(await db.node.findMany({ where: { memoryId: personal.id } }))).toContain('PERSONAL-MEMORY-7426');
+  });
+
+  it('a chat with no stamp, or a null one, is CHAT_NOT_FOUND on both turns (an app-class chat without a stamp is refused for everyone, so the key learns nothing)', async () => {
+    const legacy = await db.node.findFirstOrThrow({ where: { loc: sharedChat, memoryId: sharedHome } });
+    const { scope: _scope, ...withoutScope } = legacy.data as Record<string, unknown>;
+    for (const data of [withoutScope, { ...withoutScope, scope: null }]) {
+      await db.node.update({ where: { id: legacy.id }, data: { data: data as never } });
+      const before = await writes();
+      for (const call of [() => send(key, sharedChat), () => respond(key, sharedChat)]) expect((await refusal(call())).code).toBe('CHAT_NOT_FOUND');
+      expect(await writes()).toEqual(before);
+    }
+  });
+
+  it('a chat re-stamped between the admission and the write is refused as CHAT_NOT_FOUND, and nothing is written', async () => {
+    const racing = new Proxy(db, {
+      get(target, prop) {
+        if (prop === '$transaction') {
+          return async (...args: unknown[]) => {
+            await target.node.updateMany({ where: { loc: sharedChat, memoryId: sharedHome }, data: { data: { scope: 'private', userId: ann, conversationName: 'flow', stageName: 'step' } as never } });
+            return (target.$transaction as any)(...args);
+          };
+        }
+        const value = (target as any)[prop];
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    expect((await refusal(send({ ...key, db: racing } as Context, sharedChat))).code).toBe('CHAT_NOT_FOUND');
+    expect(await messagesOf(sharedChat)).toEqual([]);
   });
 });
 
