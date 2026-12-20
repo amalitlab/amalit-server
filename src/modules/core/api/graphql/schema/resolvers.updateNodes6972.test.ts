@@ -1,5 +1,5 @@
 /**
- * #6972 — `updateNodes` follow-ups from the #6801 seats. Two of them are pins on guards no `updateNodes332` test kills:
+ * #6972 — `updateNodes` follow-ups from the #6801 seats. Three of them are pins on guards no `updateNodes332` test kills:
  *  - item 2: the `seq` screen holds both 32-bit bounds, so -2147483648 (the GraphQL `Int` minimum) is accepted and one
  *    below it refused (Blind delta F2, Local delta F3);
  *  - item 3: a dry run's own preflight (`nodeDoorWritePreflight`) refuses a caller with no access before any authority
@@ -17,7 +17,7 @@ import { nodeMutations } from './resolvers.mutation.node.js';
 import { coreNeeds } from '../../../needs.js';
 
 const M = nodeMutations as any;
-let orgId: string, writerId: string, outsiderId: string;
+let orgId: string, writerId: string;
 let memoryId: string, hiddenMemoryId: string;
 
 const as = (userId: string, roles: string[] = ['CONTRIBUTOR']): Context => ({ db, userId, roles } as Context);
@@ -32,9 +32,8 @@ beforeEach(async () => {
   const other = await db.organization.create({ data: { id: generateId(), name: 'upd6972-other', urn: 'upd6972-other' } });
   orgId = org.id;
   const mk = (n: string) => db.user.create({ data: { handle: `upd6972-${n}`, email: `upd6972-${n}@example.test` } });
-  writerId = (await mk('writer')).id; outsiderId = (await mk('outsider')).id;
+  writerId = (await mk('writer')).id;
   await db.orgMember.create({ data: { organizationId: org.id, userId: writerId, role: 'CONTRIBUTOR' } });
-  await db.orgMember.create({ data: { organizationId: other.id, userId: outsiderId, role: 'CONTRIBUTOR' } });
   memoryId = (await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: 'upd6972:mem', name: 'mem', class: 'knowledge' } })).id;
   hiddenMemoryId = (await db.memory.create({ data: { id: generateId(), organizationId: other.id, urn: 'upd6972-other:hidden', name: 'hidden', class: 'knowledge' } })).id;
 });
@@ -51,6 +50,7 @@ describe('#6972 item 2: seq takes the whole 32-bit range, both bounds', () => {
     const n = await makeNode('a', memoryId);
     const out = await batch({ nodes: [n.id], patch: { seq: 2147483647 } }, as(writerId));
     expect(out.results[0].status).toBe('UPDATED');
+    expect((await db.node.findUniqueOrThrow({ where: { id: n.id } })).seq).toBe(2147483647);
   });
 
   it.each([[-2147483649], [2147483648]])('%d, just outside, is refused before any read', async (seq) => {
@@ -78,7 +78,7 @@ describe('#6972 item 3: a dry run by a caller with no access asks no authority l
   });
   afterEach(() => { restore?.(); restore = null; });
 
-  it('the outsider\'s node is UNAVAILABLE and its memory\'s authority is never asked for; the writer\'s own dry run does ask', async () => {
+  it('a node in another organization\'s memory is UNAVAILABLE and that memory\'s authority is never asked for; the writer\'s own dry run does ask', async () => {
     const hidden = await makeNode('secret', hiddenMemoryId);
     const out = await batch({ nodes: [hidden.id], patch: { nodeType: 'info' }, dryRun: true }, as(writerId));
     expect(out.results[0]).toMatchObject({ status: 'UNAVAILABLE' });
@@ -91,6 +91,7 @@ describe('#6972 item 3: a dry run by a caller with no access asks no authority l
   });
 });
 
+// The user-owned Agent's system memory half of this concealment is pinned in `resolvers.updateNodes332.test.ts`.
 describe('#6972 item 4: an App\'s install memory is concealed from a manager who may write but not read it (#2064 §10, #2206)', () => {
   it('a platform admin outside the organization: a matching and a differing value answer alike, real run and dry run', async () => {
     // The install memory's nonparticipant manager (installMemory.lifecycle, Ruth P2): may write it, may not read it.

@@ -14326,11 +14326,13 @@ const restTypeDefs = `#graphql
     #332 — apply ONE shared classification patch (nodeType, tags, objectType, seq) to an explicit list of at most 50
     nodes, with one shared reason and an optional dry run. Every gate of updateNode applies per node; a refused node is
     SKIPPED (with that gate's code) and never fails the batch. Not all-or-nothing. A node that is missing, deleted or not
-    visible to the caller is UNAVAILABLE (one answer). No authoredWith claim: a node whose role rule names an author task
-    is SKIPPED, and a changed ungoverned node's authorship stamp reads unknown, as on a single MCP update (a seq-only change keeps the
-    stamp: seq is ordering, not authored content). A server fault on one node fails the call with an error rather than
-    reporting that node as SKIPPED; the nodes handled before the fault stay written (each node is its own transaction)
-    and the error does not list them, so run with dryRun: true first (#6972).
+    visible to the caller is UNAVAILABLE (one answer). One authoredWith claim covers the whole batch (see
+    UpdateNodesInput.authoredWith): a node whose role rule names an author task passes only when that is the claimed task,
+    otherwise it is SKIPPED, and a changed ungoverned node's authorship stamp reads unknown, as on a single MCP update (a
+    seq-only change keeps the stamp: seq is ordering, not authored content). A server fault on one node fails the call with
+    an error rather than reporting that node as SKIPPED; the nodes handled before the fault stay written (each node is its
+    own transaction) and the error does not list them. Run with dryRun: true first to see each node's outcome before
+    writing; a dry run cannot rule such a fault out (#6972).
     """
     updateNodes(input: UpdateNodesInput!): UpdateNodesResult!
 
@@ -15683,6 +15685,12 @@ const restTypeDefs = `#graphql
     Refuses GIT_TWO_ROOT_PAGES, before anything is written or pushed, while the memory has two live root pages: a
     legacy root at the empty loc and a node at the memory's slug loc. Both belong in README.md, which the legacy root
     owns. The message names both nodes; move the one at the slug loc, or delete it if it is redundant.
+
+    Refuses GIT_ROOT_README_OWNED_BY_REPOSITORY, likewise before anything is written or pushed, while the repository's own
+    root README.md (or .hadron/README.md) stands beside a node at the slug loc that it does not name by id and that did not
+    come from this repository: the repository's root page wins the slug over a node made through the API
+    (hrn:node:hadronmemory.com:specs:cor:int:010:01). The README.md the push wrote itself, unedited, may be replaced. The
+    message names the node and the repair: give README.md front matter with that node's id and sync, or move or delete the node.
 
     Accepts the entity's ID or URN.
     """
@@ -17927,6 +17935,14 @@ const restTypeDefs = `#graphql
     BAD_USER_INPUT, its own door's existing shape code.
     A user-owned App has no anonymous sessions: a call there with no
     externalUserId is refused BAD_USER_INPUT and writes nothing.
+    An externalUserId this App has no end user for, while its createUserPermission
+    is not IMPLICIT, is refused USER_NOT_FOUND (#6607): one code and one message
+    per policy for every kind of miss (never used, deleted, another App's, a
+    Hadron account's id, handle or email), never quoting the value sent. Under
+    EXPLICIT the message advises createAppUser first or allowing implicit
+    creation; under DENY it says this App does not create users. The App Key,
+    Agent and operation-key checks answer first, and a refused call writes nothing
+    (hrn:node:hadronmemory.com:specs:cor:api:260:01).
     """
     startAgentSession(
       agentRef: ID!
@@ -17951,6 +17967,11 @@ const restTypeDefs = `#graphql
     per request; a second is BAD_UNLOCK_INPUT. After a committed claim,
     interrupted completion allows the strict owner or owning App key to call
     encryptMemory with the existing key. A registered holding cannot be linked again.
+
+    Under createUserPermission DENY, an externalUserId this App has no end user
+    for is refused USER_NOT_FOUND (#6607), with the same message as
+    startAgentSession gives under DENY, and nothing is written. Under EXPLICIT
+    and IMPLICIT the missing user is created, as before.
 
     An encrypted promotion refuses WHOLE when a chat-engine state's envelope
     fails authentication: ENCRYPTION_INCOMPLETE with operation
@@ -19351,6 +19372,7 @@ const restTypeDefs = `#graphql
 
   """
   Why a failed match skipped a candidate (#3816, V21). Closed and additive: values are added, never renamed.
+  FAMILY_UNAVAILABLE: none of the worker's families that the task allows is available in the App (all of its families, when the task allows none of them).
   STOP_SIGNAL names a matcher condition V21 lacked. There is no value for a bound, quiet worker: hadron-server#3815 removes that exclusion.
   NO_LONGER_FREE (#3855, V59) is a candidate the snapshot found free that the final assignment check refused; it carries no other value.
   TAKEN_IN_BATCH (#6431) appears only in previewAgentTaskMatch with distinctAssignees: another task of the same call has the worker.
