@@ -26,19 +26,20 @@ export async function reverseEdgeWarning(
       let after: { loc: string; id: string } | undefined;
       for (;;) {
         if (Date.now() >= deadline) throw new Error('advisory budget');
-        const page = await tx.edge.findMany({
-          // This is the same memory-access filter used by edgeQueries.edge. The
-          // per-edge gate below still rechecks the edge and both endpoints.
-          where: { sourceId: targetId, targetId: sourceId, name, deletedAt: null,
-            memoryId: { in: readable }, NOT: { memoryId: saved.memoryId, loc: saved.loc },
-            ...(after ? { OR: [{ loc: { gt: after.loc } }, { loc: after.loc, id: { gt: after.id } }] } : {}) },
-          orderBy: [{ loc: 'asc' }, { id: 'asc' }], take: 64,
-          select: { id: true, memoryId: true, loc: true, memory: { select: { urn: true, deletedAt: true } } },
-        });
+        // The readable set travels as ONE array parameter: Postgres caps bind parameters at 32,767, and an
+        // `IN (...)` list spends one per id. One ordered query keeps "the first by loc" over the whole set (#7342).
+        const page = await tx.$queryRaw<{ id: string; memoryId: string; loc: string; urn: string; deletedAt: Date | null }[]>`
+          SELECT e.id, e.memory_id AS "memoryId", e.loc, m.urn, m.deleted_at AS "deletedAt"
+          FROM edges e JOIN memories m ON m.id = e.memory_id
+          WHERE e.source_id = ${targetId} AND e.target_id = ${sourceId} AND e.name = ${name} AND e.deleted_at IS NULL
+            AND e.memory_id = ANY(${readable}::text[])
+            AND NOT (e.memory_id = ${saved.memoryId} AND e.loc = ${saved.loc})
+            AND (${after ? after.loc : null}::text IS NULL OR (e.loc, e.id) > (${after ? after.loc : null}::text, ${after ? after.id : null}::text))
+          ORDER BY e.loc ASC, e.id ASC LIMIT 64`;
         for (const edge of page) {
           if (Date.now() >= deadline) throw new Error('advisory budget');
-          if (edge.memory.deletedAt || !await canRead(tx, edge.id, edge.memoryId)) continue;
-          return { code: REVERSE_EDGE_CODE, text: REVERSE_EDGE_TEXT, edgeUrn: safeEdgeUrnV2(edge.memory.urn, edge.loc) };
+          if (edge.deletedAt || !await canRead(tx, edge.id, edge.memoryId)) continue;
+          return { code: REVERSE_EDGE_CODE, text: REVERSE_EDGE_TEXT, edgeUrn: safeEdgeUrnV2(edge.urn, edge.loc) };
         }
         if (page.length < 64) return null;
         const last = page[page.length - 1];
