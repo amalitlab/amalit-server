@@ -14,6 +14,7 @@
  * | `stallTickSteps` | The eight steps of `team` the stall tick runs, at their places in the pass | `team` | the same |
  * | `stoppedAndHeld` | Which workers are stopped, held, ending a session or launchable now, and the App's stop fence | `team` | the same |
  * | `alarmDoors` | What the doors of the alarm settings and of availability ask of `team`: the host-lapse lock, the end of a live context reset, the team's health | `team` | the same |
+ * | `registerAnswers` | The role task an action code maps to for an Agent, for the codes of a task warning, read as the caller | `team` | the same |
  *
  * **Each step keeps its place.** The steps of `team` run between `proj`'s own, so a slot is not a list run in one
  * place: it is a record of named steps, and each tick calls each member at the step it always ran in, under the same
@@ -71,11 +72,32 @@
  * settings and the role-list words are not asked: they are `proj`'s own (`lib/agentTasks/alarmWords.ts`,
  * `lib/agentTasks/appRoleLists.ts`). A host key's recorded read goes through `platform`'s slot `hostKeys`.
  *
+ * ## `registerAnswers`: the register answer of a task warning (hadron-server#6891, slice 27)
+ *
+ * A task warning tells its reader which role task answers it: the action register maps the warning's code to a task
+ * for the caller's Agent (cor:agt:110:03). The register, its chains of system memories and its read gate are `team`'s
+ * (rulings 0163, 0164, 0176), so `api/graphql/schema/resolvers.taskWarnings.ts` asks through this slot. Its one member
+ * opens the answers of ONE bounded read:
+ *
+ * - **It reads on the caller's transaction and writes nothing.** `openRegisterAnswers` is handed the read's transaction,
+ *   the caller's context on that transaction, the App and the read's deadline, and takes no lock. It answers at once
+ *   (no promise): the lookups happen in `answer`.
+ * - **`answer(code, agentId)` is gated as the caller**: MAPPED, UNMAPPED or UNRESOLVED only when the caller may read
+ *   every system memory on the chains looked up, else WITHHELD. It may throw (a spent deadline, a failed read): the
+ *   door turns that into a withheld answer for that code and every code after it, never into an error of the call.
+ * - **`teamMemory()`** answers the App's team memory (null: none), which the door keeps for the request and hands back
+ *   as the hint of the next read, so the request looks it up once.
+ *
+ * The other action answer `proj` asks for (the PR protocol's) goes through `platform`'s slot `actionAnswers`, which
+ * already carries `resolveActionAnswer`.
+ *
  * The ruling for these slots is the blanket one for slots that carry existing behaviour unchanged (question QOS of
  * the remainder epic, answered by Holger on 2026-12-16).
  */
 import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { defineNeeds } from '../../shared/lib/needs.js';
+import type { Context } from '../core/api/graphql/schema/resolvers.helpers.js';
+import type { ActionAnswer } from '../platform/needs.js';
 
 /** `team`'s steps of the matcher tick (`jobs/taskMatcher.ts`), each named for the function that fills it. */
 export interface MatcherTickSteps {
@@ -166,6 +188,22 @@ export interface AlarmDoors {
   ) => Promise<TeamHealthAnswer>;
 }
 
+/** The register answers of one bounded read (see "`registerAnswers`" at the head of this file). */
+export interface OpenRegisterAnswers {
+  /** What `code` maps to for the Agent `agentId`, gated as the caller the lookup was opened for. May throw. */
+  answer: (code: string, agentId: string) => Promise<ActionAnswer>;
+  /** The App's team memory, or null when it has none. */
+  teamMemory: () => Promise<string | null>;
+}
+
+/** `team`'s action register, as a task warning asks it (see the head of this file), named for the function that fills it. */
+export interface RegisterAnswers {
+  /** Open the answers of one bounded read on `tx`, for the caller of `c`, until `deadline` (epoch ms). Reads only; no lock. */
+  readonly openRegisterAnswers: (
+    tx: Prisma.TransactionClient, c: Context, appId: string, deadline: number, teamMemoryHint?: string | null,
+  ) => OpenRegisterAnswers;
+}
+
 export interface ProjNeeds {
   /** `team`'s steps of the matcher tick, as a record. See the head of this file. */
   matcherTickSteps: () => Promise<MatcherTickSteps>;
@@ -175,6 +213,8 @@ export interface ProjNeeds {
   stoppedAndHeld: () => Promise<StoppedAndHeld>;
   /** What the alarm and availability doors ask of `team`, as a record. See the head of this file. */
   alarmDoors: () => Promise<AlarmDoors>;
+  /** `team`'s action register for a task warning's codes, as a record. See the head of this file. */
+  registerAnswers: () => Promise<RegisterAnswers>;
 }
 
 export const projNeeds = defineNeeds<ProjNeeds>('proj', {
@@ -182,4 +222,5 @@ export const projNeeds = defineNeeds<ProjNeeds>('proj', {
   stallTickSteps: { required: true },
   stoppedAndHeld: { required: true },
   alarmDoors: { required: true },
+  registerAnswers: { required: true },
 });

@@ -17,7 +17,7 @@ import { testRunAgentId } from '../../../platform/test/runAgent.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { pendingTaskWakes } from '../../../proj/lib/agentTasks/taskWakes.js';
-import { workerHasRole } from '../../lib/agentTasks/workerRole.js';
+import { workerHasRole } from '../../../proj/lib/agentTasks/workerRole.js';
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
