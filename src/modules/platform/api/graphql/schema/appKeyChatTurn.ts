@@ -66,10 +66,7 @@ export async function admitAppKeyChatTurn(ctx: Context, chat: { id: string; memo
     select: { data: true, memory: { select: { isEncrypted: true } } },
   });
   const sharedHomeCount = await ctx.db.memory.count({
-    where: {
-      id: chat.memoryId, appId: tenant.id, ownerUserId: null, organizationId: tenant.organizationId,
-      ...teamSpaceAudienceFilter,
-    },
+    where: { AND: [{ id: chat.memoryId, appId: tenant.id, ownerUserId: null, organizationId: tenant.organizationId }, teamSpaceAudienceFilter] },
   });
   const forUserId = (row?.data as { userId?: unknown } | null)?.userId;
   if (!row || row.memory.isEncrypted || sharedHomeCount !== 1 || typeof forUserId !== 'string') throw chatNotFoundError();
