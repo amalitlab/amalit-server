@@ -3,16 +3,12 @@
  * is a typed CONFLICT, not INTERNAL_SERVER_ERROR (cor:api:260:01 masks a plain
  * Error). The refusal is the same whoever holds the URN: no holder fields.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { getAccessibleMemoryIds } from './resolvers.helpers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const orgUrn = 'conflict-2819';
 let orgId: string;

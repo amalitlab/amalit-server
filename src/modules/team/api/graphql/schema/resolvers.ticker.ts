@@ -39,13 +39,17 @@
 
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { managesApp } from '../../../../platform/lib/auth/appManagement.js';
+import { resolveGrantManager } from '../../../../platform/api/graphql/schema/resolvers.grantManage.js';
+import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { admitAppManagement, requireInstructedActKeepingRuns, callerIsWorkerSession, lockCallerSession, readActInstruction } from '../../../../platform/api/graphql/schema/resolvers.instruction.js';
-import { appendCredentialInstructionEvent } from '../../../../proj/lib/agentTasks/events.js';
+import { appendCredentialInstructionEvent } from '../../../../platform/lib/agentTasks/events.js';
 import { isDeepStrictEqual } from 'node:util';
 import { GraphQLError, type GraphQLResolveInfo } from 'graphql';
 import { RegisterLookup, type RegisterEntry } from '../../../lib/actionRegister/lookup.js';
 import { boundedRead, emitTaskWarnings } from '../../../../proj/api/graphql/schema/resolvers.taskWarnings.js';
 import { ALARM_REASONS, isAlarmReason, partitionReasons } from '../../../lib/tickers/alarmReasons.js';
+import { lockAppTickers } from '../../../lib/tickers/appTickerLock.js';
+import { alarmReasonsOf, enumReasons } from '../../../lib/tickers/reasonViews.js';
 import { EVENT_REASONS, FILTER_VALUE_MAX, eventReasonsOf } from '../../../lib/tickers/eventReasons.js';
 import { tickCodeOfSlug } from '../../../lib/tickers/tickCode.js';
 import { loadDeliverySettings, parseDeliverySettingsPatch, validateDeliverySettings, type DeliverySettings } from '../../../lib/tickers/deliverySettings.js';
@@ -263,10 +267,6 @@ export function combineReasons(input: { reasons?: unknown; alarmReasons?: unknow
   if (all.length === 0 && eventCount === 0) throw badInput('reasons must name at least one reason: a ticker with none would never fire.');
   return all;
 }
-/** #5794: the closed-enum half of a stored reasons array; an alarm string never reaches `TickerReason`. */
-export const enumReasons = (stored: readonly string[]) => partitionReasons(stored).base.map(reasonEnum);
-export const alarmReasonsOf = (stored: readonly string[]) => partitionReasons(stored).alarm;
-export const reasonEnum = (k: string) => k.toUpperCase().replace(/-/g, '_');
 
 export function checkRelevance(r: unknown): string {
   if (typeof r !== 'string' || !(TICKER_RELEVANCE as readonly string[]).includes(r)) {
@@ -372,16 +372,6 @@ async function liveGrantFor(tx: Prisma.TransactionClient, appId: string, actor: 
   return rows[0]?.id ?? null;
 }
 
-/**
- * Serialize ticker creation, renames, cadence edits and settings changes per App,
- * so the live cap, the slug mint, the live-name rule and the cadence floor cannot
- * race. Taken BEFORE the ticker row everywhere (create and settings hold no ticker
- * row; subscribe takes the ticker row and never this), so there is no cycle.
- */
-export async function lockAppTickers(tx: Prisma.TransactionClient, appId: string): Promise<void> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`tickers:${appId}`}, 0))`;
-}
-
 export async function assertNameFree(tx: Prisma.TransactionClient, appId: string, name: string, exceptId?: string): Promise<void> {
   const clash = await tx.ticker.findFirst({
     where: { appId, deletedAt: null, name: { equals: name, mode: 'insensitive' }, ...(exceptId ? { id: { not: exceptId } } : {}) },
@@ -446,6 +436,34 @@ function keyRefusalRecorded<T>(ctx: Context, read: () => Promise<T>): Promise<T>
 }
 
 export const tickerQueries = {
+  /**
+   * #7219 (cor:agt:080:24, cor:api:120:04): a manager's paged read of an App's AppGrant rows. The gate is `appGrants`': a person
+   * acting as themselves who manages the App (`resolveGrantManager`); everyone else, and an unknown or deleted App, gets the
+   * same empty page. Rows are the record's own fields: there is no "allows" field, since WORKERS_STAFF and APP_MEMBERS allow
+   * nothing since #6241 and only `revokedAt` tells live from revoked.
+   */
+  appWorkerGrants: async (
+    _: unknown,
+    a: { appRef: string; name?: string | null; state?: 'LIVE' | 'REVOKED' | null; limit?: number | null; offset?: number | null },
+    ctx: Context,
+  ) => {
+    const manager = await resolveGrantManager(ctx, a.appRef);
+    if (!manager) return { items: [], total: 0 };
+    // A name the enum maps to nothing is refused, never read as "no name filter" (which would return every row).
+    const name = a.name ? GRANT_ENUM_TO_NAME[a.name] : undefined;
+    if (a.name && !name) throw new GraphQLError('Unknown grant name.', { extensions: { code: 'BAD_USER_INPUT' } });
+    const where: Prisma.AppGrantWhereInput = {
+      appId: manager.app.id,
+      ...(name ? { name } : {}),
+      ...(a.state === 'LIVE' ? { revokedAt: null } : a.state === 'REVOKED' ? { revokedAt: { not: null } } : {}),
+    };
+    const take = clampListTake(a.limit);
+    const total = await ctx.db.appGrant.count({ where });
+    if (take === 0 || total === 0) return { items: [], total };
+    const items = await ctx.db.appGrant.findMany({ where, orderBy: [{ grantedAt: 'desc' }, { id: 'desc' }], take, skip: Math.max(0, a.offset ?? 0) });
+    return { items, total };
+  },
+
   tickers: async (_: unknown, { appRef }: { appRef: string }, ctx: Context) => {
     const key = tickerReadKey(ctx);
     if (key) {

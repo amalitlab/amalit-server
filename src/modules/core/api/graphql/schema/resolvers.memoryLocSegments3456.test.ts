@@ -2,15 +2,11 @@
  * #3456 — memoryLocSegments (cor:api:090:05): the distinct next loc segments under a parent loc.
  * Scenarios S1-S8 of the spec, plus the readable-set parity with findNodes and the no-oracle rule.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const admin = (): Context => ({ db, roles: ['ADMIN'], userId: 'admin-3456' } as Context);
 const stranger = (): Context => ({ db, roles: [], userId: 'leo-3456' } as Context);

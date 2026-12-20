@@ -27,13 +27,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TeamReadBusyError, busyReason, isPrismaBusyExhaustion } from '../../../lib/agentTasks/teamReadBudget.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
-import { formatGraphQLError, isExpectedClientError, isTrustedRefusal } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError, isExpectedClientError, isTrustedRefusal } from '../../../../core/api/graphql/formatError.js';
 import { INTERNAL_ERROR_CODE } from '../../../../../shared/lib/internalFault.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;

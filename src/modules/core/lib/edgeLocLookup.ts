@@ -78,9 +78,11 @@ export async function derivedEdgeLocForUpsert(
     sourceLoc: string;
     targetLoc: string;
     name: string | null | undefined;
+    /** #721: the edge's type; a label-less typed edge's loc is made from it (`edgeLocLabel`). */
+    type?: string | null;
   },
 ): Promise<string> {
-  const primary = deriveEdgeLoc(edge.sourceLoc, edge.name, edge.targetLoc);
+  const primary = deriveEdgeLoc(edge.sourceLoc, edge.name, edge.targetLoc, edge.type);
   const alternates = deriveEdgeLocAlternates(edge.sourceLoc, edge.name, edge.targetLoc);
   if (alternates.length === 0) return primary;
   // The backfill also appended `:N` (N >= 2) to the migrated loc when two names between the same endpoints sanitized to

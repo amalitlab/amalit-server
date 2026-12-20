@@ -10,7 +10,7 @@
  *     missing resource, unsupported scope.
  *   - Option-C sign-in redirect — caller without hadron_token cookie
  *     bounces through the selected login provider with return_to=<encoded>;
- *     GitHub remains the default.
+ *     GitHub remains the default where it is configured (#7191).
  *   - Happy GET — consent HTML carries CSRF token + every hidden input.
  *   - POST CSRF — missing / invalid `_csrf` field → 403.
  *   - POST approve — AuthCode created with codeHash (not plaintext per
@@ -30,6 +30,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { signJwt } from '../../auth/jwt.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
+import { stubGitHubSignIn } from '../signInProviderEnv.js';
 
 // ── Test fixtures ────────────────────────────────────────────────────
 
@@ -341,6 +342,13 @@ describe('GET /oauth/authorize — post-validation redirects with OAuth error', 
 // ── GET — Option-C sign-in redirect ──────────────────────────────────
 
 describe('GET /oauth/authorize — Option-C sign-in (FR-007)', () => {
+  // #7191: GitHub is the default only where GitHub sign-in is configured (the test environment configures no
+  // provider), so this block configures it. The other defaults are pinned in 7191-oauth-default-provider.test.ts.
+  beforeEach(() => {
+    stubGitHubSignIn();
+  });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
   it('no hadron_token cookie → redirect to /auth/github with return_to', async () => {
     const q = buildAuthorizeQuery();
     const res = await getAuthorize(q, { cookie: null });

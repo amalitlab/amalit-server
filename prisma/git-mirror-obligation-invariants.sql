@@ -322,3 +322,56 @@ CREATE TRIGGER git_mirror_root_page_restore_update AFTER UPDATE OF deleted_at, l
   FOR EACH ROW WHEN (NEW.deleted_at IS NULL AND NEW.loc <> '' AND strpos(NEW.loc, ':') = 0
     AND (OLD.deleted_at IS NOT NULL OR OLD.loc IS DISTINCT FROM NEW.loc))
   EXECUTE FUNCTION hadron_root_page_removal_clear();
+
+-- #7320 (cor:int:010:01, the Decided written-node rule; the spec check's three conditions on the issue): while a memory has two
+-- root pages, the slug node's mirror write is refused (LegacyRootOwnsReadmeError, #7067) and, at the retry cap, ends EXHAUSTED
+-- (#7075 item 2). When the legacy root (loc '') stops owning README.md the debt is still owed, and the sweep no longer selects an
+-- EXHAUSTED row, so it would wait for that node's next write or a full push. These triggers re-arm it, the way the #5469
+-- write capture re-arms on a new write: the row takes a new attempt_seq (an attempt that numbered itself before the change
+-- cannot delete it), goes back to PENDING with one attempt, and the sweep applies it.
+--
+-- (1) Only a live slug node's WRITE row, and only an EXHAUSTED one: the UPDATE joins the node at the memory's slug loc that is
+-- live. A node that was deleted lost its WRITE row (#5469) and nothing revives it; a FAILED row is still retried on its own clock
+-- and keeps its attempts. (2) Every way the conflict clears: the legacy root soft-deleted, hard-deleted, or moved off loc ''.
+-- Each trigger is for a root that WAS live (OLD.deleted_at IS NULL): purging a tombstone or moving one clears nothing. (3) Whether the
+-- legacy root's own README.md removal lands before or after the write is the file layer's: the removal skips a README.md whose
+-- front matter names another node (pinned in slugWriteRearm7320.test.ts, both orders).
+--
+-- A root event is rare and the WHEN carries loc '' (never a compound or slug loc), so no ordinary node write pays for it. The slug
+-- loc is derived by hadron_root_page_slug_loc, the function the #5640 triggers use.
+CREATE OR REPLACE FUNCTION hadron_git_mirror_rearm_slug_write() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $rearm_slug$
+DECLARE
+  v_urn text;
+  v_slug text;
+BEGIN
+  SELECT urn INTO v_urn FROM memories WHERE id = OLD.memory_id;
+  IF NOT FOUND THEN
+    RETURN NULL;  -- a memory delete's cascade reaches child nodes after the parent row is gone
+  END IF;
+  v_slug := hadron_root_page_slug_loc(v_urn);
+  IF v_slug IS NULL THEN
+    RETURN NULL;  -- a compound slug has no slug loc, so no write of it was ever refused for the legacy root
+  END IF;
+  UPDATE git_mirror_obligations o SET
+    attempt_seq = nextval('git_mirror_attempt_seq'),
+    state = 'PENDING'::git_mirror_obligation_state,
+    error_class = 'PENDING',
+    attempts = 1,
+    last_attempt_at = (now() AT TIME ZONE 'UTC')
+  FROM nodes n
+  WHERE o.memory_id = OLD.memory_id AND o.kind = 'WRITE' AND o.state::text = 'EXHAUSTED'
+    AND n.id = o.node_id AND n.memory_id = OLD.memory_id AND n.loc = v_slug AND n.deleted_at IS NULL;
+  RETURN NULL;
+END
+$rearm_slug$;
+
+DROP TRIGGER IF EXISTS git_mirror_legacy_root_hard_delete ON nodes;
+CREATE TRIGGER git_mirror_legacy_root_hard_delete AFTER DELETE ON nodes
+  FOR EACH ROW WHEN (OLD.loc = '' AND OLD.deleted_at IS NULL)
+  EXECUTE FUNCTION hadron_git_mirror_rearm_slug_write();
+
+DROP TRIGGER IF EXISTS git_mirror_legacy_root_leaves ON nodes;
+CREATE TRIGGER git_mirror_legacy_root_leaves AFTER UPDATE OF deleted_at, loc ON nodes
+  FOR EACH ROW WHEN (OLD.loc = '' AND OLD.deleted_at IS NULL AND (NEW.deleted_at IS NOT NULL OR NEW.loc <> ''))
+  EXECUTE FUNCTION hadron_git_mirror_rearm_slug_write();

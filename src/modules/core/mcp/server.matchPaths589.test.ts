@@ -3,7 +3,7 @@
  * `properties.appliesWhen.changedPathGlobs` match any of the caller's paths
  * (hrn:node:hadronmemory.com:specs:cor:api:020:01). Both surfaces, one rule.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
@@ -11,7 +11,9 @@ import { generateId } from '../../../shared/lib/id.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { formatGraphQLError } from '../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../api/graphql/formatError.js';
+import { coreNeeds, type NodeUse } from '../needs.js';
+import { assertRateReadiness } from '../../auth/lib/rateLimit/index.js';
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
 const QUERY = `query($m: ID!, $p: [String!]!, $r: String) {
@@ -37,10 +39,26 @@ const call = (args: Record<string, unknown>, userId = readerId) =>
   }>;
 const text = async (args: Record<string, unknown>, userId = readerId) => (await call(args, userId)).content[0].text;
 
-async function gql(variables: Record<string, unknown>, userId = readerId) {
+/**
+ * The shared client, naming each memory, node or alias model it is asked for. It sees top-level model access only: a
+ * lookup through a transaction client or raw SQL is not recorded, so an empty list speaks for the model calls alone.
+ */
+function watchedDb() {
+  const touched: string[] = [];
+  const client = new Proxy(db, {
+    get(target, prop) {
+      if (prop === 'memory' || prop === 'node' || prop === 'urnAlias') touched.push(prop);
+      const value = Reflect.get(target, prop, target) as unknown;
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  return { client, touched };
+}
+
+async function gql(variables: Record<string, unknown>, userId = readerId, client: typeof db = db) {
   const res = await server.executeOperation(
     { query: QUERY, variables: { m: memId, ...variables } },
-    { contextValue: { db, roles: ['READER'], userId } as unknown as Context },
+    { contextValue: { db: client, roles: ['READER'], userId } as unknown as Context },
   );
   if (res.body.kind !== 'single') throw new Error('unexpected incremental response');
   return res.body.singleResult as unknown as {
@@ -112,6 +130,15 @@ describe('#589 matching', () => {
     expect(await locs(['x.dart'], 'hrn:node:acme.com:gates:review')).toEqual(['review', 'review:dart']);
     const out = await text({ paths: ['x.dart'], parentRel: 'review' });
     expect(out).toContain('Found 2 node(s)');
+    // The tool's description gives the caller the same boundary.
+    expect(mcpFor(readerId).toolDescription('hadron_match_paths')).toContain('(`review` takes `review:x`, never `reviews:x`)');
+  });
+
+  it('reads a parentRel as a literal loc: % and _ are not wildcards', async () => {
+    const any = { appliesWhen: { changedPathGlobs: ['**'] } };
+    for (const loc of ['a_b', 'a_b:in', 'axb:out', 'p%', 'p%:in', 'pq:out']) await node(loc, any);
+    expect(await locs(['x'], 'a_b')).toEqual(['a_b', 'a_b:in']);
+    expect(await locs(['x'], 'p%')).toEqual(['p%', 'p%:in']);
   });
 
   it('skips and names a node whose stored patterns are not a usable list of strings', async () => {
@@ -126,6 +153,32 @@ describe('#589 matching', () => {
     expect(r.skipped.map((s) => s.loc)).toEqual(['review:huge', 'review:many', 'review:mixed', 'review:string']);
     const out = await text({ paths: ['lib/a.dart'] });
     for (const loc of ['review:huge', 'review:mixed', 'review:string']) expect(out).toContain(`acme.com:gates:${loc}`);
+  });
+
+  it('skips and names a stored pattern that starts with /, which can never match, on both surfaces', async () => {
+    await node('review:abs', { appliesWhen: { changedPathGlobs: ['**/*.dart', '/lib/**'] } });
+    const r = (await gql({ p: ['lib/a.dart'] })).data!.matchPaths;
+    expect(r.matches.map((m) => m.loc)).toEqual(['review:dart']);
+    expect(r.skipped).toEqual([expect.objectContaining({ loc: 'review:abs', reason: expect.stringContaining('"/"') })]);
+    const out = await text({ paths: ['lib/a.dart'] });
+    expect(out).toContain('acme.com:gates:review:abs');
+    expect(out).toContain('starts with "/"');
+  });
+
+  it('prints each match with its own loc: line, and flattens every line break in what it prints', async () => {
+    const breaks = ['\u0085', '\v', '\f', '\r', '\n', '\u2028', '\u2029'];
+    for (const [i, ch] of breaks.entries()) {
+      await node(`brk:n${i}`, { appliesWhen: { changedPathGlobs: [`**/*.dart`, `x${ch}y`], note: `a${ch}b` } }, { name: `Name${ch}Two${i}` });
+    }
+    const out = await text({ paths: ['lib/a.dart'], parentRel: 'brk' });
+    expect(out).toContain(`Found ${breaks.length} node(s)`);
+    for (const i of breaks.keys()) expect(out).toContain(`  loc: brk:n${i}\n`);
+    // Every printed line is a known line of the answer, never a fragment a stored value split off.
+    for (const line of out.split(/\n/).filter((l) => l !== '')) {
+      expect(line, line).toMatch(/^(Found \d+ node\(s\)\.|- \*\*Name .*\*\*|  (loc|urn|matched|appliesWhen): .*)$/);
+    }
+    expect(out).not.toMatch(/[\u0085\v\f\r\u2028\u2029]/);
+    expect(out).toContain('**Name Two0**');
   });
 
   it('leaves out soft-deleted nodes', async () => {
@@ -143,6 +196,10 @@ describe('#589 matching', () => {
     const comment = await db.node.findFirstOrThrow({ where: { memoryId: memId, nodeType: 'comment' } });
     await db.node.update({ where: { id: comment.id }, data: { properties: { appliesWhen: DART } } });
     expect(await locs(['a.dart'])).toEqual(['review:dart']);
+    // What the search cannot return anchors no subtree either.
+    const anchored = await gql({ p: ['a.dart'], r: comment.loc });
+    expect(anchored.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
+    expect(anchored.errors?.[0]?.message).toContain('no live node');
   });
 
   it('refuses a call whose stored patterns cost more than the step budget, on both surfaces', async () => {
@@ -155,7 +212,11 @@ describe('#589 matching', () => {
     });
     const r = await gql({ p: ['a'] });
     expect(r.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
-    expect(await text({ memoryUrn: memUrn, paths: ['a'] })).toContain('[bad_user_input]');
+    expect(r.errors?.[0]?.message).toContain('The path patterns cost too much to match against these paths.');
+    expect(r.errors?.[0]?.message).toContain('Send fewer paths or narrow the search with parentRel.');
+    const out = await text({ memoryUrn: memUrn, paths: ['a'] });
+    expect(out).toContain('[bad_user_input]');
+    expect(out).toContain('The path patterns cost too much to match against these paths.');
   }, 60_000);
 
   it('refuses, never truncates, when more than 1000 nodes carry patterns', async () => {
@@ -191,15 +252,108 @@ describe('#589 refusals', () => {
     }
   });
 
-  it('a parentRel in another memory the caller cannot read answers as a missing parent', async () => {
+  it('a parentRel in another memory the caller cannot read is refused as a missing memory, byte for byte as an unknown one', async () => {
     const other = await db.organization.create({ data: { id: generateId(), name: 'other', urn: 'other.com' } });
     await db.memory.create({
       data: { id: generateId(), organizationId: other.id, urn: 'other.com:secret', name: 's', class: 'knowledge', visibility: 'ORGANIZATION' },
     });
     const real = await gql({ p: ['a.dart'], r: 'hrn:node:other.com:secret:review' });
     const none = await gql({ p: ['a.dart'], r: 'hrn:node:other.com:no-such:review' });
-    expect(real).toEqual(none);
-    expect(real.data!.matchPaths.matches).toEqual([]);
+    // Same refusal code; the message echoes the reference the caller sent, so only that differs.
+    expect(real.errors?.[0]?.extensions?.code).toBe('MEMORY_NOT_FOUND');
+    expect(none.errors?.[0]?.extensions?.code).toBe('MEMORY_NOT_FOUND');
+    expect(real.errors![0].message.replace('secret', 'X')).toBe(none.errors![0].message.replace('no-such', 'X'));
+    expect(real.data).toBeNull();
+    const mcp = (r: string) => call({ paths: ['a.dart'], parentRel: r });
+    expect((await mcp('hrn:node:other.com:secret:review')).isError).toBe(true);
+    expect((await mcp('hrn:node:other.com:secret:review')).content[0].text.replace('secret', 'X'))
+      .toBe((await mcp('hrn:node:other.com:no-such:review')).content[0].text.replace('no-such', 'X'));
+  });
+
+  it('refuses a parentRel with no live node at or under its loc, on both surfaces', async () => {
+    await node('review:gone', { appliesWhen: DART }, { deletedAt: new Date() });
+    for (const rel of ['nothing:here', 'review:gone', 'hrn:node:acme.com:gates:nothing:here']) {
+      const r = await gql({ p: ['a.dart'], r: rel });
+      expect(r.errors?.[0]?.extensions?.code, rel).toBe('BAD_USER_INPUT');
+      expect(r.errors?.[0]?.message, rel).toContain('no live node at or under that loc in this memory or what it inherits');
+      const out = await call({ paths: ['a.dart'], parentRel: rel });
+      expect(out.isError, rel).toBe(true);
+      expect(out.content[0].text, rel).toContain('[bad_user_input]');
+    }
+    // A live node without patterns still anchors the subtree, and a node under the loc counts.
+    await node('review:plain', { note: 'x' });
+    expect((await gql({ p: ['a.dart'], r: 'review:plain' })).errors).toBeUndefined();
+    await node('deep:child:leaf', { note: 'x' });
+    expect((await gql({ p: ['a.dart'], r: 'deep' })).errors).toBeUndefined();
+  });
+
+  // GraphQL only: what MCP answers for such a `memoryUrn` is older than this tool and is tracked as hadron-server#7459.
+  it.each([
+    ['a NUL', 'hrn:mem:acme.com:ga\u0000tes'],
+    ['a lone high surrogate', 'hrn:mem:acme.com:gates\ud800'],
+    ['a lone low surrogate', 'hrn:mem:acme.com:\udc00gates'],
+  ])('refuses a memoryRef holding %s before any memory is looked up', async (_name, m) => {
+    const watched = watchedDb();
+    const r = await gql({ m, p: ['a.dart'] }, readerId, watched.client);
+    // The platform's answer for a reference that can name nothing; parentRel is a loc and answers BAD_USER_INPUT.
+    expect(r.errors?.[0]?.extensions?.code).toBe('URN_NOT_QUALIFIED');
+    expect(watched.touched).toEqual([]);
+    // Control: the same watch does record the lookup of a reference that can name a memory.
+    const control = watchedDb();
+    expect((await gql({ m: memUrn, p: ['a.dart'] }, readerId, control.client)).errors).toBeUndefined();
+    expect(control.touched).toContain('memory');
+  });
+
+  it('answers an ambiguous parent memory the caller reads no claimant of as a missing one', async () => {
+    const other = await db.organization.create({ data: { id: generateId(), name: 'other', urn: 'other.com' } });
+    for (const slug of ['first', 'second']) {
+      await db.memory.create({
+        data: {
+          id: generateId(), organizationId: other.id, urn: `other.com:${slug}`, legacyUrn: 'other.com:old', name: slug,
+          class: 'knowledge', visibility: 'ORGANIZATION',
+        },
+      });
+    }
+    const insider = await db.user.create({ data: { githubId: 589004, githubUsername: 'mp-insider', handle: 'mp-insider', roles: [] } });
+    await db.orgMember.create({ data: { organizationId: other.id, userId: insider.id, role: 'READER' } });
+    await db.orgMember.create({ data: { organizationId: (await db.organization.findFirstOrThrow({ where: { urn: 'acme.com' } })).id, userId: insider.id, role: 'READER' } });
+    const shared = 'hrn:node:other.com:old:review';
+    const gone = 'hrn:node:other.com:no-such:review';
+    // Control: the address really is ambiguous, as a caller who reads the claimants is told.
+    const told = await gql({ p: ['a.dart'], r: shared }, insider.id);
+    expect(told.errors?.[0]?.extensions?.code).not.toBe('MEMORY_NOT_FOUND');
+    expect(told.errors?.[0]?.message).toMatch(/ambiguous/i);
+
+    const hidden = await gql({ p: ['a.dart'], r: shared });
+    const missing = await gql({ p: ['a.dart'], r: gone });
+    expect(hidden.errors?.[0]?.extensions?.code).toBe('MEMORY_NOT_FOUND');
+    expect(hidden.errors![0].message.replaceAll('other.com:old', 'X'))
+      .toBe(missing.errors![0].message.replaceAll('other.com:no-such', 'X'));
+    // MCP answers both with its one unreadable-memory refusal, which echoes no address.
+    for (const parentRel of [shared, gone]) {
+      const out = await call({ paths: ['a.dart'], parentRel });
+      expect(out.isError, parentRel).toBe(true);
+      expect(out.content[0].text, parentRel).toBe(UNREADABLE);
+    }
+  });
+
+  it('accepts a parentRel holding a valid surrogate pair', async () => {
+    await node('emoji:\u{1F600}', { appliesWhen: DART });
+    expect(await locs(['a.dart'], 'emoji:\u{1F600}')).toEqual(['emoji:\u{1F600}']);
+  });
+
+  it.each([
+    ['a NUL', 'review\u0000x'],
+    ['a lone high surrogate', 'review:\ud800'],
+    ['a lone low surrogate', 'review:\udc00x'],
+  ])('refuses a parentRel holding %s with BAD_USER_INPUT, on both surfaces', async (_name, rel) => {
+    const r = await gql({ p: ['a.dart'], r: rel });
+    expect(r.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
+    expect(JSON.stringify(r)).not.toContain('INTERNAL');
+    const out = await call({ paths: ['a.dart'], parentRel: rel });
+    expect(out.isError).toBe(true);
+    expect(out.content[0].text).toContain('[bad_user_input]');
+    expect(out.content[0].text).not.toMatch(/internal/i);
   });
 
   it('refuses a parentRel that names a node of another readable memory', async () => {
@@ -217,12 +371,26 @@ describe('#589 refusals', () => {
     ['a path of 1025 characters', ['a'.repeat(1025)]],
     ['an empty path', ['']],
     ['an absolute path', ['/etc/passwd']],
+    ['a path starting with ./', ['lib/a.dart', './lib/a.dart']],
   ])('refuses %s', async (_name, paths) => {
     const r = await gql({ p: paths });
     expect(r.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
     const out = await call({ paths });
     expect(out.isError).toBe(true);
     expect(out.content[0].text).toContain('[bad_user_input]');
+  });
+
+  it('names the entry of a ./ path and does not echo it, as for a leading /', async () => {
+    const r = await gql({ p: ['ok.dart', './secret-name.dart'] });
+    expect(r.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
+    expect(r.errors?.[0]?.message).toContain('paths[1]');
+    expect(r.errors?.[0]?.message).not.toContain('secret-name');
+    const out = (await call({ paths: ['ok.dart', './secret-name.dart'] })).content[0].text;
+    expect(out).toContain('[bad_user_input]');
+    expect(out).toContain('paths[1]');
+    expect(out).not.toContain('secret-name');
+    // A dot inside a path is not a ./ prefix.
+    expect(await locs(['a./b.dart', '.hidden/x.dart'])).toEqual(['review:dart']);
   });
 
   it('accepts exactly 1000 paths of 1024 characters', async () => {
@@ -241,5 +409,50 @@ describe('#589 refusals', () => {
     const mcp = mcpFor(readerId);
     expect(mcp.toolParamSchema('hadron_match_paths', 'paths')).toBeDefined();
     expect(() => mcp.toolParamSchema('hadron_match_paths', 'diff')).toThrow();
+    // The caller-session gate would add this parameter; server.callerSessionGate1701.test.ts holds the whole list.
+    expect(() => mcp.toolParamSchema('hadron_match_paths', 'session')).toThrow();
+  });
+});
+
+describe('#7005 what a successful call leaves behind', () => {
+  let putBack: () => void;
+  let seen: Array<{ use: NodeUse; locs: string[] }>;
+  beforeEach(() => {
+    // A snapshot, restored at once: the call needs the composition's fillers (the required slots), so they stay, and
+    // `afterEach` restores the snapshot again to drop the filler this test adds beside them.
+    putBack = coreNeeds.clearForTests();
+    putBack();
+    seen = [];
+    coreNeeds.provide('nodesUsed', 'matchpaths-7005', (_db, use, nodes) => { seen.push({ use, locs: nodes.map((n) => n.loc) }); });
+  });
+  afterEach(() => putBack());
+
+  it('records one read of exactly the nodes it returned', async () => {
+    await node('review:other', { appliesWhen: { changedPathGlobs: ['docs/**'] } });
+    await gql({ p: ['lib/a.dart'] });
+    expect(seen).toEqual([{ use: 'read', locs: ['review:dart'] }]);
+  });
+
+  it('records no use when nothing matched', async () => {
+    await gql({ p: ['README.md'] });
+    // The door announces the call with an empty list; a missing announcement would not pass.
+    expect(seen).toEqual([{ use: 'read', locs: [] }]);
+  });
+
+  it('is admitted against the FAN_OUT_READS rate limit, and refused once the limit is spent', async () => {
+    await assertRateReadiness(db);
+    await db.rateLimitPolicy.update({
+      where: { fieldClass: 'FAN_OUT_READS' },
+      data: { principalLimit: 1, keyLimit: 100, ipLimit: 100, enforcementMode: 'ENFORCING' },
+    });
+    const admitted = watchedDb();
+    const first = await gql({ p: ['lib/a.dart'] }, readerId, admitted.client);
+    expect(first.errors).toBeUndefined();
+    expect(admitted.touched).toContain('memory');
+    const refused = watchedDb();
+    const second = await gql({ p: ['lib/a.dart'] }, readerId, refused.client);
+    expect(second.errors?.[0]?.extensions?.code).toBe('RATE_LIMITED');
+    // The refusal comes before any memory is looked up: it says nothing about which memory was asked for.
+    expect(refused.touched).toEqual([]);
   });
 });

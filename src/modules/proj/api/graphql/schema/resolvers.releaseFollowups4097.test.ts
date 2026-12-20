@@ -31,7 +31,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const R = resolvers as any;
@@ -41,9 +40,9 @@ let org: any, app: any, other: any, owner: any;
 const ctx = (): Context => ({ db, userId: owner.id, roles: ['READER'] }) as Context;
 const code = (value: string) => ({ extensions: { code: value } });
 
-const X = 'https://github.com/hadron-memory/hadron-server/issues/1999';
-const Y = 'https://github.com/hadron-memory/hadron-server/issues/2000';
-const Z = 'https://github.com/hadron-memory/hadron-server/issues/2001';
+const X = 'https://github.com/amalitlab/hadron-server/issues/1999';
+const Y = 'https://github.com/amalitlab/hadron-server/issues/2000';
+const Z = 'https://github.com/amalitlab/hadron-server/issues/2001';
 
 const create = (input: Record<string, unknown>, appRef: string = app.id) =>
   M.createAgentTask({}, { input: { appRef, title: 'T', ...input } }, ctx());

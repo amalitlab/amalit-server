@@ -14,7 +14,6 @@ import * as liveAuthority from '../../../auth/api/graphql/schema/authorizedTx.js
 import { Prisma } from '../../../../generated/prisma/index.js';
 import { poolWaitTolerance, readHostLoad } from '../../../../shared/test/hostLoad.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 let userId: string;
 let memoryId: string;
 const ctx = (): Context => ({ db, userId, roles: ['ADMIN'] });

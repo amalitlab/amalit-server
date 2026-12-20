@@ -26,10 +26,6 @@ import { getPrincipalAppMemoryAccess } from '../../lib/auth/appIdFold.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { mintUserApiKey } from '../../../auth/middleware/auth.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 type GqlError = { message: string; extensions?: Record<string, unknown> };
 type Gql = { status: number; data: Record<string, any> | null | undefined; errors: GqlError[] | undefined };
 
@@ -2154,6 +2150,39 @@ describe('#6620 — guards the mutation check (scripts/mutation-check-1349.sh) f
     expect(waited, 'the attach waited for the held row').toBe(true);
     expect(answer.errors, JSON.stringify(answer.errors)).toBeUndefined();
     expect(await db.agentMemoryItem.count({ where: { agentId, memoryId: target.id, deletedAt: null } })).toBe(1);
+  });
+
+  // Mutant 24 of scripts/mutation-check-1349.sh ("narrowing check not re-run under the lock"): the pre-transaction check
+  // of updateMemory passes (the Agent is not PUBLIC yet), then the narrowing waits for the memory's lock while the
+  // publication commits; only the check repeated under the lock can refuse it (cor:acl:080:03). The holder is the
+  // publication: it locks the memory, publishes the Agent and commits only once the narrowing is blocked on that lock,
+  // so the interleaving is forced and no timing decides it. The unforced twin above ('a concurrent narrowing and agent
+  // publication cannot both win') stays as the end-to-end race.
+  it('a narrowing whose first check passed is refused by the check under the lock once a publication has committed', async () => {
+    const pub = await db.memory.create({
+      data: {
+        id: generateId(), organizationId: attackerOrgId, urn: `attacker-${suffix}:narrow-locked`,
+        name: 'narrow-locked', class: 'knowledge', visibility: 'PUBLIC',
+      } as never,
+    });
+    await db.node.create({ data: { id: generateId(), memoryId: pub.id, loc: 'payroll', name: 'p', content: 'X' } });
+    const { agentId } = await agentWithApp(attackerOrgId, 'narrow-locked');
+    const attach = await gql(key.attacker!, ATTACH, { g: agentId, m: `hrn:mem:attacker-${suffix}:narrow-locked`, r: 'read' });
+    expect(attach.errors, JSON.stringify(attach.errors)).toBeUndefined();
+
+    const { answer, waited } = await whileHeld(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM memories WHERE id = ${pub.id} FOR UPDATE`;
+        await tx.agent.update({ where: { id: agentId }, data: { visibility: 'PUBLIC' } });
+      },
+      () => gql(key.attacker!, NARROW, { id: pub.id, v: 'ORGANIZATION' }),
+    );
+
+    expect(waited, 'the narrowing waited for the memory lock after its first check').toBe(true);
+    expect(JSON.stringify(answer.errors), 'refused by the check under the lock').toContain('Cannot make this memory non-public');
+    expect((await db.memory.findUniqueOrThrow({ where: { id: pub.id } })).visibility).toBe('PUBLIC');
+    expect((await db.agent.findUniqueOrThrow({ where: { id: agentId } })).visibility).toBe('PUBLIC');
+    expect(await db.agentMemoryItem.count({ where: { agentId, memoryId: pub.id, deletedAt: null } })).toBe(1);
   });
 
   // A user-owned App's own row is its owner's alone: another manager of that App (an `owner`-role member) is not

@@ -18,8 +18,6 @@ import { UnindexableQueryError } from '../../../lib/retrieval/tsquery.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 const admin = (): Context => ({ db, roles: ['ADMIN'], userId: 'admin-435' } as Context);
 const findNodes = (args: Record<string, unknown>) => (resolvers.Query as any).findNodes(null, { limit: 50, ...args }, admin());
 const locs = (r: any): string[] => r.hits.map((h: any) => h.node.loc).sort();

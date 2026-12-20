@@ -27,6 +27,8 @@
  * an id or a URN.
  * #6116 amended exactly one (hadron_get_nodes): its description says the refusal names the FIRST bad ref of either kind by its
  * position, and no longer promises an unqualified-only batch has none.
+ * #7381 amended exactly six (hadron_create_edge / _create_node / _end_session / _start_session / _update_edge / _update_node): their
+ * description text names the CLI command `amalit` (was `hadron`, renamed in amalit-cli v2.0.0). Tool names are unchanged.
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';

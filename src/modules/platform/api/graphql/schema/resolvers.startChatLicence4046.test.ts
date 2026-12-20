@@ -8,9 +8,6 @@ import { cleanDb, chatNodeByLocOrThrow } from '../../../../../shared/test/helper
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
-
 const M = resolvers.Mutation as any;
 let userId: string, appId: string, agentId: string, systemId: string, foreignOrgId: string;
 const ctx = (): Context => ({ db, userId, roles: ['READER'] });
@@ -704,4 +701,33 @@ it('parent ensure recovers a real loc-memory collision without aborting the chat
     expect(collided).toBe(true);
     expect(await db.node.count({ where: { memoryId: home, loc: 'chats' } })).toBe(1);
   } finally { spy.mockRestore(); }
+});
+
+// #3464 Q6 pins (rulings Q6a/Q6b, built by #5394): a lapse rebinds nothing, and an unlicensed install decides nothing.
+it('#3464 Q6b: after a revoke the personal home keeps its App, and a new grant reuses that home', async () => {
+  await foreignHome();
+  const first = await start();
+  const homeId = (await chatNodeByLocOrThrow(db, first.chatId)).memoryId;
+  const memories = await db.memory.count();
+  await loseLicence('revoked');
+  await expect(M.startChat({}, { agentRef: agentId, conversationName: 'flow', appRef: appId }, ctx())).rejects.toThrow('AGENT_NOT_FOUND');
+  expect((await db.memory.findUniqueOrThrow({ where: { id: homeId } })).appId).toBe(appId);
+  await db.agentOrgGrant.update({ where: { orgId_agentId: { orgId: foreignOrgId, agentId } }, data: { revokedAt: null } });
+  const again = await start();
+  expect((await chatNodeByLocOrThrow(db, again.chatId)).memoryId).toBe(homeId);
+  expect(await db.memory.count()).toBe(memories);
+});
+
+it('#3464 Q6a: an App whose only install is an unlicensed DERIVED one refuses the start and provisions nothing', async () => {
+  await foreignHome();
+  const importer = await db.agent.create({ data: { id: generateId(), urn: 'chat4043.test:importer3464', name: 'Importer',
+    organizationId: (await db.agent.findUniqueOrThrow({ where: { id: agentId } })).organizationId } });
+  await db.appAgent.delete({ where: { appId_agentId: { appId, agentId } } });
+  await db.appAgent.create({ data: { appId, agentId: importer.id } });
+  await db.agentImport.create({ data: { parentAgentId: importer.id, importedAgentId: agentId, position: 1,
+    agentOrgGrantOrgId: foreignOrgId, agentOrgGrantAgentId: agentId } });
+  await loseLicence('revoked');
+  const memories = await db.memory.count();
+  await expect(M.startChat({}, { agentRef: agentId, conversationName: 'flow', appRef: appId }, ctx())).rejects.toThrow('AGENT_NOT_FOUND');
+  expect(await db.memory.count()).toBe(memories);
 });

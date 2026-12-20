@@ -420,6 +420,14 @@ export async function isMemoryHiddenFrom(
   // mutant deleting this line therefore survives — that is expected, not a gap.
   // Both callers hand in a memory the request named (a URN, or a node looked up
   // by a caller-supplied key), so this is an explicit reference (#1503).
-  if (need === 'write' && (await canWriteToMemory(db, auth, memoryId, EXPLICIT_REF))) return false;
+  // #6778 (cor:dmo:010:04): a write through a soft-deleted memory is refused "as if the memory did not exist", so for a
+  // write it is hidden from every caller, the owner and a platform admin included. A node-id door (`hadron_create_edge`)
+  // then answers the node of such a memory as the missing node it would answer for an id that does not exist, never as a
+  // write refusal that confirms the memory and says why. A read keeps its own gate.
+  if (need === 'write') {
+    const row = await db.memory.findUnique({ where: { id: memoryId }, select: { deletedAt: true } });
+    if (row?.deletedAt) return true;
+    if (await canWriteToMemory(db, auth, memoryId, EXPLICIT_REF)) return false;
+  }
   return !(await canReadMemory(db, auth, memoryId, EXPLICIT_REF));
 }

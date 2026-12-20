@@ -21,13 +21,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import * as nodeWrite from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import { workerSlugBase } from '../../../../platform/lib/workerSlug.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
-
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 
@@ -398,23 +391,23 @@ describe('#960 — updateTeamRole (#1050: description only)', () => {
     await M.createTeamRole({}, { appRef: app.id, role: 'ios-app-engineer' }, ctx(admin.id));
     const created = await M.updateTeamRole(
       {},
-      { appRef: app.id, role: 'ios-app-engineer', repos: ['hadron-memory/hadron-ios'] },
+      { appRef: app.id, role: 'ios-app-engineer', repos: ['amalitlab/hadron-ios'] },
       ctx(admin.id),
     );
-    expect(created.repos).toEqual(['hadron-memory/hadron-ios']);
+    expect(created.repos).toEqual(['amalitlab/hadron-ios']);
 
     const updated = await M.updateTeamRole(
       {},
       {
         appRef: app.id,
         role: 'ios-app-engineer',
-        repos: ['hadron-memory/hadron-ios', 'hadron-memory/hadron-macapp'],
+        repos: ['amalitlab/hadron-ios', 'amalitlab/hadron-macapp'],
       },
       ctx(admin.id),
     );
     expect(updated.repos).toEqual([
-      'hadron-memory/hadron-ios',
-      'hadron-memory/hadron-macapp',
+      'amalitlab/hadron-ios',
+      'amalitlab/hadron-macapp',
     ]);
   });
 
@@ -567,7 +560,7 @@ describe('#960 — updateTeamRole (#1050: description only)', () => {
     // affinity, writes it, then reads again would otherwise deterministically
     // see the pre-update map (PR #1071 review, Codex).
     const shared = ctx(admin.id);
-    const { loadAppRepoAffinity } = await import('./resolvers.teamRole.js');
+    const { loadAppRepoAffinity } = await import('../../../lib/roleRepoAffinity.js');
 
     await M.updateTeamRole(
       {},
@@ -636,7 +629,7 @@ describe('#960 — updateTeamRole (#1050: description only)', () => {
     // for exactly the writers that do not know about it. The shared write seam
     // clears it instead.
     const shared = ctx(admin.id);
-    const { loadAppRepoAffinity } = await import('./resolvers.teamRole.js');
+    const { loadAppRepoAffinity } = await import('../../../lib/roleRepoAffinity.js');
     await M.updateTeamRole(
       {},
       { appRef: app.id, role: 'backend-engineer', repos: ['acme/before'] },

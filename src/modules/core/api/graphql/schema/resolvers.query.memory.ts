@@ -14,6 +14,7 @@ import {
   pageEnvelope,
   type MemoryRecordReadBatch,
   getAccessibleMemoryIds,
+  shareArmRefusedTo,
   resolveOrgScope,
   resolveReadableMemoryId,
   resolveNodeReadableMemoryRef,
@@ -90,7 +91,7 @@ export const memoryQueries = {
      * two surfaces cannot drift on what "healthy" means.
      *
      * Typed findings rather than the tool's prose: a caller has to be able to
-     * branch, and `hadron memory validate` has to be able to gate CI on a
+     * branch, and `amalit memory validate` has to be able to gate CI on a
      * count.
      *
      * Findings are CAPPED (default 200, max 1000) because a large memory can
@@ -384,7 +385,9 @@ export const memoryQueries = {
         if (!ctx.userId) return empty;
         // Impersonation: personal shares are identity-scoped — invisible to
         // the shared-org-only session even though the TARGET is the grantee.
-        if (ctx.impersonation) return empty;
+        // hadron-internal#149: so is every context refused the share arm (a bound or refused session, a run, an App
+        // key, a narrowed context), as getAccessibleMemoryIds and the two single-memory doors refuse it.
+        if (shareArmRefusedTo(ctx)) return empty;
         const memberOrgIds = await getMemberOrgIds(ctx.db, ctx.userId);
         return page({
           deletedAt: null,

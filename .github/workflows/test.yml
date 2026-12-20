@@ -190,14 +190,25 @@ jobs:
             -c "ALTER SYSTEM SET synchronous_commit = off" \
             -c "ALTER SYSTEM SET checkpoint_timeout = '30s'" \
             -c "ALTER SYSTEM SET track_io_timing = on" \
+            -c "ALTER SYSTEM SET log_checkpoints = on" \
+            -c "ALTER SYSTEM SET log_lock_waits = on" \
+            -c "ALTER SYSTEM SET log_min_duration_statement = '2s'" \
+            -c "ALTER SYSTEM SET log_parameter_max_length = 1024" \
             -c "SELECT pg_reload_conf()"
           # #4377: the serve-role smoke's checkpoint reading uses pg_buffercache (dirty buffers by database), and
           # pg_stat_io's write time needs track_io_timing. Both are for that diagnostic only, on this cluster only.
+          # #6792: the log settings only add lines to this cluster's own log (checkpoints, lock waits past
+          # deadlock_timeout, statements over 2 s, rare on a healthy shard); the failure step below prints it.
+          # #7462: a statement over 2 s is logged with its bind parameters, in full by default. skillPlan's 33 MB
+          # properties INSERT then put a 33 MB line in this log, and the runner's own "Stop containers" step, which
+          # prints the service log before it removes the container, stalled on it for 40+ minutes. Each logged
+          # parameter is cut at 1 kB (log_parameter_max_length; errors log none by default). That bounds each
+          # parameter, not the line: a literal in the statement text is not cut, which the #7462 stop step covers.
           psql "${DATABASE_URL%/*}/postgres" -v ON_ERROR_STOP=1 -q -c "CREATE EXTENSION IF NOT EXISTS pg_buffercache"
           # pg_reload_conf() only signals the server: a fresh session sees the new values once the reload lands.
           for _ in $(seq 1 10); do
-            got=$(psql "$DATABASE_URL" -Atc "SELECT current_setting('fsync') || current_setting('full_page_writes') || current_setting('synchronous_commit') || current_setting('checkpoint_timeout')")
-            [ "$got" = "offoffoff30s" ] && exit 0
+            got=$(psql "$DATABASE_URL" -Atc "SELECT current_setting('fsync') || current_setting('full_page_writes') || current_setting('synchronous_commit') || current_setting('checkpoint_timeout') || current_setting('log_parameter_max_length')")
+            [ "$got" = "offoffoff30s1kB" ] && exit 0
             sleep 1
           done
           echo "test-cluster settings did not apply: $got"; exit 1
@@ -208,6 +219,7 @@ jobs:
       # a database the parallel suite never reads.
 
       - name: Run vitest suite (shard ${{ matrix.shard }}/${{ env.SHARD_TOTAL }}, PG${{ matrix.pg }})
+        id: suite
         # Go through the `pnpm test` script (= `vitest run`) so CI can't drift
         # from it. `--shard=i/N` deterministically splits the test FILES into N
         # slices and runs slice i here; a non-zero exit fails the job. NOTE: the
@@ -273,16 +285,57 @@ jobs:
       # #4487: the pg16 floor lane also runs the file holding #4476's version-dependent pins, whichever shard owns it:
       # here the PG17-only pins skip and the no-GUC guard path is the live executor (the PG17 lanes run the rest).
       - name: PG16 floor - the transaction_timeout guard's no-GUC path (#4487)
+        id: floor
         if: matrix.pg == 16
         env:
           HADRON_TEST_MAX_WORKERS: '1'
         run: pnpm test src/modules/proj/api/graphql/schema/resolvers.teamReadStatementTimeout4476.test.ts
+
+      # #6792: when a test step fails, the evidence for a stall, to match against the suite's [sampler] times: the
+      # cluster's whole log for this run (checkpoints, lock waits, slow statements, each timestamped), pg_stat_io and
+      # the checkpoint counters (pg_stat_checkpointer from PG17; pg_stat_bgwriter, which held them on PG16). A green run
+      # skips the step.
+      # It only reads: continue-on-error, the 5 min cap and the bounded psql calls keep the job's result the suite's.
+      - name: Postgres evidence for a failed test step (#6792)
+        if: failure() && (steps.suite.outcome == 'failure' || steps.floor.outcome == 'failure')
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          set +e
+          echo "::group::Postgres service log (this run)"
+          # #7462: each line cut at 4 kB, so one huge statement cannot stall the runner's printing of this step.
+          docker logs --timestamps ${{ job.services.postgres.id }} 2>&1 | cut -c1-4096
+          echo "::endgroup::"
+          q() { timeout -k 5 30 psql "$DATABASE_URL" -X -P pager=off -c "$1"; }
+          q "SELECT now() AS dumped_at, pg_postmaster_start_time() AS cluster_started_at, version()"
+          q "SELECT * FROM pg_stat_io ORDER BY backend_type, object, context"
+          ver=$(timeout -k 5 30 psql "$DATABASE_URL" -X -Atc "SHOW server_version_num")
+          if [ "${ver:-0}" -ge 170000 ]; then q "SELECT * FROM pg_stat_checkpointer"; fi
+          q "SELECT * FROM pg_stat_bgwriter"
+          exit 0
 
       # #4377 (measurement): the cluster's own checkpoint log (PG15+ logs checkpoints by default). Each
       # "checkpoint complete" line splits write, sync and total time, so time spent outside the buffer writes shows.
       - name: Checkpoint log of the test cluster (#4377)
         if: always()
         run: docker logs ${{ job.services.postgres.id }} 2>&1 | grep -E 'checkpoint (starting|complete)' | tail -n 40 || true
+
+      # #7462: the bound on the runner's own teardown. Its "Stop containers" post step prints the service container's
+      # whole log, then removes the container, with no time limit; a hung print or stop held the required check for
+      # 40+ minutes, and the job's timeout-minutes did not end it. This step is LAST, so the suite, the #6792 evidence
+      # and the #4377 log above have all read the cluster first. It stops the cluster (5 s grace, then SIGKILL); on any
+      # job that is not green (failed, cancelled, timed out) it then prints a bounded copy of the log, which would
+      # otherwise be lost; and it empties the container's log, so the runner's print and remove have nothing to wait on.
+      # It only cleans up: continue-on-error and its own caps keep the job's result the suite's, and a failure here
+      # leaves the runner's teardown as it was before #7462.
+      - name: Stop the test cluster before the runner's teardown (#7462)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          SERVICE_ID: ${{ job.services.postgres.id }}
+          JOB_STATUS: ${{ job.status }}
+        run: scripts/ci/stop-service-container.sh "$SERVICE_ID" "$JOB_STATUS"
 
   test-related:
     # Related PR tests run on PG17; the full merge-group suite retains the PG16 lane.
@@ -373,14 +426,25 @@ jobs:
             -c "ALTER SYSTEM SET synchronous_commit = off" \
             -c "ALTER SYSTEM SET checkpoint_timeout = '30s'" \
             -c "ALTER SYSTEM SET track_io_timing = on" \
+            -c "ALTER SYSTEM SET log_checkpoints = on" \
+            -c "ALTER SYSTEM SET log_lock_waits = on" \
+            -c "ALTER SYSTEM SET log_min_duration_statement = '2s'" \
+            -c "ALTER SYSTEM SET log_parameter_max_length = 1024" \
             -c "SELECT pg_reload_conf()"
           # #4377: the serve-role smoke's checkpoint reading uses pg_buffercache (dirty buffers by database), and
           # pg_stat_io's write time needs track_io_timing. Both are for that diagnostic only, on this cluster only.
+          # #6792: the log settings only add lines to this cluster's own log (checkpoints, lock waits past
+          # deadlock_timeout, statements over 2 s, rare on a healthy shard); the failure step below prints it.
+          # #7462: a statement over 2 s is logged with its bind parameters, in full by default. skillPlan's 33 MB
+          # properties INSERT then put a 33 MB line in this log, and the runner's own "Stop containers" step, which
+          # prints the service log before it removes the container, stalled on it for 40+ minutes. Each logged
+          # parameter is cut at 1 kB (log_parameter_max_length; errors log none by default). That bounds each
+          # parameter, not the line: a literal in the statement text is not cut, which the #7462 stop step covers.
           psql "${DATABASE_URL%/*}/postgres" -v ON_ERROR_STOP=1 -q -c "CREATE EXTENSION IF NOT EXISTS pg_buffercache"
           # pg_reload_conf() only signals the server: a fresh session sees the new values once the reload lands.
           for _ in $(seq 1 10); do
-            got=$(psql "$DATABASE_URL" -Atc "SELECT current_setting('fsync') || current_setting('full_page_writes') || current_setting('synchronous_commit') || current_setting('checkpoint_timeout')")
-            [ "$got" = "offoffoff30s" ] && exit 0
+            got=$(psql "$DATABASE_URL" -Atc "SELECT current_setting('fsync') || current_setting('full_page_writes') || current_setting('synchronous_commit') || current_setting('checkpoint_timeout') || current_setting('log_parameter_max_length')")
+            [ "$got" = "offoffoff30s1kB" ] && exit 0
             sleep 1
           done
           echo "test-cluster settings did not apply: $got"; exit 1
@@ -391,6 +455,7 @@ jobs:
       # a database the parallel suite never reads.
 
       - name: Run vitest suite (shard ${{ matrix.shard }}/${{ env.SHARD_TOTAL }}, PG17)
+        id: suite
         # Related mode invokes vitest directly through the watchdog (#6176), keeping
         # each selected path a separate argument instead of one oversized shell command.
         # `--shard=i/N` splits the selected test files; non-zero fails the job.
@@ -451,11 +516,51 @@ jobs:
           # Unquoted on purpose: empty on a public run (no argument at all), two arguments on the private mirror.
           node scripts/ci/run-related-tests.mjs "${{ matrix.shard }}" "$SHARD_TOTAL" $VITEST_TIMEOUT_ARGS
 
+      # #6792: when a test step fails, the evidence for a stall, to match against the suite's [sampler] times: the
+      # cluster's whole log for this run (checkpoints, lock waits, slow statements, each timestamped), pg_stat_io and
+      # the checkpoint counters (pg_stat_checkpointer from PG17; pg_stat_bgwriter, which held them on PG16). A green run
+      # skips the step.
+      # It only reads: continue-on-error, the 5 min cap and the bounded psql calls keep the job's result the suite's.
+      - name: Postgres evidence for a failed test step (#6792)
+        if: failure() && steps.suite.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          set +e
+          echo "::group::Postgres service log (this run)"
+          # #7462: each line cut at 4 kB, so one huge statement cannot stall the runner's printing of this step.
+          docker logs --timestamps ${{ job.services.postgres.id }} 2>&1 | cut -c1-4096
+          echo "::endgroup::"
+          q() { timeout -k 5 30 psql "$DATABASE_URL" -X -P pager=off -c "$1"; }
+          q "SELECT now() AS dumped_at, pg_postmaster_start_time() AS cluster_started_at, version()"
+          q "SELECT * FROM pg_stat_io ORDER BY backend_type, object, context"
+          ver=$(timeout -k 5 30 psql "$DATABASE_URL" -X -Atc "SHOW server_version_num")
+          if [ "${ver:-0}" -ge 170000 ]; then q "SELECT * FROM pg_stat_checkpointer"; fi
+          q "SELECT * FROM pg_stat_bgwriter"
+          exit 0
+
       # #4377 (measurement): the cluster's own checkpoint log (PG15+ logs checkpoints by default). Each
       # "checkpoint complete" line splits write, sync and total time, so time spent outside the buffer writes shows.
       - name: Checkpoint log of the test cluster (#4377)
         if: always()
         run: docker logs ${{ job.services.postgres.id }} 2>&1 | grep -E 'checkpoint (starting|complete)' | tail -n 40 || true
+
+      # #7462: the bound on the runner's own teardown. Its "Stop containers" post step prints the service container's
+      # whole log, then removes the container, with no time limit; a hung print or stop held the required check for
+      # 40+ minutes, and the job's timeout-minutes did not end it. This step is LAST, so the suite, the #6792 evidence
+      # and the #4377 log above have all read the cluster first. It stops the cluster (5 s grace, then SIGKILL); on any
+      # job that is not green (failed, cancelled, timed out) it then prints a bounded copy of the log, which would
+      # otherwise be lost; and it empties the container's log, so the runner's print and remove have nothing to wait on.
+      # It only cleans up: continue-on-error and its own caps keep the job's result the suite's, and a failure here
+      # leaves the runner's teardown as it was before #7462.
+      - name: Stop the test cluster before the runner's teardown (#7462)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          SERVICE_ID: ${{ job.services.postgres.id }}
+          JOB_STATUS: ${{ job.status }}
+        run: scripts/ci/stop-service-container.sh "$SERVICE_ID" "$JOB_STATUS"
 
   # Aggregation gate: a single stable check named `test` that passes iff every
   # shard and the Node regressions passed. Keep THIS as the required status check

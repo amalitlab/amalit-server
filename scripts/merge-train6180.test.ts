@@ -14,7 +14,7 @@ import { pathToFileURL } from 'node:url';
 // @ts-expect-error plain .mjs module
 import * as train from './merge-train.mjs';
 
-const REPO = 'hadron-memory/hadron-server';
+const REPO = 'amalitlab/hadron-server';
 const HEAD = '6'.repeat(40);
 const OTHER_HEAD = '7'.repeat(40);
 const SCRIPT = pathToFileURL(join(__dirname, 'merge-train.mjs')).href;
@@ -269,7 +269,7 @@ describe('#6180 record lock: ownership and release (in process)', () => {
   });
 
   it('keys the lock by repository without case and by batch head', () => {
-    expect(train.recordLockName('Hadron-Memory/Hadron-Server', HEAD)).toBe(train.recordLockName(REPO, HEAD));
+    expect(train.recordLockName('AmalitLab/Hadron-Server', HEAD)).toBe(train.recordLockName(REPO, HEAD));
     expect(train.recordLockName(REPO, OTHER_HEAD)).not.toBe(train.recordLockName(REPO, HEAD));
     expect(train.recordLockName('hadron-memory/other', HEAD)).not.toBe(train.recordLockName(REPO, HEAD));
   });
@@ -301,7 +301,7 @@ describe('#6180 record lock: ownership and release (in process)', () => {
     expect(result!.finishCommands).toHaveLength(2);
     expect(err).toMatch(/recording completed, but record lock ownership changed/);
     expect(readFileSync(join(lockRoot, name), 'utf8')).toBe(theirs); // the other run's lock, intact, at its path
-    expect(readdirSync(lockRoot)).toEqual([name]); // the path was never emptied or renamed
+    expect(readdirSync(lockRoot)).toEqual([name]); // after the run, the lock directory holds only that entry
     expect(w.messages).toHaveLength(1);
   });
 
@@ -309,12 +309,27 @@ describe('#6180 record lock: ownership and release (in process)', () => {
     const w = world();
     const third = world();
     const name = train.recordLockName(REPO, HEAD);
+    const recordThird = () => {
+      try {
+        train.recordTrain(third.run, third.batch, REPO, { recordLockRoot: lockRoot });
+        return 'recorded';
+      } catch (e) {
+        return String((e as Error).message);
+      }
+    };
+    // Captured here and asserted below: an assertion thrown inside the runner would be handled as a failed post.
+    let beforeRelease: { outcome: string; runnerCalls: number } | undefined;
     const run = (cmd: string, a: string[]) => {
-      if (cmd === 'hadron' && a[2] === 'post') { rmSync(join(lockRoot, name)); writeFileSync(join(lockRoot, name), '{"pid":424242}\n'); }
+      if (cmd === 'hadron' && a[2] === 'post') {
+        rmSync(join(lockRoot, name));
+        writeFileSync(join(lockRoot, name), '{"pid":424242}\n');
+        beforeRelease = { outcome: recordThird(), runnerCalls: third.calls.length };
+      }
       return w.run(cmd, a);
     };
     stderrOf(() => train.recordTrain(run, w.batch, REPO, { recordLockRoot: lockRoot }));
-    expect(() => train.recordTrain(third.run, third.batch, REPO, { recordLockRoot: lockRoot })).toThrow(/already being recorded/);
+    expect(beforeRelease).toEqual({ outcome: expect.stringMatching(/already being recorded/), runnerCalls: 0 });
+    expect(recordThird()).toMatch(/already being recorded/);
     expect(third.calls).toEqual([]);
   });
 

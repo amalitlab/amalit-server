@@ -1,14 +1,14 @@
 /**
  * Host-side bootstrap-token minting (issue #300, Option 3).
  *
- * The remaining server-side piece needed to make the `hadron` CLI fully
+ * The remaining server-side piece needed to make the `amalit` CLI fully
  * portal-free. The OAuth Authorization Server (spec 025) already hosts its
  * own consent screen + GitHub/email/Microsoft login, so a self-hoster with a
  * browser and a configured IdP can already obtain a `hdr_user_*` token without
  * the portal. This path covers the case that none of those help: a fresh,
  * portal-less, possibly air-gapped `hadron-server` where an operator with host
  * + DB access needs to mint the very first user credential directly — no
- * browser, no external IdP. After that first token, `hadron auth token create`
+ * browser, no external IdP. After that first token, `amalit auth token create`
  * (hadron-cli#68) covers everything else.
  *
  * **Contract: a selector names an existing user.** With `--email` /
@@ -54,7 +54,7 @@ export interface MintedBootstrapToken {
   };
 }
 
-/** Default label so the key is recognizable in `hadron auth token ls`. */
+/** Default label so the key is recognizable in `amalit auth token ls`. */
 export const BOOTSTRAP_TOKEN_LABEL = 'admin-bootstrap';
 
 /**

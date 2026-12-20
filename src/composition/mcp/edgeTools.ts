@@ -10,11 +10,12 @@ import type { HadronMcpServer as McpServer } from '../../shared/mcp/hadronMcpSer
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { textResult } from '../../shared/mcp/textResult.js';
-import { refusalResult, toolErrorResult } from './toolError.js';
-import { addEdge, describeEdgeUpdate, type EdgeUpdateReadback } from '../../modules/core/mcp/edgeWriters.js';
+import { refusalResult, toolErrorResult } from '../../modules/core/mcp/toolError.js';
+import { addEdge, describeEdgeUpdate, mcpReverseEdgeWarnings, type EdgeUpdateReadback } from '../../modules/core/mcp/edgeWriters.js';
 import { attachedEdgeSetMark, sourceEdgeSetLine } from '../../modules/core/lib/edgeSetMark.js';
 import { roleWriterRefusalText } from '../../modules/core/lib/nodeRoleWriters.js';
 import { edgeUrn } from '../../modules/core/mcp/urnResolution.js';
+import { renderReverseEdgeAdvice, takeReverseEdgeWarnings } from '../../modules/core/lib/reverseEdgeWarning.js';
 import { unstorableTextText } from '../../shared/lib/unstorableTextInput.js';
 import {
   SHAPE_HADRON_CREATE_EDGE,
@@ -43,8 +44,8 @@ export function registerEdgeTools(
     'hadron_create_edge',
     'Add a single outgoing edge from one node to another. Non-destructive — leaves all other edges on the source node intact (unlike hadron_update_node, which replaces the full edge set). Idempotent: re-running the same edge at the same loc is a no-op (loc is the edge identity; omit it and the same source/target/name always derive the same loc). An occupied loc with different endpoints or metadata returns [edge_loc_conflict]. Both endpoints may be given as an ID-shape PK OR a fully-qualified node URN (hrn:node:<root>:<memory>:<loc>). Prefer the PK: it is immutable, so an edge created against it survives a later move/rename of the node, whereas a URN does not (#322). Both endpoints must already exist — use hadron_create_node first to create them. Cross-memory edges are supported, but the caller must have read access on the target memory.',
     SHAPE_HADRON_CREATE_EDGE,
-    async ({ sourceUrn, targetUrn, name, loc, description, isRunnable }) => {
-      const result = await addEdge({ sourceUrn, targetUrn, name, loc, description, isRunnable, auth });
+    async ({ sourceUrn, targetUrn, name, loc, description, isRunnable, type }) => {
+      const result = await addEdge({ sourceUrn, targetUrn, name, loc, description, isRunnable, type, auth });
       if ('error' in result) return refusalResult(result.error);
       return textResult(
         `Edge saved: ${result.edgeUrn}${result.name ? ` (${result.name})` : ''}\n  ${result.sourceUrn} → ${result.targetUrn}`
@@ -69,27 +70,34 @@ export function registerEdgeTools(
 
   server.tool(
     'hadron_update_edge',
-    'Change ONE existing edge\'s METADATA in place — its name, loc, description, runnability, routing priority, routing condition, or data. Non-destructive: every other edge on the source node is left alone. This is the tool to reach for when you want to relabel a single relationship; do NOT use hadron_update_node(edges:) for that, as it replaces the node\'s entire outgoing edge set and silently deletes the edges you did not re-supply. Only the fields you pass are changed; pass null to CLEAR a nullable field. This tool canNOT move an edge to a different source or target — endpoints are fixed at creation, so re-point a relationship by deleting the edge and creating a new one. The edge may be given as an ID-shape PK or a fully-qualified edge URN (hrn:edge:<root>:<memory>:<loc>).',
+    'Change ONE existing edge\'s METADATA in place — its name, type, loc, description, runnability, routing priority, routing condition, or data. Non-destructive: every other edge on the source node is left alone. This is the tool to reach for when you want to relabel a single relationship; do NOT use hadron_update_node(edges:) for that, as it replaces the node\'s entire outgoing edge set and silently deletes the edges you did not re-supply. Only the fields you pass are changed; pass null to CLEAR a nullable field. This tool canNOT move an edge to a different source or target — endpoints are fixed at creation, so re-point a relationship by deleting the edge and creating a new one. The edge may be given as an ID-shape PK or a fully-qualified edge URN (hrn:edge:<root>:<memory>:<loc>).',
     SHAPE_HADRON_UPDATE_EDGE,
-    async ({ edgeRef, name, loc, description, isRunnable, priority, condition, data }) => {
+    async ({ edgeRef, name, loc, description, isRunnable, priority, condition, data, type }) => {
       try {
         const edge = await resolvers.Mutation.updateEdge(
           {},
           // Spread through as-is: `undefined` means "leave alone" and an
           // explicit `null` means "clear", which is exactly the contract
           // Mutation.updateEdge implements (`name !== undefined ? name ?? null`).
-          { edgeRef, name, loc, description, isRunnable, priority, condition, data },
+          { edgeRef, name, loc, description, isRunnable, priority, condition, data, type },
           objectCtx(),
         );
         const e = edge as EdgeUpdateReadback & { memoryId: string };
+        // #6948: the resolver judged the rename's advice behind the GraphQL gate. MCP adds the explicit-ref memory read
+        // (as hadron_create_edge does), which is only stricter: so when the resolver found any, look again behind it.
+        const advice = takeReverseEdgeWarnings(edge as object).length
+          ? await mcpReverseEdgeWarnings(auth, [edge as { sourceId: string; targetId: string; name: string | null; memoryId: string; loc: string }])
+          : [];
         // #1057: echo what changed, read back from the STORED edge, not the
         // untouched name. A receipt that repeats a field you did not write
         // makes a correct write read as a no-op, and the next move is a retry.
         return textResult(
           `Edge updated: ${await edgeUrn(e.loc, e.memoryId)} — ${describeEdgeUpdate(
-            { name, loc, description, isRunnable, priority, condition, data },
+            { name, loc, description, isRunnable, priority, condition, data, type },
             e,
-          )}` + sourceEdgeSetLine(attachedEdgeSetMark(edge as object)),
+          )}` + sourceEdgeSetLine(attachedEdgeSetMark(edge as object))
+            // #6948: a rename that gives the link a reverse twin warns, after the receipt.
+            + renderReverseEdgeAdvice(advice),
         );
       } catch (err) {
         return roleWriterRefusalText(err) !== null ? refusalResult(roleWriterRefusalText(err) as string) : toolErrorResult(err, () => unstorableTextText(err) ?? String((err as Error)?.message ?? err), 'hadron_update_edge');

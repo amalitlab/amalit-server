@@ -11,24 +11,17 @@
  * Kept: the lost-race alias path (retryDerivedSlugRace, pinned in resolvers.derivedSlugRace5300.test.ts) and a SUPPLIED
  * slug's own refusal (resolvers.slugArg5203.test.ts); neither door takes a supplied slug.
  */
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-let graphsPath: string;
-vi.mock('../../../../../shared/config.js', async (original) => ({
-  ...await original<typeof import('../../../../../shared/config.js')>(),
-  get GRAPHS_PATH() { return graphsPath; },
-}));
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-beforeAll(() => { graphsPath = mkdtempSync(join(process.env.GRAPHS_PATH!, 'mintneverrefuses5659-')); });
-beforeEach(() => { rmSync(graphsPath, { recursive: true, force: true }); mkdirSync(graphsPath); });
-afterAll(() => rmSync(graphsPath, { recursive: true, force: true }));
+// #7120: a memory create writes no file under GRAPHS_PATH, so this file keeps no private graph root (#2796). It
+// projects no root node since #3952, and the #6892 pin holds that tests have no Git mirror subscriber
+// (src/composition/test/gitMirrorNotSubscribedInTests6892.test.ts). PR #7433 describes the one-off probe of every
+// test here.
 afterEach(() => vi.restoreAllMocks());
 
 const M = resolvers.Mutation as any;

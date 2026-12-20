@@ -5,7 +5,8 @@ import { assertRateReadiness, checkRateConfiguration, cleanupRateBuckets } from 
 import { assertEventKeysLocal } from '../modules/proj/lib/agentTasks/eventKeyRebase.js';
 import { deliveryPendingPlugin } from '../modules/team/api/graphql/deliveryPendingPlugin.js';
 import { requestReadCachesPlugin } from './api/graphql/requestReadCachesPlugin.js';
-import { signingFieldUsePlugin } from '../modules/core/api/graphql/signingFieldUsePlugin.js';
+import { requestHostKeyUseStorage, withRootFieldOrdinals } from '../shared/lib/requestHostKeyUse.js';
+import { hostKeyUsePlugin } from '../modules/team/api/graphql/hostKeyUsePlugin.js';
 import { verifiedLoginEvidence } from '../modules/auth/auth/loginEvidence.js';
 import crypto from 'crypto';
 import { mountTeamSpecSchemaRoutes } from '../modules/team/api/teamSpecSchema.js';
@@ -36,7 +37,6 @@ import {
   exchangeGoogleCode,
   verifyGoogleIdToken,
   resolveGoogleUser,
-  isAppleConfigured,
   buildAppleAuthUrl,
   exchangeAppleCode,
   verifyAppleIdToken,
@@ -59,6 +59,7 @@ import { mintProviderNonce, nonceExpectation, refuseUnboundNonce } from '../modu
 import { failLoginCallback, type LoginFailureReason } from '../modules/auth/auth/login-error.template.js';
 import { mountDevLoginRoutes } from '../modules/auth/auth/devLogin.js';
 import { mountPasskeyCeremonyRoutes } from '../modules/auth/api/passkeyCeremonyRoutes.js';
+import { mountActConfirmationRoutes } from '../modules/auth/api/actConfirmationRoutes.js';
 import { mountSigningCeremonyRoutes } from '../modules/core/api/signingCeremonyRoutes.js';
 import { mountSecretChangeCeremonyRoutes } from '../modules/platform/api/secretChangeCeremonyRoutes.js';
 import { mountGrantSigningCeremonyRoutes } from '../modules/platform/api/grantSigningCeremonyRoutes.js';
@@ -67,7 +68,8 @@ import { mountSecretRevealRoutes } from '../modules/platform/api/secretRevealRou
 import { mountPasskeySignInRoutes } from '../modules/auth/api/passkeySignInRoutes.js';
 import { signingSurfacePolicy } from '../modules/auth/lib/signing/surface.js';
 import { completeCeremonyLeg, mountFreshSignInRoutes } from '../modules/auth/api/freshSignInRoutes.js';
-import { googleReauthenticatedSince, isGoogleConfigured } from '../modules/auth/auth/google.js';
+import { googleReauthenticatedSince } from '../modules/auth/auth/google.js';
+import { isSignInProviderConfigured } from '../modules/auth/auth/signInProviders.js';
 import {
   oauthSurfaceRefusal,
   oauthSurfaceRefusalMessage,
@@ -76,9 +78,10 @@ import {
   portalHumanUserId,
 } from '../modules/auth/middleware/auth.js';
 import { bindPresentedSession } from '../modules/platform/lib/requestSessionBinding.js';
-import { initCloudflareIps } from '../modules/auth/auth/cloudflare-ips.js';
+import { applyTrustProxy } from '../modules/auth/auth/trustedProxies.js';
 import { startRateBucketCleanupLoop } from '../modules/auth/lib/rateLimit/maintenance.js';
 import { assertProductionSigningSecret } from '../modules/auth/auth/signingSecret.js';
+import { assertProductionAddresses } from '../shared/lib/ownAddresses.js';
 import { assertRequiredNeedsFilled } from '../shared/lib/needs.js';
 import './hooks.js';
 import { isServerLocalPath } from '../modules/auth/auth/server-local-path.js';
@@ -100,13 +103,21 @@ import { moduleGraphqlPaths } from '../shared/lib/moduleManifest.js';
 import {
   formatGraphQLError,
   isExpectedClientError,
-} from './api/graphql/formatError.js';
+} from '../modules/core/api/graphql/formatError.js';
 import { safeEqual } from '../shared/lib/constantTime.js';
 import { sourceNamesRepo } from '../tools/gh/lib/gitSource.js';
 import { provisionEmailUser, provisionGithubUser } from '../modules/auth/auth/userProvision.js';
 import { controller } from './controller/controller.js';
 import { syncGraphFromGithub } from '../tools/gh/integrations/github/syncGraphFromGithub.js';
 import { assignRequestId, bindRequestId, REQUEST_ID_HEADER } from '../shared/lib/requestContext.js';
+import { graphqlMountMatcher } from './requestMounts.js';
+import { enterRequestWork, openRequestWork, slowRequestMs, stableCode } from '../shared/lib/telemetry/requestLine.js';
+import { logDetail } from '../shared/lib/telemetry/jobLine.js';
+import { startProcessMinuteLine } from '../shared/lib/telemetry/processLine.js';
+import { noteCaller, noteSessionRefused, setWorkOutcome } from '../shared/lib/telemetry/workScope.js';
+import { callerKind } from '../modules/auth/lib/callerKind.js';
+import { requestTelemetryPlugin } from './api/graphql/requestTelemetryPlugin.js';
+import { finishMcpRequestWork } from './mcp/requestWorkName.js';
 import { respondInternalFault } from '../shared/lib/internalFault.js';
 import { internalFaultErrorHandler } from './lib/internalFaultErrorHandler.js';
 import { handleMcpRequest, handleMcpDelete, handleMcpSessionlessRequest, mcpServingMode, startMcpTransportSweepLoop } from './mcp/server.js';
@@ -239,9 +250,28 @@ const sentryApolloPlugin: ApolloServerPlugin<BaseContext> = {
  * shutdown signal. Omitted (tests that never start up), `/ready` answers
  * `starting`.
  */
+/**
+ * #7097: a refusal of the GraphQL context builder never reaches a plugin (Apollo answers it before any plugin runs), so
+ * the request line takes its outcome here: the refusal's stable code, or `INTERNAL_SERVER_ERROR` for an error that is
+ * not a GraphQL error (Apollo answers that one 500), and a superseded session is noted as refused. The error is
+ * rethrown untouched.
+ */
+async function recordContextRefusal<T>(build: () => Promise<T>): Promise<T> {
+  try {
+    return await build();
+  } catch (error) {
+    setWorkOutcome(error instanceof GraphQLError ? stableCode(error.extensions?.code) ?? 'ERROR' : 'INTERNAL_SERVER_ERROR');
+    // A superseded session refuses wherever the context builder meets it; the line says the session was refused.
+    if (isSessionSupersededError(error)) noteSessionRefused();
+    throw error;
+  }
+}
+
 export async function createServer({ readiness }: { readiness?: ReadinessSource } = {}): Promise<Express> {
   // #421: before anything else, so a weak signing secret never serves.
   assertProductionSigningSecret();
+  // #7110: nor does a production server that was not told its own addresses.
+  assertProductionAddresses();
   // #6153 (decision D2): a module's register may declare a slot the server cannot run without. `./hooks.js` fills the
   // registers when it is imported (above); a required slot nothing filled refuses the start here, naming the slot,
   // before any route, loop or database write. The registers of `core`, `auth` and the database client declare required
@@ -276,12 +306,10 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // refuses (fail-closed) — emitting permissive `true` URLs in prod
   // is a security regression we won't accept silently. Dev tolerates
   // the failure path by retaining the permissive setting.
-  if (process.env.NODE_ENV === 'production') {
-    const ips = await initCloudflareIps();
-    app.set('trust proxy', [...ips.ipv4_cidrs, ...ips.ipv6_cidrs]);
-  } else {
-    app.set('trust proxy', true);
-  }
+  //
+  // #7195: TRUSTED_PROXIES adds the operator's own proxies (Caddy or nginx in front of the server) to Cloudflare's
+  // ranges in production; a bad entry refuses boot in every environment (trustedProxies.ts).
+  await applyTrustProxy(app);
 
   // #4111: a database logically restored without the event-key rebase holds agent_team_events keys this cluster never
   // issued, and the changed-since read would hide those rows. Refuse before any route, loop or listener exists AND
@@ -325,6 +353,24 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     }),
   );
   mountTeamSpecSchemaRoutes(app);
+  // #6153: a module's own GraphQL endpoint takes the same body limit as /graphql.
+  const graphqlPaths = ['/graphql', ...moduleGraphqlPaths(modules)];
+  // #7097: a GraphQL request, and an MCP POST or DELETE, opens its work scope here, before any body parser, so a request
+  // the parser or the source cap refuses still writes its line (the routes re-enter the scope with enterRequestWork).
+  // Each is matched as Express matches it, case-insensitive: Apollo is mounted with app.use, which also serves every
+  // subpath (/graphql/x), and /mcp is a route, which allows one trailing slash and no subpath. The GraphQL mounts are
+  // normalised once (#7162): a trailing slash is dropped, a mount at the root refuses server creation, and the same
+  // matcher decides the large-body limit below.
+  // GET /mcp opens the long-lived SSE stream, which is no request to time, and writes none; neither does a CORS preflight.
+  const openGraphqlWork = openRequestWork('graphql');
+  const openMcpWork = openRequestWork('mcp', finishMcpRequestWork);
+  const isGraphqlMount = graphqlMountMatcher(graphqlPaths);
+  app.use((req, res, next) => {
+    if (req.method !== 'OPTIONS' && isGraphqlMount(req.path)) return openGraphqlWork(req, res, next);
+    const path = req.path.toLowerCase().replace(/\/$/, '') || '/';
+    if (path === '/mcp' && (req.method === 'POST' || req.method === 'DELETE')) return openMcpWork(req, res, next);
+    next();
+  });
   // Default express.json cap is 100kb, which rejects large payloads such as
   // full-page HTML clips from the Web Clipper with 413. Raise it for
   // /graphql only — every other JSON endpoint (auth, webhooks, usage, ...)
@@ -357,10 +403,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       },
     }),
   );
-  // #6153: a module's own GraphQL endpoint takes the same body limit as /graphql.
-  const graphqlPaths = ['/graphql', ...moduleGraphqlPaths(modules)];
   app.use((req, res, next) => {
-    if (graphqlPaths.some((path) => req.path === path || req.path.startsWith(`${path}/`))) {
+    if (isGraphqlMount(req.path)) {
       jsonParserLarge(req, res, next);
     } else {
       jsonParser(req, res, next);
@@ -441,6 +485,13 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   };
 
   app.get('/auth/github', authRate, async (req, res) => {
+    // #7190: as for Google and Apple, a deployment without the GitHub OAuth App answers 503 here instead of
+    // redirecting with client_id=undefined. The same check decides whether /capabilities lists `signin-github`.
+    if (!isSignInProviderConfigured('github')) {
+      res.status(503).json({ error: 'GitHub login is not configured on this server' });
+      return;
+    }
+
     const redirect = (req.query.redirect as string) || '/';
 
     // Option-C: optional `return_to` query param routes the post-
@@ -644,7 +695,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     // Fail loud and early when the deployment doesn't carry the Google OAuth
     // client — a 302 built with an undefined client_id would send the user to
     // a Google error page instead.
-    if (!isGoogleConfigured()) {
+    // #7190: the shared check, which also decides whether /capabilities lists `signin-google`.
+    if (!isSignInProviderConfigured('google')) {
       res.status(503).json({ error: 'Google login is not configured on this server' });
       return;
     }
@@ -797,7 +849,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     // All four vars are required together (client id for the authorize URL,
     // team id + key id + private key for the token-call client secret) — a
     // half-configured deployment must fail loud here, not 500 mid-callback.
-    if (!isAppleConfigured()) {
+    // #7190: the shared check, which also decides whether /capabilities lists `signin-apple`.
+    if (!isSignInProviderConfigured('apple')) {
       res.status(503).json({ error: 'Apple login is not configured on this server' });
       return;
     }
@@ -1160,6 +1213,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   mountGrantSigningCeremonyRoutes(app);
   mountGrantSelectionSigningCeremonyRoutes(app);
   mountSecretChangeCeremonyRoutes(app);
+  // #6560: the passkey confirmation page for API-key minting, account deletion and OWNER grants.
+  mountActConfirmationRoutes(app);
   mountSecretRevealRoutes(app);
   mountPasskeySignInRoutes(app);
   mountFreshSignInRoutes(app, { emailSendPerIpRateLimit, emailRecipientRateLimit });
@@ -1263,6 +1318,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // #5009: the deployment's default owner limits; a malformed value refuses boot.
   loadOwnerDefaultLimits();
   nodeContentMaxBytes(); // #5019: a malformed ceiling refuses boot
+  slowRequestMs(); // #7097: a malformed HADRON_SLOW_REQUEST_MS refuses boot
+  logDetail(); // #7098: a malformed HADRON_LOG_DETAIL refuses boot
   // #5022: the default monthly grant; a malformed value refuses boot. The effective amounts on one line (micro-cents).
   const monthlyGrant = loadOwnerDefaultMonthlyGrant();
   console.log(JSON.stringify({
@@ -1292,8 +1349,9 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       // Keep the 4 answer: flipping it is a client-visible contract change (S2 of #4521), not part of the bump.
       status400ForVariableCoercionErrors: false,
       typeDefs,
-      resolvers: deploymentResolvers,
-      plugins: [sentryApolloPlugin, impersonationReadOnlyPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, taskWarningsPlugin, deliveryPendingPlugin, signingFieldUsePlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin()],
+      // #6234: each root field runs under its position in the operation, so a host key's one use row is in root-field order.
+      resolvers: withRootFieldOrdinals(deploymentResolvers),
+      plugins: [sentryApolloPlugin, impersonationReadOnlyPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, taskWarningsPlugin, deliveryPendingPlugin, hostKeyUsePlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin(), requestTelemetryPlugin],
       // #918 — typed client errors carry their stable `extensions.code`.
       // The mapping list lives beside the Sentry predicate that reads it.
       formatError: formatGraphQLError,
@@ -1304,8 +1362,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     });
     await apollo.start();
 
-    // #499 — schema discovery for CLI / raw-`hadron api` agents. Apollo
-    // introspection is disabled in production (its default), yet `hadron api
+    // #499 — schema discovery for CLI / raw-`amalit api` agents. Apollo
+    // introspection is disabled in production (its default), yet `amalit api
     // <raw GraphQL>` is the documented fallback for anything the curated CLI
     // commands don't cover — which is unusable without the schema. Serve the SDL
     // at a stable route for any AUTHENTICATED principal (an anonymous scraper
@@ -1363,15 +1421,23 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       // invisible to concurrent requests and vanish with the request's async
       // context — aborted responses included (PR-514 review, Codex P1 ×2).
       bindRequestId,
+      // #7097: back into the request's work scope (opened before the body parser), so the context builder's own reads
+      // count; one line per request is written when the response closes.
+      enterRequestWork,
       (_req, _res, next) => requestKeyStorage.run(new Map(), next),
       (_req, _res, next) => requestFirstEncryptionStorage.run(new Map(), next),
       (_req, _res, next) => requestOperationKeyStorage.run({}, next),
+      // #5989: whether a door of this request recorded a host key's use, which the nested field reads consult. #6234: and the
+      // uses the request holds for its one row (hostKeyUsePlugin).
+      (_req, _res, next) => requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [] }, next),
       // #1610: the Worker / Agent behind this request's writes, filled by
       // resolveAuthContext from the validated session binding.
       (_req, _res, next) => requestActorStorage.run(emptyActor(), next),
       expressMiddleware(apollo, {
-        context: async ({ req }) => {
+        context: async ({ req }) => recordContextRefusal(async () => {
           const { auth, credentialStatus } = await resolveCredentialContextWithStatus(req, db);
+          // #7097: who called, as soon as the credential is read, so a refusal below still says it.
+          noteCaller(callerKind(auth), 'none');
           const surfaceRefusal = oauthSurfaceRefusal(auth, 'account');
           if (surfaceRefusal) {
             // #1303: `code` and prose unchanged; `reason` & co. are additive.
@@ -1391,6 +1457,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
             });
             throw error;
           }
+          noteCaller(callerKind(auth), auth.sessionId ? 'bound' : auth.sessionBindingRefused ? 'refused' : 'none');
           stageRequestOperationKey(req.headers[OPERATION_KEY_HEADER], auth);
           // Stage caller-held unlock keys from the request header. Every
           // encrypt/decrypt call site consults sessionKeyCache.getByMemoryId,
@@ -1413,7 +1480,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
           });
           const portalHuman = portalHumanUserId(auth);
           return { db, ...auth, credentialStatus, ...(portalHuman ? { portalHumanUserId: portalHuman } : {}) };
-        },
+        }),
       }),
     );
   };
@@ -1938,7 +2005,9 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // #1610: each MCP request gets its own actor holder (see requestActor.ts).
   // #2605: MCP_SERVING_MODE=sessionless (off by default, read per request) serves every method through the
   // sessionless path; anything else is today's sessionful serving.
-  app.post('/mcp', bindRequestId, async (req, res) => {
+  // #7097: POST and DELETE re-enter the work scope opened before the body parser; their request lines (one per tool
+  // call) are written when the response closes. GET opens none (see where the scopes open).
+  app.post('/mcp', bindRequestId, enterRequestWork, async (req, res) => {
     const handle = mcpServingMode() === 'sessionless' ? handleMcpSessionlessRequest : handleMcpRequest;
     await requestActorStorage.run(emptyActor(), () => handle(req, res));
   });
@@ -1948,7 +2017,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     await requestActorStorage.run(emptyActor(), () => handle(req, res));
   });
 
-  app.delete('/mcp', bindRequestId, async (req, res) => {
+  app.delete('/mcp', bindRequestId, enterRequestWork, async (req, res) => {
     const handle = mcpServingMode() === 'sessionless' ? handleMcpSessionlessRequest : handleMcpDelete;
     await requestActorStorage.run(emptyActor(), () => handle(req, res));
   });
@@ -2124,6 +2193,9 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     startMcpTransportSweepLoop();
   }
 
+  // #7098 — one `process.minute` line a minute: CPU, event-loop delay and utilisation, memory.
+  if (process.env.NODE_ENV !== 'test') startProcessMinuteLine();
+
   // #1706 — agent-task stall evaluator: the four stall rules, owner-chain
   // escalation, and clearing stall marks. Idempotent per episode, so it needs
   // no claim race across instances.
@@ -2232,14 +2304,11 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // features fall back to their DB-backed sweep loops — absence of a broker
   // never breaks boot or the API. Boot only establishes + logs the
   // connection; consumers are started by their features (the spec-039
-  // webimport worker lands in Phase 4).
+  // webimport worker lands in Phase 4). getBusClient() writes the
+  // bus.connected or bus.connect_failed line itself, with the host only
+  // (#7149: NATS_URL may carry credentials).
   if (process.env.NODE_ENV !== 'test' && process.env.NATS_URL) {
-    void getBusClient().then((bus) => {
-      if (bus) {
-        console.log(`[bus] connected to NATS at ${process.env.NATS_URL}`);
-      }
-      // The unreachable-broker case already logged inside getBusClient().
-    });
+    void getBusClient();
   }
 
   // Sentry — must be the last middleware, after every route/controller is

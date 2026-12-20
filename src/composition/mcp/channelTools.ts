@@ -14,7 +14,7 @@ import { nodeUrnRoundTrips, safeNodeUrnV2 } from '../../shared/lib/urnEmit.js';
 import { safeEmitEntityUrnV2 } from '../../modules/core/mcp/urnResolution.js';
 import { textResult } from '../../shared/mcp/textResult.js';
 import { offTeamTool } from '../../shared/mcp/disabledTools.js';
-import { refusalResult } from './toolError.js';
+import { refusalResult } from '../../modules/core/mcp/toolError.js';
 import { SHAPE_HADRON_LIST_CHANNELS, SHAPE_HADRON_CREATE_CHANNEL } from '../../modules/platform/mcp/platformToolShapes.js';
 
 export function registerChannelTools(

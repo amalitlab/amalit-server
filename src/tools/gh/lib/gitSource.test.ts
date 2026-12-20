@@ -18,8 +18,8 @@ import { validateMemorySource, GitSourceError } from './gitSource.js';
 
 const accepted = [
   // Every shape that exists in dev or prod today.
-  'https://github.com/hadron-memory/hadronmem-core',
-  'https://github.com/hadron-memory/hadronmem-mcp.git',
+  'https://github.com/amalitlab/hadronmem-core',
+  'https://github.com/amalitlab/hadronmem-mcp.git',
   'https://github.com/micromentor-team/hadronmem-mm-app',
   'https://github.com/baragaun/hadronmem-bg-node-client',
   // Documented in toHttpsUrl and used by the sync fixtures; no stored row uses

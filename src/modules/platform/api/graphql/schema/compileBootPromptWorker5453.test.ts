@@ -15,7 +15,7 @@
  * Approval is unchanged and pinned here as unchanged: a worker session approves nothing in the family without a
  * batch grant, and what is served is the last APPROVED revision until a person approves the new one.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent } from '../../../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../../../test/appWithKey.js';
@@ -32,8 +32,6 @@ import { newestApprovedRevisionOf } from '../../../../core/lib/nodeApproval.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { compileBootPrompt } from './compileBootPrompt.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const COMPILED = 'prompt.boot.compiled';
 const SOURCE = 'prompt.boot.source';

@@ -7,6 +7,7 @@
     "AgentTaskMatchFailure": "value",
     "PiiAccessListEntry": "value",
     "PiiAccessActor": "value",
+    "PiiAccessReviewer": "value",
     "AgentTaskMatchPreview": "value",
     "AgentTaskMatchPreviewCandidate": "value",
     "AgentTaskMatchPreviewItem": "value",
@@ -17,6 +18,7 @@
     "NodeHit": "value",
     "FindNodesResult": "envelope",
     "SearchScopeInfo": "value",
+    "ChatTurnRetrieval": "value",
     "GraphNodesPage": "envelope",
     "GraphEdgesPage": "envelope",
     "MemoriesPage": "envelope",
@@ -155,6 +157,7 @@
     "AiServiceConfigTestResult": "envelope",
     "AiConfigTestKnob": "value",
     "ChatProbeOutcome": "value",
+    "ChatSentByApp": "value",
     "AiProviderEndpoint": "value",
     "ResolvedAiConfig": "value",
     "ServedPromptProvenanceEntry": "value",
@@ -205,6 +208,7 @@
     "ConnectionGrantsPage": "envelope",
     "PrincipalGrantsPage": "envelope",
     "GrantsPage": "envelope",
+    "AppGrantsPage": "envelope",
     "GrantActionsPage": "envelope",
     "GrantAction": "value",
     "GrantActionParameter": "value",
@@ -733,6 +737,12 @@
       "audience": "only returned to an App manager who is an App participant; participants read that App's Worker",
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.worker.ts::requireWorkerProfileAccess",
       "target": "Worker"
+    },
+    "AppGrantsPage.items": {
+      "class": "parent-implies-child",
+      "audience": "only a person acting as themselves who manages the App (#7219, the appGrants reach); any other caller, an unknown App and a deleted App get an empty page",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.grantManage.ts::resolveGrantManager",
+      "target": "AppGrant"
     },
     "AppKey.hostUses": {
       "class": "self-gated",
@@ -1393,9 +1403,9 @@
     },
     "ReinstallAppWithGrantReportPayload.app": {
       "class": "parent-implies-child",
-      "audience": "callers authorized by the existing reinstallApp gate (the App's owner, an org ADMIN, or a platform admin on a person's App: requireAppLifecycleAccess); the payload returns that same App, and a platform admin reads nothing through it that the App's own field gates do not already give them",
+      "audience": "the reinstall (and so grantRequests) is gated by the existing reinstallApp gate (the App's owner, an org ADMIN, or a platform admin on a person's App: requireAppLifecycleAccess); `app` is read behind the App read gate (requireAppRead, as Query.app), so a caller who passes the first and not the second (a platform admin on a person's App) gets null, as does a deleted App, and a platform admin reads nothing through it that the App's own field gates do not already give them; grantRequests is filtered by the grant-manager gate, not the App read gate",
       "resolver": "src/modules/platform/api/graphql/schema/appInstallState.ts::reinstallAppWithGrantReport",
-      "gate": "requireAppLifecycleAccess",
+      "gate": "requireAppRead",
       "target": "App"
     },
     "AddAgentToAppWithGrantReportPayload.app": {
@@ -1990,12 +2000,12 @@
     },
     "RecoveryGraphEdge.source": {
       "class": "child-gated",
-      "test": "src/modules/core/api/graphql/schema/resolvers.recovery2175.test.ts::keeps an unreadable or unrecoverable endpoint absent with and without edgeIds",
+      "test": "src/tools/gh/test/integration/resolvers.recovery2175.test.ts::keeps an unreadable or unrecoverable endpoint absent with and without edgeIds",
       "target": "RecoveryEndpoint"
     },
     "RecoveryGraphEdge.target": {
       "class": "child-gated",
-      "test": "src/modules/core/api/graphql/schema/resolvers.recovery2175.test.ts::keeps an unreadable or unrecoverable endpoint absent with and without edgeIds",
+      "test": "src/tools/gh/test/integration/resolvers.recovery2175.test.ts::keeps an unreadable or unrecoverable endpoint absent with and without edgeIds",
       "target": "RecoveryEndpoint"
     },
     "RecoveryNodesPage.items": {
