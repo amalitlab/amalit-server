@@ -261,7 +261,7 @@ describe('GraphQL-side cases from review round 4 (@copilot, PR #1305)', () => {
     const r = await refusal(M.updateObject({}, { ref: t.id, fields: { a: 1 } }, ctx()));
     expect(r.code).toBe('ROLE_GOVERNED');
     expect(r.ext.mcpDoor).toBeNull();
-    expect(r.message).not.toMatch(/amalit node update|Over MCP|no door merges/);
+    expect(r.message).not.toMatch(/(hadron|amalit) node update|Over MCP|no door merges/);
   });
 
   it('updateNode on a TOMBSTONED governed node offers no route', async () => {

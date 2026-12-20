@@ -3,8 +3,8 @@
  *
  * `__fixtures__/crosshost-acceptance.json` is VENDORED, not authored here:
  * copied byte-for-byte from amalit-cli (renamed from hadron-cli) `internal/skilldoc/testdata/
- * crosshost-acceptance.json` at 3c2249f (the binary rename, #4130: only the `$comment` text
- * changed, `amalit skill export` to `amalit skill export`; before that d58c279, hadron-cli PR #699, #621's
+ * crosshost-acceptance.json` at commit f2a07e1e14 (the binary rename, #4130: only the `$comment` text
+ * changed, the command it names is now `amalit skill export`; sha256 d9079a50 at that commit; before that d58c279, hadron-cli PR #699, #621's
  * acceptance: format `version: 2`, the writer cases moved out of `pending`
  * into a `writer` section; the live sections are byte-identical to 36dac1b
  * from #680; before that e67ff80 from #679, 3c30a38 from #678, 0894a9f from

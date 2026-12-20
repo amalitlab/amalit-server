@@ -24,7 +24,7 @@
 
 import { parse as parseYaml } from 'yaml';
 import { normalizeBody, normalizeDescription } from './normalize.js';
-import { HADRON_HUMAN_LINE, HUMAN_LINE, LEGACY_HUMAN_LINE } from './render.js';
+import { PRE_AMALIT_HUMAN_LINE, HUMAN_LINE, LEGACY_HUMAN_LINE } from './render.js';
 
 /** `---\n…\n---\n` framing. The header group is optional so an EMPTY block is
  *  still frontmatter — to the host, and therefore to the frontmatter rule. */
@@ -220,7 +220,7 @@ function splitPreamble(rest: string): { preamble: string; body: string } {
       // framing
     } else if (!sawMachine && (machineHeader(line) !== null || legacyHeader(line) !== null)) {
       sawMachine = true;
-    } else if (sawMachine && !sawHuman && (line === HUMAN_LINE || line === HADRON_HUMAN_LINE || line === LEGACY_HUMAN_LINE)) {
+    } else if (sawMachine && !sawHuman && (line === HUMAN_LINE || line === PRE_AMALIT_HUMAN_LINE || line === LEGACY_HUMAN_LINE)) {
       // The human line is renderer preamble only AFTER a provenance line; a
       // foreign body that happens to start with it keeps it.
       sawHuman = true;

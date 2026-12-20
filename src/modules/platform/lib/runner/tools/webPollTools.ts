@@ -82,7 +82,7 @@ export const webPollStart: RunToolDef = {
       credentialName: {
         type: 'string',
         description:
-          'Optional name of a webfetch-auth secret (amalit secret store). Resolved and injected ' +
+          'Optional name of a webfetch-auth secret (hadron secret store). Resolved and injected ' +
           'server-side; the value is never returned to the model.',
       },
       credentialScope: {

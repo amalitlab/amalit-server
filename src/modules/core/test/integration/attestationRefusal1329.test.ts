@@ -171,7 +171,7 @@ describe('#1329 a readable task', () => {
     const mcp = await viaMcp();
     expect(mcp.content[0]!.text).toMatch(/^\[authoring_attestation_missing\] /);
     expect(mcp.content[0]!.text).toContain(`hadron_get_node(urn: "${READABLE_URN}")`);
-    expect(mcp.content[0]!.text).not.toContain('amalit node get');
+    expect(mcp.content[0]!.text).not.toMatch(/(hadron|amalit) node get/);
   });
 
   it('a plain member recovers without the manager-only config read', async () => {

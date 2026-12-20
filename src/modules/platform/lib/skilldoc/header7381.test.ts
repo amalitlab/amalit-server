@@ -21,8 +21,8 @@ describe('skill-export human line (#7381)', () => {
   });
 
   it('reads the amalit line a v2 file carries as preamble, not body', () => {
-    const v2 = file().replace(HADRON_LINE, AMALIT_LINE);
-    expect(v2).toContain('`amalit skill export`');
+    // As amalit-cli v2.0.0 writes it: a literal sample, not a render() round trip.
+    const v2 = `---\nname: skill\ndescription: Use when testing.\n---\n\n<!-- hadron-skill id=node-1 source=hrn:node:a.com:mem:tasks:x hash=386953b2552e0d72 -->\n${AMALIT_LINE}\n\nbody\n`;
     expect(parseFile(v2).body).toBe('body');
   });
 
@@ -38,7 +38,7 @@ describe('skill-export human line (#7381)', () => {
   });
 
   it('a body that merely starts with the hadron line, with no provenance line before it, stays body', () => {
-    const file = `---\nname: skill\ndescription: d\n---\n\n${HADRON_LINE}\n\nbody\n`;
-    expect(parseFile(file).body).toContain('hadron skill export');
+    const foreign = `---\nname: skill\ndescription: d\n---\n\n${HADRON_LINE}\n\nbody\n`;
+    expect(parseFile(foreign).body).toContain('hadron skill export');
   });
 });

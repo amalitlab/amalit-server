@@ -33,17 +33,17 @@ describe('web_search', () => {
     vi.mocked(webSearch).mockResolvedValueOnce(RESULTS as never);
     const log = vi.fn();
     const out = await webSearchTool.execute(stubCtx(log), {
-      query: 'amalit memory',
+      query: 'hadron memory',
       count: 5,
       freshness: 'week',
       locale: 'en-US',
     });
-    expect(webSearch).toHaveBeenCalledWith({ query: 'amalit memory', count: 5, freshness: 'week', locale: 'en-US' });
+    expect(webSearch).toHaveBeenCalledWith({ query: 'hadron memory', count: 5, freshness: 'week', locale: 'en-US' });
     expect(out).toBe(RESULTS);
     // Hop trail carries the result count only — never the query or result URLs.
     expect(log).toHaveBeenCalledWith('web_search (2 results)');
     const logged = log.mock.calls[0]![0] as string;
-    expect(logged).not.toContain('amalit memory');
+    expect(logged).not.toContain('hadron memory');
     expect(logged).not.toContain('https://a');
   });
 
