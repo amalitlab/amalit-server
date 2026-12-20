@@ -23,7 +23,7 @@
  *    and a CLI worker binding in that worktree must agree.
  *
  * The config file (`~/.config/hadron-orca-attention-router/config.json`) and its state directory are still
- * read by ticker-wake and by `hadron team worker onboard --config`, so they stay.
+ * read by ticker-wake and by `amalit team worker onboard --config`, so they stay.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -239,7 +239,7 @@ export function loadConfig(path: string): Config {
   return {
     app: raw.app,
     channel: raw.channel,
-    hadronCli: (raw.hadronCli as string) ?? 'hadron',
+    hadronCli: (raw.hadronCli as string) ?? 'amalit',
     orcaCli: (raw.orcaCli as string) ?? '/Applications/Orca.app/Contents/Resources/bin/orca',
     stateDir: expandHome(raw.stateDir),
     roster,
@@ -653,7 +653,7 @@ const real = (p: string): string => {
  * The CLI team-session binding in this worktree, if any: its worker and, when
  * the file records them, the session and App it was bound under.
  *
- * The binding lives in the worktree's git dir (`hadron team session start`).
+ * The binding lives in the worktree's git dir (`amalit team session start`).
  * An MCP-bound worker leaves none; absence is not a mismatch.
  */
 export function teamBinding(worktree: string): { workerId: string; sessionId?: string; appId?: string } | null {

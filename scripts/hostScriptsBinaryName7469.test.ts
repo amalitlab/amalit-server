@@ -66,7 +66,7 @@ describe('#7469 the host scripts run and quote the CLI as amalit', () => {
   });
 
   it('the guard leaves what must stay (negative controls)', () => {
-    for (const s of [`[${OLD} chat] 1 for Kit`, `${OLD}_start_session`, `hrn:app:${OLD}memory.com:x`, `hadronCli: cfg`, `x-${OLD}-memory-keys`, `Hadron team task`, `the ${OLD} team`]) {
+    for (const s of [`[${OLD} chat] 1 for Kit`, `${OLD}_start_session`, `hrn:app:${OLD}memory.com:x`, `hadronCli: cfg`, `x-${OLD}-memory-keys`, `Hadron team task`, `the ${OLD}-cli repository`]) {
       expect(EXECUTED.test(s) || TEXT.test(s), s).toBe(false);
     }
   });
