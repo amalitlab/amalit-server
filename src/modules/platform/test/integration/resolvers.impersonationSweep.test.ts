@@ -72,6 +72,8 @@ const MUTATION_MODULE = /^resolvers\.mutation\./;
  * be ideal, but an explicit justified one beats a silently wrong rule.
  */
 const ALLOWLIST: Record<string, string> = {
+  'resolvers.agentTask.ts':
+    'every task write runs inTaskWriteTx, which re-runs requireWritable on the transaction client; requireWritable refuses ctx.impersonation and lives in platform/appAccessGate.ts since #6881 (typeDefs.refusalDescriptions2325 pins both), so this file no longer names it; task reads gate on participation (resolveTaskActor, same file) or the App key, never on a bare identity predicate',
   'resolvers.appRun.ts':
     'createdBy is an audit-actor stamp on run writes (plugin-blocked); appRuns/appRun/latestAppRun reads are org-gated; quotaCounters/setQuotaLimit refuse an impersonated session on a person-owned App and on userRef (#5074)',
   'resolvers.metering.ts':
