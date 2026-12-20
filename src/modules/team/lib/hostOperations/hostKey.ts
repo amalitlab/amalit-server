@@ -14,7 +14,7 @@ import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js
 import { diagnosticErrorClass } from '../../../core/lib/diagnosticErrorClass.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { EntityNotFoundError } from '../../../../shared/lib/entityRef/entityNotFound.js';
-import { markHostKeyDoorRecorded, markHostKeyTxRow } from '../../../../shared/lib/requestHostKeyUse.js';
+import { markHostKeyDoorRecorded, markHostKeyTxRow, parkHostKeyUse, collectsHostKeyUses, takeParkedHostKeyUses, type ParkedHostKeyUse } from '../../../../shared/lib/requestHostKeyUse.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -135,13 +135,24 @@ export async function refuseHostKeyOnMcp(db: PrismaClient, key: { appKeyId: stri
 type McpCallCover = { separate: { admitted: boolean; refusal: boolean }; inCallTx: Array<{ id: string; refusal: boolean }> };
 const mcpCallCover = new AsyncLocalStorage<McpCallCover>();
 
-/** Record one use of a host key, in the caller's transaction, so it commits exactly when the use does. */
+/**
+ * Record one use of a host key, in the caller's transaction, so it commits exactly when the use does.
+ *
+ * #6234 (QEJ A): inside a GraphQL request that collects its uses, the use is HELD for the request's one row instead
+ * ({@link settleRequestHostKeyUses}), under this transaction's id: it counts only if the transaction committed, so a
+ * rolled-back try or a retry leaves nothing of its own. The row then leaves the change's transaction, the loss QEJ accepts.
+ */
 export async function recordHostKeyUse(
   tx: Prisma.TransactionClient,
   key: HostKey,
   action: HostKeyAction,
   detail: { operationId?: string; count?: number; refusedCode?: string } = {},
 ): Promise<void> {
+  if (collectsHostKeyUses()) {
+    const [{ xid }] = await tx.$queryRaw<[{ xid: string }]>`SELECT pg_current_xact_id()::text AS xid`;
+    const use = { appKeyId: key.appKeyId, appId: key.appId, hostId: key.hostId, action, operationId: detail.operationId ?? null, count: detail.count ?? null, refusedCode: detail.refusedCode ?? null, xid };
+    if (parkHostKeyUse(use, async (outer) => (await committedXids(outer, [xid])).has(xid))) return;
+  }
   const id = generateId();
   mcpCallCover.getStore()?.inCallTx.push({ id, refusal: detail.refusedCode != null });
   await tx.hostKeyUse.create({
@@ -211,6 +222,9 @@ export async function recordHostKeyUseApart(
   try {
     const hostId = await hostOfKeyForRecord(db, key);
     if (!hostId) return mark(); // no host key: nothing is ever written for this call
+    // #6234: a GraphQL request that collects its uses writes them as its one row at its end (settleRequestHostKeyUses).
+    const held = { appKeyId: key.appKeyId, appId: key.appId, hostId, action, operationId: detail.operationId ?? null, count: detail.count ?? null, refusedCode: detail.refusedCode ?? null, xid: null };
+    if (parkHostKeyUse(held)) return mark();
     await db.hostKeyUse.create({
       data: {
         id: generateId(),
@@ -227,6 +241,68 @@ export async function recordHostKeyUseApart(
     mark();
   } catch (err) {
     console.error('[host-key] recording a use failed:', action, ...hostKeyErrorDiagnostic(err));
+  }
+}
+
+/** The transactions among `xids` that COMMITTED (pg_xact_status, read from the outer client after they ended). */
+async function committedXids(db: PrismaClient, xids: string[]): Promise<Set<string>> {
+  if (xids.length === 0) return new Set();
+  const rows = await db.$queryRaw<Array<{ xid: string }>>`
+    SELECT x AS xid FROM unnest(${xids}::text[]) AS x WHERE pg_xact_status(x::xid8) = 'committed'`;
+  return new Set(rows.map((r) => r.xid));
+}
+
+/**
+ * #6234 (cor:agt:070:07; Holger, 2026-12-08, QEG-QEJ, all A): the ONE use row of a GraphQL request, written at the
+ * operation's end from the OUTER client, apart from every transaction of the request, so no rollback erases it. It holds
+ * what the request's root fields recorded, in root-field order (then in the order they recorded):
+ * - `actions`: every distinct action, first use first (QEG); `action` is the first of them, so a client that reads only
+ *   `action` reads a valid value;
+ * - `count`: the sum of the counts that carry one (QEH: 3 and 4 rows is 7), null only when none does;
+ * - `refusedCode`: the first refusal code (QEI), even though other parts were answered;
+ * - `operationIds`: every operation a use named, no repeats, and `operationId` the first of them (Peter, team chat #193317:
+ *   an audit record that dropped the second operation's id would leave that operation's report untraceable).
+ * A use held in a transaction counts only if that transaction committed; if that cannot be read, it counts (the record
+ * keeps the use rather than lose it). One row per key: a request has one credential, so in practice one row. Nothing
+ * held, nothing written. A failed write is logged and the answer stands (the loss cor:agt:070:07 already accepts).
+ */
+export async function settleRequestHostKeyUses(db: PrismaClient): Promise<void> {
+  const held = takeParkedHostKeyUses();
+  if (held.length === 0) return;
+  const xids = [...new Set(held.flatMap((u) => (u.xid ? [u.xid] : [])))];
+  let committed: Set<string>;
+  try {
+    committed = await committedXids(db, xids);
+  } catch (err) {
+    console.error('[host-key] could not tell which transactions committed; their uses are kept:', err);
+    committed = new Set(xids);
+  }
+  const kept = held.filter((u) => u.xid === null || committed.has(u.xid)).sort((a, b) => a.root - b.root || a.seq - b.seq);
+  const byKey = new Map<string, ParkedHostKeyUse[]>();
+  for (const u of kept) byKey.set(u.appKeyId, [...(byKey.get(u.appKeyId) ?? []), u]);
+  for (const uses of byKey.values()) {
+    const first = uses[0]!;
+    const actions = [...new Set(uses.map((u) => u.action))];
+    const operationIds = [...new Set(uses.flatMap((u) => (u.operationId === null ? [] : [u.operationId])))];
+    const counts = uses.flatMap((u) => (u.count === null ? [] : [u.count]));
+    try {
+      await db.hostKeyUse.create({
+        data: {
+          id: generateId(),
+          appKeyId: first.appKeyId,
+          appId: first.appId,
+          hostId: first.hostId,
+          action: actions[0]!,
+          actions,
+          operationId: operationIds[0] ?? null,
+          ...(operationIds.length > 0 ? { operationIds } : {}),
+          count: counts.length === 0 ? null : counts.reduce((a, b) => a + b, 0),
+          refusedCode: uses.find((u) => u.refusedCode !== null)?.refusedCode ?? null,
+        },
+      });
+    } catch (err) {
+      console.error('[host-key] recording a request\'s use failed:', actions.join(','), err);
+    }
   }
 }
 

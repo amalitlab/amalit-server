@@ -28,6 +28,7 @@ import {
   filterReadableMemoryIds,
 } from '../../../mcp/access-control.js';
 import { getOrgReadableMemoryIds } from '../../../lib/auth/orgReadableMemory.js';
+import { memoryIdFilter, type OnlyMemoryIds } from '../../../lib/auth/memoryIdScope.js';
 import { getOrgWritableMemoryIds } from '../../../lib/auth/orgWritableMemory.js';
 import { ROLE_ORDER } from '../../../../auth/lib/auth/orgRole.js';
 import { liveMembershipsOf } from '../../../../auth/lib/auth/liveMemberships.js';
@@ -1477,7 +1478,7 @@ export { granteeShareAccess };
  * a map carrying rows the canonical point gate hard-denies is wrong for every
  * direct consumer, not just this one.
  */
-async function appDerivedMemoryIds(ctx: Context, onlyMemoryId?: string): Promise<string[]> {
+async function appDerivedMemoryIds(ctx: Context, isAsked: (id: string) => boolean): Promise<string[]> {
   const memo = (ctx.appDerivedMemoryIdCache ??= (async () => {
     const folded = [...(await memoryAccessRules().appIdReach.reach({ db: ctx.db, caller: ctx })).keys()];
     if (ctx.userId) folded.push(...await memoryAccessRules().workingMemoryReach.reach({ db: ctx.db, caller: ctx }));
@@ -1495,7 +1496,7 @@ async function appDerivedMemoryIds(ctx: Context, onlyMemoryId?: string): Promise
   // A rejection is not an answer: drop it so a one-shot fold fault is not replayed (#1327).
   memo.catch(() => { if (ctx.appDerivedMemoryIdCache === memo) delete ctx.appDerivedMemoryIdCache; });
   const all = await memo;
-  return onlyMemoryId ? all.filter((id) => id === onlyMemoryId) : all;
+  return all.filter(isAsked);
 }
 
 /**
@@ -1509,7 +1510,7 @@ async function appDerivedMemoryIds(ctx: Context, onlyMemoryId?: string): Promise
  * run, or a bound or refused session (a worker's call through its holder's key) gets no share, without a query. The
  * credential half stays MCP's: here a context the server builds for a person ({ db, userId, roles }) means that person.
  */
-async function liveSharesWithCaller(ctx: Context, scope: { id?: string }): Promise<Array<{ id: string }>> {
+async function liveSharesWithCaller(ctx: Context, scope: { id?: ReturnType<typeof memoryIdFilter> }): Promise<Array<{ id: string }>> {
   if (!ctx.userId || shareArmRefusedTo(ctx)) return [];
   const userId = ctx.userId!;
   const memberOrgIds = await getMemberOrgIds(ctx.db, userId, undefined, ctx.membershipReadsCache);
@@ -1533,8 +1534,14 @@ async function liveSharesWithCaller(ctx: Context, scope: { id?: string }): Promi
  * `string[] | null` once #3916 retired the operator principal, the last `return null`. A caller must not treat an
  * empty list or a missing value as read-all.
  *
- * This is NOT `getAccessibleMemoryIds` in `src/modules/core/mcp/access-control.ts`: that same-named function keeps its live
- * ADMIN/OWNER -> null contract and is not narrowed.
+ * The same-named `getAccessibleMemoryIds` in `src/modules/core/mcp/access-control.ts` is a different function, MCP's
+ * gate. Since #7039 it too returns a list for every caller, through {@link filterReadableMemoryIds}.
+ *
+ * To ask about memories you already name, use {@link accessibleMemoryIdsAmong}: it answers the same rule without
+ * building the whole set.
+ *
+ * With `onlyMemoryId` (the point form) a caller with no user is also admitted that memory when it is PUBLIC knowledge;
+ * the full form admits one only when named in `publicTargetIds`.
  *
  * - Clients: memories from agent subscriptions only
  * - Users: memories from org memberships + cross-org subscriptions + public memories
@@ -1556,7 +1563,46 @@ export async function getAccessibleMemoryIds(
   // is correct and the default keeps it.
   options?: { excludeAppDerived?: boolean; publicTargetIds?: readonly string[] },
 ): Promise<string[]> {
-  const scope = onlyMemoryId ? { id: onlyMemoryId } : {};
+  return accessibleMemoryIdsWithin(
+    ctx, onlyMemoryId, onlyMemoryId ? [onlyMemoryId] : (options?.publicTargetIds ?? []), options?.excludeAppDerived,
+  );
+}
+
+/**
+ * #7109: the set-limited access question, "of these memory ids, which may this caller read?". It answers exactly
+ * the full set of {@link getAccessibleMemoryIds} restricted to the ids asked, without building that set.
+ *
+ * It follows the FULL form where the two forms differ: a caller with no user is admitted no PUBLIC knowledge memory
+ * here (the full form admits one only when named in `publicTargetIds`, the point form admits the named id;
+ * hrn:node:hadronmemory.com:specs:cor:acl:010:01 allows that read, and admitting it here would be a change of its own).
+ * No caller has an "all" arm, a platform admin included (hrn:node:hadronmemory.com:specs:cor:acl:120:01).
+ * Two things are still built whole and then narrowed: the App reach (memoized per request) and a bound session's ids.
+ * The number of ids is not bounded here: each goes into the branch lookups' `IN` lists, so a caller that asks about
+ * many must chunk them.
+ */
+export async function accessibleMemoryIdsAmong(ctx: Context, memoryIds: Iterable<string>): Promise<Set<string>> {
+  const asked = [...new Set(memoryIds)].filter(Boolean);
+  if (asked.length === 0) return new Set();
+  const found = new Set(await accessibleMemoryIdsWithin(ctx, asked, []));
+  return new Set(asked.filter((id) => found.has(id)));
+}
+
+/**
+ * The one implementation behind both questions, so they cannot drift. `only` narrows every branch's lookup to those
+ * memories (absent: the full set). `namedPublic` are the PUBLIC knowledge targets a caller with no user may be
+ * admitted (0114 B).
+ */
+async function accessibleMemoryIdsWithin(
+  ctx: Context,
+  only: OnlyMemoryIds | undefined,
+  namedPublic: readonly string[],
+  excludeAppDerived?: boolean,
+): Promise<string[]> {
+  const scope = only ? { id: memoryIdFilter(only) } : {};
+  const asked = only ? (typeof only === 'string' ? [only] : [...only]) : undefined;
+  const askedSet = asked && new Set(asked);
+  const isAsked = (id: string): boolean => !askedSet || askedSet.has(id);
+  const allAskedIn = (held: ReadonlySet<string>): boolean => asked !== undefined && asked.every((id) => held.has(id));
   // App Key with an active session — hard-isolate to the session's memory
   // plus the agent's system memory, with only the named PUBLIC-knowledge
   // exception below (0114 B). Other out-of-session IDs stay denied. This is the boundary for
@@ -1577,11 +1623,10 @@ export async function getAccessibleMemoryIds(
   if (ctx.appId && ctx.sessionId && !ctx.userId) {
     // #6153 S5: the register's `boundSessionReach` (it replaces: the session's ids are this branch's answer).
     const ids = await memoryAccessRules().boundSessionReach.ids({ db: ctx.db, appId: ctx.appId, sessionId: ctx.sessionId, caller: ctx });
-    const scoped = onlyMemoryId ? ids.filter((id) => id === onlyMemoryId) : [...ids];
+    const scoped = ids.filter(isAsked);
     // 0114 B: admit only explicitly named PUBLIC targets, never enumerate PUBLIC memories.
     if (!readsPublicKnowledgeWithoutUser(ctx)) return scoped;
-    const named = onlyMemoryId ? [onlyMemoryId] : (options?.publicTargetIds ?? []);
-    return [...new Set([...scoped, ...await publicKnowledgeAmong(ctx.db, named)])];
+    return [...new Set([...scoped, ...await publicKnowledgeAmong(ctx.db, namedPublic)])];
   }
 
   // Platform ADMIN/OWNER: broad access EXCEPT another user's owner-owned
@@ -1601,8 +1646,8 @@ export async function getAccessibleMemoryIds(
       },
       select: { id: true },
     });
-    const workerIds = (await memoryAccessRules().workingMemoryReach.reach({ db: ctx.db, caller: ctx }))
-      .filter((id) => !onlyMemoryId || id === onlyMemoryId);
+    const workerIds = (await memoryAccessRules().workingMemoryReach.reach({ db: ctx.db, caller: ctx, onlyIds: asked }))
+      .filter(isAsked);
     const candidates = [...new Set([...all.map((memory) => memory.id), ...workerIds])];
     const readable = await filterReadableMemoryIds(ctx.db, ctx, candidates);
     // #6352 (Colin's QA F1 on #6774): the filter above leaves out other people's personal memories, so a share with this
@@ -1612,7 +1657,7 @@ export async function getAccessibleMemoryIds(
     // The fold only adds, so a point read that already admits its one memory skips it (#6715's cost pin: a manager's
     // point read stays well under one access map).
     const kept = candidates.filter((id) => readable.has(id));
-    if (onlyMemoryId && kept.includes(onlyMemoryId)) return kept;
+    if (allAskedIn(new Set(kept))) return kept;
     const shared = (await liveSharesWithCaller(ctx, scope)).map((m) => m.id);
     return [...new Set([...kept, ...shared])];
   }
@@ -1658,21 +1703,20 @@ export async function getAccessibleMemoryIds(
     // A principal whose ONLY reach is App-derived holds nothing in its own
     // right, so an attachment gate asking "what does this caller hold?" gets
     // the empty set rather than that App's fold (#1349).
-    if (options?.excludeAppDerived) return [];
+    if (excludeAppDerived) return [];
     // #5321 (cor:acl:140:02, cor:agt:010:01): plus what the App's read grants let a pure key (holding grant:read) or a userless
     // run read, judged at use by the one judge MCP shares. An attachment adds nothing (cor:dmo:060:22).
     const derived = [...new Set([
-      ...await appDerivedMemoryIds(ctx, onlyMemoryId),
-      ...await memoryAccessRules().personalKeyReach.reach({ db: ctx.db, caller: ctx, onlyId: onlyMemoryId }),
-      ...await memoryAccessRules().readGrantReach.reach({ db: ctx.db, caller: ctx, onlyIds: onlyMemoryId ? [onlyMemoryId] : undefined }),
+      ...await appDerivedMemoryIds(ctx, isAsked),
+      ...await memoryAccessRules().personalKeyReach.reach({ db: ctx.db, caller: ctx, onlyId: only }),
+      ...await memoryAccessRules().readGrantReach.reach({ db: ctx.db, caller: ctx, onlyIds: asked }),
     ])];
     // #3306 / ruling 0104: a pure App key or userless run also reads PUBLIC knowledge (App-less, ownerless, live),
     // read-only. One shared predicate with the MCP point gate; reads only (no list surface returns these ids).
     if (!readsPublicKnowledgeWithoutUser(ctx)) return derived;
     // Named targets only, never a global lookup: a request that names no memory materializes no PUBLIC ids.
-    const named = onlyMemoryId ? [onlyMemoryId] : (options?.publicTargetIds ?? []);
-    if (named.length === 0) return derived;
-    return [...new Set([...derived, ...await publicKnowledgeAmong(ctx.db, named)])];
+    if (namedPublic.length === 0) return derived;
+    return [...new Set([...derived, ...await publicKnowledgeAmong(ctx.db, namedPublic)])];
   }
 
   // JWT user — org/public/subscription memories + owner-only personal/private
@@ -1689,7 +1733,7 @@ export async function getAccessibleMemoryIds(
     const orgPublicIds = await getOrgReadableMemoryIds(
       ctx.db,
       ctx.userId,
-      onlyMemoryId,
+      only,
       ctx.impersonation?.orgId,
       ctx.membershipReadsCache,
     );
@@ -1764,13 +1808,13 @@ export async function getAccessibleMemoryIds(
     // common point-read (an org member reading their own org memory) at exactly
     // its previous query cost. The fold is several queries per App and this gate
     // runs on nearly every read surface, so the shortcut is worth stating.
-    if (!options?.excludeAppDerived && !(onlyMemoryId && accessibleIds.has(onlyMemoryId))) {
-      for (const id of await appDerivedMemoryIds(ctx, onlyMemoryId)) accessibleIds.add(id);
+    if (!excludeAppDerived && !allAskedIn(accessibleIds)) {
+      for (const id of await appDerivedMemoryIds(ctx, isAsked)) accessibleIds.add(id);
     }
     // #2044: install memories — content for the live App's participants only.
-    if (!options?.excludeAppDerived) {
-      for (const id of await memoryAccessRules().installedRow.readable({ db: ctx.db, caller: ctx })) {
-        if (!onlyMemoryId || id === onlyMemoryId) accessibleIds.add(id);
+    if (!excludeAppDerived) {
+      for (const id of await memoryAccessRules().installedRow.readable({ db: ctx.db, caller: ctx, onlyIds: asked })) {
+        if (isAsked(id)) accessibleIds.add(id);
       }
     }
     if (isRunPrincipal(ctx)) {

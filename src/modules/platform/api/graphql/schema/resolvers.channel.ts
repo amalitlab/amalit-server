@@ -14,6 +14,7 @@ import type { Channel, Prisma } from '../../../../../generated/prisma/index.js';
 import {
   type Context,
   getAccessibleMemoryIds,
+  accessibleMemoryIdsAmong,
   requireMemoryWriteAccess,
   concealUnreadableDenial,
   loadReadableMemoryRecord,
@@ -52,8 +53,8 @@ async function readableChannel(ctx: Context, ref: string): Promise<Channel | nul
   if (!id) return null;
   const row = await ctx.db.channel.findFirst({ where: { id, deletedAt: null } });
   if (!row) return null;
-  const accessible = await getAccessibleMemoryIds(ctx);
-  if (!accessible.includes(row.memoryId)) return null;
+  // #7109: ask about the one memory that holds the Channel, not for the caller's whole readable set.
+  if (!(await accessibleMemoryIdsAmong(ctx, [row.memoryId])).has(row.memoryId)) return null;
   return row;
 }
 

@@ -39,6 +39,12 @@
  *   are unchanged, byte for byte):
  *   gRecL GQL   filterReadableMemoryRecords(ctx, every memory's record row) keeps id  Y / -  (the record gate asked through a
  *               list: one per-list batch, built from one context, shared by every row, the system record's memo included)
+ *   Added by hadron-server#7109 slice 1, the set-limited question (the columns above are unchanged, byte for byte):
+ *   gS    GQL   accessibleMemoryIdsAmong(ctx, ids) has id           Y / - / ? (asked with every memory of the world and
+ *               with the one id; `?` when the two disagree). It equals gL on every row, not gN: a pure App key or userless
+ *               run stays refused PUBLIC knowledge it did not name through `publicTargetIds`. It therefore carries KNOWN-6
+ *               (below) ON PURPOSE, because slice 1 changes no decision; that is a mismatch with
+ *               hrn:node:hadronmemory.com:specs:cor:acl:010:02, not the rule, and a later slice removes it.
  *
  * KNOWN, NOT JUDGED HERE. Cells recorded in the golden exactly as the code answers today that look like defects or where
  * GraphQL and MCP disagree. This file pins them; it does not decide them (cross-check exceptions KNOWN-2..4 and 6 below; KNOWN-1 was
@@ -82,9 +88,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import {
-  buildTable, byCode, callers, cellKey, COLUMNS, diff, ids, memories, parse, render, seedWorld, users, type Column, type Row,
+  buildTable, byCode, callers, cellKey, COLUMNS, diff, gctx, ids, memories, parse, render, seedWorld, users, type Column, type Row,
   type Table,
 } from './accessGateWorld6153.js';
+import { accessibleMemoryIdsAmong, getAccessibleMemoryIds, memoryAccessFilter } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { coreNeeds } from '../../modules/core/needs.js';
 
 const GOLDEN_PATH = fileURLToPath(new URL('./accessGateDecisions6153.golden.txt', import.meta.url));
 const GOLDEN_WRITE_ENV = 'ACCESS_GATE_GOLDEN_WRITE';
@@ -211,6 +219,8 @@ function checks(table: Table): Check[] {
     { name: 'mcp-list=point', holds: (_c, _m, r) => r.mL === r.mR },
     // The GraphQL node gate, point form and list filter, answer the same predicate.
     { name: 'gql-list=point', holds: (_c, _m, r) => r.gL === r.gN },
+    // #7109: the set-limited question is the list filter restricted to the ids asked, with no exception.
+    { name: 'gql-set=list', holds: (_c, _m, r) => r.gS === r.gL },
     // The record gate asked through a list (one batch for the list) answers exactly as asked for one record.
     { name: 'gql-record-list=point', holds: (_c, _m, r) => r.gRecL === r.gRec },
     // GraphQL and MCP agree on reading a memory's content and on writing it, for the same principal.
@@ -293,4 +303,50 @@ describe('#6153 the memory access gate, every decision pinned', () => {
     expect(unexplained, `unexplained:\n${unexplained.join('\n')}`).toEqual([]);
     expect(stale, `exceptions that no longer occur:\n${stale.join('\n')}`).toEqual([]);
   });
+
+  it('#7109: asked about some ids, it answers the list filter restricted to them', async () => {
+    const all = Object.values(memories).map((m) => m.id);
+    const halves = [all.filter((_, i) => i % 2 === 0), all.filter((_, i) => i % 2 === 1)];
+    for (const [name, auth] of Object.entries(callers)) {
+      const list = new Set(((await memoryAccessFilter(gctx(auth))) as { memoryId: { in: string[] } }).memoryId.in);
+      for (const half of halves) {
+        const among = await accessibleMemoryIdsAmong(gctx(auth), [...half, ...half, 'no-such-memory', '']);
+        expect([...among].sort(byCode), name).toEqual(half.filter((id) => list.has(id)).sort(byCode));
+      }
+      expect(await accessibleMemoryIdsAmong(gctx(auth), []), name).toEqual(new Set());
+    }
+  }, 120_000);
+
+  // Without this, a fold left unnarrowed would hand a point read the caller's whole App reach, and every cell stays green.
+  it('#7109: the point form answers the asked id or nothing', async () => {
+    for (const [name, auth] of Object.entries(callers)) {
+      for (const { id } of Object.values(memories)) {
+        const got = await getAccessibleMemoryIds(gctx(auth), id);
+        expect(got.filter((other) => other !== id), name).toEqual([]);
+      }
+    }
+  }, 600_000);
+
+  it('#7109: a rule narrowed to some ids answers its full answer restricted to them', async () => {
+    const rules = coreNeeds.use('memoryAccessRules')();
+    const all = Object.values(memories).map((m) => m.id);
+    const halves = [all.filter((_, i) => i % 2 === 0), all.filter((_, i) => i % 2 === 1)];
+    const asked = {
+      installedRow: (caller: (typeof callers)[string], only?: string[]) => rules.installedRow.readable({ db, caller, onlyIds: only }),
+      workingMemoryReach: (caller: (typeof callers)[string], only?: string[]) => rules.workingMemoryReach.reach({ db, caller, onlyIds: only }),
+      personalKeyReach: (caller: (typeof callers)[string], only?: string[]) => rules.personalKeyReach.reach({ db, caller, onlyId: only }),
+    };
+    for (const [rule, ask] of Object.entries(asked)) {
+      let admitted = 0;
+      for (const [name, auth] of Object.entries(callers)) {
+        const full = new Set(await ask(auth));
+        admitted += full.size;
+        for (const part of [...halves, []]) {
+          expect([...await ask(auth, part)].sort(byCode), `${rule} ${name}`).toEqual(part.filter((id) => full.has(id)).sort(byCode));
+        }
+      }
+      // Not vacuous: some caller is admitted something by each rule.
+      expect(admitted, rule).toBeGreaterThan(0);
+    }
+  }, 120_000);
 });
