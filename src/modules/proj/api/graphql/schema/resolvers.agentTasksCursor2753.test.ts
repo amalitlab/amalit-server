@@ -142,6 +142,24 @@ describe('#2753 agentTasksPage cursor', () => {
     expect((await page({ limit: 1, tag: 'x', after: own.nextCursor })).items).toHaveLength(1);
   });
 
+  it('#6848 a cursor issued with overdue:true is refused on an overdue:false list, like a cursor from another filter', async () => {
+    const past = new Date(Date.now() - 3_600_000);
+    for (let i = 0; i < 4; i++) await task(`late${i}`, { finishBy: past });
+    for (let i = 0; i < 4; i++) await task(`ontime${i}`, { tags: ['x'] });
+    const late = await page({ limit: 1, overdue: true });
+    expect(late.nextCursor).toEqual(expect.any(String));
+    // the reference refusal: a cursor from another filter value
+    const other = await page({ limit: 1, tag: 'x' });
+    expect(other.nextCursor).toEqual(expect.any(String));
+    const reference = await refusal(page({ limit: 1, after: other.nextCursor }));
+    const flipped = await refusal(page({ limit: 1, overdue: false, after: late.nextCursor }));
+    expect(flipped).toMatch(/^BAD_USER_INPUT\|/);
+    expect(flipped).toBe(reference);
+    // dropping the filter is refused too; control: the same filter continues
+    expect(await refusal(page({ limit: 1, after: late.nextCursor }))).toBe(flipped);
+    expect((await page({ limit: 1, overdue: true, after: late.nextCursor })).items).toHaveLength(1);
+  });
+
   it('a ref and the id it resolves to are the same filter (parentTaskRef)', async () => {
     const parent = await task('parent');
     const handle = (await db.agentTask.findUniqueOrThrow({ where: { id: parent.id } })).handle!;
