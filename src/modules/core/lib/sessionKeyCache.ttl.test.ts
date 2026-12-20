@@ -182,18 +182,34 @@ describe('the sweep is actually WIRED, and not behind the reaper switch', () => 
    *      policy for key material must not be reachable through another
    *      subsystem's off switch.
    */
-  it('server bootstrap starts it, outside the DISABLE_SESSION_REAPER gate', async () => {
+  // #6896: the sweep is one of `core`'s jobs (`jobs/coreJobs.ts`), which the server starts in one loop. Both
+  // properties are checked where the wiring now is.
+  it('server bootstrap starts it: a core job that calls the loop, and the server starts core\'s jobs', async () => {
     const { readFileSync } = await import('node:fs');
-    const src = readFileSync(new URL('../../../composition/server.ts', import.meta.url), 'utf8');
+    const { coreJobs } = await import('../jobs/coreJobs.js');
+    const job = coreJobs.find((j) => j.name === 'sessionKeySweep');
+    expect(job).toBeDefined();
+    const jobs = readFileSync(new URL('../jobs/coreJobs.ts', import.meta.url), 'utf8');
+    const entry = jobs.slice(jobs.indexOf("name: 'sessionKeySweep'"), jobs.indexOf("name: 'embeddingWorker'"));
+    expect(entry).toContain('startSessionKeySweepLoop()');
+    const server = readFileSync(new URL('../../../composition/server.ts', import.meta.url), 'utf8');
+    // The loop over core's jobs, read loosely: a reformat must not break it, a loop that is gone must.
+    const loop = server.slice(server.indexOf('moduleManifests.core.jobs'));
+    expect(server).toContain('moduleManifests.core.jobs');
+    expect(loop.slice(0, 200)).toMatch(/disabledReason\(\)[\s\S]*\.start\(\)/);
+  });
 
-    expect(src).toContain('startSessionKeySweepLoop()');
-
-    // Find the reaper's gated block and assert the sweep call is not in it.
-    const gate = src.indexOf("process.env.DISABLE_SESSION_REAPER !== 'true'");
-    expect(gate).toBeGreaterThan(-1);
-    const blockEnd = src.indexOf('\n  }', gate);
-    const gatedBlock = src.slice(gate, blockEnd);
-    expect(gatedBlock).not.toContain('startSessionKeySweepLoop');
+  it('is not behind the reaper switch: outside tests it runs with DISABLE_SESSION_REAPER=true', async () => {
+    const { vi } = await import('vitest');
+    const { coreJobs } = await import('../jobs/coreJobs.js');
+    const job = coreJobs.find((j) => j.name === 'sessionKeySweep')!;
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('DISABLE_SESSION_REAPER', 'true');
+    try {
+      expect(job.disabledReason()).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
