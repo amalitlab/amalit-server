@@ -20,10 +20,16 @@
 //     object) is followed where it is written;
 //   - a function that opens a transaction and calls a callback PARAMETER with the client is a wrapper: each of its call
 //     sites is a root of its own, with the wrapper's own writes added (wrappers of wrappers too).
+//   - a call through a slot of a module's register is followed into what the composition fills the slot with (#7128):
+//     `<register>.use('<slot>')(…)` into the function that fills it; a member of the record `<register>.use('<slot>')()`
+//     answers with (also through a local function that reads the slot) into that member of the filler's record; a
+//     function taken from `<register>.each('<slot>')` by a `for … of` into every filler. The fillers are the
+//     `<register>.provide('<slot>', '<provider>', <function>)` calls under `src/`; a slot with none the script can
+//     resolve stays a call that could not be followed.
 // One root per place in the source: two paths that reach the same call site are merged. Each written model keeps the
 // first call chain that reached it (`why`), so a number can be checked against the source.
 //
-// Not seen: a write through a method of an object or class, a function kept in a variable or returned by another
+// Not seen: the in-transaction hooks that are handlers kept in a map (`auth`'s `ownerRoot` hooks), a write through a method of an object or class, a function kept in a variable or returned by another
 // function, SQL built as a fragment elsewhere, a related table written inside one client call (a nested write), and
 // tables a database trigger writes. Calls that pass the client on and could not be followed are counted and named.
 //
@@ -128,8 +134,10 @@ export function buildTransactionInventory(root) {
   const files = new Map(); // path -> { sf, imports, exports, stars, decls }
   for (const path of paths) {
     const sf = ts.createSourceFile(path, read(root, path), ts.ScriptTarget.Latest, true);
-    const info = { path, sf, imports: new Map(), exports: new Map(), stars: [], decls: [] };
+    const info = { path, sf, imports: new Map(), exports: new Map(), stars: [], decls: [], consts: new Map() };
     for (const st of sf.statements) {
+      // `const name = <initializer>` at the top of the file: the record a slot's filler answers with is one of these
+      if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name) && d.initializer) info.consts.set(d.name.text, d.initializer);
       if (ts.isImportDeclaration(st) && ts.isStringLiteral(st.moduleSpecifier)) {
         const target = resolveImport(path, st.moduleSpecifier.text);
         const clause = st.importClause;
@@ -280,6 +288,145 @@ export function buildTransactionInventory(root) {
       if (binding) return binding;
     }
     return id.text; // unresolved globals retain their previous name-based behavior
+  }
+
+
+  // ---------- slots of a module's register (#7128)
+  // A call through a slot, `<register>.use('<slot>')(…)` or a member of the record it answers with, runs the function the
+  // composition filled the slot with, `<register>.provide('<slot>', '<provider>', <function>)`. The script finds the
+  // fillers in the source (any file under `src/` that calls `provide` with two string literals first) and follows the
+  // call into them, so what a filler writes is counted for the transaction that calls through the slot.
+  const fillersOf = new Map(); // `<register>.<slot>` -> [{ info, expr, at }]
+  for (const info of files.values()) {
+    (function find(node) {
+      if (ts.isCallExpression(node) && node.arguments.length === 3 && node.arguments.slice(0, 2).every((a) => ts.isStringLiteral(a))) {
+        const c = unwrap(node.expression);
+        if (ts.isPropertyAccessExpression(c) && c.name.text === 'provide' && ts.isIdentifier(unwrap(c.expression))) {
+          const key = `${unwrap(c.expression).text}.${node.arguments[0].text}`;
+          (fillersOf.get(key) ?? fillersOf.set(key, []).get(key)).push({ info, expr: node.arguments[2], at: node });
+        }
+      }
+      ts.forEachChild(node, find);
+    })(info.sf);
+  }
+  const slotKey = (call) => {
+    const c = unwrap(call.expression);
+    return ts.isPropertyAccessExpression(c) && ts.isIdentifier(unwrap(c.expression)) && call.arguments.length === 1 && ts.isStringLiteral(call.arguments[0]) ? { method: c.name.text, key: `${unwrap(c.expression).text}.${call.arguments[0].text}` } : null;
+  };
+  /** The expressions a function returns: its expression body, or each `return` of its own block. */
+  function returnedExprs(fn) {
+    if (fn.body && !ts.isBlock(fn.body)) return [fn.body];
+    const out = [];
+    (function scan(node) {
+      if (isFn(node) && node !== fn) return;
+      if (ts.isReturnStatement(node) && node.expression) out.push(node.expression);
+      ts.forEachChild(node, scan);
+    })(fn.body ?? fn);
+    return out;
+  }
+  /**
+   * What an expression is when it comes out of a slot: `{ key, kind: 'slot' }` for `<register>.use('<slot>')`, and
+   * `{ key, kind: 'answer' }` for what that answers when called, also through a local function that returns it
+   * (`const stopSignals = () => platformNeeds.use('stopSignals')()`).
+   */
+  function slotValue(info, expr, depth = 0) {
+    expr = unwrap(expr);
+    if (!expr || depth > 4 || !ts.isCallExpression(expr)) return null;
+    const direct = slotKey(expr);
+    if (direct?.method === 'use') return { key: direct.key, kind: 'slot' };
+    const callee = unwrap(expr.expression);
+    const inner = ts.isCallExpression(callee) ? slotValue(info, callee, depth + 1) : null;
+    if (inner?.kind === 'slot') return { key: inner.key, kind: 'answer' };
+    const t = ts.isIdentifier(callee) ? resolveCallee(info, callee, expr) : null;
+    if (t?.fn) for (const e of returnedExprs(t.fn)) {
+      const v = slotValue(t.info, e, depth + 1);
+      if (v) return v;
+    }
+    return null;
+  }
+  /** The function an expression names: itself, or the function a name resolves to. */
+  function fnOfExpr(info, expr, at) {
+    expr = unwrap(expr);
+    if (!expr) return null;
+    if (isFn(expr)) return { info, fn: expr };
+    const t = ts.isIdentifier(expr) ? resolveCallee(info, expr, at) : null;
+    return t?.fn ? t : null;
+  }
+  /** The top-level `const name = …` a name resolves to, in its file or through imports and re-exports. */
+  function constOf(info, name, seen = new Set()) {
+    const key = `${info.path}\t${name}`;
+    if (seen.has(key)) return null;
+    seen.add(key);
+    if (info.consts.has(name)) return { info, init: info.consts.get(name) };
+    const imp = info.imports.get(name);
+    if (imp && !imp.namespace && files.has(imp.file)) return constOf(files.get(imp.file), imp.name, seen);
+    const e = info.exports.get(name);
+    if (e?.file && files.has(e.file)) return constOf(files.get(e.file), e.name, seen);
+    for (const star of info.stars) {
+      const r = star && files.has(star) ? constOf(files.get(star), name, seen) : null;
+      if (r) return r;
+    }
+    return null;
+  }
+  /** The object literal an expression is: itself, `Object.freeze(…)` of one, or a `const` holding one. */
+  function objectOf(info, expr, depth = 0) {
+    expr = unwrap(expr);
+    if (!expr || depth > 4) return null;
+    if (ts.isObjectLiteralExpression(expr)) return { info, obj: expr };
+    if (ts.isCallExpression(expr)) {
+      const c = unwrap(expr.expression);
+      return ts.isPropertyAccessExpression(c) && c.name.text === 'freeze' && ts.isIdentifier(unwrap(c.expression)) && unwrap(c.expression).text === 'Object' && expr.arguments.length === 1 ? objectOf(info, expr.arguments[0], depth + 1) : null;
+    }
+    if (ts.isIdentifier(expr)) {
+      const c = constOf(info, expr.text);
+      return c ? objectOf(c.info, c.init, depth + 1) : null;
+    }
+    return null;
+  }
+  /** The function an object literal holds under `name`. */
+  function memberFn(info, obj, name) {
+    for (const p of obj.properties) {
+      if (ts.isMethodDeclaration(p) && keyText(p.name) === name) return { info, fn: p };
+      if (ts.isPropertyAssignment(p) && keyText(p.name) === name) return fnOfExpr(info, p.initializer, p);
+      if (ts.isShorthandPropertyAssignment(p) && p.name.text === name) return fnOfExpr(info, p.name, p);
+    }
+    return null;
+  }
+  /**
+   * The functions a call goes to through a slot, or `[]` when the callee is not one or cannot be resolved: a call of
+   * `<register>.use('<slot>')` (a function slot); a member of what `<register>.use('<slot>')()` answers (a slot that
+   * answers with a record); a name taken from `<register>.each('<slot>')` by a `for … of` (a slot of several fillers).
+   * Every filler of the slot is followed.
+   */
+  function slotTargets(info, calleeExpr) {
+    const callee = unwrap(calleeExpr);
+    const out = [];
+    const add = (t) => t && !out.some((o) => o.fn === t.fn) && out.push(t);
+    if (ts.isCallExpression(callee)) {
+      const v = slotValue(info, callee);
+      if (v?.kind === 'slot') for (const f of fillersOf.get(v.key) ?? []) add(fnOfExpr(f.info, f.expr, f.at));
+    } else if (ts.isPropertyAccessExpression(callee)) {
+      const v = slotValue(info, callee.expression);
+      if (v?.kind === 'answer') {
+        for (const f of fillersOf.get(v.key) ?? []) {
+          const fill = fnOfExpr(f.info, f.expr, f.at);
+          for (const e of fill ? returnedExprs(fill.fn) : []) {
+            const rec = objectOf(fill.info, e);
+            if (rec) add(memberFn(rec.info, rec.obj, callee.name.text));
+          }
+        }
+      }
+    } else if (ts.isIdentifier(callee)) {
+      const decl = bindingOf(callee);
+      const loop = typeof decl === 'object' && ts.isVariableDeclaration(decl.parent) && ts.isVariableDeclarationList(decl.parent.parent) ? decl.parent.parent.parent : null;
+      if (loop && ts.isForOfStatement(loop)) {
+        let src = unwrap(loop.expression);
+        if (ts.isIdentifier(src)) src = constOf(info, src.text)?.init;
+        const k = src && ts.isCallExpression(unwrap(src)) ? slotKey(unwrap(src)) : null;
+        if (k?.method === 'each') for (const f of fillersOf.get(k.key) ?? []) add(fnOfExpr(f.info, f.expr, f.at));
+      }
+    }
+    return out;
   }
 
   // ---------- where the client sits
@@ -580,7 +727,16 @@ export function buildTransactionInventory(root) {
         const handed = onClient ? new Map() : argPaths(info, node, env);
         if (handed.size) {
           const target = resolveCallee(info, node.expression, node);
-          if (target?.fn) {
+          const slotted = target ? [] : slotTargets(info, node.expression);
+          if (slotted.length) {
+            // a call through a slot of a register: every function the composition fills it with (#7128)
+            for (const t of slotted) {
+              const sub = analyze(t.info, t.fn, handed);
+              absorb(acc, sub, nameOf(t.fn));
+              for (const p of sub.paramCalls) if (p.fn !== t.fn) acc.paramCalls.push(p);
+              else acc.unresolved.add(label(p));
+            }
+          } else if (target?.fn) {
             const sub = analyze(target.info, target.fn, handed);
             absorb(acc, sub, nameOf(target.fn));
             for (const p of sub.paramCalls) {
@@ -878,7 +1034,7 @@ export function renderMarkdown(inv) {
   out.push(
     '### Limits',
     '',
-    'Read with the TypeScript parser, without types. A write counts when its receiver is the transaction client, followed through local names, option objects, parameters, returned contexts, callbacks and `await import()`. Not seen: a write through a method of an object or a class, a function kept in a variable or returned by another function, SQL built as a fragment elsewhere, a related table written inside one client call, and anything a database trigger writes. A hook between modules is such a kept function: the handlers a hook runs are registered at startup, so what they write is not counted for the transaction that runs the hook, and a transaction moved behind a hook leaves this list while it still writes several owners\' tables. One transaction is one place in the source.',
+    'Read with the TypeScript parser, without types. A write counts when its receiver is the transaction client, followed through local names, option objects, parameters, returned contexts, callbacks and `await import()`. A call through a slot of a module\'s register (`<register>.use(\'<slot>\')(…)`, a member of the record a slot answers with, a function of `<register>.each(\'<slot>\')`) is followed into every function `src/composition/hooks.ts` fills the slot with; a slot it cannot resolve is a call that could not be followed. Not seen: a write through a method of an object or a class, a function kept in a variable or returned by another function, SQL built as a fragment elsewhere, a related table written inside one client call, and anything a database trigger writes. An in-transaction hook between modules (a handler `auth`\'s `ownerRoot` hooks keep in a map) is such a kept function: the handlers are registered at startup, so what they write is not counted for the transaction that runs the hook, and a transaction moved behind one leaves this list while it still writes several owners\' tables. One transaction is one place in the source.',
     '',
     `${S.writingRootsWithUnfollowedCalls} of the writing transactions hand the client to at least one call that could not be followed${Object.keys(S.topUnfollowed).length ? `; the most common: ${Object.entries(S.topUnfollowed).slice(0, 5).map(([k, v]) => `${code(k)} (${v})`).join(', ')}` : ''}.`,
     '',

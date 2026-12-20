@@ -79,18 +79,6 @@
  * |---|---|
  * | `matcherTickSteps`, `stallTickSteps`, both required | `team` (its steps of the matcher tick and the stall tick, its own functions, each run by `proj` at its place in the pass) |
  *
- * **Counted beside the transaction inventory.** `pnpm modules:transactions` does not follow a call through a slot
- * (hadron-server#7128), so it no longer shows what these members of `platform`'s slots write in their CALLER's
- * transaction. They write it all the same, in one transaction with `platform`'s own rows:
- *
- * | Member | Tables it writes | `platform`'s transactions that call it |
- * |---|---|---|
- * | `launchGrants.failOperation` | `HostOperation`, `LaunchGrant`, `AgentTeamEvent` | a refused launch (`withLaunch`, `resolvers.mutation.session.ts`) |
- * | `launchGrants.consumeGrant` | `LaunchGrant` | session start (`startSession`) |
- * | `stopSignals.reconcileStopCoverage` | `TeamStopSignal`, `TeamStopCoverage` | session start; cast, retire and set reports-to (`createWithSlug`, `retireWorker`, `setWorkerReportsTo`, `resolvers.worker.ts`) |
- * | `generatedTickers.instantiateAgentTickerTemplates` | `Ticker`, `TickerSubscription` | cast; change of a worker's Agent (`changeWorkerAgent`) |
- * | `generatedTickers.endGeneratedTickersForWorker` | `Ticker`, `TickerSubscription`, `WorkerTickerExclusion` | retire; change of a worker's Agent |
- *
  * Importing this module registers them. `registerOwnerRootHooks` is exported for a test that cleared them.
  */
 import { registerOwnerRootRenamedHandler, registerUsersMergedHandler } from '../modules/auth/lib/hooks/ownerRoot.js';
