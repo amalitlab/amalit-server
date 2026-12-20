@@ -16,7 +16,7 @@
  */
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { AiServiceConfigNotFoundError } from '../../../../platform/lib/aiConfig.js';
-import { effectiveChatToolChoice, listChatAiConfigChoices } from '../../../../platform/lib/chatbotAiConfig.js';
+import { effectiveChatToolChoice, listChatAiConfigChoices } from '../../../../platform/lib/chatAiConfig.js';
 import { chatToolChoiceFor } from '../../../../platform/lib/llm/chatToolChoice.js';
 import { resolveChatHomeAgent } from '../../../../platform/lib/chatHomeAgent.js';
 import { managesApp } from '../../../../platform/lib/auth/appManagement.js';

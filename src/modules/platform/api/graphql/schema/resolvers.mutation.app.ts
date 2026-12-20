@@ -1546,6 +1546,8 @@ export const appMutations = {
           async (tx, txCtx) => joinApp(tx, {
             appId: resolvedAppId, userId: joiningUserId, closedToJoiner: await managesOnlyByPlatformRole(txCtx, { id: resolvedAppId, ...owner }),
           }),
+          // #6862: whatever the database defaults to, the join must see a membership that committed while it waited for the anchors.
+          { isolationLevel: 'ReadCommitted' },
         );
       } catch (e: unknown) {
         // Surface typed errors with their canonical messages (Constitution
