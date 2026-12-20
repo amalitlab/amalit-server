@@ -94,11 +94,28 @@ describe('#7474 where the anchor already holds, or an escape would move nothing:
 });
 
 describe('#7474 a type 6 name followed by `/>` opens a block: the start is raw in it', () => {
-  // `opensHtmlBlock` takes `<div/>` for a type 6 opener (CommonMark 4.6); a block head behind a list marker or an indent counts too (#7467 BLIND delta, P3).
+  // (`BLOCK6_LINE_CUT` needs a blank or `>` after a name; `/>` is `opensHtmlBlock`'s alone, pinned here through the whole pass.) `opensHtmlBlock` takes `<div/>` for a type 6 opener (CommonMark 4.6); a block head behind a list marker or an indent counts too (#7467 BLIND delta, P3).
   it.each([
     ['<!\n\n<div/><style>', '<!\n\n<div/>&lt;style>'],
     ['<!\n\n * <div/><style>', '<!\n\n * <div/>&lt;style>'],
     ['<!\n\n  <p/><style>', '<!\n\n  <p/>&lt;style>'],
+  ])('%j', (body, written) => {
+    expect(neutraliseBodyEnd(body)).toBe(written);
+    expect(losers(written)).toEqual([]);
+  });
+});
+
+describe('#7474 the guards of the new readings, each pinned by an exact output (#7523 LOCAL P3)', () => {
+  it.each([
+    // `type1Head` is for a type 1 name only: another name with a `<` in its attributes is escaped at the inner start, not at the tag.
+    ['<!\n\n<b x<title>', '<!\n\n<b x&lt;title>'],
+    ['<!\n\n<em x<style>', '<!\n\n<em x&lt;style>'],
+    // A backtick fence whose info string holds a backtick is no fence: the start is live.
+    ['<!\n\n```a`<style>', '<!\n\n```a`&lt;style>'],
+    ['<!\n\n``` a`b<style>', '<!\n\n``` a`b&lt;style>'],
+    // Without a bare `<!` the reading behind a blank line is the one main has: a start inside the line is escaped.
+    ['a\n\n#<a<style>', 'a\n\n#&lt;a&lt;style>'],
+    ['a\n\n[a]: <style>', 'a\n\n[a]: &lt;style>'],
   ])('%j', (body, written) => {
     expect(neutraliseBodyEnd(body)).toBe(written);
     expect(losers(written)).toEqual([]);

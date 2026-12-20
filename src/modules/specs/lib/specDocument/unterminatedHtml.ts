@@ -701,7 +701,7 @@ const matchesAt = (re: RegExp, text: string, at: number): boolean => {
 /** #5369 — a line that opens an HTML block of type 6 at column 0 in every reader (marked needs a space, not a tab, after the name). */
 const BLOCK6_LINE = new RegExp(`^<\\/?(?:${BLOCK6})(?: |>|\\/>|$)`, 'i');
 /** #7474 — the same for a line cut short at a raw-text start: the line's end is not there, so a name right before the start (`<div<style>`) opens no block. */
-const BLOCK6_LINE_CUT = new RegExp(`^<\\/?(?:${BLOCK6})(?: |>|\\/>)`, 'i');
+const BLOCK6_LINE_CUT = new RegExp(`^<\\/?(?:${BLOCK6})(?: |>)`, 'i');
 /** HTML block type 1: the elements whose block runs to a literal end tag. */
 const TYPE1_NAMES: ReadonlySet<string> = new Set(['script', 'style', 'textarea', 'pre']);
 const BLOCK_START = new RegExp(
