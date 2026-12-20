@@ -39,7 +39,7 @@ import { loadWorkerWorkStates, type WorkerWorkState } from './matcher.js';
 import { ALARM_HAS_RECORDED_END_SQL, alarmEpisodeKey, endedAlarmEpisodes, loadStallInputs, unreactedChildren } from './stall.js';
 import { SATURATION_EVENT_TYPE } from './saturation.js';
 import { WAKE_BUDGET_EVENT_TYPE } from '../../../platform/lib/agentTasks/events.js';
-import type { EffortLevel, WorkerRunRecord } from './runSettings.js';
+import type { EffortLevel, WorkerRunRecord } from '../../../platform/lib/agentTasks/runSettings.js';
 import { withSharedWorkerActivity } from '../../../platform/lib/workerActivity.js';
 
 export const ROSTER_STATES = [

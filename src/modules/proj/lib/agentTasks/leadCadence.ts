@@ -52,7 +52,7 @@
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
-import { darkAlarmChain } from './alarmChain.js';
+import { darkAlarmChain } from '../../../platform/lib/agentTasks/alarmChain.js';
 import { projNeeds } from '../../needs.js';
 import { LEAD_CADENCE_EVENT_TYPE } from '../../../platform/lib/agentTasks/events.js';
 import { leadWorkerIds } from './leads.js';

@@ -74,7 +74,8 @@ describe('hadron-server#2727: a deadlock in cleanDb\'s TRUNCATE transaction', ()
       cleanup.then(() => { settled = 'resolved'; }, (e) => { settled = e; });
       await vi.waitFor(async () => {
         const waiting = await db.$queryRawUnsafe<unknown[]>(
-          `SELECT 1 FROM pg_locks WHERE NOT granted AND mode = 'AccessExclusiveLock' AND relation = 'public.sign_ins'::regclass`,
+          `SELECT 1 FROM pg_locks WHERE NOT granted AND mode = 'AccessExclusiveLock' AND relation = 'public.sign_ins'::regclass
+           AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
         );
         expect(waiting).toHaveLength(1);
       }, { timeout: 10_000, interval: 10 });

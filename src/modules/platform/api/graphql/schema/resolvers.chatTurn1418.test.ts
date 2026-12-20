@@ -1681,7 +1681,11 @@ describe('#6395 welcome edge cases', () => {
         return respondCall('a late greeting');
       });
       const result = await welcome(chatId, 'superseded-6395');
-      expect(result).toEqual({ turnId: expect.any(String), state: 'FAILED', replayed: false, response: null, assistantMessageId: null, errorCode: 'WELCOME_SUPERSEDED' });
+      // #3951: a welcome sent no retrievalQuery, so its search did not run: zero hits.
+      expect(result).toEqual({
+        turnId: expect.any(String), state: 'FAILED', replayed: false, response: null, assistantMessageId: null, errorCode: 'WELCOME_SUPERSEDED',
+        retrieval: { hits: 0, degraded: null, reason: null },
+      });
       const stored = await db.chatTurn.findUniqueOrThrow({ where: { id: result.turnId } });
       expect(stored).toMatchObject({ state: 'FAILED', errorCode: 'WELCOME_SUPERSEDED', messageId: null });
       const messages = await messagesOf(chatId);
@@ -1690,7 +1694,7 @@ describe('#6395 welcome edge cases', () => {
       expect(await db.usageEvent.count({ where: { type: 'chat-turn', memoryId: chat.memoryId } })).toBe(1);
       expect(turnCalls).toHaveLength(1);
       const replay = await welcome(chatId, 'superseded-6395');
-      expect(replay).toEqual({ ...result, replayed: true });
+      expect(replay).toEqual({ ...result, replayed: true, retrieval: null }); // #3951: a replay reports no search
       expect(turnCalls).toHaveLength(1);
       expect(await messagesOf(chatId)).toHaveLength(1);
       expect(await db.usageEvent.count({ where: { type: 'chat-turn', memoryId: chat.memoryId } })).toBe(1);

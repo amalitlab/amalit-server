@@ -104,7 +104,7 @@ import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js'
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { requirePersonAsThemselves } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
-import { ensureProjectZero } from '../../../../proj/lib/agentTasks/projectZero.js';
+import { ensureProjectZero } from '../../../lib/projNeedsCalls.js';
 import { isId as isEntityId } from '../../../../../shared/lib/entityRef/shape.js';
 
 /**
