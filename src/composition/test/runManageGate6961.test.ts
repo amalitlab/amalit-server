@@ -7,6 +7,8 @@
  *
  * The same two people, signed in as themselves, keep every door. The gate's other doors answer a run as they answer any
  * non-manager: here, a plain contributor of the organization.
+ *
+ * The second block (#7361) adds a plain contributor's run, a role rule's ADMIN writer level, and a person with an App selected.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
@@ -121,7 +123,7 @@ describe('#6961: unchanged, and pinned', () => {
   });
 });
 
-describe('#7361: the cases #6961\'s pins left out', () => {
+describe('#7361: a contributor\'s run, the ADMIN writer level, and a selected App', () => {
   const definition = () => db.memory.findUniqueOrThrow({ where: { id: agentR.systemMemoryId } });
 
   // The default level refuses a plain contributor whoever they are, so ask at CONTRIBUTOR: there the person passes and
@@ -130,18 +132,25 @@ describe('#7361: the cases #6961\'s pins left out', () => {
     const row = await definition();
     await expect(requireMemoryManageAccess(direct(contributor), row, 'CONTRIBUTOR')).resolves.toBeUndefined();
     await expect(requireMemoryManageAccess(run(contributor), row, 'CONTRIBUTOR')).rejects.toThrow('Forbidden');
-    await expect(requireMemoryManageAccess(run(contributor), row)).rejects.toThrow('Forbidden');
-    expect(await vectorIndex(row.id, run(contributor))).toBeNull();
   });
 
-  it("an admin's run is outside a role rule's ADMIN writer level on the definition memory; the admin signed in is inside", async () => {
-    const config = await db.memoryConfig.upsert({
-      where: { memoryId: agentR.systemMemoryId }, update: {}, create: { id: generateId(), memoryId: agentR.systemMemoryId },
-    });
-    await db.nodeRoleRule.create({ data: { id: generateId(), configId: config.id, role: 'policy', writers: 'ADMIN' } });
-    const refusal = (ctx: Context) => roleWritersRefusal(db, ctx, agentR.systemMemoryId, { priorRole: null, nextRole: 'policy' });
-    expect(await refusal(direct(admin))).toBeNull();
-    expect(await refusal(run(admin))).toMatchObject({ extensions: { code: 'ROLE_WRITER_LEVEL_REQUIRED' } });
+  // Asks the role-rule decision itself (`roleWritersRefusal`, what the write doors and their previews consult), not a node
+  // write end to end. The ordinary memory is the control: there the same run is inside the level.
+  it("an admin's run is outside a role rule's ADMIN writer level on a definition memory, and inside it elsewhere", async () => {
+    const refusal = async (memoryId: string, ctx: Context) => {
+      const memoryConfig = await db.memoryConfig.upsert({ where: { memoryId }, update: {}, create: { id: generateId(), memoryId } });
+      await db.nodeRoleRule.upsert({
+        where: { configId_role: { configId: memoryConfig.id, role: 'policy' } },
+        update: {},
+        create: { id: generateId(), configId: memoryConfig.id, role: 'policy', writers: 'ADMIN' },
+      });
+      return roleWritersRefusal(db, ctx, memoryId, { priorRole: null, nextRole: 'policy' });
+    };
+    for (const [_name, memory, who] of cases()) {
+      expect(await refusal(memory(), direct(who()))).toBeNull();
+      expect(await refusal(memory(), run(who()))).toMatchObject({ extensions: { code: 'ROLE_WRITER_LEVEL_REQUIRED' } });
+    }
+    expect(await refusal(ordinary.id, run(admin))).toBeNull();
   });
 
   // A person with an App selected: a user id and an App, not a run. A selection is not a credential
@@ -156,6 +165,7 @@ describe('#7361: the cases #6961\'s pins left out', () => {
     const row = await definition();
     await expect(requireMemoryManageAccess(selected(admin), row)).resolves.toBeUndefined();
     await expect(requireMemoryManageAccess(selected(contributor), row)).rejects.toThrow('Forbidden');
+    await expect(requireMemoryManageAccess(selected(contributor), row, 'CONTRIBUTOR')).resolves.toBeUndefined();
     expect((await vectorIndex(row.id, selected(admin)))?.waiting).toBeGreaterThan(0);
     expect(await vectorIndex(row.id, selected(contributor))).toBeNull();
   });
