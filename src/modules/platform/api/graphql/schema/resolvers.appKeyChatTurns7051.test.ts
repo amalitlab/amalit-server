@@ -353,7 +353,7 @@ describe('#7051 pins the blind review asked for', () => {
     expect(after.users).toEqual({ [ann]: { industry: 'PRIVATE-FARMING-7051' } });
   });
 
-  it('a chat whose person changes between the admission and the write is refused, and nothing is written', async () => {
+  it.each([['sendChatMessage', send], ['processChatResponse', respond]] as const)('%s: a chat whose person changes between the admission and the write is refused, and nothing is written', async (_name, turn) => {
     const bob = (await db.user.create({ data: { githubId: 70516, githubUsername: 'bob-7051', roles: ['READER'] } })).id;
     await db.appMember.create({ data: { appId: app.id, userId: bob, role: 'member' } });
     // Retarget the chat as the write transaction opens: after the admission has read the person, before the recheck.
@@ -369,7 +369,7 @@ describe('#7051 pins the blind review asked for', () => {
         return typeof value === 'function' ? value.bind(target) : value;
       },
     });
-    expect((await refusal(send({ ...key, db: racing } as Context, sharedChat))).code).toBe('CHAT_AUTHORITY_SCOPE_CHANGED');
+    expect((await refusal(turn({ ...key, db: racing } as Context, sharedChat))).code).toBe('CHAT_AUTHORITY_SCOPE_CHANGED');
     expect(await messagesOf(sharedChat)).toEqual([]);
   });
 
@@ -378,6 +378,66 @@ describe('#7051 pins the blind review asked for', () => {
     const { code } = await refusal(M.runChatTurn({}, { chatId: sharedChat, userMessage: 'hi', clientKey: 'key-turn-7051' }, key));
     expect(code).toBe('CHAT_NOT_FOUND');
     expect(await writes()).toEqual(before);
+  });
+});
+
+describe('#7426 pins the #7206 seats deferred', () => {
+  const mkMemory = (data: Record<string, unknown>) => db.memory.create({ data: { id: generateId(), name: `m-${generateId().slice(-6)}`, urn: `org-7051:m-${generateId().slice(-8)}`, organizationId: org.id, ...data } as never });
+
+  it.each([
+    ['a request session', { requestSession: { sessionId: 'request-session-7426', refused: false } }],
+    ['a refused request session', { requestSession: { refused: true } }],
+  ])('%s: the key is FORBIDDEN for a shared chat and for an unknown id, and writes nothing', async (_name, extra) => {
+    const bound = keyOf(app.id, keyId, extra as Partial<Context>);
+    const before = await writes();
+    for (const chatId of [sharedChat, 'chats:20261217000000-nope-flow']) {
+      for (const call of [() => send(bound, chatId), () => respond(bound, chatId)]) {
+        expect((await refusal(call())).code).toBe('FORBIDDEN');
+      }
+    }
+    expect(await writes()).toEqual(before);
+  });
+
+  it('the row filter alone refuses a chat of another App of the same organization and a user-owned app-class memory', async () => {
+    const other = await createDbAppWithKey(db, 'sibling7426', org.id);
+    const siblingShared = await mkMemory({ class: 'app', appId: other.app.id });
+    // A user-owned memory has no organization (chk_memory_owner_xor).
+    const userOwned = await mkMemory({ class: 'app', appId: app.id, organizationId: null, ownerUserId: ann, urn: `ann-7051:m-${generateId().slice(-8)}` });
+    const tenant = { id: app.id, organizationId: org.id };
+    const planted = { sibling: await plantChat(siblingShared.id, 'sib'), userOwned: await plantChat(userOwned.id, 'own') };
+    for (const [name, chatId] of Object.entries(planted)) {
+      expect({ name, rows: await db.node.count({ where: appKeyChatLocFilter(chatId, tenant) }) }).toEqual({ name, rows: 0 });
+    }
+    expect(await db.node.count({ where: appKeyChatLocFilter(sharedChat, tenant) })).toBe(1); // control
+    // The same chats are unreachable through both turns.
+    for (const chatId of Object.values(planted)) {
+      for (const call of [() => send(key, chatId), () => respond(key, chatId)]) expect((await refusal(call())).code).toBe('CHAT_NOT_FOUND');
+    }
+  });
+
+  it('a chat stamped with a scope other than shared is CHAT_NOT_FOUND, and a chat with no scope (older than the stamp) is read by where it is kept', async () => {
+    const stamped = await plantChat(sharedHome, 'priv');
+    await db.node.updateMany({ where: { loc: stamped, memoryId: sharedHome }, data: { data: { scope: 'private', userId: ann, conversationName: 'flow', stageName: 'step' } as never } });
+    const before = await writes();
+    for (const call of [() => send(key, stamped), () => respond(key, stamped)]) expect((await refusal(call())).code).toBe('CHAT_NOT_FOUND');
+    expect(await writes()).toEqual(before);
+    const legacy = await db.node.findFirstOrThrow({ where: { loc: sharedChat, memoryId: sharedHome } });
+    const { scope: _scope, ...withoutScope } = legacy.data as Record<string, unknown>;
+    await db.node.update({ where: { id: legacy.id }, data: { data: withoutScope as never } });
+    await expect(admitAppKeyChatTurn(key, { id: legacy.id, memoryId: sharedHome })).resolves.toEqual({ appId: app.id, forUserId: ann });
+  });
+
+  it('the key\'s turn does not read a value in the person\'s own personal memory', async () => {
+    await db.node.update({ where: { loc_memoryId: { loc: 'prompts:step', memoryId: agent.systemMemoryId } }, data: { content: 'KEY TURN STAGE industry={{industry}};' } });
+    const personal = await mkMemory({ class: 'personal', userId: ann, appId: app.id, userMemoryOfAgentId: agent.id, createdBy: ann });
+    await db.node.create({ data: { id: generateId(), memoryId: personal.id, loc: 'data', name: 'data', nodeType: 'data', data: { industry: 'PERSONAL-MEMORY-7426', users: { [ann]: { industry: 'PERSONAL-MEMORY-7426' } } } as never } });
+    const sent = await send(key, sharedChat);
+    expect(sent.systemMessage).toContain('KEY TURN STAGE industry=;');
+    expect(JSON.stringify(sent)).not.toContain('PERSONAL-MEMORY-7426');
+    await respond(key, sharedChat, { message: 'ok', data: { industry: 'x', region: 'north' }, onTrack: true });
+    expect(JSON.stringify(await db.node.findMany({ where: { memoryId: sharedHome } }))).not.toContain('PERSONAL-MEMORY-7426');
+    // Control: the person's own value is where the template engine reads it for her (the host memory's `data`), not here.
+    expect(JSON.stringify(await db.node.findMany({ where: { memoryId: personal.id } }))).toContain('PERSONAL-MEMORY-7426');
   });
 });
 
@@ -408,8 +468,8 @@ describe('#7051 through the real request path (the key is resolved by the server
     const owner = await db.user.create({ data: { githubId: 70515, githubUsername: 'owner2-7051', handle: 'owner2-7051', roles: ['READER'] } });
     await db.agent.update({ where: { id: agent.id }, data: { visibility: 'PUBLIC' } }); // a person's own App may install it
     const mine = await M.createApp({}, { agentRef: agent.id, name: 'solo2' }, asUser(owner.id));
-    const solo = await createDbAppWithKey(db, 'solo2key', org.id);
-    await db.appKey.update({ where: { id: solo.appKey.id }, data: { appId: mine.id } });
+    // #7426: the key is minted by its owner through createAppKey, not by repointing an organization App's key.
+    const solo = { rawKey: (await M.createAppKey({}, { appRef: mine.id, label: 'solo2' }, asUser(owner.id))).rawKey as string };
     // Control: the key is live and carries its owner's rights, so it starts a chat of its own App for them.
     const own = await ask(`mutation { startChat(agentRef: "${agent.id}", userId: "${owner.id}", scope: shared, conversationName: "flow") { chatId } }`, solo.rawKey);
     expect(own.errors).toBeUndefined();
