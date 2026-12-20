@@ -644,7 +644,7 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // PASSKEY_CONFIRMATION_UNAVAILABLE with `extensions.reason` from the closed set IMPERSONATION, RUN, WORKER_SESSION, APP_KEY (one reason, judged in
 // that order, so a run of an App is RUN). The message is fixed and names no reason. Over MCP the coded refusal text prints `reason: <value>` after
 // the code. A person acting as themselves (REQUIRED with a request), a person with no passkey (REGISTRATION_REQUIRED), the cooling-off answer,
-// a caller with no user id, and both switches off are unchanged. `createUserApiKey` still refuses an impersonated session FORBIDDEN, before the gate.
+// a caller with no user id and none of the four kinds (it keeps REQUIRED with no request; a run or an App key with no user id is one of the four), and both switches off are unchanged. `createUserApiKey` still refuses an impersonated session FORBIDDEN, before the gate.
 // No migration, no SDL shape change (descriptions only).
 export const HADRON_SERVER_VERSION = '0.108.0';
 

@@ -25,7 +25,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import { getProjectBaseUrl } from '../../../../shared/lib/baseUrl.js';
-import { notPersonShape, requirePersonAsThemselves, type PersonGateContext } from '../auth/personAsThemselves.js';
+import { notPersonShape, type PersonGateContext } from '../auth/personAsThemselves.js';
 import { signingSurfacePolicy } from '../signing/surface.js';
 import { passkeyRpId } from '../signing/config.js';
 import type { VerifiedAssertion } from '../passkeys/ceremony.js';
@@ -146,7 +146,9 @@ export async function confirmActOrStage(
   const shape = await notPersonShape({ ...ctx, db: tx } as unknown as PersonGateContext);
   if (shape) throw confirmationUnavailable(shape);
   if (ctx.appKeyId || ctx.appId) throw confirmationUnavailable('APP_KEY');
-  const requester = await requirePersonAsThemselves({ ...ctx, db: tx } as unknown as PersonGateContext, () => confirmationRequired());
+  // Past the person shapes, a caller with no user id is the one that keeps today's refusal: REQUIRED, with no request.
+  const requester = ctx.userId;
+  if (!requester) throw confirmationRequired();
   // A live passkey is usable unless its first-passkey window is still open: the completion's own test, on the same
   // clock. With none usable, refuse here with nothing staged and say when the earliest window ends (#7225 BLIND P2-1).
   const [{ n, usable, ends }] = await tx.$queryRaw<Array<{ n: bigint; usable: bigint; ends: Date | null }>>`

@@ -15,5 +15,6 @@ describe('#7269 the MCP form of PASSKEY_CONFIRMATION_UNAVAILABLE', () => {
     expect(lines[0]).toMatch(/^\[passkey_confirmation_unavailable\] /);
     expect(lines.slice(1)).toEqual([`reason: ${reason}`]);
     expect(lines[0]).not.toContain(reason);
+    expect(lines[0]).toBe('[passkey_confirmation_unavailable] This act needs your passkey confirmation, which this kind of caller cannot give.');
   });
 });
