@@ -644,7 +644,10 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // an ask for instructions (`isRunnable: true`, or a role in an instruction family: every type but chat-message), the memory-class SYSTEM default, access, deleted rows and
 // comments. `findObjects` applies no node-type default (it is scoped by `objectType`), so it now also returns `system` and `chat-message` objects. The task matcher names no
 // node type. No migration.
-export const HADRON_SERVER_VERSION = '0.108.0';
+// 0.111.0 — ADDITIVE (GraphQL) (#7322, cor:api:120:02): `sessionsPage` and `usageEventsPage` take `sort`, with the enums, rules and
+// field sets of `sessions` and `usageEvents` (#603). Left out, null or empty keeps newest first; `total`, `hasMore`, the filters and
+// the read gates are unchanged. No migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.111.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
