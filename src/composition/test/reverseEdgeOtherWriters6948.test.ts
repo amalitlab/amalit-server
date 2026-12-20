@@ -456,6 +456,7 @@ describe('#7327 the per-link read gates decide where the memory pre-filter admit
   // that memory, so only the per-link check keeps its link out: it must be neither named nor counted.
   let appId: string;
   let heldLoc: string;
+  let heldMemoryId: string;
   const selected = async (): Promise<Context> => ({ ...(await ownerCtx()), appId, clientId: `app:${appId}` });
   const mcpSelected = () => createTestableMcpServer({ userId: ownerId, roles: ['READER'], appId, clientId: `app:${appId}` } as never);
   async function readableReverseLinks(n: number) {
@@ -476,6 +477,7 @@ describe('#7327 the per-link read gates decide where the memory pre-filter admit
       appId: other.id, userMemoryOfAgentId: agent.id,
     } as never });
     heldLoc = '0-held';
+    heldMemoryId = held.id;
     // The link a→b in that memory is the reverse of the new link b→a the call makes.
     await db.edge.create({ data: { id: generateId(), memoryId: held.id, sourceId: aId, targetId: bId, loc: heldLoc, name: 'r' } });
   });
@@ -483,7 +485,7 @@ describe('#7327 the per-link read gates decide where the memory pre-filter admit
   it('1 the premise: the memory pre-filter admits that memory while the per-link gates refuse it', async () => {
     const { getAccessibleMemoryIds } = await import('../../modules/core/api/graphql/schema/resolvers.helpers.js');
     const { canReadMemory, EXPLICIT_REF } = await import('../../modules/core/mcp/access-control.js');
-    const heldId = (await db.edge.findFirstOrThrow({ where: { loc: heldLoc } })).memoryId;
+    const heldId = heldMemoryId;
     expect(await getAccessibleMemoryIds(await selected())).toContain(heldId);
     expect(await canReadMemory(db as never, { userId: ownerId, roles: ['READER'], appId, clientId: `app:${appId}` } as never, heldId, EXPLICIT_REF)).toBe(false);
   });
