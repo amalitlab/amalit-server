@@ -19,11 +19,11 @@
  * registered LAST has run, a mirror handler would have made that read. Two things are watched that way. The first is
  * a node id nobody else knows, announced by this file: is any mirror handler registered? The second is a node the real
  * `createNode` resolver wrote: did the write reach the mirror, through a registered handler or by a direct path that
- * reads the node by one turn of the event loop after the last handler has run? Two direct paths are not covered. One
- * that first waits on I/O or a timer could read later. One that calls `writeNodeToGit` with a node it already holds
- * reads nothing, so this file would not see it. The last test is the control of the sign itself: with the subscriber
- * started, the read is seen. If the mirror ever stops beginning with that read, the control fails and says the probe
- * needs another sign.
+ * reads the node at the latest in the one turn of the event loop that follows the last handler? Two direct paths are
+ * not covered. One that first waits on I/O or a timer could read later. One that calls `writeNodeToGit` with a node
+ * it already holds reads nothing, so this file would not see it. The last test is the control of the sign itself:
+ * with the subscriber started, the read is seen. If the mirror ever stops beginning with that read, the control fails
+ * and says the probe needs another sign.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
@@ -113,8 +113,9 @@ describe('#6892: a test registers no Git mirror subscriber', () => {
       // The write publishes the event and it is dispatched in this process: the absence of the mirror is not an
       // absence of events. Once this last handler has run, a mirror handler would have read the node.
       expect(await announced).toMatchObject({ nodeId: node.id, memoryId: graph.id });
-      // One more turn of the event loop, for a mirror reached by a direct path that reads the node by then. Not
-      // covered here: a path that first waits on I/O or a timer (it could read later) and one that reads nothing.
+      // One more turn of the event loop, for a mirror reached by a direct path: its read of the node, if it makes one
+      // in that turn or earlier, is seen below. Not covered here: a path that first waits on I/O or a timer (it could
+      // read later) and one that reads nothing.
       await new Promise((resolve) => setImmediate(resolve));
       expect(reads.mock.calls.filter(([args]) => isMirrorReadOf(node.id, args))).toEqual([]);
     } finally {

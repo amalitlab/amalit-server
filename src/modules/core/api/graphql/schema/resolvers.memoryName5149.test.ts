@@ -5,9 +5,7 @@
  * #5203 S3: a name that yields no slug is no longer refused; it creates under a fallback base (cor:urn:010:01, "the
  * derivation must never refuse the entity's creation"). The name is judged before the slug is derived.
  */
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { isValidSlug, parseUrn } from '../../../../../shared/lib/urn.js';
@@ -16,14 +14,9 @@ import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-let graphsPath: string;
-vi.mock('../../../../../shared/config.js', async (original) => ({
-  ...await original<typeof import('../../../../../shared/config.js')>(),
-  get GRAPHS_PATH() { return graphsPath; },
-}));
-beforeAll(() => { graphsPath = mkdtempSync(join(process.env.GRAPHS_PATH!, 'memname5149-')); });
-beforeEach(() => { rmSync(graphsPath, { recursive: true, force: true }); mkdirSync(graphsPath); });
-afterAll(() => rmSync(graphsPath, { recursive: true, force: true }));
+// #7120: nothing here writes under GRAPHS_PATH. A memory create projects no root node since #3952, and the Git
+// mirror is not subscribed in tests (#6892), so the private graph root this file kept (#2796) and its file counts
+// are gone; a probe of every test here saw no read of GRAPHS_PATH and no entry under the root.
 afterEach(() => vi.restoreAllMocks());
 
 const M = resolvers.Mutation as any;
@@ -84,7 +77,7 @@ const refused: [string, string][] = [
 for (const [door, create] of doors) {
   describe(`#5149 ${door}`, () => {
     for (const [label, name, slug] of admitted) {
-      it(`creates a memory named with ${label}, keeping the name, with a valid slug and no node or file`, async () => {
+      it(`creates a memory named with ${label}, keeping the name, with a valid slug and no node`, async () => {
         const { id } = await create(name);
         const row = await db.memory.findUniqueOrThrow({ where: { id } });
         expect(row.name).toBe(name);
@@ -95,7 +88,6 @@ for (const [door, create] of doors) {
         // #5197 blind F6: the URN the door stored parses back as a memory URN.
         expect(parseUrn(`hrn:mem:${row.urn}`)).toBeTruthy();
         expect(await db.node.count({ where: { memoryId: id } })).toBe(0);
-        expect(readdirSync(graphsPath, { recursive: true })).toEqual([]);
       });
     }
     for (const [label, name] of noSlug) {
