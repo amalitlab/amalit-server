@@ -12,17 +12,13 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node, rig } from '../../../../platform/lib/grants/branchReadFixtures5982.js';
-import { DB_NOW, dbNowPlus, raw, insertGrantUnguarded, type World } from '../../../../platform/lib/grants/grantFixtures3668.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
+import { db } from '../../shared/integrations/db/client.js';
+import { generateId } from '../../shared/lib/id.js';
+import { emitNodeUrnV2 } from '../../shared/lib/urnEmit.js';
+import { typeDefs } from '../api/graphql/schema/typeDefs.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node, rig } from '../../modules/platform/lib/grants/branchReadFixtures5982.js';
+import { DB_NOW, dbNowPlus, raw, insertGrantUnguarded, type World } from '../../modules/platform/lib/grants/grantFixtures3668.js';
 vi.setConfig({ testTimeout: 60_000 });
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
