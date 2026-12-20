@@ -13,7 +13,10 @@
  *      PUBLIC one with no grant row (SUBSCRIBABLE);
  *   4. a position conflict on a never-licensed own-org Agent: refused, no import and no grant row;
  *   5. the grant the publish writes is judged again: when the written row is not active, the publish refuses and the
- *      row rolls back with it.
+ *      row rolls back with it;
+ *   6. (#7464) the answers the first four left unpinned: a deleted imported Agent with an active grant is refused (read GONE by the licence judgement, FORBIDDEN by the fence),
+ *      a foreign non-PUBLIC Agent with an active grant publishes (LICENSED), and an org member who is not an ADMIN or
+ *      OWNER is refused by the definition gate before any grant is written.
  * The refusal code stays `MissingGrantError` throughout (the portal shows the server's text for that code only).
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -25,6 +28,8 @@ import { formatGraphQLError } from '../../../core/api/graphql/formatError.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { MissingGrantError, PositionConflictError, publishAgentImport } from './publishAgentImport.js';
+import { classifyOrgAgentLicense } from '../../lib/auth/orgAgentInstallLicense.js';
+import { requireAgentDefinitionAccess } from '../../lib/auth/agentDefinitionAccess.js';
 
 const SUBSCRIBE = /Subscribe to it first/;
 
@@ -78,7 +83,7 @@ describe('#6970 1: a never-licensed own-org Agent', () => {
     if (res.body.kind !== 'single') throw new Error('unexpected incremental response');
     expect(res.body.singleResult.errors).toBeUndefined();
     expect(res.body.singleResult.data).toEqual({ publishAgentImport: { parentAgentId: parentId, importedAgentId: ownId } });
-    expect(await grantOf(org.id, ownId)).toMatchObject({ revokedAt: null });
+    expect(await grantOf(org.id, ownId)).toMatchObject({ revokedAt: null, createdBy: admin });
   });
 
   it('an already active own-org grant is used as it is (no second row, not rewritten)', async () => {
@@ -160,8 +165,8 @@ describe('#6970 5: the provisioned grant is judged again after the write', () =>
   const FN = 'test_grant_revoked_on_insert_6970';
   const TRIGGER = 'test_grant_revoked_on_insert_6970';
   afterEach(async () => {
-    // Drop the function too, not only the trigger: a function left in public fails guardSearchPath5096 later on this
-    // worker's database (train 156, chat #192927).
+    // Drop the function too, not only the trigger: a function left in `public` fails guardSearchPath5096 later on this
+    // worker's database.
     await db.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${TRIGGER} ON agent_org_grants`);
     await db.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${FN}()`);
   });
@@ -173,6 +178,58 @@ describe('#6970 5: the provisioned grant is judged again after the write', () =>
     await db.$executeRawUnsafe(`CREATE TRIGGER ${TRIGGER} BEFORE INSERT ON agent_org_grants FOR EACH ROW EXECUTE FUNCTION ${FN}()`);
     const refusal = await publishAgentImport(db, { parentAgentId: parentId, importedAgentId: ownId, position: 1, actorId: admin }).catch((e: unknown) => e);
     expect(refusal).toBeInstanceOf(MissingGrantError);
+    // The inactive text says the refusal came from the judgement after the write, not from the one before it.
+    expect((refusal as Error).message).toMatch(/inactive/);
+    expect(await grantOf(org.id, ownId)).toBeNull();
+    expect(await db.agentImport.count()).toBe(0);
+  });
+});
+
+describe('#7464 6: licence answers the first four left unpinned', () => {
+  it('a deleted imported Agent with an active grant is refused, and no import is written', async () => {
+    const gone = await agent(org, 'gone');
+    await createDbAgentOrgGrant(db, org.id, gone);
+    await db.agent.update({ where: { id: gone }, data: { deletedAt: new Date() } });
+    // The licence judgement reads it as GONE (the grant row alone no longer lets it through) ...
+    expect(await classifyOrgAgentLicense(db, org.id, gone)).toBe('GONE');
+    // ... and the publish refuses it: the transaction's liveness fence on the imported Agent answers first (FORBIDDEN), so
+    // a deleted Agent never reaches MissingGrantError through this operation. Either refusal keeps the same outcome.
+    const refusal = await publishAgentImport(db, { parentAgentId: parentId, importedAgentId: gone, position: 1, actorId: admin }).catch((e: unknown) => e);
+    expect(refusal).toBeInstanceOf(Error);
+    expect((refusal as { extensions?: { code?: string } }).extensions?.code).toBe('FORBIDDEN');
+    expect(await db.agentImport.count()).toBe(0);
+  });
+
+  it('another organization\'s non-PUBLIC Agent with an active grant still publishes (LICENSED)', async () => {
+    const foreign = await agent(other, 'licensed-private');
+    await createDbAgentOrgGrant(db, org.id, foreign);
+    await expect(publishAgentImport(db, { parentAgentId: parentId, importedAgentId: foreign, position: 1, actorId: admin })).resolves.toMatchObject({ importedAgentId: foreign });
+  });
+});
+
+describe('#7464 4: an org member who is not an ADMIN or OWNER', () => {
+  it('is refused by the definition gate itself when publishing an import of an own never-licensed Agent, and no grant row is written', async () => {
+    const n = generateId().slice(-8);
+    const member = (await db.user.create({ data: { id: generateId(), name: 'member', handle: `member-6970-${n}`, roles: ['READER'] } })).id;
+    await db.orgMember.create({ data: { organizationId: org.id, userId: member, role: 'CONTRIBUTOR' } });
+    const ctx = { db, userId: member, roles: ['READER'] } as Context;
+    // The gate's own answer for this caller on the parent: the publish must give exactly it, not a refusal of its own.
+    const parent = await db.agent.findUniqueOrThrow({ where: { id: parentId } });
+    const gate = await requireAgentDefinitionAccess(ctx, parent).then(() => null, (e: unknown) => e as { message: string; extensions?: { code?: string } });
+    expect(gate?.extensions?.code).toBeDefined();
+
+    const graphql = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
+    const res = await graphql.executeOperation(
+      {
+        query: 'mutation($p: ID!, $r: ID!) { publishAgentImport(parentAgentRef: $p, importedAgentRef: $r, position: 1) { parentAgentId } }',
+        variables: { p: `hrn:agent:${org.urn}:parent`, r: `hrn:agent:${org.urn}:child` },
+      },
+      { contextValue: ctx },
+    );
+    if (res.body.kind !== 'single') throw new Error('unexpected incremental response');
+    expect(res.body.singleResult.data?.publishAgentImport ?? null).toBeNull();
+    expect(res.body.singleResult.errors?.[0]?.extensions?.code).toBe(gate?.extensions?.code);
+    expect(res.body.singleResult.errors?.[0]?.message).toBe(gate?.message);
     expect(await grantOf(org.id, ownId)).toBeNull();
     expect(await db.agentImport.count()).toBe(0);
   });
