@@ -526,7 +526,7 @@ describe('#6866 the check counts table access across modules', () => {
       writes: ['AgentTask', 'Node', 'User'],
       rawSql: false,
     });
-    expect(of('(db.node as any).update({}); (db.user satisfies object).create({}); (<any>db.app).findMany({});')).toEqual({ reads: [], writes: ['Node', 'User'], rawSql: false });
+    expect(of('(db.node as any).update({}); (db.user satisfies object).create({}); (<any>db.app).findMany({});')).toEqual({ reads: ['App'], writes: ['Node', 'User'], rawSql: false });
     expect(of("db['node'].update({}); db['user']!.create({});")).toEqual({ reads: [], writes: [], rawSql: false });
   });
 
