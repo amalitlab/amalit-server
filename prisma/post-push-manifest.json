@@ -526,6 +526,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_host_key_uses_actions",
+      "kind": "check-constraint",
+      "file": "host-operation-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_host_key_uses_shape",
       "kind": "check-constraint",
       "file": "host-operation-invariants.sql",
@@ -2111,6 +2117,12 @@
     },
     {
       "name": "host_key_use_append_only",
+      "kind": "function",
+      "file": "host-operation-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "host_key_use_list_ok",
       "kind": "function",
       "file": "host-operation-invariants.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."

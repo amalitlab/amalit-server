@@ -187,7 +187,7 @@ ALTER TABLE host_key_uses ADD CONSTRAINT chk_host_key_uses_shape CHECK (
 -- only beside an action that names one. A row with no list (written before #6234, or outside a GraphQL request) reads as
 -- its one `action` and its one `operation_id`.
 CREATE OR REPLACE FUNCTION host_key_use_list_ok(list text[], head text) RETURNS boolean
-LANGUAGE sql IMMUTABLE AS $$
+LANGUAGE sql IMMUTABLE SET search_path = public, pg_temp AS $$
   SELECT array_ndims(list) = 1 AND cardinality(list) >= 1 AND list[1] IS NOT DISTINCT FROM head
     AND array_position(list, NULL) IS NULL
     AND (SELECT count(*) = count(DISTINCT x) FROM unnest(list) AS x)
