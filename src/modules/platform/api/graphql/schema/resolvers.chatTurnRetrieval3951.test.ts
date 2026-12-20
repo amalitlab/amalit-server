@@ -109,8 +109,14 @@ async function homeOf(chatId: string) {
   return { memoryId: root.memoryId, rootLoc: root.loc, rootId: root.id };
 }
 
-async function addNode(memoryId: string, loc: string, content: string | null, data?: unknown) {
-  return db.node.create({ data: { id: generateId(), memoryId, loc, name: loc.split(':').pop()!, nodeType: 'info', content, data: (data ?? null) as never } });
+/**
+ * A node as the platform writes it: a chat message (any loc with `:messages:`) is a `record` node, as `sendChatMessage`
+ * and `processChatResponse` store it; anything else is `info` unless a type is named. Real types matter since #5452 made
+ * node search's default `info` only (train 162 sent #7373 back on fixtures that were all `info`).
+ */
+async function addNode(memoryId: string, loc: string, content: string | null, data?: unknown, nodeType?: string) {
+  const type = nodeType ?? (loc.includes(':messages:') ? 'record' : 'info');
+  return db.node.create({ data: { id: generateId(), memoryId, loc, name: loc.split(':').pop()!, nodeType: type, content, data: (data ?? null) as never } });
 }
 
 async function orgKnowledge(orgId: string, slug: string) {
@@ -719,5 +725,29 @@ describe('#3951 blind delta F4 on #7373: a hit from an encrypted memory whose ke
     expect(await db.node.count({ where: { memoryId: home.memoryId, loc: { startsWith: `${home.rootLoc}:messages:` } } })).toBe(messagesBefore);
     // A query that hits nothing in it runs as before.
     expect((await turn(alice.id, chatId, 'nothing-matches-qqq', 'k-e2')).state).toBe('APPLIED');
+  });
+});
+
+describe('#3951 retrieval names its node types: it does not depend on node search\'s default (Bennett, team chat #193524)', () => {
+  it('record, abstract and free-form nodes are hits; system and chat-message nodes and comments are not', async () => {
+    fakeTurn();
+    const chatId = await startChat(alice.id);
+    const home = await homeOf(chatId);
+    const otherChat = await startChat(carol.id);
+    const other = await homeOf(otherChat);
+    await addNode(home.memoryId, `${other.rootLoc}:messages:100-user`, 'ibex in a record message');
+    await addNode(home.memoryId, `${other.rootLoc}:summary`, 'ibex in a chat summary', undefined, 'abstract');
+    await addNode(home.memoryId, 'tasks:one', 'ibex in a free-form task node', undefined, 'task');
+    await addNode(home.memoryId, 'notes:info', 'ibex in an info note');
+    await addNode(home.memoryId, 'sys:x', 'ibex in a system node', undefined, 'system');
+    await addNode(home.memoryId, 'legacy:msg', 'ibex in a chat-message node', undefined, 'chat-message');
+    await addNode(home.memoryId, 'notes:info:c1', 'ibex in a comment', undefined, 'comment');
+    const out = await turn(alice.id, chatId, 'ibex', 'k-t0');
+    const ctx = context();
+    for (const t of ['a record message', 'a chat summary', 'a free-form task node', 'an info note']) expect(ctx, t).toContain(`ibex in ${t}`);
+    for (const t of ['a system node', 'a chat-message node', 'a comment']) expect(ctx, t).not.toContain(`ibex in ${t}`);
+    expect(out.retrieval.hits).toBe(4);
+    // The search names its exclusions itself rather than reading node search's default.
+    expect(lastSearchArgs.excludeNodeTypes).toEqual(['system', 'chat-message']);
   });
 });
