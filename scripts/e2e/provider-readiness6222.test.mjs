@@ -1,12 +1,22 @@
 // #6222/#6223: Node-only guard for the disposable provider's readiness contract.
 // This deliberately reads only the two services and their nested mappings; it does not replace a Compose stack walk.
 import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import net from 'node:net';
 import { after, test } from 'node:test';
 import { createProviderMock } from './provider-mock.mjs';
 
 const source = readFileSync(new URL('./compose.yaml', import.meta.url), 'utf8');
 
+// A port nothing listens on: the healthcheck is run against it to prove that an unreachable provider reads unhealthy.
+const closed = net.createServer();
+await new Promise(resolve => closed.listen(0, '127.0.0.1', resolve));
+const closedPort = closed.address().port;
+await new Promise(resolve => closed.close(resolve));
+
+// Reads only the named mappings by indentation. Kept dependency-free on purpose: the node-regressions lane runs without
+// an install (.github/workflows/test.yml), so `yaml` is not importable there (#6554). Lines are split on CRLF or LF.
 function block(text, indentation, name) {
   const lines = text.split(/\r?\n/);
   const prefix = ' '.repeat(indentation);
@@ -21,49 +31,121 @@ function block(text, indentation, name) {
   return matches[0];
 }
 
+function keys(mapping, indentation, key) {
+  return [...mapping.matchAll(new RegExp(`^${' '.repeat(indentation)}${key}:\\s*(.*?)\\s*$`, 'gm'))].map(m => m[1]);
+}
+
+function providerHealthcheck(services) {
+  const health = block(block(services, 2, 'provider-mock'), 4, 'healthcheck');
+  // Compose reads `disable: true` as no healthcheck at all; only an absent or false `disable` keeps it.
+  for (const disable of keys(health, 6, 'disable')) assert.equal(disable, 'false', 'provider healthcheck must not disable itself');
+  const tests = keys(health, 6, 'test');
+  assert.equal(tests.length, 1, 'provider healthcheck must have one test');
+  return tests[0];
+}
+
 function checkDependency(text) {
   const services = block(text, 0, 'services');
-  const app = block(services, 2, 'app');
-  const dependencies = block(app, 4, 'depends_on');
-  const provider = block(dependencies, 6, 'provider-mock');
-  const conditions = [...provider.matchAll(/^        condition:\s*(\S+)\s*$/gm)];
+  const provider = block(block(block(services, 2, 'app'), 4, 'depends_on'), 6, 'provider-mock');
+  const conditions = keys(provider, 8, 'condition');
   assert.equal(conditions.length, 1, 'provider-mock dependency must have one condition');
-  assert.equal(conditions[0][1], 'service_healthy');
-  const mock = block(services, 2, 'provider-mock');
-  assert.match(block(mock, 4, 'healthcheck'), /^      test:\s*\S/m, 'provider healthcheck must have a test');
+  assert.equal(conditions[0], 'service_healthy', 'provider-mock dependency must be service_healthy');
+  // Compose's default is required: true; `required: false` lets the app start without the provider.
+  for (const required of keys(provider, 8, 'required')) assert.equal(required, 'true', 'provider-mock dependency must be required');
+  assert.match(providerHealthcheck(services), /\S/, 'provider healthcheck must have a test');
+}
+
+// The test as `[CMD-SHELL, "<command>"]`; the command's YAML double-quoted escapes (\" and \\) read the same as JSON's.
+function healthcheckCommand(text) {
+  const test = providerHealthcheck(block(text, 0, 'services'));
+  const shell = test.match(/^\[\s*CMD-SHELL\s*,\s*("(?:[^"\\]|\\.)*")\s*\]$/);
+  assert.ok(shell, 'provider healthcheck must be one CMD-SHELL command');
+  return JSON.parse(shell[1]);
 }
 
 function checkReadinessProbe(text) {
-  const mock = block(block(text, 0, 'services'), 2, 'provider-mock');
-  const health = block(mock, 4, 'healthcheck');
-  const tests = [...health.matchAll(/^      test:\s*(.+)$/gm)];
-  assert.equal(tests.length, 1, 'provider healthcheck must have one test');
-  assert.match(tests[0][1], /fetch\('http:\/\/127\.0\.0\.1:8080\/__test\/ready'\)/);
-  assert.match(tests[0][1], /r\.status\s*===\s*200\s*\?\s*0\s*:\s*1/);
+  const command = healthcheckCommand(text);
+  assert.match(command, /fetch\('http:\/\/127\.0\.0\.1:8080\/__test\/ready'\)/, 'provider healthcheck must probe the dedicated readiness route /__test/ready');
+  assert.match(command, /r\.status\s*===\s*200\s*\?\s*0\s*:\s*1/, 'provider healthcheck must pass only on 200');
+  // Run it, as Docker does (`sh -c`), against the closed port: a catch that exits 0 or an appended `|| true` exits 0 here.
+  const run = spawnSync('sh', ['-c', probeAt(command, closedPort)], { encoding: 'utf8', timeout: 20_000 });
+  assert.equal(run.error, undefined, `provider healthcheck could not be run: ${run.error?.message}`);
+  assert.notEqual(run.status, 0, 'provider healthcheck must fail when the provider is unreachable');
+}
+
+function probeAt(command, port) {
+  assert.ok(command.includes('127.0.0.1:8080'), 'provider healthcheck must probe 127.0.0.1:8080');
+  return command.replaceAll('127.0.0.1:8080', `127.0.0.1:${port}`);
 }
 
 test('app requires provider-mock health and mock has a healthcheck', () => {
   checkDependency(source);
   const dependency = '      provider-mock:\n        condition: service_healthy\n';
-  assert.ok(source.includes(dependency), 'fixture mutation must apply');
-  assert.throws(() => checkDependency(source.replace(dependency, '')), /provider-mock/);
-  assert.throws(() => checkDependency(source.replace(dependency, dependency.replace('service_healthy', 'service_started'))), /service_healthy/);
-  const noHealthcheck = source.replace('    healthcheck:\n      test: [CMD-SHELL, "node -e', '    not_healthcheck:\n      test: [CMD-SHELL, "node -e');
-  assert.notEqual(noHealthcheck, source, 'healthcheck mutation must apply');
+  assert.throws(() => checkDependency(mutate(source, dependency, '')), /provider-mock/);
+  assert.throws(() => checkDependency(mutate(source, dependency, dependency.replace('service_healthy', 'service_started'))), /service_healthy/);
+  const noHealthcheck = mutate(source, '    healthcheck:\n      test: [CMD-SHELL, "node -e', '    not_healthcheck:\n      test: [CMD-SHELL, "node -e');
   assert.throws(() => checkDependency(noHealthcheck), /healthcheck/);
 });
 
 test('provider healthcheck requires the dedicated 200 readiness route', () => {
   checkReadinessProbe(source);
-  const oldProbe = source.replace('/__test/ready', '/__test/status').replace('r.status === 200', 'r.status === 404');
-  assert.notEqual(oldProbe, source, 'probe mutation must apply');
-  assert.throws(() => checkReadinessProbe(oldProbe));
+});
+
+// #6554: the four false-healthy mutations of the #6541 review (F1, F2) and the blind review's CRLF and matcher notes.
+// Each mutation applies to the real Compose file, or the test fails, so a reformatted file cannot pass by matching nothing.
+function mutate(text, from, to) {
+  const crlf = text.includes('\r\n');
+  const lf = text.replace(/\r\n/g, '\n');
+  assert.ok(lf.includes(from), `fixture mutation must apply: ${JSON.stringify(from)}`);
+  const mutated = lf.replace(from, to);
+  return crlf ? mutated.replace(/\n/g, '\r\n') : mutated;
+}
+const catchLine = ".catch(() => process.exit(1))";
+const dependencyLine = '      provider-mock:\n        condition: service_healthy\n';
+const healthcheckLine = '    healthcheck:\n      test: [CMD-SHELL, "node -e';
+const mutations = {
+  'a catch that exits 0': [catchLine, '.catch(() => process.exit(0))', checkReadinessProbe, /unreachable/],
+  'an appended || true': [`${catchLine}\\""]`, `${catchLine}\\" || true"]`, checkReadinessProbe, /unreachable/],
+  'an optional provider dependency': [dependencyLine, `${dependencyLine}        required: false\n`, checkDependency, /required/],
+  'a disabled healthcheck': [healthcheckLine, healthcheckLine.replace('    healthcheck:\n', '    healthcheck:\n      disable: true\n'), checkDependency, /disable/],
+};
+
+for (const [name, [from, to, check, failure]] of Object.entries(mutations)) {
+  test(`#6554: ${name} is rejected`, () => {
+    assert.throws(() => check(mutate(source, from, to)), failure);
+  });
+  test(`#6554: ${name} is rejected on CRLF input`, () => {
+    const mutated = mutate(source.replace(/\r?\n/g, '\r\n'), from, to);
+    assert.ok(!/[^\r]\n/.test(mutated), 'the mutated fixture must stay CRLF');
+    assert.throws(() => check(mutated), failure);
+  });
+}
+
+test('#6554: the real Compose file passes on CRLF input', () => {
+  const crlf = source.replace(/\r?\n/g, '\r\n');
+  checkDependency(crlf);
+  checkReadinessProbe(crlf);
+});
+
+test('#6554: the old probe fails for naming the wrong route', () => {
+  const oldProbe = mutate(source, '/__test/ready', '/__test/status').replace('r.status === 200', 'r.status === 404');
+  assert.throws(() => checkReadinessProbe(oldProbe), /readiness route/);
 });
 
 const server = createProviderMock();
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 after(() => new Promise(resolve => server.close(resolve)));
 const base = `http://127.0.0.1:${server.address().port}`;
+
+test('#6554: the real healthcheck passes against a ready mock', async () => {
+  const command = healthcheckCommand(source);
+  const status = await new Promise((resolve, reject) => {
+    const child = spawn('sh', ['-c', probeAt(command, server.address().port)], { stdio: 'ignore' });
+    child.once('error', reject);
+    child.once('exit', resolve);
+  });
+  assert.equal(status, 0);
+});
 
 test('readiness is an explicit GET 200 and unknown routes remain 404', async () => {
   assert.equal((await fetch(`${base}/__test/ready`)).status, 200);

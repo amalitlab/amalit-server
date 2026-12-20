@@ -71,6 +71,9 @@ What the checks prove, and what they do not:
   and heads), the receipt to say `verified: true`, and the result `historical: false` and `diagnostic: false`. Then,
   before it writes anything, it checks on GitHub that the head is on `main` and that each PR is merged at its head
   with its merge commit inside the batch, and that `--signature` names the bound operator.
+- **What none of them proves.** Files git ignores are not attested (the `merge-train-push.mjs` header says so). The
+  operator controls the receipts, the checkout and `origin`, which must name the batch repository (`--help`,
+  "Operator preconditions"). A preflight receipt's `Main:` line is taken at its word (`--help`, "Residual").
 
 ### The record lock (hadron-server#6180)
 
@@ -108,9 +111,6 @@ Only the local receipt files and the shape of `--signature` are checked before i
   the project lead's choice.
 - An uncertain POST (a comment or chat post whose exit is nonzero) is never retried by `record`: the run stops, and the
   rerun's history read decides what is missing.
-- **What none of them proves.** Files git ignores are not attested (the `merge-train-push.mjs` header says so). The
-  operator controls the receipts, the checkout and `origin`, which must name the batch repository (`--help`,
-  "Operator preconditions"). A preflight receipt's `Main:` line is taken at its word (`--help`, "Residual").
 
 ## `historical` and `diagnostic`
 

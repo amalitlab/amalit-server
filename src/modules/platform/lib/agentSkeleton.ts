@@ -35,12 +35,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { AGENT_BASE_WALK_BOUND } from './agentBase.js';
 import { findEffectiveNodeIdByLoc } from './effectiveSystemMemory.js';
 import { seedContainerParents } from '../../core/lib/containerParents.js';
-
-/**
- * The node type of a parent that holds an Agent's definition nodes (#5453 Ask 8, Holger 2026-11-27: "they should all
- * be system"). Until #5453 these parents were written `info` here and in the skeleton, and `system` by the portal.
- */
-export const DEFINITION_PARENT_NODE_TYPE = 'system' as const;
+import { DEFINITION_PARENT_NODE_TYPE } from './definitionParentNodeType.js';
 
 type Db = Prisma.TransactionClient | PrismaClient;
 

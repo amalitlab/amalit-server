@@ -18,11 +18,10 @@
 import type { Prisma, PrismaClient, AiServiceConfig } from '../../../generated/prisma/index.js';
 import { AiServiceConfigNotFoundError, DEFAULT_AI_CONFIG_NAME, NoAiConfigAvailableError, resolveAiConfigWithFallback } from './aiConfig.js';
 import { chatToolChoiceFor, type ChatToolChoice } from './llm/chatToolChoice.js';
-import { chatLocFilter, pickChatNode } from './chatLoc.js';
+import { chatLocFilter, pickChatNode, type ChatLocPrincipal } from './chatLoc.js';
 import { chatNotFoundError } from './chatNotFound.js';
 import { translateSessionExpired } from './channels.js';
 import { decryptNodeFields, getMemoryEncryptionInfo } from '../../core/lib/nodeCrypto.js';
-import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -126,7 +125,11 @@ export async function effectiveChatToolChoice(
  * The AI config choice stored with a chat, for `resolveAIConfig(chatId:)`. The chat must be one of `appId`'s: a
  * chat of another App, one the caller's chat gate does not admit and an unknown id all answer as a missing chat.
  */
-export async function storedChatAiConfigChoice(ctx: Context, chatId: string, appId: string | null): Promise<unknown> {
+export async function storedChatAiConfigChoice(
+  ctx: ChatLocPrincipal & { db: PrismaClient },
+  chatId: string,
+  appId: string | null,
+): Promise<unknown> {
   const chatNode = pickChatNode(
     await ctx.db.node.findMany({
       where: await chatLocFilter(ctx.db, chatId, ctx),
