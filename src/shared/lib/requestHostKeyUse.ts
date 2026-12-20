@@ -122,8 +122,11 @@ export function parkHostKeyUse(use: Omit<ParkedHostKeyUse, 'root' | 'seq'>, comm
  */
 export async function rootFieldsFinished(): Promise<void> {
   const store = requestHostKeyUseStorage.getStore();
-  for (let seen = 0; store?.running && seen < store.running.length; seen = store.running.length) {
-    await Promise.all(store.running.slice(seen));
+  // The batch is taken BEFORE the await: a root that starts while it is awaited is past `seen` and waited for next round.
+  for (let seen = 0; store?.running && seen < store.running.length;) {
+    const batch = store.running.slice(seen);
+    seen += batch.length;
+    await Promise.all(batch);
   }
 }
 

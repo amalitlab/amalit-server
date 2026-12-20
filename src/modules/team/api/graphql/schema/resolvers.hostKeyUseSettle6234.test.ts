@@ -13,7 +13,9 @@ import { APP_KEY_PREFIX, hashAppKey } from '../../../../auth/middleware/auth.js'
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
 import { dropTestActions, seedWorld, type World } from '../../../../platform/lib/grants/grantFixtures3668.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { markHostKeyUsesCollected, requestHostKeyUseStorage, withRootFieldOrdinals } from '../../../../../shared/lib/requestHostKeyUse.js';
+import { markHostKeyUsesCollected, requestHostKeyUseStorage, rootFieldsFinished, withRootFieldOrdinals } from '../../../../../shared/lib/requestHostKeyUse.js';
+import { signingFieldUsePlugin } from '../../../../core/api/graphql/signingFieldUsePlugin.js';
+import { hostKeyUsePlugin } from '../hostKeyUsePlugin.js';
 import { hostOfKeyForRecord, recordHostKeyUse, recordHostKeyUseApart, settleRequestHostKeyUses } from '../../../lib/hostOperations/hostKey.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -108,6 +110,47 @@ describe('#6234 the request\'s one row: order, transactions and operations', () 
       await recordHostKeyUseApart(db, key(), 'signing', { refusedCode: 'LATE' }); // a root still running when the row went
     });
     expect((await rows()).map(shape)).toEqual([['read', ['read'], 1, null], ['read', ['read'], 2, null], ['signing', [], null, 'LATE']]);
+  });
+
+  it('9a (blind P2-1): a root field that starts while the earlier ones are awaited is waited for too', async () => {
+    let lateDone = false;
+    const late = async () => { await new Promise((r) => setTimeout(r, 60)); lateDone = true; };
+    const wrapped = withRootFieldOrdinals({
+      Query: { late, first: async () => { await new Promise((r) => setTimeout(r, 20)); void wrapped.Query.late(); } },
+    }) as { Query: { late: () => Promise<void>; first: () => Promise<void> } };
+    await requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [] }, async () => {
+      void wrapped.Query.first();
+      await rootFieldsFinished();
+      expect(lateDone).toBe(true);
+    });
+  });
+
+  it('9b (blind P2-2): a signing step that throws still leaves the request\'s row, and the error still surfaces', async () => {
+    const boom = new Error('signing settlement failed');
+    const spy = vi.spyOn(signingFieldUsePlugin, 'requestDidStart').mockResolvedValue({ willSendResponse: async () => { throw boom; } });
+    try {
+      await requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [] }, async () => {
+        const listener = await hostKeyUsePlugin.requestDidStart!({} as never);
+        await recordHostKeyUseApart(db, key(), 'read', { count: 4 });
+        await expect(listener!.willSendResponse!({ contextValue: { db } } as never)).rejects.toBe(boom);
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    expect((await rows()).map(shape)).toEqual([['read', ['read'], 4, null]]);
+  });
+
+  it('9c (blind P2-3): every hook of the signing listener is kept, not only willSendResponse', async () => {
+    const executionDidStart = vi.fn();
+    const spy = vi.spyOn(signingFieldUsePlugin, 'requestDidStart').mockResolvedValue({ executionDidStart, willSendResponse: async () => undefined });
+    try {
+      await requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [] }, async () => {
+        const listener = await hostKeyUsePlugin.requestDidStart!({} as never);
+        expect(listener!.executionDidStart).toBe(executionDidStart);
+      });
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('8e: the CHECK refuses a list that does not lead with action/operation_id, repeats, or names an unknown action', async () => {

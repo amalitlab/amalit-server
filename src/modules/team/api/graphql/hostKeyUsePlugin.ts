@@ -19,11 +19,17 @@ export const hostKeyUsePlugin: ApolloServerPlugin<Context> = {
   async requestDidStart(requestContext) {
     const signing = await signingFieldUsePlugin.requestDidStart!(requestContext);
     markHostKeyUsesCollected();
+    // Every hook of the signing listener is kept; only willSendResponse is wrapped.
     return {
+      ...signing,
       async willSendResponse(ctx) {
-        await rootFieldsFinished(); // a refused non-null root answers before its siblings finish; their uses belong to this row
-        await signing?.willSendResponse?.(ctx);
-        await settleRequestHostKeyUses(ctx.contextValue.db as PrismaClient);
+        try {
+          await rootFieldsFinished(); // a refused non-null root answers before its siblings finish; their uses belong to this row
+          await signing?.willSendResponse?.(ctx);
+        } finally {
+          // A failure above must not drop the uses the request holds: the row is written whatever the signing step did.
+          await settleRequestHostKeyUses(ctx.contextValue.db as PrismaClient);
+        }
       },
     };
   },
