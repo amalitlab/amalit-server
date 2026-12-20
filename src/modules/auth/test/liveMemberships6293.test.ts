@@ -5,6 +5,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { liveMembershipsOf, type MembershipReads } from '../lib/auth/liveMemberships.js';
+import { getMemberOrgIds } from '../lib/auth/memberOrgIds.js';
 import { requireOrgRole } from '../lib/auth/requireOrgRole.js';
 import { withoutRequestCaches, type AuthRequest } from '../lib/auth/authRequest.js';
 
@@ -59,6 +60,23 @@ describe('#6293 liveMembershipsOf', () => {
     await liveMembershipsOf(db, USER, undefined, memo);
     expect(await liveMembershipsOf(db, 'someone-else', undefined, memo)).toEqual([]);
     expect(await liveMembershipsOf(db, '', undefined, memo)).toEqual([]);
+  });
+
+  // #6603: Prisma DROPS an `undefined` filter, so without the guard this read returns EVERY user's memberships. The
+  // empty string above proves nothing: the database answers it with no rows whether or not the guard exists.
+  it('#6603: an undefined user id reads no one else\'s memberships, with or without a memo and a restriction', async () => {
+    const missing = undefined as unknown as string;
+    expect(ids(await liveMembershipsOf(db, USER, undefined, undefined))).toEqual([LIVE, OTHER]); // the rows are there to leak
+    for (const memo of [undefined, new Map() as MembershipReads]) {
+      for (const restrictTo of [undefined, LIVE]) {
+        const spy = reads();
+        expect(await liveMembershipsOf(db, missing, restrictTo, memo)).toEqual([]);
+        expect(spy).not.toHaveBeenCalled();
+        expect(await getMemberOrgIds(db, missing, restrictTo, memo)).toEqual([]);
+        expect(spy).not.toHaveBeenCalled();
+        spy.mockRestore();
+      }
+    }
   });
 
   it('without a memo every call reads', async () => {
