@@ -422,7 +422,10 @@ import {
   applyIncludesInTransaction,
   replaceOutgoingEdgesInTransaction,
   addOutgoingEdgesInTransaction,
+  liveOutgoingLinkKeys,
+  mcpReverseEdgeWarnings,
 } from '../../modules/core/mcp/edgeWriters.js';
+import { renderReverseEdgeAdvice, type NewLink } from '../../modules/core/lib/reverseEdgeWarning.js';
 import {
   noteFragment,
   type ReadProjectionNode,
@@ -2334,7 +2337,7 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_server_info',
-    'Returns the identity of the hadron-server this MCP session is bound to: deployment URL, server version, the commit the server was built from (`commit:`, a full SHA, or `none` when the build recorded none; it identifies a build, never a feature), the CAPABILITY tokens this build supports, and whether this connection was re-established. Useful when a caller has two MCP namespaces wired up and needs to know which one a tool call landed on (#190), and to check a feature is actually present BEFORE relying on it — a deployment behind the docs silently ignores arguments it does not know (#1006). Test for a capability token, not a version number; if the capabilities line is missing entirely the server predates this field and should not be trusted to bind workers. No arguments. Returns plain key:value lines — plus, for an authenticated caller whose active organization is unresolved (several memberships, none selected), a `Your memberships:` block listing the selectable organizations as `- <org URN> (<display name>)` per line: the happy-path discovery surface feeding hadron_set_active_org (#1372). Does NOT require an active App or any memory access.',
+    'Returns the identity of the hadron-server this MCP session is bound to: deployment URL, server version, the commit the server was built from (`commit:`, a full SHA, or `none` when the build recorded none, when the recorded value is not a full lowercase SHA, or when the caller is not signed in; it identifies a build, never a feature), the CAPABILITY tokens this build supports, and whether this connection was re-established. Useful when a caller has two MCP namespaces wired up and needs to know which one a tool call landed on (#190), and to check a feature is actually present BEFORE relying on it — a deployment behind the docs silently ignores arguments it does not know (#1006). Test for a capability token, not a version number; if the capabilities line is missing entirely the server predates this field and should not be trusted to bind workers. No arguments. Returns plain key:value lines — plus, for an authenticated caller whose active organization is unresolved (several memberships, none selected), a `Your memberships:` block listing the selectable organizations as `- <org URN> (<display name>)` per line: the happy-path discovery surface feeding hadron_set_active_org (#1372). Does NOT require an active App or any memory access.',
     {},
     async () => {
       const dep = getDeploymentInfo();
@@ -5238,6 +5241,7 @@ export function createMcpServerInstance(
       // ID-shape value via spec 007 dispatch). Pre-validate so short-loc
       // targets reject at the API boundary, before resolveEdgeRefs.
       let resolvedEdges: ResolvedEdge[] | null = null;
+      const createdLinks: NewLink[] = []; // #6948: the links this call made new, for the reverse-link advice
       if (edges) {
         for (const edge of edges) {
           try {
@@ -5676,7 +5680,7 @@ export function createMcpServerInstance(
               sourceMemoryId: written.memoryId,
               resolved: resolvedEdges,
               createdBy: auth.clientId ?? null,
-            });
+            }, createdLinks);
             if (edgeError) throw new InlineEdgeEndpointError(edgeError);
           }
           await applyIncludesInTransaction(tx, written, content ?? null, auth, null);
@@ -5752,7 +5756,7 @@ export function createMcpServerInstance(
       // #322: return the stable PK too — edges/replies created against the URN
       // break if the node is later moved/renamed; the id never changes.
       // #2048 (cor:agt:040:13): a boot-prompt source's link-lint warnings ride on the result; they never block the write.
-      return textResult(`Node saved: ${savedUrn} (id: ${upserted.id})${renderIncludePinWarnings(await safePlainPinWarnings(scopeCtx(), { memoryId }, content))}${renderLintWarnings(await lintWarningPageForNodeId(scopeCtx(), upserted.id))}`);
+      return textResult(`Node saved: ${savedUrn} (id: ${upserted.id})${renderIncludePinWarnings(await safePlainPinWarnings(scopeCtx(), { memoryId }, content))}${renderLintWarnings(await lintWarningPageForNodeId(scopeCtx(), upserted.id))}${renderReverseEdgeAdvice(await mcpReverseEdgeWarnings(auth, createdLinks))}`);
     },
   );
 
@@ -5922,6 +5926,7 @@ export function createMcpServerInstance(
       // #860: the additive pair. addEdges takes exactly what `edges` takes, through the same resolver; removeEdges names
       // edges of THIS node by the identifier hadron_delete_edge takes. Both are resolved before any write.
       let resolvedAdds: ResolvedEdge[] | null = null;
+      const updatedLinks: NewLink[] = []; // #6948: the links this call made new, for the reverse-link advice
       if (addEdges !== undefined) {
         for (const edge of addEdges) {
           try {
@@ -6244,11 +6249,13 @@ export function createMcpServerInstance(
                 sourceMemoryId: updated.memoryId,
                 resolved: resolvedEdges,
                 createdBy: auth.clientId ?? null,
-              });
+              }, updatedLinks);
               if (edgeError) throw new InlineEdgeEndpointError(edgeError);
             }
             // #860: removals first, then additions, in this one transaction; a refused item aborts all of it.
             if (removeTargets !== null || resolvedAdds !== null) {
+              // #6948: the set as this call found it, before its removals, so a link removed and added back is not new.
+              const existedBefore = resolvedAdds !== null ? await liveOutgoingLinkKeys(tx, updated.id) : null;
               if (removeTargets !== null && removeTargets.length > 0) {
                 const txCtx = await nodeDoorTxContext(objectCtx(), tx, [updated.memoryId]);
                 removing = true;
@@ -6258,6 +6265,8 @@ export function createMcpServerInstance(
                 }
                 removing = false;
               }
+              // #6948: `edges` never combines with addEdges/removeEdges (refused above), so updatedLinks is still empty
+              // here; this transaction is not retried, so nothing from an earlier attempt is in it either.
               if (resolvedAdds !== null) {
                 const added = await addOutgoingEdgesInTransaction(tx, {
                   sourceNodeId: updated.id,
@@ -6265,7 +6274,7 @@ export function createMcpServerInstance(
                   sourceMemoryId: updated.memoryId,
                   resolved: resolvedAdds,
                   createdBy: auth.clientId ?? null,
-                });
+                }, { out: updatedLinks, existedBefore: existedBefore! });
                 if ('error' in added) throw new InlineEdgeEndpointError(added.error);
                 edgeReceipt.added = added.added;
                 edgeReceipt.unchanged = added.unchanged;
@@ -6354,7 +6363,7 @@ export function createMcpServerInstance(
       const edgeDeltaText = removeTargets !== null || resolvedAdds !== null
         ? ` — edges: ${edgeReceipt.added} added, ${edgeReceipt.unchanged} unchanged, ${edgeReceipt.removed} removed`
         : '';
-      return textResult(`Node updated: ${updatedUrn} (id: ${existing.id})${edgeDeltaText}${includePinContentSaved ? renderIncludePinWarnings(await safePlainPinWarnings(scopeCtx(), { memoryId: existing.memoryId }, content !== undefined ? content : appendedBody, includePinPriorContent)) : ''}${renderLintWarnings(await lintWarningPageForNodeId(scopeCtx(), existing.id))}`);
+      return textResult(`Node updated: ${updatedUrn} (id: ${existing.id})${edgeDeltaText}${includePinContentSaved ? renderIncludePinWarnings(await safePlainPinWarnings(scopeCtx(), { memoryId: existing.memoryId }, content !== undefined ? content : appendedBody, includePinPriorContent)) : ''}${renderLintWarnings(await lintWarningPageForNodeId(scopeCtx(), existing.id))}${renderReverseEdgeAdvice(await mcpReverseEdgeWarnings(auth, updatedLinks))}`);
     },
   );
 

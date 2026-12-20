@@ -15,6 +15,8 @@ import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
+import type { SignInProvider } from '../../../modules/auth/auth/signInProviders.js';
+import { configureSignInProviders } from '../../../modules/auth/test/signInProviderEnv.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../startServerFixture.js';
 
 const htmlValue = (v: string) => v.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
@@ -50,18 +52,9 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.unstubAllEnvs(); });
 
-const ENV = {
-  github: ['GITHUB_OAUTH_APP_CLIENT_ID', 'GITHUB_OAUTH_APP_CLIENT_SECRET'],
-  google: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'],
-  apple: ['APPLE_CLIENT_ID', 'APPLE_TEAM_ID', 'APPLE_KEY_ID', 'APPLE_PRIVATE_KEY'],
-} as const;
-type Provider = keyof typeof ENV;
+type Provider = SignInProvider;
 /** Exactly `configured` are configured; every other provider's variables are empty. */
-function configure(...configured: Provider[]) {
-  for (const [p, vars] of Object.entries(ENV) as [Provider, readonly string[]][]) {
-    for (const v of vars) vi.stubEnv(v, configured.includes(p) ? `x-${v}` : '');
-  }
-}
+const configure = (...configured: Provider[]) => configureSignInProviders(configured);
 
 /** `connector: true` makes it an MCP connector flow (resource === origin/mcp), which gets the prompt page. */
 const query = (overrides: Record<string, string | undefined> = {}, connector = false) => {
@@ -77,10 +70,10 @@ const query = (overrides: Record<string, string | undefined> = {}, connector = f
 const get = (path: string) => fetch(`${baseUrl}${path}`, { redirect: 'manual' });
 const authorize = (q: string) => get(`/oauth/authorize?${q}`);
 
-/** The default (CLI) flow's bounce target: `/auth/<provider>` or null when the response is not a 302. */
-async function bouncePath(q: string): Promise<string | null> {
+/** The default (CLI) flow's bounce target, `/auth/<provider>`; throws with the status when the answer is not a 302. */
+async function bouncePath(q: string): Promise<string> {
   const res = await authorize(q);
-  if (res.status !== 302) return null;
+  if (res.status !== 302) throw new Error(`expected a 302 sign-in bounce, got ${res.status}`);
   return new URL(res.headers.get('location')!, 'http://placeholder.invalid').pathname;
 }
 
@@ -93,7 +86,6 @@ describe('#7191 the default sign-in provider is the first configured one (GitHub
       const main = mainButton(html);
       expect(main.text, set.join('+')).toBe('Continue with GitHub');
       expect(new URL(main.href, 'http://placeholder.invalid').pathname, set.join('+')).toBe('/auth/github');
-      vi.unstubAllEnvs();
     }
   });
 
@@ -173,7 +165,6 @@ describe('#7191 the default sign-in provider is the first configured one (GitHub
         expect(new URL(location, 'http://placeholder.invalid').pathname, `${named} connector=${connector}`).toBe(`/auth/${named}`);
         expect((await get(location)).status, `${named} route`).toBe(503);
       }
-      vi.unstubAllEnvs();
     }
   });
 });

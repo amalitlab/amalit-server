@@ -1189,7 +1189,8 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       const step = stepFence(within ?? content, fence, model === 'marked' ? 'marked' : 'commonmark');
       if (!wasOpen && step.open !== null) fenceContainers = here.list;
       fence = step.open;
-      if (step.fenceLine || wasOpen) { prev = 'nonpara'; lrd = 0; inDefinition = false; i = end + 1; continue; }
+      // #7260 — a fence line is a line at its quote depth too: the line after a closed fence in a quote is judged against that depth.
+      if (step.fenceLine || wasOpen) { prev = 'nonpara'; lrd = 0; inDefinition = false; prevDepth = here.list.filter((c) => c.quote).length; i = end + 1; continue; }
       // An indented code block: a line of four spaces or a tab, after a blank line, the start of the text or another such line.
       const quotes = line.slice(0, line.length - inner.length);
       const from = columnAfter(quotes);
@@ -1218,8 +1219,9 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       // #6424 — markdown-it keeps a quote going through a line with a `>` after four or more columns of indent when the quote line before it
       // was empty (`>` then `    > <style>`): its content is a quote line to it, and a raw-text start in it is live. CommonMark and marked read the
       // line as indented code. The walk follows CommonMark, so such a line is read as the quote line markdown-it sees: no code, and the start is
-      // judged as inline HTML (escaped when unterminated). Only for that shape: a non-empty quote line before it is a paragraph, and the line is no code there.
-      const quoteLineToMarkdownIt = model === 'commonmark' && prevDepth > 0 && depth === 0 && prevBefore === 'blank' && /^[ \t]*>/.test(inner);
+      // judged as inline HTML (escaped when unterminated). #7260 — the same after any quote line that is no paragraph (a heading, a thematic break, a fence
+      // line, an HTML block, indented code): markdown-it reads the line as a quote line there too. After a paragraph line the line is no code to any reader.
+      const quoteLineToMarkdownIt = model === 'commonmark' && prevDepth > 0 && depth === 0 && /^[ \t]*>/.test(inner);
       prevDepth = depth;
       const codeIndent = listCol > 0 && !listedHere && depth === listDepth && lineCols >= listCol ? lineCols - listCol : indent;
       if (codeIndent >= 4 && inner.trim() !== '' && ((prev !== 'other' && prev !== 'marker') || opensQuote) && !afterDefinition && !(fenceCut && model === 'marked') && !quoteLineToMarkdownIt) { prev = 'code'; lrd = 0; i = end + 1; continue; }
@@ -1658,17 +1660,19 @@ function markedClosedFenceEnd(text: string, from: number): number {
   return markedFenceAfter(text, from)?.closeEnd ?? -1;
 }
 
+// A line marked's `lheading` refuses as a setext heading's text, first line or later (marked 17's pattern, read from its item's column and
+// without its line end): a marker then a space, indented code, a fence, a block quote, a `#` run, a line that is one tag, a pipe delimiter row.
+export const LHEADING_REFUSES = /^(?: {0,3}(?:[*+-]|\d{1,9}[.)]) |(?: {4}| {0,3}\t)| {0,3}(?:`{3,}|~{3,})| {0,3}>| {0,3}#{1,6}| {0,3}<[^\n>]+>$| {0,3}\|?(?:[:\- ]*\|)+[:\- ]*$)/;
+
 /**
  * #5323 — where the first character of a fence opener is that marked opens on a line after `from` (the end of a line-head type 1 end tag's
  * line) and before `to` (the end of the HTML block that tag starts in CommonMark) with no line after it closing it; -1 otherwise. A line that
  * opens a closed fence or starts with a `<` ends the search: what marked reads after it is not judged here, so nothing is escaped (the safe
  * side for bytes; the over-escape check pins it). A fence inside an open list item is the exception: it is the item's code, closed or not
- * only by the item's own lines (read past `to` when the item goes on), and one the item ends while it is still open is returned.
+ * only by the item's own lines (read past `to` when the item goes on), and one the item ends while it is still open is returned. Only the item's
+ * first fence is looked for: once it closes, a later fence in the same item is not examined and the result is -1 (#6712 item 4: marked, CommonMark
+ * and markdown-it all keep the anchor there, so escaping it would only over-escape; `unterminatedHtml6712.test.ts` pins it).
  */
-// A line marked's `lheading` refuses as a setext heading's text, first line or later (marked 17's pattern, read from its item's column and
-// without its line end): a marker then a space, indented code, a fence, a block quote, a `#` run, a line that is one tag, a pipe delimiter row.
-const LHEADING_REFUSES = /^(?: {0,3}(?:[*+-]|\d{1,9}[.)]) |(?: {4}| {0,3}\t)| {0,3}(?:`{3,}|~{3,})| {0,3}>| {0,3}#{1,6}| {0,3}<[^\n>]+>$| {0,3}\|?(?:[:\- ]*\|)+[:\- ]*$)/;
-
 function markedFenceUnder(text: string, from: number, to: number): number {
   // After a list item's marker line, a fence indented to the item's content column is the item's content, which the item ends (#5465: a fence
   // indented less than that column is not). `listed` holds the content columns of the items still open, outermost first; the innermost one
@@ -1696,13 +1700,13 @@ function markedFenceUnder(text: string, from: number, to: number): number {
   // Whether the line before is paragraph text that is a marker, a space and more (an ordered marker other than 1, which interrupts no
   // paragraph): with a delimiter-row-shaped line under it (`-`, `- `) marked's paragraph stops before it (GFM's table lookahead) and its
   // `lheading` cannot take it, so it opens a list item there, which that line ends (Charles's QA delta at d13a3066).
-  let prevBullText = false;
+  let prevMarkerText = false;
   // A bare marker (nothing after it) that is paragraph text in a paragraph marked's `lheading` refuses (`paraNoSetext`): its indent (the item
   // regex takes spaces only before a marker, so this length is also its column), the marker's length and its bullet, or null. With a bare `-` or `- ` at most three columns in under it, the table lookahead cuts the paragraph before it as
   // above and marked's list rule takes it as an empty item, the line under it included (Charles's QA delta at d53358b6: `*` / `- ` / `*`, the
   // `- ` no setext underline). Elsewhere `x` / `*` / `-` is a setext heading (Charles's QA delta at 3d84487a); in a block quote's paragraph the
   // `-` stays paragraph text (Bradley's D15 pins).
-  let prevBare: { at: number; len: number; kind: string } | null = null;
+  let prevBareMarker: { at: number; len: number; kind: string } | null = null;
   // Whether the open paragraph holds a line marked's `lheading` refuses (the end tag's own line, or one `LHEADING_REFUSES` matches), so the
   // paragraph from its first line is no setext heading's text: marked tries that before the paragraph, and only then cuts it (Charles's QA
   // delta at 3d84487a; Bradley's BLIND delta at 89183500, F1 and F3: `2. b`, `#tag`, `|-|-|` in the middle of the paragraph).
@@ -1732,8 +1736,10 @@ function markedFenceUnder(text: string, from: number, to: number): number {
   // spaces before it drops the item's columns, so the line is cut the same way (Bradley's BLIND delta at d13a3066, F1).
   const itemLineCloses = (line: string): boolean =>
     new RegExp(`^ {0,3}${escapeRegExpSource(codeRun)}[~\`]* *$`).test(line.replace(/\t/g, '    ').slice(codeCol).replace(/\r$/, ''));
-  // Whether `line` is still the open item's: blank, or indented to its column.
-  const inOpenItem = (line: string): boolean => /^[ \t]*\r?$/.test(line) || columnAfter(/^[ \t]*/.exec(line)![0]) >= codeCol;
+  // Whether `line` is still the open item's: blank, or indented to its column. Measured on the line as marked keeps it (every tab four spaces, as in
+  // `itemLineCloses`), so the two read one line one way (#6712 item 3). `codeCol` is never past 3 (a fence opener has at most three spaces before
+  // it), where this and a tab stop's width agree, so no body reads differently.
+  const inOpenItem = (line: string): boolean => /^[ \t]*\r?$/.test(line) || /^ */.exec(line.replace(/\t/g, '    '))![0].length >= codeCol;
   // fenceRunBeforeMayClose for a fence here, which every in-item fence now asks, closed or not: its prefix is the same for all of them, so the
   // shortest run of each fence character before it is found once (Bradley's BLIND delta at d13a3066: a scan per fence cost prefix times fences).
   const prefixEnd = text.lastIndexOf('\n', from - 1) + 1;
@@ -1789,13 +1795,13 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     }
     if (/^ {0,3}(?:`{3,}|~{3,}|<)/.test(line)) return -1;
     if (underParagraph && /^(?=[^|]*\|)[ \t|:-]+\r?$/.test(line)) tableDoubt = true;
-    if (prevBare !== null && /^ {0,3}- *\r?$/.test(line)) {
+    if (prevBareMarker !== null && /^ {0,3}- *\r?$/.test(line)) {
       // The bare marker above is an empty item: it ends every open item whose column is past it and opens inside the rest, one column past its
       // marker, and takes no lazy line, so this line is read under it as a new block.
-      while (listed.length > 0 && listed.at(-1)! > prevBare.at) listed.pop();
+      while (listed.length > 0 && listed.at(-1)! > prevBareMarker.at) listed.pop();
       kinds.length = listed.length;
-      listed.push(prevBare.at + prevBare.len + 1);
-      kinds.push(prevBare.kind);
+      listed.push(prevBareMarker.at + prevBareMarker.len + 1);
+      kinds.push(prevBareMarker.kind);
       underParagraph = false;
       ownParagraph = false;
       noLazy = true;
@@ -1808,8 +1814,9 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     // Bradley's BLIND delta at 208112a5 (D15): such a line counts only within three columns of where it would start (the content column of the
     // innermost open item at or before its indent, or 0 at the top level). Indented further, it starts nothing: under a paragraph (a quote's
     // included) marked takes it as one more paragraph line.
-    const base = [0, ...listed].filter((c) => c <= indent).at(-1)!;
-    const ends = indent - base > 3 ? null : /^(?:#|>|(?:- *){3,}\r?$|(?:_ *){3,}\r?$|(?:\* *){3,}\r?$)/.exec(line.slice(indent));
+    // The line's shape is tested first and `base` found only for a line that has it, so a long run of plain lines costs nothing per open item.
+    const endsShape = /^(?:#|>|(?:- *){3,}\r?$|(?:_ *){3,}\r?$|(?:\* *){3,}\r?$)/.exec(line.slice(indent));
+    const ends = endsShape === null || indent - [0, ...listed].filter((c) => c <= indent).at(-1)! > 3 ? null : endsShape;
     if (ends !== null) {
       for (let k = 0; k < listed.length; k += 1) {
         const outer = k === 0 ? 0 : listed[k - 1]!;
@@ -1837,8 +1844,10 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     const sibling = item === null || atBlock ? -1 : listed.findIndex((c) => c > item[1].length);
     const endsList = sibling !== -1 && kinds[sibling] !== kind && blankAfter;
     if (endsList) listed.length = sibling;
-    let opensNoItem: boolean = endsList || (atBlock && ((blankAfter) || (underParagraph &&
-      (/^[ \t]*\r?$/.test(line.slice(item[1].length + item[2].length)) || (/^\d/.test(item[2]) && !/^1[.)]$/.test(item[2]))))));
+    // Under a paragraph, a marker with nothing after it or an ordered one other than `1.` / `1)` interrupts nothing (see above).
+    const interruptsNothing = (it: RegExpExecArray): boolean =>
+      /^[ \t]*\r?$/.test(line.slice(it[1].length + it[2].length)) || (/^\d/.test(it[2]) && !/^1[.)]$/.test(it[2]));
+    let opensNoItem: boolean = endsList || (atBlock && (blankAfter || (underParagraph && interruptsNothing(item!))));
     // QA delta at 5d9a09e9: a bare `-` under a paragraph line ends the paragraph in marked: the lines above it back to the first one a heading's
     // text cannot hold become a setext heading (the paragraph before them ends, the end tag's own included), and a bare marker after it opens
     // an item. Right under a line a heading's text cannot be, it opens an item instead; right under the end tag's own line it stays paragraph
@@ -1850,7 +1859,7 @@ function markedFenceUnder(text: string, from: number, to: number): number {
       // code or a list item (then this line, a marker, opens an item if it has nothing after it), refused text (this line stays paragraph
       // text), or a heading's one line of text.
       if (!paraNoSetext) setext = true;
-      else if (prevCode || prevBullText) {
+      else if (prevCode || prevMarkerText) {
         if (!blankAfter) opensNoItem = false;
       } else if (!prevRefused) setext = true;
     }
@@ -1875,18 +1884,18 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     const continues: boolean = underParagraph && !(noLazy && !blank);
     // Charles's QA delta at d53358b6: a line indented four or more past the innermost open item's column (or starting with a tab there) where
     // no paragraph goes on is indented code, which leaves no paragraph open (`_ _ _` / `\t~~~` / `  - `: the `- ` is no setext underline).
-    const indentedCode: boolean = !continues && !blank && item === null && ends === null &&
-      (columnAfter(/^[ \t]*/.exec(line)![0]) - inCol >= 4 || line.slice(Math.min(indent, inCol)).startsWith('\t'));
+    // Both this and `prevCode` below ask the same question of the line, so it is asked once.
+    const deepIndent: boolean = columnAfter(/^[ \t]*/.exec(line)![0]) - inCol >= 4 || line.slice(Math.min(indent, inCol)).startsWith('\t');
+    const indentedCode: boolean = !continues && !blank && item === null && ends === null && deepIndent;
     underParagraph = !blank && !heading && !setext && !indentedCode && (ends === null || !/^[-_*]/.test(ends[0]) || breakInParagraph);
     if (!underParagraph) ownParagraph = false;
     prevTag = false;
     quotePara = underParagraph && ((continues && quotePara) || (ends !== null && ends[0] === '>'));
     prevRefused = underParagraph && LHEADING_REFUSES.test(line.slice(Math.min(indent, inCol)).replace(/\r$/, ''));
-    prevCode = underParagraph && continues && !quotePara && item === null && ends === null &&
-      (columnAfter(/^[ \t]*/.exec(line)![0]) - inCol >= 4 || line.slice(Math.min(indent, inCol)).startsWith('\t'));
+    prevCode = underParagraph && continues && !quotePara && item === null && ends === null && deepIndent;
     paraNoSetext = underParagraph && (ownParagraph || prevRefused || prevCode || (continues && !startsParagraph && paraNoSetext));
-    prevBullText = underParagraph && item !== null && opensNoItem && /^ (?![ \t]*\r?$)/.test(line.slice(item[1].length + item[2].length));
-    prevBare = paraNoSetext && !quotePara && item !== null && opensNoItem && /^\r?$/.test(line.slice(item[1].length + item[2].length))
+    prevMarkerText = underParagraph && item !== null && opensNoItem && /^ (?![ \t]*\r?$)/.test(line.slice(item[1].length + item[2].length));
+    prevBareMarker = paraNoSetext && !quotePara && item !== null && opensNoItem && /^\r?$/.test(line.slice(item[1].length + item[2].length))
       ? { at: item[1].length, len: item[2].length, kind: /^\d/.test(item[2]) ? item[2].slice(-1) : item[2] } : null;
     let emptyItem = false;
     if (item !== null && !opensNoItem && /^(?:[ \t]|\r?$)/.test(line.slice(item[1].length + item[2].length))) {
@@ -2074,11 +2083,11 @@ function type7OpenerAbove(lines: string[], starts: number[], states: ReadonlyMap
 }
 
 /** #6585 — the lines of the one shape {@link htmlBlockBeforeFence} recognises. */
-const SHAPE_HEADING_OR_BREAK = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$)/;
-const SHAPE_FENCE = /^(`{3,}|~{3,})[ \t]*$/;
-const SHAPE_BLOCK6 = new RegExp(`^ {0,3}<\\/?(?:${BLOCK6})(?:[ \\t]|>|\\/>|$)`, 'i');
-const SHAPE_MARKER = /^(?:[-*+]|\d{1,9}[.)])[ \t]+[\p{L}\p{N}][^`~<]*$/u;
-const SHAPE_TEXT = /^[\p{L}\p{N}][^`~<]*$/u;
+const SHAPE_FINISHED_HEADING_OR_BREAK = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$)/;
+const SHAPE_BARE_FENCE = /^(`{3,}|~{3,})[ \t]*$/;
+const SHAPE_TYPE6_OPENER = new RegExp(`^ {0,3}<\\/?(?:${BLOCK6})(?:[ \\t]|>|\\/>|$)`, 'i');
+const SHAPE_BLOCK_MARKER_LINE = /^(?:[-*+]|\d{1,9}[.)])[ \t]+[\p{L}\p{N}][^`~<]*$/u;
+const SHAPE_BLOCK_TEXT_LINE = /^[\p{L}\p{N}][^`~<]*$/u;
 
 /**
  * #6585 (cor:spc:030:02 (b)) — whether lines `0..i-1` are exactly: completed blocks (blank lines, headings, thematic breaks, closed bare
@@ -2086,29 +2095,38 @@ const SHAPE_TEXT = /^[\p{L}\p{N}][^`~<]*$/u;
  * then a blank line. The markers are lines of the block, not list items, so the fence after the blank is at the top
  * level. Deliberately narrow: #6427's backward walk judges every other text as before (a paragraph, a quote, an indented or fenced line keeps
  * the old answer, since a reader may hold a list item there). Returns the block's type, or 0.
+ *
+ * #6940 — what the shape answers 0 for, so that #6427's walk decides as it did on `main` (the shape does not look at the anchor, so nothing
+ * here says those bodies keep it): a block line whose text after the marker does not start with a letter or digit (`- *a*`, `> x`, `- <b>`)
+ * or holds a backtick, a tilde or `<`; an opener indented four or more spaces (an indented code block); a block after a list item or a
+ * quote; a second item after a blank; a blank-free run (the fence is then inside the block: `k >= i`); and a completed block before the
+ * HTML block that is not a bare fence, such as a fence with an info string or a tab-indented one (a known limit: three readers lose the anchor
+ * there, hadron-server#7376). What it DOES take, since only the marker and text lines' first character is constrained: `<p>` (type 6), an
+ * entity such as `&amp;` in a block line, several blank lines, CRLF line ends. The fence line itself is never read, so an info string or a tab
+ * on it changes nothing here. htmlBlockShapes6585.test.ts pins the answer row by row.
  */
-function htmlBlockBeforeFence(lines: string[], i: number): 0 | 6 | 7 {
+export function htmlBlockBeforeFence(lines: string[], i: number): 0 | 6 | 7 {
   const at = (k: number): string => lines[k]!.replace(/\r$/, '');
   let k = 0;
   for (; k < i; k += 1) {
     const l = at(k);
-    if (l.trim() === '' || SHAPE_HEADING_OR_BREAK.test(l)) continue;
-    const open = SHAPE_FENCE.exec(l);
+    if (l.trim() === '' || SHAPE_FINISHED_HEADING_OR_BREAK.test(l)) continue;
+    const open = SHAPE_BARE_FENCE.exec(l);
     if (!open) break;
     let c = k + 1;
     const run = open[1]!;
-    while (c < i && !(SHAPE_FENCE.exec(at(c))?.[1]?.startsWith(run))) c += 1;
+    while (c < i && !(SHAPE_BARE_FENCE.exec(at(c))?.[1]?.startsWith(run))) c += 1;
     if (c >= i) return 0;
     k = c;
   }
   if (k >= i) return 0;
   const opener = at(k);
-  const type = SHAPE_BLOCK6.test(opener) ? 6 : /^ {0,3}</.test(opener) && isType7Line(opener.replace(/^ {1,3}/, '')) ? 7 : 0;
+  const type = SHAPE_TYPE6_OPENER.test(opener) ? 6 : /^ {0,3}</.test(opener) && isType7Line(opener.replace(/^ {1,3}/, '')) ? 7 : 0;
   if (type === 0) return 0;
   for (k += 1; k < i && at(k).trim() !== ''; k += 1) {
-    if (!SHAPE_MARKER.test(at(k)) && !SHAPE_TEXT.test(at(k))) return 0;
+    if (!SHAPE_BLOCK_MARKER_LINE.test(at(k)) && !SHAPE_BLOCK_TEXT_LINE.test(at(k))) return 0;
   }
-  if (k >= i) return 0; // no blank: the fence is inside the block (#6024's pin)
+  if (k >= i) return 0; // no blank: the fence is inside the block (#6024's pin for a heading line, #6940's rows for plain lines after a closed fence)
   for (; k < i; k += 1) if (at(k).trim() !== '') return 0;
   return type;
 }

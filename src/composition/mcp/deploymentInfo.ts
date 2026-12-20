@@ -638,7 +638,13 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // memory, the new nullable `MergeEntitlementOutcome.appId` the App; listed under `App.attachedMemories`' gates). `appId` is null on
 // every other kind. The preview's credential counts, passkey blocker and alarm count now share their predicates with the merge.
 // No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.107.0';
+// 0.108.0 — BREAKING (behaviour; the SDL and MCP change in descriptions only) (#5452, Holger 2026-11-28 "By default, the search should only include `info`",
+// cor:api:090:02): an unqualified `findNodes` and `hadron_find_nodes` (`appNodes` applies no node-type default and is unchanged) (no `nodeType`, `nodeTypes` or `allNodeTypes`) includes ONLY `info` nodes, in every mode;
+// `record`, `task`, `parent`, `system`, `chat-message` and every free-form type are reached by naming them. Unchanged: an explicit `nodeType` / `nodeTypes`, `allNodeTypes`,
+// an ask for instructions (`isRunnable: true`, or a role in an instruction family: every type but chat-message), the memory-class SYSTEM default, access, deleted rows and
+// comments. `findObjects` applies no node-type default (it is scoped by `objectType`), so it now also returns `system` and `chat-message` objects. The task matcher names no
+// node type. No migration.
+export const HADRON_SERVER_VERSION = '0.108.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
@@ -722,13 +728,15 @@ export interface DeploymentInfo {
 }
 
 /** #5961: a full git commit SHA, the only shape `buildCommit` ever returns. */
-const COMMIT_SHA = /^[0-9a-f]{40}$/;
+const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/;
 
 /**
  * #5961 (cor:api:020:01) — the commit the running image was built from, or null when the build recorded none (a local
  * checkout, a test run) or recorded anything but 40 lowercase hex: a short SHA, padding, upper case or any other text
  * is never echoed, so a misconfigured build argument cannot put arbitrary text on the surface. The value comes from the
  * `HADRON_COMMIT_SHA` build argument, which the Dockerfile keeps in the image environment; nothing else is a source.
+ * It is trusted deployment metadata: this function checks only its shape, never where it came from, so whoever sets
+ * the build argument (or the process environment) decides which SHA is reported.
  *
  * It is NOT part of {@link getDeploymentInfo}: only a signed-in caller may read it (Holger, QCE answer B: any user or
  * key; anonymous gets null), so each surface asks for it after its own authentication check. The env is read per call
@@ -736,7 +744,7 @@ const COMMIT_SHA = /^[0-9a-f]{40}$/;
  */
 export function buildCommit(): string | null {
   const raw = process.env.HADRON_COMMIT_SHA;
-  return raw !== undefined && COMMIT_SHA.test(raw) ? raw : null;
+  return raw !== undefined && COMMIT_SHA_PATTERN.test(raw) ? raw : null;
 }
 
 /**
