@@ -1171,7 +1171,8 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       const step = stepFence(within ?? content, fence, model === 'marked' ? 'marked' : 'commonmark');
       if (!wasOpen && step.open !== null) fenceContainers = here.list;
       fence = step.open;
-      if (step.fenceLine || wasOpen) { prev = 'nonpara'; lrd = 0; inDefinition = false; i = end + 1; continue; }
+      // #7260 — a fence line is a line at its quote depth too: the line after a closed fence in a quote is judged against that depth.
+      if (step.fenceLine || wasOpen) { prev = 'nonpara'; lrd = 0; inDefinition = false; prevDepth = here.list.filter((c) => c.quote).length; i = end + 1; continue; }
       // An indented code block: a line of four spaces or a tab, after a blank line, the start of the text or another such line.
       const quotes = line.slice(0, line.length - inner.length);
       const from = columnAfter(quotes);
@@ -1200,8 +1201,9 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       // #6424 — markdown-it keeps a quote going through a line with a `>` after four or more columns of indent when the quote line before it
       // was empty (`>` then `    > <style>`): its content is a quote line to it, and a raw-text start in it is live. CommonMark and marked read the
       // line as indented code. The walk follows CommonMark, so such a line is read as the quote line markdown-it sees: no code, and the start is
-      // judged as inline HTML (escaped when unterminated). Only for that shape: a non-empty quote line before it is a paragraph, and the line is no code there.
-      const quoteLineToMarkdownIt = model === 'commonmark' && prevDepth > 0 && depth === 0 && prevBefore === 'blank' && /^[ \t]*>/.test(inner);
+      // judged as inline HTML (escaped when unterminated). #7260 — the same after any quote line that is no paragraph (a heading, a thematic break, a fence
+      // line, an HTML block, indented code): markdown-it reads the line as a quote line there too. After a paragraph line the line is no code to any reader.
+      const quoteLineToMarkdownIt = model === 'commonmark' && prevDepth > 0 && depth === 0 && /^[ \t]*>/.test(inner);
       prevDepth = depth;
       const codeIndent = listCol > 0 && !listedHere && depth === listDepth && lineCols >= listCol ? lineCols - listCol : indent;
       if (codeIndent >= 4 && inner.trim() !== '' && ((prev !== 'other' && prev !== 'marker') || opensQuote) && !afterDefinition && !(fenceCut && model === 'marked') && !quoteLineToMarkdownIt) { prev = 'code'; lrd = 0; i = end + 1; continue; }
