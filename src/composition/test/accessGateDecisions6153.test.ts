@@ -88,9 +88,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import {
-  buildTable, byCode, callers, cellKey, COLUMNS, diff, ids, memories, parse, render, seedWorld, users, type Column, type Row,
+  buildTable, byCode, callers, cellKey, COLUMNS, diff, gctx, ids, memories, parse, render, seedWorld, users, type Column, type Row,
   type Table,
 } from './accessGateWorld6153.js';
+import { accessibleMemoryIdsAmong, memoryAccessFilter } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { coreNeeds } from '../../modules/core/needs.js';
 
 const GOLDEN_PATH = fileURLToPath(new URL('./accessGateDecisions6153.golden.txt', import.meta.url));
 const GOLDEN_WRITE_ENV = 'ACCESS_GATE_GOLDEN_WRITE';
@@ -300,5 +302,38 @@ describe('#6153 the memory access gate, every decision pinned', () => {
     const { unexplained, stale } = crossCheck(table);
     expect(unexplained, `unexplained:\n${unexplained.join('\n')}`).toEqual([]);
     expect(stale, `exceptions that no longer occur:\n${stale.join('\n')}`).toEqual([]);
+  });
+
+  it('#7109: asked about some ids, it answers the list filter restricted to them', async () => {
+    const all = Object.values(memories).map((m) => m.id);
+    const halves = [all.filter((_, i) => i % 2 === 0), all.filter((_, i) => i % 2 === 1)];
+    for (const [name, auth] of Object.entries(callers)) {
+      const list = new Set(((await memoryAccessFilter(gctx(auth))) as { memoryId: { in: string[] } }).memoryId.in);
+      for (const half of halves) {
+        const among = await accessibleMemoryIdsAmong(gctx(auth), [...half, ...half, 'no-such-memory', '']);
+        expect([...among].sort(byCode), name).toEqual(half.filter((id) => list.has(id)).sort(byCode));
+      }
+      expect(await accessibleMemoryIdsAmong(gctx(auth), []), name).toEqual(new Set());
+    }
+  });
+
+  it('#7109: a rule narrowed to some ids answers its full answer restricted to them', async () => {
+    const rules = coreNeeds.use('memoryAccessRules')();
+    const all = Object.values(memories).map((m) => m.id);
+    const asked = {
+      installedRow: (caller: (typeof callers)[string], only?: string[]) => rules.installedRow.readable({ db, caller, onlyIds: only }),
+      workingMemoryReach: (caller: (typeof callers)[string], only?: string[]) => rules.workingMemoryReach.reach({ db, caller, onlyIds: only }),
+      personalKeyReach: (caller: (typeof callers)[string], only?: string[]) => rules.personalKeyReach.reach({ db, caller, onlyId: only }),
+    };
+    for (const [rule, ask] of Object.entries(asked)) {
+      let admitted = 0;
+      for (const [name, auth] of Object.entries(callers)) {
+        const full = new Set(await ask(auth));
+        admitted += full.size;
+        for (const id of all) expect(await ask(auth, [id]), `${rule} ${name}`).toEqual(full.has(id) ? [id] : []);
+      }
+      // Not vacuous: some caller is admitted something by each rule.
+      expect(admitted, rule).toBeGreaterThan(0);
+    }
   });
 });
