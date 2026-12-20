@@ -160,10 +160,14 @@ function opensHtmlBlock(head: string): boolean {
   const lead = /^ {0,3}(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*/.exec(head) as RegExpExecArray;
   const rest = head.slice(lead[0].length);
   if (/^<(?:!--|\?|![A-Za-z]|!\[CDATA\[)/.test(rest)) return true;
-  const tag = /^<(\/?)([A-Za-z][A-Za-z0-9-]*)(?=[ \t>]|\/>|$)/.exec(rest);
+  // `head` ends where the raw-text start begins, so its end is no line end: a name right before the start (`<div<style>`) opens no block.
+  // Type 1 takes a space, tab or `>` after the name; type 6 also `/>` (CommonMark 4.6).
+  const tag = /^<(\/?)([A-Za-z][A-Za-z0-9-]*)/.exec(rest);
   if (tag === null) return false;
   const name = tag[2].toLowerCase();
-  return (tag[1] === '' && TYPE1_NAMES.has(name)) || BLOCK6_NAMES.has(name);
+  const after = rest.slice(tag[0].length);
+  if (tag[1] === '' && TYPE1_NAMES.has(name)) return /^[ \t>]/.test(after);
+  return BLOCK6_NAMES.has(name) && /^(?:[ \t>]|\/>)/.test(after);
 }
 
 /**

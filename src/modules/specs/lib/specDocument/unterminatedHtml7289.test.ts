@@ -40,12 +40,50 @@ describe('#7289 where the anchor already holds: nothing moves', () => {
     '<!\n\n#<a<style>x</style>',
     '<!\n\n    #<a<style>',
     '<!\n\n`#<a<style>`',
-    // The line opens an HTML block (a processing instruction, type 3) after up to three spaces or in a list item: the start is raw in it.
+    // The line opens an HTML block after up to three spaces or in a list item (types 3, 4 and 6, and type 1 with a space after the name):
+    // the start is raw in it.
     '<!\n\n <?x<style>',
     '<!\n\n- <?x<style>',
+    '<!\n\n* <?x<style>',
+    '<!\n\n+ <?x<style>',
     '<!\n\n1. <?x<title>',
+    '<!\n\n <!A x<style>',
+    '<!\n\n <div x<style>',
+    '<!\n\n  </div <style>',
+    '<!\n\n * <div x<style>',
+    '<!\n\n <pre x<style>',
+    '<!\n\n <pre\t<title>',
+    '<!\n\n <!A<style>',
+    // A tab before the line's text: indented code to every reader.
+    '<!\n\n\t#<a<style>',
   ])('stays as written: %j', (body) => {
     expect(neutraliseBodyEnd(body)).toBe(body);
     expect(losers(body)).toEqual([]);
+  });
+});
+
+describe('#7289 a name right before the start opens no block, and the line may be indented up to three spaces or follow two blank lines', () => {
+  // `<pre<style>`: CommonMark's type 1 needs a space, tab, `>` or a line end after `pre`, so the line is a paragraph and `<style>` is inline.
+  it.each([
+    ['<!\n\n<pre<style>', '<!\n\n<pre&lt;style>'],
+    ['<!\n\n<pre<title>', '<!\n\n<pre&lt;title>'],
+    ['<!\n\n<pre/<style>', '<!\n\n<pre/&lt;style>'],
+    ['<!\n\n   #<a<style>', '<!\n\n   #<a&lt;style>'],
+    ['<!\n\n\n#<a<style>', '<!\n\n\n#<a&lt;style>'],
+  ])('%j', (body, written) => {
+    expect(losers(body)).toEqual(['commonmark.js', 'markdown-it', 'marked']);
+    const out = neutraliseBodyEnd(body);
+    expect(out).toBe(written);
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out)).toBe(out);
+  });
+});
+
+describe('#7289 a comment or CDATA block that opens the line and never closes: the escape would keep no anchor, so the body stays as written', () => {
+  it.each([
+    '<!\n\n <!--x<style>',
+    '<!\n\n <![CDATA[x<style>',
+  ])('%j', (body) => {
+    expect(neutraliseBodyEnd(body)).toBe(body);
   });
 });
