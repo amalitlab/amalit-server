@@ -62,7 +62,7 @@ import {
 import { requireSignupBotCheck } from './turnstile.js';
 import { isServerLocalPath } from './server-local-path.js';
 import { SIGNIN_PROMPT_EMAIL_FALLBACK, SIGNIN_PROMPT_TEMPLATE } from './signin-prompt.template.js';
-import { START_AGAIN_LINK, START_AGAIN_TEMPLATE, SWITCH_CHOICE_TEMPLATE } from './switch-account.template.js';
+import { START_AGAIN_FROM_APP, START_AGAIN_LINK, START_AGAIN_TEMPLATE, SWITCH_CHOICE_TEMPLATE } from './switch-account.template.js';
 import {
   DEFAULT_SIGN_IN_ORDER,
   defaultLoginProvider,
@@ -1578,7 +1578,8 @@ async function handleAuthorizeSwitch(req: Request, res: Response): Promise<void>
  * #6772 — the answer to a consent or switch form that the CSRF check refused: the browser's account changed since the
  * page was shown (a switch, another tab, a back navigation) or the token is otherwise wrong. Still the #1716 refusal
  * (403, no code, no redirect, nothing cleared), now as a page that offers to start again at the authorize URL. The
- * link is rebuilt from the form's values only when they pass the authorize GET's checks; otherwise there is no link.
+ * link is rebuilt from the form's values only when they pass the authorize GET's checks; otherwise there is no link,
+ * and a line tells the reader to start the sign-in again from the application (Uma's UX seat on #7508).
  * The consent form carries no `response_type`, whose only valid value is `code`, so it is assumed when absent. Any
  * other error passes on unchanged.
  */
@@ -1589,17 +1590,21 @@ function buildStaleFormRefusal(csrf: DoubleCsrfUtilities) {
       return;
     }
     const body = (req.body ?? {}) as Record<string, unknown>;
-    judgeAuthorizeForm({ ...body, response_type: body.response_type ?? 'code' }).then(
-      (judged) => {
-        const startAgain = judged.ok ? START_AGAIN_LINK : '';
+    // One catch over the whole answer (Griffen F1 on #7508): a fault in the check or in the render is a 500, never an
+    // unhandled rejection that leaves the request without a response.
+    void (async () => {
+      try {
+        const judged = await judgeAuthorizeForm({ ...body, response_type: body.response_type ?? 'code' });
+        const startAgain = judged.ok ? START_AGAIN_LINK : START_AGAIN_FROM_APP;
         res.status(403).set('Cache-Control', 'no-store').type('html').send(
           renderTemplate(START_AGAIN_TEMPLATE.replace('{{startAgain}}', () => startAgain), {
             startAgainUrl: judged.ok ? judged.path() : '',
           }),
         );
-      },
-      (error: unknown) => respondInternalFault(res, 'oauth.staleFormRefusal', error),
-    );
+      } catch (error) {
+        respondInternalFault(res, 'oauth.staleFormRefusal', error);
+      }
+    })();
   };
 }
 

@@ -187,6 +187,32 @@ describe('#6772 switch account on the OAuth consent page', () => {
     }
   });
 
+  it('pin 3 (Edgar F1 on #7508): in production the cleared cookie carries Secure, as it was set', async () => {
+    const cookie = await cookieOf(await mkUser('pin3-prod-6772'));
+    vi.stubEnv('NODE_ENV', 'production');
+    const { res } = await switchFrom(baseQuery(), cookie);
+    expect(res.status).toBe(200);
+    const cleared = res.headers.getSetCookie().filter((c) => c.startsWith('hadron_token='));
+    expect(cleared).toHaveLength(1);
+    expect(cleared[0]).toMatch(/; Secure(;|$)/);
+  });
+
+  it('pin 6 (Edgar F2 on #7508): an error that is not the CSRF refusal passes on unchanged, never the start-again page', async () => {
+    const cookie = await cookieOf(await mkUser('pin6-err-6772'));
+    const page = await consent(baseQuery(), cookie);
+    for (const path of ['/oauth/authorize', '/oauth/authorize/switch']) {
+      // A charset express.urlencoded refuses (415) before the CSRF check runs.
+      const res = await fetch(`${base}${path}`, {
+        method: 'POST', redirect: 'manual',
+        headers: { 'content-type': 'application/x-www-form-urlencoded; charset=koi8-r', cookie: `${cookie}; _hadron_csrf=${page.csrf}` },
+        body: new URLSearchParams(page.switchForm!).toString(),
+      });
+      expect(res.status, path).toBe(415);
+      expect(await res.text(), path).not.toContain('This page is out of date');
+      expect(res.headers.getSetCookie().filter((c) => c.startsWith('hadron_token=')), path).toEqual([]);
+    }
+  });
+
   it('pin 4: every parameter, the state and the PKCE challenge reach the second consent page unchanged; the code redeems with the original verifier', async () => {
     const { verifier, challenge } = pkce();
     const q = baseQuery({ code_challenge: challenge, scope: 'account', state: 'st+/=&?#%20 ü 6772', login_provider: 'github' });
@@ -254,6 +280,21 @@ describe('#6772 switch account on the OAuth consent page', () => {
     const tamperedHtml = await tampered.text();
     expect(parseHTML(tamperedHtml).document.querySelector('a#start-again')).toBeNull();
     expect(tamperedHtml).not.toContain('evil.example');
+    // Uma's UX seat: without a link the page still names a next step, and with one it does not need to.
+    expect(parseHTML(tamperedHtml).document.querySelector('#start-again-from-app')?.textContent).toMatch(/start the sign-in again/);
+  });
+
+  it('UX (#7508 UX seat): the control sits on the "Signed in as" line, submits the switch form, and has a dark-mode colour pair', async () => {
+    const { html } = await consent(baseQuery(), await cookieOf(await mkUser('ux-6772')));
+    const doc = parseHTML(html).document;
+    const button = doc.querySelector('#signed-in-as button.switch');
+    expect(button?.textContent).toBe('Switch account');
+    expect(button?.getAttribute('form')).toBe('switch-account');
+    expect(doc.querySelector('#signed-in-as')?.textContent).toContain('Not you?');
+    expect(doc.querySelector('form#switch-account')?.getAttribute('action')).toBe('/oauth/authorize/switch');
+    expect(html).toMatch(/--link: #0a66ff;/);
+    expect(html).toMatch(/prefers-color-scheme: dark[\s\S]*--link: #6ea8ff;/);
+    expect(html).toMatch(/button\.switch \{[^}]*padding: 0\.25rem 0;[^}]*color: var\(--link\)/);
   });
 
   it("pin 7: another browser's session and the account's keys still work after the switch", async () => {

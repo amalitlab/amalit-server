@@ -67,8 +67,10 @@ describe('#5508 consent page: guidance before a loopback redirect', () => {
     expect(formFields(withLine, '/oauth/authorize/switch')).toEqual([
       '_csrf=csrf', 'response_type=code', 'client_id=client-1', 'redirect_uri=http://localhost:64061/callback',
       `code_challenge=${'a'.repeat(43)}`, 'code_challenge_method=S256', 'resource=https://hadron.example/mcp',
-      'scope=mcp', 'state=state', 'null=null',
+      'scope=mcp', 'state=state',
     ]);
+    // Its one button sits on the "Signed in as" line and submits that form by the form attribute.
+    expect(withLine.querySelector('#signed-in-as button.switch')?.getAttribute('form')).toBe('switch-account');
     // Removing the one guidance paragraph leaves exactly the page a non-loopback target gets, apart from the
     // redirect values themselves.
     guidance(withLine)!.remove();

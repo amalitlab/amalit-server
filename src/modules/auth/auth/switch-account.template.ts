@@ -7,8 +7,9 @@
  *   hadron-portal#1218). `{{choiceLinks}}` is a pre-rendered fragment of `<a class="button">` links whose hrefs the
  *   caller escapes; every other placeholder is escaped by `renderTemplate`.
  * - `START_AGAIN_TEMPLATE`: the 403 answer to a consent or switch form that is out of date (its CSRF token no longer
- *   matches the browser's account). `{{startAgain}}` is either empty or a pre-rendered paragraph with one link to the
- *   authorize URL, rebuilt only from re-validated values.
+ *   matches the browser's account). `{{startAgain}}` is either the one link to the authorize URL, rebuilt only from
+ *   re-validated values, or (when they do not validate) a line telling the reader to start again from the application,
+ *   so the page is never a dead end.
  *
  * Wording and styling are tunable, as the consent screen's are (hrn:node:hadronmemory.com:specs:cor:aut:030:01).
  */
@@ -73,3 +74,6 @@ ${HADRON_HEADER_STYLE}
 
 /** The `{{startAgain}}` fragment: one link, whose href the caller builds from re-validated values only. */
 export const START_AGAIN_LINK = `<a class="button" id="start-again" href="{{startAgainUrl}}">Start again</a>`;
+
+/** The `{{startAgain}}` fragment when the form's values do not validate: no link, but still a next step. */
+export const START_AGAIN_FROM_APP = `<p id="start-again-from-app">Go back to the application and start the sign-in again from there.</p>`;
