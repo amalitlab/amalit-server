@@ -289,8 +289,8 @@ describe('A22/A23 one row, one state on every read surface; the worker scope is 
     await db.$transaction((tx) => endGrant(tx, asked, ender(), { kind: 'withdraw', pendingOnly: true, authorize: () => undefined }));
     const reader = { appId: w.appId, workerId: w.workerId };
     expect((await getGrantForWorker(db, reader, held))!.state).toBe('WITHDRAWN');
-    expect((await getGrantForManager(db, w.appId, held, true))!.state).toBe('WITHDRAWN');
-    expect((await listGrantsForManager(db, w.appId, {})).items.map((g) => g.state).sort()).toEqual(['WITHDRAWN', 'WITHDRAWN']);
+    expect((await getGrantForManager(db, w.appId, held, true, true))!.state).toBe('WITHDRAWN');
+    expect((await listGrantsForManager(db, w.appId, {}, true)).items.map((g) => g.state).sort()).toEqual(['WITHDRAWN', 'WITHDRAWN']);
     expect((await listGrantsForWorker(db, reader, {})).items.map((g) => g.id)).toEqual([held]); // A23: the requester-only arm needs revoked_at IS NULL
     expect((await listGrantsForPerson(db, w.userId, {})).items.map((g) => g.state)).toEqual(['WITHDRAWN']);
   });

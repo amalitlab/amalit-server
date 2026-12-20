@@ -112,7 +112,9 @@ export const grantManageQueries = {
   appGrants: async (_p: unknown, { appRef, limit, offset }: { appRef: string; limit?: number | null; offset?: number | null }, ctx: Context) => {
     const manager = await resolveGrantManager(ctx, appRef);
     if (!manager) return { items: [], total: 0 };
-    return listGrantsForManager(ctx.db, manager.app.id, { take: clampListTake(limit), skip: Math.max(0, offset ?? 0) });
+    // A use note is 'content' (#6518, #194186): the platform role alone lists a person's App's grants but not their notes.
+    const readsNotes = await managesApp(ctx, manager.app, 'content');
+    return listGrantsForManager(ctx.db, manager.app.id, { take: clampListTake(limit), skip: Math.max(0, offset ?? 0) }, readsNotes);
   },
 };
 
@@ -161,7 +163,7 @@ export const grantManageMutations = {
           beforeStamp: async (t) => { if (admission.kind === 'instructed-worker' && !(await sessionOpen(t, txCtx.sessionId))) throw notManager(); },
         });
         if (changed) await appendCredentialInstructionEvent(tx, { appId: fresh.id, admission, act: 'grant.revoke' });
-        const view = await getGrantForManager(tx, fresh.id, ref, manager);
+        const view = await getGrantForManager(tx, fresh.id, ref, manager, manager && await managesApp(txCtx, fresh, 'content'));
         if (!view) throw notManager();
         return view;
       }, { allowUninstalledApp: true, ...(actor.kind === 'worker' ? { lockWorkerIds: [actor.workerId] } : {}) });
@@ -204,7 +206,8 @@ export const grantManageMutations = {
         // The caller's session row is fenced and the memberships locked before the judgement, as revokeGrant does.
         await lockCallerSession(tx, txCtx.sessionId);
         await lockAppManagerMemberships(tx, person, fresh);
-        if ((await resolveGrantPerson(txCtx)) !== person || !(await managesApp(txCtx, fresh, 'manage'))) throw notManager();
+        // A note is 'content' (#6518, Wolfgang #194186; cor:dmo:050:12): the platform role alone never blanks, nor reads, one on a person's App.
+        if ((await resolveGrantPerson(txCtx)) !== person || !(await managesApp(txCtx, fresh, 'content'))) throw notManager();
         // The event row is the last lock: two racing calls are ordered here, and the second reads the first's stamp.
         const [row] = await tx.$queryRaw<Array<{ grant_id: string; app_id: string; action: string; has_note: boolean; blanked: boolean }>>`
           SELECT grant_id, app_id, action, detail IS NOT NULL AS has_note, detail_blanked_at IS NOT NULL AS blanked
@@ -216,7 +219,7 @@ export const grantManageMutations = {
           await tx.$executeRaw`UPDATE grant_events SET detail = NULL, detail_blanked_at = (clock_timestamp() AT TIME ZONE 'UTC'),
             detail_blanked_by_user_id = ${person} WHERE id = ${eventId}`;
         }
-        const view = await getGrantForManager(tx, fresh.id, row.grant_id, true);
+        const view = await getGrantForManager(tx, fresh.id, row.grant_id, true, true);
         if (!view) throw notManager();
         return view;
       }, { allowUninstalledApp: true });
@@ -276,7 +279,7 @@ export const grantManageMutations = {
           });
           // A manager sees the audit facts; a requester who does not manage reads the plain record.
           const manager = !reader && (await managesApp(txCtx, app, 'manage'));
-          const view = await getGrantForManager(tx, found.appId, ref, manager);
+          const view = await getGrantForManager(tx, found.appId, ref, manager, manager && await managesApp(txCtx, app, 'content'));
           if (!view) throw notFound();
           return view;
         },

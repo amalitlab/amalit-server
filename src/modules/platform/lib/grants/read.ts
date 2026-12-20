@@ -280,7 +280,12 @@ export async function listGrantsForPerson(db: Db, userId: string, page: { take?:
  * App's own rows only, a soft-deleted App concealing its grants as everywhere. Each item carries the audit facts (revoker,
  * the holder's departure) and is marked ({@link markManagerAudience}) so its nested signature list is the manager's.
  */
-export async function listGrantsForManager(db: Db, appId: string, page: { take?: number; skip?: number }): Promise<{ items: GrantView[]; total: number }> {
+/**
+ * `readsNotes` (required, so a caller must choose): whether the caller also reads the grants' use notes, a 'content' act of the #1734 table
+ * (#6518, Wolfgang #194186; cor:dmo:050:12): the caller asks `managesApp(…, 'content')`, which the platform role alone does not give on a
+ * person's App. Without it the manager reads the grants and an empty `uses` page.
+ */
+export async function listGrantsForManager(db: Db, appId: string, page: { take?: number; skip?: number }, readsNotes: boolean): Promise<{ items: GrantView[]; total: number }> {
   const take = page.take ?? 20;
   const skip = page.skip ?? 0;
   const from = Prisma.sql`FROM grants g JOIN apps a ON a.id = g.app_id AND a.deleted_at IS NULL WHERE g.app_id = ${appId}`;
@@ -288,19 +293,22 @@ export async function listGrantsForManager(db: Db, appId: string, page: { take?:
   const total = Number(n);
   if (take === 0 || total === 0) return { items: [], total };
   const rows = await db.$queryRaw<Row[]>(Prisma.sql`SELECT ${COLUMNS} ${from} ORDER BY g.created_at DESC, g.id DESC LIMIT ${take} OFFSET ${skip}`);
-  return { items: rows.map((r) => markUseReader(markManagerAudience(view(r, true)))), total };
+  return { items: rows.map((r) => { const v = markManagerAudience(view(r, true)); return readsNotes ? markUseReader(v) : v; }), total };
 }
 
 /**
  * One grant of the App by id, null when absent or in another App. `asManager` (required, so a caller must choose) true is a manager's read (the audit facts and the
  * manager audience mark); false is the plain record with neither and with the signature list withheld (the person mark), for an issuer or requester who does not manage the App.
  */
-export async function getGrantForManager(db: Db, appId: string, id: string, asManager: boolean): Promise<GrantView | null> {
+export async function getGrantForManager(db: Db, appId: string, id: string, asManager: boolean, readsNotes: boolean): Promise<GrantView | null> {
   const rows = await db.$queryRaw<Row[]>(Prisma.sql`SELECT ${COLUMNS} FROM grants g JOIN apps a ON a.id = g.app_id AND a.deleted_at IS NULL
     WHERE g.app_id = ${appId} AND g.id = ${id}`);
   if (!rows[0]) return null;
   // A non-manager (the issuer, a requester who no longer manages the App) reads the PERSON projection: the signature list stays withheld, as
   // myGrants withholds it (V56; Dorian F1 and Riana P2-2 on 91002379).
-  // #6518: only the manager's read is a reader of the grant's notes; the issuer's or requester's plain record is not (cor:acl:140:05).
-  return asManager ? markUseReader(markManagerAudience(view(rows[0], true))) : markPersonAudience(view(rows[0]));
+  // #6518: only the manager's read is a reader of the grant's notes; the issuer's or requester's plain record is not (cor:acl:140:05). And
+  // only a manager who may read the App's content: `readsNotes` (see listGrantsForManager).
+  if (!asManager) return markPersonAudience(view(rows[0]));
+  const v = markManagerAudience(view(rows[0], true));
+  return readsNotes ? markUseReader(v) : v;
 }
