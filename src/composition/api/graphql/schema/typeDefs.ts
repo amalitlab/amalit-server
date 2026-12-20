@@ -7163,7 +7163,7 @@ const restTypeDefs = `#graphql
     missedCount: Int
     "GAP: required. The first time of the gap."
     gapFirstAt: DateTime
-    "GAP: required. The last time of the gap. One more than 5 minutes ahead of the database clock (a fast host clock) is stored lowered to the database's time, and gapFirstAt with it when it would lie after; the row is not refused."
+    "GAP: required. The last time of the gap. A time more than 5 minutes ahead of the database clock (a fast client clock) is not refused: it is stored lowered to the database's current time, and gapFirstAt is lowered with it when it would otherwise lie after gapLastAt. The receipt returns only id and recordedAt, so a response does not show that a time was lowered."
     gapLastAt: DateTime
   }
 
@@ -13046,11 +13046,12 @@ const restTypeDefs = `#graphql
 
     """
     #1449 / #3222 (hrn:node:hadronmemory.com:specs:cor:api:120:04, hrn:node:hadronmemory.com:specs:cor:spc:020:04):
-    what refers to the spec at loc in a spec corpus (any memory since #1591): node URNs in the corpus
-    text (inside URLs too) plus real edges from corpus nodes. Exact citation, not descendants. One page
-    at a time, in a stable order: text references by node id, then field (name, description, abstract,
-    content), then position, followed by edges by id. total counts the whole list and hasMore says
-    whether rows remain past this page. Default page 20, limit: 0 is count-only, a negative limit is 0,
+    what refers to the spec at loc in a spec corpus (any memory since #1591): node URNs (inside URLs
+    too) and wikilinks in the corpus text, plus real edges from corpus nodes. A wikilink holding a full
+    node URN is listed once, as WIKILINK. Exact citation, not descendants. One page at a time, in a
+    stable order: text references by node id, then field (name, description, abstract, content), then
+    position, followed by edges by id. total counts the whole list and hasMore says whether rows remain
+    past this page. Default page 20, limit: 0 is count-only, a negative limit is 0,
     a limit over 200 is served as 200, a negative offset is 0. Paging bounds the response, not the
     work: each page still scans the whole corpus. memoryRef accepts the memory's ID or URN. Read gate
     (#5767, hrn:node:hadronmemory.com:specs:cor:api:140:03): an unreadable and a missing memory answer
@@ -13076,14 +13077,16 @@ const restTypeDefs = `#graphql
 
     """
     #1449 / #3222 (hrn:node:hadronmemory.com:specs:cor:api:120:04, hrn:node:hadronmemory.com:specs:cor:spc:020:04):
-    references in a spec corpus (any memory since #1591) that do not reach a written spec: URNs citing
-    a missing loc or a placeholder; edges to a placeholder or to a deleted spec of the corpus; edges
-    into another memory whose target is a placeholder or deleted there, and every edge into a memory
-    the caller cannot read (named only by the target id, whatever its state); and pending edges (field
-    pendingEdge) whose target is not a written node yet. One page at
-    a time, in a stable order: text references by node id, then field (name, description, abstract,
-    content), then position; then edges in four groups, each by id: edges to a placeholder spec of
-    this memory, edges into another memory, edges to a deleted spec of this memory, and pending edges.
+    references in a spec corpus (any memory since #1591) that do not reach a written spec: node URNs and
+    wikilinks citing a missing loc or a placeholder; edges to a placeholder or to a deleted spec of the
+    corpus; edges into another memory whose target is a placeholder or deleted there, and every edge
+    into a memory the caller cannot read (named only by the target id, whatever its state); and pending
+    edges (field pendingEdge) whose target is not a written node yet. A wikilink written without
+    hrn:node: whose target the caller cannot open is listed as MISSING, so MISSING does not prove that
+    nothing is there. One page at a time, in a stable order: text references by node id, then field
+    (name, description, abstract, content), then position; then edges in four groups, each by id: edges
+    to a placeholder spec of this memory, edges into another memory, edges to a deleted spec of this
+    memory, and pending edges.
     Same read gate and refusals as specBacklinksPage (#5767). total counts the whole list and
     hasMore says whether rows remain past this page. Default page 20, limit: 0 is count-only, a
     negative limit is 0, a limit over 200 is served as 200, a negative offset is 0. Paging bounds the
@@ -15321,9 +15324,9 @@ const restTypeDefs = `#graphql
     or private one: SPEC_NOT_ALLOWED_IN_MEMORY (#6248), also listed as a blocker by dryRun.
     A platform ADMIN or OWNER never lets themselves in (#7046, hrn:node:hadronmemory.com:specs:cor:acl:010:01): when the
     platform role is the caller's only claim to move the memory (they are not its owner, nor an ADMIN of the owning
-    organization), a move to themselves, to an organization they are a current member of at any role, or one that leaves
-    it a group memory (including a group memory moved with no targetClass) is refused FORBIDDEN, also by dryRun. Moving a
-    memory for someone else works as before.
+    organization), these moves are refused FORBIDDEN, also by dryRun: a move to themselves; a move to an organization they
+    are a current member of, at any role; and a move that leaves the memory a group memory, including a group memory
+    moved with no targetClass. Moving a memory for someone else works as before.
     """
     transferMemoryOwnership(memoryRef: ID!, orgRef: ID, userRef: ID, targetClass: MemoryClass, expectedNewUrn: String, resetGroupMembers: Boolean = false, dryRun: Boolean = false): MemoryOwnerTransferPreview!
 
@@ -19715,7 +19718,61 @@ const restTypeDefs = `#graphql
     appId: ID!
     "#3941 — the event's computed address hrn:appevent:<root>:<app-slug>:<event-id> (hrn:node:hadronmemory.com:specs:cor:urn:010:01, App event row; never stored: composed from the App's current urn plus the event id, so after an App rename only the new spelling is emitted while both spellings keep resolving through the alias map). resolveUrn resolves it behind the gate agentTeamEvents applies. Null only when the stored App urn cannot compose."
     urn: String
-    "e.g. task.created, task.assigned, task.reassigned, task.started, task.progress, task.finished, task.cancelled, task.handed-back (#2651: its payload is the reason code only, never the reason text); the alarms stall.not-started, stall.no-progress, stall.owner-unreactive, assignment.unassignable, stall.finish-by (#2648), alarm.dark-worker (#2755: task-less, subjectWorker is the worker gone dark), alarm.lead-cadence (#2763, #4375: task-less, subjectWorker is the lead that stopped assigning: a worker that at least one worker reports to; events raised before #4375 carry the type alarm.coordinator-cadence, the same alarm under its old name); alarm.relaunch-stuck (#5704: task-less, subjectWorker is the worker its host has reported, for longer than the App stall schedule relaunchAlarmMinutes, that it cannot bring back; payload is repair and repairReason, the closed codes of the latest such report and shown only to a reader of the worker internals, and limitMinutes; it climbs the worker reporting line until acknowledged and ends with its episode: a relaunch, an agent seen again, activity of its session, or the worker retired, paused, stopped or without an open session); alarm.stale-sweep (#4233: task-less and workerless: a host of an App in sweep mode OBSERVE or APPLY whose last run the server recorded more than five minutes ago (the server's clock, not the host's; a switch-on of the mode restarts the clock); payload.hostId names the host, the alarm goes to the App's managers and ends when the host records its next run); alarm.host-delivery (#5735: task-less and workerless: a host that has had a due wake of a worker it lists waiting longer than the App's hostAlarmWindowSeconds and acknowledged no delivery in that time; payload is hostId, windowSeconds, windowMinutes and, for a reader of worker internals only, episodeStart, lastAcknowledgedAt, overdueWorkerCount and oldestWakeAgeSeconds; one per (App, host) episode, to the App's managers; while it is open the dark-worker alarms of a worker whose every host has one are held, with no wake) and host.delivery-recovered (an ordinary event, payload hostId: that host's next accepted acknowledgement, one per episode); alarm.saturation (#3819: task-less and workerless: a family/tier/role combination the platform could not give work to, hrn:node:hadronmemory.com:specs:cor:agt:060:14; #4777: its chain names the App's workers whose roles its saturation-alarm list named when it was raised, each offered one wake while its episode is open, and is empty (waking nobody) when the list was, hrn:node:hadronmemory.com:specs:cor:agt:060:16; payload is reason (no-worker or none-eligible), family, tier and role, null for a dimension the task left open; only whoever manages the App acknowledges it, and acknowledging does not end its episode); team.dark (#4531: App-owned, task-less and workerless, with an empty chain, hrn:node:hadronmemory.com:specs:cor:agt:050:34: the team as a whole went silent past the dark window, one per episode; payload is reason (wake-unacked, no-turn or work-waiting), windowMinutes, workerCount, darkWorkerCount, oldestWakeAgeSeconds and waitingSeconds, counts and ages only; it wakes nobody and is not acknowledgeable) and team.recovered (an ordinary event, one per episode, when the condition clears); alarm.host-lapsed (#6366, Holger QGD A: TASK-BOUND: a task whose assignee worker, with no open session, is launchable through no live host because its host lapsed or was removed; subjectWorker is that assignee, payload is hostId and windowMinutes, never the label; the task stays with its assignee and is never reassigned, one alarm per (task, host) episode, to the task owner chain (nearest owner first, higher owners only while unacknowledged); it ends with its episode: the task ends or is reassigned, the worker binds a session or becomes launchable through another live host, the host registers again, which also starts the worker again, or the App is gone; a removed host never ends it by registering); availability.changed; assignment.queued, assignment.matched (the platform's assignment, hrn:node:hadronmemory.com:specs:cor:agt:060:06); host.registered, host.lost; host.joined, host.updated, host.removed (#5259: payload is hostId, and for host.joined whether it replaced a live key; never the label or a key); host.operation.succeeded, host.operation.failed (hrn:node:hadronmemory.com:specs:cor:agt:070:02); question.answered, question.answer-retracted (#4431: a question that blocks the task was answered, or its answer taken back; payload is questionId, code, revision and state only, never the answer; only question.answered wakes the task\'s assignee)."
+    """
+    For example task.created, task.assigned, task.reassigned, task.started, task.progress, task.finished,
+    task.cancelled, task.handed-back (#2651: its payload is the reason code only, never the reason text).
+
+    The alarms are stall.not-started, stall.no-progress, stall.owner-unreactive, assignment.unassignable, stall.finish-by
+    (#2648), alarm.dark-worker (#2755: task-less, subjectWorker is the worker gone dark), alarm.lead-cadence (#2763,
+    #4375: task-less, subjectWorker is the lead that stopped assigning: a worker that at least one worker reports to;
+    events raised before #4375 carry the type alarm.coordinator-cadence, the same alarm under its old name);
+
+    alarm.relaunch-stuck (#5704: task-less, subjectWorker is the worker its host has reported, for longer than the App
+    stall schedule relaunchAlarmMinutes, that it cannot bring back; payload is repair and repairReason, the closed
+    codes of the latest such report and shown only to a reader of the worker internals, and limitMinutes; it climbs
+    the worker reporting line until acknowledged and ends with its episode: a relaunch, an agent seen again, activity
+    of its session, or the worker retired, paused, stopped or without an open session);
+
+    alarm.stale-sweep (#4233: task-less and workerless: a host of an App in sweep mode OBSERVE or APPLY whose last run
+    the server recorded more than five minutes ago (the server's clock, not the host's; a switch-on of the mode
+    restarts the clock); payload.hostId names the host, the alarm goes to the App's managers and ends when the host
+    records its next run);
+
+    alarm.host-delivery (#5735: task-less and workerless: a host that has had a due wake of a worker it lists waiting
+    longer than the App's hostAlarmWindowSeconds and acknowledged no delivery in that time; payload is hostId,
+    windowSeconds, windowMinutes and, for a reader of worker internals only, episodeStart, lastAcknowledgedAt,
+    overdueWorkerCount and oldestWakeAgeSeconds; one per (App, host) episode, to the App's managers; while it is open
+    the dark-worker alarms of a worker whose every host has one are held, with no wake) and host.delivery-recovered
+    (an ordinary event, payload hostId: that host's next accepted acknowledgement, one per episode);
+
+    alarm.saturation (#3819: task-less and workerless: a family/tier/role combination the platform could not give work
+    to, hrn:node:hadronmemory.com:specs:cor:agt:060:14; #4777: its chain names the App's workers whose roles its
+    saturation-alarm list named when it was raised, each offered one wake while its episode is open, and is empty
+    (waking nobody) when the list was, hrn:node:hadronmemory.com:specs:cor:agt:060:16; payload is reason (no-worker or
+    none-eligible), family, tier and role, null for a dimension the task left open; only whoever manages the App
+    acknowledges it, and acknowledging does not end its episode);
+
+    team.dark (#4531: App-owned, task-less and workerless, with an empty chain,
+    hrn:node:hadronmemory.com:specs:cor:agt:050:34: the team as a whole went silent past the dark window, one per
+    episode; payload is reason (wake-unacked, no-turn or work-waiting), windowMinutes, workerCount, darkWorkerCount,
+    oldestWakeAgeSeconds and waitingSeconds, counts and ages only; it wakes nobody and is not acknowledgeable) and
+    team.recovered (an ordinary event, one per episode, when the condition clears);
+
+    alarm.host-lapsed (#6366: task-bound: a task whose assignee worker, with no open session, is launchable through no
+    live host because its host lapsed or was removed; subjectWorker is that assignee, payload is hostId and
+    windowMinutes, never the label; the task stays with its assignee and is never reassigned, one alarm per (task,
+    host) episode, to the task owner chain (nearest owner first, higher owners only while unacknowledged); it ends
+    with its episode: the task ends or is reassigned, the worker binds a session or becomes launchable through another
+    live host, the host registers again, which also starts the worker again, or the App is gone; a removed host never
+    ends it by registering);
+
+    Other events: availability.changed; assignment.queued, assignment.matched (the platform's assignment,
+    hrn:node:hadronmemory.com:specs:cor:agt:060:06); host.registered, host.lost; host.joined, host.updated, host.removed (#5259: payload is hostId, and for host.joined whether it replaced a live
+    key; never the label or a key); host.operation.succeeded, host.operation.failed
+    (hrn:node:hadronmemory.com:specs:cor:agt:070:02); question.answered, question.answer-retracted (#4431: a question that blocks the task was answered, or its answer
+    taken back; payload is questionId, code, revision and state only, never the answer; only question.answered wakes
+    the task's assignee).
+    """
     type: String!
     taskId: ID
     "The task's stored handle (hrn:node:hadronmemory.com:specs:cor:agt:050:01, Proposed). Null when taskId is null or the task no longer exists; never invented."
@@ -21179,14 +21236,15 @@ const restTypeDefs = `#graphql
     episodeStart: DateTime
     "The dark window in seconds: 1800 for every App (no per-App setting yet)."
     windowSeconds: Int!
+    "Each worker's line. The ages are as of the read; which wakes count as due or acknowledged can be up to about 2 minutes stale (see asOf)."
     workers: [TeamHealthWorker!]!
     """
     #7107 — the time the workers' ages were worked out: the stall evaluator's last pass, which runs every minute and is
-    served while at most two minutes old. Each age is advanced to the time of this read, so a wake acknowledged since
-    the pass still shows until the next pass. The time of this read when live is true.
+    served while at most two minutes old. Each age is advanced to the time of this read, but which wakes count as due or
+    acknowledged is as of the pass, so a wake acknowledged since the pass still shows until the next pass. The time of this read when live is true.
     """
     asOf: DateTime!
-    "#7107 — true when no recent evaluator pass was available and the state was worked out for this read (logged)."
+    "#7107 — true when no recent evaluator pass was available and the state was worked out for this read."
     live: Boolean!
   }
 
