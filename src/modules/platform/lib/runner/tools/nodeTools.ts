@@ -14,6 +14,7 @@
 
 import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import type { AuthoredWith } from '../../../../core/lib/authoringAttestation.js';
+import { refuseNulInClaimTask } from '../../../../core/lib/taskUsed.js';
 import { runAuthoring, runReadsNode } from '../runAuthoring.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
 import { splitNodeUrn, normalizeUrnForLookup, legacyMemoryUrnToCanonical } from '../../../../../shared/lib/urn.js';
@@ -119,9 +120,13 @@ export const hadronReadNode: RunToolDef = {
   },
 };
 
-/** #1328 — a run tool states its claim like any other writer. Never the portal path. */
+/**
+ * #1328 — a run tool states its claim like any other writer. Never the portal path.
+ * #7338 — a NUL byte in the claimed task is malformed input (cor:dmo:060:16). No task-used rule applies to a run tool.
+ */
 function runToolAuthoring(ctx: RunToolContext, args: Record<string, unknown>) {
   const claim = args.authoredWith as Partial<AuthoredWith> | null | undefined;
+  refuseNulInClaimTask(claim?.task);
   return runAuthoring(
     ctx.principal,
     ctx.run,
