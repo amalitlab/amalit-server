@@ -2206,7 +2206,9 @@ export const nodeQueries = {
       // #7037 (cor:api:040:03: each entry is gated as the single read gates it; #5412 section 5): the rows among `ids` that lie inside a
       // `branch` grant the caller holds, in a memory it does not read whole. The `access` filter leaves those out, so it is asked first and
       // this only for the ids it did not return: an id-only batch of readable nodes never loads the branch map. A node outside the branch,
-      // or under a revoked or expired grant, is not returned, and so answers as a missing node.
+      // or under a revoked or expired grant, is not returned, and so answers as a missing node. Two layers judge a branch row on purpose: these
+      // `OR` arms (selection and re-validation) and the locked re-check's `branchAdmitsLoc` on state read fresh in the row's own transaction;
+      // each refuses what the other would admit after a concurrent move or revocation, so keep both (nodeBatchBranch7037 pins each).
       const branchRowsAmong = async (ids: string[]) => {
         if (ids.length === 0) return [];
         const arms = branchNodeWhereArms(await nodeBranchScopes(ctx));
