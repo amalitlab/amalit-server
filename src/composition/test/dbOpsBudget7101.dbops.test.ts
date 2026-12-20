@@ -68,7 +68,7 @@ function writeBaseline(rows: Row[]): void {
 async function once(world: World, request: (typeof REQUESTS)[number], caller: Caller, index: number): Promise<number[]> {
   const steps = await request.steps(world, caller, index);
   const counts: number[] = [];
-  for (const step of steps) counts.push((await ask(world.keys[caller], step.query, step.variables)).ops);
+  for (const step of steps) counts.push((await ask(world.keys[caller], step.query, step.variables, world.sessions[caller])).ops);
   return counts;
 }
 

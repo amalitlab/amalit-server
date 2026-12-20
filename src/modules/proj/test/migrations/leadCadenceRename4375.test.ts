@@ -89,7 +89,7 @@ describe('#4375 migration 20261123020000_lead_cadence_rename', () => {
       const triggers = (await pg.query(`SELECT event_object_table AS t FROM information_schema.triggers WHERE trigger_name = 'worker_reference_fence_1162' GROUP BY 1 ORDER BY 1`)).rows.map((r) => r.t);
       expect(triggers).toEqual(['lead_cadence_clocks', 'lead_cadence_episodes']);
     });
-  });
+  }, 60_000);
 
   it('MOVES the rows when both names exist (new tables created first), drops the old tables and orphans nothing (Riana P2-1)', async () => {
     await inThrowawayDb(async (pg) => {

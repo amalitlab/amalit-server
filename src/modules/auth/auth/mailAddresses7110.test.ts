@@ -74,7 +74,7 @@ describe('mail addresses come from configuration (#7110)', () => {
   it('sendContactMessage fails when the mail provider refuses the message', async () => {
     send.mockResolvedValue({ data: null, error: { name: 'validation_error', message: `bad recipient ${CONTACT}` } });
     fetchSpy.mockResolvedValue(new Response('{"name":"validation_error"}', { status: 422 }));
-    await expect(sendContact()).rejects.toThrow('mail provider did not acknowledge: validation_error');
+    await expect(sendContact()).rejects.toThrow(/^mail provider did not acknowledge: validation_error$/);
   });
 
   it('sendContactMessage fails, naming no address, when the mail provider cannot be reached', async () => {
