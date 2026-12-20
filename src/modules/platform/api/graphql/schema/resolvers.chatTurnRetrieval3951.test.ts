@@ -649,3 +649,51 @@ describe('#3951 blind P3 10: the query is bounded as node search bounds it, in U
     expect((await turn(alice.id, chatId, 'hi', 'k-a3', '🦘'.repeat(256))).state).toBe('APPLIED');
   });
 });
+
+describe('#3951 cor:dmo:050:09: the mark is set on an item the caller could create at read (Xanthe, #7373 comment 7879330626)', () => {
+  async function readOnlyGroup() {
+    const group = await db.memory.create({
+      data: { id: generateId(), organizationId: org.id, urn: 'org-3951:ops', name: 'ops', class: 'group', visibility: 'GROUP' } as never,
+    });
+    // The spec's own example: an organization ADMIN with only read on the group memory.
+    await db.memoryMember.create({ data: { memoryId: group.id, userId: admin.id, role: 'reader' } });
+    await db.agentMemoryItem.create({ data: { agentId: agent.id, memoryId: group.id, role: 'read-write' } });
+    return group;
+  }
+  const roleOf = async (memoryId: string) =>
+    (await db.agentMemoryItem.findFirstOrThrow({ where: { agentId: agent.id, memoryId, deletedAt: null } })).role;
+
+  it('an Agent admin with only read on the memory sets and clears the mark with no role, and the item keeps its role', async () => {
+    const group = await readOnlyGroup();
+    // Precondition: naming the item's own role judges the caller at write, which they do not hold.
+    expect(await refusal(() => M.updateAgentMemoryRole({}, { agentRef: agent.id, memoryRef: group.id, role: 'read-write', retrieval: true }, ctxFor(admin.id)))).not.toBeNull();
+    expect(await markOf(group.id)).toBe(false);
+    await M.updateAgentMemoryRole({}, { agentRef: agent.id, memoryRef: group.id, retrieval: true }, ctxFor(admin.id));
+    expect(await markOf(group.id)).toBe(true);
+    expect(await roleOf(group.id)).toBe('read-write');
+    await M.updateAgentMemoryRole({}, { agentRef: agent.id, memoryRef: group.id, retrieval: false }, ctxFor(admin.id));
+    expect(await markOf(group.id)).toBe(false);
+    expect(await roleOf(group.id)).toBe('read-write');
+    expect(typeDefsText).toMatch(/updateAgentMemoryRole\(agentRef: ID!, memoryRef: ID!, role: String, retrieval: Boolean\)/);
+  });
+
+  it('with no role the gate still runs at read: a caller who cannot read the memory, or is no Agent admin, changes nothing', async () => {
+    const group = await readOnlyGroup();
+    // carol is no Agent admin.
+    expect(await refusal(() => M.updateAgentMemoryRole({}, { agentRef: agent.id, memoryRef: group.id, retrieval: true }, ctxFor(carol.id)))).not.toBeNull();
+    // A second org admin who is not a member cannot read the group memory.
+    const other = await db.user.create({ data: { githubId: 39514, githubUsername: 'admin2-3951', roles: ['READER'] } });
+    await db.orgMember.create({ data: { organizationId: org.id, userId: other.id, role: 'ADMIN' } });
+    const r = await refusal(() => M.updateAgentMemoryRole({}, { agentRef: agent.id, memoryRef: group.id, retrieval: true }, ctxFor(other.id)));
+    expect(r?.code).toBe('MEMORY_NOT_FOUND');
+    expect(await markOf(group.id)).toBe(false);
+  });
+
+  it('neither role nor retrieval is refused as input, after the gate, and changes nothing', async () => {
+    const group = await readOnlyGroup();
+    const r = await refusal(() => M.updateAgentMemoryRole({}, { agentRef: agent.id, memoryRef: group.id }, ctxFor(admin.id)));
+    expect(r?.code).toBe('BAD_USER_INPUT');
+    expect(await roleOf(group.id)).toBe('read-write');
+    expect(await markOf(group.id)).toBe(false);
+  });
+});
