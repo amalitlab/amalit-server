@@ -11,7 +11,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { APP_KEY_PREFIX, hashAppKey, resolveAuthContext } from '../../../../auth/middleware/auth.js';
+import { APP_KEY_PREFIX, hashAppKey } from '../../../../auth/middleware/auth.js';
+import { resolveAuthContext } from '../../../lib/requestSessionBinding.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
