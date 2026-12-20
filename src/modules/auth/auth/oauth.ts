@@ -1191,7 +1191,7 @@ function buildHandleAuthorizeGet(
     }
 
     // #1716: the account the grant will bind to, read from the user resolved above, never from the request.
-    const account = await db.user.findUnique({ where: { id: userId }, select: { handle: true, email: true } });
+    const account = await db.user.findFirst({ where: { id: userId, deletedAt: null }, select: { handle: true, email: true } });
     if (!account) {
       res.status(401).json({ error: 'unauthorized', error_description: 'Not signed in' });
       return;
