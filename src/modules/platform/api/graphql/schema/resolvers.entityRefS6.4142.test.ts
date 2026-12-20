@@ -46,6 +46,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { encryptWithSecret } from '../../../test/encryptMemoryWithSecret.js';
 
+// Kept after #6893 (#7120): the test calls the `syncMemory` mutation and expects this stand-in's answer.
 vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
   syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
 }));
