@@ -556,6 +556,10 @@ describe('#6866 the check counts table access across modules', () => {
       expect(b.status).toBe(2);
       expect(b.stderr).toContain('prisma/schema.prisma');
       expect(readFileSync(join(withRows, 'scripts/modules/boundary-baseline.tsv'), 'utf8')).toBe(stored);
+      // --rebuild must not write a baseline without the table rows either
+      const c = run(withRows, '--rebuild');
+      expect(c.status).toBe(2);
+      expect(readFileSync(join(withRows, 'scripts/modules/boundary-baseline.tsv'), 'utf8')).toBe(stored);
     } finally {
       for (const root of [withOwners, withRows]) rmSync(root, { recursive: true, force: true });
     }

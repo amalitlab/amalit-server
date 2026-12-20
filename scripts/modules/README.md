@@ -53,7 +53,7 @@ The check runs in the `Module Boundaries` workflow on pull requests and on merge
 **Every pull request of hadron-server#6153 that must not change behaviour attaches the comparison**, which is empty. From the pull request's branch, with nothing uncommitted:
 
 ```bash
-test -z "$(git status --porcelain)" \
+test -z "$(git status --porcelain --untracked-files=no)" \
   && git fetch origin main \
   && git switch --detach "$(git merge-base origin/main HEAD)" && pnpm -s modules:surface --out /tmp/surface-base \
   && git switch - && pnpm -s modules:surface --out /tmp/surface-branch \
@@ -61,7 +61,7 @@ test -z "$(git status --porcelain)" \
   || echo "stopped: commit or set aside your changes first, or see the line above"
 ```
 
-The base is the commit where the branch left `main` (the merge base), not the tip of `main`: a branch that is behind would otherwise show `main`'s own changes as its own. `git switch` carries uncommitted changes along unless a changed file differs between the two commits (then it refuses), so a modified file would be exported on both sides and the diff would read empty: the recipe is one `&&` chain whose first step stops it when anything is uncommitted (it ends no shell, so it is safe to paste into a terminal). `git switch -` goes back only to a branch, so start on one. Where the branch changes `pnpm-lock.yaml`, run `pnpm install` after each switch. `--out=<directory>` works too.
+The base is the commit where the branch left `main` (the merge base), not the tip of `main`: a branch that is behind would otherwise show `main`'s own changes as its own. `git switch` carries uncommitted changes along unless a changed file differs between the two commits (then it refuses), so a modified file would be exported on both sides and the diff would read empty: the recipe is one `&&` chain whose first step stops it when a tracked file has uncommitted changes (an untracked file is carried along by `git switch` and does not alter the export; the recipe ends no shell, so it is safe to paste into a terminal). `git switch -` goes back only to a branch, so start on one. Where the branch changes `pnpm-lock.yaml`, run `pnpm install` after each switch. `--out=<directory>` works too.
 
 It makes no database statement and needs no environment variable; a test runs it with neither. Both schemas are the full text, before a deployment's switches remove the signing and registration surface, so they are the same in every environment. The MCP list is taken in the environment the command runs in, so run both sides the same way. A tool the server switches off for every deployment (`offTeamTool`) is not registered and is not listed. Two runs on one commit write the same bytes.
 
