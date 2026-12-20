@@ -41,7 +41,7 @@ function keys(mapping, indentation, key) {
 // a note) are not read as structure; a quoted `"<<"` key still is a merge key. A quote opens a string only where a YAML
 // node starts (the line start, or after `:`, `-`, `?`, `,`, `[` or `{`): the apostrophe in the plain scalar `it's` is
 // text. An unterminated quote fails loudly. Newlines inside a quoted string are kept, so line numbers still line up.
-// An alias is `*name` where a node starts too: `rm -rf *tmp` in a plain scalar is text.
+// An alias is `*name` where a node starts too, with an optional tag (`!!str *x`): `rm -rf *tmp` in a plain scalar is text.
 const NODE_START = /(^|\n|[[{,])[ \t]*$|:[ \t]+$|(^|\n|[ \t])[?-][ \t]+$/;
 function structure(mapping) {
   let out = '';
@@ -69,7 +69,7 @@ function refuseMergeKeyOrAlias(mapping, where) {
   const written = mapping.replace(/\r/g, '').split('\n');
   structure(mapping).split('\n').forEach((line, i) => {
     assert.ok(!/(^|[\s{,])<<\s*:/.test(line), `${where} must not use a YAML merge key (<<): ${written[i]?.trim()}`);
-    assert.ok(!/(^[ \t]*|:[ \t]+|-[ \t]+|[[{,][ \t]*)\*[^\s,\]}]+/.test(line), `${where} must not use a YAML alias (*name): ${written[i]?.trim()}`);
+    assert.ok(!/(^[ \t]*|:[ \t]+|-[ \t]+|[[{,][ \t]*)(![^\s,\]}]*[ \t]+)?\*[^\s,\]}]+/.test(line), `${where} must not use a YAML alias (*name): ${written[i]?.trim()}`);
   });
 }
 
