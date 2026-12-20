@@ -21,7 +21,7 @@ const bind = async (llmModel?: string) => {
   const s = await M.startSession({}, { input: { id: generateId(), tool: 'vitest', appRef: app.id, workerRef: worker.id, force: true, llmModel } }, ctx());
   return (s.session?.id ?? s.id) as string;
 };
-/** `hadron team session set-model X`: the session's own model report. */
+/** `amalit team session set-model X`: the session's own model report. */
 const setModel = (sessionId: string, llmModel: string) => M.updateSession({}, { id: sessionId, llmModel }, ctx(admin, { sessionId }));
 
 beforeEach(async () => {

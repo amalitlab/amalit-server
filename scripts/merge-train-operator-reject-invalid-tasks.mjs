@@ -19,7 +19,7 @@ import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { DEFAULT_REPO, pullRequestUrls } from './merge-train-repo.mjs';
+import { DEFAULT_REPO, dedupeTasksById, pullRequestUrls } from './merge-train-repo.mjs';
 
 export { DEFAULT_REPO };
 export const USAGE = 'usage: merge-train-operator-reject-invalid-tasks.mjs --operator <worker> [--apply]';
@@ -60,11 +60,12 @@ export function rejectInvalidTasks(run, { operator, apply = false, repo = DEFAUL
     const p = pr && json(pr);
     if (!p || p.state !== 'open') { log(`leave   #${n} ${t.handle}: PR not open or unreadable`); continue; }
     // Under every name the owner has had (hadron-internal#147: refs recorded before the rename name hadron-memory).
-    const rows = pullRequestUrls(repo, n).flatMap((url) => {
+    // A task listed under two names of the owner is one task (dedupeTasksById).
+    const rows = dedupeTasksById(pullRequestUrls(repo, n).flatMap((url) => {
       const list = tryRun('hadron', ['team', 'task', 'list', '--ref', url, '--ref-kind', 'pull-request', '--json']);
       const all = list ? json(list) : null;
       return Array.isArray(all) ? all : all?.tasks ?? all?.items ?? [];
-    });
+    }));
     const build = rows.map((x) => x.handle).filter((h) => h && isAncestor(h, t.handle)).sort((a, b) => a.length - b.length)[0];
     if (!build) { log(`leave   #${n} ${t.handle}: no build task found`); continue; }
     const rd = tryRun('hadron', ['team', 'pr', 'readiness', build, '--head', p.head, '--json']);

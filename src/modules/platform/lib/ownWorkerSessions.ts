@@ -31,6 +31,7 @@ import { mentionsWorkerOf } from './mentionsReadResolution.js';
 import { escapePrismaLikePattern } from '../../core/lib/literalLocPrefix.js';
 import {
   isSessionLive,
+  isSessionLiveNow,
   loadLastEventBySession,
   OPEN_SESSION_SCAN_CAP,
   recentlyTouchedFilter,
@@ -434,8 +435,8 @@ async function ownLiveSessionWorker(
     select: { id: true, organizationId: true, ownerUserId: true },
   });
   if (!app || !(await isAppParticipant(ctx, app))) return null;
-  const events = await loadLastEventBySession(ctx.db as never, [session.id]);
-  if (isSessionLive(session, events.get(session.id), new Date())) {
+  // #7318: the last usage event is read only when the row alone does not prove the session live (same verdict).
+  if (await isSessionLiveNow(ctx.db as never, session, new Date())) {
     // #1540 — a read or mark-read through the session is its driver driving it.
     // Owned, eligible and live are all established above, so keep it alive.
     if (!opts.readOnly) await touchLiveSession(ctx.db, session.id);

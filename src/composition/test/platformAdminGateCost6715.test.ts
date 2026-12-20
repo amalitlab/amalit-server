@@ -103,7 +103,7 @@ async function costs() {
     gqlPointRead: await statements(() => gqlAccessibleMemoryIds({ ...auth, db: logged } as unknown as Context, orgAgentSystemIds[0])),
     twentyPointReads: await statements(() => read(orgAgentSystemIds.slice(0, 20))),
     twoCallsOfOneRead: await statements(async () => { await read(orgAgentSystemIds.slice(0, 1)); await read(orgAgentSystemIds.slice(0, 1)); }),
-    // Mia manages the Agent: neither the MCP batch nor the GraphQL point read (what `hadron node get` asks) builds a map.
+    // Mia manages the Agent: neither the MCP batch nor the GraphQL point read (what `amalit node get` asks) builds a map.
     managerBatchRead: await statements(() => filterReadableMemoryIds(logged as never, asAdmin(mia.id), [orgAgentSystemIds[0]])),
     managerGqlPointRead: await statements(() => gqlAccessibleMemoryIds({ ...asAdmin(mia.id), db: logged } as unknown as Context, orgAgentSystemIds[0])),
   };

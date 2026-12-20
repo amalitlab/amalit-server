@@ -799,7 +799,7 @@ export const appMutations = {
       // post, so a freshly installed App's only memory was the Agent's
       // system memory — which is READ-ONLY from every App that runs it
       // (cor:dmo:050:03). That left a correctly-built App badged "read-only"
-      // in the portal with no writable memory at all, and made `hadron team
+      // in the portal with no writable memory at all, and made `amalit team
       // init -m <memory>` unrunnable: the memory it needs did not exist until
       // somebody posted to the chat first.
       //

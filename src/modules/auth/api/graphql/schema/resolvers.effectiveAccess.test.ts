@@ -503,7 +503,7 @@ describe('resourceUrn is emitted, not echoed (#966 / hadron-cli#423)', () => {
   });
 
   it('every kind round-trips: the returned resourceUrn re-audits to the same resource', async () => {
-    // The property the CLI actually needs — `hadron access check` printed a URN
+    // The property the CLI actually needs — `amalit access check` printed a URN
     // its own argument parser then refused (hadron-cli#423).
     const { app } = await createDbAppWithKey(db, 'rtapp', org.id);
     const agent = await db.agent.create({
