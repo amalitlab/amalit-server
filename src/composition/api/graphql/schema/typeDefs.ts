@@ -15612,7 +15612,7 @@ const restTypeDefs = `#graphql
     Update an Agent's role on an attached Memory. #3253 (hrn:node:hadronmemory.com:specs:cor:dmo:050:09):
     the same subscription, caller-capability, class and PUBLIC-Agent gates apply as on addMemoryToAgent.
     #3951: retrieval sets or clears the item's retrieval mark under the same gate; omitted leaves it unchanged.
-    role omitted keeps the item's role and judges the caller at read, the level the mark needs (cor:dmo:050:09);
+    role omitted keeps the item's role and judges the caller at read, the level the mark needs (hrn:node:hadronmemory.com:specs:cor:dmo:050:09);
     at least one of role and retrieval is required (BAD_USER_INPUT, after the gate).
 
     Accepts the entity's ID or URN.
