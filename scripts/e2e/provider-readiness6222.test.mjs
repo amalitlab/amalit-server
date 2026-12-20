@@ -110,6 +110,20 @@ const mutations = {
   'a disabled healthcheck': [healthcheckLine, healthcheckLine.replace('    healthcheck:\n', '    healthcheck:\n      disable: true\n'), checkDependency, /disable/],
 };
 
+// #7382: a YAML merge key (`<<`) or an alias pulls keys in that a line-based read cannot see, so `<<: *off` over
+// `x-off: &off {disable: true}` would disable the healthcheck while every check above stays green. The two mappings the
+// guard reads must carry neither. The mutations add one line to the real file, as the four above do.
+const healthRetries = '      retries: 30\n  app:\n';
+const withLine = (extra) => `      retries: 30\n${extra}  app:\n`;
+const dependencyCondition = '        condition: service_healthy\n      s3-init:';
+Object.assign(mutations, {
+  'a merge key in the healthcheck': [healthRetries, withLine('      <<: *off\n'), checkDependency, /merge key or alias/],
+  'a quoted merge key in the healthcheck': [healthRetries, withLine('      "<<": *off\n'), checkDependency, /merge key or alias/],
+  'an alias value in the healthcheck': [healthRetries, '      retries: *thirty\n  app:\n', checkDependency, /merge key or alias/],
+  'a merge key in the provider dependency': [dependencyCondition, dependencyCondition.replace('      s3-init:', '        <<: *dep\n      s3-init:'), checkDependency, /merge key or alias/],
+  'a merge key read by the healthcheck command check': [healthRetries, withLine('      <<: *off\n'), checkReadinessProbe, /merge key or alias/],
+});
+
 for (const [name, [from, to, check, failure]] of Object.entries(mutations)) {
   test(`#6554: ${name} is rejected`, () => {
     assert.throws(() => check(mutate(source, from, to)), failure);
@@ -120,6 +134,16 @@ for (const [name, [from, to, check, failure]] of Object.entries(mutations)) {
     assert.throws(() => check(mutated), failure);
   });
 }
+
+test('#7382: the issue\'s x-off merge key over a disabling anchor is rejected', () => {
+  const anchored = mutate(source, 'services:\n', 'x-off: &off {disable: true}\nservices:\n');
+  assert.throws(() => checkDependency(mutate(anchored, healthRetries, withLine('      <<: *off\n'))), /merge key or alias/);
+});
+
+test('#7382: a comment or a quoted string that merely shows << or * is not a merge key or alias', () => {
+  checkDependency(mutate(source, healthRetries, withLine('      # <<: *off\n')));
+  checkReadinessProbe(mutate(source, "node -e", "node -e \\\"// <<: *off\\\" -e"));
+});
 
 test('#6554: the real Compose file passes on CRLF input', () => {
   const crlf = source.replace(/\r?\n/g, '\r\n');
