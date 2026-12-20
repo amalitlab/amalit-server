@@ -364,3 +364,141 @@ describe('#6948 blind seat AT0.15728.1.2: keys, bounds and logged faults', () =>
     expect(movedEdgeIds).toHaveLength(2);
   });
 });
+
+describe('#7327 bounded concurrent lookups (the response, not the cap)', () => {
+  const advice = (urn: string) => ({ code: 'edge.create.reverse-exists' as const, text: 't', edgeUrn: urn });
+  const record = async (n: number, lookup: (i: number) => Promise<ReturnType<typeof advice>[]>) => {
+    const { recordNewLinks } = await import('../../modules/core/lib/reverseEdgeWarning.js');
+    const ctx = {};
+    for (let i = 0; i < n; i++) {
+      recordNewLinks(ctx, `w${i}`, [{ sourceId: bId, targetId: aId, name: 'r', memoryId, loc: `l${i}` }], () => lookup(i));
+    }
+    return ctx;
+  };
+
+  it('2 N aliased writes never run more lookups at once than the bound, and each still gets its advice in order', async () => {
+    const { responseNewLinkWarnings, REVERSE_EDGE_LOOKUP_CONCURRENCY } = await import('../../modules/core/lib/reverseEdgeWarning.js');
+    let running = 0;
+    let peak = 0;
+    const ctx = await record(12, async (i) => {
+      running++;
+      peak = Math.max(peak, running);
+      await new Promise(resolve => setTimeout(resolve, 5));
+      running--;
+      return [advice(`u${i}`)];
+    });
+    const out = await responseNewLinkWarnings(ctx, new Set());
+    expect(out.map(w => w.path)).toEqual(Array.from({ length: 12 }, (_, i) => `w${i}`));
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(REVERSE_EDGE_LOOKUP_CONCURRENCY);
+  });
+
+  it('2 a lookup that cannot start before the response budget ends is dropped, not run late; the started ones keep theirs', async () => {
+    const { responseNewLinkWarnings, REVERSE_EDGE_LOOKUP_CONCURRENCY, REVERSE_EDGE_RESPONSE_START_BUDGET_MS } = await import('../../modules/core/lib/reverseEdgeWarning.js');
+    const started: number[] = [];
+    const real = Date.now();
+    let offset = 0;
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => real + offset);
+    try {
+      const total = REVERSE_EDGE_LOOKUP_CONCURRENCY * 3;
+      const ctx = await record(total, async (i) => {
+        started.push(i);
+        offset += REVERSE_EDGE_RESPONSE_START_BUDGET_MS + 1; // the first lookups use up the whole budget
+        return [advice(`u${i}`)];
+      });
+      const out = await responseNewLinkWarnings(ctx, new Set());
+      expect(started.length).toBeLessThan(total);
+      expect(started.length).toBeLessThanOrEqual(REVERSE_EDGE_LOOKUP_CONCURRENCY);
+      expect(out.map(w => w.path)).toEqual(started.map(i => `w${i}`));
+    } finally { now.mockRestore(); }
+  });
+});
+
+describe('#7327 a same-name link the caller may not read does not suppress the advice (the lookup\'s duplicate read)', () => {
+  // The writers skip a name the node already holds anywhere (their own "before" read), so the lookup's own duplicate read is
+  // pinned on the lookup itself, with real rows and the gates as arguments.
+  async function lookup(readableMemories: string[], canRead: (edgeId: string) => boolean) {
+    const { reverseEdgeWarnings } = await import('../../modules/core/lib/reverseEdgeWarning.js');
+    const reverse = await link(aId, bId, 'contrasts-with'); // the readable reverse link
+    const made = await link(bId, aId, 'contrasts-with'); // the link this call made
+    const out = await reverseEdgeWarnings(db, [{ sourceId: bId, targetId: aId, name: 'contrasts-with', memoryId, loc: made.loc }],
+      async () => readableMemories, async (_tx, id) => canRead(id));
+    return { out, reverse, made };
+  }
+  const duplicateIn = async (mem: string) => (await db.edge.create({ data: { id: generateId(), memoryId: mem, sourceId: bId, targetId: aId, loc: '0-dup', name: 'contrasts-with' } })).id;
+  const otherMemory = async () => (await db.memory.create({ data: { id: generateId(), name: 'Other', urn: `other7327-${generateId()}.example:private`, class: 'private', userId: ownerId, ownerUserId: ownerId } as never })).id;
+
+  it('3 a duplicate in a memory outside the readable set is not seen: the reverse link is named', async () => {
+    const hidden = await otherMemory();
+    await duplicateIn(hidden);
+    const { out, reverse } = await lookup([memoryId], () => true);
+    expect(out).toEqual([expect.objectContaining({ code: 'edge.create.reverse-exists', edgeUrn: edgeUrnOf(reverse.loc) })]);
+  });
+
+  it('3 a duplicate in a readable memory that the per-link gate refuses is not seen either', async () => {
+    const held = await otherMemory();
+    const dup = await duplicateIn(held);
+    const { out, reverse } = await lookup([memoryId, held], id => id !== dup);
+    expect(out).toEqual([expect.objectContaining({ code: 'edge.create.reverse-exists', edgeUrn: edgeUrnOf(reverse.loc) })]);
+  });
+
+  it('3 a duplicate the caller may read still means the link is not new: no advice', async () => {
+    const held = await otherMemory();
+    await duplicateIn(held);
+    const { out } = await lookup([memoryId, held], () => true);
+    expect(out).toEqual([]);
+  });
+});
+
+describe('#7327 the per-link read gates decide where the memory pre-filter admits (mutants G1, G3, G3b)', () => {
+  // A user with an App selected reads, in GraphQL's readable set, the user's own holding memory of ANOTHER App; the
+  // per-link gates (MCP canReadMemory with the explicit-ref fold, and edgeQueries.edge) refuse it. The pre-filter admits
+  // that memory, so only the per-link check keeps its link out: it must be neither named nor counted.
+  let appId: string;
+  let heldLoc: string;
+  const selected = async (): Promise<Context> => ({ ...(await ownerCtx()), appId, clientId: `app:${appId}` });
+  const mcpSelected = () => createTestableMcpServer({ userId: ownerId, roles: ['READER'], appId, clientId: `app:${appId}` } as never);
+  async function readableReverseLinks(n: number) {
+    const locs: string[] = [];
+    for (let i = 1; i <= n; i += 1) locs.push((await link(await node(`n:t${i}`), bId, 'r')).loc);
+    return locs.sort();
+  }
+
+  beforeEach(async () => {
+    const t = generateId().slice(-6);
+    const app = await db.app.create({ data: { id: generateId(), organizationId: orgId, name: 'A7327', urn: `a7327-${t}` } as never });
+    appId = app.id;
+    const other = await db.app.create({ data: { id: generateId(), organizationId: orgId, name: 'B7327', urn: `b7327-${t}` } as never });
+    const agent = await db.agent.create({ data: { id: generateId(), name: 'ag7327', urn: `ag7327-${t}`, organizationId: orgId } as never });
+    await db.appAgent.create({ data: { appId, agentId: agent.id } });
+    const held = await db.memory.create({ data: {
+      id: generateId(), name: 'Held', urn: `held7327-${t}.example:private`, class: 'private', userId: ownerId, ownerUserId: ownerId,
+      appId: other.id, userMemoryOfAgentId: agent.id,
+    } as never });
+    heldLoc = '0-held';
+    // The link a→b in that memory is the reverse of the new link b→a the call makes.
+    await db.edge.create({ data: { id: generateId(), memoryId: held.id, sourceId: aId, targetId: bId, loc: heldLoc, name: 'r' } });
+  });
+
+  it('1 the premise: the memory pre-filter admits that memory while the per-link gates refuse it', async () => {
+    const { getAccessibleMemoryIds } = await import('../../modules/core/api/graphql/schema/resolvers.helpers.js');
+    const { canReadMemory, EXPLICIT_REF } = await import('../../modules/core/mcp/access-control.js');
+    const heldId = (await db.edge.findFirstOrThrow({ where: { loc: heldLoc } })).memoryId;
+    expect(await getAccessibleMemoryIds(await selected())).toContain(heldId);
+    expect(await canReadMemory(db as never, { userId: ownerId, roles: ['READER'], appId, clientId: `app:${appId}` } as never, heldId, EXPLICIT_REF)).toBe(false);
+  });
+
+  it('1 MCP: canReadMemory (explicit ref) refuses what the pre-filter admits: the held link is neither named nor counted', async () => {
+    const readable = await readableReverseLinks(5);
+    const targets = ['n:a', 'n:t1', 'n:t2', 'n:t3', 'n:t4', 'n:t5'];
+    const out = await mcpSelected().callToolText('hadron_update_node', {
+      urn: nodeUrnOf('n:b'), edges: targets.map(loc => ({ targetUrn: nodeUrnOf(loc), name: 'r' })),
+    });
+    expect(out).toMatch(/^Node updated: /);
+    // five readable matches and the held one: counted, the held link would be a sixth and turn the fifth item into reverse-more
+    expect(mcpWarnings(out)).toBe(5);
+    expect(out).not.toContain('edge.create.reverse-more');
+    expect(out).not.toContain(heldLoc);
+    for (const loc of readable) expect(out).toContain(edgeUrnOf(loc));
+  });
+});
