@@ -7,7 +7,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { seedScheduledRun, setTeamSnapshotGrant, type ScheduledRun } from '../../test/teamReadRun.js';
+import { grantTeamSnapshot, seedScheduledRun, type ScheduledRun } from '../../test/teamReadRun.js';
 import { runMayReadTeam } from './runTeamRead.js';
 
 let org: { id: string };
@@ -34,7 +34,7 @@ describe('runMayReadTeam', () => {
     const read = await app('read');
     const elsewhere = await app('elsewhere');
     const run = await seedScheduledRun(db, { id: read.id, organizationId: org.id });
-    await setTeamSnapshotGrant(db, run, true, by);
+    await grantTeamSnapshot(db, run, by);
     const principal = runCtx(run);
     expect(await runMayReadTeam(principal, read), 'control: the granted run reads its own App').toBe(true);
     expect(await runMayReadTeam({ ...principal, appId: elsewhere.id }, read)).toBe(false);
@@ -43,8 +43,8 @@ describe('runMayReadTeam', () => {
   it('giving the grant twice leaves one live grant, and the gate still admits the run', async () => {
     const read = await app('read');
     const run = await seedScheduledRun(db, { id: read.id, organizationId: org.id });
-    await setTeamSnapshotGrant(db, run, true, by);
-    await setTeamSnapshotGrant(db, run, true, by);
+    await grantTeamSnapshot(db, run, by);
+    await grantTeamSnapshot(db, run, by);
     expect(await db.appAutomationTeamSnapshotGrant.count({ where: { appId: read.id, revokedAt: null } })).toBe(1);
     expect(await runMayReadTeam(runCtx(run), read)).toBe(true);
   });
