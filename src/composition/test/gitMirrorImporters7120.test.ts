@@ -194,4 +194,42 @@ describe('#7120: the Git mirror\'s entry files have the importers this file name
     ]);
     expect(importersOf('src/x/target.ts', doors)).toEqual(['src/x/b.ts', 'src/x/c.ts']);
   });
+
+  it('control (#7437): a comment inside an import or export list does not hide the importer', () => {
+    const sample = [
+      'import {',
+      "  a, // don't call this",
+      "} from './quoteInImport.js';",
+      'import {',
+      '  b, // first; then the rest',
+      "} from './semicolonInImport.js';",
+      'export {',
+      "  c, // don't call this; ever",
+      "} from './commentInExport.js';",
+      "const d = await import(/* the mirror's file; */ './commentInDynamic.js');",
+    ].join('\n');
+    expect(importsOf(sample)).toEqual(expect.arrayContaining([
+      { kind: 'import', specifier: './quoteInImport.js' },
+      { kind: 'import', specifier: './semicolonInImport.js' },
+      { kind: 'export-from', specifier: './commentInExport.js' },
+      { kind: 'dynamic', specifier: './commentInDynamic.js' },
+    ]));
+  });
+
+  it('control (#7437): an extensionless or directory specifier names the file it resolves to', () => {
+    const graph = new Map<string, ImportRef[]>([
+      ['src/x/extensionless.ts', importsOf("import { t } from './target';")],
+      ['src/x/door.ts', importsOf("export * from './target';")],
+      ['src/x/behindDoor.ts', importsOf("import { t } from './door';")],
+      ['src/y/dynamic.ts', importsOf("await import('../x/target');")],
+    ]);
+    expect(importersOf('src/x/target.ts', graph)).toEqual([
+      'src/x/behindDoor.ts',
+      'src/x/door.ts',
+      'src/x/extensionless.ts',
+      'src/y/dynamic.ts',
+    ]);
+    const directory = new Map<string, ImportRef[]>([['src/y/e.ts', importsOf("import { t } from '../x';")]]);
+    expect(importersOf('src/x/index.ts', directory)).toEqual(['src/y/e.ts']);
+  });
 });
