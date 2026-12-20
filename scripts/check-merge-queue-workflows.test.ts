@@ -74,6 +74,7 @@ const REQUIRED: Record<string, string> = {
   'no-agent-specific-code.yml': 'no-agent-specific-code',
   'no-station-refs.yml': 'no-station-refs',
   'urn-rename-aliased.yml': 'urn-rename-aliased',
+  'module-boundaries.yml': 'module-boundaries',
 };
 
 type Doc = { on?: unknown; true?: unknown; jobs?: Record<string, { name?: string }> };
@@ -205,6 +206,18 @@ describe('merge queue workflow contract (#4819)', () => {
       expect(writes, `${cur}: a queued workflow must not hold a write permission`).toEqual([]);
       todo.push(...localCalls(d));
     }
+  });
+
+  // The two prose lists of the required checks (AGENTS.md, which CLAUDE.md imports, and the merge-queue guide) are
+  // read by every agent before a merge; they drifted from this table once already (#6868 found both still at five).
+  it.each([
+    ['AGENTS.md', /Required checks: ([\s\S]*?)\(the live ruleset/],
+    ['docs/engineering/merge-queue.md', /\*\*Required checks:\*\* ([\s\S]*?)\(read the live ruleset/],
+  ])('%s lists exactly the required checks of REQUIRED', (doc, re) => {
+    const m = readFileSync(join(process.cwd(), doc), 'utf8').match(re);
+    expect(m, `${doc}: the required-checks sentence is gone`).not.toBeNull();
+    const listed = [...(m as RegExpMatchArray)[1].matchAll(/`([^`]+)`/g)].map((x) => x[1]).sort();
+    expect(listed, `${doc}: mirror REQUIRED`).toEqual(Object.values(REQUIRED).sort());
   });
 
   it('tsc runs on pull_request, merge_group and push to main', () => {
