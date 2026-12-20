@@ -12,10 +12,10 @@ export type RenderOutput = { text: string; ranges: RenderedRange[]; renderedCoun
 /** cor:agt:080:26: preserve message text, flatten only input-submitting line separators. */
 const oneLine = (value: string): string => value.replace(/\r\n|[\r\n\u2028\u2029]/g, ' ');
 const compareText = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
-export const REPLY_HINT = 'reply: hadron team chat post --reply-to <seq> "@name …"';
+export const REPLY_HINT = 'reply: amalit team chat post --reply-to <seq> "@name …"';
 
 /** C7 owns the eventual command name; all overflow rendering uses this constant. */
-export const OVERFLOW_READ_COMMAND = 'hadron team chat inbox';
+export const OVERFLOW_READ_COMMAND = 'amalit team chat inbox';
 
 function parentHint(message: BatchMessage): string {
   if (message.parentSeq === null) return '';

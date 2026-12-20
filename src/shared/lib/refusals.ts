@@ -24,3 +24,18 @@ export function unauthenticatedError(): GraphQLError {
 export function notFoundError(code: `${string}_NOT_FOUND`, message: string): GraphQLError {
   return new GraphQLError(message, { extensions: { code } });
 }
+
+/**
+ * #6607: the App has no such end user and may not create one now (hrn:node:hadronmemory.com:specs:cor:api:260:01). One code
+ * and one message per policy for every kind of miss (never used, deleted, another App's, a Hadron account's), and the supplied
+ * external id is never quoted (hrn:node:hadronmemory.com:specs:cor:api:140:01): it may be an email address. The advice differs
+ * because under DENY `createAppUser` refuses too (hrn:node:hadronmemory.com:specs:cor:dmo:050:02).
+ */
+export function appUserNotFoundError(policy: 'EXPLICIT' | 'DENY'): GraphQLError {
+  return notFoundError(
+    'USER_NOT_FOUND',
+    policy === 'DENY'
+      ? 'This App has no such end user, and this App does not create users.'
+      : 'This App has no such end user. Create the user with createAppUser first, or have an App manager allow implicit user creation.',
+  );
+}

@@ -48,6 +48,14 @@ export const TASK_MATCHER_JOB = 'task-matcher';
 
 export type TaskMatcherTickResult = { lost: number; lapsed: number; expired: number; recovered: number; matched: number; desiredStarts: number };
 
+/** The line each of `team`'s four steps logs when it throws, in run order (#7326): the test reads this list, so a reworded line cannot drift from it. */
+export const MATCHER_TEAM_FAILURE_LINES: readonly string[] = [
+  '[task-matcher] host lapse sweep failed:',
+  '[task-matcher] stop signal expiry sweep failed:',
+  '[task-matcher] context cap pass failed:',
+  '[task-matcher] desired-state starts failed:',
+];
+
 /**
  * One pass at `now`. Each step runs even when an earlier one failed. Four steps are `team`'s, run through `proj`'s slot
  * at these places (#6887): lost hosts, expired stop signals, the context cap and desired starts, in the order the pass
@@ -61,7 +69,7 @@ export async function taskMatcherTick(db: PrismaClient, now = new Date()): Promi
   try {
     result.lost = await jobStep('lost-hosts', async () => (await teamSteps()).sweepLostHosts(db, now));
   } catch (err) {
-    console.error('[task-matcher] host lapse sweep failed:', err);
+    console.error(MATCHER_TEAM_FAILURE_LINES[0], err);
   }
   try {
     result.lapsed = await jobStep('lapsed-availability', () => recordLapsedAvailability(db, now));
@@ -71,7 +79,7 @@ export async function taskMatcherTick(db: PrismaClient, now = new Date()): Promi
   try {
     result.expired = await jobStep('expired-stop-signals', async () => (await (await teamSteps()).sweepExpiredStopSignals(db, now, anchor)).length);
   } catch (err) {
-    console.error('[task-matcher] stop signal expiry sweep failed:', err);
+    console.error(MATCHER_TEAM_FAILURE_LINES[1], err);
   }
   try {
     // #3246: before the matching pass, so a task released here is assigned or marked in this same pass.
@@ -83,7 +91,7 @@ export async function taskMatcherTick(db: PrismaClient, now = new Date()): Promi
     // #4225 S4b: a long-lived worker over its Agent's context cap, proven idle (cor:agt:050:27 part 12).
     await jobStep('context-cap', async () => (await teamSteps()).contextCapTick(db, now));
   } catch (err) {
-    console.error('[task-matcher] context cap pass failed:', err);
+    console.error(MATCHER_TEAM_FAILURE_LINES[2], err);
   }
   try {
     // #3825: match outcomes older than the 168 h retention (no window can read them); bounded per pass.
@@ -100,7 +108,7 @@ export async function taskMatcherTick(db: PrismaClient, now = new Date()): Promi
     // #4231: after matching, so a task's own start (cor:agt:070:08) goes first.
     result.desiredStarts = await jobStep('desired-starts', async () => (await teamSteps()).startDesiredWorkers(db, now, anchor));
   } catch (err) {
-    console.error('[task-matcher] desired-state starts failed:', err);
+    console.error(MATCHER_TEAM_FAILURE_LINES[3], err);
   }
   return result;
 }

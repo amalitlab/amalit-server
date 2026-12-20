@@ -9,6 +9,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { resolveAppNodeScope } from './resolvers.appMemoryScope.js';
+import { judgeAppLinks, readsInOwnRight } from '../../../lib/appMemoryLinks.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
 
 const Q = resolvers.Query as any;
@@ -152,6 +153,10 @@ describe('#6563 an attached memory is in the App scope for a caller who reads it
         data: { id: generateId(), name: 'AM', urn: `alice-${generateId().slice(-6)}:am`, class: 'app', ownerUserId: alice, appId: hers.id } as never,
       });
       await db.appMemoryLink.create({ data: { appId: app.id, memoryId: m.id, attachedBy: alice } });
+      // #6941 (BLIND F2 on #6836): the positive control. The link is active as the scope judges it and Alice reads the
+      // memory in her own right, so neither an inactive link nor a missing read is what keeps it out: the class limit is.
+      expect((await judgeAppLinks(db, app.id, { onlyMemoryIds: [m.id], forScope: true })).map((j) => j.active)).toEqual([true]);
+      expect(await readsInOwnRight(db, alice, [], m.id)).toBe(true);
       expect((await scopeOf(app.id, asUser(alice))).items.map((r) => r.memoryId)).not.toContain(m.id);
     });
 
@@ -177,6 +182,7 @@ describe('#6563 an attached memory is in the App scope for a caller who reads it
       });
       await db.node.create({ data: { memoryId: own.id, loc: 'notes:ok', name: 'OK', content: 'OK' } });
       const mine = await db.app.create({ data: { name: 'Mine', urn: `alice-${generateId().slice(-6)}:mine`, ownerUserId: alice } });
+      const bobBefore = (await scopeOf(app.id, asUser(bob))).total;
       await db.appMemoryLink.create({ data: { appId: app.id, memoryId: own.id, attachedBy: alice } });
       await db.appMemoryLink.create({ data: { appId: mine.id, memoryId: own.id, attachedBy: alice } });
       for (const a of [app.id, mine.id]) {
@@ -187,11 +193,60 @@ describe('#6563 an attached memory is in the App scope for a caller who reads it
       // Bob is an App member who does not read it: no row, no count, no nodes.
       const bobs = await scopeOf(app.id, asUser(bob));
       expect(bobs.items.map((r) => r.memoryId)).not.toContain(own.id);
-      expect(bobs.total).toBe((await scopeOf(app.id, asUser(alice))).total - 1);
+      // #6941 (BLIND F3 on #6836): Bob against himself, before and after the attach (S8: his total does not count it).
+      expect(bobs.total).toBe(bobBefore);
       expect(((await Q.appNodes({}, { appRef: app.id }, asUser(bob))) as Array<{ memoryId: string }>).map((x) => x.memoryId)).not.toContain(own.id);
       // `active` on the attachment list is unchanged by this: #5345 still reads inactive there.
-      const judged = await (await import('../../../lib/appMemoryLinks.js')).judgeAppLinks(db, app.id, { onlyMemoryIds: [own.id] });
+      const judged = await judgeAppLinks(db, app.id, { onlyMemoryIds: [own.id] });
       expect(judged.map((j) => j.active)).toEqual([false]);
+    });
+
+    it('6f: (Proposed in cor:dmo:050:17, not ruled) Alice\'s own personal or private memory attached to an organization\'s App stays out of its scope', async () => {
+      // #6941 (SEC F1 at 3156ca14, LOCAL F6 on #6836): `forScope` skips only the #5345 clause, never the personal/private
+      // one. This pins today's behaviour, which cor:dmo:050:17 holds as Proposed: a later ruling may change it, and then
+      // this test changes with it; that is not a regression.
+      for (const cls of ['personal', 'private'] as const) {
+        const before = (await scopeOf(app.id, asUser(alice))).total;
+        const p = await db.memory.create({
+          data: { id: generateId(), name: cls, urn: `alice-${generateId().slice(-6)}:${cls}`, class: cls, userId: alice, ownerUserId: alice } as never,
+        });
+        await db.node.create({ data: { memoryId: p.id, loc: `notes:${cls}`, name: cls, content: cls } });
+        await db.appMemoryLink.create({ data: { appId: app.id, memoryId: p.id, attachedBy: alice } });
+        // She reads it in her own right, so only the personal/private clause keeps it out.
+        expect(await readsInOwnRight(db, alice, [], p.id)).toBe(true);
+        expect((await judgeAppLinks(db, app.id, { onlyMemoryIds: [p.id], forScope: true })).map((j) => j.active)).toEqual([false]);
+        const scope = await scopeOf(app.id, asUser(alice));
+        expect(scope.items.map((r) => r.memoryId)).not.toContain(p.id);
+        expect(scope.total).toBe(before);
+        expect(((await Q.appNodes({}, { appRef: app.id }, asUser(alice))) as Array<{ memoryId: string }>).map((x) => x.memoryId)).not.toContain(p.id);
+      }
+    });
+
+    it('6g: a memory anchored in another App, attached here: the reader gets its row, a count and its nodes; a participant who cannot read it gets none of the three', async () => {
+      // #6941 (LOCAL F7 on #6836): the F1 pins (6b) with `total`, and the non-reader the F1 ruling asked for. Alice's
+      // personal memory, made in the other App, attached to her own App; Bob is a participant of her App and never reads it.
+      const mine = await db.app.create({ data: { name: 'Mine', urn: `alice-${generateId().slice(-6)}:mine`, ownerUserId: alice } });
+      await db.appMember.create({ data: { appId: mine.id, userId: bob, role: 'member' } });
+      const am = await db.memory.create({
+        data: { id: generateId(), name: 'PA', urn: `${org.urn}:pa`, class: 'personal', userId: alice, ownerUserId: alice,
+          appId: other.id, userMemoryOfAgentId: agentId } as never,
+      });
+      await db.node.create({ data: { memoryId: am.id, loc: 'notes:pa', name: 'PA', content: 'PA' } });
+      expect(await readsInOwnRight(db, alice, [], am.id)).toBe(true);
+      expect(await readsInOwnRight(db, bob, [], am.id)).toBe(false);
+      const [aliceBefore, bobBefore] = [(await scopeOf(mine.id, asUser(alice))).total, (await scopeOf(mine.id, asUser(bob))).total];
+      await db.appMemoryLink.create({ data: { appId: mine.id, memoryId: am.id, attachedBy: alice } });
+      const nodesOf = async (u: string) => ((await Q.appNodes({}, { appRef: mine.id }, asUser(u))) as Array<{ memoryId: string }>).map((x) => x.memoryId);
+
+      const alices = await scopeOf(mine.id, asUser(alice));
+      expect(alices.items.filter((r) => r.memoryId === am.id).map((r) => r.sources)).toEqual([[{ kind: 'ATTACHED', agentId: null }]]);
+      expect(alices.total).toBe(aliceBefore + 1);
+      expect(await nodesOf(alice)).toContain(am.id);
+
+      const bobs = await scopeOf(mine.id, asUser(bob));
+      expect(bobs.items.map((r) => r.memoryId)).not.toContain(am.id);
+      expect(bobs.total).toBe(bobBefore);
+      expect(await nodesOf(bob)).not.toContain(am.id);
     });
   });
 

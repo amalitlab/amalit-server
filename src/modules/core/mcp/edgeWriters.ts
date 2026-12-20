@@ -7,7 +7,7 @@
  * (`describeEdgeUpdate`). server.ts imports and re-exports what it used to export; this module never imports ./server.js.
  */
 
-import { reverseEdgeWarning, type ReverseEdgeWarning } from '../lib/reverseEdgeWarning.js';
+import { linkKey, liveOutgoingLinkKeys, reverseEdgeWarning, reverseEdgeWarnings, type NewLink, type ReverseEdgeAdvice, type ReverseEdgeWarning } from '../lib/reverseEdgeWarning.js';
 import { edgeQueries } from '../api/graphql/schema/resolvers.query.edge.js';
 import { getAccessibleMemoryIds as getGraphqlReadableMemoryIds, withoutRequestCaches, type Context } from '../api/graphql/schema/resolvers.helpers.js';
 import { settleEdgeSetMark } from '../lib/edgeSetMark.js';
@@ -422,6 +422,21 @@ export async function addEdge(args: {
 }
 
 /**
+ * #6948: the reverse-link lookup behind the MCP caller's read gate, the one hadron_create_edge uses (GraphQL-readable
+ * memories, the explicit-ref memory read, then edgeQueries.edge per link). Post-commit only; never fails the write.
+ */
+export function mcpReverseEdgeWarnings(auth: AuthContext, links: NewLink[]): Promise<ReverseEdgeAdvice[]> {
+  return reverseEdgeWarnings(db, links,
+    tx => getGraphqlReadableMemoryIds(withoutRequestCaches({ db, ...auth } as Context, tx)),
+    async (tx, id, memoryId) => {
+      if (!await canReadMemory(tx as typeof db, auth, memoryId, EXPLICIT_REF)) return false;
+      return !!await edgeQueries.edge(null, { ref: id }, withoutRequestCaches({ db, ...auth } as Context, tx));
+    });
+}
+
+export { liveOutgoingLinkKeys };
+
+/**
  * Replace the outgoing edges of `sourceNodeId` with `resolved`, in a
  * single `$transaction` so we never observe a state where the
  * existing edges are gone but the new ones are missing.
@@ -538,6 +553,8 @@ export async function replaceOutgoingEdgesInTransaction(
     resolved: ResolvedEdge[];
     createdBy: string | null;
   },
+  /** #6948: filled with the links this replacement made new (none that the set already held). */
+  newLinks?: NewLink[],
 ): Promise<string | null> {
   const source = {
     id: args.sourceNodeId,
@@ -554,17 +571,20 @@ export async function replaceOutgoingEdgesInTransaction(
   const missing = args.resolved.find((edge) => !live.has(edge.targetNodeId));
   if (missing) return 'Edge target not found';
 
+  // #6948: the set as it stood before this replacement, read before the delete.
+  const before = newLinks ? await liveOutgoingLinkKeys(tx, args.sourceNodeId) : null;
+  const locs = args.resolved.map((e) => e.loc ?? deriveEdgeLoc(args.sourceLoc, e.name, e.targetLoc, e.type));
   // Derived INCLUDE edges (#2040) belong to the content writer.
   await tx.edge.deleteMany({ where: { sourceId: args.sourceNodeId, governedKind: null } });
   await tx.pendingEdge.deleteMany({ where: { sourceId: args.sourceNodeId } });
   if (args.resolved.length > 0) {
     const { count } = await tx.edge.createMany({
-      data: args.resolved.map((e) => ({
+      data: args.resolved.map((e, i) => ({
         id: generateId(),
         memoryId: args.sourceMemoryId,
         sourceId: args.sourceNodeId,
         targetId: e.targetNodeId,
-        loc: e.loc ?? deriveEdgeLoc(args.sourceLoc, e.name, e.targetLoc, e.type),
+        loc: locs[i]!,
         locAuthored: isAuthoredLoc(e.loc), // #2947
         name: e.name,
         ...(e.type !== undefined ? { type: e.type } : {}),
@@ -581,6 +601,14 @@ export async function replaceOutgoingEdgesInTransaction(
       throw new EdgeLocConflictError('[edge_loc_conflict] An edge loc is already occupied; choose unique edge locs.');
     }
   }
+  if (newLinks && before) {
+    newLinks.length = 0;
+    args.resolved.forEach((e, i) => {
+      if (!before.has(linkKey(e.targetNodeId, e.name))) {
+        newLinks.push({ sourceId: args.sourceNodeId, targetId: e.targetNodeId, name: e.name, memoryId: args.sourceMemoryId, loc: locs[i]! });
+      }
+    });
+  }
   return null;
 }
 
@@ -594,6 +622,11 @@ export async function replaceOutgoingEdgesInTransaction(
 export async function addOutgoingEdgesInTransaction(
   tx: Prisma.TransactionClient,
   args: { sourceNodeId: string; sourceLoc: string; sourceMemoryId: string; resolved: ResolvedEdge[]; createdBy: string | null },
+  /**
+   * #6948: filled with the links this call made new: an item reported `unchanged` never is, nor one whose (target,
+   * exact name) `existedBefore` holds (the source's set as the call found it, before any removal it made).
+   */
+  newLinks?: { out: NewLink[]; existedBefore: Set<string> },
 ): Promise<{ error: string } | { added: number; unchanged: number }> {
   const source = { id: args.sourceNodeId, loc: args.sourceLoc, memoryId: args.sourceMemoryId };
   const targets = args.resolved.map((edge) => ({ id: edge.targetNodeId, loc: edge.targetLoc, memoryId: edge.targetMemoryId }));
@@ -621,7 +654,13 @@ export async function addOutgoingEdgesInTransaction(
       }],
       skipDuplicates: true,
     });
-    if (count === 1) { added += 1; continue; }
+    if (count === 1) {
+      added += 1;
+      if (newLinks && !newLinks.existedBefore.has(linkKey(e.targetNodeId, e.name))) {
+        newLinks.out.push({ sourceId: args.sourceNodeId, targetId: e.targetNodeId, name: e.name, memoryId: args.sourceMemoryId, loc });
+      }
+      continue;
+    }
     const occupant = await tx.edge.findUnique({ where: { loc_memoryId: { loc, memoryId: args.sourceMemoryId } } });
     if (!occupant || occupant.deletedAt || occupant.sourceId !== args.sourceNodeId || occupant.targetId !== e.targetNodeId ||
         occupant.name !== e.name || occupant.type !== (e.type ?? DEFAULT_EDGE_TYPE) || occupant.description !== e.description || occupant.isRunnable !== e.isRunnable ||

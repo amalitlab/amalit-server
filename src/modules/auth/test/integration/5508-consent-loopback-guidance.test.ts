@@ -50,7 +50,7 @@ describe('#5508 consent page served by GET /oauth/authorize', () => {
   it('a loopback redirect gets the guidance line, and the approval still redirects there with code and state', async () => {
     const { res, html } = await consentPage(LOOPBACK);
     const doc = parseHTML(html).document;
-    expect(doc.querySelector('#loopback-guidance')?.textContent).toContain('hadron auth login --no-browser');
+    expect(doc.querySelector('#loopback-guidance')?.textContent).toContain('amalit auth login --no-browser');
     const fields: Record<string, string> = { decision: 'approve' };
     for (const input of doc.querySelectorAll('form input[type="hidden"]')) fields[input.getAttribute('name')!] = input.getAttribute('value') ?? '';
     expect(Object.keys(fields)).not.toContain('code_delivery');

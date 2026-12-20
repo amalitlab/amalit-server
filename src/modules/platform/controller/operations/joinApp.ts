@@ -20,7 +20,8 @@
  * nothing about the App's capacity or installation.
  *
  * Idempotent — if the user already has an AppMember row, the existing
- * row is returned with no role change.
+ * row is returned with no role change, also when the row appears while
+ * the join runs (#6862): the self-join only creates (cor:dmo:050:04).
  */
 
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
@@ -105,11 +106,13 @@ export async function joinApp(
   // are reachable only by a caller the App admits.
   const selfJoinRole = await resolveSelfJoinRole(db, args.appId);
 
-  await ensureAppMember(db, args.appId, args.userId, selfJoinRole, {
+  // #6862: create only. An owner given to this person after the read above stays what it is; the answer carries the stored role.
+  const { role } = await ensureAppMember(db, args.appId, args.userId, selfJoinRole, {
     actorId: args.userId,
+    createOnly: true,
   });
 
-  return { appId: args.appId, userId: args.userId, role: selfJoinRole };
+  return { appId: args.appId, userId: args.userId, role };
 }
 
 /**

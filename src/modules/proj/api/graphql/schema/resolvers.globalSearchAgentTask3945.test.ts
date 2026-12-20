@@ -12,7 +12,7 @@ import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { taskSearchLimits } from '../../../../platform/lib/global-search/entities.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { seedScheduledRun, setTeamSnapshotGrant } from '../../../../platform/test/teamReadRun.js';
+import { grantTeamSnapshot, revokeTeamSnapshot, seedScheduledRun } from '../../../../platform/test/teamReadRun.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -150,7 +150,7 @@ describe('agentTask global search (#3945)', () => {
     const run = await seedScheduledRun(db, { id: appX.id, organizationId: orgId });
     const runCtx: Context = { db, appId: appX.id, organizationId: orgId, clientId: `run:${run.runId}`, roles: [] };
     for (const granted of [false, true]) {
-      await setTeamSnapshotGrant(db, run, granted, orgAdminRef.id);
+      await (granted ? grantTeamSnapshot : revokeTeamSnapshot)(db, run, orgAdminRef.id);
       expect((await Q.agentTask({}, { ref: taskX.id }, runCtx))?.id ?? null, 'the direct read follows the grant').toBe(granted ? taskX.id : null);
       const r = await search(runCtx, 'zebra');
       expect(r.hits).toEqual([]);
@@ -158,10 +158,11 @@ describe('agentTask global search (#3945)', () => {
     }
     // cor:agt:050:23 S6 and S7 on the direct read the loop leans on. S6: with this run's grant revoked and ANOTHER
     // automation of the same App granted, this run is refused. S7: that granted automation's run reads no task of
-    // another App.
-    await setTeamSnapshotGrant(db, run, false, orgAdminRef.id);
+    // another App; App scoping refuses that as well as the gate, so S7 does not isolate the gate (platform's
+    // runTeamRead.test.ts does).
+    await revokeTeamSnapshot(db, run, orgAdminRef.id);
     const other = await seedScheduledRun(db, { id: appX.id, organizationId: orgId });
-    await setTeamSnapshotGrant(db, other, true, orgAdminRef.id);
+    await grantTeamSnapshot(db, other, orgAdminRef.id);
     const otherCtx: Context = { db, appId: appX.id, organizationId: orgId, clientId: `run:${other.runId}`, roles: [] };
     expect((await Q.agentTask({}, { ref: taskX.id }, runCtx))?.id ?? null, "S6: another automation's grant").toBeNull();
     expect((await Q.agentTask({}, { ref: taskX.id }, otherCtx))?.id ?? null, 'S5: the granted automation reads').toBe(taskX.id);

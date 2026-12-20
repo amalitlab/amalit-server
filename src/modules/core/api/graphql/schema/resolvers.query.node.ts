@@ -35,7 +35,7 @@ import { certifiedHybridRanking, hybridKeywordCandidates } from '../../../lib/re
 import { isStatementTimeout, vectorSearchTimeoutMs } from '../../../services/embedding/vectors.js';
 import { emitNodeUrnV2, bestEffortFlatNodeUrn } from '../../../../../shared/lib/urnEmit.js';
 import { getRetrievalProvider } from '../../../lib/retrieval/postgres.js';
-import { defaultExcludedNodeTypes } from '../../../lib/retrieval/defaultNodeTypes.js';
+import { defaultNodeTypeClause } from '../../../lib/retrieval/defaultNodeTypes.js';
 import { checkAllNodeTypesFilter, checkNodeTypesFilter, NodeTypesFilterError } from '../../../lib/retrieval/nodeTypeList.js';
 import { checkLocsFilter, LocsFilterError } from '../../../lib/retrieval/locList.js';
 import { assertRegexPatternAllowed } from '../../../lib/retrieval/regexGuard.js';
@@ -73,7 +73,7 @@ import { resolveNodeContent } from '../../../lib/includes/resolveNodeContent.js'
 // Spec 049 Phase 3 — the search ladder's GraphQL entry + disclosure envelope.
 import { resolveNamedScopeForQuery, scopeInfoOf, mergeDegraded as mergeDegradedCodes, SCOPE_NARROWED } from '../../../lib/scopes.js';
 import { branchAdmitsLoc } from '../../../lib/auth/locPrefix.js';
-import { branchAwareScopeWhere, branchesWithin, branchSqlRows, branchRestrictionWhere, NO_BRANCHES, type BranchScopes } from '../../../lib/auth/branchRead.js';
+import { branchAwareScopeWhere, branchesWithin, branchNodeWhereArms, branchSqlRows, branchRestrictionWhere, NO_BRANCHES, type BranchScopes } from '../../../lib/auth/branchRead.js';
 import { resolveNodeRevRef } from '../../../lib/entityRef/nodeRevRef.js';
 import { urnKindFor } from '../../../lib/urnKinds.js';
 import { isConcealedMemoryRefAmbiguity, resolveMemoryRef, resolveReadableMemoryRef } from '../../../lib/entityRef/memoryRef.js';
@@ -1009,7 +1009,7 @@ export const nodeQueries = {
       // targetLoc of an edge into a memory it cannot read.
       // This makes a partial-access export LOSSY by design: the file omits such edges (and an
       // edge with no target row — the required, cascading FK makes that shape impossible, so that
-      // guard is defensive). The omission is not destructive on restore: `hadron node import
+      // guard is defensive). The omission is not destructive on restore: `amalit node import
       // --with-edges` is additive (it wires the edges the file carries and never deletes an edge
       // the file lacks — cli internal/cmd/node/import_edges.go wireEdges), so an omitted edge
       // survives a restore into a memory that still has it.
@@ -1336,7 +1336,7 @@ export const nodeQueries = {
         // orthogonal to the memory-class exclusion above).
         // #3113 — an explicit list (validated above) is explicit too: it narrows
         // to the named types and replaces the default.
-        ...(nodeTypes ? { nodeType: { in: nodeTypes } } : f.nodeType ? { nodeType: f.nodeType } : f.allNodeTypes === true ? {} : { nodeType: { notIn: [...defaultExcludedNodeTypes(f)] } }), // #5637: allNodeTypes lifts this default only; #5485: asking for instructions lifts system
+        ...(nodeTypes ? { nodeType: { in: nodeTypes } } : f.nodeType ? { nodeType: f.nodeType } : f.allNodeTypes === true ? {} : { nodeType: defaultNodeTypeClause(f) }), // #5637: allNodeTypes lifts this default only; #5452: info only; #5485: asking for instructions keeps every type but chat-message
         ...(f.objectType ? { objectType: f.objectType } : {}),
         ...(f.isRunnable != null ? { isRunnable: f.isRunnable } : {}),
         ...(f.role != null
@@ -2233,6 +2233,18 @@ export const nodeQueries = {
       // #1885 — explicit refs that read through a child's effective system
       // memory (as node(ref:) does), with the child each came through.
       const explicitInherited = new Map<string, InheritedFrom>();
+      // #7037 (cor:api:040:03: each entry is gated as the single read gates it; #5412 section 5): the rows among `ids` that lie inside a
+      // `branch` grant the caller holds, in a memory it does not read whole. The `access` filter leaves those out, so it is asked first and
+      // this only for the ids it did not return: an id-only batch of readable nodes never loads the branch map. A node outside the branch,
+      // or under a revoked or expired grant, is not returned, and so answers as a missing node. Two layers judge a branch row on purpose: these
+      // `OR` arms (selection and re-validation) and the locked re-check's `branchAdmitsLoc` on state read fresh in the row's own transaction;
+      // each refuses what the other would admit after a concurrent move or revocation, so keep both.
+      const branchRowsAmong = async (ids: string[]) => {
+        if (ids.length === 0) return [];
+        const arms = branchNodeWhereArms(await nodeBranchScopes(ctx));
+        if (arms.length === 0) return [];
+        return ctx.db.node.findMany({ where: { id: { in: ids }, deletedAt: null, OR: arms as Prisma.NodeWhereInput[] }, select: identity });
+      };
 
       if (hasSet) {
         // Count cap (cor:api:040:02) — caller knows the count; fail loud up front.
@@ -2381,6 +2393,7 @@ export const nodeQueries = {
         const admitted = new Set(accessIdsOf(access));
         const rows = found.filter((n) => explicitInherited.has(n.id) || admitted.has(n.memoryId));
         const byId = new Map(rows.map((n) => [n.id, n]));
+        for (const n of await branchRowsAmong([...refByNodeId.keys()].filter((id) => !byId.has(id)))) byId.set(n.id, n);
         for (const [id, ref] of refByNodeId) {
           const n = byId.get(id);
           if (n) ordered.push(n);
@@ -2394,22 +2407,27 @@ export const nodeQueries = {
         access = await gate.everything();
         const accessibleIds = access.memoryId as { in: string[] } | undefined;
         // #5779: an ambiguous memory ref with no claimant inside `access` answers the same MEMORY_NOT_FOUND.
-        const { id: memId } = await resolveReadableMemoryRef(
-          ctx.db, memory!, async (id) => !accessibleIds || accessibleIds.in.includes(id),
-        );
-        if (accessibleIds && !accessibleIds.in.includes(memId)) throw new MemoryNotFoundError(memory!);
+        // #7037: a memory read only through `branch` grants counts as readable here, as it does for the single read and for the ambiguity
+        // judgement of the refs form (#6509), and its rows are restricted to the branch below. Asked only when `access` does not name it.
+        const readableMemory = async (id: string) => !accessibleIds || accessibleIds.in.includes(id) || (await nodeBranchScopes(ctx)).has(id);
+        const { id: memId } = await resolveReadableMemoryRef(ctx.db, memory!, readableMemory);
+        const branchOnlyPrefixes = accessibleIds && !accessibleIds.in.includes(memId) ? (await nodeBranchScopes(ctx)).get(memId) : undefined;
+        if (accessibleIds && !accessibleIds.in.includes(memId) && !branchOnlyPrefixes) throw new MemoryNotFoundError(memory!);
         // Count cap: take MAX+1 to detect overflow, then fail loud rather than
         // silently returning a truncated subtree.
         // #1885 (cor:dmo:050:14) — the subtree of an Agent's system memory
         // reads as its effective memory, as MCP hadron_get_nodes does.
         readViaMemoryId = memId;
-        batchInheritance = await effectiveScope(ctx.db, [memId]);
+        // #7037: a branch-only memory never reads through to a base (as on the single read), and only the branch's rows are selected, inside
+        // the statement and before the cap, so neither the rows nor the cap's count say anything of a node outside the branch.
+        batchInheritance = branchOnlyPrefixes ? null : await effectiveScope(ctx.db, [memId]);
         const rows = await ctx.db.node.findMany({
           where: {
-            memoryId: { in: batchInheritance.memoryIds },
+            memoryId: batchInheritance ? { in: batchInheritance.memoryIds } : memId,
             loc: { startsWith: locPrefix! },
             deletedAt: null,
-            ...(batchInheritance.excludeNodeIds.length > 0 ? { id: { notIn: batchInheritance.excludeNodeIds } } : {}),
+            ...(batchInheritance && batchInheritance.excludeNodeIds.length > 0 ? { id: { notIn: batchInheritance.excludeNodeIds } } : {}),
+            ...(branchOnlyPrefixes ? { OR: branchNodeWhereArms(new Map([[memId, branchOnlyPrefixes]])) as Prisma.NodeWhereInput[] } : {}),
           },
           orderBy: { loc: 'asc' },
           take: BATCH_READ_MAX_NODES + 1,
@@ -2453,6 +2471,9 @@ export const nodeQueries = {
         if (await stillInherited(ctx.db, from, row)) Object.assign(row, { inheritedFrom: from });
         else currentRows.splice(i, 1);
       }
+      // #7037: the same branch arm on the re-check, for the ids the whole-memory filter did not return again.
+      const returnedAgain = new Set(currentRows.map((n) => n.id));
+      currentRows.push(...(await branchRowsAmong(liveIds.filter((id) => !returnedAgain.has(id)))));
       const currentById = new Map(currentRows.map((n) => [n.id, n]));
       ordered = ordered.flatMap((selected) => {
         const current = currentById.get(selected.id);
@@ -2489,7 +2510,9 @@ export const nodeQueries = {
         const n = await withReconciledNodeRead(ctx.db, selected.id, selected.memoryId,
           async (tx, mayReconcile) => {
             const fresh = await (mayReconcile ? liveTxContext : liveReadSnapshotContext)(ctx, tx);
-            return isMemoryReadableCached(fresh, from?.via ?? readViaMemoryId ?? selected.memoryId);
+            if (await isMemoryReadableCached(fresh, from?.via ?? readViaMemoryId ?? selected.memoryId)) return true;
+            // #7037: the single read's second arm (`finish`): a node inside a branch grant, judged on the state locked here.
+            return !from && branchAdmitsLoc((await nodeBranchScopes(fresh)).get(selected.memoryId), selected.loc);
           },
           async (tx) => {
             const row = await tx.node.findFirst({

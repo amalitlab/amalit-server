@@ -5,7 +5,7 @@ import { computeContentHash } from './contentHash.js';
 
 /**
  * Single-node file renderer (#386). Produces the canonical, portable
- * single-node file — byte-identical to `hadron node export <urn>` — plus a
+ * single-node file — byte-identical to `amalit node export <urn>` — plus a
  * presentation variant that includes only selected sections.
  *
  * The canonical path reuses the SAME serializers the git mirror and the CLI's
@@ -90,7 +90,7 @@ const JSON_KEY_SECTION: Record<string, NodeExportSection> = {
  * nodes. `objectType`/`role`/`runnable` are emitted only when set (#1340 —
  * `runnable: false` is set, and kept). `loc`/`memory` are the two
  * self-describing keys a standalone file carries (injected right after `id`),
- * and `contentHash` is recomputed from the content (`hadron node export`'s rule).
+ * and `contentHash` is recomputed from the content (`amalit node export`'s rule).
  */
 function canonicalFrontmatter(n: ExportNode): Record<string, unknown> {
   const fm = buildNodeFrontmatter(
@@ -126,7 +126,7 @@ function frameMarkdown(frontmatter: Record<string, unknown>, body: string): stri
   return `---\n${fmYaml}\n---\n\n${body}\n`;
 }
 
-/** Canonical MD — byte-identical to `hadron node export <urn> --format md`. */
+/** Canonical MD — byte-identical to `amalit node export <urn> --format md`. */
 export function renderCanonicalMarkdown(n: ExportNode): string {
   return frameMarkdown(canonicalFrontmatter(n), n.content ?? '');
 }
@@ -191,7 +191,7 @@ function canonicalJsonDocument(n: ExportNode): Record<string, unknown> {
   };
 }
 
-/** Canonical JSON — byte-identical to `hadron node export <urn> --format json`. */
+/** Canonical JSON — byte-identical to `amalit node export <urn> --format json`. */
 export function renderCanonicalJson(n: ExportNode): string {
   return JSON.stringify(canonicalJsonDocument(n), null, 2) + '\n';
 }

@@ -6,7 +6,7 @@ import { systemMemoryReadGrants } from './systemMemoryRead.js';
  * resource Y?" composition (issue #323).
  *
  * Backs the GraphQL `effectiveAccess(user, resource)` query and the planned
- * `hadron access check` CLI command. The whole point is to CENTRALIZE the
+ * `amalit access check` CLI command. The whole point is to CENTRALIZE the
  * per-resource grant rules here — composed from the same grant tables the
  * dedicated queries read — so an audit tool never has to re-derive (and
  * inevitably drift from) the server's real authorization decision.

@@ -422,7 +422,10 @@ import {
   applyIncludesInTransaction,
   replaceOutgoingEdgesInTransaction,
   addOutgoingEdgesInTransaction,
+  liveOutgoingLinkKeys,
+  mcpReverseEdgeWarnings,
 } from '../../modules/core/mcp/edgeWriters.js';
+import { renderReverseEdgeAdvice, type NewLink } from '../../modules/core/lib/reverseEdgeWarning.js';
 import {
   noteFragment,
   type ReadProjectionNode,
@@ -2334,7 +2337,7 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_server_info',
-    'Returns the identity of the hadron-server this MCP session is bound to: deployment URL, server version, the commit the server was built from (`commit:`, a full SHA, or `none` when the build recorded none; it identifies a build, never a feature), the CAPABILITY tokens this build supports, and whether this connection was re-established. Useful when a caller has two MCP namespaces wired up and needs to know which one a tool call landed on (#190), and to check a feature is actually present BEFORE relying on it — a deployment behind the docs silently ignores arguments it does not know (#1006). Test for a capability token, not a version number; if the capabilities line is missing entirely the server predates this field and should not be trusted to bind workers. No arguments. Returns plain key:value lines — plus, for an authenticated caller whose active organization is unresolved (several memberships, none selected), a `Your memberships:` block listing the selectable organizations as `- <org URN> (<display name>)` per line: the happy-path discovery surface feeding hadron_set_active_org (#1372). Does NOT require an active App or any memory access.',
+    'Returns the identity of the hadron-server this MCP session is bound to: deployment URL, server version, the commit the server was built from (`commit:`, a full SHA, or `none` when the build recorded none, when the recorded value is not a full lowercase SHA, or when the caller is not signed in; it identifies a build, never a feature), the CAPABILITY tokens this build supports, and whether this connection was re-established. Useful when a caller has two MCP namespaces wired up and needs to know which one a tool call landed on (#190), and to check a feature is actually present BEFORE relying on it — a deployment behind the docs silently ignores arguments it does not know (#1006). Test for a capability token, not a version number; if the capabilities line is missing entirely the server predates this field and should not be trusted to bind workers. No arguments. Returns plain key:value lines — plus, for an authenticated caller whose active organization is unresolved (several memberships, none selected), a `Your memberships:` block listing the selectable organizations as `- <org URN> (<display name>)` per line: the happy-path discovery surface feeding hadron_set_active_org (#1372). Does NOT require an active App or any memory access.',
     {},
     async () => {
       const dep = getDeploymentInfo();
@@ -4414,7 +4417,7 @@ export function createMcpServerInstance(
         shownLinks += await batchShownLinkCount(auth, n, { viaBranch: byBranch, remaining: BATCH_READ_MAX_EDGES - shownLinks });
         if (shownLinks > BATCH_READ_MAX_EDGES) {
           return refusalResult(
-            `[bad_user_input] hadron_get_nodes: the selected nodes show more than ${BATCH_READ_MAX_EDGES} links, which exceeds the link cap; nothing was returned. Read one node's links with hadron_get_node, read links in pages with the CLI (hadron edge ...) or GraphQL edges(filter, limit, offset), or select fewer nodes.`,
+            `[bad_user_input] hadron_get_nodes: the selected nodes show more than ${BATCH_READ_MAX_EDGES} links, which exceeds the link cap; nothing was returned. Read one node's links with hadron_get_node, read links in pages with the CLI (amalit edge ...) or GraphQL edges(filter, limit, offset), or select fewer nodes.`,
           );
         }
         visible.push(n);
@@ -5238,6 +5241,7 @@ export function createMcpServerInstance(
       // ID-shape value via spec 007 dispatch). Pre-validate so short-loc
       // targets reject at the API boundary, before resolveEdgeRefs.
       let resolvedEdges: ResolvedEdge[] | null = null;
+      const createdLinks: NewLink[] = []; // #6948: the links this call made new, for the reverse-link advice
       if (edges) {
         for (const edge of edges) {
           try {
@@ -5676,7 +5680,7 @@ export function createMcpServerInstance(
               sourceMemoryId: written.memoryId,
               resolved: resolvedEdges,
               createdBy: auth.clientId ?? null,
-            });
+            }, createdLinks);
             if (edgeError) throw new InlineEdgeEndpointError(edgeError);
           }
           await applyIncludesInTransaction(tx, written, content ?? null, auth, null);
@@ -5752,7 +5756,7 @@ export function createMcpServerInstance(
       // #322: return the stable PK too — edges/replies created against the URN
       // break if the node is later moved/renamed; the id never changes.
       // #2048 (cor:agt:040:13): a boot-prompt source's link-lint warnings ride on the result; they never block the write.
-      return textResult(`Node saved: ${savedUrn} (id: ${upserted.id})${renderIncludePinWarnings(await safePlainPinWarnings(scopeCtx(), { memoryId }, content))}${renderLintWarnings(await lintWarningPageForNodeId(scopeCtx(), upserted.id))}`);
+      return textResult(`Node saved: ${savedUrn} (id: ${upserted.id})${renderIncludePinWarnings(await safePlainPinWarnings(scopeCtx(), { memoryId }, content))}${renderLintWarnings(await lintWarningPageForNodeId(scopeCtx(), upserted.id))}${renderReverseEdgeAdvice(await mcpReverseEdgeWarnings(auth, createdLinks))}`);
     },
   );
 
@@ -5922,6 +5926,7 @@ export function createMcpServerInstance(
       // #860: the additive pair. addEdges takes exactly what `edges` takes, through the same resolver; removeEdges names
       // edges of THIS node by the identifier hadron_delete_edge takes. Both are resolved before any write.
       let resolvedAdds: ResolvedEdge[] | null = null;
+      const updatedLinks: NewLink[] = []; // #6948: the links this call made new, for the reverse-link advice
       if (addEdges !== undefined) {
         for (const edge of addEdges) {
           try {
@@ -6244,11 +6249,13 @@ export function createMcpServerInstance(
                 sourceMemoryId: updated.memoryId,
                 resolved: resolvedEdges,
                 createdBy: auth.clientId ?? null,
-              });
+              }, updatedLinks);
               if (edgeError) throw new InlineEdgeEndpointError(edgeError);
             }
             // #860: removals first, then additions, in this one transaction; a refused item aborts all of it.
             if (removeTargets !== null || resolvedAdds !== null) {
+              // #6948: the set as this call found it, before its removals, so a link removed and added back is not new.
+              const existedBefore = resolvedAdds !== null ? await liveOutgoingLinkKeys(tx, updated.id) : null;
               if (removeTargets !== null && removeTargets.length > 0) {
                 const txCtx = await nodeDoorTxContext(objectCtx(), tx, [updated.memoryId]);
                 removing = true;
@@ -6258,6 +6265,8 @@ export function createMcpServerInstance(
                 }
                 removing = false;
               }
+              // #6948: `edges` never combines with addEdges/removeEdges (refused above), so updatedLinks is still empty
+              // here; this transaction is not retried, so nothing from an earlier attempt is in it either.
               if (resolvedAdds !== null) {
                 const added = await addOutgoingEdgesInTransaction(tx, {
                   sourceNodeId: updated.id,
@@ -6265,7 +6274,7 @@ export function createMcpServerInstance(
                   sourceMemoryId: updated.memoryId,
                   resolved: resolvedAdds,
                   createdBy: auth.clientId ?? null,
-                });
+                }, { out: updatedLinks, existedBefore: existedBefore! });
                 if ('error' in added) throw new InlineEdgeEndpointError(added.error);
                 edgeReceipt.added = added.added;
                 edgeReceipt.unchanged = added.unchanged;
@@ -6354,7 +6363,7 @@ export function createMcpServerInstance(
       const edgeDeltaText = removeTargets !== null || resolvedAdds !== null
         ? ` — edges: ${edgeReceipt.added} added, ${edgeReceipt.unchanged} unchanged, ${edgeReceipt.removed} removed`
         : '';
-      return textResult(`Node updated: ${updatedUrn} (id: ${existing.id})${edgeDeltaText}${includePinContentSaved ? renderIncludePinWarnings(await safePlainPinWarnings(scopeCtx(), { memoryId: existing.memoryId }, content !== undefined ? content : appendedBody, includePinPriorContent)) : ''}${renderLintWarnings(await lintWarningPageForNodeId(scopeCtx(), existing.id))}`);
+      return textResult(`Node updated: ${updatedUrn} (id: ${existing.id})${edgeDeltaText}${includePinContentSaved ? renderIncludePinWarnings(await safePlainPinWarnings(scopeCtx(), { memoryId: existing.memoryId }, content !== undefined ? content : appendedBody, includePinPriorContent)) : ''}${renderLintWarnings(await lintWarningPageForNodeId(scopeCtx(), existing.id))}${renderReverseEdgeAdvice(await mcpReverseEdgeWarnings(auth, updatedLinks))}`);
     },
   );
 
@@ -6369,7 +6378,7 @@ export function createMcpServerInstance(
   // WHY THESE ARE ON THE AGENT SURFACE AT ALL, since the doors were originally
   // specified as absent from it. The absence rule was written for one threat —
   // an agent reaching for the GENERIC tool by habit — and it is still exactly
-  // right for `spec`, whose authoring surface is `hadron spec` in the CLI and
+  // right for `spec`, whose authoring surface is `amalit spec` in the CLI and
   // which therefore gets NO tool here. It is wrong for these two:
   //
   //   - TASK's threat is a PRINCIPAL, not a tool (#1202: a memory shared with
@@ -6754,7 +6763,7 @@ export function createMcpServerInstance(
           guidance.push('Selected nodes were skipped before text scanning; 0 scanned does not mean those selected nodes were not found.');
         }
         if (result.skipCounts.governed > 0) {
-          guidance.push('Governed nodes require their own update door: tasks use hadron_update_task; reviews use hadron_update_review; specs use the CLI hadron spec commands (no MCP spec door). Other governed kinds require their owning operation. From the CLI, `hadron node update <urn>` routes a node of one governed kind (task, review or spec) through its own door by itself.');
+          guidance.push('Governed nodes require their own update door: tasks use hadron_update_task; reviews use hadron_update_review; specs use the CLI amalit spec commands (no MCP spec door). Other governed kinds require their owning operation. From the CLI, `amalit node update <urn>` routes a node of one governed kind (task, review or spec) through its own door by itself.');
         }
         // #2048: lint warnings of each boot-prompt source this call changed (a dry run changed nothing).
         const lintLines: string[] = [];
@@ -6787,7 +6796,7 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_update_nodes',
-    "Apply ONE shared classification change to an explicit list of nodes in one call: set nodeType, REPLACE the tag set, set or clear objectType, set or clear seq (at least one), with one shared `reason` recorded as every changed node's revision label. Content, name, role and every other field are NOT accepted (an argument this tool does not declare is refused, never ignored): use hadron_update_node for those. At most 50 nodes; an empty list or the same reference twice is refused before anything is read. Every gate of hadron_update_node applies to each node; a node a gate refuses is reported SKIPPED with that gate's code and never fails the batch, and a node that is missing, deleted or not visible to you is UNAVAILABLE (one answer, no reason). NOT all-or-nothing: each node is its own transaction, so earlier nodes stay written if a later one is skipped, and the result says so, one line per node in request order. Run with dryRun:true first to see every outcome without writing anything. Takes ONE authoredWith claim for the whole batch (the task you followed, or \"none\" with a reason), judged once before any node is read: a claim naming a task you do not list refuses the whole call, and so does a call with no claim where the deployment refuses unclaimed writes. A node whose role rule names an author task passes only when it names the claimed task, otherwise it is SKIPPED; a changed node no rule governs has its authorship stamp cleared to unknown (a seq-only change keeps it: seq is ordering, not authored content). A server fault on one node fails the call with an error instead of being reported as SKIPPED; the nodes handled before the fault stay written and the error does not list them, so run with dryRun:true first.",
+    "Apply ONE shared classification change to an explicit list of nodes in one call: set nodeType, REPLACE the tag set, set or clear objectType, set or clear seq (at least one), with one shared `reason` recorded as every changed node's revision label. Content, name, role and every other field are NOT accepted (an argument this tool does not declare is refused, never ignored): use hadron_update_node for those. At most 50 nodes; an empty list or the same reference twice is refused before anything is read. Every gate of hadron_update_node applies to each node; a node a gate refuses is reported SKIPPED with that gate's code and never fails the batch, and a node that is missing, deleted or not visible to you is UNAVAILABLE (one answer, no reason). NOT all-or-nothing: each node is its own transaction, so earlier nodes stay written if a later one is skipped, and the result says so, one line per node in request order. Run with dryRun:true first to see every outcome without writing anything. Takes ONE authoredWith claim for the whole batch (the task you followed, or \"none\" with a reason), judged once before any node is read: a claim naming a task you do not list refuses the whole call, and so does a call with no claim where the deployment refuses unclaimed writes. A node whose role rule names an author task passes only when it names the claimed task, otherwise it is SKIPPED; a changed node no rule governs has its authorship stamp cleared to unknown (a seq-only change keeps it: seq is ordering, not authored content). A server fault on one node fails the call with an error instead of being reported as SKIPPED; the nodes handled before the fault stay written and the error does not list them. A dry run cannot rule such a fault out.",
     SHAPE_HADRON_UPDATE_NODES,
     async ({ urns, nodeType, tags, objectType, seq, reason, dryRun, authoredWith }) => {
       const ctx: Context = {
@@ -7771,7 +7780,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
 
   server.tool(
     'hadron_start_session',
-    'Start a plain session: a record of this stint that later tool calls can name for attribution. Your CHAT SESSION (the Claude Desktop window, the Claude Code session, the IDE chat) is not this session; ending the chat does not end it, so end it with hadron_end_session. Starting a session PINS its App as the active App for this session, so no hadron_set_active_app is needed afterwards. Pass `app` (an App id or qualified URN) to name the App in this call (#6070): it outranks a selection, which on a sessionless connection lasts only for the request that made it. A WORKER SESSION (a named teammate casting) is NOT started here: MCP does not bind workers (#3082, cor:agt:020:03). Passing workerRef or launchGrant is refused with MCP_WORKER_BINDING_UNSUPPORTED before anything is read or written; start the worker with the CLI (`hadron team session start --as <name> --tool <tool>`). A worker session the CLI started may still attribute your core tool calls here: pass its id as `session` on a write, or send it in the X-Hadron-Session header.',
+    'Start a plain session: a record of this stint that later tool calls can name for attribution. Your CHAT SESSION (the Claude Desktop window, the Claude Code session, the IDE chat) is not this session; ending the chat does not end it, so end it with hadron_end_session. Starting a session PINS its App as the active App for this session, so no hadron_set_active_app is needed afterwards. Pass `app` (an App id or qualified URN) to name the App in this call (#6070): it outranks a selection, which on a sessionless connection lasts only for the request that made it. A WORKER SESSION (a named teammate casting) is NOT started here: MCP does not bind workers (#3082, cor:agt:020:03). Passing workerRef or launchGrant is refused with MCP_WORKER_BINDING_UNSUPPORTED before anything is read or written; start the worker with the CLI (`amalit team session start --as <name> --tool <tool>`). A worker session the CLI started may still attribute your core tool calls here: pass its id as `session` on a write, or send it in the X-Hadron-Session header.',
     SHAPE_HADRON_START_SESSION,
     async ({ description, app: givenApp, type, repo, branch, prNumber, customerId, language, llmModel, family, parentSessionId, prevSessionId, workerRef: givenWorkerRef, reportsTo, force, launchGrant }) => {
       // #3082 (V7 R2, cor:agt:020:03): MCP does not bind workers. This is the FIRST statement: judged before the App
@@ -7782,7 +7791,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         return {
           ...refusalResult(
             `[${MCP_WORKER_BINDING_UNSUPPORTED}] MCP does not start worker sessions. Start the worker with the CLI: ` +
-              '`hadron team session start --as <worker> --tool <tool>`. Nothing was changed.',
+              '`amalit team session start --as <worker> --tool <tool>`. Nothing was changed.',
           ),
           structuredContent: { error: { code: MCP_WORKER_BINDING_UNSUPPORTED, message: 'MCP does not start worker sessions.' } },
         };
@@ -8082,7 +8091,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       let claimNote = '';
       if (resumeClaim && auth.userId && session.workerId && session.appId) {
         const { expiresAt } = await writeResumeClaim(db, { sessionId: id, appId: session.appId, workerId: session.workerId, holderUserId: auth.userId });
-        claimNote = `\nResume claim written: the next context recovers this worker with the CLI (\`hadron team session start\`, no --as) until ${expiresAt.toISOString()} (60 seconds, once).`;
+        claimNote = `\nResume claim written: the next context recovers this worker with the CLI (\`amalit team session start\`, no --as) until ${expiresAt.toISOString()} (60 seconds, once).`;
       }
 
       // FIRST END WINS, through the SHARED writer the GraphQL resolver uses
@@ -8291,8 +8300,8 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         return textResult(
           headerLines +
           (includeEnded
-            ? 'You have no sessions. Start a plain session with hadron_start_session(description: "<task>"). A worker session starts only from the CLI (hadron team session start), never over MCP.'
-            : 'You have no open sessions. Start a plain session with hadron_start_session(description: "<task>"); pass includeEnded to see recent ended ones. A worker session starts only from the CLI (hadron team session start), never over MCP.'),
+            ? 'You have no sessions. Start a plain session with hadron_start_session(description: "<task>"). A worker session starts only from the CLI (amalit team session start), never over MCP.'
+            : 'You have no open sessions. Start a plain session with hadron_start_session(description: "<task>"); pass includeEnded to see recent ended ones. A worker session starts only from the CLI (amalit team session start), never over MCP.'),
         );
       }
 
@@ -8412,7 +8421,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           'Pass a row that is BOUND and still OPEN as `session` on a core write to attribute it to that worker; ' +
           'an unbound row attributes nothing and an [ENDED] one is refused when passed as the `session` argument ' +
           '(an ended id in the X-Hadron-Session header is not refused: the write succeeds and is attributed to nobody). Any session id works for ' +
-          'hadron_end_session. Re-fetch a worker\'s boot briefing with `hadron team worker get <name>`. ' +
+          'hadron_end_session. Re-fetch a worker\'s boot briefing with `amalit team worker get <name>`. ' +
           'A bound row is a worker session. One created by hadron_start_session has no hard expiry and ' +
           'stays open until hadron_end_session, no matter what happened to the chat session that started ' +
           'it. A session created elsewhere with a non-null hard expiry can also be ended by the reaper ' +

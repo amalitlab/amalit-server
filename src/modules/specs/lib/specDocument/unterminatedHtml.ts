@@ -1171,7 +1171,8 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       const step = stepFence(within ?? content, fence, model === 'marked' ? 'marked' : 'commonmark');
       if (!wasOpen && step.open !== null) fenceContainers = here.list;
       fence = step.open;
-      if (step.fenceLine || wasOpen) { prev = 'nonpara'; lrd = 0; inDefinition = false; i = end + 1; continue; }
+      // #7260 — a fence line is a line at its quote depth too: the line after a closed fence in a quote is judged against that depth.
+      if (step.fenceLine || wasOpen) { prev = 'nonpara'; lrd = 0; inDefinition = false; prevDepth = here.list.filter((c) => c.quote).length; i = end + 1; continue; }
       // An indented code block: a line of four spaces or a tab, after a blank line, the start of the text or another such line.
       const quotes = line.slice(0, line.length - inner.length);
       const from = columnAfter(quotes);
@@ -1200,8 +1201,9 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       // #6424 — markdown-it keeps a quote going through a line with a `>` after four or more columns of indent when the quote line before it
       // was empty (`>` then `    > <style>`): its content is a quote line to it, and a raw-text start in it is live. CommonMark and marked read the
       // line as indented code. The walk follows CommonMark, so such a line is read as the quote line markdown-it sees: no code, and the start is
-      // judged as inline HTML (escaped when unterminated). Only for that shape: a non-empty quote line before it is a paragraph, and the line is no code there.
-      const quoteLineToMarkdownIt = model === 'commonmark' && prevDepth > 0 && depth === 0 && prevBefore === 'blank' && /^[ \t]*>/.test(inner);
+      // judged as inline HTML (escaped when unterminated). #7260 — the same after any quote line that is no paragraph (a heading, a thematic break, a fence
+      // line, an HTML block, indented code): markdown-it reads the line as a quote line there too. After a paragraph line the line is no code to any reader.
+      const quoteLineToMarkdownIt = model === 'commonmark' && prevDepth > 0 && depth === 0 && /^[ \t]*>/.test(inner);
       prevDepth = depth;
       const codeIndent = listCol > 0 && !listedHere && depth === listDepth && lineCols >= listCol ? lineCols - listCol : indent;
       if (codeIndent >= 4 && inner.trim() !== '' && ((prev !== 'other' && prev !== 'marker') || opensQuote) && !afterDefinition && !(fenceCut && model === 'marked') && !quoteLineToMarkdownIt) { prev = 'code'; lrd = 0; i = end + 1; continue; }
@@ -1640,17 +1642,19 @@ function markedClosedFenceEnd(text: string, from: number): number {
   return markedFenceAfter(text, from)?.closeEnd ?? -1;
 }
 
+// A line marked's `lheading` refuses as a setext heading's text, first line or later (marked 17's pattern, read from its item's column and
+// without its line end): a marker then a space, indented code, a fence, a block quote, a `#` run, a line that is one tag, a pipe delimiter row.
+export const LHEADING_REFUSES = /^(?: {0,3}(?:[*+-]|\d{1,9}[.)]) |(?: {4}| {0,3}\t)| {0,3}(?:`{3,}|~{3,})| {0,3}>| {0,3}#{1,6}| {0,3}<[^\n>]+>$| {0,3}\|?(?:[:\- ]*\|)+[:\- ]*$)/;
+
 /**
  * #5323 — where the first character of a fence opener is that marked opens on a line after `from` (the end of a line-head type 1 end tag's
  * line) and before `to` (the end of the HTML block that tag starts in CommonMark) with no line after it closing it; -1 otherwise. A line that
  * opens a closed fence or starts with a `<` ends the search: what marked reads after it is not judged here, so nothing is escaped (the safe
  * side for bytes; the over-escape check pins it). A fence inside an open list item is the exception: it is the item's code, closed or not
- * only by the item's own lines (read past `to` when the item goes on), and one the item ends while it is still open is returned.
+ * only by the item's own lines (read past `to` when the item goes on), and one the item ends while it is still open is returned. Only the item's
+ * first fence is looked for: once it closes, a later fence in the same item is not examined and the result is -1 (#6712 item 4: marked, CommonMark
+ * and markdown-it all keep the anchor there, so escaping it would only over-escape; `unterminatedHtml6712.test.ts` pins it).
  */
-// A line marked's `lheading` refuses as a setext heading's text, first line or later (marked 17's pattern, read from its item's column and
-// without its line end): a marker then a space, indented code, a fence, a block quote, a `#` run, a line that is one tag, a pipe delimiter row.
-const LHEADING_REFUSES = /^(?: {0,3}(?:[*+-]|\d{1,9}[.)]) |(?: {4}| {0,3}\t)| {0,3}(?:`{3,}|~{3,})| {0,3}>| {0,3}#{1,6}| {0,3}<[^\n>]+>$| {0,3}\|?(?:[:\- ]*\|)+[:\- ]*$)/;
-
 function markedFenceUnder(text: string, from: number, to: number): number {
   // After a list item's marker line, a fence indented to the item's content column is the item's content, which the item ends (#5465: a fence
   // indented less than that column is not). `listed` holds the content columns of the items still open, outermost first; the innermost one
@@ -1678,13 +1682,13 @@ function markedFenceUnder(text: string, from: number, to: number): number {
   // Whether the line before is paragraph text that is a marker, a space and more (an ordered marker other than 1, which interrupts no
   // paragraph): with a delimiter-row-shaped line under it (`-`, `- `) marked's paragraph stops before it (GFM's table lookahead) and its
   // `lheading` cannot take it, so it opens a list item there, which that line ends (Charles's QA delta at d13a3066).
-  let prevBullText = false;
+  let prevMarkerText = false;
   // A bare marker (nothing after it) that is paragraph text in a paragraph marked's `lheading` refuses (`paraNoSetext`): its indent (the item
   // regex takes spaces only before a marker, so this length is also its column), the marker's length and its bullet, or null. With a bare `-` or `- ` at most three columns in under it, the table lookahead cuts the paragraph before it as
   // above and marked's list rule takes it as an empty item, the line under it included (Charles's QA delta at d53358b6: `*` / `- ` / `*`, the
   // `- ` no setext underline). Elsewhere `x` / `*` / `-` is a setext heading (Charles's QA delta at 3d84487a); in a block quote's paragraph the
   // `-` stays paragraph text (Bradley's D15 pins).
-  let prevBare: { at: number; len: number; kind: string } | null = null;
+  let prevBareMarker: { at: number; len: number; kind: string } | null = null;
   // Whether the open paragraph holds a line marked's `lheading` refuses (the end tag's own line, or one `LHEADING_REFUSES` matches), so the
   // paragraph from its first line is no setext heading's text: marked tries that before the paragraph, and only then cuts it (Charles's QA
   // delta at 3d84487a; Bradley's BLIND delta at 89183500, F1 and F3: `2. b`, `#tag`, `|-|-|` in the middle of the paragraph).
@@ -1714,8 +1718,10 @@ function markedFenceUnder(text: string, from: number, to: number): number {
   // spaces before it drops the item's columns, so the line is cut the same way (Bradley's BLIND delta at d13a3066, F1).
   const itemLineCloses = (line: string): boolean =>
     new RegExp(`^ {0,3}${escapeRegExpSource(codeRun)}[~\`]* *$`).test(line.replace(/\t/g, '    ').slice(codeCol).replace(/\r$/, ''));
-  // Whether `line` is still the open item's: blank, or indented to its column.
-  const inOpenItem = (line: string): boolean => /^[ \t]*\r?$/.test(line) || columnAfter(/^[ \t]*/.exec(line)![0]) >= codeCol;
+  // Whether `line` is still the open item's: blank, or indented to its column. Measured on the line as marked keeps it (every tab four spaces, as in
+  // `itemLineCloses`), so the two read one line one way (#6712 item 3). `codeCol` is never past 3 (a fence opener has at most three spaces before
+  // it), where this and a tab stop's width agree, so no body reads differently.
+  const inOpenItem = (line: string): boolean => /^[ \t]*\r?$/.test(line) || /^ */.exec(line.replace(/\t/g, '    '))![0].length >= codeCol;
   // fenceRunBeforeMayClose for a fence here, which every in-item fence now asks, closed or not: its prefix is the same for all of them, so the
   // shortest run of each fence character before it is found once (Bradley's BLIND delta at d13a3066: a scan per fence cost prefix times fences).
   const prefixEnd = text.lastIndexOf('\n', from - 1) + 1;
@@ -1771,13 +1777,13 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     }
     if (/^ {0,3}(?:`{3,}|~{3,}|<)/.test(line)) return -1;
     if (underParagraph && /^(?=[^|]*\|)[ \t|:-]+\r?$/.test(line)) tableDoubt = true;
-    if (prevBare !== null && /^ {0,3}- *\r?$/.test(line)) {
+    if (prevBareMarker !== null && /^ {0,3}- *\r?$/.test(line)) {
       // The bare marker above is an empty item: it ends every open item whose column is past it and opens inside the rest, one column past its
       // marker, and takes no lazy line, so this line is read under it as a new block.
-      while (listed.length > 0 && listed.at(-1)! > prevBare.at) listed.pop();
+      while (listed.length > 0 && listed.at(-1)! > prevBareMarker.at) listed.pop();
       kinds.length = listed.length;
-      listed.push(prevBare.at + prevBare.len + 1);
-      kinds.push(prevBare.kind);
+      listed.push(prevBareMarker.at + prevBareMarker.len + 1);
+      kinds.push(prevBareMarker.kind);
       underParagraph = false;
       ownParagraph = false;
       noLazy = true;
@@ -1790,8 +1796,9 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     // Bradley's BLIND delta at 208112a5 (D15): such a line counts only within three columns of where it would start (the content column of the
     // innermost open item at or before its indent, or 0 at the top level). Indented further, it starts nothing: under a paragraph (a quote's
     // included) marked takes it as one more paragraph line.
-    const base = [0, ...listed].filter((c) => c <= indent).at(-1)!;
-    const ends = indent - base > 3 ? null : /^(?:#|>|(?:- *){3,}\r?$|(?:_ *){3,}\r?$|(?:\* *){3,}\r?$)/.exec(line.slice(indent));
+    // The line's shape is tested first and `base` found only for a line that has it, so a long run of plain lines costs nothing per open item.
+    const endsShape = /^(?:#|>|(?:- *){3,}\r?$|(?:_ *){3,}\r?$|(?:\* *){3,}\r?$)/.exec(line.slice(indent));
+    const ends = endsShape === null || indent - [0, ...listed].filter((c) => c <= indent).at(-1)! > 3 ? null : endsShape;
     if (ends !== null) {
       for (let k = 0; k < listed.length; k += 1) {
         const outer = k === 0 ? 0 : listed[k - 1]!;
@@ -1819,8 +1826,10 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     const sibling = item === null || atBlock ? -1 : listed.findIndex((c) => c > item[1].length);
     const endsList = sibling !== -1 && kinds[sibling] !== kind && blankAfter;
     if (endsList) listed.length = sibling;
-    let opensNoItem: boolean = endsList || (atBlock && ((blankAfter) || (underParagraph &&
-      (/^[ \t]*\r?$/.test(line.slice(item[1].length + item[2].length)) || (/^\d/.test(item[2]) && !/^1[.)]$/.test(item[2]))))));
+    // Under a paragraph, a marker with nothing after it or an ordered one other than `1.` / `1)` interrupts nothing (see above).
+    const interruptsNothing = (it: RegExpExecArray): boolean =>
+      /^[ \t]*\r?$/.test(line.slice(it[1].length + it[2].length)) || (/^\d/.test(it[2]) && !/^1[.)]$/.test(it[2]));
+    let opensNoItem: boolean = endsList || (atBlock && (blankAfter || (underParagraph && interruptsNothing(item!))));
     // QA delta at 5d9a09e9: a bare `-` under a paragraph line ends the paragraph in marked: the lines above it back to the first one a heading's
     // text cannot hold become a setext heading (the paragraph before them ends, the end tag's own included), and a bare marker after it opens
     // an item. Right under a line a heading's text cannot be, it opens an item instead; right under the end tag's own line it stays paragraph
@@ -1832,7 +1841,7 @@ function markedFenceUnder(text: string, from: number, to: number): number {
       // code or a list item (then this line, a marker, opens an item if it has nothing after it), refused text (this line stays paragraph
       // text), or a heading's one line of text.
       if (!paraNoSetext) setext = true;
-      else if (prevCode || prevBullText) {
+      else if (prevCode || prevMarkerText) {
         if (!blankAfter) opensNoItem = false;
       } else if (!prevRefused) setext = true;
     }
@@ -1857,18 +1866,18 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     const continues: boolean = underParagraph && !(noLazy && !blank);
     // Charles's QA delta at d53358b6: a line indented four or more past the innermost open item's column (or starting with a tab there) where
     // no paragraph goes on is indented code, which leaves no paragraph open (`_ _ _` / `\t~~~` / `  - `: the `- ` is no setext underline).
-    const indentedCode: boolean = !continues && !blank && item === null && ends === null &&
-      (columnAfter(/^[ \t]*/.exec(line)![0]) - inCol >= 4 || line.slice(Math.min(indent, inCol)).startsWith('\t'));
+    // Both this and `prevCode` below ask the same question of the line, so it is asked once.
+    const deepIndent: boolean = columnAfter(/^[ \t]*/.exec(line)![0]) - inCol >= 4 || line.slice(Math.min(indent, inCol)).startsWith('\t');
+    const indentedCode: boolean = !continues && !blank && item === null && ends === null && deepIndent;
     underParagraph = !blank && !heading && !setext && !indentedCode && (ends === null || !/^[-_*]/.test(ends[0]) || breakInParagraph);
     if (!underParagraph) ownParagraph = false;
     prevTag = false;
     quotePara = underParagraph && ((continues && quotePara) || (ends !== null && ends[0] === '>'));
     prevRefused = underParagraph && LHEADING_REFUSES.test(line.slice(Math.min(indent, inCol)).replace(/\r$/, ''));
-    prevCode = underParagraph && continues && !quotePara && item === null && ends === null &&
-      (columnAfter(/^[ \t]*/.exec(line)![0]) - inCol >= 4 || line.slice(Math.min(indent, inCol)).startsWith('\t'));
+    prevCode = underParagraph && continues && !quotePara && item === null && ends === null && deepIndent;
     paraNoSetext = underParagraph && (ownParagraph || prevRefused || prevCode || (continues && !startsParagraph && paraNoSetext));
-    prevBullText = underParagraph && item !== null && opensNoItem && /^ (?![ \t]*\r?$)/.test(line.slice(item[1].length + item[2].length));
-    prevBare = paraNoSetext && !quotePara && item !== null && opensNoItem && /^\r?$/.test(line.slice(item[1].length + item[2].length))
+    prevMarkerText = underParagraph && item !== null && opensNoItem && /^ (?![ \t]*\r?$)/.test(line.slice(item[1].length + item[2].length));
+    prevBareMarker = paraNoSetext && !quotePara && item !== null && opensNoItem && /^\r?$/.test(line.slice(item[1].length + item[2].length))
       ? { at: item[1].length, len: item[2].length, kind: /^\d/.test(item[2]) ? item[2].slice(-1) : item[2] } : null;
     let emptyItem = false;
     if (item !== null && !opensNoItem && /^(?:[ \t]|\r?$)/.test(line.slice(item[1].length + item[2].length))) {
@@ -2056,11 +2065,11 @@ function type7OpenerAbove(lines: string[], starts: number[], states: ReadonlyMap
 }
 
 /** #6585 — the lines of the one shape {@link htmlBlockBeforeFence} recognises. */
-const SHAPE_HEADING_OR_BREAK = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$)/;
-const SHAPE_FENCE = /^(`{3,}|~{3,})[ \t]*$/;
-const SHAPE_BLOCK6 = new RegExp(`^ {0,3}<\\/?(?:${BLOCK6})(?:[ \\t]|>|\\/>|$)`, 'i');
-const SHAPE_MARKER = /^(?:[-*+]|\d{1,9}[.)])[ \t]+[\p{L}\p{N}][^`~<]*$/u;
-const SHAPE_TEXT = /^[\p{L}\p{N}][^`~<]*$/u;
+const SHAPE_FINISHED_HEADING_OR_BREAK = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$)/;
+const SHAPE_BARE_FENCE = /^(`{3,}|~{3,})[ \t]*$/;
+const SHAPE_TYPE6_OPENER = new RegExp(`^ {0,3}<\\/?(?:${BLOCK6})(?:[ \\t]|>|\\/>|$)`, 'i');
+const SHAPE_BLOCK_MARKER_LINE = /^(?:[-*+]|\d{1,9}[.)])[ \t]+[\p{L}\p{N}][^`~<]*$/u;
+const SHAPE_BLOCK_TEXT_LINE = /^[\p{L}\p{N}][^`~<]*$/u;
 
 /**
  * #6585 (cor:spc:030:02 (b)) — whether lines `0..i-1` are exactly: completed blocks (blank lines, headings, thematic breaks, closed bare
@@ -2068,29 +2077,38 @@ const SHAPE_TEXT = /^[\p{L}\p{N}][^`~<]*$/u;
  * then a blank line. The markers are lines of the block, not list items, so the fence after the blank is at the top
  * level. Deliberately narrow: #6427's backward walk judges every other text as before (a paragraph, a quote, an indented or fenced line keeps
  * the old answer, since a reader may hold a list item there). Returns the block's type, or 0.
+ *
+ * #6940 — what the shape answers 0 for, so that #6427's walk decides as it did on `main` (the shape does not look at the anchor, so nothing
+ * here says those bodies keep it): a block line whose text after the marker does not start with a letter or digit (`- *a*`, `> x`, `- <b>`)
+ * or holds a backtick, a tilde or `<`; an opener indented four or more spaces (an indented code block); a block after a list item or a
+ * quote; a second item after a blank; a blank-free run (the fence is then inside the block: `k >= i`); and a completed block before the
+ * HTML block that is not a bare fence, such as a fence with an info string or a tab-indented one (a known limit: three readers lose the anchor
+ * there, hadron-server#7376). What it DOES take, since only the marker and text lines' first character is constrained: `<p>` (type 6), an
+ * entity such as `&amp;` in a block line, several blank lines, CRLF line ends. The fence line itself is never read, so an info string or a tab
+ * on it changes nothing here. htmlBlockShapes6585.test.ts pins the answer row by row.
  */
-function htmlBlockBeforeFence(lines: string[], i: number): 0 | 6 | 7 {
+export function htmlBlockBeforeFence(lines: string[], i: number): 0 | 6 | 7 {
   const at = (k: number): string => lines[k]!.replace(/\r$/, '');
   let k = 0;
   for (; k < i; k += 1) {
     const l = at(k);
-    if (l.trim() === '' || SHAPE_HEADING_OR_BREAK.test(l)) continue;
-    const open = SHAPE_FENCE.exec(l);
+    if (l.trim() === '' || SHAPE_FINISHED_HEADING_OR_BREAK.test(l)) continue;
+    const open = SHAPE_BARE_FENCE.exec(l);
     if (!open) break;
     let c = k + 1;
     const run = open[1]!;
-    while (c < i && !(SHAPE_FENCE.exec(at(c))?.[1]?.startsWith(run))) c += 1;
+    while (c < i && !(SHAPE_BARE_FENCE.exec(at(c))?.[1]?.startsWith(run))) c += 1;
     if (c >= i) return 0;
     k = c;
   }
   if (k >= i) return 0;
   const opener = at(k);
-  const type = SHAPE_BLOCK6.test(opener) ? 6 : /^ {0,3}</.test(opener) && isType7Line(opener.replace(/^ {1,3}/, '')) ? 7 : 0;
+  const type = SHAPE_TYPE6_OPENER.test(opener) ? 6 : /^ {0,3}</.test(opener) && isType7Line(opener.replace(/^ {1,3}/, '')) ? 7 : 0;
   if (type === 0) return 0;
   for (k += 1; k < i && at(k).trim() !== ''; k += 1) {
-    if (!SHAPE_MARKER.test(at(k)) && !SHAPE_TEXT.test(at(k))) return 0;
+    if (!SHAPE_BLOCK_MARKER_LINE.test(at(k)) && !SHAPE_BLOCK_TEXT_LINE.test(at(k))) return 0;
   }
-  if (k >= i) return 0; // no blank: the fence is inside the block (#6024's pin)
+  if (k >= i) return 0; // no blank: the fence is inside the block (#6024's pin for a heading line, #6940's rows for plain lines after a closed fence)
   for (; k < i; k += 1) if (at(k).trim() !== '') return 0;
   return type;
 }
@@ -2101,12 +2119,15 @@ function fenceBetween(lines: string[], fenceLine: RegExp, from: number, to: numb
   return false;
 }
 
+/** The head of a line that carries a fence run: a quote or list marker, or indentation, then the run (#5523). */
+const FENCE_LINE_HEAD = /^(?:[ ]{0,3}(?:>[ \t]*)+|[ ]{0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+|[ \t]*)(?:`{3,}|~{3,})/;
+
 /**
  * #6417 — whether a fence MAY be open at the start of line `at`: a deliberately rough walk that errs toward "open", so the caller keeps its
  * conservative decision. A run opens a fence (a backtick run with a backtick in its info string does not); a bare run of the same character,
  * at least as long, closes it. A quote prefix on a closer, or a container that ends before its closer, leave the fence open here.
  */
-function fenceMayBeOpenAt(lines: string[], fenceLine: RegExp, at: number): boolean {
+function fenceMayBeOpenAt(lines: string[], fenceLine: RegExp, at: number, anyFence = false): boolean {
   let open: { ch: string; len: number; col: number; afterList: boolean } | null = null;
   let seenItem = false;
   for (let k = 0; k < at; k += 1) {
@@ -2125,7 +2146,8 @@ function fenceMayBeOpenAt(lines: string[], fenceLine: RegExp, at: number): boole
     open = { ch: run[2]![0]!, len: run[2]!.length, col: columnAfter(/^[ \t]*/.exec(l)![0]), afterList: seenItem && (marker || run[1]!.includes('>') || columnAfter(/^[ \t]*/.exec(l)![0]) > 0) };
   }
   // A fence opened before any list marker is a top-level fence: it is the walk's, as before (main answers for it).
-  return open !== null && open.afterList;
+  // #7241: `anyFence` also counts a fence opened before any list marker (a quote's fence, whose closer the walk does not read, stays open here).
+  return open !== null && (anyFence || open.afterList);
 }
 
 /**
@@ -2150,7 +2172,7 @@ function lastFenceInContainer(text: string): boolean | 'marked-item' {
     }
     return walked;
   };
-  const fenceLine = /^(?:[ ]{0,3}(?:>[ \t]*)+|[ ]{0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+|[ \t]*)(?:`{3,}|~{3,})/;
+  const fenceLine = FENCE_LINE_HEAD;
   let i = lines.length - 1;
   while (i >= 0 && !fenceLine.test(lines[i]!)) i -= 1;
   if (i < 0) return false;
@@ -2218,12 +2240,16 @@ function lastFenceInContainer(text: string): boolean | 'marked-item' {
   return markedItem ? 'marked-item' : false;
 }
 
+/** #7241 — what {@link outerFenceOpenAtEnd} found: a column-0 fence still open, none open, or text the walk does not model (it says nothing either way). */
+export type OuterFence = 'open' | 'not-open' | 'cannot-tell';
+
 /**
  * #6580 — whether a fence opened at column 0 is still open at the end of `text`, with only plain prose and blank lines before its opener. Every
  * line after the opener is its code, so the last fence line (which {@link lastFenceInContainer} judges) is no fence of its own, and the
- * closer for the open fence is a bare run at column 0.
+ * closer for the open fence is a bare run at column 0. #7241: `'cannot-tell'` for a text the walk does not model (a backtick in an opener's
+ * info string, a line that is not plain prose); the caller then judges it as it judges `'not-open'`.
  */
-function outerFenceOpenAtEnd(text: string): boolean {
+export function outerFenceOpenAtEnd(text: string): OuterFence {
   let open: { ch: string; len: number } | null = null;
   for (const raw of text.split('\n')) {
     const line = raw.replace(/\r$/, '');
@@ -2235,13 +2261,13 @@ function outerFenceOpenAtEnd(text: string): boolean {
     if (line.trim() === '') continue;
     const opener = /^(`{3,}|~{3,})(.*)$/.exec(line);
     if (opener) {
-      if (opener[1]![0] === '`' && opener[2]!.includes('`')) return false;
+      if (opener[1]![0] === '`' && opener[2]!.includes('`')) return 'cannot-tell';
       open = { ch: opener[1]![0]!, len: opener[1]!.length };
       continue;
     }
-    if (!/^[A-Za-z][A-Za-z0-9 .,;:'"()-]*$/.test(line)) return false;
+    if (!/^[A-Za-z][A-Za-z0-9 .,;:'"()-]*$/.test(line)) return 'cannot-tell';
   }
-  return open !== null;
+  return open !== null ? 'open' : 'not-open';
 }
 
 /**
@@ -2266,6 +2292,15 @@ function outerFenceOpenAtEnd(text: string): boolean {
  * The closer lines are not part of any stored body: the document is rendered output and nothing parses it back into part bodies.
  */
 export function closeFenceAtEnd(text: string): string {
+  const closed = tryCloseFenceAtEnd(text);
+  if (closed !== null) return closed;
+  // The anchor stays swallowed in a reader, as it was before this pass; the text is unchanged. Fixed text: no body, no length.
+  console.warn('spec_document_fence_close_failed: no closing lines leave the next anchor live; the body is shown as authored');
+  return text;
+}
+
+/** #7241 — {@link closeFenceAtEnd} without its warning: the closed text (the text itself where nothing needs closing), or null where no closing lines work. */
+function tryCloseFenceAtEnd(text: string): string | null {
   closeScans = 0;
   if (!/`{3}|~{3}/.test(text)) return text;
   const hidden = (t: string, model: ReaderModel): boolean => {
@@ -2276,7 +2311,8 @@ export function closeFenceAtEnd(text: string): string {
   const hiddenMk = hidden(text, 'marked');
   if (!hiddenCm && !hiddenMk) return text;
   // #6580: a fence opened at column 0 and never closed holds every later line as code, whatever the lines in it look like.
-  const container = outerFenceOpenAtEnd(text) ? false : lastFenceInContainer(text);
+  // #7241: 'cannot-tell' is handled as 'not-open' (the container walk judges it), as it was when the answer was a boolean.
+  const container = outerFenceOpenAtEnd(text) === 'open' ? false : lastFenceInContainer(text);
   if (container === true) return text;
   let k = 3;
   for (const m of text.matchAll(/`{3,}|~{3,}/g)) if (m[0].length > k) k = m[0].length;
@@ -2310,9 +2346,7 @@ export function closeFenceAtEnd(text: string): string {
     const probe = commonmarkProbeLines ? `${text}${sep}${commonmarkProbeLines.join('\n')}` : t;
     if (!hidden(probe, 'commonmark') && !hidden(t, 'marked')) return t;
   }
-  // The anchor stays swallowed in a reader, as it was before this pass; the text is unchanged. Fixed text: no body, no length.
-  console.warn('spec_document_fence_close_failed: no closing lines leave the next anchor live; the body is shown as authored');
-  return text;
+  return null;
 }
 
 /**
@@ -2325,10 +2359,23 @@ export function closeFenceAtEnd(text: string): string {
 function escapeHashInterruptedListFence(text: string): string {
   const lines = text.split('\n');
   // #6580: the lines after the opener are plain prose (no markup a reader could start a block with), so the escaped opener leaves nothing live.
+  // #7241: blank lines and a bare run at column 0 may sit among them: the escaped opener makes each reader read the same prose, a blank line
+  // is a gap in it, and a bare run opens a fence in every reader (nothing is left open above it), which the closing pass then closes.
   let k = lines.length - 1;
-  while (k > 0 && HASH_FENCE_PROSE.test(lines[k]!)) k -= 1;
+  while (k > 0 && (HASH_FENCE_PROSE.test(lines[k]!) || HASH_FENCE_BLANK.test(lines[k]!) || HASH_FENCE_BARE_RUN.test(lines[k]!))) k -= 1;
   const fence = HASH_FENCE_OPENER.exec(lines[k]!);
   if (!fence) return text;
+  // #7241: a blank line or a bare run in the tail is taken only where no earlier fence may still be open above the opener (an item's, which the
+  // walk does not model): the opener is then its code, which must stay as written. A fence closed above does not count.
+  // #7241: the wider tail is taken only where main's closing pass is known to leave the anchor lost: a bare run of the opener's own length (a
+  // run of another length may fail to pair, and the body is then kept by every reader or fixed by the closing pass, which must not be rewritten),
+  // and no line above that could start an HTML block (the opener would be markup of it, not a fence).
+  if (lines.slice(k + 1).some((l) => HASH_FENCE_BLANK.test(l) || HASH_FENCE_BARE_RUN.test(l))) {
+    if (fenceMayBeOpenAt(lines, FENCE_LINE_HEAD, k, true)) return text;
+    const length = fence[2]!.length;
+    if (lines.slice(k + 1).some((l) => HASH_FENCE_BARE_RUN.test(l) && /^(?:`+|~+)/.exec(l)![0].length !== length)) return text;
+    if (lines.slice(0, k).some((l) => /^ {0,3}</.test(l))) return text;
+  }
   let i = k - 1;
   if (i >= 0 && /^[ \t]*\r?$/.test(lines[i]!)) i -= 1;
   // #6580: one or more hash lines, each no heading.
@@ -2347,7 +2394,8 @@ function escapeHashInterruptedListFence(text: string): string {
   const above = text.slice(0, start - 1);
   // A fence already open above makes this line code, which must stay as written.
   if (fenceHides(above, 'commonmark') || fenceHides(above, 'marked')) return text;
-  if (fenceRunBeforeMayClose(text, at, start) || !lastFenceInContainer(text)) return text;
+  // #7241: the opener is judged on the text up to its own line, as the last fence line there (a bare run after it is no part of its container).
+  if (fenceRunBeforeMayClose(text, at, start) || !lastFenceInContainer(lines.slice(0, k + 1).join('\n'))) return text;
   const run = fence[2]!;
   return `${text.slice(0, at)}${(ESCAPES[run[0]!]!).repeat(run.length)}${text.slice(at + run.length)}`;
 }
@@ -2360,29 +2408,87 @@ const HASH_FENCE_OPENER = /^( {2,3})(`{3,}|~{3,})([ \t]*[A-Za-z0-9_+.-]{0,40}[ \
  * anchor may then still be lost, as before). `:` and `/` stay in the set; a bare URL is no live link in the readers this module covers.
  */
 const HASH_FENCE_PROSE = /^ {0,3}[A-Za-z][A-Za-z0-9 .,;:'"()=+/-]{0,200}\r?$/;
+/** #7241 — a blank line after the opener. */
+const HASH_FENCE_BLANK = /^[ \t]*\r?$/;
+/** #7241 — a bare fence run at column 0 after the opener. */
+const HASH_FENCE_BARE_RUN = /^(?:`{3,}|~{3,})[ \t]*\r?$/;
 /** #6580 — a list item's marker line. */
 const HASH_FENCE_ITEM = /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+[^ \t\r]/;
 /** #6580 — a line that continues the item's paragraph, lazily or indented. */
 const HASH_FENCE_CONTINUATION = /^[ \t]*[\p{L}\p{N}]/u;
 
 /**
- * #6473 — a bare `<!`, a blank line and a `<textarea` start at a line head, with only plain lines (if any) before the `<!`. Attribute values are
- * a narrow set, so the start is one complete open tag in every reader and in HTML.
+ * #6473 / #7033 — the textarea start of the shape: one complete open tag (the grammar of {@link CM_OPEN_TAG_BASE}, so the attributes may be
+ * quoted, unquoted or bare and the tag may end in `/>`; a start that never completes does not match and stays as the first pass leaves it).
  */
-const BARE_TEXTAREA_START = /^(?:\p{L}[^<`~\r\n]*\r?\n|\r?\n)*<!\r?\n[ \t]*\r?\n {0,3}<textarea(?:[ \t\r\n]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:="[A-Za-z0-9 _-]*")?)*[ \t\r\n]*>/iu;
-/** #6473 — an end tag that ends a type 1 HTML block in some reader, so what follows it is Markdown again. */
-const TYPE1_END_TAG = /<\/(?:textarea|pre|script|style)/i;
+const TEXTAREA_OPEN = CM_OPEN_TAG_BASE.source.replace('^<[A-Za-z][A-Za-z0-9-]*', '<textarea');
+// A change to CM_OPEN_TAG_BASE's head must not leave the start matching nothing without a word: the head's `^` has to be gone (it would also be a hazard under the sticky flag).
+if (TEXTAREA_OPEN === CM_OPEN_TAG_BASE.source || !TEXTAREA_OPEN.startsWith('<textarea')) throw new Error('unterminatedHtml: TEXTAREA_OPEN is not derived from CM_OPEN_TAG_BASE');
+/** #7033 V3 — a bare `<!`, then one or more blank lines, then up to three spaces and the start. */
+const BARE_TEXTAREA_HEAD = `<!\\r?\\n(?:[ \\t]*\\r?\\n)+ {0,3}${TEXTAREA_OPEN}`;
+/** #6473 — the shape with only plain lines (if any) before the `<!`, anchored at the body's start. */
+const BARE_TEXTAREA_START = new RegExp(`^(?:\\p{L}[^<\`~\\r\\n]*\\r?\\n|\\r?\\n)*${BARE_TEXTAREA_HEAD}`, 'iu');
+/** #7033 V2 — the same, tried at a line-head `<!` that complete blocks and a blank line precede. */
+const BARE_TEXTAREA_AT = new RegExp(BARE_TEXTAREA_HEAD, 'iuy');
+/** #7033 V2 — a `<!` alone on its line, at a line head. */
+const BARE_BANG_LINE = /(?:^|\n)(?=<!\r?\n)/g;
+/** The most line-head `<!` {@link bareTextareaEnd} tries: each costs two scans of the text before it, as in {@link closeFenceAtEnd}. */
+const MAX_BARE_BANGS = 8;
+/**
+ * #6473 / #7033 — an end tag that ends a type 1 HTML block in some reader, so what follows it is Markdown again. Whole tag names: `</scripting>`
+ * is no end tag of `script` to any reader.
+ */
+const TYPE1_END_TAG = /<\/(?:textarea|pre|script|style)(?=[\s/>]|$)/i;
+
+/**
+ * #6473 / #7033 — where the textarea start of the shape ends (one past its `>`), or -1. Either only plain lines stand before the `<!`
+ * (#6473), or the `<!` is alone on a line below a blank line (or at the body's start) and what stands before it holds no construct a reader
+ * could read past the blank line: no open fence and nothing unterminated, as {@link fenceHides} tests in both readers (#7033 V2). A fence or
+ * a comment still open before the `<!`, and a `<!` that a quote or list item carries, are not matched.
+ */
+function bareTextareaEnd(text: string): number {
+  const plain = BARE_TEXTAREA_START.exec(text);
+  if (plain !== null) return plain[0].length;
+  BARE_BANG_LINE.lastIndex = 0;
+  for (let tried = 0; tried < MAX_BARE_BANGS; tried += 1) {
+    const head = BARE_BANG_LINE.exec(text);
+    if (head === null) return -1;
+    const at = head.index + head[0].length;
+    if (head[0].length === 0) BARE_BANG_LINE.lastIndex += 1;
+    if (at > 0) {
+      const above = text.lastIndexOf('\n', at - 2) + 1;
+      if (!/^[ \t]*\r?$/.test(text.slice(above, at - 1))) continue;
+      const before = text.slice(0, at);
+      if (fenceHides(before, 'commonmark') || fenceHides(before, 'marked')) continue;
+    }
+    BARE_TEXTAREA_AT.lastIndex = at;
+    const start = BARE_TEXTAREA_AT.exec(text);
+    BARE_TEXTAREA_AT.lastIndex = 0;
+    if (start !== null) return at + start[0].length;
+  }
+  return -1;
+}
+
+/** #7033 — the line ending the closer takes: CRLF when every line feed of the body follows a CR, else LF (an LF body, a mixed body, no line feed). */
+function bodyLineEnding(text: string): string {
+  let crlf = false;
+  for (let k = text.indexOf('\n'); k !== -1; k = text.indexOf('\n', k + 1)) {
+    if (text[k - 1] !== '\r') return '\n';
+    crlf = true;
+  }
+  return crlf ? '\r\n' : '\n';
+}
 
 /**
  * #6473 (cor:spc:030:02 (b)) — the textarea start {@link escapeUnterminatedHtml} leaves alone because escaping it would turn the blocks behind
  * it (a list, a heading, a quote) from the textarea's text into blocks of the page. It is closed instead: with no type 1 end tag after it, the
  * HTML block runs to the end of the body in every reader, so a `</textarea>` line appended there ends it and moves nothing. Only `textarea`:
- * closing a `script` would let an unterminated one run.
+ * closing a `script` would let an unterminated one run. #7033: the closer's line ending follows the body's (CRLF throughout: CRLF).
  */
 function closeBareTextareaAtEnd(text: string): string {
-  const start = BARE_TEXTAREA_START.exec(text);
-  if (start === null || TYPE1_END_TAG.test(text.slice(start[0].length))) return text;
-  return `${text}${text.endsWith('\n') ? '' : '\n'}</textarea>`;
+  const end = bareTextareaEnd(text);
+  if (end === -1 || TYPE1_END_TAG.test(text.slice(end))) return text;
+  return `${text}${text.endsWith('\n') ? '' : bodyLineEnding(text)}</textarea>`;
 }
 
 /**

@@ -383,7 +383,7 @@ async function bootstrapWorklog(ctx: Context, app: AppRow): Promise<WorklogRootR
  * Why both exist. The first-write path deliberately leaves an already-declared
  * collection untouched, because an admin who tightened it is exercising schema
  * governance and this surface should be held to it. But a declaration is not
- * always an admin decision: `hadron team init` shipped its own copy of this
+ * always an admin decision: `amalit team init` shipped its own copy of this
  * schema as a client-side constant, and that copy drifted — its `kind` enum
  * predates the `repo` kind, so on any memory bootstrapped by the CLI a
  * `recordTeamWork(kind: "repo")` is refused by a rule nobody chose. Silently
@@ -621,7 +621,7 @@ export const teamWorkMutations = {
    * hadron-cli#401 — (re)declare the server-owned team collections on the team
    * App's shared memory, converging a drifted declaration to canonical.
    *
-   * This is what lets `hadron team init`'s client-side schema constant retire
+   * This is what lets `amalit team init`'s client-side schema constant retire
    * for memories that ALREADY carry its (stale) copy: the first-write
    * `ensureWorklogSchema` only declares when absent, on purpose, so it can
    * never override a deployment that tightened the collection deliberately.

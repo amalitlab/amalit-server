@@ -11,10 +11,11 @@ import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { textResult } from '../../shared/mcp/textResult.js';
 import { refusalResult, toolErrorResult } from '../../modules/core/mcp/toolError.js';
-import { addEdge, describeEdgeUpdate, type EdgeUpdateReadback } from '../../modules/core/mcp/edgeWriters.js';
+import { addEdge, describeEdgeUpdate, mcpReverseEdgeWarnings, type EdgeUpdateReadback } from '../../modules/core/mcp/edgeWriters.js';
 import { attachedEdgeSetMark, sourceEdgeSetLine } from '../../modules/core/lib/edgeSetMark.js';
 import { roleWriterRefusalText } from '../../modules/core/lib/nodeRoleWriters.js';
 import { edgeUrn } from '../../modules/core/mcp/urnResolution.js';
+import { renderReverseEdgeAdvice, takeReverseEdgeWarnings } from '../../modules/core/lib/reverseEdgeWarning.js';
 import { unstorableTextText } from '../../shared/lib/unstorableTextInput.js';
 import {
   SHAPE_HADRON_CREATE_EDGE,
@@ -82,6 +83,11 @@ export function registerEdgeTools(
           objectCtx(),
         );
         const e = edge as EdgeUpdateReadback & { memoryId: string };
+        // #6948: the resolver judged the rename's advice behind the GraphQL gate. MCP adds the explicit-ref memory read
+        // (as hadron_create_edge does), which is only stricter: so when the resolver found any, look again behind it.
+        const advice = takeReverseEdgeWarnings(edge as object).length
+          ? await mcpReverseEdgeWarnings(auth, [edge as { sourceId: string; targetId: string; name: string | null; memoryId: string; loc: string }])
+          : [];
         // #1057: echo what changed, read back from the STORED edge, not the
         // untouched name. A receipt that repeats a field you did not write
         // makes a correct write read as a no-op, and the next move is a retry.
@@ -89,7 +95,9 @@ export function registerEdgeTools(
           `Edge updated: ${await edgeUrn(e.loc, e.memoryId)} — ${describeEdgeUpdate(
             { name, loc, description, isRunnable, priority, condition, data, type },
             e,
-          )}` + sourceEdgeSetLine(attachedEdgeSetMark(edge as object)),
+          )}` + sourceEdgeSetLine(attachedEdgeSetMark(edge as object))
+            // #6948: a rename that gives the link a reverse twin warns, after the receipt.
+            + renderReverseEdgeAdvice(advice),
         );
       } catch (err) {
         return roleWriterRefusalText(err) !== null ? refusalResult(roleWriterRefusalText(err) as string) : toolErrorResult(err, () => unstorableTextText(err) ?? String((err as Error)?.message ?? err), 'hadron_update_edge');

@@ -23,7 +23,6 @@ import { isLiveSlotLoc } from '../../../lib/agentRevisions.js';
 import { acquireLockSet, ancestorLocs, lockAncestorsForCreate, lockAncestorsForCreateMany, lockNodeForDelete, lockPathForCreateUnder } from '../../../../core/lib/nodeSubtreeLock.js';
 import { mintMemoryUrnV2 } from '../../../../core/lib/mintMemoryUrnV2.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
-import { withoutPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
 import { canReadMemory, filterReadableMemoryIds } from '../../../../core/mcp/access-control.js';
 import { isAgentInstalledForAppOperation } from '../../../lib/appAgent.js';
 import { hasRequestOperationKey, getRequestOperationKey } from '../../../../../shared/lib/requestOperationKey.js';
@@ -111,7 +110,7 @@ import {
   requireCallerIdentity,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
-import { attachIssuedCredential, bindLineageOf, issueWorkerSessionCredential, issuedCredentialOf, mayHoldWorkerOfApp } from '../../../lib/workerSessionCredential.js';
+import { attachIssuedCredential, bindLineageOf, issueWorkerSessionCredential, issuedCredentialOf, mayHoldWorkerOfApp, whyNotTakeWorkerOfApp } from '../../../lib/workerSessionCredential.js';
 import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
 import { requireSessionWriteAccess, SESSION_INCLUDE, type SessionInput, sessionScopeFilter } from './resolvers.helpers.session.js';
 import { mapToolCalendarEvent, runOwnedEmailOperation, requireEmailConnection, ConnectionNotFoundError } from './resolvers.helpers.connection.js';
@@ -141,7 +140,7 @@ import { assertSpecPlacement } from '../../../../core/lib/specPlacement.js';
 import { BOOT_PROMPT_COMPILED_ROLE, COMPILED_BOOT_PROMPT_WHERE, NOT_COMPILED_BOOT_PROMPT_WHERE, isCompiledBootPrompt, modernBootPromptKind } from '../../../lib/bootPrompt.js';
 import { effortFromToken, fillEmptyAppliedRunSettings, isEffortLevel, recordRunSettings, type EffortLevel } from '../../../../proj/lib/agentTasks/runSettings.js';
 import { isNodeLocUniqueViolation } from '../../../../../shared/lib/prismaErrors.js';
-import { forbiddenError, notFoundError } from '../../../../../shared/lib/refusals.js';
+import { forbiddenError, notFoundError, appUserNotFoundError } from '../../../../../shared/lib/refusals.js';
 import { requirePersonAsThemselves } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { oauthSurfaceRefusal, oauthSurfaceRefusalMessage } from '../../../../auth/middleware/auth.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
@@ -1774,21 +1773,21 @@ export const sessionMutations = {
               select: { id: true, organizationId: true, ownerUserId: true },
             });
             // #7044 (hrn:node:hadronmemory.com:specs:cor:acl:010:01): without the platform role, which is no way in: the
-            // name opens the worker's working memory. `mayTakeWorkerOfApp` asks the same; split here for the two messages.
-            if (!app || !(await isAppParticipant({ ...withoutPlatformRole(ctx), db: tx as unknown as Context['db'] }, app))) {
-              throw new GraphQLError(
-                'You are not a member of this worker\'s App, so you cannot take one of its names.',
-                { extensions: { code: 'FORBIDDEN' } },
-              );
-            }
-
+            // name opens the worker's working memory. One decision with `mayTakeWorkerOfApp` (whyNotTakeWorkerOfApp, #7242),
+            // split here for the two messages.
             // #1764 (Rook P2, #8886; Ada's interim (b), #8897): on a USER-owned App, being a participant does not make
             // you a holder. A worker carries its holder's working memory, posting identity and grants, and a user-owned
             // App's participants now include every member at any role; so taking a name there needs the owner or
             // whoever manages the App (managesApp: the owner-role AppMember arm included). Org-owned Apps are unchanged.
             // Whether members may hold the owner's workers at all is Holger's call (#8897); until he rules, the gate.
-            if (app.ownerUserId !== null && ctx.userId !== app.ownerUserId &&
-                !(await managesApp({ ...ctx, db: tx as unknown as Context['db'] }, app, 'hold-worker'))) {
+            const refusal = app ? await whyNotTakeWorkerOfApp({ ...ctx, db: tx as unknown as Context['db'] }, app) : 'not-participant';
+            if (refusal === 'not-participant') {
+              throw new GraphQLError(
+                'You are not a member of this worker\'s App, so you cannot take one of its names.',
+                { extensions: { code: 'FORBIDDEN' } },
+              );
+            }
+            if (refusal === 'not-manager') {
               throw new GraphQLError(
                 'Only the owner of this App, or whoever manages it, can take one of its worker names.',
                 { extensions: { code: 'FORBIDDEN' } },
@@ -2512,7 +2511,8 @@ export const sessionMutations = {
           });
           if (!user) {
             if (app.createUserPermission !== 'IMPLICIT') {
-              throw new Error('User not found. Call createAppUser first or set createUserPermission=IMPLICIT.');
+              // #6607: IMPLICIT is excluded above, so only EXPLICIT or DENY reaches here; DENY alone gets the "does not create users" advice.
+              throw appUserNotFoundError(app.createUserPermission === 'DENY' ? 'DENY' : 'EXPLICIT');
             }
             // Handle is NOT NULL (spec 047). An implicitly-provisioned app
             // end-user gets a RANDOM handle — it's addressed by (externalAppId,

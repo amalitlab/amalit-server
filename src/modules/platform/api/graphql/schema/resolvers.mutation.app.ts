@@ -779,6 +779,10 @@ export const appMutations = {
           const offered = await loadOfferedMemberRoles(tx, app.id);
           // #7044, #6154 (b): a creator whose only claim is the platform role gets no owner row, whether they are outside the
           // owning organization or an ordinary member of it; the App is still created and they manage it as a platform admin.
+          // For a creator who manages the App in their own right (an organization ADMIN or OWNER), the owner row is written
+          // here under the transaction's live memberships: if they lost the membership during this call, `ensureAppMember`
+          // throws `OwnerNotOrgMemberError` and the transaction rolls the App back. That refusal is on purpose; no catch turns
+          // it into a quiet success any more (#7242).
           if (offered.roles.includes('owner') && ctx.userId && !(await managesOnlyByPlatformRole(txCtx, app))) {
             await ensureAppMember(tx, app.id, ctx.userId, 'owner', { actorId: ctx.userId });
           }
@@ -793,7 +797,7 @@ export const appMutations = {
       // post, so a freshly installed App's only memory was the Agent's
       // system memory — which is READ-ONLY from every App that runs it
       // (cor:dmo:050:03). That left a correctly-built App badged "read-only"
-      // in the portal with no writable memory at all, and made `hadron team
+      // in the portal with no writable memory at all, and made `amalit team
       // init -m <memory>` unrunnable: the memory it needs did not exist until
       // somebody posted to the chat first.
       //
@@ -1546,6 +1550,8 @@ export const appMutations = {
           async (tx, txCtx) => joinApp(tx, {
             appId: resolvedAppId, userId: joiningUserId, closedToJoiner: await managesOnlyByPlatformRole(txCtx, { id: resolvedAppId, ...owner }),
           }),
+          // #6862: whatever the database defaults to, the join must see a membership that committed while it waited for the anchors.
+          { isolationLevel: 'ReadCommitted' },
         );
       } catch (e: unknown) {
         // Surface typed errors with their canonical messages (Constitution
