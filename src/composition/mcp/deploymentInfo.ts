@@ -664,6 +664,10 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // 0.112.0 — ADDITIVE (GraphQL) (#7322, cor:api:120:02): `sessionsPage` and `usageEventsPage` take `sort`, with the enums, rules and
 // field sets of `sessions` and `usageEvents` (#603). Left out, null or empty keeps newest first; `total`, `hasMore`, the filters and
 // the read gates are unchanged. No migration, no MCP change.
+// 0.113.0 — BREAKING (GraphQL behaviour, no SDL shape change) (hadron-internal#117, cor:api:140:00): `startImpersonation`,
+// `revokeAgentSubscription`, `ensureAppMember`, `removeAppMember` and `heldWorkers` take a user as an id, handle or
+// `hrn:user:` URN; an email is refused `URN_NOT_QUALIFIED`. `startImpersonation` judges the caller before it looks the
+// target up, and `revokeAgentSubscription` for a user with no subscription answers `NOT_FOUND`.
 // 0.114.0 — ADDITIVE (GraphQL) (#7504, cor:dmo:040:03, QSJ C): `User.organizationMembershipsWithheld: Boolean!`, true when `organizationMemberships` was withheld from the caller (an App key or run, a worker session, an admin acting as the person, another person's profile read by a non-admin), false for the person and for a platform admin, also on an empty list; an organization deleted or a membership ended leaves it false. `organizationMemberships` itself is unchanged. No migration, no MCP change.
 export const HADRON_SERVER_VERSION = '0.114.0';
 

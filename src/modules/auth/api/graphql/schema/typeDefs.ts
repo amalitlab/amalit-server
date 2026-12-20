@@ -755,6 +755,9 @@ export const authTypeDefs = `#graphql
     read gates remain applicable. Every mutation except
     stopImpersonation is rejected. Every request re-validates the session
     row, so stopping it (or demoting the admin) kills the token immediately.
+    userRef is a user id, handle or hrn:user:<handle> URN; an email is refused
+    (URN_NOT_QUALIFIED). The caller's authority is judged before the target is
+    looked up.
     """
     startImpersonation(orgRef: String!, userRef: String!, reason: String): StartImpersonationResult!
     """
