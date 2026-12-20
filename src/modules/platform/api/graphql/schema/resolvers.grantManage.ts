@@ -175,6 +175,57 @@ export const grantManageMutations = {
     }
   },
 
+  /**
+   * #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, "The Note On A Recorded Use"; QHB and QHM answer A): whoever manages the App
+   * blanks ONE recorded use's note. The note becomes NULL and the same USE event records when (database clock) and by whom; the event,
+   * its time, actor, worker, session and run and the grant's use count stay as they were. The old text is never read here (only
+   * whether there is one), so no error or log line can repeat it. A database backup already taken still holds it.
+   *
+   * WHO: a PERSON acting as themselves (resolveGrantPerson: not an App key, a run, an impersonated session or a worker session) for
+   * whom `managesApp` holds, judged again in the transaction with the memberships locked. Not the holder, the requester or the issuer.
+   * Every refusal, and an unknown event, another App's event or an event that is not a USE, is the one GRANT_NOT_MANAGER answer
+   * `revokeGrant` gives, so the call reveals nothing. Only the manager is told GRANT_USE_HAS_NO_NOTE (a use recorded without a note).
+   * An event already blanked is returned as it is: the first blanking stands, judged on the locked event row, so two racing calls
+   * record one. Any grant state (ended ones too: a leaked secret does not depend on the grant being live); the App must be installed,
+   * since the uninstalled-App widening (#4167) is ruled for revokeGrant alone.
+   */
+  blankGrantUseNote: async (_p: unknown, { eventId }: { eventId: string }, ctx: Context) => {
+    const event = typeof eventId === 'string' ? await ctx.db.grantEvent.findUnique({ where: { id: eventId }, select: { appId: true, action: true } }) : null;
+    const person = await resolveGrantPerson(ctx);
+    if (!event || event.action !== 'USE' || !person || isRunPrincipal(ctx)) throw notManager();
+    const app = await loadApp(ctx, event.appId);
+    if (!app || app.deletedAt) throw notManager();
+    const actor = await resolveTaskActor(ctx, app);
+    if (!actor || actor.kind !== 'user' || actor.userId !== person) throw notManager();
+    try { requireWritable(ctx, app); } catch (e) { if (e instanceof GraphQLError) throw notManager(); throw e; }
+    try {
+      return await inTaskWriteTx(ctx, app, actor, notManager, async (tx, txCtx, fresh) => {
+        // The caller's session row is fenced and the memberships locked before the judgement, as revokeGrant does.
+        await lockCallerSession(tx, txCtx.sessionId);
+        await lockAppManagerMemberships(tx, person, fresh);
+        if ((await resolveGrantPerson(txCtx)) !== person || !(await managesApp(txCtx, fresh, 'manage'))) throw notManager();
+        // The event row is the last lock: two racing calls are ordered here, and the second reads the first's stamp.
+        const [row] = await tx.$queryRaw<Array<{ grant_id: string; app_id: string; action: string; has_note: boolean; blanked: boolean }>>`
+          SELECT grant_id, app_id, action, detail IS NOT NULL AS has_note, detail_blanked_at IS NOT NULL AS blanked
+          FROM grant_events WHERE id = ${eventId} FOR UPDATE`;
+        if (!row || row.app_id !== fresh.id || row.action !== 'USE') throw notManager();
+        if (!row.blanked) {
+          if (!row.has_note) throw new GrantManageRefusal('GRANT_USE_HAS_NO_NOTE');
+          // The one UPDATE hadron_append_only_grant_event admits (prisma/grant-invariants.sql); it stamps the time from the clock.
+          await tx.$executeRaw`UPDATE grant_events SET detail = NULL, detail_blanked_at = (clock_timestamp() AT TIME ZONE 'UTC'),
+            detail_blanked_by_user_id = ${person} WHERE id = ${eventId}`;
+        }
+        const view = await getGrantForManager(tx, fresh.id, row.grant_id, true);
+        if (!view) throw notManager();
+        return view;
+      });
+    } catch (e) {
+      if (e instanceof GrantManageRefusal) throw manageRefusal(e.code === 'GRANT_USE_HAS_NO_NOTE' ? e : new GrantManageRefusal('GRANT_NOT_MANAGER'));
+      if (e instanceof GraphQLError && e.extensions?.code === 'APP_UNINSTALLED') throw notManager();
+      throw e;
+    }
+  },
+
   /** Withdraw: see the module comment. The requester is matched on the SEALED requested-by ids of the locked row. */
   withdrawGrant: async (_p: unknown, { ref }: { ref: string }, ctx: Context) => {
     const found = typeof ref === 'string' ? await ctx.db.grant.findUnique({ where: { id: ref }, select: { appId: true, userId: true, requestedByUserId: true, issuerUserId: true } }) : null;

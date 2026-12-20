@@ -162,8 +162,12 @@ describe('#6518 parts 2 and 3: blankGrantUseNote', () => {
   it('M2: one answer, nothing written, for every caller who may not blank and for an event that is unknown, not a use, or another App\'s', async () => {
     const { g, second } = await grantWithTwoUses();
     const create = await insertEvent(w, g, { action: 'CREATE', actor_user_id: managerId });
-    const other = await seedWorld(); // another Org: the manager here does not manage its App
-    const og = await insertGrantUnguarded(other, { user_id: null, worker_id: other.workerId, activated_at: past('1 minute') });
+    // Another Org's App, which the manager here does not manage; its grant is held by the outsider.
+    const tag = generateId().slice(-8);
+    const otherOrg = await db.organization.create({ data: { name: `o-${tag}`, urn: `o-${tag}.test` } });
+    const otherApp = await db.app.create({ data: { organizationId: otherOrg.id, name: 'o-app', urn: `${otherOrg.urn}:o-app` } });
+    const other = { ...w, appId: otherApp.id, orgId: otherOrg.id, orgUrn: otherOrg.urn };
+    const og = await insertGrantUnguarded(other, { user_id: outsiderId, activated_at: past('1 minute') });
     const otherUse = await insertEvent(other, og, { action: 'USE', detail: NOTE_1 });
     // The manager driving a worker session is a worker, not the person acting as themselves.
     const managerWorker = (await db.session.create({ data: { id: generateId(), appId: w.appId, userId: managerId, workerId: w.workerId, agentId: w.agentId } })).id;

@@ -11583,6 +11583,12 @@ model GrantEvent {
   /// #6405 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, the use-recording door): on a USE event, the agent's own account of the act it
   /// is about to do, 1 to 500 characters (chk_grant_events_shape). NULL on every other event and on a use no door described.
   detail       String?
+  /// #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, QHB and QHM answer A): when whoever manages the App blanked this USE
+  /// event's note (database clock), and who. Both NULL, or both set on a USE event whose detail is NULL (chk_grant_events_shape);
+  /// set once, by the one UPDATE hadron_append_only_grant_event admits, and never changed again. The blanker carries no foreign
+  /// key, like the other actor ids of this sealed history.
+  detailBlankedAt       DateTime? @map("detail_blanked_at") @db.Timestamp(3)
+  detailBlankedByUserId String?   @map("detail_blanked_by_user_id")
 
   app App @relation(fields: [appId], references: [id], onDelete: Cascade)
 

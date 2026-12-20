@@ -20,7 +20,7 @@ const BLANK = `detail = NULL, detail_blanked_at = TIMESTAMP '2000-01-01 00:00:00
 
 async function useWithNote(over: Record<string, unknown> = {}): Promise<{ g: string; e: string }> {
   const g = await insertGrant(w);
-  const e = await insertEvent(w, g, { action: 'USE', worker_id: w.workerId, session_id: 's-1', detail: NOTE, ...over } as never);
+  const e = await insertEvent(w, g, { action: 'USE', worker_id: w.workerId, session_id: w.sessionId, detail: NOTE, ...over } as never);
   return { g, e };
 }
 /** A refused write leaves the row exactly as it was. */
@@ -58,7 +58,8 @@ describe('#6518: the one UPDATE grant_events admits (blanking a use\'s note)', (
   it('B3: refused, the row unchanged: any other column changed, alone or together with a valid blanking', async () => {
     const { e } = await useWithNote();
     for (const set of [
-      `action = 'REVOKE'`, `actor_user_id = 'x'`, `worker_id = 'w-2'`, `session_id = 's-2'`, `run_id = 'r-1'`,
+      // Worker and session ids are fenced against identities that exist (#1162), so they are changed to NULL, which that fence admits.
+      `action = 'REVOKE'`, `actor_user_id = 'x'`, `worker_id = NULL`, `session_id = NULL`, `run_id = 'r-1'`,
       `at = TIMESTAMP '2000-01-01'`, `app_id = '${w.app2Id}'`,
     ]) {
       await refusedAndUnchanged(e, `UPDATE grant_events SET ${set} WHERE id = $1`, /grant events are append-only/);
