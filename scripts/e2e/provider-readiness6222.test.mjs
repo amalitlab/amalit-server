@@ -133,7 +133,10 @@ const dependencyCondition = '        condition: service_healthy\n      s3-init:'
 Object.assign(mutations, {
   'a merge key in the healthcheck': [healthRetries, withLine('      <<: *off\n'), checkDependency, /merge key or alias/],
   'a quoted merge key in the healthcheck': [healthRetries, withLine('      "<<": *off\n'), checkDependency, /merge key or alias/],
-  'an alias value in the healthcheck': [healthRetries, '      retries: *thirty\n  app:\n', checkDependency, /merge key or alias/],
+  'an alias value in the healthcheck': [healthRetries, withLine('      retries: *thirty\n'), checkDependency, /merge key or alias/],
+  'a quoted merge key before a trailing comment that holds a quote': [healthRetries, withLine('      "<<": *off # "x"\n'), checkDependency, /merge key/],
+  'a merge key before a trailing comment': [healthRetries, withLine("      <<: *off # it's disabled\n"), checkDependency, /merge key/],
+  'an alias value before a trailing comment': [healthRetries, withLine('      interval: *fast # "fast"\n'), checkDependency, /alias/],
   'a merge key in the provider dependency': [dependencyCondition, dependencyCondition.replace('      s3-init:', '        <<: *dep\n      s3-init:'), checkDependency, /merge key or alias/],
   'a merge key read by the healthcheck command check': [healthRetries, withLine('      <<: *off\n'), checkReadinessProbe, /merge key or alias/],
 });
@@ -156,7 +159,23 @@ test('#7382: the issue\'s x-off merge key over a disabling anchor is rejected', 
 
 test('#7382: a comment or a quoted string that merely shows << or * is not a merge key or alias', () => {
   checkDependency(mutate(source, healthRetries, withLine('      # <<: *off\n')));
-  checkReadinessProbe(mutate(source, "node -e", "node -e \\\"// <<: *off\\\" -e"));
+  const probe = mutate(source, "node -e", "node -e \\\"// <<: *off\\\" -e");
+  assert.ok(healthcheckCommand(probe).includes('// <<: *off'), 'the quoted text must land in the provider-mock healthcheck command');
+  checkReadinessProbe(probe);
+});
+
+test('#7382: text that only looks like a merge key or alias in a mapping still passes', () => {
+  // A trailing comment, a plain scalar that holds `*`, and a quoted `<<` value are not YAML merge keys or aliases.
+  for (const extra of ['      retries: 30 # see *x and <<: y\n', '      note: rm -rf *tmp\n', '      note: "<<: *off"\n', "      note: 'it''s <<: *off'\n"]) {
+    const mutated = mutate(source, healthRetries, withLine(extra));
+    assert.ok(mutated.includes(extra.trimEnd()), 'the line must land in the file');
+    checkDependency(mutated);
+  }
+});
+
+test('#7382: the control line lands in the provider-mock healthcheck, so the passing cases above read it', () => {
+  const mutated = mutate(source, healthRetries, withLine('      note: <<: *off\n'));
+  assert.throws(() => checkDependency(mutated), /merge key/);
 });
 
 test('#6554: the real Compose file passes on CRLF input', () => {
