@@ -146,7 +146,8 @@ describe('#7361: the cases #6961\'s pins left out', () => {
 
   // A person with an App selected: a user id and an App, not a run. A selection is not a credential
   // (hrn:node:hadronmemory.com:specs:cor:acl:020:01), so the two-authority conjunction of a run does not apply and the
-  // person keeps their own authority, no more and no less. Expected outcome written on #7361 before this pin.
+  // person keeps their own authority, no more and no less. BUILT AS, NOT RULED (spec FIT on #7361): cor:acl:040:02 does not
+  // say whether a merely selected App is a layer of the permission chain; if it is ruled one, this pin changes.
   it('a person with an App selected, not a run, is judged by their own authority', async () => {
     const app = await db.app.create({
       data: { id: generateId(), urn: `selected-${generateId().toLowerCase()}`, name: 'Selected', organizationId: org.id },
