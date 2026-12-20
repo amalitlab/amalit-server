@@ -1,0 +1,166 @@
+/**
+ * #7312 (P3 follow-ups of #7298's seats; cor:api:010:02 "Previewing it" and "The preview"): the platform collision rows of the
+ * merge preview.
+ *
+ * - Item 1 (LOCAL F1): a read of the reviewer arm that fails for any reason but "the caller may not manage this App" rejects
+ *   the preview; it never drops the row silently.
+ * - Item 2 (BLIND F4, the test half): a deleted App lists no `app-security-reviewer` and no `app-memory-link` row.
+ * - Item 4 (BLIND F2): the record gates run in bounded batches, so the reads in flight do not grow with the number of
+ *   collisions a pair has. The rows listed, their fields and the error a failing read produces stay as they were (the
+ *   gate's acceptance condition on the issue).
+ */
+import { beforeEach, describe, expect, it } from 'vitest';
+import { db } from '../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../shared/test/helpers.js';
+import { generateId } from '../../../shared/lib/id.js';
+import type { AuthRequest } from '../../auth/lib/auth/authRequest.js';
+import { readableUserMergeCollisions } from './userMergeCollisions.js';
+
+let n: string;
+let admin: string;
+let source: string;
+let target: string;
+let org: { id: string; urn: string };
+
+const person = async (h: string, roles: Array<'ADMIN' | 'READER'> = ['READER']) =>
+  (await db.user.create({ data: { handle: `${h}-${n}`, roles } })).id;
+
+beforeEach(async () => {
+  await cleanDb(db);
+  n = generateId().slice(-8);
+  admin = await person('m7312-admin', ['ADMIN']);
+  source = await person('m7312-source');
+  target = await person('m7312-target');
+  org = await db.organization.create({ data: { name: 'M7312', urn: `m7312-${n}.example` }, select: { id: true, urn: true } });
+  await db.orgMember.create({ data: { organizationId: org.id, userId: admin, role: 'OWNER' } });
+  for (const userId of [source, target]) await db.orgMember.create({ data: { organizationId: org.id, userId, role: 'READER' } });
+});
+
+type Failure = (model: string, method: string, args: unknown[]) => boolean;
+
+/**
+ * The shared client behind a proxy that counts the model and raw reads in flight and fails the ones `fail` names. Only
+ * this test's own caller context goes through it; the fixtures use the plain client.
+ */
+function instrumented(fail: Failure = () => false) {
+  let inFlight = 0;
+  let peak = 0;
+  const track = (run: () => PromiseLike<unknown>) => {
+    inFlight += 1;
+    peak = Math.max(peak, inFlight);
+    return Promise.resolve().then(run).finally(() => { inFlight -= 1; });
+  };
+  const call = (model: string, method: string, fn: (...args: unknown[]) => PromiseLike<unknown>, self: object) =>
+    (...args: unknown[]) => track(() => (fail(model, method, args) ? Promise.reject(new Error(`injected: ${model}.${method}`)) : fn.apply(self, args)));
+  const proxy = new Proxy(db, {
+    get(client, prop) {
+      const value: unknown = Reflect.get(client, prop, client);
+      if (typeof prop !== 'string') return value;
+      if (prop === '$queryRaw') return call('$', prop, value as (...args: unknown[]) => PromiseLike<unknown>, client);
+      if (typeof value === 'function') return (value as (...args: unknown[]) => unknown).bind(client);
+      if (value === null || typeof value !== 'object' || prop.startsWith('$') || prop.startsWith('_')) return value;
+      return new Proxy(value, {
+        get(delegate, method) {
+          const fn: unknown = Reflect.get(delegate, method, delegate);
+          return typeof fn === 'function' && typeof method === 'string'
+            ? call(prop, method, fn as (...args: unknown[]) => PromiseLike<unknown>, delegate)
+            : fn;
+        },
+      });
+    },
+  });
+  return { db: proxy as typeof db, peak: () => peak };
+}
+
+const asAdmin = (client: typeof db = db, extra: Partial<AuthRequest> = {}): AuthRequest =>
+  ({ db: client, userId: admin, roles: ['ADMIN'], ...extra } as AuthRequest);
+const rows = (ctx: AuthRequest = asAdmin()) => readableUserMergeCollisions(ctx, source, target);
+
+async function orgApp(name: string) {
+  return db.app.create({ data: { name, urn: `${org.urn}:${name}`, organizationId: org.id } });
+}
+async function reviewedApp(name = 'reviewed') {
+  const app = await orgApp(name);
+  await db.appSecurityReviewer.createMany({ data: [{ appId: app.id, userId: source }, { appId: app.id, userId: target }] });
+  return app;
+}
+async function knowledge(key: string) {
+  return db.memory.create({ data: { name: key, urn: `${org.urn}:${key}`, class: 'knowledge', visibility: 'ORGANIZATION', organizationId: org.id } });
+}
+async function link(appId: string, memoryId: string) {
+  await db.appMemoryLink.createMany({ data: [{ appId, memoryId, attachedBy: source }, { appId, memoryId, attachedBy: target }] });
+}
+
+describe('#7312 item 1: a failing reviewer read rejects the preview', () => {
+  it('rejects when the read of the App the caller may manage fails, and does not drop the row', async () => {
+    const app = await reviewedApp();
+    expect(await rows()).toEqual([{ kind: 'app-security-reviewer', resourceId: app.id, rule: 'target-wins' }]);
+    // Only the reviewer arm reads this App's record: the App arm reads the Apps of `app` and `app-memory-link` rows, here none.
+    const failing = instrumented((model, method, [args]) =>
+      model === 'app' && method.startsWith('find') && JSON.stringify(args ?? {}).includes(app.id));
+    await expect(rows(asAdmin(failing.db))).rejects.toThrow(/^injected: app\.find/);
+  });
+
+  it('rejects when the person gate cannot read the caller’s session, and does not drop the row', async () => {
+    const app = await reviewedApp();
+    const session = await db.session.create({ data: { userId: admin, expiresAt: new Date(Date.now() + 600_000) } });
+    // A session with no worker passes the person gate: the row is listed.
+    expect(await rows(asAdmin(db, { sessionId: session.id }))).toEqual([{ kind: 'app-security-reviewer', resourceId: app.id, rule: 'target-wins' }]);
+    const failing = instrumented((model, method) => model === 'session' && method === 'findFirst');
+    await expect(rows(asAdmin(failing.db, { sessionId: session.id }))).rejects.toThrow('injected: session.findFirst');
+  });
+});
+
+describe('#7312 item 2: a deleted App lists no reviewer and no memory-link row', () => {
+  it('drops the app-security-reviewer row once the App is deleted', async () => {
+    const app = await reviewedApp();
+    expect(await rows()).toEqual([{ kind: 'app-security-reviewer', resourceId: app.id, rule: 'target-wins' }]);
+    await db.app.update({ where: { id: app.id }, data: { deletedAt: new Date() } });
+    expect(await rows()).toEqual([]);
+  });
+
+  it('drops the app-memory-link row once the App is deleted', async () => {
+    const app = await orgApp('linked');
+    const memory = await knowledge('linked-k');
+    await link(app.id, memory.id);
+    expect(await rows()).toEqual([{ kind: 'app-memory-link', resourceId: memory.id, rule: 'target-wins', appId: app.id }]);
+    await db.app.update({ where: { id: app.id }, data: { deletedAt: new Date() } });
+    expect(await rows()).toEqual([]);
+  });
+});
+
+describe('#7312 item 4: the reads in flight do not grow with the collisions', () => {
+  type Row = { kind: string; resourceId: string; rule: string; appId?: string };
+  /** `count` org Apps, each colliding as an App, a reviewer list and a memory link, and as many Agent subscriptions. */
+  async function collisions(count: number, tag: string) {
+    const memory = await knowledge(`${tag}-k`);
+    const expected: Row[] = [];
+    for (let i = 0; i < count; i += 1) {
+      const app = await reviewedApp(`${tag}-${i}`);
+      await db.appMember.createMany({ data: [{ appId: app.id, userId: source, role: 'member' }, { appId: app.id, userId: target, role: 'member' }] });
+      await link(app.id, memory.id);
+      const sys = await db.memory.create({ data: { class: 'system', organizationId: org.id, name: `${tag}-sys-${i}`, urn: `${org.urn}:${tag}-sys-${i}` } });
+      const agent = await db.agent.create({ data: { organizationId: org.id, name: `${tag}-a-${i}`, urn: `${org.urn}:${tag}-a-${i}`, systemMemoryId: sys.id } });
+      await db.agentSubscription.createMany({ data: [{ userId: source, agentId: agent.id, activatedAt: new Date() }, { userId: target, agentId: agent.id, activatedAt: new Date() }] });
+      expected.push(
+        { kind: 'app', resourceId: app.id, rule: 'target-wins' },
+        { kind: 'agent-subscription', resourceId: agent.id, rule: 'strongest-live-subscription' },
+        { kind: 'app-security-reviewer', resourceId: app.id, rule: 'target-wins' },
+        { kind: 'app-memory-link', resourceId: memory.id, rule: 'target-wins', appId: app.id },
+      );
+    }
+    return expected;
+  }
+  const byKey = (r: Row) => `${r.kind}:${r.resourceId}:${r.appId ?? ''}`;
+  const sorted = (list: Row[]) => [...list].sort((a, b) => byKey(a).localeCompare(byKey(b)));
+
+  it('lists every collision of a pair with many, and reads no more at once than for a pair with a few', async () => {
+    const few = await collisions(10, 'few');
+    const small = instrumented();
+    expect(sorted(await rows(asAdmin(small.db)))).toEqual(sorted(few));
+    const many = [...few, ...await collisions(30, 'many')];
+    const large = instrumented();
+    expect(sorted(await rows(asAdmin(large.db)))).toEqual(sorted(many));
+    expect(large.peak()).toBeLessThanOrEqual(small.peak());
+  });
+});
