@@ -105,6 +105,22 @@ describe('#6948 node writes that carry their links', () => {
   });
 });
 
+describe('#7403 the response key does not decide whether a GraphQL write is advised', () => {
+  // One key per case: the plain name, an alias, and an alias spelled `mcp`, which the server once used for "no GraphQL operation".
+  it.each([['updateNode', 'updateNode'], ['probe', 'probe: updateNode'], ['mcp', 'mcp: updateNode']])(
+    'GraphQL updateNode answered under the key %s warns for a new reverse link', async (key, field) => {
+      const first = await link(aId, bId, 'contrasts-with');
+      const saved = await gql(
+        `mutation($ref: String!, $edges: [NodeEdgeInput!]) { ${field}(input: { ref: $ref, edges: $edges }) { id } }`,
+        { ref: bId, edges: [{ targetRef: aId, name: 'contrasts-with' }] },
+      );
+      expect(saved.errors).toBeUndefined();
+      expect(saved.data?.[key]).toEqual({ id: bId });
+      expect(reverseWarnings(saved)).toEqual([{ path: key, code: 'edge.create.reverse-exists', text: expect.any(String), edgeUrn: edgeUrnOf(first.loc) }]);
+    },
+  );
+});
+
 describe('#6948 MCP hadron_create_node with edges (blind seat AT0.15728.1.18)', () => {
   // A new node has no incoming link, so a create can only make a reverse pair when it resurrects a soft-deleted node
   // whose incoming links survived the soft delete.
