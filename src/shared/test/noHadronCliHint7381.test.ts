@@ -5,7 +5,7 @@
  * the legacy skill-export line the parser still reads, and the tests that pin it.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const SRC = join(import.meta.dirname, '..', '..');
@@ -32,7 +32,7 @@ describe('#7381 no source quotes the retired hadron CLI command', () => {
   it('finds no `hadron <subcommand>` under src/ apart from the kept legacy text', () => {
     const hits: string[] = [];
     for (const file of sources(SRC)) {
-      const rel = relative(SRC, file);
+      const rel = relative(SRC, file).split(sep).join('/');
       if (KEEPS.has(rel)) continue;
       readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
         if (CLI_HINT.test(line)) hits.push(`${rel}:${i + 1}: ${line.trim().slice(0, 100)}`);
