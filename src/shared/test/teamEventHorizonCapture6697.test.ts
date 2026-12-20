@@ -93,6 +93,9 @@ describe('#6697 horizon capture, real database', () => {
   }, 30_000);
 
   it("closes the message with the failing run's id and the failing session's database, pid and application_name", async () => {
+    const holder = await session('holder-6697-failing');
+    await holder.query('BEGIN');
+    await holder.query('SELECT pg_current_xact_id()');
     const message = await refusal();
     expect(message).toMatch(/^team event horizon: an older transaction stayed open for 0 seconds; holders: .*; failing: \{/s);
     const failing = JSON.parse(message.split('; failing: ')[1]);
