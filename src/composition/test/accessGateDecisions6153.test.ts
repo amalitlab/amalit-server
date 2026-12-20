@@ -39,6 +39,12 @@
  *   are unchanged, byte for byte):
  *   gRecL GQL   filterReadableMemoryRecords(ctx, every memory's record row) keeps id  Y / -  (the record gate asked through a
  *               list: one per-list batch, built from one context, shared by every row, the system record's memo included)
+ *   Added by hadron-server#7109 slice 1, the set-limited question (the columns above are unchanged, byte for byte):
+ *   gS    GQL   accessibleMemoryIdsAmong(ctx, ids) has id           Y / - / ? (asked with every memory of the world and
+ *               with the one id; `?` when the two disagree). It equals gL on every row, not gN: a pure App key or userless
+ *               run stays refused PUBLIC knowledge it did not name through `publicTargetIds`. It therefore carries KNOWN-6
+ *               (below) ON PURPOSE, because slice 1 changes no decision; that is a mismatch with
+ *               hrn:node:hadronmemory.com:specs:cor:acl:010:02, not the rule, and a later slice removes it.
  *
  * KNOWN, NOT JUDGED HERE. Cells recorded in the golden exactly as the code answers today that look like defects or where
  * GraphQL and MCP disagree. This file pins them; it does not decide them (cross-check exceptions KNOWN-2..4 and 6 below; KNOWN-1 was
@@ -211,6 +217,8 @@ function checks(table: Table): Check[] {
     { name: 'mcp-list=point', holds: (_c, _m, r) => r.mL === r.mR },
     // The GraphQL node gate, point form and list filter, answer the same predicate.
     { name: 'gql-list=point', holds: (_c, _m, r) => r.gL === r.gN },
+    // #7109: the set-limited question is the list filter restricted to the ids asked, with no exception.
+    { name: 'gql-set=list', holds: (_c, _m, r) => r.gS === r.gL },
     // The record gate asked through a list (one batch for the list) answers exactly as asked for one record.
     { name: 'gql-record-list=point', holds: (_c, _m, r) => r.gRecL === r.gRec },
     // GraphQL and MCP agree on reading a memory's content and on writing it, for the same principal.
