@@ -7146,6 +7146,8 @@ const restTypeDefs = `#graphql
     userId: ID!
     "Null when the person has no name or the caller may not see it."
     name: String
+    "hrn:user:<handle> (#6849). Null when the person has no handle, or one that cannot form a URN. A person's URN is visible to any signed-in viewer (hrn:node:hadronmemory.com:specs:cor:acl:070:01), so it is never null because of who reads."
+    urn: String
   }
 
   enum PiiAccessEntryKind {
@@ -7198,6 +7200,24 @@ const restTypeDefs = `#graphql
     name: String
     "Whether the account or worker no longer exists. A null name alone does not say so."
     erased: Boolean!
+    """
+    hrn:user:<handle> for a person, hrn:worker:<root>:<app-slug>:<worker-slug> for a worker, built on the slug (#6849). Null when
+    the account or worker no longer exists, the person has no handle or one that cannot form a URN, or (a worker) the App's URN
+    cannot be composed or the record is read after the App was deleted or uninstalled (a new App may hold its handle). A retired
+    worker keeps its URN. Never null because of who reads.
+    """
+    urn: String
+  }
+
+  "A person named in a past set of security reviewers (#6849). An account that is gone keeps its id and shows no name or URN."
+  type PiiAccessReviewer {
+    id: ID!
+    "The person's name where the reader may see it (hrn:node:hadronmemory.com:specs:cor:acl:070:01); otherwise the handle. Null when erased, or when the person has neither."
+    name: String
+    "hrn:user:<handle>. Null when erased, or when the handle cannot form a URN."
+    urn: String
+    "Whether the account no longer exists (a merged account counts)."
+    erased: Boolean!
   }
 
   enum PiiAccessRecordKind {
@@ -7225,6 +7245,8 @@ const restTypeDefs = `#graphql
     gapLastAt: DateTime
     entries: [PiiAccessListEntry!]
     reviewerUserIds: [ID!]
+    "REVIEWERS_CHANGE: the same set as reviewerUserIds, in the same order, each as a person (#6849). Empty when the new set names nobody; null on every other kind."
+    reviewers: [PiiAccessReviewer!]
     recordedAt: DateTime!
   }
 
@@ -17829,7 +17851,13 @@ const restTypeDefs = `#graphql
     Authorization: ADMIN/OWNER of the parent Agent's owning org. The
     parent's owning org MUST hold an active AgentOrgGrant for the
     imported Agent — bundling requires the same kind of license that
-    installation does.
+    installation does. For an Agent of the parent's own org with no grant
+    yet, publishing provisions that grant (#6970,
+    hrn:node:hadronmemory.com:specs:cor:dmo:050:07); an inactive grant
+    (revoked, expired or never activated) is never reactivated and
+    refuses. Another org's Agent needs an active subscription. Every
+    licence refusal is MissingGrantError, and only a PUBLIC Agent of
+    another org with no grant is answered with "Subscribe to it first".
 
     Accepts the entity's ID or URN for both Agent ids.
     """

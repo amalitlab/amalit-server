@@ -4,6 +4,8 @@
  */
 import type { Prisma, PiiAccessRecord } from '../../../../generated/prisma/index.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { userUrn } from '../../../auth/lib/userHandle.js';
+import { composeWorkerUrn } from '../../../../shared/lib/entityRef/workerUrn.js';
 import { canSeeUserPersonalFieldsMany } from '../../../auth/lib/auth/userVisibility.js';
 import type { PiiActor } from './access.js';
 import { badInput, GAP_CLOCK_SKEW_MS, type PiiAccessEntry, type PiiAccessListEntry } from './input.js';
@@ -96,20 +98,37 @@ export async function visibleNames(ctx: Context, people: ReadonlyArray<{ id: str
   return new Map(people.map((p) => [p.id, visible.has(p.id) ? p.name || null : null]));
 }
 
-/** The rows as the log shows them. An account that is gone keeps its id and loses its name. */
+/** A worker's URN on this read: null when the App's URN cannot be composed or the App is deleted or uninstalled (its handle may be held by a new App). */
+function workerUrnOf(w: { slug: string; app: { urn: string; deletedAt: Date | null; uninstalledAt: Date | null } }): string | null {
+  if (w.app.deletedAt || w.app.uninstalledAt) return null;
+  try { return composeWorkerUrn(w.app.urn, w.slug); } catch { return null; }
+}
+
+/** The rows as the log shows them. An account that is gone keeps its id and loses its name and URN. One lookup of people and one of workers per page. */
 async function withActors(ctx: Context, rows: PiiAccessRecord[]) {
   const { db } = ctx;
+  const setOf = (r: PiiAccessRecord): string[] => (r.kind === 'REVIEWERS_CHANGE' && Array.isArray(r.settings) ? (r.settings as string[]) : []);
   const ids = (pick: (r: PiiAccessRecord) => string | null) => [...new Set(rows.map(pick).filter((id): id is string => id !== null))];
-  const users = await db.user.findMany({ where: { id: { in: ids((r) => r.actorUserId) }, deletedAt: null }, select: { id: true, name: true } });
-  const workers = await db.worker.findMany({ where: { id: { in: ids((r) => r.workerId) } }, select: { id: true, name: true } });
+  const personIds = [...new Set([...ids((r) => r.actorUserId), ...rows.flatMap(setOf)])];
+  const users = await db.user.findMany({ where: { id: { in: personIds }, deletedAt: null }, select: { id: true, name: true, handle: true } });
+  const workers = await db.worker.findMany({
+    where: { id: { in: ids((r) => r.workerId) } },
+    select: { id: true, name: true, slug: true, app: { select: { urn: true, deletedAt: true, uninstalledAt: true } } },
+  });
   const person = await visibleNames(ctx, users);
-  const worker = new Map(workers.map((w) => [w.id, w.name]));
+  const handleOf = new Map(users.map((u) => [u.id, u.handle]));
+  const worker = new Map(workers.map((w) => [w.id, w]));
+  const personUrn = (id: string) => userUrn(handleOf.get(id));
   return rows.map((r) => ({
     ...r,
     actor: r.workerId !== null
-      ? { kind: 'WORKER', id: r.workerId, name: worker.get(r.workerId) ?? null, erased: !worker.has(r.workerId) }
-      : { kind: 'PERSON', id: r.actorUserId!, name: person.get(r.actorUserId!) ?? null, erased: !person.has(r.actorUserId!) },
+      ? { kind: 'WORKER', id: r.workerId, name: worker.get(r.workerId)?.name ?? null, erased: !worker.has(r.workerId), urn: worker.has(r.workerId) ? workerUrnOf(worker.get(r.workerId)!) : null }
+      : { kind: 'PERSON', id: r.actorUserId!, name: person.get(r.actorUserId!) ?? null, erased: !person.has(r.actorUserId!), urn: person.has(r.actorUserId!) ? personUrn(r.actorUserId!) : null },
     entries: r.kind === 'LIST_CHANGE' ? r.settings : null,
     reviewerUserIds: r.kind === 'REVIEWERS_CHANGE' ? r.settings : null,
+    // The name follows cor:acl:070:01 as visibleNames decides it; where the reader may not see it, the handle stands in (#6849).
+    reviewers: r.kind === 'REVIEWERS_CHANGE'
+      ? setOf(r).map((id) => ({ id, erased: !person.has(id), name: person.has(id) ? (person.get(id) ?? handleOf.get(id) ?? null) : null, urn: person.has(id) ? personUrn(id) : null }))
+      : null,
   }));
 }

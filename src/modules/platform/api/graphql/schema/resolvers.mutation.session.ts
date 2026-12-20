@@ -86,7 +86,8 @@ import { assertNoReservedJsonKey, jsonKeyReservedError } from '../../../../../sh
 import { GraphQLError } from 'graphql';
 import { agentHasNoSystemMemory } from '../../../lib/agentSystemMemory.js';
 import { type InputJsonValue } from '../../../../../generated/prisma/runtime/library.js';
-import { Prisma } from '../../../../../generated/prisma/index.js';
+import { Prisma, SessionType } from '../../../../../generated/prisma/index.js';
+
 import { CHAT_SCRIPT_EDGE_FORMAT } from '../../../lib/chatScript.js';
 import { serializeJson } from '../../../../../shared/integrations/db/provider.js';
 import { deleteToolConnection, runEmailOperation, type ToolCalendarEvent } from '../../../lib/emailClient.js';
@@ -250,6 +251,9 @@ type LaunchCtx = {
 const launchGrantInvalid = () =>
   new GraphQLError('This launch grant is not valid: unknown, expired, already used, or not yours.', { extensions: { code: 'LAUNCH_GRANT_INVALID' } });
 
+/** The values of the `SessionType` enum, taken from the schema so the list cannot drift (#7466). */
+const SESSION_TYPES = Object.values(SessionType);
+
 /** startSession's answer for a worker ref that names nothing the caller may see: one envelope for absent and unreadable alike. */
 const workerRefNotFound = (workerRef: string) =>
   new GraphQLError('Worker not found', { extensions: { code: 'WORKER_NOT_FOUND' } }); // #5168: no ref quoted
@@ -409,6 +413,13 @@ const LAUNCH_STATE_REFUSALS: Record<string, string> = {
  * changes nothing (no oracle, and no way to fail another's start).
  */
 async function withLaunch<T>(given: SessionInput, ctx: Context, run: (input: SessionInput, launch: LaunchCtx | null) => Promise<T>): Promise<T> {
+  // #7466: `type` is a String on the wire and a SessionType in the database. A value that is none of the four is the caller's
+  // mistake, answered here, before anything is read or written (a working memory made for the bind, a launch grant spent), and
+  // never quoting the value sent (#5225). Omitted or null still means DEVELOPER. The SDL type stays String: an enum would be a
+  // contract change for clients that send the type as a String variable.
+  if (given.type != null && !(SESSION_TYPES as readonly string[]).includes(given.type)) {
+    throw new GraphQLError(`type must be one of ${SESSION_TYPES.join(', ')}.`, { extensions: { code: 'BAD_USER_INPUT' } });
+  }
   // #4306: `startSettingsApplied: false` qualifies a START. With no launch grant there is no start to qualify, so it
   // is refused here, before anything is read or written. true, null and absent say nothing and pass.
   if (given.startSettingsApplied === false && given.launchGrant == null) {

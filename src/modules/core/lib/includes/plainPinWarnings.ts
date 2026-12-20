@@ -114,7 +114,9 @@ export function resetIncludePinWarnings(ctx: Context): void {
   results.delete(ctx); collected.delete(ctx); paths.delete(ctx); projections.delete(ctx);
 }
 export function captureIncludePinWarningLifetime(ctx: Context) {
-  return { generation: generations.get(ctx), path: paths.get(ctx) ?? 'mcp' };
+  // `graphql` says whether a GraphQL operation is resolving this write. `path` is a response key and nothing more: it
+  // reads `mcp` when there is no operation, so a GraphQL field answered under the key `mcp` has the same path (#7403).
+  return { generation: generations.get(ctx), path: paths.get(ctx) ?? 'mcp', graphql: paths.has(ctx) };
 }
 export function attachIncludePinWarnings(
   ctx: Context, result: object & { memoryId: string }, content: string | null | undefined, storedContent?: string | null, readCtx = ctx, lifetime = captureIncludePinWarningLifetime(ctx),

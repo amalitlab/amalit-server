@@ -24,7 +24,8 @@ import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcp
 import { offTeamTool } from '../../../shared/mcp/disabledTools.js';
 import { resolverView } from '../../../shared/mcp/resolverView.js';
 import { type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
-import { reasonEnum, tickerFieldResolvers, tickerMutations, tickerQueries } from '../api/graphql/schema/resolvers.ticker.js';
+import { reasonEnum } from '../lib/tickers/reasonViews.js';
+import { tickerFieldResolvers, tickerMutations, tickerQueries } from '../api/graphql/schema/resolvers.ticker.js';
 import { agentTickerTemplateFieldResolvers, agentTickerTemplateMutations, agentTickerTemplateQueries } from '../api/graphql/schema/resolvers.agentTickerTemplate.js';
 import { agentTickerSubscriptionMutations, agentTickerSubscriptionQueries } from '../api/graphql/schema/resolvers.agentTickerSubscription.js';
 import { deliverySettingsMutations, deliverySettingsQueries } from '../api/graphql/schema/resolvers.deliverySettings.js';
