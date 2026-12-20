@@ -1,12 +1,11 @@
 /** hadron-internal#84 — `mergeNodes` and `clearNodeHistory` node references (cor:api:140:03). */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey } from '../../../../../shared/test/helpers.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import type { Context } from './resolvers.helpers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as any;
 const userCtx = (userId: string): Context => ({ db, userId, roles: [], clientId: `user:${userId}` });

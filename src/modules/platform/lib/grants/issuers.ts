@@ -13,7 +13,7 @@
 import { GraphQLError } from 'graphql';
 import { authorizationDenied } from '../../../auth/lib/auth/authorizationDenied.js';
 import { requirePersonOnlyAct } from '../../../auth/lib/auth/personAsThemselves.js';
-import type { Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { requireScheduleAdmin } from '../../api/graphql/schema/resolvers.appRun.js';
 import { PLATFORM_ACTIONS, type IssuerRuleKey } from './actions.js';
 import { managesApp } from '../auth/appManagement.js';
@@ -26,7 +26,7 @@ import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js
 async function requireAppManager(ctx: Context, appRef: string): Promise<void> {
   const { id } = await resolveAppRef(ctx.db, appRef);
   const app = await ctx.db.app.findFirst({ where: { id, deletedAt: null }, select: { id: true, organizationId: true, ownerUserId: true } });
-  if (!app || !(await managesApp(ctx, app))) throw authorizationDenied();
+  if (!app || !(await managesApp(ctx, app, 'grant-give'))) throw authorizationDenied();
 }
 
 /** #3998: a gate that depends on what the grant names (one secret) also receives the grant's stored values. */

@@ -22,7 +22,7 @@
  * copy of one audience is exactly the drift #1196 exists to remove, so adding a
  * third spelling to fix the second would have been the wrong repair. The two
  * implementations are pinned against each other by a differential test in
- * `mcp/access-control.participation.test.ts`.
+ * `platform/lib/auth/access-control.participation.test.ts`.
  *
  * NOT here: the platform-ADMIN arm. `isAppParticipant` inherits one through
  * `requireOrgRole`, but every consumer of this set answers platform admins in
@@ -33,7 +33,7 @@
 
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { orgRoleAtLeast } from '../../../auth/lib/auth/orgRole.js';
-import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
+import { liveMembershipsOf, type MembershipReads } from '../../../auth/lib/auth/liveMemberships.js';
 
 /**
  * The ids of every live App this user PARTICIPATES in.
@@ -54,7 +54,7 @@ import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js
  */
 export async function participantAppIds(
   db: Pick<PrismaClient, 'orgMember' | 'app' | 'appMember'>,
-  principal: { userId?: string | null; impersonation?: { orgId: string } | null },
+  principal: { userId?: string | null; impersonation?: { orgId: string } | null; membershipReadsCache?: MembershipReads },
   opts: { includeMemberships?: boolean; includeUninstalled?: boolean } = {},
 ): Promise<string[]> {
   const where = await participantAppWhere(db, principal, opts);
@@ -73,7 +73,7 @@ export async function participantAppIds(
  */
 export async function participantAppWhere(
   db: Pick<PrismaClient, 'orgMember'>,
-  principal: { userId?: string | null; impersonation?: { orgId: string } | null },
+  principal: { userId?: string | null; impersonation?: { orgId: string } | null; membershipReadsCache?: MembershipReads },
   opts: { includeMemberships?: boolean; includeUninstalled?: boolean } = {},
 ): Promise<Prisma.AppWhereInput | null> {
   const userId = principal.userId;
@@ -82,14 +82,9 @@ export async function participantAppWhere(
   // findMany + `deletedAt: null`, never findUnique on the composite PK: a
   // REVOKED org membership must not authorize
   // (findings:revoked-membership-auth-gates, the `requireOrgRole` rule).
-  const memberships = await db.orgMember.findMany({
-    where: {
-      userId,
-      ...LIVE_ORG_MEMBERSHIP,
-      ...(principal.impersonation ? { organizationId: principal.impersonation.orgId } : {}),
-    },
-    select: { organizationId: true, role: true },
-  });
+  // `liveMembershipsOf` keeps both `deletedAt: null` filters and the impersonation bound; #7053: inside a query
+  // operation it answers from the request's memo.
+  const memberships = await liveMembershipsOf(db, userId, principal.impersonation?.orgId, principal.membershipReadsCache);
   const contributorOrgIds = memberships
     .filter((m) => orgRoleAtLeast(m.role, 'CONTRIBUTOR'))
     .map((m) => m.organizationId);

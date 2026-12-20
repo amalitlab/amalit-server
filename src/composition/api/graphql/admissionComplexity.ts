@@ -87,6 +87,9 @@ export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
   'Query.sessionsPage',
   'Query.nodeRevisionsPage',
   'Query.usageEventsPage',
+  // #3232: both gained a cursor argument `after`; it is not a size argument (`PAGE_ARG` above), and the resolvers still size
+  // through `pageTake` (the cursor decode in `listPageArgs` never sets the size), so these stay here at the 200 cap. Pinned in
+  // resolvers.keyListCursor3232.test.ts (a cursor costs what the same page without one does).
   'Query.appKeysPage',
   'Query.myUserApiKeysPage',
   'Query.myAgentSubscriptionsPage',
@@ -96,6 +99,8 @@ export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
   'Query.tickersPage',
   // #2213 S3: the same pageArgs cap (pinned in resolvers.hostAndDashboardPages2213.test.ts).
   'Query.hostRegistrationsPage',
+  // #6367: pageArgs on the host-by-worker view (pinned in resolvers.hostWorkerView6367.test.ts).
+  'Query.hostWorkerView',
   'Query.dashboardWidgetsPage',
   // #3873: pageArgs on the PublicOrganization footprint pages (pinned in resolvers.publicOrgPage3873.test.ts).
   'PublicOrganization.publicMemoriesPage',
@@ -118,6 +123,8 @@ export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
   'Query.specUnresolvedReferencesPage',
   // #2817 (cor:api:120:04): the legacy list clamps through pageArgs too; pinned in resolvers.usageEventsScope2817.test.ts.
   'Query.usageEvents',
+  // #6784: pageArgs on the group-memory member list; pinned in resolvers.memoryMembers6784.test.ts (limit 0, offset walk).
+  'Query.memoryMembers',
 ]);
 
 /**

@@ -83,11 +83,13 @@ describe('one App, one registered action, a reason', () => {
   it('a marker with no end stays admitted: withdrawn_at set with revoked_at NULL', async () => {
     await insertGrantUnguarded(w, { withdrawn_at: raw(DB_NOW) });
   });
+  // #5104: a statement that sets revoked_at and withdrawn_at together takes ONE value (a scalar subquery), never two DB_NOW
+  // evaluations: clock_timestamp() moves between them and the equal-timestamp rule would refuse the pair.
   // #4767 (Grants R6): an agent's withdrawal through a run records no person — withdrawn_at pairs with revoked_at instead.
   it('a WITHDRAWAL may stamp revoked_at with revoked_by NULL (#4767); a revoke with no person still may not', async () => {
     const id = await insertGrant(w, { user_id: null, agent_id: w.agentId, requested_by_run_id: 'run_x' });
     await refused(exec(`UPDATE grants SET revoked_at = ${DB_NOW}, updated_at = ${DB_NOW} WHERE id = $1`, id), /chk_grants_shape/); // a revoke names a person
-    await exec(`UPDATE grants SET revoked_at = ${DB_NOW}, withdrawn_at = ${DB_NOW}, updated_at = ${DB_NOW} WHERE id = $1`, id);
+    await exec(`UPDATE grants g SET revoked_at = t.v, withdrawn_at = t.v, updated_at = t.v FROM (SELECT ${DB_NOW} AS v) t WHERE g.id = $1`, id);
     const [row] = await query<any>('SELECT revoked_at, withdrawn_at, revoked_by FROM grants WHERE id = $1', id);
     expect(row.revoked_by).toBeNull();
     expect(row.revoked_at).not.toBeNull();
@@ -99,13 +101,13 @@ describe('one App, one registered action, a reason', () => {
     const workerMade = await insertGrant(w, { user_id: null, agent_id: w.agentId, requested_by_worker_id: w.workerId });
     const personMade = await insertGrant(w, { user_id: null, agent_id: w.agentId, requested_by_user_id: w.userId });
     for (const id of [workerMade, personMade]) {
-      await refused(exec(`UPDATE grants SET revoked_at = ${DB_NOW}, withdrawn_at = ${DB_NOW}, updated_at = ${DB_NOW} WHERE id = $1`, id), /chk_grants_shape/);
+      await refused(exec(`UPDATE grants g SET revoked_at = t.v, withdrawn_at = t.v, updated_at = t.v FROM (SELECT ${DB_NOW} AS v) t WHERE g.id = $1`, id), /chk_grants_shape/);
     }
   });
   it('an agent-withdrawn row ends once: re-stamping it or retrofitting a revoker onto it is refused (#4767)', async () => {
     const id = await insertGrant(w, { user_id: null, agent_id: w.agentId, requested_by_run_id: 'run_x' });
-    await exec(`UPDATE grants SET revoked_at = ${DB_NOW}, withdrawn_at = ${DB_NOW}, updated_at = ${DB_NOW} WHERE id = $1`, id);
-    await refused(exec(`UPDATE grants SET revoked_at = ${DB_NOW} + interval '1 minute', withdrawn_at = ${DB_NOW} + interval '1 minute' WHERE id = $1`, id), /grants are append-only/);
+    await exec(`UPDATE grants g SET revoked_at = t.v, withdrawn_at = t.v, updated_at = t.v FROM (SELECT ${DB_NOW} AS v) t WHERE g.id = $1`, id);
+    await refused(exec(`UPDATE grants g SET revoked_at = t.v, withdrawn_at = t.v FROM (SELECT ${DB_NOW} + interval '1 minute' AS v) t WHERE g.id = $1`, id), /grants are append-only/);
     await refused(exec(`UPDATE grants SET revoked_by = $2 WHERE id = $1`, id, w.userId), /grants are append-only/);
   });
 });
@@ -248,6 +250,17 @@ describe('grant_events are append-only: UPDATE, INSERT-rewrite and DELETE', () =
     for (const action of ['CREATE', 'ACTIVATE', 'REVOKE', 'USE']) await insertEvent(w, g, { action });
     await refused(insertEvent(w, g, { action: 'EDIT' }), /chk_grant_events_shape/);
     expect(await query('SELECT id FROM grant_events')).toHaveLength(4);
+  });
+  it('detail (#6405, #6484 item 6): on a USE event only, 1 to 500 characters counted as code points; NULL anywhere', async () => {
+    const g = await insertGrant(w);
+    for (const detail of ['x', 'x'.repeat(500), '\u{1F600}'.repeat(500), null]) await insertEvent(w, g, { action: 'USE', detail });
+    for (const detail of ['', 'x'.repeat(501)]) await refused(insertEvent(w, g, { action: 'USE', detail }), /chk_grant_events_shape/);
+    // Each of these is accepted without a detail, so the detail is what the constraint refuses.
+    for (const action of ['CREATE', 'ACTIVATE', 'REVOKE', 'WITHDRAW']) {
+      await insertEvent(w, g, { action, actor_user_id: w.userId });
+      await refused(insertEvent(w, g, { action, actor_user_id: w.userId, detail: 'words' }), /chk_grant_events_shape/);
+    }
+    expect(await query('SELECT id FROM grant_events')).toHaveLength(8);
   });
   it('refuses an UPDATE of any column', async () => {
     const g = await insertGrant(w);

@@ -3,12 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { safeNodeUrnV2 } from '../lib/urnEmit.js';
+import { safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import * as archive from '../lib/tombstoneArchive.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const text = (r: { content: Array<{ text: string }> }) => r.content.map((c) => c.text).join('\n');
 beforeEach(async () => { await cleanDb(db); });
@@ -24,7 +22,8 @@ async function fixture() {
   const destination = await db.memory.create({ data: { name: 'fixture-destination', urn: `fixture.test:dest-${generateId()}`, class: 'private', userId: actor.id, ownerUserId: actor.id } });
   const auth = { userId: actor.id, roles: ['ADMIN'], clientId: `user:${actor.id}` } as AuthContext;
   const server = createTestableMcpServer(auth, { sessionId: `m3052-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } });
-  // The owner moves to someone else: the admin keeps platform WRITE over the Agent but loses the content READ.
+  // The owner moves to someone else. Before #6715 the admin kept platform WRITE over the Agent and lost only the content
+  // READ; since #6715 (QMT A) the platform role gives no write either, so the transfer takes both.
   const removeRead = () => db.$transaction(async (tx) => {
     await tx.agent.update({ where: { id: agent.id }, data: { ownerUserId: next.id } });
     await tx.memory.update({ where: { id: memory.id }, data: { ownerUserId: next.id } });
@@ -65,6 +64,14 @@ async function populate(f: Awaited<ReturnType<typeof fixture>>) {
   expect([seeded.edges.length, seeded.revisions.length]).toEqual([2, 1]);
   return seeded;
 }
+
+/**
+ * #6715: the refusal when the transfer lands after preflight. The in-transaction write recheck answers first now (the
+ * platform role keeps no write on an Agent's instructions); the read recheck behind it has no caller that reaches it
+ * (a write-only caller no longer exists) and stays as the guard. Nothing is written either way.
+ */
+const expectWriteRecheckRefusal = (result: unknown) =>
+  expect(result).toEqual({ content: [{ type: 'text', text: '[node_write_conflict] Memory write access changed while this write waited — re-read and retry.' }], isError: true });
 
 /** The full refusal envelope: one text block, flagged, naming the memory and nothing else. */
 const expectRefusal = (result: unknown, memoryUrn: string) =>
@@ -107,7 +114,7 @@ describe('#3052 hadron_move_node source read recheck', () => {
     const seam = beforeTransaction(f.removeRead);
     const result = await f.server.callTool('hadron_move_node', { urn: f.sourceUrn, targetUrn: f.destUrn('moved') });
     expect(seam.calls()).toBeGreaterThanOrEqual(1);
-    expectRefusal(result, f.memoryUrn);
+    expectWriteRecheckRefusal(result);
     expect(await state([f.memory.id, f.destination.id])).toEqual(before);
   });
 
@@ -116,7 +123,7 @@ describe('#3052 hadron_move_node source read recheck', () => {
     const before = await populate(f);
     beforeTransaction(f.removeRead);
     const result = await f.server.callTool('hadron_move_node', { urn: f.sourceUrn, targetUrn: f.sourceUrn, renameToLeaf: true });
-    expectRefusal(result, f.memoryUrn);
+    expectWriteRecheckRefusal(result);
     expect(await state([f.memory.id, f.destination.id])).toEqual(before);
     expect((await db.node.findUniqueOrThrow({ where: { id: f.node.id } })).name).toBe('Source');
   });
@@ -128,7 +135,7 @@ describe('#3052 hadron_move_node source read recheck', () => {
     const seam = beforeTransaction(f.removeRead, 2);
     const result = await f.server.callTool('hadron_move_node', { urn: f.sourceUrn, targetUrn: f.destUrn('moved') });
     expect(seam.calls()).toBeGreaterThanOrEqual(2);
-    expectRefusal(result, f.memoryUrn);
+    expectWriteRecheckRefusal(result);
     expect(await state([f.memory.id, f.destination.id])).toEqual(before);
   });
 });

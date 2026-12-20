@@ -3,18 +3,14 @@
  * member on a schema-governed memory is validated against its declared fields;
  * an unschema'd memory stays free-form.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { emitNodeUrnV2 } from '../../../lib/urnEmit.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
+import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 
 const schema = {
   objectTypes: {

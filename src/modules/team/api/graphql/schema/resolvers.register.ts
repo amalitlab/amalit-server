@@ -24,7 +24,7 @@ import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
 import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { resolveChannelRefId } from '../../../../platform/lib/entityRef/channelRef.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
-import { composeWorkerUrn } from '../../../../platform/lib/entityRef/workerRef.js';
+import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
 import { normalizeUrnForLookup } from '../../../../../shared/lib/urn.js';
 import {
   canReadRegisterEntry,
@@ -39,11 +39,11 @@ import {
   resolveRegisterOwnerForWrite,
 } from '../../../lib/register.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { agentRegisterDefaults } from '../../../lib/registerInstall.js';
+import { agentRegisterDefaults } from '../../../../platform/lib/registerInstall.js';
 import { resolveAgentRef } from '../../../../platform/lib/entityRef/agentRef.js';
 import { resolveWorkerRef } from '../../../../platform/lib/entityRef/workerRef.js';
-import { isAppParticipant } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { collectRegisterRows, resolveRegister, toGqlRegisterRows, type RegisterAttendee } from '../../../lib/resolveRegister.js';
+import { isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
+import { collectRegisterRows, initializeNewRegisterHeads, resolveRegister, toGqlRegisterRows, type RegisterAttendee } from '../../../../platform/lib/resolveRegister.js';
 import { advanceReadState, readStateIncarnations } from '../../../../platform/lib/channelReadState.js';
 import { OPEN_SESSION_SCAN_CAP, isSessionLive, loadLastEventBySession, recentlyTouchedFilter } from '../../../../platform/lib/sessionActivity.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
@@ -371,18 +371,21 @@ export const registerMutations = {
       ? await resolveRegisterAttendee(ctx, input.attendeeRef, owner)
       : { attendeeWorkerId: null, attendeeAgentId: null };
     try {
-      return await withRegisterOwnerWrite(ctx, owner, tx => tx.registerEntry.create({
-        data: {
-          id: generateId(),
-          ...owner,
-          channelId: channel.id,
-          ...attendee,
-          role: input.role ?? 'BOTH',
-          mentionOnly: input.mentionOnly ?? false,
-          description: input.description?.trim() || null,
-          createdBy: ctx.userId,
-        },
-      }));
+      return await withRegisterOwnerWrite(ctx, owner, async tx => {
+        await initializeNewRegisterHeads(tx, { ...owner, channelId: channel.id, ...attendee });
+        return tx.registerEntry.create({
+          data: {
+            id: generateId(),
+            ...owner,
+            channelId: channel.id,
+            ...attendee,
+            role: input.role ?? 'BOTH',
+            mentionOnly: input.mentionOnly ?? false,
+            description: input.description?.trim() || null,
+            createdBy: ctx.userId,
+          },
+        });
+      });
     } catch (e) {
       // The (owner, channel, attendee) partial unique: one live row per key.
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {

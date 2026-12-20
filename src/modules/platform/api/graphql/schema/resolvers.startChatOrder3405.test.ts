@@ -1,9 +1,7 @@
 /**
- * #3405 (cor:cht:020:01 step 1, ruling 0127): an unnamed `startChat` opens a
- * deterministic conversation: the first ordinary top-level conversation
- * (neither setup nor fallback) by `loc` in code-unit order, else setup, else
- * fallback, else the existing AGENT_HAS_NO_CONVERSATIONS refusal. The same
- * rule holds on the live script and on the published snapshot.
+ * #6196 (cor:cht:020:02): an unnamed start considers all top-level conversations
+ * in code-unit URN order, including setup and fallback. These cases have no
+ * conditions and run against both live and published-snapshot scripts.
  *
  * The fallback re-route (cor:cht:030:02 step 3) walks conversations in the
  * same code-unit `loc` order, for both the goal match and the no-match default.
@@ -11,17 +9,13 @@
  * Each red pin inserts rows (or snapshot entries) in an order that today's
  * row-order pick gets wrong.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, chatNodeByLoc } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { ChatScopeError } from './chat-scope.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const M = resolvers.Mutation as any;
 
@@ -88,9 +82,9 @@ async function refusal(args: Record<string, unknown> = {}) {
 }
 
 for (const path of ['live', 'snapshot'] as const) describe(`#3405 unnamed startChat order (${path})`, () => {
-  it('only setup and fallback: opens setup, even when fallback comes first in row order', async () => {
+  it('only setup and fallback: opens the first by URN', async () => {
     await seed(path, [...conv('fallback', { isFallback: true }), ...conv('setup', { isSetup: true })]);
-    expect(await opened()).toBe('setup');
+    expect(await opened()).toBe('fallback');
   });
 
   it('two ordinary conversations: opens the lower loc, regardless of insertion order', async () => {
@@ -106,20 +100,20 @@ for (const path of ['live', 'snapshot'] as const) describe(`#3405 unnamed startC
     expect(await opened()).toBe('B');
   });
 
-  it('an ordinary conversation wins over setup and fallback that sort before it', async () => {
+  it('setup and fallback participate in URN order with ordinary conversations', async () => {
     await seed(path, [...conv('a-fallback', { isFallback: true }), ...conv('b-setup', { isSetup: true }), ...conv('z-main')]);
-    expect(await opened()).toBe('z-main');
+    expect(await opened()).toBe('a-fallback');
   });
 
-  it('a conversation flagged both setup and fallback counts as setup, ahead of a fallback that sorts first', async () => {
+  it('a qualifying fallback before a setup-and-fallback wins by URN', async () => {
     await seed(path, [...conv('help', { isFallback: true }), ...conv('welcome', { isSetup: true, isFallback: true })]);
-    expect(await opened()).toBe('welcome');
+    expect(await opened()).toBe('help');
   });
 
-  it('several setups (or several fallbacks) take the lower loc', async () => {
+  it('several setups and fallbacks take the lower loc', async () => {
     await seed(path, [...conv('setup-z', { isSetup: true }), ...conv('setup-a', { isSetup: true }),
       ...conv('fb-z', { isFallback: true }), ...conv('fb-a', { isFallback: true })]);
-    expect(await opened()).toBe('setup-a');
+    expect(await opened()).toBe('fb-a');
   });
 
   it('fallback only: opens fallback', async () => {
@@ -174,6 +168,12 @@ for (const path of ['live', 'snapshot'] as const) describe(`#3405 fallback re-ro
   it('CONTROL: matching rules unchanged: a short no-match message stays in fallback, setup is never a target', async () => {
     await seed(path, [...conv('fallback', { isFallback: true }), ...conv('a-setup', { isSetup: true }), ...conv('zeta')]);
     expect(await rerouted('hi there')).toBe('fallback');
+  });
+
+  it('#6196 never reroutes to setup even when it sorts first and matches', async () => {
+    await seed(path, [...conv('fallback', { isFallback: true }),
+      ...conv('a-setup', { isSetup: true, goalSignals: ['mentor'] }), ...conv('z-real', { goalSignals: ['mentor'] })]);
+    expect(await rerouted('I need a mentor')).toBe('z-real');
   });
 
   it('CONTROL: only the matching conversation is chosen, even when a non-matching one sorts first', async () => {

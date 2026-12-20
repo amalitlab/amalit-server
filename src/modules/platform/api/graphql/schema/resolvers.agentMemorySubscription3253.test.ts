@@ -1,13 +1,13 @@
 /** #3253 / cor:dmo:050:09, cor:dmo:060:09 / ruling0089 A: subscribed links are capped, never grants. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { requireAgentMemoryGrant, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { requireAgentMemoryGrant } from './resolvers.mutation.agentMemory.js';
 import { getOrgReadableMemoryIds } from '../../../../core/lib/auth/orgReadableMemory.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 let a: string, b: string, c: string, caller: string, reader: string, agent: string, memory: string;
 const ctx = (userId = caller, roles: string[] = []): Context => ({ db, userId, roles } as Context);

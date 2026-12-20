@@ -1,17 +1,18 @@
 import { mkdirSync, writeFileSync, rmSync } from 'fs';
 import { dirname } from 'path';
-import { stringify } from 'yaml';
 import { withMirrorCheckout } from './gitMirrorCheckout.js';
 import { db as defaultDb } from '../../../../shared/integrations/db/client.js';
 import { isCiphertext } from '../../../../shared/lib/crypto.js';
 import {
-  buildNodeFrontmatter,
   preserveUnmanagedFrontmatter,
+  gitNodeFrontmatterYaml,
   nodeFilePath,
   orphanedLegacyPaths,
   readNodeFileId,
 } from './nodeFrontmatter.js';
+import { buildNodeFrontmatter } from '../../../../modules/core/lib/nodeFrontmatterBuilders.js';
 import { removeLegacySidecar } from './legacySidecar.js';
+import { LegacyRootOwnsReadmeError, legacyRootAheadOf } from './rootPages.js';
 
 export interface NodeForGit {
   id: string;
@@ -74,6 +75,8 @@ export interface NodeForGit {
     condition?: unknown;
     /** Resolution-order hook (lower fires first), DB default 0. */
     priority?: number | null;
+    /** #721: the edge's type (a scalar column, loaded with the edge). */
+    type?: string | null;
   }>;
 }
 
@@ -89,7 +92,7 @@ export function nodePayloadHasCiphertext(node: Pick<NodeForGit, 'content' | 'abs
  * Reshape a checkout's working tree so `node`'s file reflects the DB row.
  *
  * Writes one self-contained frontmatter markdown file per node (props + edges
- * inline; no README, no edge sidecar) via the shared `nodeFrontmatter` builders,
+ * inline; no README, no edge sidecar) via the shared `nodeFrontmatterBuilders` builders,
  * and clears the legacy paths the node may still occupy from the old export
  * format. Pure filesystem work — no git, no commit — so a caller that reshapes
  * SEVERAL nodes (the move mirror) can batch them into one commit. Returns
@@ -114,7 +117,7 @@ export function writeNodeFile(localPath: string, node: NodeForGit, memoryUrn?: s
   // bulk pushMemoryToGit path emitting the exact same fields, edges included).
   // Every importer-consumed field (abstract, abstractOriginHash, contentHash,
   // type, nodes) is emitted when set, or a re-sync would null it; see
-  // nodeFrontmatter.ts.
+  // nodeFrontmatterBuilders.ts.
   const frontmatter = buildNodeFrontmatter({
     id: node.id,
     name: node.name,
@@ -139,7 +142,7 @@ export function writeNodeFile(localPath: string, node: NodeForGit, memoryUrn?: s
   }, node.outgoingEdges);
   preserveUnmanagedFrontmatter(frontmatter, mdPath);
 
-  const fmYaml = stringify(frontmatter, { lineWidth: 0 }).trim();
+  const fmYaml = gitNodeFrontmatterYaml(frontmatter, node.loc);
   const body = node.content ?? '';
   mkdirSync(dirname(mdPath), { recursive: true });
   writeFileSync(mdPath, `---\n${fmYaml}\n---\n\n${body}\n`, 'utf-8');
@@ -196,6 +199,17 @@ export function removeNodeFile(localPath: string, loc: string, expectedNodeId: s
 }
 
 /**
+ * #7067: called before {@link removeNodeFile} when the memory's live legacy root owns the file at the loc a node left (the
+ * slug loc, so README.md). If that file still names the node that left, the legacy root is written over it, so the removal
+ * finds nothing of its own there. Nothing else owes the root's text back (a root owes no WRITE): removing the file would
+ * leave the repository without its front page until the next full push.
+ */
+export function restoreLegacyRootFile(localPath: string, legacyRoot: NodeForGit, leftNodeId: string, memoryUrn: string | undefined): void {
+  if (readNodeFileId(nodeFilePath(localPath, legacyRoot.loc, memoryUrn)) !== leftNodeId) return;
+  if (!writeNodeFile(localPath, legacyRoot, memoryUrn, false)) throw new Error('The legacy root payload cannot be written');
+}
+
+/**
  * Write a node to the appropriate git repo and branch, then push.
  * Fire-and-forget safe — errors are logged, not thrown.
  */
@@ -236,7 +250,10 @@ export async function writeNodeToGit(
       const latest = refresh ? await refresh() : ('loc' in node ? node : null);
       if (!latest) return false;
       if (!checkoutMemoryId) throw new Error('Mirror checkout omitted memory identity');
-      const child = latest.loc ? await (retryOptions.db ?? defaultDb).node.findFirst({
+      const db = retryOptions.db ?? defaultDb;
+      // #7067: thrown before any file is touched, so the attempt settles FAILED and the node's file stays owed.
+      if (await legacyRootAheadOf(db, checkoutMemoryId, memoryUrn, latest.loc)) throw new LegacyRootOwnsReadmeError(latest.id);
+      const child = latest.loc ? await db.node.findFirst({
         where: { memoryId: checkoutMemoryId, loc: latest.loc + ':README', deletedAt: null }, select: { id: true },
       }) : null;
       return writeNodeFile(localPath, latest, memoryUrn, child !== null);

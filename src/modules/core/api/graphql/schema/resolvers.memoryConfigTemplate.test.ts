@@ -1,5 +1,5 @@
 import { WORKER_CONNECTION_LIMIT } from '../../../../../shared/test/dbWorkers.js';
-import { mergeUsers } from '../../../../../shared/test/mergeConsent.js';
+import { mergeUsers } from '../../../../auth/test/mergeConsent.js';
 /**
  * #1325 part (c) — the MemoryConfigTemplate API, through the executable schema
  * with the production error formatter, so the codes asserted here are the wire
@@ -16,12 +16,11 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../formatError.js';
 import { deleteUserAccount } from '../../../../auth/controller/operations/deleteUser.js';
 import { collisionFreeTemplateName } from '../../../../auth/controller/operations/mergeUsers.js';
-import { validateAiConfigName } from '../../../../platform/lib/aiConfig.js';
+import { trimmedShortName } from '../../../../../shared/lib/shortName.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 /**
@@ -486,7 +485,7 @@ describe('an account merge transfers user-owned templates (#1325 part c, collisi
     await merge();
     const row = await db.memoryConfigTemplate.findUniqueOrThrow({ where: { id: incoming.id } });
     expect(row.name).toBe(`${'a'.repeat(57)}-merged`);
-    expect(validateAiConfigName(row.name)).toBe(row.name);
+    expect(trimmedShortName(row.name)).toBe(row.name);
   });
 
   it('the rename is deterministic and skips every taken candidate', () => {

@@ -23,20 +23,24 @@ import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import type { Asset, Prisma } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { lockAppKeyManagerMemberships } from '../../../platform/api/graphql/schema/appKeyManagement.js';
 import {
   requireMemoryManageAccess,
   type Context,
 } from '../../api/graphql/schema/resolvers.helpers.js';
 import { withAuthorizedMemoryTx } from '../../../auth/api/graphql/schema/authorizedTx.js';
-import { canReadMemory } from '../../mcp/access-control.js';
+import { canReadMemory, EXPLICIT_REF } from '../../mcp/access-control.js';
 import { AssetUploadError } from '../../controller/operations/beginAssetUpload.js';
 import { logAssetEvent } from './audit.js';
 import { unauthenticatedError } from '../../../../shared/lib/refusals.js';
-import type { ActAdmission, ActInstruction } from '../../../platform/lib/auth/instructedAct.js';
-import { admitAppManagement, lockInstructedActRows } from '../../../platform/api/graphql/schema/resolvers.instruction.js';
-import { lockWorkersForAssignment } from '../../../platform/lib/agentTasks/workerLock.js';
-import { appendCredentialInstructionEvent } from '../../../proj/lib/agentTasks/events.js';
+import type { ActAdmission, ActInstruction } from '../auth/actInstruction.js';
+import { coreNeeds, type AppRowActs } from '../../needs.js';
+
+/**
+ * #6153: who is acting on an `app` row's App, its locks and the record of an instructed act, asked of the module above
+ * through `core`'s register (`core/needs.ts`, "Who is acting on an `app` row"). Read at the place it is asked, never
+ * earlier; required, so an empty slot throws there.
+ */
+const appRowActs = (): AppRowActs => coreNeeds.use('appRowActs')();
 
 /** The Memory columns the manager decision reads. */
 export type PublicLinkMemory = {
@@ -63,14 +67,11 @@ function isDenial(e: unknown): boolean {
   return e instanceof Error && e.message.startsWith('Forbidden');
 }
 
-/** The App door's own refusal inside the shared admission: it becomes "does not manage", never an error. */
-class AppLinkRefused extends Error {}
-
 /**
  * Who is switching the link, for this memory (cor:dmo:060:15, cor:dmo:050:12; #3322), or null when nobody is
- * allowed to. A person answers as themselves. On an App memory a bound worker session is admitted only on a
- * validated instruction, through #3307's one shared check, and the manager decision runs on the HOLDER
- * (`managesApp`), never on the worker. Every other class keeps its own rule, which reads the caller's user (the
+ * allowed to. A person answers as themselves. On an App memory, after `core`'s own checks on the row and its App, who acts
+ * is the module above's answer (`core/needs.ts`, `appRowActs.admit`): a bound worker session is admitted only on a
+ * validated instruction, judged on the HOLDER, never on the worker. Every other class keeps its own rule, which reads the caller's user (the
  * holder, for a worker session). Pass a transaction context to decide under held anchors, and the first
  * admission as `expected` to refuse a different principal after its locks were taken.
  */
@@ -95,12 +96,7 @@ export async function assetPublicLinkAdmission(
     select: { id: true, organizationId: true, ownerUserId: true },
   });
   if (!app) return null;
-  try {
-    return await admitAppManagement(ctx, app, () => new AppLinkRefused(), instruction, expected);
-  } catch (e) {
-    if (e instanceof AppLinkRefused) return null;
-    throw e;
-  }
+  return appRowActs().admit({ ctx, app, instruction, expected });
 }
 
 /**
@@ -120,13 +116,18 @@ async function canManageNonAppMemory(ctx: Context, memory: PublicLinkMemory): Pr
     case 'personal':
     case 'private':
       // cor:acl:010:02 — strictly the owner; a platform admin never gets it. The owner must also pass
-      // the memory read gate's App fold (008 isolation, #1719 R5a): ownership alone must not let a
-      // caller pinned to App A publish an asset in its owner's App B memory (Rico's P1 on #2287).
+      // the memory read gate (008 isolation, #1719 R5a), judged as an explicit reference: the decision is
+      // always about one asset the call names (cor:acl:020:01). #6413 (cor:dmo:060:15; settled reading
+      // https://github.com/amalitlab/hadron-server/issues/6413#issuecomment-7685837766): so the owner
+      // calling as themselves (`directMemoryOwner`: a sign-in or user key, no bound or refused session, no
+      // impersonation, run or App key) switches it whichever App is selected, as D-2026-12-01-R1 reaches every
+      // memory they own. Every other principal keeps the selected App's fold (Rico's P1 on #2287).
       if (memory.userId !== ctx.userId) return false;
       return canReadMemory(
         ctx.db,
         projectAuthContext(ctx),
         memory.id,
+        EXPLICIT_REF,
       );
     case 'knowledge':
     case 'group': {
@@ -222,7 +223,7 @@ async function lockDecidingMemberships(txCtx: Context, memory: PublicLinkMemory)
     const app = await tx.app.findUnique({
       where: { id: memory.appId }, select: { id: true, organizationId: true, ownerUserId: true },
     });
-    if (app) await lockAppKeyManagerMemberships(tx as Prisma.TransactionClient, txCtx, app);
+    if (app) await appRowActs().lockDecidingRows({ tx: tx as Prisma.TransactionClient, ctx: txCtx, app });
   }
 }
 
@@ -235,7 +236,8 @@ async function lockDecidingMemberships(txCtx: Context, memory: PublicLinkMemory)
  * the flag unchanged, writes one audit row in the same transaction.
  *
  * #3322 (cor:dmo:050:12): on an App memory a worker session acts only on a validated `instruction`, judged on
- * its holder, and an admitted instructed call that changes the flag also writes one ids-only team event.
+ * its holder, and an admitted instructed call that changes the flag also writes one ids-only record of the act
+ * (`appRowActs.recordAct`, the module above's row, in this transaction).
  */
 export async function setAssetPublicLink(
   ctx: Context, assetRef: string, enabled: boolean, instruction?: ActInstruction | null,
@@ -250,10 +252,13 @@ export async function setAssetPublicLink(
   if (!observed || observed.deletedAt) throw notFound();
   // A manager who cannot read the memory's content (an org ADMIN over a group they are not in,
   // cor:dmo:060:15's table) still manages it; anyone else who cannot read gets the missing-asset answer.
+  // `assetRef` is the caller's explicit reference to the asset's memory (cor:acl:020:01, #6413), so the
+  // read is judged as one: it agrees with the owner arm of the admission above.
   const readsMemory = (db: Context['db']) => canReadMemory(
     db,
     projectAuthContext(ctx),
     seen.memoryId!,
+    EXPLICIT_REF,
   );
   // #90: a holding's link may be switched OFF (never ON) by an organisation or platform admin; that act needs no read of the asset or
   // the memory, and its result is redacted. Every other caller keeps the refusal of the admission above.
@@ -293,7 +298,7 @@ export async function setAssetPublicLink(
       if (admission?.kind === 'instructed-worker') {
         // The holder's worker and session rows are locked, then judged again: a release or session end that
         // won the race wins. Taken before the asset row, so the asset's lock stays the last the act takes.
-        await lockInstructedActRows(tx, [admission.workerId], ctx.sessionId);
+        await appRowActs().lockInstructedActorRows({ tx, admission, sessionId: ctx.sessionId });
         const memory = await txCtx.db.memory.findUnique({ where: { id: seen.memoryId! }, select: PUBLIC_LINK_MEMORY_SELECT });
         if (!memory) throw notFound();
         admission = await assetPublicLinkAdmission(txCtx, memory, instruction, admission);
@@ -317,13 +322,13 @@ export async function setAssetPublicLink(
       });
       // One ids-only record of an admitted instructed toggle that changed the flag; a no-op records none.
       if (admission && observed.appId && row.public_link_enabled !== enabled) {
-        await appendCredentialInstructionEvent(tx, { appId: observed.appId, admission, act: 'asset.public-link' });
+        await appRowActs().recordAct({ tx, appId: observed.appId, admission, act: 'asset.public-link' });
       }
       return updated;
     },
     {
       afterLock: async (tx) => {
-        if (first?.kind === 'instructed-worker') await lockWorkersForAssignment(tx, [first.workerId]);
+        if (first?.kind === 'instructed-worker') await appRowActs().lockInstructedActor({ tx, admission: first });
       },
     },
   );

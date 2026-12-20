@@ -28,11 +28,10 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
-import { formatGraphQLError as formatError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError as formatError } from '../../../../core/api/graphql/formatError.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
-import { withInstallMemory } from './installMemory.js';
+import { findCallerInstallMemory, withInstallMemory } from './installMemory.js';
 import { requireScheduleAdmin } from './resolvers.appRun.js';
-import { findCallerInstallMemory } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;
@@ -141,6 +140,7 @@ const FOLD: Array<[string, (ref: string, c: Context) => Promise<unknown>, () => 
   ['registerHost', (r, c) => M.registerHost({}, { input: { appRef: r, label: 'pin-host', pollIntervalSeconds: 60 } }, c), keyCtx],
   ['createGrant', (r, c) => M.createGrant({}, { input: { appRef: r, action: 'schedule.create', values: {}, holderKind: 'WORKER', holderRef: 'w1', reason: 'pin' } }, c), memberCtx],
   ['appGrants', (r, c) => Q.appGrants({}, { appRef: r }, c), memberCtx],
+  ['appWorkerGrants', (r, c) => Q.appWorkerGrants({}, { appRef: r }, c), memberCtx],
   // #5404 / #5446: `appMemoryWriteGrants` left this table (retired, then removed).
   ['secrets(app owner)', (r, c) => Q.secrets({}, { ownerType: 'app', ownerRef: r }, c), memberCtx],
   ['createAppMemory', (r, c) => M.createAppMemory({}, { appRef: r, name: 'pin mem' }, c), memberCtx],
@@ -171,7 +171,7 @@ const FOLD: Array<[string, (ref: string, c: Context) => Promise<unknown>, () => 
  *  the door's typed not-found. Pinned so a later sweep cannot silently over-fold them. */
 const KEEP: Array<[string, (ref: string) => Promise<unknown>, unknown]> = [
   ['joinApp', (r) => M.joinApp({}, { appRef: r }, memberCtx()), 'AppNotFoundError'],
-  ['appAIConfig', (r) => Q.appAIConfig({}, { appRef: r }, memberCtx()), 'APP_NOT_FOUND'],
+  ['resolveAIConfig', (r) => Q.resolveAIConfig({}, { appRef: r }, memberCtx()), 'APP_NOT_FOUND'],
   ['appKeys', (r) => Q.appKeys({}, { appRef: r }, memberCtx()), 'APP_NOT_FOUND'],
   ['regenerateAppKey', (r) => M.regenerateAppKey({}, { appRef: r }, memberCtx()), 'APP_NOT_FOUND'],
   ['createAppKey', (r) => M.createAppKey({}, { appRef: r }, memberCtx()), 'APP_NOT_FOUND'],

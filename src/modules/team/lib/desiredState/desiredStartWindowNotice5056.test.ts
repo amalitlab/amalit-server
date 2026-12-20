@@ -14,7 +14,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { declareAllStopLanes } from '../../../../shared/test/stopLanes.js';
+import { declareAllStopLanes } from '../../test/stopLanes.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
@@ -23,7 +23,6 @@ import {
 } from './desiredStart.js';
 import { joinHostForKey } from '../../test/agentTeamHost.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;

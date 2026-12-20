@@ -7,7 +7,7 @@
  * - Every door gives a runnable result with no role the role `task`, create and update alike: what the doors write
  *   matches what the migration made of the rows before it.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -15,10 +15,8 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
-import { isTaskRoleRunnableViolation } from '../../../../platform/lib/instructionRoles.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+import { isTaskRoleRunnableViolation } from '../../../lib/instructionRoles.js';
+import { formatGraphQLError } from '../formatError.js';
 
 let memoryId: string;
 let adminId: string;

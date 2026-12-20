@@ -12,18 +12,17 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode, createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
 import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../../auth/test/softPasskey.js';
-import {
-  CURRENT_SIGNATURE_PAYLOAD_VERSION, SIGNATURE_PAYLOAD_V3, signatureChallenge, signaturePayloadBytes,
-  UnsupportedSignaturePayloadError,
-} from './payload.js';
-import { clearSignatureVerifyCache, signatureRecordVerifies } from '../../../auth/lib/signing/verify.js';
+import { CURRENT_SIGNATURE_PAYLOAD_VERSION, SIGNATURE_PAYLOAD_V3, signaturePayloadBytes, UnsupportedSignaturePayloadError } from './payload.js';
+import { signatureChallenge } from '../../../auth/lib/signing/challenge.js';
+import { clearSignatureVerifyCache } from '../../../auth/lib/signing/verify.js';
+import { signatureRecordVerifies } from './recordVerify.js';
 import { createSigningRequestInTransaction, newSigningRequestId } from './requests.js';
 
 interface V3Case {
   name: string; nodeId: string; approvalHash: string; requestId: string;
   payloadUtf8: string; canonical: string; challengeHex: string; challengeBase64url: string;
 }
-const fixture = JSON.parse(readFileSync('src/modules/platform/lib/signaturePayload.v3.fixture.draft.json', 'utf8')) as { cases: V3Case[] };
+const fixture = JSON.parse(readFileSync(new URL('../../../../../src/modules/platform/lib/signaturePayload.v3.fixture.draft.json', import.meta.url), 'utf8')) as { cases: V3Case[] };
 
 describe('v3 payload bytes match the draft conformance fixture byte for byte (R80)', () => {
   for (const c of fixture.cases) {
@@ -129,7 +128,7 @@ describe('the verifier accepts v3 only, and new requests pin v3 (R80, R81)', () 
 });
 
 describe('R81 / cor:dmo:130:03 S19: requests still open with a v1 pin end stale at the v3 deploy', () => {
-  const MIGRATION = 'prisma/migrations/20261101130000_signing_v3_stale_open_v1/migration.sql';
+  const MIGRATION = new URL('../../../../../prisma/migrations/20261101130000_signing_v3_stale_open_v1/migration.sql', import.meta.url);
   let userId: string;
   let nodeId: string;
 

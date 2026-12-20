@@ -14,7 +14,7 @@ import { signJwt } from '../../auth/auth/jwt.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 
 let server: Server;
 let baseUrl: string;
@@ -147,6 +147,8 @@ describe('#1251 — existing MCP sessions refresh platform roles', () => {
         urn: `${org.urn}:role-refresh-secret`,
         name: 'RoleRefreshSecret',
         class: 'knowledge',
+        // #470: an admin's unscoped search leaves out a PUBLIC memory they have no tie to; this one is not public.
+        visibility: 'ORGANIZATION',
       },
     });
     await db.node.create({
@@ -187,6 +189,8 @@ describe('#1251 — existing MCP sessions refresh platform roles', () => {
         urn: `${org.urn}:role-refresh-secret`,
         name: 'RoleRefreshSecret',
         class: 'knowledge',
+        // #470: an admin's unscoped search leaves out a PUBLIC memory they have no tie to; this one is not public.
+        visibility: 'ORGANIZATION',
       },
     });
     await db.node.create({

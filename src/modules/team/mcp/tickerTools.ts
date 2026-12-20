@@ -20,18 +20,25 @@ import { appKeyCaller } from '../../platform/lib/appKeyScopes/scopes.js';
 import { z } from 'zod';
 import { GraphQLError } from 'graphql';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
-import type { HadronMcpServer as McpServer } from '../../../composition/mcp/hadronMcpServer.js';
-import { offTeamTool } from '../../../composition/mcp/disabledTools.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { reasonEnum, tickerFieldResolvers } from '../api/graphql/schema/resolvers.ticker.js';
-import { agentTickerTemplateFieldResolvers } from '../api/graphql/schema/resolvers.agentTickerTemplate.js';
-import { renderTaskWarnings } from '../../proj/api/graphql/schema/resolvers.taskWarnings.js';
-import { type AuthContext, validateSessionBinding } from '../../auth/middleware/auth.js';
+import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
+import { offTeamTool } from '../../../shared/mcp/disabledTools.js';
+import { resolverView } from '../../../shared/mcp/resolverView.js';
+import { type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import { reasonEnum, tickerFieldResolvers, tickerMutations, tickerQueries } from '../api/graphql/schema/resolvers.ticker.js';
+import { agentTickerTemplateFieldResolvers, agentTickerTemplateMutations, agentTickerTemplateQueries } from '../api/graphql/schema/resolvers.agentTickerTemplate.js';
+import { agentTickerSubscriptionMutations, agentTickerSubscriptionQueries } from '../api/graphql/schema/resolvers.agentTickerSubscription.js';
+import { deliverySettingsMutations, deliverySettingsQueries } from '../api/graphql/schema/resolvers.deliverySettings.js';
+import { deliveryBatchMutations, deliveryBatchQueries } from '../api/graphql/schema/resolvers.deliveryBatch.js';
+import { wakeMutations, wakeQueries } from '../api/graphql/schema/resolvers.wake.js';
+import { renderTaskWarnings, type TaskWarningsContext } from '../../proj/api/graphql/schema/resolvers.taskWarnings.js';
+import { type AuthContext } from '../../auth/middleware/auth.js';
+import { validateSessionBinding } from '../../platform/lib/requestSessionBinding.js';
 import { runAsActor } from '../../../shared/lib/requestActor.js';
 import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
-import { isTrustedRefusal } from '../../../composition/api/graphql/formatError.js';
+import { isTrustedRefusal } from '../../core/api/graphql/formatError.js';
 import { refusalText } from '../../../shared/lib/refEcho.js';
+import { collapseLineBreaks } from '../../../shared/lib/collapseLineBreaks.js';
 
 type Row = Record<string, any>;
 /** Text of the subscribe/unsubscribe answer (#5899: names an opt-out). */
@@ -45,7 +52,9 @@ export const subscribeText = (verb: string, r: { subscription: Row | null; exclu
     : '');
 
 type Resolver<A, R> = (parent: unknown, args: A, ctx: Context) => Promise<R>;
-const Q = resolvers.Query as unknown as {
+// The team's own resolver maps: the same functions the composed GraphQL map serves (#6153, pinned in
+// src/composition/test/mcpToolsOwnResolvers6870.test.ts).
+const Q = resolverView<{
   appDeliverySettings: Resolver<{ appRef: string }, Row>;
   tickers: Resolver<{ appRef: string }, Row[]>;
   ticker: Resolver<{ ref: string }, Row | null>;
@@ -54,7 +63,7 @@ const Q = resolvers.Query as unknown as {
   agentTickerSubscriptions: Resolver<{ agentRef: string }, Row[]>;
   dueWakes: Resolver<{ appRef: string; workerRefs?: string[]; first?: number; after?: string; accepts?: string[] }, Row>;
   deliveryBatches: Resolver<{ appRef: string; workerRefs?: string[]; first?: number; after?: string }, Row>;
-};
+}>()(tickerQueries, agentTickerTemplateQueries, agentTickerSubscriptionQueries, deliverySettingsQueries, deliveryBatchQueries, wakeQueries);
 /**
  * #2169 (Uma's P3-5 on #2166): the notice line of a due wake, written for the agent that reads it. `interrupt` is the
  * platform's own flag, kept for clients, but nothing here sends an interrupt key (Holger's option A): the notice is text.
@@ -68,7 +77,7 @@ export function stopLine(stop: { level: string; notice: string }): string {
   return stop.notice === 'RESUME' ? `resume: ${stop.level} lifted` : `stop: ${stop.level} (${STOP_LINE_WHAT[stop.level] ?? 'see the stop signal'})`;
 }
 
-const M = resolvers.Mutation as unknown as {
+const M = resolverView<{
   addAgentTickerSubscription: Resolver<{ agentRef: string; name: string }, { changed: boolean; announcementFailed: boolean }>;
   removeAgentTickerSubscription: Resolver<{ agentRef: string; name: string }, { changed: boolean; announcementFailed: boolean }>;
   setAppDeliverySettings: Resolver<{ appRef: string; input: unknown }, Row>;
@@ -84,7 +93,7 @@ const M = resolvers.Mutation as unknown as {
   setWorkerWakeSettings: Resolver<{ workerRef: string; input: Row }, Row>;
   acknowledgeWakes: Resolver<{ proofs: string[] }, { acknowledged: number; unchanged: number }>;
   acknowledgeDeliveryBatches: Resolver<{ batchIds: string[]; through?: Array<{ channelRef: string; seq: number }> }, { acknowledged: number; unchanged: number }>;
-};
+}>()(tickerMutations, agentTickerTemplateMutations, agentTickerSubscriptionMutations, deliverySettingsMutations, deliveryBatchMutations, wakeMutations);
 const FT = tickerFieldResolvers.Ticker;
 const FW = tickerFieldResolvers.WorkerWakeSettings;
 
@@ -147,6 +156,7 @@ async function renderTicker(t: Row, ctx: Context): Promise<string> {
   return [
     `- ${t.name} · ${urn ?? t.id} · every ${t.cadenceSeconds}s · ${t.enabled ? 'enabled' : 'disabled'} · relevance ${t.relevance}· reasons ${(t.reasons as string[]).map((x) => x.toLowerCase().replace(/_/g, '-')).join('+')}`,
     `  code ${t.tickCode} · ${registerLoc ? 'register task loc ' + registerLoc : 'no register entry you can read'}`,
+    ...(t.eventReasons?.length ? [`  event reasons ${(t.eventReasons as string[]).join(', ')}${t.eventTag ? ` · tag ${t.eventTag}` : ''}${t.eventAssigneeRole ? ` · assignee role ${t.eventAssigneeRole}` : ''}`] : []),
     `  anchor ${iso(t.anchorAt)}${quiet ? ` · ${quiet}` : ''}${readable.length ? ` · ${readable.length} channel(s)` : ''}`,
     `  owner ${owner ? owner.name : 'unknown'} · subscribers: ${names.length ? names.join(', ') : 'none'}${subs.hasNextPage ? ' (more)' : ''}`,
   ].join('\n');
@@ -288,7 +298,7 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
       'and permanent. So is its tick code. A code without a readable register entry produces a warn-only ticker.code.unmapped after success. The cadence is in seconds, from the App\'s floor (120 by default) to 86400.',
     SHAPE_HADRON_TICKER_CREATE,
     async ({ session, appRef, ...input }) =>
-      write('hadron_ticker_create', session, async (ctx) => {
+      write('hadron_ticker_create', session, async (ctx: TaskWarningsContext) => {
         const t = await M.createTicker({}, { appRef, input: mcpTickerInput(input) }, ctx);
         return `Created.\n\n${await renderTicker(t, ctx)}${renderTaskWarnings(ctx.taskWarnings)}`;
       }),
@@ -392,11 +402,11 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
         for (const w of page.wakes) {
           const why = [w.tickText, ...(w.reasons as Row[])
             .filter(r => r.kind !== 'TICK' || !w.tickText)
-            .map((r) => (r.kind === 'TICK' ? `tick ${r.ticker?.name ?? ''}${r.tickDueAt ? ` tickDueAt ${iso(r.tickDueAt)}` : ''}` : r.kind === 'STOP' ? stopLine(r.stop) : r.kind === 'TASK' ? `task ${r.task.handle} ${JSON.stringify(r.task.title)} (${r.task.ref})` : 'mention'))].filter(Boolean)
+            .map((r) => (r.kind === 'TICK' ? `tick ${r.ticker?.name ?? ''}${r.tickDueAt ? ` tickDueAt ${iso(r.tickDueAt)}` : ''}` : r.kind === 'STOP' ? stopLine(r.stop) : r.kind === 'TASK' ? `task ${r.task.handle} ${JSON.stringify(r.task.title)}${r.task.eventType ? ` event ${r.task.eventType}` : ''} (${r.task.ref})` : 'mention'))].filter(Boolean)
             .join(' + ');
           const tickTimes = w.tickText ? (w.reasons as Row[]).filter(r => r.kind === 'TICK' && r.tickDueAt)
             .map(r => `tick ${r.ticker?.name ?? ''} tickDueAt ${iso(r.tickDueAt)}`).join(' · ') : '';
-          const ch = (w.channels as Row[]).map((c) => `${c.channel.name} ${c.fromSeq}-${c.throughSeq}`).join(', ');
+          const ch = (w.channels as Row[]).map((c) => `${collapseLineBreaks(c.channel.name)} ${c.fromSeq}-${c.throughSeq}`).join(', ');
           lines.push(
             `- ${w.worker.name}: ${why} · ${w.unread} unread (${w.unreadMentions} mention${w.unreadMentions === 1 ? '' : 's'}) · ${ch}` +
               `${w.availability ? ` · ${w.availability.state}${w.availability.reason ? ` (${w.availability.reason})` : ''}` : ''}${tickTimes ? '\n  ' + tickTimes : ''}\n  anchor ${iso(w.anchorAt)} · deliverAfter ${iso(w.deliverAfter)} · busyDeadline ${iso(w.busyDeadline)}\n  proof: ${w.proof}`,
@@ -568,6 +578,7 @@ const SHAPE_HADRON_DELIVERY_SETTINGS_SET = {
     failedChecksToOverdue: z.number().nullable().optional().describe('#2138: whole number 1..100; OVERDUE after this many missed periods + 5 minutes.'),
     darkAlarmWindowSeconds: z.number().nullable().optional().describe('#2755: whole seconds 300..86400, default 1800; a due wake unacknowledged this long raises the dark-worker alarm. Independent of stuckWindowSeconds.'),
     hostAlarmWindowSeconds: z.number().nullable().optional().describe('#5735: whole seconds 300..86400, default 600; a host with a due wake waiting this long that acknowledged no delivery in that time raises the host-delivery alarm.'),
+    wakeCeilingAlarmSeconds: z.number().nullable().optional().describe('#5900: whole seconds 600..86400, default 3600; a worker held by the wake-rate ceiling in every window this long raises the wake-ceiling alarm.'),
   }).passthrough().describe('Atomic patch. Unknown fields are refused by the shared resolver, never silently removed.'),
   session: SESSION_WRITE,
 };
@@ -584,6 +595,9 @@ const SHAPE_HADRON_TICKER_CREATE = {
   relevance: z.enum(['ALL', 'MENTIONS']).optional().describe('Default ALL.'),
   reasons: z.array(z.enum(['read-team-channel', 'every-tick', 'live-check'])).optional().describe('Why it fires (cor:agt:080:10). Default [read-team-channel]: only when there is relevant unread. every-tick fires on every tick; live-check fires when the worker has not checked its team channel within the cadence, whatever is unread, and never for a worker not expected to check; the floor, daily budget, pause and dormancy still apply. Never empty.'),
   alarmReasons: z.array(z.string()).optional().describe('#5794: alarm kinds that wake a subscribed worker once per raised alarm, each alarm:<event-type> (alarm:stall.not-started, alarm:alarm.lead-cadence, alarm:alarm.post-limit, ...; not team.dark). Same resolver and rules as GraphQL alarmReasons: absent keeps the current ones, [] removes them; with reasons the set is never empty.'),
+  eventReasons: z.array(z.string()).optional().describe('#6311: task and assignment event codes that wake every subscribed worker once per event, each task:<type> or assignment:<type> (task:finished, task:edited, task:waiting.set, assignment:matched, ...; every task event type and the two assignment types, nothing else). Same resolver and rules as GraphQL eventReasons: absent keeps the current ones, [] removes them. A ticker may carry event codes alone. The nudge names the task and the event type, never the event text, and only to a caller who may read the App\'s tasks.'),
+  eventTag: z.string().optional().describe('#6311: with eventReasons, only a task carrying this tag wakes (exact, 1 to 64 characters).'),
+  eventAssigneeRole: z.string().optional().describe('#6311: with eventReasons, only a task whose current assignee holds this role wakes (case-insensitive, 1 to 64 characters).'),
   enabled: z.boolean().optional().describe('Default true.'),
   session: SESSION_WRITE,
 };
@@ -600,6 +614,11 @@ const SHAPE_HADRON_TICKER_UPDATE = {
   relevance: z.enum(['ALL', 'MENTIONS']).optional(),
   reasons: z.array(z.enum(['read-team-channel', 'every-tick', 'live-check'])).optional(),
   alarmReasons: z.array(z.string()).optional().describe('#5794: alarm kinds that wake a subscribed worker once per raised alarm, each alarm:<event-type> (alarm:stall.not-started, alarm:alarm.lead-cadence, alarm:alarm.post-limit, ...; not team.dark). Same resolver and rules as GraphQL alarmReasons: absent keeps the current ones, [] removes them; with reasons the set is never empty.'),
+  eventReasons: z.array(z.string()).optional().describe('#6311: task and assignment event codes that wake every subscribed worker once per event, each task:<type> or assignment:<type> (task:finished, task:edited, task:waiting.set, assignment:matched, ...; every task event type and the two assignment types, nothing else). Same resolver and rules as GraphQL eventReasons: absent keeps the current ones, [] removes them. A ticker may carry event codes alone. The nudge names the task and the event type, never the event text, and only to a caller who may read the App\'s tasks.'),
+  eventTag: z.string().optional().describe('#6311: with eventReasons, only a task carrying this tag wakes (exact, 1 to 64 characters).'),
+  eventAssigneeRole: z.string().optional().describe('#6311: with eventReasons, only a task whose current assignee holds this role wakes (case-insensitive, 1 to 64 characters).'),
+  clearEventTag: z.boolean().optional().describe('#6311: remove the tag limit.'),
+  clearEventAssigneeRole: z.boolean().optional().describe('#6311: remove the role limit.'),
   enabled: z.boolean().optional(),
   session: SESSION_WRITE,
 };

@@ -1,16 +1,8 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-
-// Prevent git writes
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -733,7 +725,8 @@ describe('memory list filtering', () => {
       { ref: orgA.id },
       adminCtx(),
     );
-    const urns = org?.memories.map((m: { id: string }) => m.id) ?? [];
+    // #6153: the door preloads only the members; the memories come from the field's own resolver, as for a client.
+    const urns = (await resolvers.Organization.memories(org!, {}, adminCtx())).map((m: { id: string }) => m.id);
     expect(urns).toContain(knowledge.id);
     expect(urns).not.toContain(sys.id);
   });

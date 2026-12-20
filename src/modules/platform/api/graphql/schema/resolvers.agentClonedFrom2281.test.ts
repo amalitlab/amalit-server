@@ -4,15 +4,12 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey, createDbAppAgent } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { PrismaClient } from '../../../../../generated/prisma/index.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const A = resolvers.Agent as any;
 const M = resolvers.Mutation as any;

@@ -1,12 +1,11 @@
 /** #2734: every remaining node-write door uses the live App manager audience. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 const M = resolvers.Mutation as any;
 const context = (userId: string): Context => ({ db, userId, roles: [], clientId: `user:${userId}` });
 beforeEach(async () => { await cleanDb(db); });

@@ -24,6 +24,7 @@ import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { logAssetEvent } from '../../lib/asset/audit.js';
 import { resolveMemoryRef } from '../../lib/entityRef/memoryRef.js';
 import { AssetUploadError } from './beginAssetUpload.js';
+import { assetOrderBy, type AssetSortInput } from '../../lib/asset/assetSort.js';
 
 const DEFAULT_COUNT = 20;
 const MAX_COUNT = 100;
@@ -40,6 +41,8 @@ export interface ListMemoryAssetsInput {
    * in the memory).
    */
   mine?: boolean;
+  /** #603: the order; left out, null or empty keeps newest first. */
+  sort?: AssetSortInput[] | null;
 }
 
 export interface ListMemoryAssetsCaller extends AuthContext {
@@ -59,6 +62,8 @@ export async function listMemoryAssets(
 ): Promise<ListMemoryAssetsResult> {
   const skip = Math.max(0, input.skip ?? 0);
   const count = Math.min(MAX_COUNT, Math.max(1, input.count ?? DEFAULT_COUNT));
+  // #603: a bad sort is refused before anything is read.
+  const orderBy = assetOrderBy(input.sort, { uploadedAt: 'desc' });
 
   // 007-entity-id-or-urn: input.memoryId may be a raw ID, a bare URN,
   // or a prefixed URN. Resolve to a definite ID first so all
@@ -92,7 +97,7 @@ export async function listMemoryAssets(
     db.asset.count({ where }),
     db.asset.findMany({
       where,
-      orderBy: { uploadedAt: 'desc' },
+      orderBy,
       skip,
       take: count,
     }),

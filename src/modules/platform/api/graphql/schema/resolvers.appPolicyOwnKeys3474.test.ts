@@ -5,7 +5,7 @@
  *
  * Bodies go over real HTTP as JSON text: an own `__proto__` key doesn't exist in a JS object literal.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -13,9 +13,7 @@ import { signJwt } from '../../../../auth/auth/jwt.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../shared/test/startServerFixture.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
 const MESSAGE = 'policy must be { allow: string[] } or null.';
 const SENTINEL = 'sentinel3474';

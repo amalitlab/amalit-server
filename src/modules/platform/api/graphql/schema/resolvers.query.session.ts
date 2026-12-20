@@ -1,13 +1,13 @@
 // sessionQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
-import { countListOrOne } from '../../../../team/lib/hostOperations/hostKey.js';
+import { countListOrOne } from '../../../../core/lib/keyCallUse.js';
 import {
   assertFullyQualifiedUrn,
   hasSchemePrefix,
 } from '../../../../../shared/lib/urn.js';
 import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
-import { MemoryNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
+import { MemoryNotFoundError } from '../../../../core/lib/asset/gate.js';
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
-import { isAppKeyPrincipal, projectUsageRowsFor } from '../../../../analytics/api/graphql/schema/resolvers.usageProjection.js';
+import { isAppKeyPrincipal, projectUsageRowsFor } from '../../../../core/api/graphql/schema/resolvers.usageProjection.js';
 import { isAppKeyManager } from './appKeyManagement.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
@@ -18,6 +18,7 @@ import { oauthSurfaceRefusal } from '../../../../auth/middleware/auth.js';
 import { CONNECTION_FLOW_TTL_MS } from '../../../integrations/mailboxConnect.js';
 import { z } from 'zod';
 import { Prisma } from '../../../../../generated/prisma/index.js';
+import { normalizeSort, prismaSortOrder, type SortInput } from '../../../../../shared/lib/listSort.js';
 import {
   type ToolCalendarEvent,
   type ToolCalendarInfo,
@@ -34,10 +35,8 @@ import {
   pageEnvelope,
   getAccessibleMemoryIds,
   recordedKeyRead,
-  mapToolDriveFile,
-  runOwnedEmailOperation,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { listOrgExchangeConnections, orgExchangeConnectionScope, mapToolCalendarEvent } from './resolvers.helpers.connection.js';
+import { listOrgExchangeConnections, orgExchangeConnectionScope, mapToolCalendarEvent, mapToolDriveFile, runOwnedEmailOperation } from './resolvers.helpers.connection.js';
 import { sessionScopeFilter, SESSION_INCLUDE } from './resolvers.helpers.session.js';
 import { resolveWorkerRef } from '../../../lib/entityRef/workerRef.js';
 
@@ -122,7 +121,7 @@ async function admitUsageKeyFilter(ctx: Context, ref: string): Promise<{ id: str
     if (ctx.appKeyId === key.id) return { id: key.id, self: true };
     throw unknownKey();
   }
-  if (!(await isAppKeyManager(ctx, key.app))) throw unknownKey();
+  if (!(await isAppKeyManager(ctx, key.app, 'manage'))) throw unknownKey();
   return { id: key.id, self: false };
 }
 
@@ -332,17 +331,37 @@ async function usageEventsWhere(
   };
 }
 
+/** #603: `sessions` sorts by these, each with its column and whether the column can be NULL. */
+const SESSION_SORT_COLUMNS = {
+  startedAt: { column: 'startedAt', nullable: false },
+  endedAt: { column: 'endedAt', nullable: true },
+  type: { column: 'type', nullable: false },
+  turnCount: { column: 'turnCount', nullable: true },
+  errorCount: { column: 'errorCount', nullable: true },
+} as const;
+type SessionSortField = keyof typeof SESSION_SORT_COLUMNS;
+
+/** #603: `usageEvents` sorts by these three, the ones every reader sees on every row (the volume fields, cor:acl:090:01). */
+const USAGE_EVENT_SORT_COLUMNS = {
+  createdAt: { column: 'createdAt', nullable: false },
+  type: { column: 'type', nullable: false },
+  model: { column: 'model', nullable: true },
+} as const;
+type UsageEventSortField = keyof typeof USAGE_EVENT_SORT_COLUMNS;
+
 export const sessionQueries = {
     sessions: recordedKeyRead(async (
       _: unknown,
-      { type, repo, customerId, workerRef, limit, offset }: { type?: string; repo?: string; customerId?: string; workerRef?: string; limit?: number; offset?: number },
+      { type, repo, customerId, workerRef, limit, offset, sort }: { type?: string; repo?: string; customerId?: string; workerRef?: string; limit?: number; offset?: number; sort?: SortInput<SessionSortField>[] | null },
       ctx: Context,
     ) => {
+      // #603: a bad sort is refused before anything is read; the read gate (`sessionsWhere`) is unchanged and shared.
+      const keys = normalizeSort(sort, Object.keys(SESSION_SORT_COLUMNS) as SessionSortField[]);
       const where = await sessionsWhere(ctx, { type, repo, customerId, workerRef });
       if (!where) return [];
       return ctx.db.session.findMany({
         where,
-        orderBy: { startedAt: 'desc' },
+        orderBy: keys ? prismaSortOrder(keys, SESSION_SORT_COLUMNS) as Prisma.SessionOrderByWithRelationInput[] : { startedAt: 'desc' },
         take: limit ?? 20,
         skip: offset ?? 0,
         include: SESSION_INCLUDE,
@@ -375,16 +394,18 @@ export const sessionQueries = {
 
     usageEvents: recordedKeyRead(async (
       _: unknown,
-      args: { type?: string; memoryRef?: string; nodeRef?: string; loc?: string; since?: string | null; until?: string | null; appKey?: string | null; limit?: number; offset?: number },
+      args: { type?: string; memoryRef?: string; nodeRef?: string; loc?: string; since?: string | null; until?: string | null; appKey?: string | null; limit?: number; offset?: number; sort?: SortInput<UsageEventSortField>[] | null },
       ctx: Context,
     ) => {
+      // #603: a bad sort is refused before anything is read; the read gate (`usageEventsWhere`) is unchanged and shared.
+      const keys = normalizeSort(args.sort, Object.keys(USAGE_EVENT_SORT_COLUMNS) as UsageEventSortField[]);
       const where = await usageEventsWhere(ctx, args);
       // #2817 (cor:api:120:04): the same size bounds as usageEventsPage — default 20, at most 200, a
       // negative limit or offset is 0 — so the legacy list can never return an unbounded number of rows.
       const { take, skip } = pageArgs(args);
       return projectUsageRowsFor(ctx, await ctx.db.usageEvent.findMany({
         where,
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        orderBy: keys ? prismaSortOrder(keys, USAGE_EVENT_SORT_COLUMNS) as Prisma.UsageEventOrderByWithRelationInput[] : [{ createdAt: 'desc' }, { id: 'desc' }],
         take,
         skip,
       }));

@@ -15,7 +15,7 @@
  */
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import { lockAppInstallationsFenced, resolveAppInstallation } from '../appInstallations.js';
-import { removeRegisterRowsForUninstall } from '../../../team/lib/registerInstall.js';
+import { removeRegisterRowsForUninstall } from '../registerInstall.js';
 import { endAgentGrantsAtApps, type AgentDepartureReason } from './departure.js';
 
 export interface AppAgentPair { appId: string; agentId: string }

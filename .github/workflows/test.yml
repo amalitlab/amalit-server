@@ -5,7 +5,7 @@ name: Unit Tests
 # none of these jobs, and marking it ready (ready_for_review) starts a run.
 # There is no run on a push to main. After a merge through the merge queue, the
 # queue's run is on the same commit; a direct push to main (a ruleset bypass
-# actor) gets no run at all (CLAUDE.md, Merge notes). The
+# actor) gets no run at all (AGENTS.md, Merge notes). The
 # parent issue (#148) was filed because the suite drifted to 67
 # failures across 12 files over four spec-025 PRs without anyone
 # noticing — nothing in CI was treating unit-test failures as
@@ -26,7 +26,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
 
-# A queue entry (merge_group) has no PR number, so it gets its own group and is never cancelled; see CLAUDE.md, Merge notes (#4819).
+# A queue entry (merge_group) has no PR number, so it gets its own group and is never cancelled; see AGENTS.md, Merge notes (#4819).
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -72,6 +72,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
         if: github.event_name == 'pull_request'
       - id: scope
+        env:
+          # #6684: the `vitest list --changed` child (scripts/ci/unit-test-scope.mjs, inherits this env) walks the
+          # dependency graph and runs out of Node's default heap (about 2 GB on the private mirror's runners,
+          # hadron-server-private run 49516630709: V8 OOM before any test ran). Measured 2026-12-15 at 1146d61c1e
+          # (`vitest list --filesOnly --changed HEAD~1 --json`): 4096 MB passes (87 s), 2048 MB and 1536 MB
+          # fail with heap out of memory. Same class as #5685 (tsc.yml, scripts/ step).
+          NODE_OPTIONS: --max-old-space-size=4096
         run: node scripts/ci/unit-test-scope.mjs "${{ github.event_name }}"
       - uses: actions/upload-artifact@v4
         if: steps.scope.outputs.mode == 'related'

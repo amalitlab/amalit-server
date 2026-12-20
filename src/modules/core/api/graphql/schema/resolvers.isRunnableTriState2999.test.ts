@@ -8,16 +8,13 @@
  * Paths: edges, findNodes filter-only list, appNodes, and ranked retrieval
  * (findNodes with a query, in keyword and hybrid modes).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { postgresRetrievalProvider as provider } from '../../../lib/retrieval/postgres.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const admin = (): Context => ({ db, roles: ['ADMIN'], userId: 'admin-tristate' });
 const Q = resolvers.Query as any;

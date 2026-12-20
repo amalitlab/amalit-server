@@ -4,8 +4,10 @@
  * The role alone selects nothing: a node in the boot-prompt family is
  * manager-approved only where it is PLACED, in an Agent's system memory or an
  * App's install memory. There the approver is whoever manages that Agent or
- * App (the shared {@link managesAgent} / {@link managesApp}, so this cannot
- * drift from S8's pointers or S9's compile), acting as themselves. Elsewhere
+ * App (the shared {@link managesAgentDefinition} / {@link managesApp}, so this cannot
+ * drift from S8's pointers or S9's compile), acting as themselves. #6715: a
+ * platform admin, by that role, approves no Agent's boot prompt, since they may
+ * not read it (cor:dmo:050:13). Elsewhere
  * the role is plain and approval stays the ordinary writer's: no Agent or App
  * manager is resolved for an arbitrary memory.
  *
@@ -16,13 +18,13 @@
  *
  * The decision depends on the memory and the caller, not the node, so it is
  * taken once per call and applied to each LOCKED row by role
- * (`approveNodeInTransaction`), so a role changed after the check is still
+ * (`nodeApprovalJudges`, which `approveNodeInTransaction` asks), so a role changed after the check is still
  * judged.
  */
 
 import type { PrismaClient } from '../../../generated/prisma/index.js';
-import { isInstallMemoryRow } from './auth/installMemory.js';
-import { managesAgent, managesApp } from './auth/appManagement.js';
+import { isInstallMemoryRow } from '../../core/lib/auth/installMemoryRow.js';
+import { managesAgentDefinition, managesApp } from './auth/appManagement.js';
 import { isRunPrincipal } from '../../auth/lib/auth/runPrincipal.js';
 import { boundWorkerId } from '../../../shared/lib/boundWorker.js';
 
@@ -46,10 +48,9 @@ export type BootPromptApprovalCaller = {
  * prompt is managed by: the App for an install memory, the Agent for its own system
  * memory, null anywhere else (no Agent or App manager is resolved for an arbitrary
  * memory). Carries the ownership columns the shared manager gates branch on, so the
- * approval gate below, the signature stamp's manager grade and the counting fence
- * all resolve the owner ONE way — the stamp's judged owner can never drift from the
- * placement rule the approval leg and the serve already apply. Read-only; pass a
- * transaction client to decide under the caller's own locks.
+ * approval gate below resolves the owner the one way the placement rule says.
+ * (#6153: signing no longer asks it; a signature is the same writer's fact for every
+ * node.) Read-only; pass a transaction client to decide under the caller's own locks.
  */
 export type BootPromptOwnerRef =
   | { kind: 'AGENT'; id: string; organizationId: string | null; ownerUserId: string | null }
@@ -92,7 +93,7 @@ export async function bootPromptApprovalGate(
 ): Promise<BootPromptApprovalGate> {
   const owner = await bootPromptOwnerOfMemory(ctx.db, memoryId);
   if (!owner) return { placed: false };
-  const manages = owner.kind === 'APP' ? () => managesApp(ctx, owner) : () => managesAgent(ctx, owner);
+  const manages = owner.kind === 'APP' ? () => managesApp(ctx, owner, 'content') : () => managesAgentDefinition(ctx, owner);
   if (boundWorkerId()) return { placed: true, refusal: 'BOOT_PROMPT_WORKER_SESSION_REFUSED' };
   if (isRunPrincipal(ctx)) return { placed: true, refusal: 'BOOT_PROMPT_APPROVAL_FORBIDDEN' };
   return { placed: true, refusal: (await manages()) ? null : 'BOOT_PROMPT_APPROVAL_FORBIDDEN' };

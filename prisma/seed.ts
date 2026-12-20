@@ -174,7 +174,6 @@ async function main() {
       description: 'Family meal planner agent (fixture)',
       systemMemoryId: mealplanSystemMemory.id,
       visibility: 'PUBLIC',
-      memoryProvisioning: { appMemory: 'shared' },
       installationPolicy: {
         maxMembers: 'unlimited',
         memberRoles: ['owner', 'cook', 'eater'],
@@ -212,15 +211,13 @@ async function main() {
       description: 'Mentee mentor-chat agent (fixture)',
       systemMemoryId: junoSystemMemory.id,
       visibility: 'PUBLIC',
-      // Per-user app memory — each mentee has private chat history per install.
-      memoryProvisioning: { appMemory: 'user' },
       installationPolicy: {
         maxMembers: 2,
         memberRoles: ['principal', 'guide'],
       },
     },
   });
-  console.log(`  Created Juno agent (maxMembers=2, appMemory=user)`);
+  console.log(`  Created Juno agent (maxMembers=2)`);
 
   // ── AI service configs (spec 036) ─────────────────────────────────────
   // Demo the resolution walk without further setup: an org-level 'default'
@@ -428,8 +425,8 @@ async function main() {
   // **TEST_PORT** is a fixture-time port for integration tests'
   // mock callback servers (NOT the dev server's PORT, which is a
   // separate concept — the dev server doesn't host this callback;
-  // Phase 2 tests spin up their own). Documented in CLAUDE.md
-  // under "Common environment variables".
+  // Phase 2 tests spin up their own). Documented in
+  // docs/engineering/environment-variables.md.
   //
   // Upsert is keyed on clientId so re-running the seed is idempotent.
   // The `update` block mirrors `create`'s values + clears any soft-

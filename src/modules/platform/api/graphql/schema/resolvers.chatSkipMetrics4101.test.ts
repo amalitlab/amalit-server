@@ -1,12 +1,11 @@
 /** #4101: direct/person mutation callers take the same optional diagnostic path. */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppAgent, createDbAppWithKey } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { deriveEdgeLoc } from '../../../../core/lib/edgeLoc.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 let context: Context, agentId: string, appId: string;
 beforeEach(async () => {
   await cleanDb(db);

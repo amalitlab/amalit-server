@@ -2,11 +2,14 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../platform/lib/workerSignature.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import { type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import { agentMutations } from '../../platform/api/graphql/schema/resolvers.mutation.agent.js';
+import { tickerMutations } from '../api/graphql/schema/resolvers.ticker.js';
 
 export const tickNow2733 = new Date('2026-10-30T02:00:00.000Z');
 export const tickTaskLoc2733 = 'tasks:on-tick';
-const M = resolvers.Mutation as any;
+// The owning modules' maps: the same functions the composed GraphQL map serves (#6153).
+const M = { ...agentMutations, ...tickerMutations } as any;
 
 /** Synthetic, real-Postgres topology: one Team Agent, two roles and a base, no platform-admin principal. */
 export async function tickFixture2733() {

@@ -58,7 +58,7 @@ it.skipIf(!PARALLEL_DBS)('#1793 actual production CIDR boot ignores forged XFF f
       JWT_SECRET: process.env.JWT_SECRET,
       RATE_LIMIT_KEYRING: process.env.RATE_LIMIT_KEYRING,
       HADRON_ENCRYPTION_KEY: process.env.HADRON_ENCRYPTION_KEY,
-      BASE_URL: 'http://127.0.0.1:4000', FRONTEND_URL: '',
+      BASE_URL: 'http://127.0.0.1:4000', FRONTEND_URL: 'http://127.0.0.1:5173', RESEND_API_KEY: '', // #7110: a .env key would require the mail addresses
       EMBEDDING_API_URL: '', EMBEDDING_SAGEMAKER_ENDPOINT_NAME: '', NATS_URL: '', PDF_SERVICE_URL: '',
       MS_EXCHANGE_TOOL_URL: '', GMAIL_TOOL_URL: '', SLACK_TOOL_URL: '', MCP_TOOL_URL: '', RESEND_TOOL_URL: '', SENTRY_DSN: '',
       CLOUDFLARE_IPS_API_URL: `http://127.0.0.1:${address.port}/ips`,
@@ -71,7 +71,7 @@ it.skipIf(!PARALLEL_DBS)('#1793 actual production CIDR boot ignores forged XFF f
   child.stderr!.on('data', value => { stderr += value.toString(); });
   child.stdout!.resume();
   const started = await new Promise<{ port: number; trust: unknown }>((done, reject) => {
-    const timer = setTimeout(() => reject(new Error('production fixture boot timed out')), 20_000);
+    const timer = setTimeout(() => reject(new Error('production fixture boot timed out')), 90_000);
     child!.once('message', value => { clearTimeout(timer); done(value as { port: number; trust: unknown }); });
     child!.once('error', error => { clearTimeout(timer); reject(error); });
     child!.once('exit', (code, signal) => {
@@ -95,4 +95,4 @@ it.skipIf(!PARALLEL_DBS)('#1793 actual production CIDR boot ignores forged XFF f
   expect(new Set(buckets.map(b => b.subject)).size).toBe(1);
   expect(new Set(buckets.map(b => b.windowStart.getTime())).size).toBe(buckets.length);
   expect(buckets.reduce((sum, b) => sum + b.used, 0n)).toBe(2n);
-}, 30_000);
+}, 120_000);

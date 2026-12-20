@@ -1,25 +1,28 @@
+import { moduleManifests } from '../../../modules.js';
+import type { TaskUsedRecord } from '../../../../shared/lib/taskUsedScope.js';
 import { projectAuthContext } from '../../../../modules/auth/lib/auth/principalProjection.js';
 import { AppDeletePreviewCapacityError, previewAppDeleteAuthority, requireAppDeleteAccess } from '../../../../modules/platform/api/graphql/schema/appDeleteAccess.js';
 import { isUndeletableSystemMemory, requireMemoryDeleteAccess } from '../../../../modules/core/api/graphql/schema/resolvers.memoryDeleteAccess.js';
 import { isReadOnlyImpersonation } from '../../../../modules/auth/api/graphql/impersonationReadOnlyPlugin.js';
 import { isAuthorizationDenial } from '../../../../modules/auth/lib/auth/isAuthorizationDenial.js';
 import { judgeAppLinks } from '../../../../modules/platform/lib/appMemoryLinks.js';
+import { memoryAppLinksPage } from '../../../../modules/platform/api/graphql/schema/resolvers.memoryAppLinks.js';
 import { readableSupersedingSessionId } from '../../../../modules/platform/lib/sessionSuperseded.js';
+import { issuedCredentialOf } from '../../../../modules/platform/lib/workerSessionCredential.js';
 import { isNewInstallPayload } from '../../../../modules/platform/api/graphql/schema/installationPayload.js';
 import { listAppInstallations, appInstallationWhere } from '../../../../modules/platform/lib/appInstallations.js';
-import { liveTxContext, liveReadSnapshotContext } from '../../../../modules/auth/api/graphql/schema/authorizedTx.js';
 import { newestCorrectedCost, runCorrectionDelta } from '../../../../modules/billing/lib/metering/costCorrectionReads.js';
-import { batchReadEdges, batchInheritedEndpoint } from '../../../../modules/core/api/graphql/schema/resolvers.nodeBatchEdges.js';
+import { batchReadEdges, batchInheritedEndpoint, edgeAdmittedMemories } from '../../../../modules/core/api/graphql/schema/resolvers.nodeBatchEdges.js';
 import { authorizedTriggerLabel } from '../../../../modules/platform/api/graphql/schema/resolvers.appRun.js';
 import { plainRunFailure } from '../../../../modules/platform/lib/automation/plainReason.js';
-import { loadOfferedMemberRoles } from '../../../../modules/platform/lib/memberRoles.js';
-import { withReconciledNodeRead } from '../../../../modules/core/lib/includes/reconciledNodeRead.js';
+import { offeredRolesOf } from '../../../../modules/platform/lib/memberRoles.js';
+import { reconciledNodeForParent, resolveNodeRevision } from '../../../../modules/core/api/graphql/schema/resolvers.nodeRevision.js';
 import { resolveNodeContent } from '../../../../modules/core/lib/includes/resolveNodeContent.js';
 import { lintWarningPage, lintWarningPageForNodeId } from '../../../../modules/platform/lib/bootPromptLint.js';
 import { lintSpec } from '../../../../modules/specs/lib/specLint.js';
-import { sharedOrganizations } from '../../../../modules/auth/api/graphql/schema/sharedOrganizations.js';
 import { projectGovernedKind } from '../../../../modules/core/lib/edgeGovernedKind.js';
 import { revisionApprovalOf } from '../../../../modules/core/lib/nodeApproval.js';
+import { databaseNow, liveShareWhere } from '../../../../modules/core/lib/memoryShareEnd.js';
 import { isAppKeyInventoryReader } from '../../../../modules/platform/api/graphql/schema/appKeyManagement.js';
 import { servedPromptOwnerFields, servedPromptTypeResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.servedPrompt.js';
 import { isRunPrincipal } from '../../../../modules/auth/lib/auth/runPrincipal.js';
@@ -38,40 +41,30 @@ import { isLifecycleActive } from '@hadron-memory/access-control';
 import { GraphQLError, type GraphQLResolveInfo, type SelectionSetNode } from 'graphql';
 import {
   getPrimaryAgent,
-  isAgentInstalledAndLicensed,
   isGrantedAgentMemoryRole,
 } from '../../../../modules/platform/lib/appAgent.js';
 import {
-  emitNodeUrnV2,
   emitEdgeUrnV2,
   emitAssetUrnV2,
   emitEventCodeUrnV2,
   registerEntryCode,
   emitInstalledAgentUrnV2,
   bestEffortFlatNodeUrn,
-} from '../../../../modules/core/lib/urnEmit.js';
+} from '../../../../shared/lib/urnEmit.js';
 import { portalUrlForUrn } from '../../../../shared/lib/portalUrl.js';
-import { emitEntityUrnV2 } from '../../../../modules/core/lib/urnEmit.js';
+import { emitEntityUrnV2 } from '../../../../shared/lib/urnEmit.js';
 import { composeAiConfigUrn, type AiConfigUrnOwner } from '../../../../modules/platform/lib/entityRef/aiConfigRef.js';
 import { loadAiConfigOwners, aiConfigOwnerKey, type AiConfigOwnerInfo, type AiConfigOwnerRef } from '../../../../modules/platform/lib/aiConfigOwner.js';
-import { currentHadronServerId } from '../../../../shared/lib/hadronServer.js';
-import { servedEndpointInEffect, type InheritedFrom } from '../../../../modules/platform/lib/effectiveSystemMemory.js';
-import { nodeContentValidationState } from '../../../../modules/core/lib/nodeContentValidation.js';
+import { servedEndpointInEffect } from '../../../../modules/platform/lib/effectiveSystemMemory.js';
+import type { InheritedFrom } from '../../../../modules/core/lib/inheritedFrom.js';
 // Spec 049 Phase 3b — AppRun.scope: the mint snapshot as the caller may read it.
 import { parseRunScopeSnapshot, resolveRunScope, scopeInfoOf } from '../../../../modules/core/lib/scopes.js';
-import { parseRunRegisterSnapshot, resolveRegister, snapshotRowsAsEntries, toGqlRegisterRows } from '../../../../modules/team/lib/resolveRegister.js';
-import { userUrn } from '../../../../modules/auth/lib/userHandle.js';
+import { parseRunRegisterSnapshot, resolveRegister, snapshotRowsAsEntries, toGqlRegisterRows } from '../../../../modules/platform/lib/resolveRegister.js';
 import { composeNodeRevUrn } from '../../../../modules/core/lib/entityRef/nodeRevRef.js';
 import {
-  RECONCILE_EDITOR_INFO,
-  revisionStateMatches,
   type SnapshotSourceNode,
 } from '../../../../modules/core/lib/nodeRevisionSnapshot.js';
-import { clearNodeAuthorship } from '../../../../modules/core/lib/nodeAuthorship.js';
-import { decryptNodeFieldsWithKey } from '../../../../modules/core/lib/nodeCrypto.js';
-import { sessionKeyCache } from '../../../../modules/core/lib/sessionKeyCache.js';
 import { composeAppRunUrn } from '../../../../modules/platform/lib/entityRef/appRunRef.js';
-import { isId } from '../../../../shared/lib/entityRef/shape.js';
 import { resolveNodeRef } from '../../../../modules/core/lib/entityRef/nodeRef.js';
 import { canReadMemory } from '../../../../modules/core/mcp/access-control.js';
 import { resendSenderDomainVerified } from '../../../../modules/platform/lib/resendSenders.js';
@@ -79,9 +72,8 @@ import { publicAssetUrl, isPublicHotlinkEnabled } from '../../../../modules/core
 import { canManageAssetPublicLink, PUBLIC_LINK_MEMORY_SELECT } from '../../../../modules/core/lib/asset/publicLink.js';
 import {
   canSeeUserPersonalFields,
-  canSeeOrgMemberRole,
 } from '../../../../modules/auth/lib/auth/userVisibility.js';
-import { Prisma, type AgentVisibility, type NodeContentValidationAuthorCheck, type NodeContentValidationOutcome } from '../../../../generated/prisma/index.js';
+import { Prisma, type AgentVisibility } from '../../../../generated/prisma/index.js';
 import {
   deserializeTags,
   deserializeJson,
@@ -97,11 +89,9 @@ import {
   requireOrgRole,
   requireOwnerOrOrgRole,
   isPlatformAdmin,
-  requireAgentAccess,
   isOrgMemberOrAdmin,
   requireAppRead,
   canReadApp,
-  type AppAdmission,
   liveOrgAppWhere,
   APP_OWNER_MEMBER_ROLE,
   safeCanonicalUrn,
@@ -113,9 +103,6 @@ import {
   holdsContentReadIndependently,
   canWriteMemoryRecord,
   CONTENT_RAW_DEFAULT,
-  PAGE_ARGS_DEFAULT,
-  pageArgs,
-  pageEnvelope,
 } from '../../../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import {
   loadAppUrn,
@@ -135,19 +122,25 @@ import {
 import { defaultAiConfigOf } from '../../../../modules/platform/api/graphql/schema/resolvers.helpers.aiConfig.js';
 import { listOrgExchangeConnections } from '../../../../modules/platform/api/graphql/schema/resolvers.helpers.connection.js';
 import { sessionScopeFilter } from '../../../../modules/platform/api/graphql/schema/resolvers.helpers.session.js';
+import { directReadableAgentFilter, readableNestedAgent, type NestedAgentRow } from '../../../../modules/platform/api/graphql/schema/resolvers.helpers.nestedAgent.js';
 import { loadValidationTaskSet } from '../../../../modules/core/api/graphql/schema/resolvers.validationTaskSet.js';
-import { tickBatch } from '../../../../modules/team/api/graphql/schema/tickBatch.js';
+import { resolveContentValidation, resolveNodeUrnField, resolveRevisionEditor } from '../../../../modules/core/api/graphql/schema/resolvers.typeFields.js';
+import { tickBatch } from '../../../../modules/core/api/graphql/schema/tickBatch.js';
+import {
+  agentImportsOf, agentRowOf, agentWithItemsOf, appCountOf, appInstallationsOf, appMemberCountOf, organizationRowOf,
+  primeAgentAiConfig, primeAppRow,
+} from './resolvers.types.batches.js';
+import { attachedEdgeSetMark } from '../../../../modules/core/lib/edgeSetMark.js';
+import { edgeSetMarkFor, outgoingRowsAfterMark } from '../../../../modules/core/api/graphql/schema/edgeSetMarkRead.js';
 import { getMemberOrgIds } from '../../../../modules/auth/lib/auth/memberOrgIds.js';
-import { publicReadableMemoryWhere } from '../../../../modules/auth/lib/orgDiscoverability.js';
-import { memoryRowToRef, agentRowToRef, publicOrgMemoryScope, publicOrgAgentScope } from '../../../../modules/auth/api/graphql/schema/publicRefs.js';
 import { WORKLOG_LOC } from '../../../../modules/team/api/graphql/schema/resolvers.teamWork.js';
-import { corpusMintStateOf } from '../../../../modules/specs/lib/specCorpus.js';
+import { canListMemoryMembers } from '../../../../modules/core/lib/auth/memoryMembersAudience.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../modules/auth/lib/auth/liveOrgMembership.js';
 import { isSessionLive, loadLastEventBySession, sessionLapsesAt, sessionState, DEFAULT_SESSION_DORMANCY_DAYS } from '../../../../modules/platform/lib/sessionActivity.js';
 import type { SessionType } from '../../../../generated/prisma/index.js';
 import { hasBoundAppSession, strictSessionMemoryFilter } from '../../../../modules/platform/lib/auth/sessionPrivacy.js';
-import { projectSessionEventsFor } from '../../../../modules/analytics/api/graphql/schema/resolvers.usageProjection.js';
-import { NODE_URN_FALLBACK_EVENT, nodeUrnFallbackEvent } from '../../../../modules/core/lib/nodeUrnDiagnostic.js';
+import { projectSessionEventsFor } from '../../../../modules/core/api/graphql/schema/resolvers.usageProjection.js';
+import { effectiveMaxRevCount } from '../../../../modules/core/lib/platformRevCap.js';
 import { secretFields } from '../../../../modules/platform/api/graphql/schema/resolvers.secret.js';
 
 // Request-local only: a session list computes the event memory set once.
@@ -211,63 +204,6 @@ function sessionEventMemoryIds(ctx: Context, parentSessionId: string): Promise<s
 }
 
 /**
- * #757 — a Prisma `where` fragment selecting the Agents this caller may read,
- * mirroring the `agent(ref:)` gate: PUBLIC resolves for anyone (#551), a
- * non-public agent needs membership in its owning org, a user-owned agent
- * (spec 047) is readable by its owner, and an App-key principal may read the
- * agents installed in that App.
- *
- * ALWAYS returns a filter — never `undefined` — because `deletedAt: null` is
- * unconditional. `AgentImport.parentAgent` hydrates by bare `findUnique` with
- * no soft-delete check, so an unfiltered admin branch would let a platform
- * admin resolve a DELETED parent through `importedBy` even though every other
- * Agent read surface treats soft-deleted as unreadable (`Query.agent` returns
- * null). PR #843 review, Copilot.
- *
- * Use this to scope any field that returns OTHER tenants' Agent objects, where
- * the outer gate authorized a different agent than the one being hydrated.
- */
-/**
- * #481 — the fully-qualified node URN, composed server-side so every
- * Node-returning surface carries it (the extension's URN chip + run-via-URN
- * light up without a client release). Uses the preloaded relation's urn when a
- * resolver already included it (guarding against partial selects that omit
- * urn), else the request-memoized memory-urn loader.
- *
- * Shared by `Node.urn` and `Node.portalUrl` (#881) so a node's URN and the link
- * that opens it are always the same string.
- */
-export async function resolveNodeUrnField(
-  n: {
-    loc: string;
-    memoryId: string;
-    memory?: { urn?: string } | null;
-    /** #3927: the node's own id, ONLY from a caller that already holds it (the Node fields). Diagnostics only. */
-    nodeId?: string | null;
-  },
-  ctx: Context,
-): Promise<string> {
-  const memUrn =
-    (typeof n.memory?.urn === 'string' ? n.memory.urn : null) ??
-    (await loadMemoryUrn(ctx, n.memoryId));
-  // The field is String! — never null it. A missing memory row is corrupt
-  // data; a canonicalization failure falls back to a raw compose (same
-  // serve-and-log posture as safeCanonicalUrn).
-  if (!memUrn) return `hrn:node:unknown:${n.loc}`;
-  try {
-    return emitNodeUrnV2(memUrn, n.loc);
-  } catch (err) {
-    // #3927: one closed-schema event; no raw memory urn, loc or exception text (see nodeUrnDiagnostic.ts).
-    console.warn(NODE_URN_FALLBACK_EVENT, nodeUrnFallbackEvent({ memoryId: n.memoryId, nodeId: n.nodeId, memUrn, loc: n.loc, err }));
-    // Best-effort flat-v2 fallback (single colon, never throws). Do NOT run
-    // the stored urn back through a canonicalizer here — it can itself throw
-    // on the same malformed value, defeating the serve-and-log posture of
-    // this non-null field.
-    return bestEffortFlatNodeUrn('node', memUrn, n.loc);
-  }
-}
-
-/**
  * #2610 / #3669 — `Node.eventCodeUrn` (and its deprecated alias `Node.actionUrn`,
  * the same value): the register entry's event code address
  * (`hrn:eventcode:<root>:<agent-slug>:<code>`), computed on read. Non-null only
@@ -308,6 +244,23 @@ export async function resolveNodeEventCodeUrnField(
   }
 }
 
+/**
+ * #757 — a Prisma `where` fragment selecting the Agents this caller may read,
+ * mirroring the `agent(ref:)` gate: PUBLIC resolves for anyone (#551), a
+ * non-public agent needs membership in its owning org, a user-owned agent
+ * (spec 047) is readable by its owner, and an App-key principal may read the
+ * agents installed in that App.
+ *
+ * ALWAYS returns a filter — never `undefined` — because `deletedAt: null` is
+ * unconditional. `AgentImport.parentAgent` hydrates by bare `findUnique` with
+ * no soft-delete check, so an unfiltered admin branch would let a platform
+ * admin resolve a DELETED parent through `importedBy` even though every other
+ * Agent read surface treats soft-deleted as unreadable (`Query.agent` returns
+ * null). PR #843 review, Copilot.
+ *
+ * Use this to scope any field that returns OTHER tenants' Agent objects, where
+ * the outer gate authorized a different agent than the one being hydrated.
+ */
 async function callerReadableAgentFilter(ctx: Context): Promise<Record<string, unknown>> {
   const live = { deletedAt: null };
   // This is the importedBy ROW-list audience, which includes the App's own
@@ -316,7 +269,7 @@ async function callerReadableAgentFilter(ctx: Context): Promise<Record<string, u
   if (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER')) return live;
   const or: Record<string, unknown>[] = [{ visibility: 'PUBLIC' }];
   if (ctx.userId) {
-    const orgIds = await getMemberOrgIds(ctx.db, ctx.userId, ctx.impersonation?.orgId);
+    const orgIds = await getMemberOrgIds(ctx.db, ctx.userId, ctx.impersonation?.orgId, ctx.membershipReadsCache);
     if (orgIds.length > 0) or.push({ organizationId: { in: orgIds } });
     // spec 047: the caller's own org-less agents. Identity-scoped, so dropped
     // under impersonation (the shared-org session never sees user-owned rows).
@@ -328,52 +281,19 @@ async function callerReadableAgentFilter(ctx: Context): Promise<Record<string, u
   return { ...live, OR: or };
 }
 
-export async function directReadableAgentFilter(ctx: Context): Promise<Record<string, unknown>> {
-  const live = { deletedAt: null };
-  // Query.agent applies strict user ownership before its org/admin branch.
-  if (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER')) {
-    return {
-      ...live,
-      OR: [
-        { visibility: 'PUBLIC' },
-        { ownerUserId: null },
-        ...(!ctx.impersonation && ctx.userId ? [{ ownerUserId: ctx.userId }] : []),
-      ],
-    };
-  }
-  const or: Record<string, unknown>[] = [{ visibility: 'PUBLIC' }];
-  if (ctx.userId) {
-    const orgIds = await getMemberOrgIds(ctx.db, ctx.userId, ctx.impersonation?.orgId);
-    if (orgIds.length > 0) or.push({ organizationId: { in: orgIds } });
-    if (!ctx.impersonation) or.push({ ownerUserId: ctx.userId });
-  }
-  return { ...live, OR: or };
-}
-
-type NestedAgentRow = {
-  id: string;
-  deletedAt: Date | null;
-  visibility: string;
-  organizationId: string | null;
-  ownerUserId: string | null;
-};
-
-/** Match the Agent read gate, including the App credential's installed-Agent authority. */
-export async function readableNestedAgent<T extends NestedAgentRow>(ctx: Context, agent: T | null | undefined): Promise<T | null> {
-  if (!agent || agent.deletedAt) return null;
-  if (agent.visibility === 'PUBLIC') return agent;
-  if (ctx.appId && !ctx.userId && !ctx.impersonation) {
-    // The join can outlive a revoked or expired grant. Reuse the live
-    // install+license predicate that gates App-key session memory scope.
-    if (await isAgentInstalledAndLicensed(ctx.db, ctx.appId, agent.id)) return agent;
-  }
-  try {
-    await requireAgentAccess(ctx, agent, 'READER');
-    return agent;
-  } catch (error) {
-    if (error instanceof GraphQLError && error.extensions.code === 'FORBIDDEN') return null;
-    throw error;
-  }
+/**
+ * #956 (QJJ = B): the owner's user id of a person-owned item, for a caller who passes THAT item's own read gate and for no other.
+ * The id is the whole answer (no profile). A parent object reached through another entity's field authorized the OTHER entity, so
+ * each type repeats its own item gate here (hrn:node:hadronmemory.com:hadron-server:findings:broadening-read-gate-leaks-nested-objects):
+ * an organization-owned row has no person to name (null, no statement). `null` therefore means "an organization owns it", "gone" or
+ * "withheld from you" (the SDL says so). A parent object that did not carry the column (`undefined`: a partial select, a cache) is
+ * never read as organization-owned: it goes through the item gate, which re-reads the row. A caller is always shown its own id on
+ * its own live row: nothing to disclose, and the lists of a person's own items stay free of a per-row read. An impersonated session
+ * never takes that shortcut.
+ */
+function ownIdIfCaller(ctx: Context, row: { ownerUserId?: string | null; deletedAt?: Date | null }): string | null {
+  // Only a parent known to be live: a partial or stale object goes through the item gate, which re-reads the row.
+  return row.ownerUserId && row.deletedAt === null && !ctx.impersonation && ctx.userId === row.ownerUserId ? row.ownerUserId : null;
 }
 
 // Audit shape itself distinguishes ROW from DERIVED. Ruling6636734542
@@ -383,7 +303,7 @@ type InstallationAuditRow = {appId:string;agentId?:string;createdAt?:Date;
   _installationAppCreatedAt?:Date;createdBy?:string|null;updatedBy?:string|null;updatedAt?:Date|null;
   _installationAuditRead?: WeakMap<Context,boolean>};
 export async function wholeAppInstallationReadable(ctx:Context, appId:string):Promise<boolean> {
-  const installations = await listAppInstallations(ctx.db,appId);
+  const installations = await appInstallationsOf(ctx,appId);
   for(const row of installations) if(!(await readableNestedAgent(ctx,row.agent))) return false;
   return true;
 }
@@ -534,7 +454,7 @@ async function appMemberOnlyView(ctx: Context, parent: { id?: string } | undefin
  */
 export const MEMBER_WITHHELD_APP_COLUMNS = [
   'agentTools', 'createUserPermission', 'identifyUserMethod', 'expiresAt', 'sessionTimeoutSeconds', 'sessionDormancyDays',
-  'agentSessionsExpire', 'anonymousTtlDays', 'trainingMode', 'surfaces', 'policy', 'sweepMode', 'teamPausedAt',
+  'agentSessionsExpire', 'anonymousTtlDays', 'trainingMode', 'surfaces', 'policy', 'sweepMode', 'teamPausedAt', 'chatTurnLimits',
 ] as const;
 export const memberWithheldAppColumns = Object.fromEntries(
   MEMBER_WITHHELD_APP_COLUMNS.map((field) => [
@@ -556,7 +476,7 @@ export async function filterReadableAppRows<T extends {
   // each App and issuing one membership lookup per row. #5965: a caller that has just read the very same set (the install
   // lists' prefilter) passes it down instead of reading it again.
   const orgIds = knownOrgIds ?? (ctx.userId
-    ? await getMemberOrgIds(ctx.db, ctx.userId, ctx.impersonation?.orgId)
+    ? await getMemberOrgIds(ctx.db, ctx.userId, ctx.impersonation?.orgId, ctx.membershipReadsCache)
     : []);
   const readableOrgIds = new Set(orgIds);
   const platformAdmin = isPlatformAdmin(ctx);
@@ -619,7 +539,7 @@ export async function keepInstallListAudience<T extends { id: string; ownerUserI
   const unrecorded = (a: T) => a.ownerUserId === null && !appAdmissionOf(ctx, a);
   const readableOrgIds = new Set(
     ctx.userId && !platformAdmin && apps.some(unrecorded)
-      ? await getMemberOrgIds(ctx.db, ctx.userId, ctx.impersonation?.orgId)
+      ? await getMemberOrgIds(ctx.db, ctx.userId, ctx.impersonation?.orgId, ctx.membershipReadsCache)
       : [],
   );
   // No user on the context (an App key): the row filter decided these rows, and an organization's row passes as before #5761.
@@ -652,7 +572,7 @@ async function loadReadableNestedOrganization(ctx: Context, orgId: string) {
     if (error instanceof GraphQLError && error.extensions.code === 'FORBIDDEN') return null;
     throw error;
   }
-  return ctx.db.organization.findUnique({ where: { id: orgId } });
+  return organizationRowOf(ctx, orgId);
 }
 
 /**
@@ -733,7 +653,7 @@ async function edgeEndpointMemoryId(
  *
  * Otherwise the requested endpoint is gated on its OWN memory via the
  * node-content gate (getAccessibleMemoryIds, see isMemoryReadableCached).
- * Denied ≡ null.
+ * Denied ≡ null. An edge listed on an `appNodes` row also admits the memories that row's App scope admitted (#2946, cor:dmo:060:03).
  */
 async function resolveEdgeEndpoint(
   ctx: Context,
@@ -777,82 +697,9 @@ async function resolveEdgeEndpoint(
 
   // Cross-memory (or a stale/mismatched Edge.memoryId) → gate this endpoint on
   // its own memory's node-content access.
+  // #2946: an edge listed on an `appNodes` row also resolves an end in a memory that row's App scope admitted.
+  if (edgeAdmittedMemories(e)?.has(node.memoryId)) return node;
   return (await isMemoryReadableCached(ctx, node.memoryId)) ? node : null;
-}
-
-/**
- * Resolve one editor/approver candidate string to public identifiers:
- * 'github:<login>' matches the linked GitHub username case-insensitively;
- * 'email:<addr>' matches the account email case-insensitively; 'app:<id>'
- * is a non-user principal by construction (zero I/O); 'user:<id>' and a
- * bare ID-shaped value (isId — legacy reasons/commit messages never match)
- * look up the User PK. Returns { handle, urn } — never name/email/any PII.
- */
-async function lookupRevisionEditorCandidate(
-  ctx: Context,
-  cand: string,
-): Promise<{ handle: string; urn: string | null } | null> {
-  let user: { handle: string | null } | null = null;
-  if (cand.startsWith('app:')) {
-    return null; // App-key principal — can never be a user.
-  } else if (cand.startsWith('github:')) {
-    const login = cand.slice('github:'.length);
-    if (!login) return null;
-    user = await ctx.db.user.findFirst({
-      where: { githubUsername: { equals: login, mode: 'insensitive' }, deletedAt: null },
-      select: { handle: true },
-    });
-  } else if (cand.startsWith('email:')) {
-    const addr = cand.slice('email:'.length);
-    if (!addr) return null;
-    user = await ctx.db.user.findFirst({
-      where: { email: { equals: addr, mode: 'insensitive' }, deletedAt: null },
-      select: { handle: true },
-    });
-  } else {
-    const id = cand.startsWith('user:') ? cand.slice('user:'.length) : cand;
-    if (!isId(id)) return null; // shared ID-shape predicate (entityRef/shape)
-    user = await ctx.db.user.findFirst({
-      where: { id, deletedAt: null },
-      select: { handle: true },
-    });
-  }
-  if (!user?.handle) return null;
-  return { handle: user.handle, urn: userUrn(user.handle) };
-}
-
-/**
- * Resolve a revision editor/approver candidate list (#617/#619/#620): first
- * candidate that resolves to a live, handle-bearing user wins. A node's
- * history overwhelmingly repeats the same few editor strings, so lookups are
- * memoized per request on the Context (same pattern as loadMemoryUrn /
- * loadEdgeEndpointNode) — a 50-row history costs one query per DISTINCT
- * candidate, negative results included.
- */
-export function resolveRevisionEditor(
-  ctx: Context,
-  candidates: Array<string | null | undefined>,
-): Promise<{ handle: string; urn: string | null } | null> {
-  const cache = (ctx.revisionEditorCache ??= new Map<
-    string,
-    Promise<{ handle: string; urn: string | null } | null>
-  >());
-  const lookup = (cand: string) => {
-    let pending = cache.get(cand);
-    if (!pending) {
-      pending = lookupRevisionEditorCandidate(ctx, cand);
-      cache.set(cand, pending);
-    }
-    return pending;
-  };
-  return (async () => {
-    for (const cand of candidates) {
-      if (!cand) continue;
-      const hit = await lookup(cand);
-      if (hit) return hit;
-    }
-    return null;
-  })();
 }
 
 type AuthoredState = {
@@ -912,6 +759,13 @@ async function readableTaskRef(ctx: Context, taskId: string | null | undefined):
   return pending;
 }
 
+/** #6360 — `updatedUsing`, under the authorship stamp's task gate (`readableTaskRef`): the reason is the node's own text. */
+async function resolveUpdatedUsing(row: Partial<TaskUsedRecord>, ctx: Context) {
+  if (!row.updatedUsing && !row.updatedUsingReason) return null;
+  const taskRef = await readableTaskRef(ctx, row.updatedUsing);
+  return { taskRef, taskRevision: taskRef ? row.updatedUsingRevision : null, reason: row.updatedUsingReason ?? null };
+}
+
 async function resolveAuthorship(state: AuthoredState, ctx: Context) {
   if (!state.authorshipKind || !state.authoredAt) return null;
   const taskRef = state.authorshipKind === 'TASK'
@@ -927,208 +781,6 @@ async function resolveAuthorship(state: AuthoredState, ctx: Context) {
       : null,
     authoredAt: state.authoredAt,
   };
-}
-
-/**
- * #2715 — at most this many per-parent reconcile transactions in flight per request. GraphQL resolves a list's
- * `Node.revision` fields concurrently; unbounded, a 200-node `nodeBatch` asks the pool for 200 interactive
- * transactions at once, and those queued past `maxWait` (2 s) fail with Prisma P2028. Production's default pool is 5
- * (Prisma 6.19.2, physical CPUs x 2 + 1). The rest wait here, app-side, where no start deadline applies.
- *
- * #2721 — the bound is per request, not a reservation of pool capacity: two concurrent requests may request 8 of these
- * transactions against that 5-connection pool, and nothing here caps the process. What was tested is up to 20
- * concurrent 200-node batches at pool 5 with no P2028 (the #2720 QA receipt); other request concurrency, pool sizes
- * and deployments are untested. Reserving capacity for the rest of the server would need a process-wide limiter.
- */
-export const NODE_RECONCILE_CONCURRENCY = 4;
-
-/** Run `fn` once fewer than {@link NODE_RECONCILE_CONCURRENCY} of this request's reconciles are in flight (FIFO). */
-function withReconcileSlot<T>(ctx: Context, fn: () => Promise<T>): Promise<T> {
-  const slots = ctx.nodeReconcileSlots ??= { active: 0, waiting: [] };
-  const run = () => {
-    slots.active++;
-    return fn().finally(() => {
-      slots.active--;
-      slots.waiting.shift()?.();
-    });
-  };
-  if (slots.active < NODE_RECONCILE_CONCURRENCY) return run();
-  return new Promise<T>((resolve, reject) => { slots.waiting.push(() => { run().then(resolve, reject); }); });
-}
-
-/**
- * Reconcile a raw writer's drift for a Node parent without mixing a later
- * writer's state into the GraphQL object already selected by the caller.
- * Queued behind {@link withReconcileSlot}: only WHEN the transaction starts changes, never what it reads or decides.
- */
-async function reconciledNodeForParent(
-  n: SnapshotSourceNode & { revSeq: number },
-  ctx: Context,
-): Promise<(SnapshotSourceNode & { revSeq: number }) | null> {
-  // Sibling GraphQL fields resolve independently, often concurrently. Cache
-  // by the selected parent OBJECT, not node id: two mutation fields in one
-  // request may return different states of the same node.
-  const cache = ctx.nodeReconcileCache ??= new WeakMap();
-  const existing = cache.get(n);
-  if (existing) return existing;
-  const pending = withReconcileSlot(ctx, () => withReconciledNodeRead(ctx.db, n.id, n.memoryId, async (tx, mayReconcile) => {
-    const fresh = await (mayReconcile ? liveTxContext : liveReadSnapshotContext)(ctx, tx);
-    const inherited = (n as typeof n & { inheritedFrom?: InheritedFrom }).inheritedFrom;
-    if (!(await isMemoryReadableCached(fresh, inherited?.via ?? n.memoryId))) return false;
-    if (mayReconcile) await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${n.id} FOR UPDATE`;
-    // A newer number is safe only when every intervening revision came from
-    // another reader's reconcile. An authored or edge write may have changed
-    // the parent's state even when its tracked fields happen to look equal.
-    const pre = await tx.node.findUnique({ where: { id: n.id }, select: { memoryId: true, revSeq: true } });
-    if (!pre || pre.memoryId !== n.memoryId || pre.revSeq < n.revSeq) return false;
-    if (pre.revSeq > n.revSeq) {
-      const reconciles = await tx.nodeRevision.count({
-        where: { nodeId: n.id, revNo: { gte: n.revSeq, lt: pre.revSeq }, editedByInfo: RECONCILE_EDITOR_INFO },
-      });
-      if (reconciles !== pre.revSeq - n.revSeq) return false;
-    }
-    return true;
-  }, async (tx) => {
-    const current = await tx.node.findUnique({ where: { id: n.id } });
-    if (!current) return null;
-    const key = sessionKeyCache.getByMemoryId(current.memoryId);
-    if (key) decryptNodeFieldsWithKey(current, key);
-    return revisionStateMatchesWithoutAuthorship(n, current) ? current : null;
-  }, { timeoutMs: 5_000, maxWaitMs: 2_000 }));
-  cache.set(n, pending);
-  return pending;
-}
-
-/** The read resolver corrects a stale stamp without changing authored content. */
-function revisionStateMatchesWithoutAuthorship(parent: SnapshotSourceNode, current: SnapshotSourceNode): boolean {
-  return revisionStateMatches(
-    { ...parent, ...clearNodeAuthorship() },
-    { ...current, ...clearNodeAuthorship() },
-  );
-}
-
-export async function resolveContentValidation(
-  state: { id?: string; nodeId?: string; memoryId?: string | null; revSeq?: number; revNo?: number | null },
-  ctx: Context,
-) {
-  const nodeRevision = state.revSeq ?? state.revNo;
-  if (nodeRevision == null) return { state: 'UNVALIDATED', latestReport: null };
-  const nodeId = state.nodeId ?? state.id;
-  if (!nodeId) return { state: 'UNVALIDATED', latestReport: null };
-  // Legacy snapshots lacked memoryId. Their parent query already gated the
-  // current memory; use that only for this legacy case.
-  const memoryId = state.memoryId ?? (await ctx.db.node.findUnique({
-    where: { id: nodeId }, select: { memoryId: true },
-  }))?.memoryId;
-  if (!memoryId) return { state: 'UNVALIDATED', latestReport: null };
-  // A report captured in another memory is not exposed by moving the node.
-  // GraphQL resolves list siblings concurrently, so collect their report and
-  // task lookups into one request-scoped query per event-loop turn.
-  const { report, taskRef } = await loadValidationReport(ctx, nodeId, memoryId, nodeRevision);
-  if (!report) return { state: 'UNVALIDATED', latestReport: null };
-  return {
-    state: nodeContentValidationState(nodeRevision, report),
-    latestReport: {
-      nodeRevision: report.nodeRevSeq,
-      validationTaskRef: taskRef,
-      validationTaskRevision: taskRef ? report.validationTaskRevSeq : null,
-      outcome: report.outcome,
-      reportedAt: report.reportedAt,
-      authorCheck: report.authorCheck,
-    },
-  };
-}
-
-type ValidationReportRow = {
-  requestKey: string;
-  nodeRevSeq: number;
-  validationTaskId: string;
-  validationTaskRevSeq: number;
-  outcome: NodeContentValidationOutcome;
-  reportedAt: Date;
-  authorCheck: NodeContentValidationAuthorCheck | null;
-};
-type ValidationLookup = { report: ValidationReportRow | null; taskRef: string | null };
-type PendingValidation = {
-  key: string;
-  nodeId: string;
-  memoryId: string;
-  revision: number;
-  resolve: (value: ValidationLookup) => void;
-  reject: (reason: unknown) => void;
-  promise: Promise<ValidationLookup>;
-};
-const validationBatches = new WeakMap<Context, { pending: Map<string, PendingValidation>; scheduled: boolean }>();
-
-/** Batch latest-report and readable-task projections across sibling Node fields. */
-function loadValidationReport(ctx: Context, nodeId: string, memoryId: string, revision: number): Promise<ValidationLookup> {
-  let batch = validationBatches.get(ctx);
-  if (!batch) {
-    batch = { pending: new Map(), scheduled: false };
-    validationBatches.set(ctx, batch);
-  }
-  const key = JSON.stringify([nodeId, memoryId, revision]);
-  const existing = batch.pending.get(key);
-  if (existing) return existing.promise;
-  let resolve!: PendingValidation['resolve'];
-  let reject!: PendingValidation['reject'];
-  const promise = new Promise<ValidationLookup>((res, rej) => { resolve = res; reject = rej; });
-  batch.pending.set(key, { key, nodeId, memoryId, revision, resolve, reject, promise });
-  if (!batch.scheduled) {
-    batch.scheduled = true;
-    setImmediate(() => { void flushValidationBatch(ctx, batch!); });
-  }
-  return promise;
-}
-
-async function flushValidationBatch(
-  ctx: Context,
-  batch: { pending: Map<string, PendingValidation>; scheduled: boolean },
-): Promise<void> {
-  const pending = [...batch.pending.values()];
-  batch.pending.clear();
-  batch.scheduled = false;
-  if (pending.length === 0) return;
-  try {
-    const values = Prisma.join(pending.map((item) => Prisma.sql`
-      (${item.key}::text, ${item.nodeId}::text, ${item.memoryId}::text, ${item.revision}::integer)
-    `));
-    const reports = await ctx.db.$queryRaw<ValidationReportRow[]>(Prisma.sql`
-      WITH wanted(request_key, node_id, memory_id, rev_seq) AS (VALUES ${values})
-      SELECT w.request_key AS "requestKey", r.node_rev_seq AS "nodeRevSeq",
-             r.validation_task_id AS "validationTaskId",
-             r.validation_task_rev_seq AS "validationTaskRevSeq", r.outcome,
-             r.reported_at AS "reportedAt", r.author_check AS "authorCheck"
-      FROM wanted w
-      JOIN LATERAL (
-        SELECT node_rev_seq, validation_task_id, validation_task_rev_seq, outcome, reported_at, author_check
-        FROM node_content_validation_reports
-        WHERE node_id = w.node_id AND memory_id = w.memory_id AND node_rev_seq <= w.rev_seq
-        ORDER BY node_rev_seq DESC, reported_at DESC, id DESC
-        LIMIT 1
-      ) r ON TRUE
-    `);
-    const byKey = new Map(reports.map((report) => [report.requestKey, report]));
-    const taskIds = [...new Set(reports.map((report) => report.validationTaskId))];
-    const tasks = taskIds.length === 0 ? [] : await ctx.db.node.findMany({
-      where: { id: { in: taskIds }, deletedAt: null },
-      select: { id: true, loc: true, memoryId: true },
-    });
-    // Use the GraphQL node-content gate, including active-session isolation.
-    // One access fold replaces a per-report task-memory check.
-    const accessible = tasks.length === 0 ? [] : await getAccessibleMemoryIds(ctx);
-    const readable = new Set(accessible);
-    const taskRefs = new Map(await Promise.all(tasks.map(async (task) => [
-      task.id,
-      readable.has(task.memoryId) ? await resolveNodeUrnField(task, ctx) : null,
-    ] as const)));
-    for (const item of pending) {
-      const report = byKey.get(item.key) ?? null;
-      item.resolve({ report, taskRef: report ? taskRefs.get(report.validationTaskId) ?? null : null });
-    }
-  } catch (error) {
-    for (const item of pending) item.reject(error);
-  }
 }
 
 
@@ -1311,11 +963,72 @@ const nodeBytesOf = tickBatch<string, { stored: number | null; revision: bigint 
 }, null);
 
 /**
+ * #6153: an organization's memories, subscriptions and Apps, for the three `Organization` fields when the parent row
+ * does not carry them. `auth`'s doors preload only the members (`auth/api/graphql/schema/orgInclude.ts`), so every
+ * organization of a list reaches these; the organizations raised in the same tick share ONE query per field, with the
+ * filter, the include and the order the per-organization query had, so each organization gets the rows it got, in the
+ * order it got them. The read gate of each field runs after, per organization, as before.
+ */
+const byOrganization = <Row extends { organizationId: string | null }>(rows: Row[]): Map<string, Row[]> => {
+  const found = new Map<string, Row[]>();
+  for (const row of rows) {
+    if (row.organizationId === null) continue;
+    const list = found.get(row.organizationId);
+    if (list) list.push(row); else found.set(row.organizationId, [row]);
+  }
+  return found;
+};
+type OrgMemoryRow = Prisma.MemoryGetPayload<{ include: typeof ORG_INCLUDE.memories.include }>;
+const orgMemoriesOf = tickBatch<string, OrgMemoryRow[]>(async (ctx, organizationIds) => byOrganization(await ctx.db.memory.findMany({
+  where: { organizationId: { in: organizationIds }, ...ORG_INCLUDE.memories.where },
+  include: ORG_INCLUDE.memories.include,
+  orderBy: ORG_INCLUDE.memories.orderBy,
+})), []);
+type OrgSubscriptionRow = Prisma.MemorySubscriptionGetPayload<{ include: typeof ORG_INCLUDE.subscriptions.include }>;
+const orgSubscriptionsOf = tickBatch<string, OrgSubscriptionRow[]>(async (ctx, organizationIds) => byOrganization(await ctx.db.memorySubscription.findMany({
+  where: { organizationId: { in: organizationIds }, ...ORG_INCLUDE.subscriptions.where },
+  include: ORG_INCLUDE.subscriptions.include,
+  orderBy: ORG_INCLUDE.subscriptions.orderBy,
+})), []);
+type OrgAppRow = Prisma.AppGetPayload<{ include: typeof APP_INCLUDE }>;
+const orgAppsOf = tickBatch<string, OrgAppRow[]>(async (ctx, organizationIds) => byOrganization(await ctx.db.app.findMany({
+  where: { organizationId: { in: organizationIds }, deletedAt: null },
+  include: APP_INCLUDE,
+  orderBy: { name: 'asc' },
+})), []);
+
+/**
  * #3932: `AiServiceConfig.urn` owner lookups raised in the same tick share one query per owner kind
  * ({@link loadAiConfigOwners}); keyed by the request Context, so nothing is kept past the tick. The batch is keyed by
  * the string {@link aiConfigOwnerKey}; the ref behind each key is kept beside it, so the key is never parsed back (#3958).
  */
+/** `Organization.agents` for every organization of one tick. The filter depends on the CALLER only, never on the parent. */
+const orgAgentsOf = tickBatch<string, OrgAgentRow[]>(async (ctx, organizationIds) => {
+  const where: Prisma.AgentWhereInput = { organizationId: { in: organizationIds }, deletedAt: null };
+  if (ctx.userId) {
+    // PERSONAL: only creator; ORGANIZATION + PUBLIC: all org members.
+    // 035-visibility-enum-cleanup: agents use AgentVisibility now; the
+    // creator-only draft value is PERSONAL (was PRIVATE).
+    // #876 class sweep: the PERSONAL branch is creator-keyed, so under
+    // impersonation the target's private DRAFT agents surfaced inside the
+    // shared org. The org is right; the predicate is identity-derived.
+    where.OR = ctx.impersonation
+      ? [{ visibility: { not: 'PERSONAL' as AgentVisibility } }]
+      : [
+          { visibility: { not: 'PERSONAL' as AgentVisibility } },
+          { visibility: 'PERSONAL' as AgentVisibility, createdBy: ctx.userId },
+        ];
+  } else {
+    // No user (App Key / unauthenticated): never expose PERSONAL
+    // (creator-only draft) agents.
+    where.visibility = { not: 'PERSONAL' as AgentVisibility };
+  }
+  return byOrganization(await ctx.db.agent.findMany({ where, include: AGENT_INCLUDE, orderBy: { name: 'asc' } }));
+}, []);
+type OrgAgentRow = Prisma.AgentGetPayload<{ include: typeof AGENT_INCLUDE }>;
+
 const aiConfigOwnerRefs = new WeakMap<Context, Map<string, AiConfigOwnerRef>>();
+
 const aiConfigOwnerBatch = tickBatch<string, AiConfigOwnerInfo | null>(async (ctx, keys) => {
   const known = aiConfigOwnerRefs.get(ctx);
   aiConfigOwnerRefs.delete(ctx); // before any await: a lookup raised after this point starts the next tick's map
@@ -1361,6 +1074,9 @@ function portalUrlOfEntity(kind: 'memory' | 'agent' | 'app', stored: string | nu
   try { rendered = emitEntityUrnV2(kind, stored); } catch { return null; }
   return portalUrlForUrn(rendered);
 }
+
+// #6153: auth's own type resolvers are reached through its manifest.
+const authTypes = moduleManifests.auth.graphql.resolvers;
 
 export const typeResolvers = {
   ...servedPromptTypeResolvers,
@@ -1476,8 +1192,12 @@ export const typeResolvers = {
         : await truncatedChunksBatched(ctx, n.id);
       return count != null && count > 0 ? { omittedChunks: count } : null;
     },
-    outgoingEdges: (n: { id: string; memoryId: string }, _: unknown, ctx: Context) => batchReadEdges(n, ctx, 'out'),
+    // hadron-server#6049: with edgeSetSeq in the same selection, the edges are read after the marker (edgeSetMarkRead.ts).
+    outgoingEdges: async (n: { id: string; memoryId: string }, _: unknown, ctx: Context, info?: GraphQLResolveInfo) =>
+      batchReadEdges(n, ctx, 'out', await outgoingRowsAfterMark(n, ctx, info)),
     incomingEdges: (n: { id: string; memoryId: string }, _: unknown, ctx: Context) => batchReadEdges(n, ctx, 'in'),
+    /** hadron-server#6049 — the node's edge-set freshness marker (0 before any recorded edge write). */
+    edgeSetSeq: (n: { id: string }, _: unknown, ctx: Context) => edgeSetMarkFor(n, ctx),
     /** #2048 — link lint, computed on read from the stored source and the caller's own reads; null when unavailable. */
     lintWarnings: (
       n: { id: string; memoryId: string; content: string | null; role?: string | null; nodeType?: string | null },
@@ -1499,6 +1219,7 @@ export const typeResolvers = {
     ) => resolveNodeContent(ctx, n, {
       raw: args.raw ?? (n as { [CONTENT_RAW_DEFAULT]?: boolean })[CONTENT_RAW_DEFAULT] ?? false,
     }),
+    updatedUsing: (n: Partial<TaskUsedRecord>, _: unknown, ctx: Context) => resolveUpdatedUsing(n, ctx),
     authorship: async (n: SnapshotSourceNode & { revSeq: number }, _: unknown, ctx: Context) => {
       if (!n.authorshipKind || !n.authoredAt) return null;
       // Start the task lookup before per-node reconciliation so sibling list
@@ -1549,23 +1270,7 @@ export const typeResolvers = {
       return selected.value;
     },
     validationTasks: (n: { id: string }, _: unknown, ctx: Context) => loadValidationTaskSet(ctx, n.id),
-    revision: async (
-      n: SnapshotSourceNode & {
-        revSeq: number;
-        revisionContentHash: string | null;
-      },
-      _args: unknown,
-      ctx: Context,
-    ) => {
-      // Raw writers are detected lazily. The canonical fingerprint is computed
-      // by PostgreSQL because the revision state includes JSON/array fields
-      // whose text encoding is not portable across runtimes. Reconcile + refetch under one lock,
-      // then use the new number only when the selected content still matches.
-      // The reconcile itself may clear a stale authorship stamp; the field
-      // resolver presents that corrected stamp, so its change is allowed here.
-      const current = await reconciledNodeForParent(n, ctx);
-      return current?.revSeq ?? n.revSeq;
-    },
+    revision: resolveNodeRevision,
     tags: (node: { tags: string | string[] }) => deserializeTags(node.tags),
     // The referenced asset for a `reference` node carrying data.asset
     // (createAssetReferenceNode / hadron_store_file). Resolves the soft
@@ -1662,6 +1367,8 @@ export const typeResolvers = {
     governedKind: (e: { governedKind?: unknown }) => projectGovernedKind(e.governedKind),
   },
   Edge: {
+    /** hadron-server#6049 — the marker the save that returned this Edge left; null on every other Edge read. */
+    sourceEdgeSetSeq: (e: object) => attachedEdgeSetMark(e),
     // `Edge.source` / `Edge.target` are NULLABLE (`Node`) in the schema, for two
     // reasons:
     //   (1) callers preload only the relevant endpoint per direction (e.g.
@@ -1718,6 +1425,7 @@ export const typeResolvers = {
       };
     },
     authorship: (nv: AuthoredState, _: unknown, ctx: Context) => resolveAuthorship(nv, ctx),
+    updatedUsing: (nv: Partial<TaskUsedRecord>, _: unknown, ctx: Context) => resolveUpdatedUsing(nv, ctx),
     contentValidation: (
       nv: { nodeId: string; memoryId: string | null; revNo: number | null },
       _: unknown,
@@ -1965,6 +1673,22 @@ export const typeResolvers = {
     },
   },
   Memory: {
+    /**
+     * #5276 (cor:dmo:060:22, QKA = B): the memory's App links, for its owner and (shared classes) its organization's admins; null
+     * for anyone else. Judged in `memoryAppLinksPage`; the App side's roster rule (#2089) decides a named row's attacher.
+     */
+    appLinksPage: (m: { id: string }, args: { limit?: number | null; offset?: number | null }, ctx: Context) =>
+      memoryAppLinksPage(ctx, m.id, args, (app) => appRosterWithheld(ctx, app)),
+    // #956: the tenant owner's user id, behind this memory's own record read gate (PUBLIC readers included, as ruled).
+    // A platform ADMIN reads a person-owned Agent (requireAgentAccess) but not a person-owned memory (the record gate, spec 047
+    // strict owner), so the same admin sees an id on one and null on the other: the field follows each item's own gate.
+    ownerUserId: async (m: { id: string; ownerUserId?: string | null; deletedAt?: Date | null }, _: unknown, ctx: Context) => {
+      if (m.ownerUserId === null || m.deletedAt) return null;
+      const own = ownIdIfCaller(ctx, m);
+      if (own) return own;
+      const memory = await loadReadableMemoryRecord(ctx, m.id) as { ownerUserId: string | null } | null;
+      return memory?.ownerUserId ?? null;
+    },
     // #5688: a row does not grant access to a nested memory; repeat the record read gate.
     canDelete: async (m: { id: string }, _: unknown, ctx: Context) => {
       try {
@@ -1984,12 +1708,9 @@ export const typeResolvers = {
       const record = await loadReadableMemoryRecord(ctx, m.id) as { lastSyncReport: string | null } | null;
       return record?.lastSyncReport ?? null;
     },
-    // #1448, derived from the nodes since #1591 (corpusMintStateOf): DRAFT
-    // while no live node is minted; corpusMintedAt is the latest node mint.
-    corpusMintedAt: async (m: { id: string }, _: unknown, ctx: Context) =>
-      (await corpusMintStateOf(ctx.db, m.id)).mintedAt,
-    corpusState: async (m: { id: string }, _: unknown, ctx: Context) =>
-      (await corpusMintStateOf(ctx.db, m.id)).state,
+    // #5431: the deployment's platform cap over the stored value, read per call. It says nothing about the memory
+    // beyond `maxRevCount`, which the same parent already carries.
+    effectiveMaxRevCount: (m: { maxRevCount: number }) => effectiveMaxRevCount(m.maxRevCount),
     // #606: whether a write would be allowed for THIS caller: the memory write gate's answer, and false under read-only
     // impersonation (resolvers.helpers canWriteMemoryRecord).
     // A failure that is not the gate's refusal answers null (unknown), logged, so one memory cannot null a list.
@@ -2073,10 +1794,14 @@ export const typeResolvers = {
     ) => {
       // #5797: ONE predicate, shared with `canSeeShares`, so the two cannot drift. Everyone else gets the empty list.
       if (!(await callerMayReadShares(ctx, g))) return [];
-      return ctx.db.memoryShare.findMany({
+      const rows = await ctx.db.memoryShare.findMany({
         where: { memoryId: g.id },
         orderBy: { createdAt: 'asc' },
       });
+      // #6561: `ended` for the whole list from ONE clock read, and none when no row has an end time.
+      if (!rows.some((r) => r.endsAt !== null)) return rows.map((r) => ({ ...r, ended: false }));
+      const now = (await databaseNow(ctx.db)).getTime();
+      return rows.map((r) => ({ ...r, ended: r.endsAt !== null && r.endsAt.getTime() <= now }));
     },
     // #5797 (cor:dmo:060:08, Proposed): whether the caller may read this memory's share list, derived by the predicate `shares` calls.
     canSeeShares: async (
@@ -2094,8 +1819,9 @@ export const typeResolvers = {
     // shared-with-me row (MemoryShare exposes grantor + role).
     myShare: async (g: { id: string }, _: unknown, ctx: Context) => {
       if (!ctx.userId) return null;
-      return ctx.db.memoryShare.findUnique({
-        where: { memoryId_granteeId: { memoryId: g.id, granteeId: ctx.userId } },
+      // #6561: null once the share has ended, as after a revoke (QLH = A: the grantee sees nothing).
+      return ctx.db.memoryShare.findFirst({
+        where: { memoryId: g.id, granteeId: ctx.userId, ...(await liveShareWhere(ctx.db)) },
       });
     },
     // 023-app-shape US4: team membership rows on this memory. Empty
@@ -2124,36 +1850,11 @@ export const typeResolvers = {
         orgId = m.organizationId;
       }
       if (cls !== 'group') return [];
-      const isPlatformAdmin =
-        ctx.roles?.includes('ADMIN') === true || ctx.roles?.includes('OWNER') === true;
-      if (!isPlatformAdmin) {
-        if (!ctx.userId) return [];
-        // Self-membership check (any role).
-        const selfMember = await ctx.db.memoryMember.findUnique({
-          where: { memoryId_userId: { memoryId: g.id, userId: ctx.userId } },
-          select: { userId: true },
-        });
-        if (!selfMember) {
-          // A user-owned memory (no organizationId) has no org-admin
-          // fallback — only an existing member (checked above) can read.
-          if (!orgId) return [];
-          // Fall back to org admin.
-          const orgMember = await ctx.db.orgMember.findFirst({
-            where: { organizationId: orgId, userId: ctx.userId, ...LIVE_ORG_MEMBERSHIP },
-            select: { role: true, deletedAt: true },
-          });
-          if (
-            !orgMember ||
-            orgMember.deletedAt ||
-            (orgMember.role !== 'ADMIN' && orgMember.role !== 'OWNER')
-          ) {
-            return [];
-          }
-        }
-      }
+      // #6784: the audience is the one predicate Query.memoryMembers shares.
+      if (!(await canListMemoryMembers(ctx, { id: g.id, organizationId: orgId ?? null }))) return [];
       return ctx.db.memoryMember.findMany({
         where: { memoryId: g.id },
-        orderBy: { createdAt: 'asc' },
+        orderBy: [{ createdAt: 'asc' }, { userId: 'asc' }],
       });
     },
     // Emit the stored urn as canonical grammar v2 (`hrn:mem:<root>:<slug>`),
@@ -2181,6 +1882,22 @@ export const typeResolvers = {
     portalUrl: (g: { urn?: string | null }) => portalUrlOfEntity('memory', g.urn),
   },
   App: {
+    // #956: the owner's user id, behind this App's own read gate: its owner, a current member (the plain-member projection gains it,
+    // QJJ = B) or the App's own key. An unreadable App answers null, whatever route returned the object.
+    ownerUserId: async (a: { id: string; ownerUserId?: string | null; deletedAt?: Date | null }, _: unknown, ctx: Context) => {
+      if (a.ownerUserId === null || a.deletedAt) return null;
+      const own = ownIdIfCaller(ctx, a);
+      if (own) return own;
+      const app = await loadReadableNestedApp(ctx, a.id);
+      if (app) return app.ownerUserId ?? null;
+      // The App's own key reads its App even where app(ref:) would not (as myApp, #5688): the id of its own App only
+      // (`loadApp` is memoized per request, so this is not a second read).
+      if (ctx.appId === a.id && !ctx.userId && !ctx.impersonation) {
+        const viaKey = await loadApp(ctx, a.id);
+        return viaKey && !viaKey.deletedAt ? viaKey.ownerUserId ?? null : null;
+      }
+      return null;
+    },
     // #5688: check the same row-read boundary as app(ref:) for nested Apps too.
     canDelete: async (a: { id: string }, _: unknown, ctx: Context) => {
       try {
@@ -2211,7 +1928,7 @@ export const typeResolvers = {
     role: () => 'READER',
     /** #2171 (R211): the union reader every admission decides with. */
     availableMemberRoles: async (a: { id: string }, _: unknown, ctx: Context) =>
-      (await appMemberOnlyView(ctx, a)) ? null : (await loadOfferedMemberRoles(ctx.db, a.id)).roles,
+      (await appMemberOnlyView(ctx, a)) ? null : offeredRolesOf(await appInstallationsOf(ctx, a.id)).roles,
     ...memberWithheldAppColumns,
     /**
      * #4490 — would joinApp accept the caller? The decision is joinApp's own `resolveSelfJoinRole`, never a copy. The same
@@ -2235,7 +1952,7 @@ export const typeResolvers = {
       // answer (condition 2: a state and a role, never maxMembers or a member count, and answering FULL would reveal that the count
       // reached the maximum), so a full App reads OPEN where joinApp refuses it with MaxMembersExceededError.
       if (facts.isMember) return { state: 'MEMBER', role: null };
-      if (app.uninstalledAt) return { state: 'CLOSED', role: null };
+      if (app.uninstalledAt || facts.closedToCaller) return { state: 'CLOSED', role: null };
       try { return { state: 'OPEN', role: await resolveSelfJoinRole(ctx.db, app.id) }; }
       catch (e) { if (e instanceof SelfJoinNotAllowedError) return { state: 'CLOSED', role: null }; throw e; } // any other failure is a real failure, never CLOSED
     },
@@ -2349,10 +2066,9 @@ export const typeResolvers = {
       ctx: Context,
     ) => {
       if (await appRosterWithheld(ctx, a)) return null;
-      const installs = await listAppInstallations(ctx.db,a.id);
-      const agents = await ctx.db.agent.findMany({where:{id:{in:installs.map(r=>r.agentId)}},include:AGENT_INCLUDE});
-      const byId = new Map(agents.map(agent=>[agent.id,agent]));
-      const rows = installs.map(row=>({...row,agent:byId.get(row.agentId)!}));
+      const installs = await appInstallationsOf(ctx,a.id);
+      const agents = await Promise.all(installs.map(row => agentWithItemsOf(ctx, row.agentId)));
+      const rows = installs.map((row,index)=>({...row,agent:agents[index]!}));
       const visible = await Promise.all(rows.map((r) => readableNestedAgent(ctx, r.agent)));
       const wholeAppReadable = visible.every(agent=>agent!==null);
       return rows.map((row,index)=>({...row,agent:visible[index]}))
@@ -2405,8 +2121,9 @@ export const typeResolvers = {
     },
     memberCount: async (a: { id: string }, _: unknown, ctx: Context) => {
       if (await appRosterWithheld(ctx, a)) return null;
+      await primeAppRow(ctx, a.id); // #6293: the gate below reads the row from the request memo
       if (!(await loadReadableNestedApp(ctx, a.id))) return 0;
-      return ctx.db.appMember.count({ where: { appId: a.id } });
+      return appMemberCountOf(ctx, a.id);
     },
     /**
      * #965: the App's SHARED app-class memory — the App → memory hop that lets
@@ -2485,13 +2202,13 @@ export const typeResolvers = {
     // N+1 DB lookup per row.
     appAgents: async (a: { id: string; appAgents?: unknown } & Record<string, unknown>, _: unknown, ctx: Context) => {
       if (await appRosterWithheld(ctx, a)) return null;
-      const installs = await listAppInstallations(ctx.db,a.id);
+      const installs = await appInstallationsOf(ctx,a.id);
       const eager = readAllAgentRecordsFromEager(a) ?? [];
       const agents = new Map(eager.map(agent=>[(agent as {id:string}).id,agent] as const));
       const missing = installs.map(row=>row.agentId).filter(id=>!agents.has(id));
       if (missing.length) {
-        for (const agent of await ctx.db.agent.findMany({where:{id:{in:missing}},include:AGENT_INCLUDE})) {
-          agents.set(agent.id,agent);
+        for (const agent of await Promise.all(missing.map(id => agentWithItemsOf(ctx, id)))) {
+          if (agent) agents.set(agent.id,agent);
         }
       }
       const wholeAppReadable = installs.every(row => agents.has(row.agentId)) &&
@@ -2603,6 +2320,16 @@ export const typeResolvers = {
   },
   // 023-app-shape US3: asymmetric cross-user grant on personal-class memory.
   MemoryShare: {
+    // #6561: the share's end time has passed on the database clock. Read from the row at resolve time, never stored: no job
+    // sets it. Only the owner's `Memory.shares` list and the mutation payloads reach it; the grantee's `myShare` is null once ended.
+    ended: async (s: { memoryId: string; granteeId: string; endsAt?: Date | null; ended?: boolean }, _: unknown, ctx: Context) => {
+      if (s.endsAt === null) return false;
+      if (s.ended !== undefined) return s.ended; // `Memory.shares` judged the whole list against one clock read
+      const rows = await ctx.db.$queryRaw<Array<{ ended: boolean }>>`
+        SELECT (ends_at IS NOT NULL AND ends_at <= (clock_timestamp() AT TIME ZONE 'UTC')) AS ended FROM memory_shares
+        WHERE memory_id = ${s.memoryId} AND grantee_id = ${s.granteeId}`;
+      return rows[0]?.ended ?? false;
+    },
     // #2509: the record as Query.memory answers it, else null; a preloaded `memory` is never trusted (#474).
     memory: (s: { memoryId: string }, _: unknown, ctx: Context) => loadReadableMemoryRecord(ctx, s.memoryId),
     grantee: async (s: { granteeId: string; grantee?: unknown }, _: unknown, ctx: Context) =>
@@ -2620,9 +2347,9 @@ export const typeResolvers = {
   // 008-agent-installation: Agent dependency edge.
   AgentImport: {
     parentAgent: async (s: { parentAgentId: string }, _: unknown, ctx: Context) =>
-      readableNestedAgent(ctx, await ctx.db.agent.findUnique({ where: { id: s.parentAgentId } })),
+      readableNestedAgent(ctx, await agentRowOf(ctx, s.parentAgentId)),
     importedAgent: async (s: { importedAgentId: string }, _: unknown, ctx: Context) =>
-      readableNestedAgent(ctx, await ctx.db.agent.findUnique({ where: { id: s.importedAgentId } })),
+      readableNestedAgent(ctx, await agentRowOf(ctx, s.importedAgentId)),
   },
   // 008-agent-installation: Org↔Agent license — sibling to AgentSubscription.
   AgentOrgGrant: {
@@ -2647,11 +2374,8 @@ export const typeResolvers = {
   // 008-agent-installation: Agent declarative knobs are stored as JSON on
   // the row; the type resolvers pluck the known keys for ergonomic client
   // access. Both come back from `Agent.findUnique` already shaped — these
-  // resolvers exist so GraphQL knows MemoryProvisioning/InstallationPolicy
-  // are passthrough types, not auto-resolved scalars.
-  MemoryProvisioning: {
-    appMemory: (p: { appMemory: 'shared' | 'user' | 'none' }) => p.appMemory,
-  },
+  // resolvers exist so GraphQL knows InstallationPolicy
+  // is a passthrough type, not auto-resolved scalars.
   InstallationPolicy: {
     maxMembers: (p: { maxMembers: number | 'unlimited' }) => String(p.maxMembers),
     memberRoles: (p: { memberRoles: string[] }) => p.memberRoles,
@@ -2660,87 +2384,9 @@ export const typeResolvers = {
   // was a timestamp, and since #205 those serialize through the DateTime
   // scalar. On UserApiKey, `userId` remains intentionally NOT exposed in the
   // GraphQL type (025-oauth-for-mcp, PR-137 delta D1).
-  // #562: the current request's principal. `principalType`/`appId`/`agentId`
-  // resolve from the source object the Query.authContext resolver returns;
-  // `user` and `apiKey` are loaded lazily from the ids it threaded so the
-  // fields cost nothing when the client doesn't select them. `user` is the
-  // full User type, so it inherits the same PII field-gating as `me` (the
-  // viewer IS the user here, so name/email are visible to them).
-  AuthContext: {
-    user: (
-      src: { userId: string | null },
-      _: unknown,
-      ctx: Context,
-    ) => (src.userId ? ctx.db.user.findUnique({ where: { id: src.userId } }) : null),
-    apiKey: (
-      src: { apiKeyId: string | null },
-      _: unknown,
-      ctx: Context,
-    ) => (src.apiKeyId ? ctx.db.userApiKey.findUnique({ where: { id: src.apiKeyId } }) : null),
-  },
-  // #384: a member's org role is itself gated. Visible only to the member
-  // themselves, platform admins, and co-members whose own role in that org is
-  // ADMIN/OWNER. Withheld (null) otherwise — so a READER/CONTRIBUTOR member
-  // can't read everyone else's role off the member list. Other OrgMember
-  // fields keep default resolution.
-  OrgMember: {
-    role: async (
-      m: { userId: string; organizationId: string; role: string },
-      _: unknown,
-      ctx: Context,
-    ) => ((await canSeeOrgMemberRole(ctx, m)) ? m.role : null),
-  },
   User: {
-    sharedOrganizations: (u: { id: string }, args: { limit?: number | null; offset?: number | null }, ctx: Context) =>
-      sharedOrganizations(u.id, args, ctx),
-    // Canonical hrn:user:<handle> URN (spec cor:urn:010:01) — lowercase, and
-    // null for a handle-less or not-URN-legal (grandfathered) handle.
-    urn: (u: { handle?: string | null }) => userUrn(u.handle),
-    // #1522: a readable relation (such as AppMember.user) can carry a User
-    // who is not readable through Query.user. Keep identity available, while
-    // checking the target User before resolving account and policy data.
-    policy: async (u: { id: string; policy?: unknown }, _: unknown, ctx: Context) =>
-      (await canSeeUserPersonalFields(ctx, u.id)) ? (u.policy ?? null) : null,
-    identityProvider: async (u: { id: string; identityProvider?: string | null }, _: unknown, ctx: Context) =>
-      (await canSeeUserPersonalFields(ctx, u.id)) ? (u.identityProvider ?? null) : null,
-    externalId: async (u: { id: string; externalId?: string | null }, _: unknown, ctx: Context) =>
-      (await canSeeUserPersonalFields(ctx, u.id)) ? (u.externalId ?? null) : null,
-    externalAppId: async (u: { id: string; externalAppId?: string | null }, _: unknown, ctx: Context) =>
-      (await canSeeUserPersonalFields(ctx, u.id)) ? (u.externalAppId ?? null) : null,
-    linkedAt: async (u: { id: string; linkedAt?: Date | null }, _: unknown, ctx: Context) =>
-      (await canSeeUserPersonalFields(ctx, u.id)) ? (u.linkedAt ?? null) : null,
-    roles: async (u: { id: string; roles?: string[] }, _: unknown, ctx: Context) =>
-      (await canSeeUserPersonalFields(ctx, u.id)) ? (u.roles ?? []) : [],
-    maxReferrals: async (u: { id: string; maxReferrals?: number | null }, _: unknown, ctx: Context) =>
-      (await canSeeUserPersonalFields(ctx, u.id)) ? (u.maxReferrals ?? null) : null,
-    // #384: field-level visibility. name/email are PII — withheld (null)
-    // from any viewer who isn't the user themselves, a platform admin, or a
-    // co-member of one of the user's orgs. Applied here so EVERY surface that
-    // returns a User (searchUsers, me, OrgMember.user, MemoryShare.*, the
-    // public invitation.sender, …) gets the same guarantee server-side.
-    name: async (u: { id: string; name?: string | null }, _: unknown, ctx: Context) =>
-      (await canSeeUserPersonalFields(ctx, u.id)) ? (u.name ?? null) : null,
-    email: async (u: { id: string; email?: string | null }, _: unknown, ctx: Context) =>
-      (await canSeeUserPersonalFields(ctx, u.id)) ? (u.email ?? null) : null,
-    // #837: provider subject ids, behind the SAME #384 gate as name/email.
-    // They are opaque identifiers rather than addresses, but they are still
-    // account-linkage data — ungated they let any caller correlate a Hadron
-    // account with a Google/Apple identity across services. The stated use
-    // case (pre-merge duplicate triage) is a platform admin or the user
-    // themselves, both of which this gate admits, so nothing is lost.
-    //
-    // `externalId` and other account metadata use the #384 gate as of #1522.
-    googleId: async (u: { id: string; googleId?: string | null }, _: unknown, ctx: Context) =>
-      (await canSeeUserPersonalFields(ctx, u.id)) ? (u.googleId ?? null) : null,
-    appleId: async (u: { id: string; appleId?: string | null }, _: unknown, ctx: Context) =>
-      (await canSeeUserPersonalFields(ctx, u.id)) ? (u.appleId ?? null) : null,
-    // #2574 (Holger V28, hrn:node:hadronmemory.com:specs:cor:acl:070:01): the
-    // numeric GitHub id sits with name and email behind the SAME #384 gate;
-    // only admin duplicate triage uses it. `githubUsername` and `avatarUrl`
-    // are identity, so they stay default-resolved for any signed-in viewer
-    // and the username stays the public search key of cor:acl:070:02.
-    githubId: async (u: { id: string; githubId?: number | null }, _: unknown, ctx: Context) =>
-      (await canSeeUserPersonalFields(ctx, u.id)) ? (u.githubId ?? null) : null,
+    // auth's own fields of User come from its manifest; the field that points to platform's Apps stays here.
+    ...authTypes.User,
     // 008-agent-installation: User↔App memberships. Resolves to a non-empty
     // list only when the queried User is the authenticated user (mirrors
     // 005's User.agentSubscriptions resolver-side gate).
@@ -2756,6 +2402,8 @@ export const typeResolvers = {
     },
   },
   Session: {
+    /** #1880 (S1): the credential the bind that produced THIS answer issued, or null; never read from the database. */
+    credential: (s: object) => issuedCredentialOf(s),
     supersededBySessionId: readableSupersedingSessionId,
     /** #2047: a bind's record, self-authorized (worker internals). */
     servedPrompts: servedPromptOwnerFields.sessionServedPrompts,
@@ -2824,6 +2472,8 @@ export const typeResolvers = {
     },
   },
   Organization: {
+    // auth's own fields of Organization come from its manifest; the fields that point to the modules above stay here.
+    ...authTypes.Organization,
     /**
      * #2557: a subscription row is not itself a memory read grant. Filter its
      * memory through the shared record gate (cor:acl:010:01) before exposing
@@ -2834,11 +2484,7 @@ export const typeResolvers = {
       _: unknown,
       ctx: Context,
     ) => {
-      const rows = org.subscriptions ?? await ctx.db.memorySubscription.findMany({
-        where: { organizationId: org.id, ...ORG_INCLUDE.subscriptions.where },
-        include: ORG_INCLUDE.subscriptions.include,
-        orderBy: ORG_INCLUDE.subscriptions.orderBy,
-      });
+      const rows = org.subscriptions ?? await orgSubscriptionsOf(ctx, org.id);
       const readable = await filterReadableMemoryRecords(ctx, rows.map(row => row.memory));
       const readableIds = new Set(readable.map(memory => memory.id));
       return rows.filter(row => readableIds.has(row.memoryId));
@@ -2863,22 +2509,13 @@ export const typeResolvers = {
       _: unknown,
       ctx: Context,
     ) => {
-      const rows = org.memories ?? await ctx.db.memory.findMany({
-        where: { organizationId: org.id, ...ORG_INCLUDE.memories.where },
-        include: ORG_INCLUDE.memories.include,
-        orderBy: ORG_INCLUDE.memories.orderBy,
-      });
+      const rows = org.memories ?? await orgMemoriesOf(ctx, org.id);
       return filterReadableMemoryRecords(ctx, rows);
     },
-    hasGithubAppPrivateKey: (o: { githubAppPrivateKeyEncrypted?: string | null }) => !!o.githubAppPrivateKeyEncrypted,
     apps: async (org: { id: string; apps?: unknown[] }, _: unknown, ctx: Context) => {
       // An Organization may be nested under a readable Memory even when its
       // Apps are not. Scope each returned App to its own read audience.
-      const apps = org.apps ?? await ctx.db.app.findMany({
-        where: { organizationId: org.id, deletedAt: null },
-        include: APP_INCLUDE,
-        orderBy: { name: 'asc' },
-      });
+      const apps = org.apps ?? await orgAppsOf(ctx, org.id);
       return filterReadableAppRows(ctx, apps as Array<{
         id: string;
         organizationId: string | null;
@@ -2886,32 +2523,8 @@ export const typeResolvers = {
         deletedAt: Date | null;
       }>);
     },
-    agents: async (org: { id: string }, _: unknown, ctx: Context) => {
-      const where: Record<string, unknown> = { organizationId: org.id, deletedAt: null };
-      if (ctx.userId) {
-        // PERSONAL: only creator; ORGANIZATION + PUBLIC: all org members.
-        // 035-visibility-enum-cleanup: agents use AgentVisibility now; the
-        // creator-only draft value is PERSONAL (was PRIVATE).
-        // #876 class sweep: the PERSONAL branch is creator-keyed, so under
-        // impersonation the target's private DRAFT agents surfaced inside the
-        // shared org. The org is right; the predicate is identity-derived.
-        where.OR = ctx.impersonation
-          ? [{ visibility: { not: 'PERSONAL' as AgentVisibility } }]
-          : [
-              { visibility: { not: 'PERSONAL' as AgentVisibility } },
-              { visibility: 'PERSONAL' as AgentVisibility, createdBy: ctx.userId },
-            ];
-      } else {
-        // No user (App Key / unauthenticated): never expose PERSONAL
-        // (creator-only draft) agents.
-        where.visibility = { not: 'PERSONAL' as AgentVisibility };
-      }
-      return ctx.db.agent.findMany({
-        where,
-        include: { memoryItems: { where: { deletedAt: null, memory: { deletedAt: null } }, include: { memory: true } } },
-        orderBy: { name: 'asc' },
-      });
-    },
+    // #6293: the organizations raised in one tick share one query (`orgAgentsOf`); each gets the rows it got.
+    agents: (org: { id: string }, _: unknown, ctx: Context) => orgAgentsOf(ctx, org.id),
     // 008-agent-installation: list grants for this Org. Resolvable only to
     // ADMIN/OWNER of the org. Non-admins get an empty list (silent rather
     // than erroring — same shape as User.appMemberships).
@@ -2934,67 +2547,42 @@ export const typeResolvers = {
         orderBy: { createdAt: 'asc' },
       });
     },
-    // 298: Canonicalize URN on read. Converts legacy single-colon hierarchy
-    // to canonical spec-021 double-colon form for both legacy and migrated rows.
-    urn: (o: { urn?: string | null }) => {
-      if (!o.urn) throw new Error('Organization URN is required but not found (partial query?)');
-      return safeCanonicalUrn('org', o.urn);
-    },
-  },
-  // cor:acl:080:02 — sanitized public view of a discoverable org. Only the org's
-  // PUBLIC footprint is exposed; nothing here traverses to members / private
-  // memories / apps / credentials. The parent object is already gated to a
-  // discoverable org by Query.publicOrganization.
-  PublicOrganization: {
-    urn: (o: { urn?: string | null }) => {
-      if (!o.urn) throw new Error('Organization URN is required but not found (partial query?)');
-      return safeCanonicalUrn('org', o.urn);
-    },
-    // #3873 (cor:api:120:04): the plain fields are bounded to the default page, superseded by the `...Page` siblings
-    // below. Both read through ONE scope per kind, so a page, its total and the plain field cannot disagree about which
-    // rows the public gate admits. Order is (name, id): the id tiebreak keeps rows with equal names from skipping or
-    // repeating across pages.
-    publicMemories: async (o: { id: string }, _: unknown, ctx: Context) => {
-      const rows = await ctx.db.memory.findMany({ ...publicOrgMemoryScope(o.id), take: PAGE_ARGS_DEFAULT });
-      return rows.map(memoryRowToRef);
-    },
-    publicAgents: async (o: { id: string }, _: unknown, ctx: Context) => {
-      const rows = await ctx.db.agent.findMany({ ...publicOrgAgentScope(o.id), take: PAGE_ARGS_DEFAULT });
-      return rows.map(agentRowToRef);
-    },
-    publicMemoriesPage: async (o: { id: string }, args: { limit?: number | null; offset?: number | null }, ctx: Context) => {
-      const { take, skip } = pageArgs(args);
-      const scope = publicOrgMemoryScope(o.id);
-      const [total, rows] = await ctx.db.$transaction([
-        ctx.db.memory.count({ where: scope.where }),
-        ctx.db.memory.findMany({ ...scope, take, skip }),
-      ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
-      return pageEnvelope(rows.map(memoryRowToRef), total, skip);
-    },
-    publicAgentsPage: async (o: { id: string }, args: { limit?: number | null; offset?: number | null }, ctx: Context) => {
-      const { take, skip } = pageArgs(args);
-      const scope = publicOrgAgentScope(o.id);
-      const [total, rows] = await ctx.db.$transaction([
-        ctx.db.agent.count({ where: scope.where }),
-        ctx.db.agent.findMany({ ...scope, take, skip }),
-      ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
-      return pageEnvelope(rows.map(agentRowToRef), total, skip);
-    },
   },
   // ExchangeConnection / SlackConnection have no entry: their only resolvers
   // were timestamp serializers, now handled by the DateTime scalar (#205).
   Agent: {
+    // #956: the owner's user id, behind this Agent's own read gate. createAgent and updateAgent keep a person-owned Agent PERSONAL
+    // (resolvers.mutation.agent.ts, not a database constraint), so today only its owner and a platform ADMIN pass that gate.
+    ownerUserId: async (a: Partial<NestedAgentRow> & { id: string }, _: unknown, ctx: Context) => {
+      if (a.ownerUserId === null || a.deletedAt) return null;
+      const own = ownIdIfCaller(ctx, a);
+      if (own) return own;
+      // A parent that lacks any column the gate reads is re-read, never taken as organization-owned.
+      const row = a.deletedAt !== undefined && a.visibility !== undefined && a.organizationId !== undefined && a.ownerUserId !== undefined
+        ? a as NestedAgentRow
+        : await ctx.db.agent.findUnique({ where: { id: a.id }, select: { id: true, deletedAt: true, visibility: true, organizationId: true, ownerUserId: true } });
+      return (await readableNestedAgent(ctx, row))?.ownerUserId ?? null;
+    },
+    // #6113: stored in hundredths, read as the decimal.
+    waitingTaskWeight: (a: { waitingTaskWeightHundredths?: number }) => (a.waitingTaskWeightHundredths ?? 100) / 100,
     // 036-ai-service-config: registry-backed reads of the Agent's
     // 'default' config (legacy ai_* columns dropped). Never return the
     // encrypted key itself. Identity fields remain public; the preview follows
     // the selected source's credential-management gate, not Agent readability.
-    aiProvider: async (a: { id: string }, _: unknown, ctx: Context) =>
-      (await defaultAiConfigOf(a, 'agentId', ctx))?.provider ?? null,
-    aiModel: async (a: { id: string }, _: unknown, ctx: Context) =>
-      (await defaultAiConfigOf(a, 'agentId', ctx))?.model ?? null,
-    hasAiApiKey: async (a: { id: string }, _: unknown, ctx: Context) =>
-      !!(await defaultAiConfigOf(a, 'agentId', ctx))?.apiKeyEncrypted,
+    aiProvider: async (a: { id: string }, _: unknown, ctx: Context) => {
+      primeAgentAiConfig(ctx, a);
+      return (await defaultAiConfigOf(a, 'agentId', ctx))?.provider ?? null;
+    },
+    aiModel: async (a: { id: string }, _: unknown, ctx: Context) => {
+      primeAgentAiConfig(ctx, a);
+      return (await defaultAiConfigOf(a, 'agentId', ctx))?.model ?? null;
+    },
+    hasAiApiKey: async (a: { id: string }, _: unknown, ctx: Context) => {
+      primeAgentAiConfig(ctx, a);
+      return !!(await defaultAiConfigOf(a, 'agentId', ctx))?.apiKeyEncrypted;
+    },
     aiApiKeyPreview: async (a: { id: string }, _: unknown, ctx: Context) => {
+      primeAgentAiConfig(ctx, a);
       const config = await defaultAiConfigOf(a, 'agentId', ctx);
       if (!config) return null;
       const source = await ctx.db.agent.findFirst({
@@ -3016,9 +2604,6 @@ export const typeResolvers = {
     // JSON columns. Pass through with sensible defaults (the column has a
     // schema-level DEFAULT, so this is belt-and-braces against partial
     // selects that omit the column).
-    memoryProvisioning: (a: { memoryProvisioning?: unknown }) =>
-      (a.memoryProvisioning as { appMemory: 'shared' | 'user' | 'none' } | undefined) ??
-      { appMemory: 'shared' },
     installationPolicy: (a: { installationPolicy?: unknown }) =>
       (a.installationPolicy as { maxMembers: number | 'unlimited'; memberRoles: string[] } | undefined) ??
       { maxMembers: 'unlimited', memberRoles: ['owner'] },
@@ -3082,6 +2667,7 @@ export const typeResolvers = {
         ? ((await ctx.db.agentMemoryItem.findMany({
             where: { agentId: a.id, deletedAt: null, memory: { deletedAt: null } },
             include: { memory: true },
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], // #6666: the order AGENT_INCLUDE gives
           })) as Item[])
         : eager;
       const kept: Item[] = [];
@@ -3109,11 +2695,7 @@ export const typeResolvers = {
       }
       return kept;
     },
-    imports: async (a: { id: string }, _: unknown, ctx: Context) =>
-      ctx.db.agentImport.findMany({
-        where: { parentAgentId: a.id },
-        orderBy: { position: 'asc' },
-      }),
+    imports: (a: { id: string }, _: unknown, ctx: Context) => agentImportsOf(ctx, a.id),
     // #757 — `importedBy` surfaces the agents that import THIS one, i.e. OTHER
     // tenants' parent agents. On a PUBLIC agent (readable by anyone,
     // including anonymous) that handed out foreign orgs' private parent-agent
@@ -3155,7 +2737,7 @@ export const typeResolvers = {
       let prefilterOrgIds: string[] | undefined; // #5965: handed to the row filter, which would read the same set again
       if (!(ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER'))) {
         const orgIds = ctx.userId
-          ? await getMemberOrgIds(ctx.db, ctx.userId, ctx.impersonation?.orgId)
+          ? await getMemberOrgIds(ctx.db, ctx.userId, ctx.impersonation?.orgId, ctx.membershipReadsCache)
           : [];
         prefilterOrgIds = orgIds;
         // #2089, hadron-internal#103: the user-owned Apps the caller manages as a
@@ -3186,9 +2768,7 @@ export const typeResolvers = {
         ? !ctx.impersonation && !!ctx.userId && a.ownerUserId === ctx.userId
         : await isOrgMemberOrAdmin(ctx, a.organizationId);
       if (!owningTenant) return 0;
-      return ctx.db.app.count({
-        where: { ...appInstallationWhere(a.id), deletedAt: null },
-      });
+      return appCountOf(ctx, a.id);
     },
     // 023-app-shape US1: the AppAgent join rows where this Agent is installed.
     // Same caller-org scope as `apps` (each join row eager-loads its `app`).
@@ -3197,7 +2777,7 @@ export const typeResolvers = {
       let prefilterOrgIds: string[] | undefined; // #5965: see Agent.apps
       if (!(ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER'))) {
         const orgIds = ctx.userId
-          ? await getMemberOrgIds(ctx.db, ctx.userId, ctx.impersonation?.orgId)
+          ? await getMemberOrgIds(ctx.db, ctx.userId, ctx.impersonation?.orgId, ctx.membershipReadsCache)
           : [];
         prefilterOrgIds = orgIds;
         // #2089, hadron-internal#103: see Agent.apps — the owner-role-member arm only.

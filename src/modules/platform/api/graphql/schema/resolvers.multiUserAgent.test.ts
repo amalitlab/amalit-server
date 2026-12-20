@@ -1,22 +1,15 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { getPrimaryAgentId } from '../../../lib/appAgent.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { randomBytes } from 'node:crypto';
-import { hashAppKey, resolveAuthContext } from '../../../../auth/middleware/auth.js';
-import { attributedRequestActivity } from '../../../../analytics/lib/usageRecorder.js';
+import { hashAppKey } from '../../../../auth/middleware/auth.js';
+import { resolveAuthContext } from '../../../lib/requestSessionBinding.js';
+import { attributedRequestActivity } from '../../../lib/requestActivity.js';
 import { runSessionReaper } from '../../../jobs/reapSessions.js';
 import { cleanupAnonymousMemories } from '../../../../core/jobs/cleanupAnonymousMemories.js';
-
-// Prevent git writes
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -167,6 +160,7 @@ describe('App CRUD', () => {
   });
 
   it('generates an App Key with the hdr_app_ prefix', async () => {
+    await db.orgMember.upsert({ where: { organizationId_userId: { organizationId: orgA.id, userId: adminUser.id } }, create: { organizationId: orgA.id, userId: adminUser.id, role: 'ADMIN' }, update: { role: 'ADMIN' } }); // #7044: a key needs more than the platform role
     const { rawKey, key } = await resolvers.Mutation.createAppKey(
       {},
       { appRef: app.id, label: 'test-key' },
@@ -180,6 +174,7 @@ describe('App CRUD', () => {
   });
 
   it('revokes an App Key', async () => {
+    await db.orgMember.upsert({ where: { organizationId_userId: { organizationId: orgA.id, userId: adminUser.id } }, create: { organizationId: orgA.id, userId: adminUser.id, role: 'ADMIN' }, update: { role: 'ADMIN' } }); // #7044: a key needs more than the platform role
     const { key } = await resolvers.Mutation.createAppKey(
       {},
       { appRef: app.id },
@@ -836,7 +831,8 @@ describe('Organization memory listing', () => {
       { ref: orgA.id },
       adminCtx(),
     );
-    const orgMemUrns = org?.memories.map((m: { urn: string }) => m.urn) ?? [];
+    // #6153: the door preloads only the members; the memories come from the field's own resolver, as for a client.
+    const orgMemUrns = (await resolvers.Organization.memories(org!, {}, adminCtx())).map((m: { urn: string }) => m.urn);
     expect(orgMemUrns).toContain('org-a:knowledge');
     expect(orgMemUrns).not.toContain(userMem!.urn);
   });

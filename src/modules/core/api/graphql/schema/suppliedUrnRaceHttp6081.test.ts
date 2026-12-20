@@ -17,7 +17,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { createServer } from '../../../../../composition/server.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { closeServerIfStarted } from '../../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted } from '../../../../../composition/test/startServerFixture.js';
 
 const ORG_URN = 'race6081.test';
 const SLUG = 'race';
@@ -47,7 +47,7 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.restoreAllMocks(); });
 
-type GqlError = { message: string; extensions?: { code?: string } };
+type GqlError = { message: string; extensions?: { code?: string; urn?: string } };
 async function gql(query: string, variables: Record<string, unknown>): Promise<{ status: number; data: unknown; errors?: GqlError[] }> {
   const r = await fetch(`${base}/graphql`, { method: 'POST', headers, body: JSON.stringify({ query, variables }) });
   return { status: r.status, ...(await r.json()) as { data: unknown; errors?: GqlError[] } };
@@ -102,16 +102,19 @@ describe('#6081 createMemory: a supplied slug whose holder commits after the pre
 });
 
 describe('#6081 createApp: a supplied URN whose active holder commits after the pre-check', () => {
-  it('answers CONFLICT, byte-equal to the pre-check answer, with no retry and no suffixed row', async () => {
+  // #6188: the App door's own refusal is APP_URN_TAKEN (the taken URN in its extensions, as AGENT_URN_TAKEN carries it),
+  // not the generic CONFLICT; the message text is kept.
+  it('answers APP_URN_TAKEN, byte-equal to the pre-check answer, with no retry and no suffixed row', async () => {
     const probe = raceAfterRead(db.app, 'findFirst', appWinner);
     const raced = await gql(CREATE_APP, { o: org.id, a: agent.id, u: SLUG });
     expect(probe.reached()).toBe(true);
     expect(raced.status).toBe(200);
-    expect(answer(raced)).toEqual({ code: 'CONFLICT', message: `An app with URN "${URN}" already exists` });
+    expect(answer(raced)).toEqual({ code: 'APP_URN_TAKEN', message: `An app with URN "${URN}" already exists` });
 
     vi.restoreAllMocks();
     const prechecked = await gql(CREATE_APP, { o: org.id, a: agent.id, u: SLUG });
-    expect(answer(prechecked)).toEqual({ code: 'CONFLICT', message: `An app with URN "${URN}" already exists` });
+    expect(answer(prechecked)).toEqual({ code: 'APP_URN_TAKEN', message: `An app with URN "${URN}" already exists` });
+    expect(raced.errors![0].extensions?.urn).toBe(URN);
     expect(raced.errors![0]).toEqual(prechecked.errors![0]);
 
     expect(await db.app.count({ where: { urn: { startsWith: `${URN}-` } } })).toBe(0);

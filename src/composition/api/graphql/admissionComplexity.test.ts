@@ -9,7 +9,7 @@ import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { buildSchema, parse, print } from 'graphql';
 import { getComplexity, simpleEstimator } from 'graphql-query-complexity';
-import { createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
+import { createServerOnCleanDb } from '../../test/startServerFixture.js';
 import { resolvers } from './schema/resolvers.js';
 import { typeDefs } from './schema/typeDefs.js';
 import { readGraphqlAdmissionConfig, GRAPHQL_ADMISSION_DEFAULTS, type GraphqlAdmissionConfig } from './admission.js';
@@ -29,6 +29,7 @@ const REVIEWED_PAGED_FIELDS = [
   "AppKey.hostUsesPage", // #5061: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
   "Chat.servedPrompts",
   "CompiledBootPrompt.lintWarnings", // #2048: default 50, cap 100; shared pageLintWarnings.
+  "Memory.appLinksPage", // #5276: clampListTake, default 20, cap 200; the common omitted bound 100 is conservative.
   "Mutation.collectHostOperations",
   "Mutation.planNodeMove", // #3424: limit default100/cap1000; common omitted bound100 matches.
   "Node.lintWarnings",
@@ -37,6 +38,7 @@ const REVIEWED_PAGED_FIELDS = [
   "NodeApprovalReceipt.lintWarnings",
   "PublicOrganization.publicAgentsPage", // #3873: pageArgs, default 20, cap 200.
   "PublicOrganization.publicMemoriesPage", // #3873: pageArgs, default 20, cap 200.
+  "Query.accountLogins", // #6688: pageTake, default 20, cap 200; the common omitted bound 100 is conservative.
   "Query.actionRegisterIndex", // #3287: pageArgs, default 20, cap 200; below the common 100, so omission overestimates.
   "Query.actionTickets",
   "Query.agentAssets",
@@ -58,6 +60,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.appNodes",
   "Query.appNodesPage",
   "Query.appRuns",
+  "Query.appWorkerGrants", // #7219: clampListTake, default 20, cap 200; the common omitted bound 100 is conservative.
   "Query.apps",
   "Query.assets",
   "Query.attachableMemories", // #5393: clampListTake, default 20, cap 200; the common omitted bound 100 is conservative.
@@ -75,6 +78,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.creditLedgerEntries",
   "Query.dashboardWidgetPresetsPage",
   "Query.dashboardWidgetsPage", // #2213 S3: pageArgs, default 20, cap 200; in PAGE_ARGS_FIELDS.
+  "Query.deletedAppsWithPiiAccessRecord", // #6737: limit default 20, cap 200 (clampListTake); below the common 100, so omission overestimates.
   "Query.deliveryBatches",
   "Query.driveFiles",
   "Query.dueWakes",
@@ -91,6 +95,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.hostOperations",
   "Query.hostRegistrationsPage", // #2213 S3: pageArgs, default 20, cap 200; in PAGE_ARGS_FIELDS.
   "Query.hostSweepRuns",
+  "Query.hostWorkerView", // #6367: pageArgs, default 20, cap 200; in PAGE_ARGS_FIELDS.
   "Query.impersonationSessions",
   "Query.marketplaceAgents",
   "Query.marketplaceMemories",
@@ -101,6 +106,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.memoryConfigTemplates",
   "Query.memoryEdges",
   "Query.memoryLocSegments",
+  "Query.memoryMembers", // #6784: pageArgs, default 20, cap 200; in PAGE_ARGS_FIELDS.
   "Query.memoryNodes",
   "Query.myAgentSubscriptionsPage", // #2213 S2: pageArgs, default 20, cap 200.
   "Query.myChats",
@@ -114,6 +120,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.nodeUsage",
   "Query.orgBootPromptSigningPreview", // #2973 PR2: default 50, cap 200; the common omitted bound 100 is conservative.
   "Query.organizations",
+  "Query.piiAccessRecords", // #6321: limit default 20, cap 200 (clampListTake); below the common 100, so omission overestimates.
   "Query.principalGrants",
   "Query.publicAgents",
   "Query.questions",

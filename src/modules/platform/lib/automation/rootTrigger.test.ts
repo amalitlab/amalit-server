@@ -1,10 +1,11 @@
 /**
  * #2883: a run's root trigger (Vera, team chat #66533, Q1 and Q2). #5404 retired the per-automation read grant it was written for;
- * the function moved to src/lib/automation/rootTrigger.ts, where the team read (runTeamRead) still uses it.
+ * the function moved to src/modules/platform/lib/automation/rootTrigger.ts, where the team read (runTeamRead) still uses it.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey } from '../../../../shared/test/helpers.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../test/appWithKey.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { rootTriggerOfRun } from './rootTrigger.js';
 import { testRunAgentId } from '../../test/runAgent.js';

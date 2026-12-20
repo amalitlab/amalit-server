@@ -2,7 +2,8 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, readdirSync, rmSync, mkdirSync } from 'node:fs';
 import { resolve, join, sep } from 'node:path';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../../../modules/platform/test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { saveNodeToFs } from '../../../integrations/localFs/saveNodeToFs.js';
@@ -18,7 +19,6 @@ const projection = await vi.hoisted(async () => {
   return { base, root };
 });
 vi.mock('../../../../../shared/config.js', async importOriginal => ({ ...await importOriginal<typeof import('../../../../../shared/config.js')>(), GRAPHS_PATH: projection.root }));
-vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 afterAll(() => rmSync(projection.base, { recursive: true, force: true }));
 const M = resolvers.Mutation as any;
 let org: any, app: any, agent: any, admin: any, plain: any;

@@ -9,8 +9,10 @@ import { schedulerTick } from './scheduler.js';
 import express from 'express';
 import { mountWebhookRoutes } from '../api/webhooks.js';
 import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
+import { pinClockToUtcMidday } from '../../../shared/test/pinUtcMidday.js';
+// #7013: the daily token row the quota test fills and re-reads rolls at 00:00 UTC; keep the run away from it.
+pinClockToUtcMidday();
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 beforeEach(async () => {
   await cleanDb(db);
   vi.stubEnv('RUN_DEFAULT_TOKEN_BUDGET', '100000');

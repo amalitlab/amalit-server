@@ -58,7 +58,7 @@ import { deriveEdgeLoc, deriveEdgeLocAlternates, compareMigratedSuffix, migrated
  * It is only a lock when `db` is the caller's open transaction client; outside a transaction it ends with the statement.
  *
  * LOCK ORDER (one fixed order across paths; the order among SEVERAL edge rows is each writer's own, which is the case above):
- *   1. the memory channel key (`lockMemoriesForChannelChange`; the seam's callers hold it),
+ *   1. the memory channel key (`lockMemoryStructures`; the seam's callers hold it),
  *   2. the subtree advisory locks (`moveNodeSubtree`: destination ancestors, `lockSourceForMove`),
  *   3. the node rows and the memory fences,
  *   4. the edge row (this lock; `moveNodeSubtree`'s edge pass writes edge rows last, in plan order, after 1-3).
@@ -78,9 +78,11 @@ export async function derivedEdgeLocForUpsert(
     sourceLoc: string;
     targetLoc: string;
     name: string | null | undefined;
+    /** #721: the edge's type; a label-less typed edge's loc is made from it (`edgeLocLabel`). */
+    type?: string | null;
   },
 ): Promise<string> {
-  const primary = deriveEdgeLoc(edge.sourceLoc, edge.name, edge.targetLoc);
+  const primary = deriveEdgeLoc(edge.sourceLoc, edge.name, edge.targetLoc, edge.type);
   const alternates = deriveEdgeLocAlternates(edge.sourceLoc, edge.name, edge.targetLoc);
   if (alternates.length === 0) return primary;
   // The backfill also appended `:N` (N >= 2) to the migrated loc when two names between the same endpoints sanitized to

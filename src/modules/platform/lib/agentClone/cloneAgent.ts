@@ -7,13 +7,14 @@
  *   1. authority anchors, exclusive, in one `lockAuthorityAnchors` call: target org, caller, source
  *      Agent, each import Agent, source system memory, the source's owner org/user;
  *   2. `afterAnchors`, advisory only and before ANY row lock: the source system memory's channel-host key
- *      (`lockMemoryForChannelChange`), then the base-graph lock. `setAgentBase` takes the graph lock and then
+ *      (`lockMemoryStructure`), then the base-graph lock. `setAgentBase` takes the graph lock and then
  *      the child row FOR UPDATE, so a clone holding an Agent row FOR SHARE and waiting for the graph lock
- *      would cycle with it;
+ *      would cycle with it; then the import-graph keys of the import Agents (`lockAgentImportGraph`, #6171),
+ *      which only `publishAgentImport` also takes, after its anchors and before any row lock;
  *   3. the anchor rows FOR SHARE (org, user, memory, agent), then in `afterLock` the memory rows sorted by id
  *      (system memory FOR UPDATE, each linked memory FOR SHARE), then the Agent rows (source, imports, base)
  *      FOR SHARE; the pre-read plan is re-checked against those rows;
- *   4. the live context, then the gates re-run on it; then snapshot read, write, subscribe + re-classify,
+ *   4. the live context, then the gates re-run on it, then the import-depth refusal (#6171); then snapshot read, write, subscribe + re-classify,
  *      validation read, audit row.
  * READ COMMITTED, so the snapshot is linearizable rather than MVCC: a fingerprint of everything copied is
  * taken before the write and again after it, and a difference rolls the clone back for a bounded retry. Each
@@ -28,24 +29,26 @@ import { withAuthorizedTx } from '../../../auth/api/graphql/schema/authorizedTx.
 import { AgentUrnTakenError } from '../../api/graphql/schema/resolvers.mutation.agent.js';
 import { cloneMemoryGraphInTx, reconcileStampedSourceNodes } from '../../../core/controller/operations/cloneMemory.js';
 import { ensureAgentOrgGrant } from '../../controller/operations/ensureAgentOrgGrant.js';
+import { lockAgentImportGraph } from '../../controller/operations/publishAgentImport.js';
 import { subscribeOrgToPublicAgentInTx } from '../../controller/operations/subscribeOrgToPublicAgent.js';
-import { clearInstallGrantReport } from '../grants/installRequests.js';
+import { clearInstallGrantReport, type InstallGrantReportContext } from '../grants/installRequests.js';
 import { backfillMemoryEmbeddings } from '../../../core/services/embedding/enqueue.js';
 import { writeAgentBase, lockAgentBaseGraph } from '../agentBase.js';
 import { type AuthorityAnchor } from '../../../auth/lib/auth/authorityAnchors.js';
 import { classifyOrgAgentLicense } from '../auth/orgAgentInstallLicense.js';
-import { lockMemoryForChannelChange } from '../channels.js';
+import { lockMemoryStructure } from '../../../core/lib/memoryStructureLock.js';
 import { resolveAgentRef } from '../entityRef/agentRef.js';
 import { AgentNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
 import { resolveOrgRef } from '../../../auth/lib/entityRef/orgRef.js';
 import { resolveUserRef } from '../../../auth/lib/entityRef/userRef.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { jsonOrDbNull } from '../../../core/lib/nodeRevisionSnapshot.js';
-import { reclaimTombstonedMemory } from '../../../specs/lib/mintedSpecPermanence.js';
+import { reclaimTombstonedMemory } from '../../../core/lib/memoryRemoval.js';
+import { PendingEdgeCountRepairs } from '../../../core/lib/pendingEdgePromotion.js';
 import { deriveSlugFromName } from '../../../../shared/lib/urn.js';
 import { derivedSlugBase, isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../../../core/lib/derivedSlug.js';
 import { agentTakenAmong } from '../derivedSlugProbes.js';
-import { CLONE_BLOCKER_CODES, CLONE_SOURCE_CHANGED, cloneBlockers } from './blockers.js';
+import { CLONE_BLOCKER_CODES, CLONE_SOURCE_CHANGED, cloneBlockers, mayReadAgent } from './blockers.js';
 
 /** Whole-transaction attempts before a changing source is refused as {@link CLONE_SOURCE_CHANGED}. */
 export const CLONE_MAX_ATTEMPTS = 3;
@@ -124,7 +127,7 @@ async function fingerprint(tx: Prisma.TransactionClient, plan: Plan) {
          FROM pending_edges p JOIN nodes n ON n.id = p.source_id
          WHERE n.memory_id = ${plan.systemMemoryId} AND p.deleted_at IS NULL) AS pending,
       (SELECT md5(jsonb_build_array(a.name, a.description, a.type, a.surfaces, a.uses_tasks, a.register_defaults,
-          a.installation_policy, a.memory_provisioning, a.persona_role, a.tasks_index_ref, a.processes_index_ref, a.extends_agent_id,
+          a.installation_policy, a.persona_role, a.tasks_index_ref, a.processes_index_ref, a.extends_agent_id,
           a.system_memory_id, a.visibility, a.deleted_at, a.urn, a.xmin::text)::text) FROM agents a WHERE a.id = ${plan.sourceId}) AS agent,
       (SELECT md5(coalesce(string_agg(jsonb_build_array(i.imported_agent_id, i.position, i.required, i.xmin::text)::text, ',' ORDER BY i.position), ''))
          FROM agent_imports i WHERE i.parent_agent_id = ${plan.sourceId}) AS imports,
@@ -179,13 +182,16 @@ export async function cloneAgent(ctx: Context, input: CloneAgentInput, hooks: Cl
 
 /** The source-change retry loop of {@link cloneAgent}: up to CLONE_MAX_ATTEMPTS transactions while the source moves. */
 async function cloneAttempts(
-  ctx: Context,
+  ctx: InstallGrantReportContext,
   input: CloneAgentInput,
   hooks: CloneAgentHooks,
   target: Awaited<ReturnType<typeof resolveCloneTarget>>,
   sourceId: string,
   derived: boolean,
 ) {
+  // #6474: a reclaimed `<urn>-system` tombstone takes the pending rows aimed at its nodes; their source memories are
+  // reconciled after the commit (a memory collected by a rolled-back attempt reconciles harmlessly).
+  const pendingEdgeRepairs = new PendingEdgeCountRepairs();
   for (let attempt = 0; attempt < CLONE_MAX_ATTEMPTS; attempt++) {
     clearInstallGrantReport(ctx.installGrantReportCollector);
     const plan = await readPlan(ctx.db, sourceId, input.source);
@@ -202,15 +208,18 @@ async function cloneAttempts(
         ctx,
         anchors,
         (txCtx) => authorizeClone(txCtx, target.orgId, input.source, plan),
-        (tx, txCtx) => writeClone(ctx, txCtx, tx, target, plan, input, { afterBaseline: () => hooks.afterBaseline?.(attempt), afterCopy: () => hooks.afterCopy?.(attempt) }),
+        (tx, txCtx) => writeClone(ctx, txCtx, tx, target, plan, input, pendingEdgeRepairs, { afterBaseline: () => hooks.afterBaseline?.(attempt), afterCopy: () => hooks.afterCopy?.(attempt) }),
         {
           lockMode: 'exclusive',
           timeout: 120_000,
           // Advisory keys first, before ANY row lock (Andi/Dara P2 on #2245): setAgentBase takes the graph lock and
           // then the child row FOR UPDATE, and every channel-host key holder takes the key before a memory row.
           afterAnchors: async (tx) => {
-            await lockMemoryForChannelChange(tx, plan.systemMemoryId);
+            await lockMemoryStructure(tx, plan.systemMemoryId);
             await lockAgentBaseGraph(tx);
+            // #6171: the import graph's keys for every Agent the copy will import, the same keys a publication takes,
+            // so a publication D→E in flight is committed (or rolled back) before the depth check below reads it.
+            await lockAgentImportGraph(tx, plan.importIds);
           },
           afterLock: async (tx) => {
             const memoryLocks = [
@@ -228,6 +237,7 @@ async function cloneAttempts(
           },
         },
       );
+      await pendingEdgeRepairs.run(ctx.db);
       // Post-commit and best-effort, like createAgent: the copied nodes are stamped for the embedding drain.
       if (created.systemMemoryId) {
         await backfillMemoryEmbeddings(ctx.db, created.systemMemoryId).catch((err) => {
@@ -262,10 +272,38 @@ async function authorizeClone(txCtx: Context, targetOrgId: string, ref: string, 
   await requireReadableAgent(txCtx, source, ref);
   const blockers = await cloneBlockers(txCtx.db, plan.sourceId, { kind: 'org', orgId: targetOrgId, ctx: txCtx });
   if (blockers.length) throw blockerError(blockers, ref);
+  await refuseDeepImport(txCtx, plan.sourceId);
   const memory = await txCtx.db.memory.findUnique({ where: { id: plan.systemMemoryId }, select: { isEncrypted: true, deletedAt: true } });
   if (!memory || memory.deletedAt) throw new AgentNotFoundError(ref);
   if (memory.isEncrypted) {
     throw new GraphQLError('This Agent holds encrypted content and cannot be cloned.', { extensions: { code: 'CLONE_ENCRYPTED_CONTENT' } });
+  }
+}
+
+/**
+ * #6171 (hrn:node:hadronmemory.com:specs:cor:dmo:050:06): the copy imports what the
+ * source imports, and nothing imports the copy, so the copy adds depth only where one of those Agents already imports
+ * others. That happens only on a source written before #6171 (A→D→E); the copy's edge copy→D would be a NEW two-level
+ * path, so the clone is refused whole, as `publishAgentImport` refuses B→D. The source itself is not repaired. Runs after
+ * the read gates and before any write, under the import-graph keys taken in `afterAnchors`.
+ */
+async function refuseDeepImport(txCtx: Context, sourceId: string): Promise<void> {
+  const imports = await txCtx.db.agentImport.findMany({ where: { parentAgentId: sourceId }, orderBy: { position: 'asc' }, select: { importedAgentId: true } });
+  if (!imports.length) return;
+  const deep = new Set((await txCtx.db.agentImport.findMany({
+    where: { parentAgentId: { in: imports.map((i) => i.importedAgentId) } },
+    select: { parentAgentId: true },
+  })).map((r) => r.parentAgentId));
+  const position = imports.findIndex((i) => deep.has(i.importedAgentId));
+  if (position >= 0) {
+    // Not `MultiLevelImportError`'s message: an import is only required to be USABLE by the target org (licensed,
+    // subscribable or public), so the caller may not be able to read it. Like the clone blockers, name it by position,
+    // and by name only when the caller may read it; never by raw id. The code is the same as the publish doors'.
+    const read = await mayReadAgent(txCtx, imports[position]!.importedAgentId);
+    throw new GraphQLError(
+      `Import ${position}${read ? ` (${read.name})` : ''} of this Agent already imports other Agents. v1 supports 1-level imports only.`,
+      { extensions: { code: 'MultiLevelImportError' } },
+    );
   }
 }
 
@@ -276,6 +314,7 @@ async function writeClone(
   target: { orgId: string; urn: string },
   plan: Plan,
   input: CloneAgentInput,
+  pendingEdgeRepairs: PendingEdgeCountRepairs,
   seams: { afterBaseline: () => Promise<void> | undefined; afterCopy: () => Promise<void> | undefined },
 ) {
   const actor = ctx.userId ?? ctx.clientId ?? null;
@@ -298,7 +337,7 @@ async function writeClone(
   const urn = suppliedSlug
     ? `${targetUrn}:${deriveSlugFromName(suppliedSlug)}`
     : `${targetUrn}:${await nextFreeDerivedSlug(derivedSlugBase(name), agentTakenAmong(tx, targetUrn, { systemMemory: true }))}`;
-  if (suppliedSlug) await claimUrn(tx, urn, ctx.userId);
+  if (suppliedSlug) await claimUrn(tx, urn, ctx.userId, pendingEdgeRepairs);
 
   // #5015/#5016: one Agent more for the target organization, and its system memory copy's nodes, asked in the clone's one multi-key call
   // after every anchor and row lock and before the first insert. The copy's own memory is a `system` one and free.
@@ -331,7 +370,6 @@ async function writeClone(
       usesTasks: source.usesTasks,
       registerDefaults: jsonOrDbNull(source.registerDefaults),
       installationPolicy: jsonOrDbNull(source.installationPolicy) as Prisma.InputJsonValue,
-      memoryProvisioning: jsonOrDbNull(source.memoryProvisioning) as Prisma.InputJsonValue,
       personaRole: source.personaRole,
       tasksIndexRef: remap(source.tasksIndexRef),
       processesIndexRef: remap(source.processesIndexRef),
@@ -402,7 +440,9 @@ async function writeClone(
 }
 
 /** A tombstoned Agent or system memory holding the SUPPLIED slug's URN is reclaimed (as createAgent does); a live one refuses. */
-async function claimUrn(tx: Prisma.TransactionClient, urn: string, userId: string | null | undefined): Promise<void> {
+async function claimUrn(
+  tx: Prisma.TransactionClient, urn: string, userId: string | null | undefined, repairs: PendingEdgeCountRepairs,
+): Promise<void> {
   const existing = await tx.agent.findUnique({ where: { urn } });
   if (existing && !existing.deletedAt) throw new AgentUrnTakenError(urn);
   if (existing) {
@@ -414,7 +454,7 @@ async function claimUrn(tx: Prisma.TransactionClient, urn: string, userId: strin
     }
   }
   const holder = await tx.memory.findUnique({ where: { urn: `${urn}-system` } });
-  if (holder && !(holder.deletedAt && (await reclaimTombstonedMemory(tx, holder.id, [userId])))) {
+  if (holder && !(holder.deletedAt && (await reclaimTombstonedMemory(tx, holder.id, [userId], repairs)))) {
     throw new AgentUrnTakenError(urn, `A memory with URN "${urn}-system" already exists`);
   }
 }

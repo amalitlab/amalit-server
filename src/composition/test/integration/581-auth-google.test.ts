@@ -12,12 +12,18 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import { createServer as createHttpServer, type Server } from 'node:http';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../startServerFixture.js';
+import { configureGitHubSignInEnv } from '../githubSignInEnv.js';
 
 let server: Server;
 let baseUrl: string;
 
+// #7190: /auth/github answers 503 unless GitHub sign-in is configured (client id AND secret), so this file's GitHub
+// logins configure it. The helper restores it in afterAll.
+let restoreGitHubEnv: () => void;
+
 beforeAll(async () => {
+  restoreGitHubEnv = configureGitHubSignInEnv();
   // The route reads the env at request time; set it before driving requests.
   process.env.GOOGLE_CLIENT_ID = 'test-client-id.apps.googleusercontent.com';
   process.env.GOOGLE_CLIENT_SECRET = 'test-client-secret';
@@ -29,6 +35,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  restoreGitHubEnv();
   delete process.env.GOOGLE_CLIENT_ID;
   delete process.env.GOOGLE_CLIENT_SECRET;
   await closeServerIfStarted(server);

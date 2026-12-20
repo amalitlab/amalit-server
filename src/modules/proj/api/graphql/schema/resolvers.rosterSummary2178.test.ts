@@ -6,16 +6,12 @@ import { ApolloServer } from '@apollo/server';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { loadRosterTaskSummaries } from '../../../lib/agentTasks/rosterSummary.js';
 import * as taskReadPolicy from './resolvers.agentTask.js';
-import { declareAllStopLanes } from '../../../../../shared/test/stopLanes.js';
+import { declareAllStopLanes } from '../../../../team/test/stopLanes.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { renderRosterEntry } from '../../../mcp/agentTaskTools.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;

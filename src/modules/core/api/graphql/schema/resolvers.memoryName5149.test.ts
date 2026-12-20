@@ -11,7 +11,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { isValidSlug, parseUrn } from '../../../../../shared/lib/urn.js';
-import { cleanDb, createDbAppAgent, createDbAppMember, createDbAppWithKey } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
@@ -20,7 +21,6 @@ vi.mock('../../../../../shared/config.js', async (original) => ({
   ...await original<typeof import('../../../../../shared/config.js')>(),
   get GRAPHS_PATH() { return graphsPath; },
 }));
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 beforeAll(() => { graphsPath = mkdtempSync(join(process.env.GRAPHS_PATH!, 'memname5149-')); });
 beforeEach(() => { rmSync(graphsPath, { recursive: true, force: true }); mkdirSync(graphsPath); });
 afterAll(() => rmSync(graphsPath, { recursive: true, force: true }));

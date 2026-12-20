@@ -5,7 +5,7 @@
  * its gate, so those cells are the declared surface difference (hadron-server#3519); #5669
  * aligned four direct-owner reads, leaving the 13 named in the last assertion.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
@@ -14,8 +14,6 @@ import type { Context } from '../../../composition/api/graphql/schema/resolvers.
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { canReadMemory, EXPLICIT_REF } from '../../core/mcp/access-control.js';
 import { mcpReadsTask } from './taskReadGate.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let n = 900;
 const mem = (urn: string, d: Record<string, unknown>) => db.memory.create({ data: { id: generateId(), urn, name: urn, ...d } as never });
@@ -107,14 +105,16 @@ describe('#1329 the MCP refusal and the MCP read', () => {
       }
     }
     expect(differ).toEqual([]);
-    // The declared surface difference, by name (#5807; measured at main fa4f8d2f19, the 13 of #5807's acceptance 1): where
-    // GraphQL tells READABLE and the MCP read gate refuses. #5669 aligns four direct-owner reads. A pair added or dropped
-    // fails here BY NAME instead of moving a bare count.
+    // The declared surface difference, by name (#5807): where GraphQL tells READABLE and the MCP read gate refuses. The list
+    // below is the whole of it; a pair added or dropped fails here BY NAME instead of moving a bare count. #5669 aligned four
+    // direct-owner reads. #6352 aligns three more: a signed-in grantee reads a MemoryShare over MCP (user/sharedV,
+    // hybridA/sharedV), and a worker-bound session of the grantee gets no share arm on either surface (GraphQL's share fold
+    // asks MCP's refusal rule), so hybridASess/sharedV leaves too.
     expect(surface.sort()).toEqual([
-      'hybridA/holdingB', 'hybridA/holdingC', 'hybridA/sharedV',
+      'hybridA/holdingB', 'hybridA/holdingC',
       'hybridASess/holdingB', 'hybridASess/holdingC', 'hybridASess/personalA', 'hybridASess/personalB',
-      'hybridASess/personalC', 'hybridASess/privateB', 'hybridASess/sharedV',
-      'user/holdingB', 'user/holdingC', 'user/sharedV',
+      'hybridASess/personalC', 'hybridASess/privateB',
+      'user/holdingB', 'user/holdingC',
     ]);
   }, 120_000);
 

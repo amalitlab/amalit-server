@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Client } from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { maintenanceUrl } from '../../src/shared/test/dbWorkers.js';
 import { revokeRuntimeMigrations } from './revoke-runtime-migrations.js';
 import { EXIT, main, redact, verifyRuntimeRole } from './verify-runtime-role.js';
@@ -448,6 +448,32 @@ describe('the serve role and the actions table (#3668)', { timeout: 60_000 }, ()
   });
 });
 
+// #6321: the personal-data access record is append-only like `secret_events`: the serve role keeps DELETE for the retention sweep.
+describe('the serve role and pii_access_records (#6321)', { timeout: 60_000 }, () => {
+  it('runtime-role.sql leaves SELECT, INSERT and DELETE, refuses UPDATE and TRUNCATE, and the verifier reports either one given back', async () => {
+    await resetDb();
+    await migrate();
+    await asOwner((c) => c.query('CREATE TABLE pii_access_records (id text PRIMARY KEY, path text)'));
+    applyGrants();
+    expect(await verify()).toEqual([]);
+    const c = new Client({ connectionString: urlFor(SERVE, DB) });
+    await c.connect();
+    try {
+      await c.query(`INSERT INTO pii_access_records VALUES ('1', 'p')`);
+      for (const sql of [`UPDATE pii_access_records SET path = 'x'`, 'TRUNCATE pii_access_records']) await expect(c.query(sql), sql).rejects.toMatchObject({ code: '42501' });
+      expect((await c.query('DELETE FROM pii_access_records')).rowCount).toBe(1);
+    } finally {
+      await c.end();
+    }
+    for (const grant of ['UPDATE', 'UPDATE (path)', 'TRUNCATE']) {
+      await asOwner((o) => o.query(`GRANT ${grant} ON pii_access_records TO ${SERVE}`));
+      expect(await rules(), grant).toEqual(['forbidden-table-privilege']);
+      applyGrants();
+      await asOwner((o) => o.query(`REVOKE UPDATE (path) ON pii_access_records FROM ${SERVE}`));
+    }
+  });
+});
+
 // #4573 (#4553 §10 F2): the recorded root check is moved only by the owner-run re-wrap. The serve role reads it and records the first one;
 // with UPDATE or DELETE it could replay an earlier root's value and let an old-root instance mint again.
 describe('the serve role and secret_root_check (#4573)', { timeout: 60_000 }, () => {
@@ -510,5 +536,59 @@ describe('the serve role and secret_root_check (#4573)', { timeout: 60_000 }, ()
     expect(v.map((x) => x.rule)).toEqual(['missing-table-privilege']);
     expect(v[0].detail).toContain('public.secret_root_check');
     applyGrants();
+  });
+});
+
+// #5212 (the contract step): the serve role writes `user_merges` only through the owner-owned function hadron_record_user_merge. It reads
+// the table, because the merge-proof triggers look the row up as the caller, and holds no write on it.
+describe('the serve role and user_merges (#5212)', { timeout: 60_000 }, () => {
+  const createTable = () => asOwner((c) => c.query('CREATE TABLE user_merges (source_user_id text PRIMARY KEY, target_user_id text)'));
+  beforeAll(async () => {
+    await resetDb();
+    await migrate();
+    await createTable();
+  });
+  // Each test starts from the file's own grants, so one that fails midway cannot change the next.
+  beforeEach(() => applyGrants());
+
+  it('runtime-role.sql leaves SELECT, refuses INSERT, UPDATE, DELETE and TRUNCATE, and the verifier is clean', async () => {
+    const c = new Client({ connectionString: urlFor(SERVE, DB) });
+    await c.connect();
+    try {
+      await expect(c.query('SELECT source_user_id FROM user_merges')).resolves.toBeTruthy();
+      for (const sql of [`INSERT INTO user_merges VALUES ('s', 't')`, `UPDATE user_merges SET target_user_id = 'x'`, 'DELETE FROM user_merges', 'TRUNCATE user_merges']) {
+        await expect(c.query(sql), sql).rejects.toMatchObject({ code: '42501' });
+      }
+      await expect(c.query(`INSERT INTO nodes VALUES ('ok', 'x')`)).resolves.toBeTruthy(); // every other table stays writable
+    } finally {
+      await c.end();
+    }
+    expect(await verify()).toEqual([]);
+  });
+
+  it('a table created AFTER the grants file is reported (default privileges grant it) until the file is run again', async () => {
+    await asOwner((c) => c.query('DROP TABLE user_merges'));
+    await createTable();
+    const v = await verify();
+    expect(v.map((x) => x.rule)).toEqual(['forbidden-table-privilege']);
+    expect(v[0].detail).toContain('public.user_merges (INSERT/UPDATE/DELETE)');
+    applyGrants();
+    expect(await verify()).toEqual([]);
+  });
+
+  it.each(['INSERT', 'UPDATE', 'DELETE', 'INSERT (source_user_id)', 'UPDATE (target_user_id)'])('reports %s given back', async (priv) => {
+    await asOwner((c) => c.query(`GRANT ${priv} ON user_merges TO ${SERVE}`));
+    const v = await verify();
+    expect(v.map((x) => x.rule)).toEqual(['forbidden-table-privilege']);
+    expect(v[0].detail).toContain(`public.user_merges (${priv.split(' ')[0]})`);
+    applyGrants();
+    expect(await verify()).toEqual([]);
+  });
+
+  it('still requires SELECT', async () => {
+    await asOwner((c) => c.query(`REVOKE SELECT ON user_merges FROM ${SERVE}`));
+    const v = await verify();
+    expect(v.map((x) => x.rule)).toEqual(['missing-table-privilege']);
+    expect(v[0].detail).toContain('public.user_merges');
   });
 });

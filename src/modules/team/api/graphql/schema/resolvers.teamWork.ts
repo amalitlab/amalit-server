@@ -56,13 +56,15 @@ import {
   parseWorkRef,
   WorkRefInvalidError,
 } from '../../../lib/workRef.js';
-import { type Context, isAppParticipant, requireOwnerOrOrgRole, requireMemoryManageAccess } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, requireOwnerOrOrgRole, requireMemoryManageAccess } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
+import { normalizeSort, sqlSortOrder, type SortInput } from '../../../../../shared/lib/listSort.js';
 import { requireSessionWriteAccess } from '../../../../platform/api/graphql/schema/resolvers.helpers.session.js';
 import { resolveAppTeamSpaceMemoryIds } from '../../../../platform/api/graphql/schema/resolvers.helpers.app.js';
 import { findOrCreateAppClassMemory } from '../../../../platform/api/graphql/schema/chat-scope.js';
 import { locateTeamAgent } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
-import { recordNodeUsage, recordNodeWrite } from '../../../../analytics/lib/usageRecorder.js';
+import { nodesUsed } from '../../../../core/lib/nodeUse.js';
 import { preserveHeartbeatIfLapsed, touchSessionIfLive } from '../../../../platform/lib/sessionActivity.js';
 
 /** Canonical loc of the worklog collection root in a team App's shared memory. */
@@ -309,7 +311,7 @@ async function ensureWorklogSchema(ctx: Context, memoryId: string): Promise<void
 async function bootstrapWorklog(ctx: Context, app: AppRow): Promise<WorklogRootRow> {
   let teamAgent: { id: string; name: string; urn: string };
   try {
-    teamAgent = await locateTeamAgent(ctx, app.id, null);
+    teamAgent = await locateTeamAgent(ctx, app.id, null, { doorTakesNoTeamAgentRef: true });
   } catch (e) {
     if (!(e instanceof GraphQLError) || e.extensions?.code !== 'TEAM_AGENT_NOT_FOUND') throw e;
     const installed = await listAppInstallations(ctx.db, app.id);
@@ -847,7 +849,7 @@ export const teamWorkMutations = {
 
     // #1061 — a worklog record IS a node, so appending one is a write. Like
     // team-chat posts, this was a high-volume creator that counted for nothing.
-    recordNodeWrite(ctx.db, { id: recordId, loc, memoryId: root.memoryId }, ctx);
+    nodesUsed(ctx.db, 'write', { id: recordId, loc, memoryId: root.memoryId }, ctx);
 
     // #3078 (cor:agt:020:11 r1, cor:api:240): an accepted record of ANY kind is the worker driving its session, as MCP
     // hadron_record_work's heartbeatSession already counts it. Only AFTER the record committed, so every refusal above
@@ -876,6 +878,23 @@ export const teamWorkMutations = {
     };
   },
 };
+
+/**
+ * #603 (cor:api:120:02 Sorting): what `teamWorkItems` sorts by, as SQL over `nodes n`. `at` is the creation time (the column
+ * the default order uses); `kind`, `action`, `tool` and `model` are text stored on the record's `properties`, so a record
+ * without one, with an empty one, or with a value that is not a string (the projection shows it empty), is missing (`NULL`) and sorts last in both directions. `model` is empty-as-null the
+ * way the projection reads it (`str(p.model) || null`), and the other three are treated alike so an empty spelling never
+ * leads an ascending sort. Trusted fragments, never caller text: the caller only picks a key by enum value.
+ */
+const WORK_ITEM_SORT_SQL: Record<WorkItemSortField, Prisma.Sql> = {
+  at: Prisma.sql`n.created_at`,
+  kind: Prisma.sql`CASE WHEN jsonb_typeof(n.properties->'kind') = 'string' THEN NULLIF(n.properties->>'kind', '') END`,
+  action: Prisma.sql`CASE WHEN jsonb_typeof(n.properties->'action') = 'string' THEN NULLIF(n.properties->>'action', '') END`,
+  tool: Prisma.sql`CASE WHEN jsonb_typeof(n.properties->'tool') = 'string' THEN NULLIF(n.properties->>'tool', '') END`,
+  model: Prisma.sql`CASE WHEN jsonb_typeof(n.properties->'model') = 'string' THEN NULLIF(n.properties->>'model', '') END`,
+};
+type WorkItemSortField = 'at' | 'kind' | 'action' | 'tool' | 'model';
+const WORK_ITEM_SORT_FIELDS = Object.keys(WORK_ITEM_SORT_SQL) as WorkItemSortField[];
 
 export const teamWorkQueries = {
   /**
@@ -916,6 +935,7 @@ export const teamWorkQueries = {
       kind,
       limit,
       offset,
+      sort,
     }: {
       appRef: string;
       ref?: string | null;
@@ -925,9 +945,12 @@ export const teamWorkQueries = {
       kind?: string | null;
       limit?: number | null;
       offset?: number | null;
+      sort?: SortInput<WorkItemSortField>[] | null;
     },
     ctx: Context,
   ): Promise<{ items: TeamWorkItemOut[]; total: number }> => {
+    // #603: a bad sort is refused before the App is read.
+    const sortKeys = normalizeSort(sort, WORK_ITEM_SORT_FIELDS);
     if (kind != null && !(WORK_KINDS as readonly string[]).includes(kind)) {
       throw badInput(`kind must be one of: ${WORK_KINDS.join(', ')}.`);
     }
@@ -954,6 +977,7 @@ export const teamWorkQueries = {
       properties: { path: [key], equals: value },
     });
     let refClause: Record<string, unknown> | undefined;
+    let candidateRefs: string[] = [];
     let ownerless: ReturnType<typeof parseOwnerlessWorkRef> = null;
     let verbatimRef: string | undefined;
     if (ref != null && ref.trim() !== '') {
@@ -967,6 +991,7 @@ export const teamWorkQueries = {
           : toolFilter !== undefined
             ? [verbatim]
             : [...new Set([canonical, verbatim].filter((c): c is string => c !== undefined))];
+      candidateRefs = candidates;
       refClause =
         candidates.length === 1
           ? propEq('ref', candidates[0])
@@ -1083,16 +1108,44 @@ export const teamWorkQueries = {
       if (take === 0) return { items: [], total };
       const rows = await ctx.db.$queryRaw<Array<WorkRow & { loc: string }>>(
         Prisma.sql`SELECT n.id, n.loc, n.properties, n.created_at AS "createdAt"
-          ${scoped} ORDER BY n.created_at DESC, n.id DESC
+          ${scoped} ORDER BY ${sortKeys ? sqlSortOrder(sortKeys, WORK_ITEM_SORT_SQL, Prisma.sql`n.id`) : Prisma.sql`n.created_at DESC, n.id DESC`}
           OFFSET ${skip}::bigint LIMIT ${take}::int`,
       );
-      recordNodeUsage(
+      nodesUsed(
         ctx.db,
         'read',
         rows.map((r) => ({ id: r.id, loc: r.loc, memoryId: root.memoryId })),
         ctx,
       );
       return { items: rows.map(projectWorkItem), total };
+    }
+
+    if (sortKeys) {
+      // #603: Prisma cannot order by a JSON key, so a sorted read of the non-ownerless path is raw SQL over the SAME filters
+      // as the findMany below (each `propEq` is the JSON string equality `properties->'key' = to_jsonb(value)`), ordered by
+      // the one `sqlSortOrder` the ownerless path above uses, so the two paths order alike.
+      const eq = (key: string, value: string) => Prisma.sql`n.properties->${key} = to_jsonb(${value}::text)`;
+      const refCandidates = refClause === undefined ? [] : candidateRefs;
+      const sortedScope = Prisma.sql`
+        FROM nodes n
+        WHERE n.deleted_at IS NULL
+          AND n.object_type = ${WORKLOG_OBJECT_TYPE}
+          AND n.memory_id = ${root.memoryId}
+          ${refClause !== undefined ? Prisma.sql`AND (${Prisma.join(refCandidates.map((c) => eq('ref', c)), ' OR ')})` : Prisma.empty}
+          ${sessionRef != null && sessionRef !== '' ? Prisma.sql`AND ${eq('sessionId', sessionRef)}` : Prisma.empty}
+          ${workerIdFilter !== undefined ? Prisma.sql`AND ${eq('workerId', workerIdFilter)}` : Prisma.empty}
+          ${toolFilter !== undefined ? Prisma.sql`AND ${eq('tool', toolFilter)}` : Prisma.empty}
+          ${kind != null ? Prisma.sql`AND ${eq('kind', kind)}` : Prisma.empty}
+      `;
+      const [{ total: sortedTotal }] = await ctx.db.$queryRaw<Array<{ total: bigint }>>(Prisma.sql`SELECT count(*) AS total ${sortedScope}`);
+      if (take === 0) return { items: [], total: Number(sortedTotal) };
+      const sortedRows = await ctx.db.$queryRaw<Array<WorkRow & { loc: string }>>(
+        Prisma.sql`SELECT n.id, n.loc, n.properties, n.created_at AS "createdAt"
+          ${sortedScope} ORDER BY ${sqlSortOrder(sortKeys, WORK_ITEM_SORT_SQL, Prisma.sql`n.id`)}
+          OFFSET ${skip}::bigint LIMIT ${take}::int`,
+      );
+      nodesUsed(ctx.db, 'read', sortedRows.map((r) => ({ id: r.id, loc: r.loc, memoryId: root.memoryId })), ctx);
+      return { items: sortedRows.map(projectWorkItem), total: Number(sortedTotal) };
     }
 
     const where = {
@@ -1124,7 +1177,7 @@ export const teamWorkQueries = {
     });
     // #1061 — each worklog record returned carries its stored properties, so
     // it is a read. The `take: 0` count probe above returns before this point.
-    recordNodeUsage(
+    nodesUsed(
       ctx.db,
       'read',
       rows.map((r) => ({ id: r.id, loc: r.loc, memoryId: root.memoryId })),

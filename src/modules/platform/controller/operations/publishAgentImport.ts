@@ -5,9 +5,11 @@
  *
  * Validation:
  *   1. Self-import is rejected (`parentAgentId !== importedAgentId`).
- *   2. v1 enforces 1-level imports — `importedAgentId` must not itself
- *      already be a parent of any AgentImport row. (Cycle detection beyond
- *      one level is reserved for a future spec.)
+ *   2. v1 enforces 1-level imports (hrn:node:hadronmemory.com:specs:cor:dmo:050:06), in BOTH orders of
+ *      publication (#6171): `importedAgentId` must not already import, and `parentAgentId` must not already be
+ *      imported. Competing publications serialize on both Agents first (`lockAgentImportGraph`), so the two
+ *      checks read what the other committed. A graph written before #6171 is not repaired; every new edge
+ *      that would deepen it is refused.
  *   3. An active `AgentOrgGrant(parentAgent.organization_id, importedAgentId)`
  *      MUST exist — the parent Agent's org needs the license to bundle
  *      the dep. Throws `MissingGrantError` otherwise.
@@ -19,7 +21,8 @@
 import type { PrismaClient, Prisma } from '../../../../generated/prisma/index.js';
 import { isLifecycleActive } from '@hadron-memory/access-control';
 import { withAuthorizedTx } from '../../../auth/api/graphql/schema/authorizedTx.js';
-import { requireAgentAccess, type Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { requireAgentDefinitionAccess } from '../../lib/auth/agentDefinitionAccess.js';
 import { liveAppsWhereInstalled } from '../../lib/grants/agentInstallDeparture.js';
 import { collectInstallGrantReport, writeInstallGrantRequests } from '../../lib/grants/installRequests.js';
 import { resolveAppInstallation } from '../../lib/appInstallations.js';
@@ -32,11 +35,42 @@ export class SelfImportError extends Error {
 }
 
 export class MultiLevelImportError extends Error {
-  constructor(importedAgentId: string) {
+  /**
+   * `imports` (the original case): the Agent to be imported already imports others. `imported` (#6171): the parent is
+   * already imported by another Agent. One class and one GraphQL code for both; the message says which is true.
+   */
+  constructor(agentId: string, reason: 'imports' | 'imported' = 'imports') {
     super(
-      `Agent ${importedAgentId} already imports other Agents. v1 supports 1-level imports only.`,
+      reason === 'imported'
+        ? `Agent ${agentId} is already imported by another Agent. v1 supports 1-level imports only.`
+        : `Agent ${agentId} already imports other Agents. v1 supports 1-level imports only.`,
     );
     this.name = 'MultiLevelImportError';
+  }
+}
+
+/**
+ * #6171: the advisory-lock domain of the import graph, one key per Agent:
+ * `pg_advisory_xact_lock(hashtext(AGENT_IMPORT_GRAPH_LOCK_DOMAIN), hashtext(agentId))`. Exported so a test standing in
+ * for a competing publication on its own connection takes exactly this key.
+ */
+export const AGENT_IMPORT_GRAPH_LOCK_DOMAIN = 'agent-import-graph';
+
+/**
+ * #6171 (hrn:node:hadronmemory.com:specs:cor:dmo:050:06): serialize import publications that share an Agent, before
+ * either depth check reads the graph. Both Agents' keys are taken EXCLUSIVELY, in one global order (sorted ids), so two
+ * publications never wait on each other in a cycle. Two publications that could together build a two-level path
+ * (A→B and B→C) always share the middle Agent, so one waits until the other commits or rolls back, then re-reads.
+ *
+ * A dedicated advisory domain, not the Agents' authority anchors: an exclusive authority anchor would also block every
+ * grant writer of those Agents, and upgrading the anchors' shared row locks in place could deadlock two publications.
+ * It is taken in `withAuthorizedTx`'s `afterAnchors` hook: after the shared authority anchors, before any row lock,
+ * and only `publishAgentImport` and `cloneAgent` take this domain, each only there and in sorted-id order, so it adds no lock-order cycle. Read Committed: each check after the wait is a
+ * fresh statement and sees what the winner committed.
+ */
+export async function lockAgentImportGraph(tx: Pick<Prisma.TransactionClient, '$executeRaw'>, agentIds: readonly string[]): Promise<void> {
+  for (const id of [...new Set(agentIds)].sort()) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${AGENT_IMPORT_GRAPH_LOCK_DOMAIN}), hashtext(${id}))`;
   }
 }
 
@@ -90,14 +124,25 @@ export async function publishAgentImport(
     if (parent.organizationId !== parentBefore.organizationId || parent.ownerUserId !== parentBefore.ownerUserId) {
       throw new Error('Agent ownership changed; retry the import');
     }
-    if (ctx) await requireAgentAccess(txCtx, parent, 'ADMIN');
+    // #6902 (QPF A): the definition gate, as the resolver's; the platform role alone does not publish an import.
+    if (ctx) await requireAgentDefinitionAccess(txCtx, parent);
   }, async (tx, txCtx) => {
-    // 2. 1-level enforcement: the imported Agent must not itself be a parent.
+    // 2. 1-level enforcement (cor:dmo:050:06), both orders (#6171), read after the graph lock (afterAnchors below).
+    //    The imported Agent must not itself be a parent...
     const importedAsParent = await tx.agentImport.findFirst({
       where: { parentAgentId: importedAgentId },
+      select: { parentAgentId: true },
     });
     if (importedAsParent) {
       throw new MultiLevelImportError(importedAgentId);
+    }
+    //    ...and the parent must not itself be imported (A→B, then B→C).
+    const parentAsImported = await tx.agentImport.findFirst({
+      where: { importedAgentId: parentAgentId },
+      select: { parentAgentId: true },
+    });
+    if (parentAsImported) {
+      throw new MultiLevelImportError(parentAgentId, 'imported');
     }
 
     // 3. Builder grant: the parent Agent's owning org must have an active
@@ -167,5 +212,8 @@ export async function publishAgentImport(
       }
       throw e;
     }
+  }, {
+    // #6171: serialize on both Agents before any row lock and before the depth checks read the graph.
+    afterAnchors: (tx) => lockAgentImportGraph(tx, [parentAgentId, importedAgentId]),
   });
 }

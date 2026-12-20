@@ -11,9 +11,10 @@ import { captureSetupConsent } from '../../lib/automation/pins.js';
  *  - T015  US2: CRUD per owner level, duplicate-name rejection, masked
  *          exposure on every management response (SC-003), key-preserve
  *          on update, auth matrix.
- *  - T018  US3: legacy shims (updateAgentAIConfig / clearAgentAIConfig /
- *          agentAIConfig / appAIConfig / field resolvers) over the
- *          registry, incl. the fresh-migration "nothing configured" state.
+ *  - T018  US3: the legacy surface that remains (clearAgentAIConfig, the
+ *          updateApp AI arguments, the field resolvers) over the registry,
+ *          incl. the fresh-migration "nothing configured" state. #271 removed
+ *          updateAgentAIConfig, agentAIConfig and appAIConfig.
  *  - T019  US4: consumer name-reference contract (hit, miss→default,
  *          miss→NoAiConfigAvailableError).
  */
@@ -286,8 +287,31 @@ describe('resolveAIConfig precedence (US1)', () => {
   });
 });
 
+describe('resolveAIConfig refuses a member who is not an admin (#271)', () => {
+  // The decrypted-key gate the removed agentAIConfig / appAIConfig reads carried, on the read that remains.
+  it('for an org Agent and an org App, with the org admin as control', async () => {
+    const member = await db.user.create({ data: { id: generateId(), handle: 'cfg-plain', githubId: 36011, name: 'Plain' } });
+    await db.orgMember.create({ data: { organizationId: org.id, userId: member.id, role: 'READER' } });
+    const refused = async () => {
+      for (const refs of [{ agentRef: agent.id }, { appRef: app.id }]) {
+        await expect(resolvers.Query.resolveAIConfig({}, refs, ctxFor(member.id)))
+          .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+      }
+    };
+    // Nothing configured, then only the Org and server fallbacks, then the near configs: refused each time.
+    await refused();
+    await createConfig({ organizationId: org.id }, 'default', { apiKey: 'sk-org' });
+    await createConfig({ hadronServerId: server.id }, 'default', { apiKey: 'sk-host' });
+    await refused();
+    await createConfig({ agentId: agent.id }, 'default', { apiKey: 'sk-agent' });
+    await createConfig({ appId: app.id }, 'default', { apiKey: 'sk-app' });
+    await refused();
+    expect((await resolvers.Query.resolveAIConfig({}, { appRef: app.id }, ctxFor(admin.id))).apiKey).toBe('sk-app');
+  });
+});
+
 describe('resolveAIConfig user-owned App decrypt gate (#1487)', () => {
-  it('matches appAIConfig: owner succeeds, unrelated org admin and platform admin are denied', async () => {
+  it('owner succeeds, unrelated org admin and platform admin are denied', async () => {
     const owner = await db.user.create({
       data: { id: generateId(), handle: 'cfg-victim', githubId: 36006, name: 'Victim' },
     });
@@ -297,8 +321,6 @@ describe('resolveAIConfig user-owned App decrypt gate (#1487)', () => {
     await createConfig({ appId: victimApp.id }, 'default', { apiKey: 'sk-victim-only' });
 
     const ownerCtx = ctxFor(owner.id);
-    expect((await resolvers.Query.appAIConfig({}, { appRef: victimApp.id }, ownerCtx))?.apiKey)
-      .toBe('sk-victim-only');
     expect((await resolvers.Query.resolveAIConfig({}, { appRef: victimApp.id }, ownerCtx)).apiKey)
       .toBe('sk-victim-only');
     expect((await resolvers.Query.resolveAIConfig(
@@ -306,8 +328,6 @@ describe('resolveAIConfig user-owned App decrypt gate (#1487)', () => {
     )).apiKey).toBe('sk-victim-only');
 
     for (const deniedCtx of [ctxFor(admin.id), platformAdminCtx()]) {
-      await expect(resolvers.Query.appAIConfig({}, { appRef: victimApp.id }, deniedCtx))
-        .rejects.toThrow(/Forbidden/);
       await expect(resolvers.Query.resolveAIConfig({}, { appRef: victimApp.id }, deniedCtx))
         .rejects.toThrow(/Forbidden/);
     }
@@ -429,8 +449,6 @@ describe('resolveAIConfig platform key boundary (#4645)', () => {
     });
     expect(serverSide.ownerType).toBe('HADRON_SERVER');
     expect(decryptToken(serverSide.config.apiKeyEncrypted!)).toBe('sk-platform-only');
-    expect(await resolvers.Query.agentAIConfig({}, { agentRef: ownAgent.id }, readerCtx)).toBeNull();
-    expect(await resolvers.Query.appAIConfig({}, { appRef: ownApp.id }, readerCtx)).toBeNull();
   });
 });
 
@@ -480,8 +498,6 @@ describe('resolveAIConfig for a user-owned Agent (#1363)', () => {
     const masked = await resolvers.Query.aiServiceConfig({}, { ref: config.id }, ctxFor(owner.id));
     expect(masked?.hasApiKey).toBe(true);
     expect(masked).not.toHaveProperty('apiKey');
-    expect((await resolvers.Query.agentAIConfig({}, { agentRef: personalAgent.id }, ctxFor(owner.id)))?.apiKey)
-      .toBe('sk-personal');
 
     const resolved = await resolvers.Query.resolveAIConfig(
       {}, { agentRef: personalAgent.id }, ctxFor(owner.id),
@@ -959,51 +975,14 @@ describe('AiServiceConfig CRUD (US2)', () => {
 // ─────────────────────────────────────────────────────────────────────────
 
 describe('legacy surface shims (US3)', () => {
-  it('fresh-migration state: legacy reads report "not configured" without errors', async () => {
-    expect(
-      await resolvers.Query.agentAIConfig({}, { agentRef: agent.id }, ctxFor(admin.id)),
-    ).toBeNull();
-    expect(
-      await resolvers.Query.appAIConfig({}, { appRef: app.id }, ctxFor(admin.id)),
-    ).toBeNull();
+  it('fresh-migration state: the legacy fields report "not configured" without errors', async () => {
     const agentRow = await db.agent.findUniqueOrThrow({ where: { id: agent.id } });
     expect(await resolvers.Agent.hasAiApiKey(agentRow, {}, ctxFor(admin.id))).toBe(false);
     expect(await resolvers.Agent.aiProvider(agentRow, {}, ctxFor(admin.id))).toBeNull();
   });
 
-  it('updateAgentAIConfig upserts the default registry row; agentAIConfig returns it decrypted', async () => {
-    await resolvers.Mutation.updateAgentAIConfig(
-      {},
-      { agentRef: agent.id, provider: 'anthropic', model: 'claude-opus-4-6', apiKey: 'sk-legacy' },
-      ctxFor(admin.id),
-    );
-    const row = await db.aiServiceConfig.findFirstOrThrow({
-      where: { agentId: agent.id, name: 'default' },
-    });
-    expect(row.provider).toBe('anthropic');
-
-    // Update without key keeps the stored key (legacy semantics).
-    await resolvers.Mutation.updateAgentAIConfig(
-      {},
-      { agentRef: agent.id, provider: 'anthropic', model: 'claude-haiku-4-5-20251001' },
-      ctxFor(admin.id),
-    );
-    const cfg = await resolvers.Query.agentAIConfig({}, { agentRef: agent.id }, ctxFor(admin.id));
-    expect(cfg?.model).toBe('claude-haiku-4-5-20251001');
-    expect(cfg?.apiKey).toBe('sk-legacy');
-
-    // Auth: outsider denied; #1944: an Agent they can't read answers as absent.
-    await expect(
-      resolvers.Query.agentAIConfig({}, { agentRef: agent.id }, ctxFor(outsider.id)),
-    ).rejects.toThrow(/AGENT_NOT_FOUND/);
-  });
-
   it('clearAgentAIConfig deletes the default registry row', async () => {
-    await resolvers.Mutation.updateAgentAIConfig(
-      {},
-      { agentRef: agent.id, provider: 'anthropic', model: 'm', apiKey: 'sk' },
-      ctxFor(admin.id),
-    );
+    await createConfig({ agentId: agent.id }, 'default', { apiKey: 'sk' });
     await resolvers.Mutation.clearAgentAIConfig({}, { agentRef: agent.id }, ctxFor(admin.id));
     expect(
       await db.aiServiceConfig.findFirst({ where: { agentId: agent.id, name: 'default' } }),
@@ -1028,11 +1007,7 @@ describe('legacy surface shims (US3)', () => {
   });
 
   it('App-overrides-Agent precedence holds end-to-end through resolveAIConfig', async () => {
-    await resolvers.Mutation.updateAgentAIConfig(
-      {},
-      { agentRef: agent.id, provider: 'openai', model: 'gpt-4o', apiKey: 'sk-agent-default' },
-      ctxFor(admin.id),
-    );
+    await createConfig({ agentId: agent.id }, 'default', { provider: 'openai', model: 'gpt-4o', apiKey: 'sk-agent-default' });
     await resolvers.Mutation.createAiServiceConfig(
       {},
       { ownerType: 'APP', ownerRef: app.id, name: 'default', provider: 'anthropic', model: 'claude-opus-4-6', apiKey: 'sk-app-override' },
@@ -1045,9 +1020,6 @@ describe('legacy surface shims (US3)', () => {
     );
     expect(resolved.ownerType).toBe('APP');
     expect(resolved.apiKey).toBe('sk-app-override');
-    // appAIConfig keeps its single-entity contract (App row only).
-    const appCfg = await resolvers.Query.appAIConfig({}, { appRef: app.id }, ctxFor(admin.id));
-    expect(appCfg?.apiKey).toBe('sk-app-override');
   });
 });
 
@@ -1168,13 +1140,13 @@ describe('AiServiceConfig.endpoint (#1373)', () => {
   });
 
   it('a legacy provider change drops a style the new provider cannot use (#1380 review)', async () => {
-    const legacy = await createConfig({ agentId: agent.id }, 'default', { provider: 'openai' });
+    const legacy = await createConfig({ appId: app.id }, 'default', { provider: 'openai' });
     await db.aiServiceConfig.update({ where: { id: legacy.id }, data: { apiStyle: 'CHAT_COMPLETIONS' } });
     // Same provider: the style survives the legacy write.
-    await resolvers.Mutation.updateAgentAIConfig({}, { agentRef: agent.id, provider: 'openai', model: 'gpt-x' }, ctxFor(admin.id));
+    await resolvers.Mutation.updateApp({}, { ref: app.id, aiProvider: 'openai', aiModel: 'gpt-x' } as never, ctxFor(admin.id));
     expect((await db.aiServiceConfig.findUniqueOrThrow({ where: { id: legacy.id } })).apiStyle).toBe('CHAT_COMPLETIONS');
     // A provider with one protocol: the stranded style is cleared.
-    await resolvers.Mutation.updateAgentAIConfig({}, { agentRef: agent.id, provider: 'anthropic', model: 'claude-x' }, ctxFor(admin.id));
+    await resolvers.Mutation.updateApp({}, { ref: app.id, aiProvider: 'anthropic', aiModel: 'claude-x' } as never, ctxFor(admin.id));
     const row = await db.aiServiceConfig.findUniqueOrThrow({ where: { id: legacy.id } });
     expect([row.provider, row.apiStyle]).toEqual(['anthropic', null]);
     // …and the modern surface can edit it again without tripping the pair check.
@@ -1182,24 +1154,20 @@ describe('AiServiceConfig.endpoint (#1373)', () => {
   });
 
   it('a legacy provider change clears the endpoint too: the new key never goes to the old host (#1380 review)', async () => {
-    const legacy = await createConfig({ agentId: agent.id }, 'default', { provider: 'openai' });
-    await db.aiServiceConfig.update({ where: { id: legacy.id }, data: { endpoint: 'https://api.openai.com/v1' } });
-    await resolvers.Mutation.updateAgentAIConfig({}, { agentRef: agent.id, provider: 'openai', model: 'gpt-y' }, ctxFor(admin.id));
-    expect((await db.aiServiceConfig.findUniqueOrThrow({ where: { id: legacy.id } })).endpoint).toBe('https://api.openai.com/v1');
-    await resolvers.Mutation.updateAgentAIConfig({}, { agentRef: agent.id, provider: 'anthropic', model: 'claude-x', apiKey: 'sk-new' }, ctxFor(admin.id));
-    expect((await db.aiServiceConfig.findUniqueOrThrow({ where: { id: legacy.id } })).endpoint).toBeNull();
-
     const appCfg = await createConfig({ appId: app.id }, 'default', { provider: 'openai' });
     await db.aiServiceConfig.update({ where: { id: appCfg.id }, data: { endpoint: 'https://api.openai.com/v1' } });
+    // Same provider: the endpoint stays.
+    await resolvers.Mutation.updateApp({}, { ref: app.id, aiProvider: 'openai', aiModel: 'gpt-y' } as never, ctxFor(admin.id));
+    expect((await db.aiServiceConfig.findUniqueOrThrow({ where: { id: appCfg.id } })).endpoint).toBe('https://api.openai.com/v1');
     await resolvers.Mutation.updateApp({}, { ref: app.id, aiProvider: 'glm', aiModel: 'GLM-5.3' } as never, ctxFor(admin.id));
     expect((await db.aiServiceConfig.findUniqueOrThrow({ where: { id: appCfg.id } })).endpoint).toBeNull();
   });
 
   it('a legacy provider change resets even a style the new provider supports (#1380 review)', async () => {
-    const legacy = await createConfig({ agentId: agent.id }, 'default', { provider: 'openai' });
+    const legacy = await createConfig({ appId: app.id }, 'default', { provider: 'openai' });
     await db.aiServiceConfig.update({ where: { id: legacy.id }, data: { apiStyle: 'RESPONSES' } });
     // glm supports apiStyle, but RESPONSES was chosen for OpenAI; Z.ai serves chat.
-    await resolvers.Mutation.updateAgentAIConfig({}, { agentRef: agent.id, provider: 'glm', model: 'GLM-5.3', apiKey: 'k' }, ctxFor(admin.id));
+    await resolvers.Mutation.updateApp({}, { ref: app.id, aiProvider: 'glm', aiModel: 'GLM-5.3', aiApiKey: 'k' } as never, ctxFor(admin.id));
     const row = await db.aiServiceConfig.findUniqueOrThrow({ where: { id: legacy.id } });
     expect([row.provider, row.apiStyle]).toEqual(['glm', null]);
   });
@@ -1217,14 +1185,6 @@ describe('AiServiceConfig.endpoint (#1373)', () => {
     const managed = await resolvers.Query.resolveAiServiceConfigs({}, { appRef: app.id }, ctxFor(admin.id));
     expect(managed.find((c) => c.id === legacy.id)!.params).toEqual({ maxTokens: 50 });
     expect(JSON.stringify(managed)).not.toContain('10.9.9.9');
-  });
-
-  it('the legacy App AI arguments drop a stranded style too (#1380 review)', async () => {
-    const legacy = await createConfig({ appId: app.id }, 'default', { provider: 'openai' });
-    await db.aiServiceConfig.update({ where: { id: legacy.id }, data: { apiStyle: 'CHAT_COMPLETIONS' } });
-    await resolvers.Mutation.updateApp({}, { ref: app.id, aiProvider: 'anthropic', aiModel: 'claude-x' } as never, ctxFor(admin.id));
-    const row = await db.aiServiceConfig.findUniqueOrThrow({ where: { id: legacy.id } });
-    expect([row.provider, row.apiStyle]).toEqual(['anthropic', null]);
   });
 
   it('writing params.baseUrl is refused, but a legacy row carrying one can still be edited (D2)', async () => {
@@ -1252,8 +1212,7 @@ describe('AiServiceConfig.endpoint (#1373)', () => {
     // Switching another provider to it without one is refused too.
     const other = await mk({ name: 'switch' });
     expect(await code(resolvers.Mutation.updateAiServiceConfig({}, { ref: other.id, provider: 'openai-compatible' }, ctxFor(admin.id)))).toBe('AiConfigValidationError');
-    // The legacy surfaces cannot set an endpoint, so they cannot create one.
-    expect(await code(resolvers.Mutation.updateAgentAIConfig({}, { agentRef: agent.id, provider: 'openai-compatible', model: 'x', apiKey: 'k' }, ctxFor(admin.id)))).toBe('AiConfigValidationError');
+    // The legacy surface cannot set an endpoint, so it cannot create one.
     expect(await code(resolvers.Mutation.updateApp({}, { ref: app.id, aiProvider: 'openai-compatible', aiModel: 'x', aiApiKey: 'k' } as never, ctxFor(admin.id)))).toBe('AiConfigValidationError');
     expect(await db.aiServiceConfig.count({ where: { provider: 'openai-compatible', endpoint: null } })).toBe(0);
     // A key is required too: with none stored, an SDK would reach for the
@@ -1331,19 +1290,6 @@ describe('write-time invariants hold against a concurrent edit (#1389 review)', 
     return pending;
   }
 
-  it('updateAgentAIConfig: a provider switch that cleared the endpoint in between is refused, not restored without one', async () => {
-    const c = await resolvers.Mutation.createAiServiceConfig(
-      {},
-      { ownerType: 'AGENT', ownerRef: agent.id, name: 'default', provider: 'openai-compatible', model: 'm', apiKey: 'k-1', endpoint: 'https://api.together.xyz/v1' },
-      ctxFor(admin.id),
-    );
-    const err = await race(c.id, { provider: 'openai', endpoint: null }, () =>
-      resolvers.Mutation.updateAgentAIConfig({}, { agentRef: agent.id, provider: 'openai-compatible', model: 'm2', apiKey: 'k-2' }, ctxFor(admin.id)),
-    );
-    expect(codeOf(err)).toBe('AiConfigValidationError');
-    expect(await db.aiServiceConfig.findUniqueOrThrow({ where: { id: c.id } })).toMatchObject({ provider: 'openai', endpoint: null });
-  });
-
   it('updateAiServiceConfig: a key cleared in between is judged on the locked row', async () => {
     const c = await resolvers.Mutation.createAiServiceConfig(
       {},
@@ -1405,7 +1351,7 @@ describe('updateAiServiceConfig judges the provider/style pair on the locked row
   });
 });
 
-describe('the legacy writers clear a stale endpoint/style against the LOCKED row (#1380 review)', () => {
+describe('the legacy writer clears a stale endpoint/style against the LOCKED row (#1380 review)', () => {
   async function holdAndSwitch(id: string, write: () => Promise<unknown>) {
     let locked!: () => void;
     const holding = new Promise<void>((r) => (locked = r));
@@ -1432,19 +1378,7 @@ describe('the legacy writers clear a stale endpoint/style against the LOCKED row
     await pending;
   }
 
-  it('updateAgentAIConfig switching back to openai clears the GLM endpoint and style', async () => {
-    const c = await resolvers.Mutation.createAiServiceConfig(
-      {},
-      { ownerType: 'AGENT', ownerRef: agent.id, name: 'default', provider: 'openai', model: 'gpt', apiKey: 'k-1' },
-      ctxFor(admin.id),
-    );
-    await holdAndSwitch(c.id, () =>
-      resolvers.Mutation.updateAgentAIConfig({}, { agentRef: agent.id, provider: 'openai', model: 'gpt-2', apiKey: 'k-2' }, ctxFor(admin.id)),
-    );
-    expect(await db.aiServiceConfig.findUniqueOrThrow({ where: { id: c.id } })).toMatchObject({ provider: 'openai', endpoint: null, apiStyle: null });
-  });
-
-  it('updateApp (legacy aiProvider) switching back to openai clears them too', async () => {
+  it('updateApp (legacy aiProvider) switching back to openai clears the GLM endpoint and style', async () => {
     const c = await resolvers.Mutation.createAiServiceConfig(
       {},
       { ownerType: 'APP', ownerRef: app.id, name: 'default', provider: 'openai', model: 'gpt', apiKey: 'k-1' },

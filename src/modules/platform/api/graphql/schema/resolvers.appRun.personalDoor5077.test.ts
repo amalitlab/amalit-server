@@ -23,7 +23,6 @@ vi.mock('../../../../core/integrations/objectstore/index.js', () => ({
   putObject: vi.fn().mockResolvedValue(undefined),
   deleteObject: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 vi.mock('../../../lib/webFetch.js', () => ({ fetchWebPage: vi.fn(async () => ({ html: '<p>x</p>', finalUrl: 'https://example.test/' })) }));
 
@@ -36,7 +35,7 @@ import { personalApp, type PersonalApp } from '../../../test/personalAppFixture.
 import { mintAppRun } from '../../../jobs/appRuns.js';
 import { composeAppRunUrn } from '../../../lib/entityRef/appRunRef.js';
 import { isOwnedBy } from '../../../../auth/lib/owner.js';
-import { mergeUsers } from '../../../../../shared/test/mergeConsent.js';
+import { mergeUsers } from '../../../../auth/test/mergeConsent.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';

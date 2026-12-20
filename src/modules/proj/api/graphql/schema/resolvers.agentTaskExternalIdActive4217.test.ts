@@ -4,21 +4,20 @@
  * longer blocks a new claim, so an item can have a history of tasks. Reopening is refused for good (cor:agt:050:02) and the
  * id is set only at create, so create is the only write that can meet the index. Readers may now get several tasks per id.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { readFileSync } from 'node:fs';
 import { Client } from 'pg';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 let app: any, other: any, owner: any, member: any;
 const ctx = (userId: string = owner.id): Context => ({ db, userId, roles: ['READER'] });
-const X = 'https://github.com/hadron-memory/hadron-server/issues/4217';
-const Y = 'https://github.com/hadron-memory/hadron-server/issues/4218';
+const X = 'https://github.com/amalitlab/hadron-server/issues/4217';
+const Y = 'https://github.com/amalitlab/hadron-server/issues/4218';
 
 const create = (input: Record<string, unknown>, userId: string = owner.id, appRef: string = app.id) =>
   M.createAgentTask({}, { input: { appRef, title: 'T', ...input } }, ctx(userId));

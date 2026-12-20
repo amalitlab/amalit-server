@@ -19,21 +19,14 @@
  *   item 6     → the parity block (audit vs both enforced gates, per fixture);
  *   item 7     → the caller-authorization pins (cor:acl:060:01 unchanged).
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { requireMemoryWriteAccess } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { getOrgReadableMemoryIds } from '../../../../core/lib/auth/orgReadableMemory.js';
-import { computeEffectiveAccess } from '../../../../core/lib/auth/effectiveAccess.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
+import { computeEffectiveAccess } from '../../../lib/auth/effectiveAccess.js';
 
 function ctx(overrides: Partial<Context> = {}): Context {
   return { db, ...overrides };

@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppAgent, createDbAppWithKey } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../../../modules/platform/test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import * as defaults from '../../../../../modules/core/api/graphql/schema/resolvers.memoryConfigOrgDefault.js';
@@ -15,7 +16,6 @@ const fixture = await vi.hoisted(async () => {
     observing: false, operations: [] as string[], write: vi.fn() };
 });
 vi.mock('../../../../../shared/config.js', async original => ({ ...await original<typeof import('../../../../../shared/config.js')>(), GRAPHS_PATH: fixture.root }));
-vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 // Observe real filesystem operations only while the resolver runs. Removed export
 // names cannot observe a new snapshot/restore implementation; these can.
 vi.mock('node:fs', async original => {

@@ -11,7 +11,7 @@
  */
 import { nodeQueries } from '../../core/api/graphql/schema/resolvers.query.node.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
-import { emitNodeUrnV2 } from '../../core/lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { frameUntrustedMemoryContent } from './untrustedContent.js';
 import { truncateCodePoints } from './runner/tools/memorySearchTools.js';
 
@@ -63,9 +63,12 @@ export async function retrievalMemoryIds(db: Context['db'], homeMemoryId: string
   return [...new Set([homeMemoryId, ...marked.map((m) => m.memoryId)])];
 }
 
-/** The query of a turn: the caller's retrieval query, else the user's message as sent, cut to node search's bound. */
-export function retrievalQueryOf(userMessage: string, retrievalQuery: string | null | undefined): string {
-  const source = typeof retrievalQuery === 'string' ? retrievalQuery : userMessage;
+/**
+ * The query of a turn: the caller's retrieval query, else the user's message as sent, cut to node search's bound. A
+ * welcome (#6226) has no user message, so it searches only with an explicit retrieval query.
+ */
+export function retrievalQueryOf(userMessage: string | null, retrievalQuery: string | null | undefined): string {
+  const source = typeof retrievalQuery === 'string' ? retrievalQuery : (userMessage ?? '');
   return truncateCodePoints(source, CHAT_RETRIEVAL_LIMITS.queryChars).trim();
 }
 

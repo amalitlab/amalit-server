@@ -10,19 +10,18 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignat
  */
 import { ApolloServer } from '@apollo/server';
 import { GraphQLError } from 'graphql';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
+// #6153: the task-warning fields are declared by the module that reads them, on a context that extends core's.
+import type { TaskWarningsContext as Context } from './resolvers.taskWarnings.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { taskWarningsPlugin } from '../taskWarningsPlugin.js';
 import { TASK_WARNING_TEXT } from './resolvers.taskWarnings.js';
 useTeamEventHorizonTimeout(); // #4316: this file waits on the horizon; its own 30 s timeout, not an import side effect.
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const M = resolvers.Mutation as any;
 const Q = settledTeamEventQueries(resolvers.Query, db) as any;

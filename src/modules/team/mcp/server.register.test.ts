@@ -19,14 +19,7 @@ import { ensureChannelWithRoot } from '../../platform/lib/channels.js';
 import { startWorkerSessionGql } from '../../platform/test/startWorkerSessionGql.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
-import { idleWindowMsFor } from '../../platform/lib/sessionActivity.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
+import { idleWindowMsFor } from '../../../shared/lib/sessionIdleWindow.js';
 
 let org: { id: string; urn: string };
 let admin: { id: string };
@@ -82,6 +75,30 @@ describe('the register on the identity surfaces (Phase 6)', () => {
     ).callToolText('hadron_whoami', {});
     expect(who).toContain('working as: Iris');
     expect(who).toContain('    ## Channels (register)');
+  });
+
+  // #1620 (blind F2): the working-memory lookup and the register are separate, so one failing drops only its own block.
+  it('hadron_whoami names the working memory, and a failed memory lookup keeps the channels block', async () => {
+    const sessionId = await startWorkerSessionGql({ workerRef: worker.id, userId: admin.id, appId: app.id });
+    const whoami = () => createTestableMcpServer(
+      { userId: admin.id, roles: ['READER'], clientId: `user:${admin.id}`, appId: app.id, organizationId: org.id, sessionId } as AuthContext,
+      { sessionId: `rgm-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } },
+    ).callToolText('hadron_whoami', {});
+    const ok = await whoami();
+    expect(ok).toContain('    ## Working memory');
+    expect(ok).toContain('    ## Channels (register)');
+
+    const real = db.worker.findUnique.bind(db.worker) as (args: unknown) => Promise<unknown>;
+    vi.spyOn(db.worker, 'findUnique').mockImplementation(((args: { select?: { memory?: unknown } }) =>
+      args?.select?.memory ? Promise.reject(new Error('memory lookup failed')) : real(args)) as never);
+    try {
+      const degraded = await whoami();
+      expect(degraded).toContain('working as: Iris');
+      expect(degraded).toContain('    ## Channels (register)');
+      expect(degraded).not.toContain('## Working memory');
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   // #5236: the block is indented under the session row, so a forged line would read as a session-row field.

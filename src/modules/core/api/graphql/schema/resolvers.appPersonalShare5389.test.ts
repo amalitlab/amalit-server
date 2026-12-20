@@ -10,15 +10,12 @@
  * Kept: the org-membership mirror (an org-set row admits only a current member), the share's role, the refusal of a
  * non-grantee, an App key's arm, free-standing shares.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { getAccessibleMemoryIds } from './resolvers.helpers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
@@ -90,7 +87,7 @@ describe('#5389 red: a share on an App personal memory grants its role', () => {
     expect(node?.content).toBe('app personal note');
   });
 
-  it('effectiveAccess agrees: a MEMORY_SHARE grant at the share\'s role, with no subscription (drift tell, CLAUDE.md)', async () => {
+  it('effectiveAccess agrees: a MEMORY_SHARE grant at the share\'s role, with no subscription (drift tell, AGENTS.md)', async () => {
     const urn = (await db.memory.findUniqueOrThrow({ where: { id: appPersonal }, select: { urn: true } })).urn;
     const asOwner = ctx(owner);
     const reader = await Q.effectiveAccess(null, { user: grantee, resource: `hrn:memory:${urn}` }, asOwner);

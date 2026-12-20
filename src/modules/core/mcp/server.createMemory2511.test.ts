@@ -4,6 +4,8 @@
  * principal and input, so MCP can never do what the API refuses.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
+import { ApolloServer } from '@apollo/server';
+import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
@@ -248,5 +250,57 @@ describe('success parity with the mutation', () => {
     for (const k of ['class', 'visibility', 'vectorIndexEnabled', 'embeddingSource', 'organizationId', 'ownerUserId', 'userId', 'createdBy'] as const) {
       expect((viaTool as any)[k]).toEqual((viaMutation as any)[k]);
     }
+  });
+});
+
+
+describe('#4493 createMemory optional org reference', () => {
+  const server = new ApolloServer<Context>({ typeDefs, resolvers });
+  const query = `mutation Create($org: ID, $name: String!) {
+    createMemory(orgRef: $org, name: $name, memoryClass: personal) { id }
+  }`;
+
+  for (const [label, org] of [['empty', ''], ['whitespace', '  \t  ']] as const) {
+    it(`GraphQL refuses ${label} orgRef as BAD_USER_INPUT without writing`, async () => {
+      const before = await memoryCount();
+      const response = await server.executeOperation({ query, variables: { org, name: 'blank4493' } }, { contextValue: ctxFor(adminId) });
+      expect(response.body.kind).toBe('single');
+      if (response.body.kind !== 'single') throw new Error('expected single response');
+      const error = response.body.singleResult.errors?.[0];
+      expect(error?.extensions?.code).toBe('BAD_USER_INPUT');
+      expect(error?.message).toMatch(/orgRef.*omit/i);
+      expect(error?.message).not.toContain(org || '""');
+      expect(await memoryCount()).toBe(before);
+    });
+
+    it(`MCP refuses ${label} org with the same typed boundary and no write`, async () => {
+      const before = await memoryCount();
+      const result = await callAs(authFor(adminId), { org, name: 'blank4493', memoryClass: 'personal' });
+      expect(result).toMatch(/\[bad_user_input\].*orgRef.*omit/i);
+      expect(result).not.toContain(org || '""');
+      expect(await memoryCount()).toBe(before);
+    });
+  }
+
+  for (const [label, variables] of [
+    ['omitted', {}], ['null', { org: null }],
+  ] as const) {
+    it(`GraphQL ${label} orgRef remains user-owned`, async () => {
+      const response = await server.executeOperation({ query, variables: { ...variables, name: `owner-${label}` } }, { contextValue: ctxFor(adminId) });
+      expect(response.body.kind).toBe('single');
+      if (response.body.kind !== 'single') throw new Error('expected single response');
+      expect(response.body.singleResult.errors).toBeUndefined();
+      const id = (response.body.singleResult.data as any).createMemory.id;
+      expect(await db.memory.findUniqueOrThrow({ where: { id } })).toMatchObject({ organizationId: null, ownerUserId: adminId });
+    });
+  }
+
+  it('a nonblank org ref still resolves to the organization', async () => {
+    const response = await server.executeOperation({ query, variables: { org: orgUrn, name: 'org4493' } }, { contextValue: ctxFor(adminId) });
+    expect(response.body.kind).toBe('single');
+    if (response.body.kind !== 'single') throw new Error('expected single response');
+    expect(response.body.singleResult.errors).toBeUndefined();
+    const id = (response.body.singleResult.data as any).createMemory.id;
+    expect(await db.memory.findUniqueOrThrow({ where: { id } })).toMatchObject({ organizationId: orgId, ownerUserId: null });
   });
 });

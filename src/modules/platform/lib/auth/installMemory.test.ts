@@ -8,21 +8,19 @@
  * App, also after the App was soft-deleted, which opens the record and nothing
  * else. Every refusal is the same not-found shape as a missing memory.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey, createDbAppAgent, createDbAppMember } from '../../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../test/appWithKey.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { canReadMemory, canWriteToMemory, getMemoryAccess, getAccessibleMemoryIds as mcpAccessible } from '../../../core/mcp/access-control.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 import {
   canReadMemoryRecord, getAccessibleMemoryIds, requireMemoryWriteAccess, type Context,
 } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { computeEffectiveAccess } from '../../../core/lib/auth/effectiveAccess.js';
+import { computeEffectiveAccess } from './effectiveAccess.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { installMemoryAudience } from './installMemory.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 let orgId: string;
 
@@ -112,7 +110,7 @@ describe('#2044 install memory — read / write / delete audience (live App)', (
     const platform = await user('platform-admin');
     const a = auth(platform.id, { roles: ['ADMIN'] });
     expect(await canReadMemory(db, a, f.install.id)).toBe(false);
-    expect(await mcpAccessible(db, a)).toBeNull(); // the "all" marker is the caller's job to filter
+    expect(await mcpAccessible(db, a)).not.toContain(f.install.id); // #6715: a list now, judged by the row gate
     expect((await getAccessibleMemoryIds(gql(platform.id, { roles: ['ADMIN'] }), f.install.id))).not.toContain(f.install.id);
   });
 

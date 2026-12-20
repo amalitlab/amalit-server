@@ -4,15 +4,13 @@
  * equal to a brute-force reference that breaks ties the same way. Without the tie-break the order among equals
  * is whatever the hash aggregate emits, so the page is not reproducible.
  */
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import type { EmbeddingClient } from '../../../lib/embedding/index.js';
 import { setEmbeddingClientForTests, resetEmbeddingClientForTests } from '../../../lib/embedding/index.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const DIM = 768;
 const N = 1300;
@@ -45,9 +43,17 @@ afterAll(() => {
 
 describe('#2772 ties at depth', () => {
   it('a page past the HNSW window, in a field of exact ties, is the node-id order', async () => {
-    const ctx = { db, roles: ['ADMIN'], userId: 'admin-2772t' } as unknown as Context;
-    const res = await (resolvers.Query as any).findNodes(null, { query: 'q', mode: 'vector', limit: 20, offset: 1100, filter: { memoryRefs: [mem] } }, ctx);
-    const want = (await db.node.findMany({ where: { memoryId: mem }, select: { id: true }, orderBy: { id: 'asc' }, skip: 1100, take: 20 })).map((r) => r.id);
-    expect(res.hits.map((h: any) => h.node.id)).toEqual(want);
-  }, 60_000);
+    // This test checks tie ordering, not the early-stop budget. A loaded CI runner can exceed the 5s default.
+    const savedTimeout = process.env.VECTOR_SEARCH_TIMEOUT_MS;
+    process.env.VECTOR_SEARCH_TIMEOUT_MS = '60000';
+    try {
+      const ctx = { db, roles: ['ADMIN'], userId: 'admin-2772t' } as unknown as Context;
+      const res = await (resolvers.Query as any).findNodes(null, { query: 'q', mode: 'vector', limit: 20, offset: 1100, filter: { memoryRefs: [mem] } }, ctx);
+      const want = (await db.node.findMany({ where: { memoryId: mem }, select: { id: true }, orderBy: { id: 'asc' }, skip: 1100, take: 20 })).map((r) => r.id);
+      expect(res.hits.map((h: any) => h.node.id)).toEqual(want);
+    } finally {
+      if (savedTimeout === undefined) delete process.env.VECTOR_SEARCH_TIMEOUT_MS;
+      else process.env.VECTOR_SEARCH_TIMEOUT_MS = savedTimeout;
+    }
+  }, 90_000);
 });

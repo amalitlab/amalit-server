@@ -16,7 +16,8 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { cleanDb, createDbAppAgent, createDbAppMember, createDbAppWithKey } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 let graphsPath: string;
@@ -24,7 +25,6 @@ vi.mock('../../../../../shared/config.js', async (original) => ({
   ...await original<typeof import('../../../../../shared/config.js')>(),
   get GRAPHS_PATH() { return graphsPath; },
 }));
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 beforeAll(() => { graphsPath = mkdtempSync(join(process.env.GRAPHS_PATH!, 'mintneverrefuses5659-')); });
 beforeEach(() => { rmSync(graphsPath, { recursive: true, force: true }); mkdirSync(graphsPath); });
 afterAll(() => rmSync(graphsPath, { recursive: true, force: true }));

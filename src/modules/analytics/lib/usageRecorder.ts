@@ -45,7 +45,9 @@
  * even with no query it returns whole node projections, so it records.
  */
 
-import { usageEventCountsAsActivity } from '../../platform/lib/sessionActivity.js';
+import { analyticsNeeds } from '../needs.js';
+import { usageAppKeyOf } from '../../core/lib/usageWrites.js';
+import { trackUsageWrite } from '../../../shared/lib/pendingUsageWrites.js';
 import { generateId } from '../../../shared/lib/id.js';
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 
@@ -94,16 +96,6 @@ export interface UsagePrincipal {
 }
 
 /**
- * #2944 (hrn:node:hadronmemory.com:specs:cor:acl:090:01, ruling 0244 item 3): the App key an event is attributed
- * to. Only a request an App key authenticated carries one: a principal with a user (a person, a user API key, a
- * worker session) or under impersonation carries none, even if a key id is somehow present, so a key filter can
- * never return a person's event. Every usage writer stamps `appKeyId` through this one function.
- */
-export function usageAppKeyOf(principal: UsagePrincipal): string | null {
-  return principal.appKeyId && !principal.userId && !principal.impersonation ? principal.appKeyId : null;
-}
-
-/**
  * Normalize a principal into event attribution.
  *
  * IMPERSONATION IS SUPPRESSED, not re-attributed. In an admin support session
@@ -136,49 +128,6 @@ export function usageActorFrom(principal: UsagePrincipal): UsageActor {
  * measures. Chunking keeps the fire-and-forget insert cheap and bounded.
  */
 const INSERT_CHUNK = 500;
-
-// Recording remains off the request path, but fixture/file boundaries can
-// wait for its complete lifetime, including activity checks and every chunk.
-const pendingUsageWrites = new WeakMap<object, Set<Promise<void>>>();
-
-/**
- * Wait for this client's outstanding operation-usage writes (#1189).
- * Call only at a quiescent boundary; this does not stop future producers.
- * Failures retain the recorder's swallow-and-continue contract.
- */
-export async function drainNodeUsage(db: object, opts: { timeoutMs?: number } = {}): Promise<void> {
-  const timeoutMs = opts.timeoutMs ?? 5_000;
-  const deadline = Date.now() + timeoutMs;
-  while (true) {
-    const pending = pendingUsageWrites.get(db);
-    if (!pending?.size) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        Promise.all([...pending]),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error(
-            `Timed out draining asynchronous usage-event writes after ${timeoutMs}ms (${pending.size} pending). Fixture deletion has not started.`,
-          )), Math.max(0, deadline - Date.now()));
-        }),
-      ]);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-  }
-}
-
-/** Track any fire-and-forget usage writer, swallowing failure off the request path. */
-export function trackUsageWrite(db: object, write: PromiseLike<unknown>): void {
-  const settled = Promise.resolve(write).then(() => {}, () => {});
-  let pending = pendingUsageWrites.get(db);
-  if (!pending) pendingUsageWrites.set(db, (pending = new Set()));
-  pending.add(settled);
-  void settled.then(() => {
-    pending.delete(settled);
-    if (pending.size === 0) pendingUsageWrites.delete(db);
-  });
-}
 
 /**
  * Record one `read`/`write` event per node. Fire-and-forget: returns
@@ -235,7 +184,8 @@ export function recordNodeUsage(
     const write = (async () => {
       // One instant for the decision and every row's timestamp (local P2-1).
       const at = new Date();
-      const counts = await attributedRequestActivity(db, principal, actor.sessionId, { at });
+      // `platform`'s judgment, asked through this module's slot (`../needs.ts`, #6153 slice 09).
+      const counts = await analyticsNeeds.use('requestCountsAsActivity')(db, principal, actor.sessionId, { at });
       for (let i = 0; i < rows.length; i += INSERT_CHUNK) {
         await db.usageEvent
           .createMany({ data: rows.slice(i, i + INSERT_CHUNK).map((r) => ({ ...r, countsAsActivity: counts, createdAt: at })) })
@@ -245,62 +195,6 @@ export function recordNodeUsage(
     trackUsageWrite(db, write);
   } catch {
     // Deliberately silent: see above. Metering a read must never break it.
-  }
-}
-
-/**
- * Does a request attributed to `sessionId` count as ACTIVITY? (#1653, DY-1,
- * DY-2.) Yes when the session is live and owned by this principal
- * (`usageEventCountsAsActivity`).
- *
- * For a PURE App key there is one more case. An App key cannot author team
- * chat or mark a cursor, so its attributed request is the only act it has;
- * under DY-1 that act RESUMES the key's own lapsed session, through the same
- * locked verdict every resume passes (`reviveOwnLapsedSession`: the
- * person-less session of the key's App, an unheld worker, nobody else live,
- * not dormant). A user's attributed request never resumes: a user resumes by
- * posting, reading or marking read (DA).
- *
- * Never throws; a failure reads as "does not count".
- */
-export async function attributedRequestActivity(
-  db: unknown,
-  principal: UsagePrincipal,
-  sessionId: string | null | undefined,
-  opts: {
-    /**
-     * The instant liveness is judged at, which the caller MUST also write as
-     * the event's `createdAt` (#1660 review, local P2-1). A check and a later
-     * insert are separate operations, and a session can lapse between them;
-     * stamping the event at the checked instant makes "counted" mean "live at
-     * the moment it was counted", whenever the row lands.
-     */
-    at?: Date;
-    /**
-     * The caller's transaction, when the event insert IS the act (#1660
-     * review, local P2-2): an App-key resume then commits with the insert or
-     * not at all, instead of in a transaction of its own.
-     */
-    tx?: unknown;
-  } = {},
-): Promise<boolean> {
-  if (!sessionId) return false;
-  const client = (opts.tx ?? db) as Partial<Pick<PrismaClient, 'session' | 'usageEvent' | '$transaction'>>;
-  if (!client.session || !client.usageEvent) return false;
-  try {
-    if (await usageEventCountsAsActivity(client as never, principal, sessionId, opts.at)) return true;
-    if (principal.userId || principal.impersonation || !principal.appId) return false;
-    // Lazy import: ownWorkerSessions sits above this module in the graph.
-    const { reviveOwnLapsedSession, resumeOwnLapsedSessionInTx } = await import('../../platform/lib/ownWorkerSessions.js');
-    const ctxLike = { db: client, appId: principal.appId, roles: [] } as never;
-    if (opts.tx) return await resumeOwnLapsedSessionInTx(ctxLike, opts.tx as never, sessionId);
-    if (!client.$transaction) return false;
-    return await reviveOwnLapsedSession(ctxLike, sessionId);
-  } catch (err) {
-    // Inside the caller's transaction a failure must abort it: swallowing it
-    // here would let the insert commit on an aborted transaction's behalf.
-    if (opts.tx) throw err;
-    return false;
   }
 }
 
@@ -328,24 +222,16 @@ export function recordNodeWrite(
 }
 
 /**
- * Narrow an arbitrary row to a {@link UsageNodeRef}, dropping anything that
- * lacks the three attribution fields.
- *
- * List surfaces project nodes with varying `select` sets, and a projection that
- * omits `memoryId` would otherwise record an event with a null memory — a row
- * that counts in the own-activity chart but silently vanishes from the
- * memory-scoped one. Filtering here makes the omission visible as a missing
- * event rather than an inconsistency between two charts.
+ * Narrow an arbitrary row to a {@link UsageNodeRef}, dropping anything that lacks the three attribution fields, and the
+ * same over a list. #6153: moved down to `core` (`toNodeRef`, `toNodeRefs`), whose node doors narrow the rows they
+ * announce; these names stay for the callers above `core`.
  */
-export function toUsageNodeRef(row: unknown): UsageNodeRef | null {
-  if (!row || typeof row !== 'object') return null;
-  const r = row as Record<string, unknown>;
-  if (typeof r.id !== 'string' || typeof r.loc !== 'string') return null;
-  if (typeof r.memoryId !== 'string') return null;
-  return { id: r.id, loc: r.loc, memoryId: r.memoryId };
-}
+export { toNodeRef as toUsageNodeRef, toNodeRefs as toUsageNodeRefs } from '../../core/lib/nodeUse.js';
 
-/** {@link toUsageNodeRef} over a list, dropping rows that don't qualify. */
-export function toUsageNodeRefs(rows: readonly unknown[]): UsageNodeRef[] {
-  return rows.map(toUsageNodeRef).filter((r): r is UsageNodeRef => r !== null);
-}
+/**
+ * The App-key stamp and the wait for writes in flight, which every writer of a usage row shares. #6153 slice 09: the
+ * stamp moved down to `core` (`core/lib/usageWrites.ts`) and the wait to `shared` (`shared/lib/pendingUsageWrites.ts`),
+ * so that `platform` reaches them without importing this module; these names stay for the callers above.
+ */
+export { usageAppKeyOf } from '../../core/lib/usageWrites.js';
+export { drainNodeUsage, trackUsageWrite } from '../../../shared/lib/pendingUsageWrites.js';

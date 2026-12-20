@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { declareAllStopLanes } from '../../../../shared/test/stopLanes.js';
+import { declareAllStopLanes } from '../../test/stopLanes.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
@@ -18,7 +18,6 @@ import { startDesiredWorker, startDesiredWorkers, START_FAILING_EVENT_TYPE } fro
 import { loadHostDesiredState } from './desiredState.js';
 import { ensureAgentTeamHost, joinHostForKey } from '../../test/agentTeamHost.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 vi.mock('./desiredState.js', async (orig) => {
   const m = await orig<typeof import('./desiredState.js')>();

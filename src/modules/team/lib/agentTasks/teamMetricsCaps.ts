@@ -1,6 +1,6 @@
 /**
  * #4447 / #4850: the team metrics dials (Holger, 2026-11-18, R2: A), retunable without a contract change. Kept in a module with
- * no imports so the SDL (src/api/graphql/schema/typeDefs.ts) states the same numbers the code enforces.
+ * no imports so the SDL (src/composition/api/graphql/schema/typeDefs.ts) states the same numbers the code enforces.
  */
 export const METRICS_IDS_CAP = 200;
 const DAY_MS = 24 * 3_600_000;

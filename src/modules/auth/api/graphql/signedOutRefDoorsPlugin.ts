@@ -23,6 +23,7 @@ const IRREGULAR: Readonly<Record<string, readonly string[]>> = {
   deleteApp: ['ref'],
   uninstallApp: ['ref'],
   reinstallApp: ['ref'],
+  reinstallAppWithGrantReport: ['ref'],
   // The organization is read out of a memory URN's path (`<org>::<slug>`), then resolved.
   cloneMemory: ['targetUrn'],
   extractParentNodeToMemory: ['targetUrn'],

@@ -121,7 +121,7 @@ describe('#6153 module boundary report', () => {
   });
 
   it('places a path by its folder and nothing else', () => {
-    expect(folderOf('src/modules/core/lib/urnEmit.ts')).toBe('core');
+    expect(folderOf('src/modules/core/lib/urnAlias.ts')).toBe('core');
     expect(folderOf('src/shared/lib/id.ts')).toBe('shared');
     expect(folderOf('src/composition/index.ts')).toBe('composition');
     expect(folderOf('src/tools/gh/lib/gitSync.ts')).toBe('tools/gh');
@@ -184,6 +184,11 @@ describe('#6153 module boundary report', () => {
     expect(resolveImport('src/x/y.ts', './a.js', files)).toBe('src/x/a.ts');
     expect(resolveImport('src/x/y.ts', './b', files)).toBe('src/x/b/index.ts');
     expect(resolveImport('src/x/y.ts', './missing.js', files)).toBeNull();
+  });
+
+  it('counts an import-looking line inside a multiline template as an import', () => {
+    const text = "const example = `\nimport x from './example.js';\n`;";
+    expect(importsOf(text)).toEqual([{ spec: './example.js', typeOnly: false }]);
   });
 
   it('the text scanner finds the same relative imports as the TypeScript parser in every source file of this repository', () => {
@@ -285,6 +290,11 @@ const TABLE_TREE = {
 };
 
 describe('#6153 module boundary report: table access', () => {
+  it('counts a client call look-alike inside a string as table access', () => {
+    const scan = tableAccessScanner([{ model: 'User', table: 'users' }]);
+    expect(scan('const help = "db.user.delete(";')).toEqual([{ model: 'User', kind: 'write' }]);
+  });
+
   it('reads the models and their table names from the schema', () => {
     expect(modelsOf(SCHEMA)).toEqual([
       { model: 'User', table: 'users' },
@@ -478,4 +488,66 @@ describe('#6153 module boundary report: table access', () => {
     expect(differing).toEqual([]);
     expect(pairs).toBeGreaterThan(2000);
   }, 120_000);
+});
+
+// ── #6867: the tests of each folder that import the composition ──────────────────────────────────────────────────────
+
+describe('#6867 module boundary report: tests that import the composition', () => {
+  // every folder is counted here; the check holds auth and core only
+  const COMPOSITION_TREE = {
+    'src/shared/lib/id.ts': 'export const id = 1;\n',
+    'src/modules/core/lib/node.ts': 'export const node = 1;\n',
+    'src/composition/server.ts': "import { node } from '../modules/core/lib/node.js';\nexport const server = node;\n",
+    'src/composition/test/startServerFixture.ts': "import { server } from '../server.js';\nexport const start = () => server;\n",
+    'src/composition/test/names.ts': 'export const names = [];\n',
+    'src/composition/server.test.ts': "import { server } from './server.js';\nexport const t = server;\n",
+    // core: one direct, one through the fixture, one through a helper of its own that imports the fixture, two that do not
+    'src/modules/core/lib/direct.test.ts': "import { server } from '../../../composition/server.js';\nexport const t = server;\n",
+    'src/modules/core/lib/fixture.test.ts': "import { start } from '../../../composition/test/startServerFixture.js';\nexport const t = start;\n",
+    'src/modules/core/test/boot.ts': "import { start } from '../../../composition/test/startServerFixture.js';\nexport const boot = start;\n",
+    'src/modules/core/lib/chain.test.ts': "import { boot } from '../test/boot.js';\nexport const t = boot;\n",
+    'src/modules/core/lib/own.test.ts': "import { node } from './node.js';\nexport const t = node;\n",
+    'src/modules/core/lib/names.test.ts': "import { names } from '../../../composition/test/names.js';\n// import '../../../composition/server.js';\nexport const t = names;\n",
+    // auth: one of one, type-only. platform: one of one; it is counted like the others and the check does not hold it
+    'src/modules/auth/lib/user.test.ts': "import type { server } from '../../../composition/server.js';\nexport type T = typeof server;\n",
+    'src/modules/platform/lib/app.test.ts': "import { start } from '../../../composition/test/startServerFixture.js';\nexport const t = start;\n",
+    'src/shared/lib/id.test.ts': "import { id } from './id.js';\nexport const t = id;\n",
+  };
+
+  it('counts, per folder, the test files that import a source file of the composition, themselves or through a test helper', () => {
+    const root = fixture(COMPOSITION_TREE);
+    try {
+      const r = buildReport(root);
+      expect(r.testComposition).toEqual({
+        total: 5,
+        held: ['auth', 'core'],
+        perFolder: { shared: 0, auth: 1, core: 3, specs: 0, platform: 1, proj: 0, team: 0, chatbot: 0, analytics: 0, fed: 0, billing: 0, 'tools/gh': 0 },
+      });
+      expect(r.perFolder.core.tests).toBe(5);
+      expect(r.perFolder.composition.tests).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('prints the number of each folder beside its test files, which folders the check holds, and the sum', () => {
+    const root = fixture(COMPOSITION_TREE);
+    try {
+      const text = renderMarkdown(buildReport(root));
+      expect(text).toContain('### Tests that import the composition');
+      expect(text).toContain('**5 of the 8 test files outside `src/composition` import a source file of it**');
+      expect(text).toContain('The boundary check holds the number of `auth` and `core` per file');
+      expect(text).toContain(
+        '| Folder | Test files | Import the composition | Held by the check |\n|---|---|---|---|\n| `shared` | 1 | 0 | no |\n| `auth` | 1 | 1 | yes |\n| `core` | 5 | 3 | yes |\n| `specs` | 0 | 0 | no |\n| `platform` | 1 | 1 | no |\n',
+      );
+      expect(text).toContain('| **Total** | 8 | 5 | |');
+      expect(text).not.toMatch(/\| `composition` \| 1 \| \d+ \|/);
+      const json = JSON.parse(spawnSync('node', [SCRIPT, '--root', root, '--json'], { encoding: 'utf8' }).stdout);
+      expect(json.testComposition.total).toBe(5);
+      expect(json.testComposition.held).toEqual(['auth', 'core']);
+      expect(json.testComposition.perFolder.platform).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

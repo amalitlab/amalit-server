@@ -19,20 +19,13 @@
  */
 
 import { ApolloServer } from '@apollo/server';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 const graphql = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
 
@@ -221,7 +214,6 @@ const SWEEP: Array<[string, (agentRef: string) => { query: string; variables: Re
   ['restoreRevision', (ref) => ({ query: 'mutation($ref: ID!) { restoreRevision(agentRef: $ref, revisionLoc: "revisions:r1") { revisionLoc } }', variables: { ref } })],
   ['acquireEditorLock', (ref) => ({ query: 'mutation($ref: ID!) { acquireEditorLock(agentRef: $ref) { locked } }', variables: { ref } })],
   ['releaseEditorLock', (ref) => ({ query: 'mutation($ref: ID!) { releaseEditorLock(agentRef: $ref) }', variables: { ref } })],
-  ['agentAIConfig', (ref) => ({ query: 'query($ref: ID!) { agentAIConfig(agentRef: $ref) { provider } }', variables: { ref } })],
   ['agentSubscriptions', (ref) => ({ query: 'query($ref: ID!) { agentSubscriptions(agentRef: $ref) { agentId } }', variables: { ref } })],
   ['agentSubscriptionsPage', (ref) => ({ query: 'query($ref: ID!) { agentSubscriptionsPage(agentRef: $ref) { total } }', variables: { ref } })],
   ['publishAgentImport', (ref) => ({ query: 'mutation($ref: ID!, $imp: ID!) { publishAgentImport(parentAgentRef: $ref, importedAgentRef: $imp, position: 0) { parentAgentId } }', variables: { ref, imp: urnOf(pub) } })],
@@ -333,9 +325,6 @@ const GROUP_A: Array<[string, (agentRef: string) => { query: string; variables: 
   ['aiServiceConfigs (AGENT owner)',
     (ref) => ({ query: 'query($ref: ID!) { aiServiceConfigs(filter: { ownerType: AGENT, ownerRef: $ref }) { total } }', variables: { ref } }),
     (ref) => absentAnswer('aiServiceConfigs', ref)],
-  ['updateAgentAIConfig',
-    (ref) => ({ query: 'mutation($ref: ID!) { updateAgentAIConfig(agentRef: $ref, provider: "anthropic", apiKey: "sk-probe", model: "m") { id } }', variables: { ref } }),
-    (ref) => absentAnswer('updateAgentAIConfig', ref)],
   ['clearAgentAIConfig',
     (ref) => ({ query: 'mutation($ref: ID!) { clearAgentAIConfig(agentRef: $ref) { id } }', variables: { ref } }),
     (ref) => absentAnswer('clearAgentAIConfig', ref)],

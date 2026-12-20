@@ -4,7 +4,9 @@
  * Moved verbatim out of `core/api/graphql/schema/resolvers.helpers.ts` (#6153): no file of `auth`, `core` or `shared` uses
  * them, and Agents and their installations are `platform`'s.
  */
-import { AGENT_INCLUDE, type Context, refArgNotFoundError, requireOwnerOrOrgRole, requireReadableAgent, resolveReadableAgentRef, resolveRequiredRefArg } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { requireAppManageAccess } from './appManageAccess.js';
+import { AGENT_INCLUDE, type Context, refArgNotFoundError, requireOwnerOrOrgRole, requireReadableAgent, resolveRequiredRefArg } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
 import { type Agent, Prisma } from '../../../../../generated/prisma/index.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { GraphQLError } from 'graphql';
@@ -13,7 +15,8 @@ import { currentAgentOrgMember } from '../../../lib/auth/personalOrgAgentInstall
 import { endGrantsOfAgentsNoLongerInstalled, importedPairsOfParent } from '../../../lib/grants/agentInstallDeparture.js';
 import { ensureAgentOrgGrant } from '../../../controller/operations/ensureAgentOrgGrant.js';
 import { ensureAgentSubscription } from '../../../controller/operations/ensureAgentSubscription.js';
-import { ensureInstallRegisterRows, removeRegisterRowsForUninstall } from '../../../../team/lib/registerInstall.js';
+import { requireSubscriptionNotRevoked } from '../../../lib/auth/revokedAgentSubscription.js';
+import { ensureInstallRegisterRows, removeRegisterRowsForUninstall } from '../../../lib/registerInstall.js';
 import { lockAppAgentCustomization, lockAppInstallation, readInstallBootPrompt, resolveAppInstallation } from '../../../lib/appInstallations.js';
 import { planOrgAgentInstallGrant } from '../../../lib/auth/orgAgentInstallLicense.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
@@ -168,7 +171,9 @@ export async function installAgentIntoAppCore(
   let currentAgentOwnerUserId: string | null = agent.ownerUserId;
   let autoProvisionOrgGrant = false;
   // #4175: what the install did with the agent's grant requests, reported in its result.
-  let grantRequests: InstallGrantRequestsReport = emptyInstallGrantReport();
+  let fullReport: InstallGrantRequestsReport = emptyInstallGrantReport();
+  // #6050: the part of `fullReport` this caller may read (reset on every attempt of the transaction).
+  let visibleReport: InstallGrantRequestsReport = emptyInstallGrantReport();
   const created = await withAuthorizedTx(
     ctx,
     [
@@ -207,6 +212,7 @@ export async function installAgentIntoAppCore(
       if (app.organizationId && autoProvisionOrgGrant) {
         await ensureAgentOrgGrant(tx, app.organizationId, resolvedAgentId);
       } else if (app.ownerUserId && currentAgentOwnerUserId !== app.ownerUserId) {
+        await requireSubscriptionNotRevoked(tx, app.ownerUserId, resolvedAgentId); // #848: before any write
         await ensureAgentSubscription(tx, app.ownerUserId, resolvedAgentId);
       }
       if (args.trainingMode !== undefined) {
@@ -240,11 +246,15 @@ export async function installAgentIntoAppCore(
         createdBy: ctx.userId ?? ctx.appId ?? ctx.clientId ?? null,
       });
       // #4175 (cor:acl:140:01): the install turns the agent's grant requests (and each newly derived import's) into new pending grants.
-      grantRequests = await writeInstallGrantRequests(tx, {
+      fullReport = await writeInstallGrantRequests(tx, {
         // An agent already installed here by derivation (prior) is not newly installed by its row: it writes nothing (Byron).
         appId: resolvedAppId, agentIds: [...(prior ? [] : [resolvedAgentId]), ...derivedImports], triggeredByUserId: ctx.userId ?? null,
       });
-      await collectInstallGrantReport(txCtx, grantRequests);
+      await collectInstallGrantReport(txCtx, fullReport);
+      // #6050 (cor:acl:140:05): the door's own report goes only to a caller who manages the App, judged by the same shared gate and
+      // on the same locked rows as the #5525 successors; the writes above stand whatever the caller may read.
+      visibleReport = emptyInstallGrantReport();
+      await collectInstallGrantReport({ ...txCtx, installGrantReportCollector: visibleReport }, fullReport);
       return installed;
     },
     { afterLock: async (tx) => {
@@ -256,7 +266,7 @@ export async function installAgentIntoAppCore(
     appId: resolvedAppId,
     agentId: resolvedAgentId,
     appAgent: created,
-    grantRequests,
+    grantRequests: visibleReport,
   };
 }
 
@@ -269,7 +279,7 @@ export async function uninstallAgentFromAppCore(
   const app = await ctx.db.app.findUniqueOrThrow({ where: { id: resolvedAppId } });
   // #551: symmetric with install — a CONTRIBUTOR+ member of the App's org can
   // uninstall an Agent (was ADMIN-only).
-  await requireOwnerOrOrgRole(ctx, app, 'CONTRIBUTOR');
+  await requireAppManageAccess(ctx, app, 'CONTRIBUTOR');
   // #1946: the Agent only after the App gate. The delete stays idempotent for
   // an Agent the caller can read; one they can't that isn't installed here
   // answers exactly as an absent one (an installed one is on the roster the
@@ -298,7 +308,7 @@ export async function uninstallAgentFromAppCore(
       if (current.organizationId !== app.organizationId || current.ownerUserId !== app.ownerUserId) {
         throw new Error('App ownership changed; retry the uninstall');
       }
-      await requireOwnerOrOrgRole(txCtx, current, 'CONTRIBUTOR');
+      await requireAppManageAccess(txCtx, current, 'CONTRIBUTOR');
     },
     async (tx) => {
       const removedRow = await tx.appAgent.deleteMany({ where: { appId: resolvedAppId, agentId: resolvedAgentId } });

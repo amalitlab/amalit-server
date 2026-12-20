@@ -15,10 +15,17 @@
  *     the memory the same answer whether or not the node exists;
  *  3. the compile-only guard is untouched: a worker session is refused every generic write that produces,
  *     edits, re-roles or removes a `prompt.boot.compiled` node.
+ *
+ * #6153 (Holger: "All instructions must have a valid node role and be placed into a system memory. That should be a
+ * core rule."): a source or rule is no longer CREATED in, given to a node of, or moved into an ordinary memory, by a
+ * worker session or a person. In the ordinary memory this file now pins that refusal (the same code a person gets) and
+ * that a row already there is still edited, moved inside it and deleted, as #6153's existing-row promise keeps it; the
+ * creates and role changes run in the Agent's system memory and the App's install memory, as before.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppAgent, createDbAppWithKey } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
@@ -27,8 +34,6 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 import { DB_NOW, insertGrantUnguarded, raw, type World } from '../../../lib/grants/grantFixtures3668.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const COMPILED = 'prompt.boot.compiled';
 const SOURCE = 'prompt.boot.source';
@@ -96,7 +101,23 @@ const MEMORIES: Array<[string, () => { id: string; urn: string }]> = [
 ];
 
 describe.each([['prompt.boot.source', SOURCE], ['prompt.boot.rule', RULE]])('#5453 Ask 5: a worker session writes a %s node with no grant', (_name, role) => {
-  it.each(MEMORIES)('in %s it creates, edits, moves and deletes one; each revision records the worker; no grant exists', async (_where, memoryOf) => {
+  it('#6153: in an ordinary memory a create is refused as it is for the person; a row already there is edited, moved inside it and deleted', async () => {
+    const me = ctxOf(manager.id);
+    const create = (c: Context) => M.createNode(null, { input: { memoryRef: plain.id, loc: 'boot:new', name: 'New', nodeType: 'system', role, content: 'first text' } }, c);
+    expect([await codeOf(asWorker(() => create(me))), await codeOf(create(me))]).toEqual(['INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY']);
+    expect(await live(plain.id, 'boot:new')).toBeNull();
+    const node = await put(plain.id, 'boot:there', { role, content: 'first text' });
+    expect(await codeOf(asWorker(() => M.updateNode(null, { input: { ref: node.id, content: 'edited by the worker', name: 'Renamed' } }, me)))).toBe('NO_ERROR');
+    expect(await db.node.findUniqueOrThrow({ where: { id: node.id } })).toMatchObject({ content: 'edited by the worker', name: 'Renamed', role });
+    expect(await codeOf(asWorker(() => M.moveNode(null, { sourceRef: node.id, targetUrn: nodeUrn(plain, 'boot:moved') }, me)))).toBe('NO_ERROR');
+    expect((await db.node.findUniqueOrThrow({ where: { id: node.id } })).loc).toBe('boot:moved');
+    expect(await workerRevisions(node.id)).toBeGreaterThan(0);
+    expect(await codeOf(asWorker(() => M.deleteNode(null, { nodeRef: node.id }, me)))).toBe('NO_ERROR');
+    expect((await db.node.findUniqueOrThrow({ where: { id: node.id } })).deletedAt).not.toBeNull();
+    expect(await db.grant.count()).toBe(0);
+  });
+
+  it.each(MEMORIES.slice(1))('in %s it creates, edits, moves and deletes one; each revision records the worker; no grant exists', async (_where, memoryOf) => {
     const memory = memoryOf();
     const me = ctxOf(manager.id);
     expect(await codeOf(asWorker(() => M.createNode(null, { input: { memoryRef: memory.id, loc: 'boot:new', name: 'New', nodeType: 'system', role, content: 'first text' } }, me)))).toBe('NO_ERROR');
@@ -116,12 +137,25 @@ describe.each([['prompt.boot.source', SOURCE], ['prompt.boot.rule', RULE]])('#54
 describe('#5453 Ask 5: the other generic doors, under a worker session, on a source and a rule', () => {
   const me = () => ctxOf(manager.id);
 
-  it('a role change in either direction, onto and off the family, and the bare legacy role', async () => {
-    const node = await put(plain.id, 'n:plain', { role: null });
+  it('a role change in either direction, onto and off the family, and the bare legacy role (in the Agent\'s system memory, #6153)', async () => {
+    const node = await put(agentSys.id, 'n:plain', { role: null });
     for (const role of [SOURCE, RULE, 'boot-prompt', SOURCE, 'notes']) {
       expect([role, await codeOf(asWorker(() => M.updateNode(null, { input: { ref: node.id, role } }, me())))]).toEqual([role, 'NO_ERROR']);
       expect((await db.node.findUniqueOrThrow({ where: { id: node.id } })).role).toBe(role);
     }
+  });
+
+  it('#6153: in an ordinary memory a role change onto the family is refused; off it, and the bare legacy role, are not', async () => {
+    const node = await put(plain.id, 'n:plain', { role: null });
+    for (const role of [SOURCE, RULE]) {
+      expect([role, await codeOf(asWorker(() => M.updateNode(null, { input: { ref: node.id, role } }, me())))]).toEqual([role, 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY']);
+    }
+    for (const role of ['boot-prompt', 'notes']) {
+      expect([role, await codeOf(asWorker(() => M.updateNode(null, { input: { ref: node.id, role } }, me())))]).toEqual([role, 'NO_ERROR']);
+    }
+    const s = await put(plain.id, 'n:source', { role: SOURCE });
+    expect(await codeOf(asWorker(() => M.updateNode(null, { input: { ref: s.id, role: null } }, me())))).toBe('NO_ERROR');
+    expect((await db.node.findUniqueOrThrow({ where: { id: s.id } })).role).toBeNull();
   });
 
   it('properties, data, a text replace, a node merge and an import all reach a source', async () => {
@@ -151,7 +185,18 @@ describe('#5453 Ask 5: the other generic doors, under a worker session, on a sou
   it('over MCP: create, update and delete of a source and a rule (an ordinary memory and the Agent\'s system memory)', async () => {
     const mcp = createTestableMcpServer({ userId: manager.id, roles: [], clientId: `user:${manager.id}` });
     const call = (tool: string, args: Record<string, unknown>) => asWorker(() => mcp.callToolText(tool, args).then((t) => String(t), (e: Error) => `ERROR ${e.message}`));
-    for (const memory of [plain, agentSys]) {
+    // #6153: in an ordinary memory the create is refused; a row already there is updated and deleted.
+    for (const [loc, role] of [['boot:mcp-source', SOURCE], ['boot:rules:mcp', RULE]] as const) {
+      const urn = nodeUrn(plain, loc);
+      expect(await call('hadron_create_node', { urn, name: 'Via MCP', nodeType: 'system', role, content: 'created' })).toMatch(/^\[instruction_not_in_system_memory\]/);
+      expect(await live(plain.id, loc)).toBeNull();
+      await put(plain.id, loc, { role });
+      expect(await call('hadron_update_node', { urn, content: 'edited', name: 'Edited via MCP' })).not.toContain('ERROR');
+      expect(await live(plain.id, loc)).toMatchObject({ role, content: 'edited', name: 'Edited via MCP' });
+      expect(await call('hadron_delete_node', { urn })).not.toContain('ERROR');
+      expect(await live(plain.id, loc)).toBeNull();
+    }
+    for (const memory of [agentSys]) {
       for (const [loc, role] of [['boot:mcp-source', SOURCE], ['boot:rules:mcp', RULE]] as const) {
         const urn = nodeUrn(memory, loc);
         expect(await call('hadron_create_node', { urn, name: 'Via MCP', nodeType: 'system', role, content: 'created' })).not.toContain('ERROR');

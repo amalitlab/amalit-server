@@ -21,11 +21,11 @@
 // `worker.deliver` waits for the router port's delivery path (hadron-cli#829).
 // A task never issues a worktree operation (cor:agt:070:06): nothing on the task
 // paths calls this. The platform's own `worker.end`, after a finished task's
-// grace, is src/lib/hostOperations/sessionEnd.ts.
+// grace, is src/modules/team/lib/hostOperations/sessionEnd.ts.
 
 import { GraphQLError } from 'graphql';
-import { emitNodeUrnV2 } from '../../../../core/lib/urnEmit.js';
-import { recordNodeWrite } from '../../../../analytics/lib/usageRecorder.js';
+import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
+import { nodesUsed } from '../../../../core/lib/nodeUse.js';
 import { publishNodeWritten } from '../../../../core/lib/events/nodeWritten.js';
 import { enqueueNodeEmbedding } from '../../../../core/services/embedding/enqueue.js';
 import type { CheckpointWrite } from '../../../lib/contextReset/contextReset.js';
@@ -40,6 +40,7 @@ import {
   requireWritable,
   resolveParticipatedApp,
   resolveTaskWorkerId,
+  resolveTaskWorkerIds,
   taskError,
   withReadableApp,
   type TaskActor,
@@ -49,8 +50,9 @@ import { managesApp } from '../../../../platform/lib/auth/appManagement.js';
 import { appKeyCaller, refuseSessionBound } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
-import { isAppRefResolutionFailure } from '../../../../platform/lib/auth/workerRead.js';
+import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
+import { storeWorkerTerminals } from '../../../../platform/lib/storeWorkerTerminals.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { keyEverHeldHostOperate, keyHostId, recordHostKeyUse, recordHostKeyUseApart, runAsSelfRecordedKeyCall, type HostKey, type HostKeyAction } from '../../../lib/hostOperations/hostKey.js';
 import {
@@ -68,8 +70,8 @@ import {
   HOST_ID_PATTERN,
   HOST_LAPSE_CHECK_INS_DEFAULT,
 } from '../../../lib/agentTasks/hosts.js';
-import { appendAvailabilityEvent, appendHostOperationEvent, eventActor, PLATFORM_ACTOR, type ManagerAct } from '../../../../proj/lib/agentTasks/events.js';
-import type { ActInstruction } from '../../../../platform/lib/auth/instructedAct.js';
+import { appendAvailabilityEvent, appendHostOperationEvent, eventActor, PLATFORM_ACTOR, type ManagerAct } from '../../../../platform/lib/agentTasks/events.js';
+import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { recordInEffect } from '../../../../proj/lib/agentTasks/availability.js';
 import { matchAfterChange } from '../../../../proj/lib/agentTasks/matcher.js';
 import { fenceHostDecision, insertWorkerStart, LaunchRefusal, liveRegistrationsFor, lockStartableWorker, mintLaunchGrants } from '../../../lib/hostOperations/launch.js';
@@ -80,10 +82,9 @@ import { AGENT_ABSENT, AgentlessEndRefusal, endAgentlessSession, isAgentAbsentRe
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
 import { normalizeAvailability, type AvailabilityInput } from '../../../../proj/api/graphql/schema/resolvers.agentTaskAlarms.js';
 import { lockWorkersForAssignment } from '../../../../platform/lib/agentTasks/workerLock.js';
-import { postRepairNoticesDeferred, type RepairNotice } from '../../../lib/agentTasks/hostRepairNotice.js';
-import { noteRelaunchReport } from '../../../lib/agentTasks/relaunchStuck.js';
-import { buildWorkerTerminal, repairRefusal, validateTerminalBatch, type StoredWorkerTerminal, type TerminalReportInput } from '../../../lib/workerTerminal.js';
-import { composeWorkerUrn } from '../../../../platform/lib/entityRef/workerRef.js';
+import { noteRelaunchReports, type StoredRelaunchReport } from '../../../lib/agentTasks/relaunchStuck.js';
+import { buildWorkerTerminal, repairRefusal, validateTerminalBatch, type StoredWorkerTerminal, type TerminalReportInput, type WorkerTerminal } from '../../../lib/workerTerminal.js';
+import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
 import {
   authorizeContextResetStop,
   cancelLiveReset,
@@ -107,6 +108,9 @@ const appNotFound = (_appRef: string): GraphQLError => taskError('APP_NOT_FOUND'
 // #5168: the miss does not relay the caller's id.
 const opNotFound = (_id: string): GraphQLError => taskError('HOST_OPERATION_NOT_FOUND', 'Host operation not found.');
 const badInput = (message: string): GraphQLError => taskError('BAD_USER_INPUT', message);
+
+/** #7063: how long the store of one terminal batch may take. Prisma's default is 5 s, which a slow server passed. */
+const TERMINAL_STORE_TIMEOUT_MS = 15_000;
 
 /** At most this many operations per collection or page. */
 const PAGE_MAX = 200;
@@ -167,11 +171,23 @@ export async function asHost<T>(
   appRef: string,
   body: (tx: Prisma.TransactionClient, app: TaskApp, host: HostKey) => Promise<T>,
 ): Promise<T> {
-  const { app, host, authorize } = await hostKeyEntry(ctx, appRef);
+  return asAdmittedHost(ctx, await hostKeyEntry(ctx, appRef), body);
+}
+
+/**
+ * The transaction of {@link asHost}, for a host {@link hostKeyEntry} has admitted: a door that must read something after
+ * the gate and before the transaction opens calls the two itself. The key is re-checked inside, as always.
+ */
+async function asAdmittedHost<T>(
+  ctx: Context,
+  { app, host, authorize }: Awaited<ReturnType<typeof hostKeyEntry>>,
+  body: (tx: Prisma.TransactionClient, app: TaskApp, host: HostKey) => Promise<T>,
+  options?: { timeout: number },
+): Promise<T> {
   return ctx.db.$transaction(async (tx) => {
     await authorize(tx);
     return body(tx, app, host);
-  });
+  }, options);
 }
 
 type RegisterHostInput = {
@@ -559,13 +575,14 @@ export const hostOperationMutations = {
   }),
 
   /**
-   * #2771 (proposed cor:agt:070:09) — a host reports the terminal state of workers it registers. The host key's gate
+   * #2771 (cor:agt:070:01) — a host reports the terminal state of workers it registers. The host key's gate
    * (cor:agt:070:04, #1749 order) runs once, in asHost. The WHOLE batch is validated before any lock, and a malformed
    * one refuses everything (BAD_USER_INPUT, nothing stored). A worker the host may not report is refused for that item
    * only, exactly `setHostWorkerAvailability`'s test (this App, not retired, listed in THIS host's registration; the
    * registration's `lostAt` is irrelevant), so a worker retired between the host's refresh and its sweep does not blank
    * the team's report. An older report than the stored one is skipped. Lock order: every batch worker FOR UPDATE in id
    * order, then the registration FOR SHARE once (workers before registration, as registerHost, so no cycle).
+   * #7063: the batch is locked, written and its episodes noted in a fixed number of statements, whatever its size.
    *
    * The server builds what it stores (`buildWorkerTerminal`): `host` is the key's host and its registration's label,
    * `reportedAt` is the server's clock. #4225 S4a: a report may carry the worker's context size (`contextTokens` with
@@ -582,30 +599,26 @@ export const hostOperationMutations = {
     const now = new Date();
     const checked = validateTerminalBatch(input.reports, now);
     if (!checked.ok) throw badInput(checked.message);
-    const notices: RepairNotice[] = [];
-    let noticeAppId = '';
-    const result = await asHost(ctx, input.appRef, async (tx, app, host) => {
-      noticeAppId = app.id;
-      const refs = new Map<string, string | null>();
-      for (const r of checked.reports) refs.set(r.worker, await resolveTaskWorkerId(ctx, app.id, r.worker));
-      // #2791 §10: the resolver spans every App, so a worker of ANOTHER tenant must read as absent BEFORE the duplicate
-      // check; otherwise naming it twice answers BAD_USER_INPUT while an absent worker answers WORKER_NOT_FOUND twice.
-      const resolved = [...refs.values()].filter((id): id is string => id !== null);
-      const inApp = new Set(
-        resolved.length
-          ? (await tx.worker.findMany({ where: { id: { in: resolved }, appId: app.id }, select: { id: true } })).map((w) => w.id)
-          : [],
-      );
-      for (const [k, id] of refs) if (id !== null && !inApp.has(id)) refs.set(k, null);
-      // Two refs naming one worker (an id and its name) are one report twice: sender's bug, nothing stored.
+    // #6057: no repair outcome posts in the team chat; one that lasts raises `alarm.relaunch-stuck` (#5704).
+    // #7063: the references are resolved after the host key's gate (a batch refusal never resolves a name before it) and
+    // before the transaction opens, so the store holds one connection and its time goes to the writes.
+    const entry = await hostKeyEntry(ctx, input.appRef);
+    const refs = await resolveTaskWorkerIds(ctx, entry.app.id, checked.reports.map((r) => r.worker));
+    return asAdmittedHost(ctx, entry, async (tx, app, host) => {
+      // Two refs naming one worker (an id and its name) are one report twice: sender's bug, nothing stored. #2791 §10: a
+      // worker of ANOTHER tenant is null here like an absent one, so naming it twice answers as an absent one does.
       const named = [...refs.values()].filter((id): id is string => id !== null);
-      if (new Set(named).size !== named.length) throw badInput('A worker is reported at most once per call.');
-      const rows = new Map<string, { appId: string; retiredAt: Date | null; slug: string; name: string; terminal: StoredWorkerTerminal | null; repairNoticeKey: string | null }>();
-      for (const id of [...named].sort()) {
-        const [w] = await tx.$queryRaw<{ appId: string; retiredAt: Date | null; slug: string; name: string; terminal: StoredWorkerTerminal | null; repairNoticeKey: string | null }[]>`
-          SELECT app_id AS "appId", retired_at AS "retiredAt", slug, name, terminal, repair_notice_key AS "repairNoticeKey" FROM workers WHERE id = ${id} FOR UPDATE`;
-        if (w) rows.set(id, w);
+      if (new Set(named).size !== named.length) {
+        // #6306: name both references exactly as the sender wrote them (cor:agt:070:01).
+        const byId = new Map<string, string[]>();
+        for (const [ref, id] of refs) if (id !== null) byId.set(id, [...(byId.get(id) ?? []), ref]);
+        const twice = [...byId.values()].find((list) => list.length > 1) ?? [];
+        throw badInput(`Worker ${twice.map((r) => `"${r}"`).join(' and ')} is reported at most once per call.`);
       }
+      const locked = await tx.$queryRaw<{ id: string; appId: string; retiredAt: Date | null; slug: string; terminal: StoredWorkerTerminal | null }[]>`
+        SELECT id, app_id AS "appId", retired_at AS "retiredAt", slug, terminal
+        FROM workers WHERE id = ANY(${named}::text[]) ORDER BY id FOR UPDATE`;
+      const rows = new Map(locked.map((w) => [w.id, w]));
       const [reg] = await tx.$queryRaw<{ id: string; label: string }[]>`
         SELECT id, label FROM host_registrations WHERE app_id = ${app.id} AND host_id = ${host.hostId} FOR SHARE`;
       const listed = new Set(
@@ -615,6 +628,8 @@ export const hostOperationMutations = {
       );
       const stored: { id: string; urn: string }[] = [];
       const refused: { worker: string; code: string }[] = [];
+      const writes: { id: string; terminal: WorkerTerminal }[] = [];
+      const notes: { workerId: string; report: StoredRelaunchReport }[] = [];
       for (const r of checked.reports) {
         const id = refs.get(r.worker) ?? null;
         const w = id ? rows.get(id) : undefined;
@@ -632,26 +647,16 @@ export const hostOperationMutations = {
           refused.push({ worker: r.worker, code: refusal });
           continue;
         }
-        const terminal = buildWorkerTerminal(r, { id: host.hostId, label: reg.label }, now);
-        // A report with no repair outcome, or a relaunch, re-arms the once-per-worker alert (the marker is only ever
-        // `alert` here; a relaunch's own marker is claimed with its post).
-        // #4247: the marker is `alert` or `<outcome>:<reason>` for an alert, and `relaunched:<time>` for a relaunch (kept).
-        const rearm = (r.repair === null || r.repair === 'RELAUNCHED') && w.repairNoticeKey !== null && !w.repairNoticeKey.startsWith('relaunched:');
-        await tx.worker.update({
-          where: { id },
-          data: { terminal: terminal as unknown as Prisma.InputJsonObject, ...(rearm ? { repairNoticeKey: null } : {}) },
-        });
-        // #5704: this alarm's own episode, under the worker's row lock (a separate record from the notice marker above).
-        await noteRelaunchReport(tx, { appId: app.id, workerId: id, report: { status: r.status, repair: r.repair, repairReason: r.repairReason }, now });
+        writes.push({ id, terminal: buildWorkerTerminal(r, { id: host.hostId, label: reg.label }, now) });
+        notes.push({ workerId: id, report: { status: r.status, repair: r.repair, repairReason: r.repairReason } });
         stored.push({ id, urn: composeWorkerUrn(app.urn, w.slug) });
-        if (r.repair) notices.push({ workerId: id, workerName: w.name, hostLabel: reg.label, repair: r.repair, repairReason: r.repairReason, attempt: r.attempt, checkedAt: r.checkedAt });
       }
+      await storeWorkerTerminals(tx, writes);
+      // #5704: each alarm's own episode, under the workers' row locks.
+      await noteRelaunchReports(tx, { appId: app.id, reports: notes, now });
       await recordHostKeyUse(tx, host, 'terminal', { count: stored.length });
       return { stored, refused };
-    });
-    // After the commit, as the platform: the host key writes nothing here (cor:agt:070:04).
-    postRepairNoticesDeferred(ctx.db, noticeAppId, notices);
-    return result;
+    }, { timeout: TERMINAL_STORE_TIMEOUT_MS });
   }),
 
   /**
@@ -711,7 +716,7 @@ export const hostOperationMutations = {
       if (target.retiredAt) throw taskError('WORKER_RETIRED', 'This worker is retired.', { workerId });
       if (validated.type === 'worker.end') {
         // Starting or ending a worker is whoever manages the App's (070:05); worktree authority alone is not enough.
-        if (!(await actorManagesApp(txCtx, freshApp, actor, actor.instructed))) {
+        if (!(await actorManagesApp(txCtx, freshApp, actor, 'host-command', actor.instructed))) {
           throw taskError('HOST_OPERATION_NOT_PERMITTED', "Only whoever manages the App ends a worker's session through its host.");
         }
         const [session] = await tx.$queryRaw<{ workerId: string | null; endedAt: Date | null; deletedAt: Date | null }[]>`
@@ -773,7 +778,7 @@ export const hostOperationMutations = {
       tx, host, input.resetId, input.epoch, input, now, captured => { write = captured; },
     ), input?.checkpoint != null ? 'checkpoint' : 'reset', () => {
       if (!write) return;
-      recordNodeWrite(ctx.db, { id: write.nodeId, loc: write.loc, memoryId: write.memoryId }, ctx);
+      nodesUsed(ctx.db, 'write', { id: write.nodeId, loc: write.loc, memoryId: write.memoryId }, ctx);
       void publishNodeWritten({ nodeId: write.nodeId, memoryId: write.memoryId, clientId: ctx.clientId });
       void enqueueNodeEmbedding(ctx.db, {
         nodeId: write.nodeId, memoryId: write.memoryId, workToken: write.workToken,
@@ -846,7 +851,7 @@ async function issueWorkerStart(
   let id = '';
   try {
     await inTaskWriteTx(ctx, app, actor, () => appNotFound(appRef), async (tx, txCtx, freshApp) => {
-      if (!(await actorManagesApp(txCtx, freshApp, actor, actor.instructed))) {
+      if (!(await actorManagesApp(txCtx, freshApp, actor, 'host-command', actor.instructed))) {
         throw taskError('HOST_OPERATION_NOT_PERMITTED', 'Only whoever manages the App starts a worker through its host.');
       }
       const now = new Date();
@@ -896,7 +901,7 @@ async function mayIssueWorktreeOp(
 ): Promise<boolean> {
   if (actor.kind === 'worker' && target.reportsToWorkerId !== null && target.reportsToWorkerId === actor.workerId) return true;
   if (actor.kind === 'user' && target.heldByUserId !== null && target.heldByUserId === actor.userId) return true;
-  return actorManagesApp(txCtx, app, actor, actor.instructed);
+  return actorManagesApp(txCtx, app, actor, 'host-command', actor.instructed);
 }
 
 function issuer(ctx: Context, actor: TaskActor) {
@@ -1103,7 +1108,7 @@ export async function appKeyHostUses(key: { id: string; appId: string }, a: { fi
  */
 async function hostUsesScope(key: { id: string; appId: string }, ctx: Context) {
   const app = await ctx.db.app.findUnique({ where: { id: key.appId }, select: { id: true, organizationId: true, ownerUserId: true } });
-  if (!app || !(await managesApp(ctx, app))) {
+  if (!app || !(await managesApp(ctx, app, 'manage'))) {
     throw taskError('FORBIDDEN', "Only whoever manages this App can read what its keys did.");
   }
   return {

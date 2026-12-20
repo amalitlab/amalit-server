@@ -9,14 +9,13 @@ import { signJwt } from '../../../auth/auth/jwt.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { FR_026_DISCLOSURE } from '../../../../shared/lib/entityRef/errors.js';
 import { sessionKeyCache } from '../../lib/sessionKeyCache.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 import { encryptWithSecret } from '../../../platform/test/encryptMemoryWithSecret.js';
 
 vi.mock('@sentry/node', async (original) => ({
   ...await original<typeof import('@sentry/node')>(),
   captureException: vi.fn(),
 }));
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let server: Server;
 let base: string;

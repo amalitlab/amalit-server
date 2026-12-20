@@ -16,6 +16,7 @@ import { z } from 'zod';
 import type { AiServiceConfig, Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { creditGateActive } from '../../billing/lib/metering/switches.js';
 import { encryptToken } from '../../../shared/lib/tokenCrypto.js';
+import { trimmedShortName } from '../../../shared/lib/shortName.js';
 import { chatToolChoiceFor, type ChatToolChoice } from './llm/chatToolChoice.js';
 import { type OwnedRow, type OwnerRef, ownerOfWork } from '../../auth/lib/owner.js';
 
@@ -79,12 +80,10 @@ export type AiProvider = (typeof KNOWN_AI_PROVIDERS)[number];
 
 export const DEFAULT_AI_CONFIG_NAME = 'default';
 
-/** Lower-case canonical; same charset as URN locs minus colons. */
-const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
-
+/** Lower-case canonical; same charset as URN locs minus colons: the short-name rule (`shared/lib/shortName.ts`). */
 export function validateAiConfigName(name: string): string {
-  const trimmed = name.trim();
-  if (!NAME_RE.test(trimmed)) {
+  const trimmed = trimmedShortName(name);
+  if (trimmed == null) {
     throw new AiConfigValidationError(
       `Invalid AI config name '${name}': use 1-64 lower-case letters, digits, '-' or '_', starting with a letter or digit.`,
     );
@@ -196,7 +195,6 @@ export function apiKeyPreviewOf(rawKey: string): string {
  *   undefined    → keep stored key (no change)
  *   ''           → clear the stored key
  *   non-empty    → encrypt + recompute preview
- * Matches the legacy updateAgentAIConfig behavior.
  */
 export function apiKeyWriteFields(
   apiKey: string | null | undefined,

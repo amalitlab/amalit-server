@@ -19,7 +19,8 @@ import { readInstallBootPrompt } from '../../../lib/appInstallations.js';
  * and S11's lint share, so no surface re-derives a pointer.
  */
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { isAppParticipant, isMemoryReadableCached } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isMemoryReadableCached } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
 import { loadApp } from './resolvers.helpers.app.js';
 import { maySeeWorkerInternals, workerServeTarget } from './resolvers.worker.js';
 import {
@@ -36,9 +37,10 @@ import { clientReportedChatModel } from '../../../lib/bootPrompt/chatModel.js';
 import { applyPlatformVariables } from '../../../lib/personaDescription.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
-import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
+import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { AgentNotFoundError, AppNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { canChatWithAgent } from './agentChatAccess.js';
+import { withoutPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
 
 type Pointer = Partial<StoredBootPromptPointer>;
 
@@ -219,11 +221,16 @@ export async function readAgentServedBootPrompt(
       throw err;
     }
     const app = await loadApp(ctx, appId);
+    // #6715 (QMT A, QMX A; cor:dmo:050:13): this read returns the Agent's instructions as text, so the platform ADMIN/OWNER
+    // role admits no one here: App participation and chat reach are judged as if the caller held no platform role (the
+    // org arms of `requireOrgRole` and `requireOwnerOrOrgRole` short-circuit on it). A platform admin who is a member of
+    // the App or of its organization keeps that membership's answer. Jimmy's SECOND F1 on #6826.
+    const asPerson = withoutPlatformRole(ctx);
     // Live means not deleted AND not uninstalled: resolveAppRef drops uninstalled rows on a URN only, not on an id.
-    if (!app || app.deletedAt || app.uninstalledAt || !(await mayReadAsAppParticipant(ctx, app))) throw masked();
+    if (!app || app.deletedAt || app.uninstalledAt || !(await mayReadAsAppParticipant(asPerson, app))) throw masked();
     if (!(await resolveAppInstallation(ctx.db, appId, agent.id))) throw masked();
     if (!(await personalOrgAgentServeAllowed(ctx.db, app, agent.id, ctx.userId))) throw masked();
-    if (!(await canChatWithAgent(ctx, agent))) throw masked();
+    if (!(await canChatWithAgent(asPerson, agent))) throw masked();
   }
 
   const served = await resolveServedBootPrompt(ctx.db, { surface: 'chat', appId, agent: { id: agent.id, name: agent.name }, workerId: null });

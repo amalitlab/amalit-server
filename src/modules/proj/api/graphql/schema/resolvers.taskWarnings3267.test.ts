@@ -13,27 +13,29 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignat
  */
 import { ApolloServer } from '@apollo/server';
 import { GraphQLError } from 'graphql';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
+// #6153: the task-warning fields are declared by the module that reads them, on a context that extends core's.
+import type { TaskWarningsContext as Context } from './resolvers.taskWarnings.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { taskWarningsPlugin } from '../taskWarningsPlugin.js';
 import { emitTaskWarnings, TASK_WARNING_TEXT, type TaskWarningCode } from './resolvers.taskWarnings.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
-// #3296: a deterministic failure AFTER the warning code was pushed: the task event is written last in the transaction.
-const fail = vi.hoisted(() => ({ taskEvent: false }));
-vi.mock('../../../lib/agentTasks/events.js', async importOriginal => {
-  const real = await importOriginal<typeof import('../../../lib/agentTasks/events.js')>();
-  return { ...real, appendTaskEvent: (...a: Parameters<typeof real.appendTaskEvent>) => {
-    if (fail.taskEvent) throw new Error('injected task-event failure');
-    return real.appendTaskEvent(...a);
-  } };
-});
+// #3296: a deterministic failure AFTER the warning code was pushed: the task event is written last in the transaction,
+// so the database refuses that insert. The writer is `platform`'s (#6880), so the test does not replace its file.
+async function refuseTaskEvents(on: boolean) {
+  await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS test_refuse_task_event_3267 ON agent_team_events');
+  if (!on) return;
+  await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION test_refuse_task_event_3267() RETURNS trigger LANGUAGE plpgsql
+    AS $$ BEGIN RAISE EXCEPTION 'injected task-event failure'; END $$`);
+  await db.$executeRawUnsafe(`CREATE TRIGGER test_refuse_task_event_3267 BEFORE INSERT ON agent_team_events
+    FOR EACH ROW WHEN (NEW.type IN ('task.started', 'task.progress')) EXECUTE FUNCTION test_refuse_task_event_3267()`);
+}
+afterEach(() => refuseTaskEvents(false));
 
 const M = resolvers.Mutation as any;
 
@@ -86,7 +88,7 @@ async function expectCode(p: Promise<unknown>, code: string) {
 }
 
 beforeEach(async () => {
-  fail.taskEvent = false;
+  await refuseTaskEvents(false);
   await cleanDb(db);
   const suffix = generateId().toLowerCase();
   org = await db.organization.create({ data: { id: generateId(), name: 'tw3267-org', urn: `tw3267-${suffix}.example` } });
@@ -175,14 +177,14 @@ describe('task.start.other-started', () => {
   it('a start whose transaction fails after the warning was computed files none and changes nothing (#3296)', async () => {
     await task('started', { assigneeWorkerId: anne.id });
     const t = await task('pending', { assigneeWorkerId: anne.id });
-    fail.taskEvent = true;
+    await refuseTaskEvents(true);
     const c = ctx(member.id);
     const e = await start(c, anne, t.id).then(() => null, (err) => err);
     expect((e as Error).message).toContain('injected task-event failure');
     expect(codes(c)).toEqual([]);
     expect((await db.agentTask.findUniqueOrThrow({ where: { id: t.id } })).status).toBe('pending');
     // The precondition: the same setup without the fault warns.
-    fail.taskEvent = false;
+    await refuseTaskEvents(false);
     const c2 = ctx(member.id);
     await start(c2, anne, t.id);
     expect(codes(c2)).toEqual([OTHER_STARTED]);
@@ -270,7 +272,7 @@ describe('a failed transaction files none (#3296)', () => {
     const parent = await task('started', { assigneeWorkerId: anne.id });
     await task('finished', { assigneeWorkerId: liam.id, parentTaskId: parent.id });
     const before = await db.agentTask.findUniqueOrThrow({ where: { id: parent.id } });
-    fail.taskEvent = true;
+    await refuseTaskEvents(true);
     const c = ctx(member.id);
     const e = await progress(c, anne, parent.id).then(() => null, (err) => err);
     expect((e as Error).message).toContain('injected task-event failure');
@@ -278,7 +280,7 @@ describe('a failed transaction files none (#3296)', () => {
     const after = await db.agentTask.findUniqueOrThrow({ where: { id: parent.id } });
     expect(after.updatedAt).toEqual(before.updatedAt);
     // The precondition: the same setup without the fault warns.
-    fail.taskEvent = false;
+    await refuseTaskEvents(false);
     const c2 = ctx(member.id);
     await progress(c2, anne, parent.id);
     expect(codes(c2)).toEqual([CHILDREN_ENDED]);

@@ -8,12 +8,12 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
  * GraphQL path (the same principal meets the same refusal code on both), and
  * worker authorship through the DAC connection binding over real HTTP.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { GraphQLError } from 'graphql';
 import { startWorkerSessionGql } from '../test/startWorkerSessionGql.js';
-import { createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
+import { createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
@@ -21,11 +21,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { mintUserApiKey, type AuthContext } from '../../auth/middleware/auth.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import { COMMENT_FRAMING } from '../../core/mcp/commentTools.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
+import { COMMENT_FRAMING } from '../../../composition/mcp/commentTools.js';
 
 let org: { id: string };
 let admin: { id: string };

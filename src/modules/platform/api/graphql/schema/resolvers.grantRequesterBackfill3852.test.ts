@@ -41,10 +41,9 @@ import { grantSignaturePayloadBytes, GRANT_SIGNATURE_PAYLOAD_V1 } from '../../..
 import { newSigningRequestId } from '../../../../core/lib/signing/requests.js';
 import { clearSignatureVerifyCache } from '../../../../auth/lib/signing/verify.js';
 import { insertSoftPasskey, softPasskey } from '../../../../auth/test/softPasskey.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 import { deleteUserAccount } from '../../../../auth/controller/operations/deleteUser.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const MIGRATION = new URL('../../../../../../prisma/migrations/20261121090000_grant_requester_erasure_backfill/migration.sql', import.meta.url);

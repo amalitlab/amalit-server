@@ -6,20 +6,26 @@ const root = new URL('../../../../../', import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, root), 'utf8');
 const current = 'src/modules/platform/api/graphql/schema/resolvers.questions.ts';
 const former = 'src/api/graphql/schema/resolvers.decisions.ts';
+/** #6160 p21f2: the retired name under ANY path (the pre-move one above, or a module's after the folder move). */
+const retired = /(?:^|\/)resolvers\.decisions\.ts$/;
+const pathOf = (key: string) => key.split(' :: ')[0];
 it('keeps the include-history JSON census keyed to the real question resolver', () => {
   const census = JSON.parse(read('src/modules/core/lib/includes/includeHistoryCallerInventory2063.json'));
   expect(existsSync(fileURLToPath(new URL(current, root)))).toBe(true);
   expect(census[`${current} :: ensureCurrentNodeRevisionInTransaction`]).toBe(2);
   expect(Object.keys(census).some((key) => key.startsWith(`${former} ::`))).toBe(false);
+  expect(Object.keys(census).filter((key) => retired.test(pathOf(key)))).toEqual([]);
 });
 it('keeps the include-history engineering listing on the question resolver path', () => {
   const guide = read('docs/engineering/include-history-callers.md');
   expect(guide).toContain(`${current} :: ensureCurrentNodeRevisionInTransaction`);
   expect(guide).not.toContain(former);
+  expect(guide).not.toMatch(/resolvers\.decisions\.ts/);
 });
 it('keeps the operation-key runbook inventory on the question resolver path', () => {
   const inventory = JSON.parse(read('docs/runbooks/operation-key-caller-inventory.json'));
   const server = inventory.repositories.find((r: { repo: string }) => r.repo === 'hadron-server');
   expect(server.matchingPaths[current]).toBe(1);
   expect(server.matchingPaths[former]).toBeUndefined();
+  expect(Object.keys(server.matchingPaths).filter((p) => retired.test(p))).toEqual([]);
 });

@@ -5,7 +5,7 @@ import type { PrismaClient } from '../../../../../generated/prisma/index.js';
 import type { Context } from './resolvers.helpers.js';
 import { isMemoryReadableCached, requireMemoryWriteAccess, requireCallerIdentity } from './resolvers.helpers.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
-import { resolveNodeUrnField, resolveRevisionEditor } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
+import { resolveNodeUrnField, resolveRevisionEditor } from './resolvers.typeFields.js';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
@@ -14,7 +14,7 @@ import {
   type SigningRequester,
 } from '../../../lib/signing/requests.js';
 import { signingCeremonyUrl } from '../../../../auth/lib/signing/ceremonyUrl.js';
-import { signingFieldReadCall, signingReadCall, signingWriteCall } from './signingKeyUse5815.js';
+import { refuseHostKeySigningRequest, signingFieldReadCall, signingReadCall, signingWriteCall } from './signingKeyUse5815.js';
 import { loadSignatureStatuses, type NodeSignatureStatusView, type SignatureView } from '../../../lib/signing/status.js';
 
 /**
@@ -22,8 +22,8 @@ import { loadSignatureStatuses, type NodeSignatureStatusView, type SignatureView
  * projection on GraphQL. Contract: hadron-server#1632 issuecomment-6148958707.
  *
  * Who may do what (cor:dmo:130:02/:03):
- * - request a signature: any READER of the node, agents included;
- * - withdraw: the requester ACCOUNT, from any of its sessions (#10397);
+ * - request a signature: any READER of the node, agents included, never a host key (#6256);
+ * - withdraw: the requester ACCOUNT, from any of its sessions (#10397), never a host key (#6256);
  * - read requests and signatures: the node's readers (#10019, 130:06).
  * No call here takes an assertion or a record (130:02 S2): completion and
  * decline are reached only through S2b-2's ceremony page.
@@ -121,6 +121,7 @@ export const signingMutations = {
   ) => signingWriteCall(ctx, async () => {
     requireCallerIdentity(ctx);
     refuseImpersonation(ctx);
+    await refuseHostKeySigningRequest(ctx); // #6256: before the node lookup
     const { id, memoryId } = await resolveReadableNode(ctx, nodeRef);
     try {
       return await withAuthorizedMemoryTx(
@@ -142,6 +143,7 @@ export const signingMutations = {
   /** #1632 — withdraw an open request: only the account that asked (#10024, #10397). */
   withdrawSigningRequest: (_: unknown, { id }: { id: string }, ctx: Context) => signingWriteCall(ctx, async () => {
     refuseImpersonation(ctx);
+    await refuseHostKeySigningRequest(ctx); // #6256: before the request lookup
     const row = await readableRequest(ctx, id);
     if (!row) throw requestNotFound(id);
     const caller = { userId: ctx.userId ?? null, appId: !ctx.userId && ctx.appKeyId ? ctx.appId ?? null : null };

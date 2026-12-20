@@ -16,13 +16,13 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../../platform/test/servedBootPrompt.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../shared/lib/requestActor.js';
-import { APP_KEY_PREFIX, hashAppKey, validateSessionBinding, type AuthContext } from '../../../auth/middleware/auth.js';
+import { APP_KEY_PREFIX, hashAppKey, type AuthContext } from '../../../auth/middleware/auth.js';
+import { validateSessionBinding } from '../../../platform/lib/requestSessionBinding.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { ownsSession } from '../../../platform/lib/sessionOwnership.js';
 import { hashLaunchGrant, LAUNCH_GRANT_PREFIX, LAUNCH_GRANT_TTL_MS } from './launch.js';
 import { joinHostForKey } from '../../test/agentTeamHost.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;

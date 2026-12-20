@@ -1,6 +1,8 @@
 import { Kind, parse, print, visit } from 'graphql';
 import { typeDefs } from './typeDefs.js';
 import { resolvers } from './resolvers.js';
+import { extendedRootTypes, moduleSchemaParts } from './moduleSchema.js';
+import { moduleGraphqlPath, type ModuleGraphql, type ModuleManifest } from '../../../../shared/lib/moduleManifest.js';
 import { SERVER_INFO_SWITCH_FIELDS, serverInfoFieldPresence, signingSurfacePolicy } from '../../../../modules/auth/lib/signing/surface.js';
 
 const signingTypes = new Set([
@@ -31,18 +33,53 @@ export const capabilityFields: Readonly<Record<string, Readonly<Record<string, '
  * error that differs from an absent field. Deployment switches require restart.
  */
 export function deploymentSchema() {
+  return pruneForDeployment({ typeDefs, resolvers });
+}
+
+/**
+ * #6153 (slice Y): a module's own endpoint is pruned by the same switches as the whole schema, by this one function,
+ * so a field a deployment switch removes from /graphql is not served at /<module>/<version>/graphql either.
+ */
+export function moduleDeploymentSchema(graphql: ModuleGraphql) {
+  // The part is pruned first, so its bare root types are decided on what is left (#6362).
+  return moduleSchemaParts({ ...graphql, ...pruneForDeployment(graphql) });
+}
+
+/**
+ * The module endpoints this deployment serves. A module whose every root field the switches turn off gets none: GraphQL
+ * has no schema without a root field, so its endpoint is absent, as each of its fields is at /graphql (#6362).
+ */
+export function moduleEndpoints(manifests: readonly ModuleManifest[]) {
+  return manifests.flatMap((manifest) => {
+    const path = moduleGraphqlPath(manifest);
+    if (!path || !manifest.graphql) return [];
+    const parts = moduleDeploymentSchema(manifest.graphql);
+    // A part that never declared a root is a mistake, not a switch: it is mounted, and refuses the start.
+    const switchedOff = extendedRootTypes(manifest.graphql.typeDefs).length > 0 && extendedRootTypes(parts.typeDefs).length === 0;
+    return switchedOff ? [] : [{ path, ...parts }];
+  });
+}
+
+/** The schema text and resolvers given, without the types and fields this deployment's switches turn off. */
+export function pruneForDeployment<R extends Record<string, unknown>>({ typeDefs, resolvers }: { typeDefs: string; resolvers: R }): { typeDefs: string; resolvers: R } {
   const policy = signingSurfacePolicy();
   const present = serverInfoFieldPresence(policy);
-  if (policy.signing && policy.registration) return { typeDefs, resolvers };
+  // A module's part may be empty text, which is nothing to prune and does not parse.
+  if ((policy.signing && policy.registration) || !typeDefs.trim()) return { typeDefs, resolvers };
   const removedFields = new Map<string, Set<string>>();
   const document = visit(parse(typeDefs), {
+    // An `extend type` block whose every field a switch removed is removed with them: printed empty, it would not parse.
+    leave(node) {
+      if (node.kind === Kind.OBJECT_TYPE_EXTENSION && !node.fields?.length && !node.interfaces?.length && !node.directives?.length) return null;
+      return undefined;
+    },
     enter(node, _key, parent, _path, ancestors) {
       if (!policy.signing && 'name' in node && node.name && node.kind !== Kind.FIELD_DEFINITION && signingTypes.has(node.name.value)) return null;
       if (!policy.registration && 'name' in node && node.name && node.kind !== Kind.FIELD_DEFINITION && registrationTypes.has(node.name.value)) return null;
       if (node.kind !== Kind.FIELD_DEFINITION) return;
       let type = node.type;
       while (type.kind !== Kind.NAMED_TYPE) type = type.type;
-      const owner = [...ancestors, parent].reverse().find(item => item && !Array.isArray(item) && 'kind' in item && item.kind === Kind.OBJECT_TYPE_DEFINITION);
+      const owner = [...ancestors, parent].reverse().find(item => item && !Array.isArray(item) && 'kind' in item && (item.kind === Kind.OBJECT_TYPE_DEFINITION || item.kind === Kind.OBJECT_TYPE_EXTENSION));
       const capabilityFlag = owner && !Array.isArray(owner) && 'name' in owner && owner.name
         ? capabilityFields[owner.name.value]?.[node.name.value] : undefined;
       // ServerInfo's presence comes from the same function the resolver uses (#4068); other owners read the switch.
@@ -62,7 +99,7 @@ export function deploymentSchema() {
   const filtered = Object.fromEntries(Object.entries(resolvers)
     .filter(([name]) => (policy.signing || !signingTypes.has(name)) && (policy.registration || !registrationTypes.has(name)))
     .map(([name, fields]) => [name, removedFields.has(name)
-      ? Object.fromEntries(Object.entries(fields).filter(([field]) => !removedFields.get(name)!.has(field)))
+      ? Object.fromEntries(Object.entries(fields as Record<string, unknown>).filter(([field]) => !removedFields.get(name)!.has(field)))
       : fields]));
-  return { typeDefs: print(document), resolvers: filtered as unknown as typeof resolvers };
+  return { typeDefs: print(document), resolvers: filtered as unknown as R };
 }

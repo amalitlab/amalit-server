@@ -15,10 +15,9 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { signJwt } from './jwt.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 import { authorizeUrl as authorizeUrlOf, openConsent, type ConsentParams } from '../test/oauthConsentFixture.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 let server: Server;
@@ -66,6 +65,14 @@ function hookLivenessRead(userId: string, behaviour: { after?: () => Promise<voi
     }) as never);
   }
 }
+
+// #7191: "not signed in" shows as the sign-in bounce (302 to /auth/github) only where GitHub sign-in is configured;
+// the test env configures no provider, where the default is the email page (200). So this file configures GitHub.
+beforeEach(() => {
+  vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_ID', 'gh-client-7191');
+  vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_SECRET', 'gh-secret-7191');
+});
+afterEach(() => { vi.unstubAllEnvs(); });
 
 describe('#5585 item 1: a database fault on the liveness read is not "not signed in"', () => {
   // One request reads the cookie's user twice (a middleware pass, then the handler); the fault is injected on each in turn.

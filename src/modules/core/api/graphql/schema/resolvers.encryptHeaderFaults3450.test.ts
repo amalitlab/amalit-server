@@ -17,7 +17,7 @@ import { deriveDataKeyFromPassphrase, parseKdfParams, stageRequestMemoryKeys, ve
 import { requestOperationKeyStorage } from '../../../../../shared/lib/requestOperationKey.js';
 import { parseDataKey } from '../../../../../shared/lib/crypto.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 import { encryptWithSecret } from '../../../../platform/test/encryptMemoryWithSecret.js';
 
 const inject = vi.hoisted(() => ({
@@ -51,7 +51,6 @@ vi.mock('crypto', async (original) => {
     },
   };
 });
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 
 const dataKey = Buffer.alloc(32, 51).toString('base64');
 const SENTINEL = 'sentinel-passphrase-3450-do-not-log';

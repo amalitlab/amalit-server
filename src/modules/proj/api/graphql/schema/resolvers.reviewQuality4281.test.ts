@@ -14,7 +14,7 @@
  *    only with no approving review;
  *  - readers are exactly the readers of the App's tasks and events.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -23,7 +23,6 @@ import { resolvers } from '../../../../../composition/api/graphql/schema/resolve
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 
 const M = resolvers.Mutation as Record<string, (...args: any[]) => Promise<any>>;
 const Q = resolvers.Query as Record<string, (...args: any[]) => Promise<any>>;
@@ -112,6 +111,7 @@ describe('the four measures match a hand count (#4281)', () => {
       reviews: 3, findings: 4, findingsPerReview: 4 / 3,
       confirmedFindings: 2, rejectedFindings: 1, undisposedFindings: 1, shareConfirmed: 2 / 4,
       approvingReviews: 2, defectsMissed: 0, defectsMissedPerApprovingReview: 0,
+      negativeReviews: 1, withdrawnNegativeReviews: 0,
     }]);
   });
 
@@ -235,7 +235,7 @@ describe('rows: one per family and model, reported apart from unreported, and on
       expect.objectContaining({ recorded: true, family: 'family-f', model: 'model-m', modelReported: true, reviews: 1, findings: 1, confirmedFindings: 1 }),
       { recorded: false, family: null, model: null, modelReported: null,
         reviews: 5, findings: 3, findingsPerReview: 3 / 5, confirmedFindings: 0, rejectedFindings: 1, undisposedFindings: 2, shareConfirmed: 0,
-        approvingReviews: 4, defectsMissed: 0, defectsMissedPerApprovingReview: 0 },
+        approvingReviews: 4, defectsMissed: 0, defectsMissedPerApprovingReview: 0, negativeReviews: 1, withdrawnNegativeReviews: 0 },
     ]);
   });
 
@@ -312,7 +312,7 @@ describe('the surface', () => {
     expect(await rows(event.createdAt.toISOString().slice(0, 7))).toEqual([{
       recorded: true, family: 'family-live', model: 'model-live', modelReported: true,
       reviews: 1, findings: 2, findingsPerReview: 2, confirmedFindings: 1, rejectedFindings: 0, undisposedFindings: 1, shareConfirmed: 1 / 2,
-      approvingReviews: 0, defectsMissed: 0, defectsMissedPerApprovingReview: null,
+      approvingReviews: 0, defectsMissed: 0, defectsMissedPerApprovingReview: null, negativeReviews: 1, withdrawnNegativeReviews: 0,
     }]);
   });
 
@@ -424,5 +424,65 @@ describe('#4287: defects missed, from the defect links (#4280)', () => {
     expect(report.defectsMissedUnavailableReason).toBeUndefined();
     const row = (schema.getType('ReviewQualityRow') as any).getFields();
     expect(String(row.defectsMissed.type)).toBe('Int!');
+  });
+});
+
+describe('#4885: a withdrawn negative verdict is its own bucket, not a negative', () => {
+  const withdraw = (t: any, who = holder.id, head = H) => M.withdrawReviewVerdict!({}, { taskRef: t.id, head, receipt: 'https://example.test/receipt' }, ctx(who));
+
+  it('an unwithdrawn negative is a negative review; CHANGES_REQUESTED, FAIL and REFUSED all count', async () => {
+    for (const verdict of ['CHANGES_REQUESTED', 'FAIL', 'REFUSED', 'APPROVE']) await review({ verdict });
+    expect(await rows()).toMatchObject([{ reviews: 4, approvingReviews: 1, negativeReviews: 3, withdrawnNegativeReviews: 0 }]);
+  });
+
+  it('a finished CHANGES_REQUESTED, then withdrawn, leaves the negative count and is reported as withdrawn', async () => {
+    const kept = await review({ verdict: 'CHANGES_REQUESTED' });
+    const t = await review({ verdict: 'CHANGES_REQUESTED' });
+    await withdraw(t);
+    expect(kept).toBeTruthy();
+    expect(await rows()).toMatchObject([{ reviews: 2, approvingReviews: 0, negativeReviews: 1, withdrawnNegativeReviews: 1 }]);
+  });
+
+  it('FAIL and REFUSED withdraw the same way', async () => {
+    for (const verdict of ['FAIL', 'REFUSED']) await withdraw(await review({ verdict }));
+    expect(await rows()).toMatchObject([{ reviews: 2, negativeReviews: 0, withdrawnNegativeReviews: 2 }]);
+  });
+
+  it('a withdrawn seat is still a review of its row, with its findings, and never an approval', async () => {
+    await withdraw(await review({ verdict: 'CHANGES_REQUESTED', findings: 2, dispositions: ['rejected', 'rejected'] }));
+    expect(await rows()).toMatchObject([{ reviews: 1, findings: 2, rejectedFindings: 2, approvingReviews: 0, negativeReviews: 0, withdrawnNegativeReviews: 1 }]);
+  });
+
+  it('a newer verdict on the seat supersedes the withdrawal: it is judged by its own value', async () => {
+    const t = await review({ verdicts: [{ verdict: 'CHANGES_REQUESTED', at: at('2026-11-10T10:00:00.000Z') }] });
+    await withdraw(t);
+    await verdictEvent(app.id, t.id, 's1', { verdict: 'CHANGES_REQUESTED', at: at('2026-11-10T13:00:00.000Z') });
+    expect(await rows()).toMatchObject([{ reviews: 1, negativeReviews: 1, withdrawnNegativeReviews: 0 }]);
+  });
+
+  it('a withdrawal of another App\'s seat is never read', async () => {
+    const other = await appWithMembers('other');
+    const otherBuild = await buildIn(other);
+    const t = await review({ verdict: 'CHANGES_REQUESTED', inApp: other, inBuild: otherBuild });
+    await withdraw(t);
+    await review({ verdict: 'CHANGES_REQUESTED' });
+    expect(await rows()).toMatchObject([{ reviews: 1, negativeReviews: 1, withdrawnNegativeReviews: 0 }]);
+    const theirs = await report(NOV, owner.id, other.id);
+    expect(theirs.rows).toMatchObject([{ reviews: 1, negativeReviews: 0, withdrawnNegativeReviews: 1 }]);
+  });
+
+  it('a withdrawal event naming another seat\'s verdict does not withdraw this one', async () => {
+    const a = await review({ verdict: 'CHANGES_REQUESTED' });
+    const b = await review({ verdict: 'CHANGES_REQUESTED' });
+    await withdraw(b);
+    expect(a).toBeTruthy();
+    expect(await rows()).toMatchObject([{ reviews: 2, negativeReviews: 1, withdrawnNegativeReviews: 1 }]);
+  });
+
+  it('the SDL states both counts as non-null Ints', async () => {
+    const sdl = typeDefs as unknown as string;
+    const text = typeof sdl === 'string' ? sdl : JSON.stringify(sdl);
+    expect(text).toMatch(/negativeReviews: Int!/);
+    expect(text).toMatch(/withdrawnNegativeReviews: Int!/);
   });
 });

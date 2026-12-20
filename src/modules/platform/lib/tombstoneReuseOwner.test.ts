@@ -5,15 +5,14 @@
  * door's own gate) are reused as before. Account merge: a tombstone of either merged account is reused; any other
  * holder is minted past and left alone.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey, createDbAppAgent } from '../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent } from '../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../test/appWithKey.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { repairAgentSystemMemoryOwner } from './agentSystemMemory.js';
 import { mergeOwnerNamespacedUrns } from './mergeOwnerNamespacedUrns.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as any;
 const orgUrn = 'reuse-owner-75';

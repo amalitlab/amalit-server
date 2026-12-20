@@ -41,14 +41,11 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { encryptWithSecret } from '../../../test/encryptMemoryWithSecret.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
   syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
 }));
@@ -105,7 +102,6 @@ const RENAMED: Array<[string, string[]]> = [
   ['createUserInvitation', ['orgId']],
   // D — agent
   ['startChat', ['agentId']],
-  ['updateAgentAIConfig', ['agentId']],
   ['clearAgentAIConfig', ['agentId']],
   ['createRevision', ['agentId']],
   ['publishRevision', ['agentId']],
@@ -254,17 +250,16 @@ describe('#4142 S6 chunk B — memory writes', () => {
     // Only orgRef == null (omitted) takes the user-owned branch. A blank is
     // caller input and must refuse before anything is written, so a mutant
     // that treated '' as omitted cannot silently mint a user-owned memory.
-    // Observed contract (pinned byte-for-byte): '' is the unqualified-URN
-    // grammar refusal; whitespace resolves to nothing and reads EXACTLY like
-    // an unknown ref's org miss — no distinct "blank" answer to branch on.
+    // #4493: blank chosen refs refuse with BAD_USER_INPUT before resolution;
+    // a nonblank unknown ref still takes the organization resolver path.
     const empty = await refusal(ask(
       readerCtx(),
       `mutation($o: ID!) { createMemory(name: "blank-empty", orgRef: $o, memoryClass: knowledge) { id } }`,
       { o: '' },
     ));
     expect(empty).toEqual({
-      message: 'The ref is not a fully qualified org URN. Expected a org URN with at least 1 hierarchy segment (e.g., "acme.com").',
-      code: 'URN_NOT_QUALIFIED',
+      message: 'orgRef must not be blank; omit it for a user-owned memory.',
+      code: 'BAD_USER_INPUT',
     });
     const spaces = await refusal(ask(
       readerCtx(),
@@ -276,8 +271,8 @@ describe('#4142 S6 chunk B — memory writes', () => {
       `mutation($o: ID!) { createMemory(name: "blank-miss", orgRef: $o, memoryClass: knowledge) { id } }`,
       { o: generateId() },
     ));
-    expect(spaces.code).toBe('ORGANIZATION_NOT_FOUND');
-    expect(spaces.code).toBe(unknown.code);
+    expect(spaces).toEqual(empty);
+    expect(unknown.code).toBe('ORGANIZATION_NOT_FOUND');
     expect(await db.memory.count({ where: { name: { startsWith: 'blank' } } })).toBe(0);
   });
 
@@ -550,11 +545,11 @@ describe('#4142 S6 chunk D — agent mutations', () => {
     }
   });
 
-  it('updateAgentAIConfig and clearAgentAIConfig accept agentRef as PK and as URN', async () => {
+  it('createAiServiceConfig and clearAgentAIConfig accept agentRef as PK and as URN', async () => {
     for (const ref of [agent.id, agent.urn]) {
       const set = await ask(
         adminCtx(),
-        `mutation($ref: ID!) { updateAgentAIConfig(agentRef: $ref, provider: "anthropic", apiKey: "sk-probe", model: "m") { id } }`,
+        `mutation($ref: ID!) { createAiServiceConfig(ownerType: AGENT, ownerRef: $ref, name: "default", provider: "anthropic", apiKey: "sk-probe", model: "m") { id } }`,
         { ref },
       );
       expect(set.error).toBeNull();

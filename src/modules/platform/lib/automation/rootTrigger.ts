@@ -1,6 +1,6 @@
 /**
  * The live root trigger (schedule or webhook) of a run. Moved here from src/lib/automationReadGrant.ts when #5404 retired the
- * per-automation read grant (#2883): the run-team read (src/lib/auth/runTeamRead.ts) still keys its snapshot grant on it, and a
+ * per-automation read grant (#2883): the run-team read (src/modules/platform/lib/auth/runTeamRead.ts) still keys its snapshot grant on it, and a
  * grant parameter naming one automation (#5412) will too.
  */
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
@@ -8,7 +8,7 @@ import type { PrismaClient } from '../../../../generated/prisma/index.js';
 export type RootTriggerKind = 'SCHEDULE' | 'WEBHOOK';
 export interface RootTrigger { kind: RootTriggerKind; id: string }
 
-/** Lineage depth cap, the same bound `currentOriginPin` (src/lib/automation/pins.ts) applies to a run's ancestry. */
+/** Lineage depth cap, the same bound `currentOriginPin` (src/modules/platform/lib/automation/pins.ts) applies to a run's ancestry. */
 const MAX_LINEAGE = 100;
 
 /**

@@ -10,9 +10,10 @@
  * pinned "refused without the right grant" are kept and restated (the holder here is an organisation ADMIN, who may write both
  * memories). APPROVAL is unchanged: only under a batch grant naming the compiled node (the last describe, untouched).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppAgent, createDbAppWithKey } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
@@ -25,8 +26,6 @@ import { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_NODE_TYPE, withCompileWrite } fr
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { compileBootPrompt } from './compileBootPrompt.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const BATCH = 'bootprompt.compile.approve';
 let orgId: string;
@@ -209,6 +208,23 @@ describe('a worker session\'s compile: no batch grant is read (#5453 Ask 5; was 
   });
 });
 
+describe('#6715: a grant over an Agent\'s system memory needs a signer who manages the Agent\'s instructions (Rodolfo P3)', () => {
+  it('signed by a platform ADMIN or OWNER outside the organization: no grant over boot:compiled; signed by the organization ADMIN: the grant holds', async () => {
+    const c = await compiled(agentMemId, 'boot:compiled');
+    // Grants are append-only, so each signer's grant goes to a worker of its own.
+    const holdsFor = async (signer: string) => {
+      const w = (await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId, agentId, name: `W-${signer.slice(-4)}`, slug: `w-${signer.slice(-6).toLowerCase()}` } })).id;
+      await grant([c.id], { worker_id: w, verified_by: signer, issuer_user_id: signer });
+      return hasBatchGrant(db, w, { id: c.id, memoryId: agentMemId, loc: c.loc });
+    };
+    for (const role of ['ADMIN', 'OWNER'] as const) {
+      const platform = await db.user.create({ data: { id: generateId(), name: `platform-${role}`, roles: [role] } });
+      expect(await holdsFor(platform.id), role).toBe(false);
+    }
+    expect(await holdsFor(admin.id)).toBe(true);
+  });
+});
+
 describe('a worker session\'s compile provisions nothing (V53, kept by #5453)', () => {
   it('with no AgentOrgGrant for the Agent the compile is refused BOOT_PROMPT_GRANT_REQUIRED and creates none', async () => {
     await db.agentOrgGrant.deleteMany({});
@@ -301,6 +317,9 @@ describe('the worker session\'s gate before and inside the transaction (Riana F2
     const g = await grant(c.id);
     await asWorker(() => M.approveNode(null, { nodeRef: c.id }, ctx()));
     expect((await db.node.findUniqueOrThrow({ where: { id: c.id } })).approvedByInfo).toContain(g);
+    // #6153: the whole record, exactly, and no user (pinned before the approval doors moved to platform).
+    expect(await db.node.findUniqueOrThrow({ where: { id: c.id }, select: { approvedBy: true, approvedByInfo: true } }))
+      .toEqual({ approvedBy: null, approvedByInfo: `worker:${workerId} (batch grant ${g})` });
   });
 });
 

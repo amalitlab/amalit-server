@@ -6,12 +6,13 @@
  * binding (a worker asks as that worker; an agent never answers), the answer surface is recorded as MCP without being an
  * argument, the asker's pull works, the generic node door names the question tool, and MCP offers no approval.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb, createDbWorkerAttribution } from '../../../shared/test/helpers.js';
-import { createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
+import { cleanDb } from '../../../shared/test/helpers.js';
+import { createDbWorkerAttribution } from '../test/workerAttribution.js';
+import { createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 import { startWorkerSessionGql } from '../test/startWorkerSessionGql.js';
 import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
@@ -21,8 +22,6 @@ import { questionDataSchema } from '../lib/questions/codec.js';
 import { mintUserApiKey, type AuthContext } from '../../auth/middleware/auth.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const WORKER = 'worker-q4430';
 let org: { id: string };

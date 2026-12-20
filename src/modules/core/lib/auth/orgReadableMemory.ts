@@ -6,7 +6,7 @@
  * Extracted so the two memory-access surfaces compute an **identical** set and
  * cannot re-diverge:
  *   - the GraphQL portal gate (`getAccessibleMemoryIds` in
- *     `src/composition/api/graphql/schema/resolvers.ts`), and
+ *     `src/modules/core/api/graphql/schema/resolvers.helpers.ts`), and
  *   - the MCP gate (`getMemoryAccess` in `src/modules/core/mcp/access-control.ts`).
  *
  * Before this helper, the portal granted org members read on org `knowledge`
@@ -33,9 +33,10 @@
  * NEVER returned here — callers gate those by strict ownership.
  */
 
+import { getMemberOrgIds } from '../../../auth/lib/auth/memberOrgIds.js';
+import type { MembershipReads } from '../../../auth/lib/auth/liveMemberships.js';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
-import { getManagedSystemMemoryIds } from '../../../platform/lib/auth/managedSystemMemory.js';
-import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
+import { memoryAccessRules } from './memoryAccessRules.js';
 import { subscribedMemoryWhere } from './memorySubscriptionAccess.js';
 import { memoryIdFilter, type OnlyMemoryIds } from './memoryIdScope.js';
 import { groupMemberMemoryWhere } from './groupMemberMemory.js';
@@ -92,6 +93,8 @@ export async function getOrgReadableMemoryIds(
   // shared org (see getMemberOrgIds — same pattern). The PUBLIC clause is
   // membership-independent and deliberately unchanged: public stays public.
   restrictToOrgId?: string,
+  // #6293: the request's membership memo, when the caller holds one.
+  memo?: MembershipReads,
 ): Promise<string[]> {
   // Defensive: Prisma silently DROPS an `undefined` where-filter, so a
   // `userId === undefined` slipping through (upstream widening, a bad call
@@ -99,15 +102,7 @@ export async function getOrgReadableMemoryIds(
   // catastrophic cross-org read. Fail closed instead.
   if (!userId) return [];
 
-  const memberships = await db.orgMember.findMany({
-    where: {
-      userId,
-      ...LIVE_ORG_MEMBERSHIP,
-      ...(restrictToOrgId ? { organizationId: restrictToOrgId } : {}),
-    },
-    select: { organizationId: true },
-  });
-  const orgIds = memberships.map((m: { organizationId: string }) => m.organizationId);
+  const orgIds = await getMemberOrgIds(db, userId, restrictToOrgId, memo);
 
   const memories = await db.memory.findMany({
     where: {
@@ -158,6 +153,6 @@ export async function getOrgReadableMemoryIds(
   });
   // #1808: a live Agent's manager reads its matching system definition.
   // Shared by GraphQL search/scope projection and MCP, never org-member-wide.
-  const managed = await getManagedSystemMemoryIds(db, userId, onlyMemoryId, restrictToOrgId);
+  const managed = await memoryAccessRules().definitionManagers.managed({ db, userId, onlyMemoryId, restrictToOrgId, memberships: memo });
   return [...new Set([...memories.map((m: { id: string }) => m.id), ...managed])];
 }

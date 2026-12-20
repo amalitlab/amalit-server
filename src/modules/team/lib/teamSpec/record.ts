@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { GraphQLError } from 'graphql';
 import { z } from 'zod';
-import { canonicalizeTeamJson } from './canonicalize.js';
+import { canonicalizeTeamJson } from '../../../../shared/lib/canonicalizeTeamJson.js';
 import { ownRecordIssues } from './recordEntries.js';
 
 export const TEAM_RECORD_CODEC = 'hadron.dev/team-record/v1';

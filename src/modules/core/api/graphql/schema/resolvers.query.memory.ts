@@ -1,5 +1,3 @@
-import { personalAppKeyReadIds } from '../../../../platform/lib/auth/personalAppKeyRead.js';
-import { listAppInstallations } from '../../../../platform/lib/appInstallations.js';
 // memoryQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
 import { graphViewDisabled } from '../../../lib/graphView.js';
 import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../lib/entityRef/memoryRef.js';
@@ -11,6 +9,9 @@ import {
   requireRole,
   granteeShareAccess,
   canReadMemoryRecord,
+  MEMORY_RECORD_GATE_SELECT,
+  pageArgs,
+  pageEnvelope,
   type MemoryRecordReadBatch,
   getAccessibleMemoryIds,
   resolveOrgScope,
@@ -25,16 +26,12 @@ import { subscribedMemoryWhere } from '../../../lib/auth/memorySubscriptionAcces
 import { validateMemoryNodes, checkNodeSchemaById } from '../../../lib/memoryValidation.js';
 import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
-import { emitNodeUrnV2 } from '../../../lib/urnEmit.js';
-import { grantReadReachFor } from '../../../../platform/lib/grants/readGrant.js';
-import { ownAppMemoryIds } from '../../../../platform/lib/appOwnMemory.js';
-import { activeAgentInstallLicenseIds, isGrantedAgentMemoryRole } from '../../../../platform/lib/appAgent.js';
-import { findInstallMemory, resolveInstallTarget } from '../../../../platform/api/graphql/schema/installMemory.js';
-import { listableInstallMemoryIds } from '../../../../platform/lib/auth/installMemory.js';
-import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
+import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
+import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
+import { memoryMembersArm } from '../../../lib/auth/memoryMembersAudience.js';
 import { groupMemberMemoryWhere } from '../../../lib/auth/groupMemberMemory.js';
-import { attachableMemoriesPage } from '../../../../platform/api/graphql/schema/resolvers.mutation.appMemory.js';
+import { liveShareWhere } from '../../../lib/memoryShareEnd.js';
 
 /** Compose a node URN, tolerating a memory urn the flat v2 shape can't express. */
 function safeCanonicalNodeUrn(memoryUrn: string, loc: string): string | null {
@@ -196,25 +193,6 @@ export const memoryQueries = {
       return rows.map((r) => ({ nodeLoc: r.node_loc, type: r.type, count: Number(r.n) }));
     },
 
-    // #2044 (cor:agt:040:06): the App's install memory for an Agent. Creates nothing; a
-    // customisation that does not exist and one the record gate does not open are the same null.
-    installMemory: async (_: unknown, args: { appRef: string; agentRef: string }, ctx: Context) => {
-      let target: { appId: string; agentId: string };
-      try {
-        target = await resolveInstallTarget(ctx.db, { appRef: args.appRef, agentRef: args.agentRef });
-      } catch (e) {
-        // #2044/#4893: a name-resolution failure on either arm — typed miss, malformed or
-        // ambiguous ref — is the same null; a database fault propagates.
-        if (refNamesNothing(e, { ambiguousNamesNothing: true })) return null;
-        throw e;
-      }
-      const row = await findInstallMemory(ctx.db, target.appId, target.agentId);
-      if (!row) return null;
-      const memory = await ctx.db.memory.findUnique({ where: { id: row.id }, include: MEMORY_INCLUDE });
-      if (!memory || memory.deletedAt) return null;
-      return (await canReadMemoryRecord(ctx, memory)) ? memory : null;
-    },
-
     memory: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
       // 007-entity-id-or-urn: ref may be an ID or a URN. A raw ID needs no
       // resolution (skip the extra lookup); a URN is resolved to its id. Only a
@@ -252,13 +230,6 @@ export const memoryQueries = {
       if (!(await canReadMemoryRecord(ctx, memory))) return null;
       return memory;
     },
-
-    /** #5393 (cor:dmo:060:22): the attachable-memory picker's search door; judged in `attachableMemoriesPage`. */
-    attachableMemories: (
-      _: unknown,
-      args: { appRef: string; query?: string | null; limit?: number | null; offset?: number | null },
-      ctx: Context,
-    ) => attachableMemoriesPage(ctx, args),
 
     // #473 — the uniform paginated memory list. Replaces myMemories (the
     // caller's union), publicMemories (filter.visibility: PUBLIC), and
@@ -388,7 +359,7 @@ export const memoryQueries = {
           // A memory the caller owns AND was granted: narrows this slice
           // instead of replacing it, so the two clauses compose by AND like
           // every other pair.
-          ...(f.sharedWithMe ? { shares: { some: { granteeId: ctx.userId } } } : {}),
+          ...(f.sharedWithMe ? { shares: { some: { granteeId: ctx.userId, ...(await liveShareWhere(ctx.db)) } } } : {}),
         });
       }
 
@@ -422,7 +393,8 @@ export const memoryQueries = {
           // granteeShareAccess and getAccessibleMemoryIds.
           ...(f.visibility ? { visibility: f.visibility as any } : {}),
           // `shares` is the Prisma relation field on Memory → MemoryShare.
-          shares: { some: { granteeId: ctx.userId } },
+          // #6561: a share past its end time is not listed.
+          shares: { some: { granteeId: ctx.userId, ...(await liveShareWhere(ctx.db)) } },
           OR: [{ organizationId: null }, { organizationId: { in: memberOrgIds } }],
         });
       }
@@ -456,22 +428,10 @@ export const memoryQueries = {
       // union is assembled in memory — App memory sets are small — then
       // class-filtered, sorted, and page-sliced with an exact total.
       if (ctx.appId) {
-        const app = await ctx.db.app.findUnique({
-          where: { id: ctx.appId },
-          select: {
-            organizationId: true,
-            ownerUserId: true,
-            deletedAt: true,
-            uninstalledAt: true,
-
-          },
-        });
-        if (!app || app.deletedAt || app.uninstalledAt) return empty;
-        const installs = await listAppInstallations(ctx.db,ctx.appId);
-        const installedAgents = await ctx.db.agent.findMany({where:{id:{in:installs.map(row=>row.agentId)}},include:{
-          memoryItems:{where:{deletedAt:null,memory:{deletedAt:null}},include:{memory:{include:MEMORY_INCLUDE}}},
-        }});
-        const installedRows = installedAgents.map(agent=>({agent}));
+        // #6153 S5: the memories of the App's installed, licensed Agents' items in a role that grants the App its memory, the
+        // register's `appIdReach.keyListing`; null when the App is missing, deleted or uninstalled.
+        const app = await memoryAccessRules().appIdReach.keyListing({ db: ctx.db, appId: ctx.appId, include: MEMORY_INCLUDE });
+        if (!app) return empty;
         // #758 — the twin of the #676 blocker-2 fix, which landed only in the
         // MCP `getAppMemoryAccess`. spec 047: a USER-owned memory is strictly
         // owner-only, so one owned by someone other than this App's owner must
@@ -479,10 +439,6 @@ export const memoryQueries = {
         // (ownerUserId NULL) are unaffected.
         const foreignUserOwned = (owner: string | null | undefined): boolean =>
           owner != null && owner !== app.ownerUserId;
-        const licensedAgentIds = await activeAgentInstallLicenseIds(
-          ctx.db, app,
-          installedRows.map((row) => row.agent).filter((agent) => agent.deletedAt === null),
-        );
         // #5529 (cor:api:120:03, :02): `orgRef` narrows all three parts below, as it narrows every other arm. `scope` already
         // answered an empty page for an unresolvable ref or an org the key's App is not in; what is left is the App's own org,
         // and a row of another organization (an Agent item, a granted link) leaves. Only narrows, adds nothing.
@@ -493,32 +449,29 @@ export const memoryQueries = {
         // the App's grants once for this list, not once per user-owned row; the grant part below reads the same snapshot, so the
         // whole list judges grants once. Made lazily (never a promise left unawaited) and per request: the next judges afresh.
         const recordBatch: MemoryRecordReadBatch = {};
-        for (const aa of installedRows) {
-          if (!licensedAgentIds.has(aa.agent.id)) continue;
-          for (const item of aa.agent.memoryItems) {
-            if (!isGrantedAgentMemoryRole(item.role)) continue;
-            if (classSet ? !classSet.has(item.memory.class) : item.memory.class === 'system') continue;
-            if (f.visibility && item.memory.visibility !== f.visibility) continue;
-            if (!inScopedOrg(item.memory)) continue;
-            // AgentMemoryItem is global to the Agent. An App-scoped memory
-            // contributes only to its own App, even when the same Agent is
-            // installed elsewhere (#1357 review).
-            if (item.memory.appId != null && item.memory.appId !== ctx.appId) continue;
-            if (item.memory.userMemoryOfAgentId != null) continue;
-            if (foreignUserOwned(item.memory.ownerUserId)) continue;
-            // #1626: an agent attachment is not a record-read grant. In
-            // particular, app-class worker rows keep their holder/manager
-            // audience even if an agent carries one as a memory item.
-            if (!(await canReadMemoryRecord(ctx, item.memory, recordBatch))) continue;
-            memoryMap.set(item.memory.id, item.memory);
-          }
+        for (const memory of app.memories) {
+          if (classSet ? !classSet.has(memory.class) : memory.class === 'system') continue;
+          if (f.visibility && memory.visibility !== f.visibility) continue;
+          if (!inScopedOrg(memory)) continue;
+          // AgentMemoryItem is global to the Agent. An App-scoped memory
+          // contributes only to its own App, even when the same Agent is
+          // installed elsewhere (#1357 review).
+          if (memory.appId != null && memory.appId !== ctx.appId) continue;
+          if (memory.userMemoryOfAgentId != null) continue;
+          if (foreignUserOwned(memory.ownerUserId)) continue;
+          // #1626: an agent attachment is not a record-read grant. In
+          // particular, app-class worker rows keep their holder/manager
+          // audience even if an agent carries one as a memory item.
+          if (!(await canReadMemoryRecord(ctx, memory, recordBatch))) continue;
+          memoryMap.set(memory.id, memory);
         }
         // #5272 (hrn:node:hadronmemory.com:specs:cor:api:120:03, App-key line), #5321: plus every memory the App's read grants let
-        // this key read, judged at this call by the reads' own judge (`grantReadReachFor`), so a revoked or lapsed grant leaves the
+        // this key read, judged at this call by the reads' own judge (`readGrantReach.reach`), so a revoked or lapsed grant leaves the
         // list when it stops allowing, and an App with no installed Agent still lists them (as MCP's `hadron_list_memories` does).
         // An attachment adds nothing (cor:dmo:060:22). The judge decides the reach, so the Agent-item exclusions above are not
         // re-applied; the filters the caller chose and the record gate are, as for an Agent item. Empty for any caller but a pure key.
-        const linkedIds = [...(await (recordBatch.grantReach ??= grantReadReachFor(ctx.db, ctx)))].filter((id) => !memoryMap.has(id));
+        const linkedIds = [...(await (recordBatch.grantReach ??= memoryAccessRules().readGrantReach.reach({ db: ctx.db, caller: ctx })))]
+          .filter((id) => !memoryMap.has(id));
         if (linkedIds.length > 0) {
           const linkedRows = await ctx.db.memory.findMany({ where: { id: { in: linkedIds }, deletedAt: null }, include: MEMORY_INCLUDE });
           for (const memory of linkedRows) {
@@ -530,9 +483,9 @@ export const memoryQueries = {
           }
         }
         // #5398 (cor:api:120:03, App-key line): plus the App's own shared app-class memories, by the one predicate the
-        // reads use (`ownAppMemoryIds`), so the list follows the read. The caller's filters and the record gate apply, as for
+        // reads use (`ownAppIdMemory.reach`), so the list follows the read. The caller's filters and the record gate apply, as for
         // the links above. Empty for any caller but a pure App key.
-        const ownIds = [...(await ownAppMemoryIds(ctx.db, ctx))].filter((id) => !memoryMap.has(id));
+        const ownIds = [...(await memoryAccessRules().ownAppIdMemory.reach({ db: ctx.db, caller: ctx }))].filter((id) => !memoryMap.has(id));
         if (ownIds.length > 0) {
           const ownRows = await ctx.db.memory.findMany({ where: { id: { in: ownIds }, deletedAt: null }, include: MEMORY_INCLUDE });
           for (const memory of ownRows) {
@@ -543,9 +496,9 @@ export const memoryQueries = {
             memoryMap.set(memory.id, memory);
           }
         }
-        const personalIds = await personalAppKeyReadIds(ctx.db, ctx);
+        const personalIds = await memoryAccessRules().personalKeyReach.reach({ db: ctx.db, caller: ctx });
         if (personalIds.length) {
-          const rows = await ctx.db.memory.findMany({ where: { id: { in: personalIds }, deletedAt: null }, include: MEMORY_INCLUDE });
+          const rows = await ctx.db.memory.findMany({ where: { id: { in: [...personalIds] }, deletedAt: null }, include: MEMORY_INCLUDE });
           for (const memory of rows) {
             if (classSet && !classSet.has(memory.class)) continue;
             if (f.visibility && memory.visibility !== f.visibility) continue;
@@ -599,7 +552,7 @@ export const memoryQueries = {
         // include concealed records. Preserve the helper's unrestricted-set
         // sentinel if supplied; current admin sets retain strict-owner limits.
         const accessibleIds = await getAccessibleMemoryIds(ctx);
-        const installListable = await listableInstallMemoryIds(ctx.db, ctx);
+        const installListable = await memoryAccessRules().installedRow.listable({ db: ctx.db, caller: ctx });
         // DS (Holger, 2026-10-05): the default listing is a membership slice,
         // including for platform admins whose direct-record reach is wider.
         // External AppMembers still discover their own App's readable rows.
@@ -778,6 +731,48 @@ export const memoryQueries = {
           }),
         ),
       };
+    },
+
+    // #6784: the paged member list of a group memory, for exactly the audience of Memory.members (one shared
+    // predicate, canListMemoryMembers). Unlike Query.memory it reaches an organization ADMIN or OWNER who is not
+    // a member. Refusal is the typed MEMORY_NOT_FOUND for a missing, deleted or unreadable memory alike
+    // (cor:api:140:03); for a memory of another class, a caller who can open its record gets an empty page.
+    memoryMembers: async (
+      _: unknown,
+      { memoryRef, limit, offset }: { memoryRef: string; limit?: number | null; offset?: number | null },
+      ctx: Context,
+    ) => {
+      const load = (id: string) =>
+        ctx.db.memory.findFirst({
+          where: { id, deletedAt: null },
+          select: { ...MEMORY_RECORD_GATE_SELECT, organizationId: true },
+        });
+      const admits = async (m: NonNullable<Awaited<ReturnType<typeof load>>>) =>
+        m.class === 'group' ? admitsMembers(m) : canReadMemoryRecord(ctx, m);
+      // The member and platform-admin arms also pass the record gate (an impersonation bound to one organization must not
+      // list another organization's group memory); the organization-role arm is the one Query.memory does not reach.
+      const admitsMembers = async (m: NonNullable<Awaited<ReturnType<typeof load>>>) => {
+        const arm = await memoryMembersArm(ctx, m);
+        return arm === 'org-admin' || (arm !== null && (await canReadMemoryRecord(ctx, m)));
+      };
+      const { id } = await resolveReadableMemoryRef(ctx.db, memoryRef, async (claimantId) => {
+        const claimant = await load(claimantId);
+        return !!claimant && (await admits(claimant));
+      });
+      const memory = await load(id);
+      if (!memory || !(await admits(memory))) throw new MemoryNotFoundError(memoryRef);
+      const { take, skip } = pageArgs({ limit, offset });
+      if (memory.class !== 'group') return pageEnvelope([], 0, skip);
+      const where = { memoryId: memory.id };
+      // count and findMany are two reads: under a concurrent member change total and hasMore may disagree with items by a row,
+      // the same as every other paged list here.
+      const [total, rows] = await Promise.all([
+        ctx.db.memoryMember.count({ where }),
+        take === 0
+          ? Promise.resolve([])
+          : ctx.db.memoryMember.findMany({ where, orderBy: [{ createdAt: 'asc' }, { userId: 'asc' }], skip, take }),
+      ]);
+      return pageEnvelope(rows, total, skip);
     },
 
     // #466: slim, paginated edge list for the graph view. Phase two — endpoint

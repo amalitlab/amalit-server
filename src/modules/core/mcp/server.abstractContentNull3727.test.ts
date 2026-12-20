@@ -18,12 +18,9 @@ import { computeContentHash } from '../lib/contentHash.js';
 import { encryptNodeFieldsWithKey, decryptNodeFieldsWithKey } from '../lib/nodeCrypto.js';
 import { isCiphertext } from '../../../shared/lib/crypto.js';
 import { sessionKeyCache } from '../lib/sessionKeyCache.js';
-import { emitNodeUrnV2 } from '../lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { revisionStateHashRefreshMarker } from '../lib/nodeRevisionSnapshot.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 vi.mock('../../../shared/lib/bus/index.js', () => ({
   getBusClient: vi.fn(async () => null),
 }));

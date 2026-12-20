@@ -55,7 +55,9 @@ beforeEach(async () => {
   app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Team', urn: `${org.urn}:team` } });
   admin = await db.user.create({ data: { githubId: 401600, githubUsername: `bulk-admin-${n}`, roles: [] } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
-});
+  // #6625: the cleanDb above, after the 2,000-row test, is far slower than after any other (2.3 s unloaded, over 10 s on a hosted
+  // runner). An abandoned hook overlaps the next one, and both create the fixed githubId and the org URN, so give it room.
+}, 60_000);
 afterEach(() => {
   delete process.env.SIGNING_CEREMONY_ORIGINS;
   delete process.env.PASSKEY_RP_ID;
@@ -130,7 +132,7 @@ async function oracleRows(d: any, orgId: string): Promise<Array<Pick<SigningPrev
       const today = await previewServedBootPrompt(d, { surface: 'bind', appId: a.id, agent: { id: t.agentId, name: t.name }, workerId: t.workerId });
       if (!today.served) continue;
       const { compiledNodeId, servedRevSeq } = today.served;
-      const status = lazyRevisionSignatureStatus(d, compiledNodeId, 'compiled-boot-prompt');
+      const status = lazyRevisionSignatureStatus(d, compiledNodeId);
       if ((await status(servedRevSeq)).counts) continue;
       const walk = servedRevSeq <= 1 ? { found: null } : await newestApprovedAndSignedRevisionForServe(d, compiledNodeId, async (r) => (await status(r)).counts);
       const base = { appId: a.id, agentId: t.agentId, workerId: t.workerId, compiledNodeId, servedRevSeq };

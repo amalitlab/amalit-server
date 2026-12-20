@@ -8,7 +8,7 @@ import { upsertPlatformActions } from '../grants/actions.js';
 import * as appKeys from './appKeys.js';
 import { ApolloServer } from '@apollo/server';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
-import { formatGraphQLError } from '../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../core/api/graphql/formatError.js';
 
 let appId: string, secretId: string;
 let manager: Context, member: Context, other: Context, fourth: Context;

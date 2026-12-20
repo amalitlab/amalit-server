@@ -7,6 +7,7 @@
 // (`resolveSelfJoinRole`, two reads) is NOT batched here: it is joinApp's own function, called per App that reaches it, and
 // a member, an uninstalled App and an unreadable App never reach it.
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { appsManagedOnlyByPlatformRole } from '../../../lib/auth/appManagement.js';
 
 const APP_CHUNK = 500;
 
@@ -17,7 +18,12 @@ export interface SelfJoinApp {
   deletedAt: Date | null;
   uninstalledAt: Date | null;
 }
-export interface SelfJoinFacts { app: SelfJoinApp; isMember: boolean }
+export interface SelfJoinFacts {
+  app: SelfJoinApp;
+  isMember: boolean;
+  /** #7044: only the platform role manages this App for the caller, so joinApp refuses them whatever its policy. */
+  closedToCaller: boolean;
+}
 
 type Batch = { ids: Set<string>; done: Promise<Map<string, SelfJoinFacts>> };
 
@@ -25,6 +31,12 @@ type Batch = { ids: Set<string>; done: Promise<Map<string, SelfJoinFacts>> };
 export interface SelfJoinFactsCache {
   facts: Map<string, Promise<SelfJoinFacts | null>>;
   batch: Batch | null;
+}
+
+/** The request context with the `App.selfJoin` facts cache (#6153: declared here, by the module that reads it; moved verbatim out of `core`'s `Context`). */
+export interface SelfJoinFactsContext extends Context {
+  // #4758 — App.selfJoin: the fresh App row and the caller's membership, batched per request (see resolvers.appSelfJoinFacts.ts).
+  selfJoinFactsCache?: SelfJoinFactsCache;
 }
 
 async function evaluate(ctx: Context, userId: string, ids: string[]): Promise<Map<string, SelfJoinFacts>> {
@@ -36,13 +48,15 @@ async function evaluate(ctx: Context, userId: string, ids: string[]): Promise<Ma
       ctx.db.appMember.findMany({ where: { appId: { in: chunk }, userId }, select: { appId: true } }),
     ]);
     const member = new Set(members.map((m) => m.appId));
-    for (const app of apps) out.set(app.id, { app, isMember: member.has(app.id) });
+    // joinApp's own decision, batched (two reads per chunk, and none for a caller without the platform role).
+    const closed = await appsManagedOnlyByPlatformRole(ctx, apps);
+    for (const app of apps) out.set(app.id, { app, isMember: member.has(app.id), closedToCaller: closed.has(app.id) });
   }
   return out;
 }
 
 /** The fresh App row and the caller's membership for one App; null when the App does not exist. Requires `ctx.userId`. */
-export function loadSelfJoinFacts(ctx: Context, appId: string): Promise<SelfJoinFacts | null> {
+export function loadSelfJoinFacts(ctx: SelfJoinFactsContext, appId: string): Promise<SelfJoinFacts | null> {
   // #4758: a missing user must never reach the membership read, where `userId: undefined` drops the filter and every App
   // with any member would read isMember true. Refuse here, not only in the field resolver, so no future caller can fail open.
   const userId = ctx.userId;

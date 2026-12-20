@@ -34,7 +34,7 @@ import {
 } from './resolvers.helpers.js';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
-import { resolveNodeUrnField } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
+import { resolveNodeUrnField } from './resolvers.typeFields.js';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { loadActorRef } from './resolvers.nodeAttribution.js';
 import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
@@ -240,7 +240,7 @@ async function mayComment(ctx: Context, memoryId: string): Promise<void> {
 async function mayModerate(ctx: Context, memoryId: string): Promise<void> {
   const memory = await ctx.db.memory.findUniqueOrThrow({
     where: { id: memoryId },
-    select: { class: true, userId: true, organizationId: true, ownerUserId: true, userMemoryOfAgentId: true, createdBy: true },
+    select: { id: true, class: true, userId: true, organizationId: true, ownerUserId: true, userMemoryOfAgentId: true, createdBy: true },
   });
   try {
     await requireMemoryManageAccess(ctx, memory, 'ADMIN');

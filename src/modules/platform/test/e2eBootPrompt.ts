@@ -12,9 +12,9 @@ import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { computeApprovalHash } from '../../core/lib/approvalHash.js';
 import { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_NODE_TYPE, BOOT_PROMPT_SOURCE_ROLE, withCompileWrite } from '../lib/bootPrompt.js';
 import { sha256Hex, type CompiledProvenance } from '../lib/bootCompile/provenance.js';
-import { ensureInstallRegisterRows } from '../../team/lib/registerInstall.js';
+import { ensureInstallRegisterRows } from '../lib/registerInstall.js';
 import { listAppInstallations } from '../lib/appInstallations.js';
-import { safeNodeUrnV2 } from '../../core/lib/urnEmit.js';
+import { safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
 import { workerNames } from './e2eWorkerNames.js';
 

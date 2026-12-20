@@ -9,7 +9,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
  * so no governed node could be written at all. Over the real Streamable HTTP
  * transport, because the shared-connection registry lives in that layer.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { db } from '../../../shared/integrations/db/client.js';
@@ -18,11 +18,7 @@ import { serveEveryAgent } from '../test/servedBootPrompt.js';
 import { startWorkerSessionGql } from '../test/startWorkerSessionGql.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { mintUserApiKey } from '../../auth/middleware/auth.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 
 let server: Server;
 let baseUrl: string;

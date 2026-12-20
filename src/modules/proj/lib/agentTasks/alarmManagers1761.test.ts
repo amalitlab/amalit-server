@@ -7,7 +7,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature
  * the acknowledgement; a differential test pins that they name the same people.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -17,9 +17,7 @@ import { resolvers, type Context } from '../../../../composition/api/graphql/sch
 import { taskStallTick } from '../../jobs/taskStallEvaluator.js';
 import { ownerChain } from './stall.js';
 import { appManagerUserIds, managesApp } from '../../../platform/lib/auth/appManagement.js';
-import { mergeUsers } from '../../../../shared/test/mergeConsent.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+import { mergeUsers } from '../../../auth/test/mergeConsent.js';
 
 const M = resolvers.Mutation as any;
 

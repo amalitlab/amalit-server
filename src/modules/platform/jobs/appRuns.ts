@@ -32,14 +32,14 @@ import { evaluatePolicyChain, parsePolicyLink, type PolicyAction } from '@hadron
 import { parseRunPolicySnapshot } from '../lib/runner/runPolicy.js';
 export { parseRunPolicySnapshot } from '../lib/runner/runPolicy.js';
 import { resolveNodeRef } from '../../core/lib/entityRef/nodeRef.js';
-import { emitNodeUrnV2 } from '../../core/lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { NoAiConfigAvailableError } from '../lib/aiConfig.js';
 import { recordLlmUsage } from '../../billing/lib/metering/index.js';
 import { CreditsExhaustedError, gateCredit } from '../../billing/lib/metering/gate.js';
 import { billableAccountOfRun } from '../../billing/lib/metering/billableAccount.js';
 // Spec 049 Phase 3b — the trigger's scope snapshot on the run.
 import { parseRunScopeSnapshot, snapshotScopeForTrigger } from '../../core/lib/scopes.js';
-import { snapshotRegisterForRun } from '../../team/lib/resolveRegister.js';
+import { snapshotRegisterForRun } from '../lib/resolveRegister.js';
 import { advanceCapturedReadStates, renderAttentionSection } from '../lib/channelReadState.js';
 import {
   generateText,

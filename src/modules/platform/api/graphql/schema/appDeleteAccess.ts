@@ -2,7 +2,8 @@ import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import type { AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { assertAuthorityAnchorsLive, liveReadSnapshotContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import { requireOwnerOrOrgRole, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { requireAppLifecycleAccess } from './appManageAccess.js';
 
 type AppDeleteRow = { id: string; organizationId: string | null; ownerUserId: string | null; deletedAt: Date | null };
 
@@ -48,7 +49,7 @@ function acquirePreview(deadline: number): Promise<() => void> {
 
 /** #5688: deleteApp's initial authorization and deleted-state refusal, shared by the preview. */
 export async function requireAppDeleteAccess(ctx: Context, app: AppDeleteRow): Promise<void> {
-  await requireOwnerOrOrgRole(ctx, app, 'ADMIN');
+  await requireAppLifecycleAccess(ctx, app);
   if (app.deletedAt) throw new GraphQLError('This App is deleted.', { extensions: { code: 'APP_DELETED', appId: app.id } });
 }
 
@@ -88,7 +89,7 @@ export async function previewAppDeleteAuthority(ctx: Context, observed: AppDelet
         if (current.organizationId !== observed.organizationId || current.ownerUserId !== observed.ownerUserId) {
           throw new Error('App ownership changed; retry deletion');
         }
-        await requireOwnerOrOrgRole(txCtx, current, 'ADMIN');
+        await requireAppLifecycleAccess(txCtx, current);
       }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
     } finally {
       release();

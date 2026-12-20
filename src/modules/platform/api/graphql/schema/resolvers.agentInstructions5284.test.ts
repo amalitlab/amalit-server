@@ -17,13 +17,10 @@ import { setEmbeddingClientForTests, resetEmbeddingClientForTests } from '../../
 import * as lib from '../../../lib/agentDefinitionLists.js';
 import { upsertAbstractVector } from '../../../../core/services/embedding/vectors.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
-import { emitEntityUrnV2 } from '../../../../core/lib/urnEmit.js';
+import { emitEntityUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const M = resolvers.Mutation as any;
 const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });

@@ -3,16 +3,15 @@
  * Specs: cor:dmo:140:05 (a decider, one decision at a time; bulk approval skips), :07 (the state), :08 (tiers),
  * cor:dmo:120 (approval and its hash). Every pin drives the resolvers, as the portal and CLI do.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbWorkerAttribution } from '../../../../../shared/test/helpers.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { createDbWorkerAttribution } from '../../../test/workerAttribution.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { questionDataSchema } from '../../../lib/questions/codec.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let admin: { id: string };
 let writer: { id: string };

@@ -6,14 +6,11 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { compileBootPrompt } from './compileBootPrompt.js';
 import { resolveServedBootPrompt } from '../../../lib/bootPrompt/serve.js';
-import { resolveRegister } from '../../../../team/lib/resolveRegister.js';
+import { resolveRegister } from '../../../lib/resolveRegister.js';
 import { computeApprovalHash } from '../../../../core/lib/approvalHash.js';
 import { loadOfferedMemberRoles } from '../../../lib/memberRoles.js';
 import { lockAppInstallation, listUnfilteredAppInstallations, readInstallBootPrompt } from '../../../lib/appInstallations.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 const M = resolvers.Mutation as any;
 let user: { id: string },
   org: { id: string },
@@ -939,7 +936,7 @@ it('customisation of a non-installed Agent refuses before creating any memory or
 });
 
 it.each(['ROW','DERIVED'] as const)('the same-App attach gate holds the %s installation witness until its grant commits',async(kind)=>{
- const {requireAgentMemoryGrant}=await import('../../../../core/api/graphql/schema/resolvers.helpers.js');
+ const {requireAgentMemoryGrant}=await import('./resolvers.mutation.agentMemory.js');
  if(kind==='ROW')await db.appAgent.create({data:{appId:app.id,agentId:role.id}});
  const memory=await db.memory.create({data:{organizationId:org.id,appId:app.id,class:'knowledge',name:'Attach fence',urn:`attach-${generateId().toLowerCase()}.example:knowledge`}});
  const agent=await db.agent.findUniqueOrThrow({where:{id:role.id}});
@@ -957,7 +954,7 @@ it.each(['ROW','DERIVED'] as const)('the same-App attach gate holds the %s insta
 });
 
 it('same-App attach refuses an Agent after its last installation witness is removed',async()=>{
- const {requireAgentMemoryGrant}=await import('../../../../core/api/graphql/schema/resolvers.helpers.js');
+ const {requireAgentMemoryGrant}=await import('./resolvers.mutation.agentMemory.js');
  const memory=await db.memory.create({data:{organizationId:org.id,appId:app.id,class:'knowledge',name:'Not installed',urn:`attach-${generateId().toLowerCase()}.example:knowledge`}});
  const agent=await db.agent.findUniqueOrThrow({where:{id:role.id}});
  await db.agentImport.deleteMany({});

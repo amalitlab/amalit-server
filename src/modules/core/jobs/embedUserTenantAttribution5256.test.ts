@@ -8,13 +8,11 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey, createDbAppAgent, createDbAppMember, createDbOrgAndGraph } from '../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent, createDbAppMember, createDbOrgAndGraph } from '../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../platform/test/appWithKey.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { embedNode } from './embedNodes.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const vector = Array.from({ length: 768 }, (_, i) => (i === 0 ? 1 : 0));
 const client = { provider: 'fake', model: 'attr5256', dim: 768, embed: vi.fn(async (texts: string[]) => texts.map(() => vector)) };

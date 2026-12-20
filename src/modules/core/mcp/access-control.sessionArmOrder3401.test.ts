@@ -4,26 +4,35 @@
  * told apart from it. Here the predicate is replaced by one that admits the session memory unconditionally, so each
  * MCP term stands alone: the #1719 R5a run refusal must come BEFORE the session arm, and an impersonating context
  * must never take that arm.
+ *
+ * #6153 S5: the predicate is asked through `core`'s register (`boundSessionReach`), so the stand-in is that member's
+ * reach, swapped in the register (no module is mocked): the admitted ids, read-only (the memory is private).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-
-vi.mock('../../platform/lib/auth/sessionScopedMemoryIds.js', () => ({
-  sessionScopedMemoryIds: vi.fn(async () => admitted),
-}));
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAgentSubscription } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { canReadMemory, filterReadableMemoryIds } from './access-control.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
+import { coreNeeds } from '../needs.js';
 
 let admitted: string[] = [];
 let appId: string;
 let sessionId: string;
 let memoryId: string;
 
+let restore: (() => void) | null = null;
+afterEach(() => { restore?.(); restore = null; });
+
 beforeEach(async () => {
+  const was = coreNeeds.use('memoryAccessRules');
+  const rules = was();
+  coreNeeds.provide('memoryAccessRules', 'platform', () => ({
+    ...rules,
+    boundSessionReach: { ...rules.boundSessionReach, reach: async () => new Map(admitted.map((id) => [id, 'READ_ONLY'])) },
+  }));
+  restore = () => coreNeeds.provide('memoryAccessRules', 'platform', was);
   await cleanDb(db);
   const s = generateId().toLowerCase().slice(-8);
   const org = await db.organization.create({ data: { id: generateId(), name: 'o3401', urn: `o3401-${s}.test` } });

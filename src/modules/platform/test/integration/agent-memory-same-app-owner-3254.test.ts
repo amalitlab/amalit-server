@@ -11,21 +11,19 @@
  * ADMIN, managing an Agent of their own (user-owned) that is installed in the App and licensed to its org
  * (an active AgentOrgGrant). They cannot read the App's group memory (membership is MemoryMember only).
  */
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createServer } from '../../../../composition/server.js';
 import { db } from '../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey, createDbAppAgent, createDbAppMember } from '../../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../appWithKey.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { mintUserApiKey, resolveAuthContext } from '../../../auth/middleware/auth.js';
+import { mintUserApiKey } from '../../../auth/middleware/auth.js';
+import { resolveAuthContext } from '../../lib/requestSessionBinding.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import type { Request } from 'express';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 type GqlError = { message: string; extensions?: Record<string, unknown> };
 type Gql = { status: number; data: Record<string, any> | null | undefined; errors: GqlError[] | undefined };

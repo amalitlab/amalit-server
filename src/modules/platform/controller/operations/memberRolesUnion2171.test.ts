@@ -3,7 +3,7 @@
  * UNION of the member roles of its installed Agents. One reader decides for
  * ensureAppMember, joinApp's self-join role and the installer auto-owner grant.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { waitForLockWaiters } from '../../../../shared/test/lockWait.js';
@@ -12,10 +12,6 @@ import { ensureAppMember, InvalidRoleError, OrphanAppError } from './ensureAppMe
 import { joinApp, SelfJoinNotAllowedError } from './joinApp.js';
 import { loadOfferedMemberRoles, lockOfferedMemberRoleRows, lockAndLoadOfferedMemberRoles } from '../../lib/memberRoles.js';
 import type { Prisma } from '../../../../generated/prisma/index.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 let orgId: string;
 let appId: string;
@@ -121,6 +117,7 @@ describe('ensureAppMember offers the union', () => {
     expect(row.role).toBe('guide');
     await expect(ensureAppMember(db, appId, u1, 'guide')).rejects.toBeInstanceOf(InvalidRoleError);
     expect((await db.appMember.findUniqueOrThrow({ where: { appId_userId: { appId, userId: u1 } } })).role).toBe('guide');
+    await db.orgMember.create({ data: { organizationId: orgId, userId: u1, role: 'READER' } }); // #6154: an owner of an org App is an org member
     await ensureAppMember(db, appId, u1, 'owner');
   });
 

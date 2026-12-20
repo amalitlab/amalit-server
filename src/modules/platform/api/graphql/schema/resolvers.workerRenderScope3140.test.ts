@@ -2,14 +2,13 @@
  * #3140 Slice A (test-only): pins on the recorded-serve lookups behind Worker.prompt / renderedSignature / renderedTrailer.
  * No production line changes here; every pin below names the mutant that turns it red.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any, W = resolvers.Worker as any;
 let org: any, app: any, agent: any, admin: any, workerA: any, workerB: any;
 const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: admin.id, roles: ['READER'], ...extra });
@@ -61,12 +60,12 @@ describe('#3140 item 1: the recorded serve is scoped to the worker being read (w
         expect(text).not.toContain('Anna');
       }
       expect(readB).toEqual(expected);
-      expect(readB.prompt).toBe(`${readB.signature}\n${readB.trailer}`);
+      expect(readB.prompt?.replace(/\n\n## Working memory\n[^\n]*$/, '')).toBe(`${readB.signature}\n${readB.trailer}`);
       // A under the same ctx still reads its own recorded values.
       const readA = await outputs(workerA, asA);
       expect(readA.signature).toContain('Anna');
       expect(readA.signature).toContain('model-A');
-      expect(readA.prompt).toBe(`${readA.signature}\n${readA.trailer}`);
+      expect(readA.prompt?.replace(/\n\n## Working memory\n[^\n]*$/, '')).toBe(`${readA.signature}\n${readA.trailer}`);
     });
   }
 });

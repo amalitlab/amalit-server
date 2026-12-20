@@ -87,8 +87,8 @@ const EXPECTED_REF_ARGS: Record<string, string[]> = {
   unlinkGithubApp: ['orgRef'],
   createUserInvitation: ['orgRef'],
   startChat: ['agentRef'],
-  updateAgentAIConfig: ['agentRef'],
   clearAgentAIConfig: ['agentRef'],
+  clearAppAIConfig: ['appRef'],
   createRevision: ['agentRef'],
   publishRevision: ['agentRef'],
   restoreRevision: ['agentRef'],
@@ -292,8 +292,8 @@ describe('#4136 (S0) — the same guard over Query fields', () => {
 
 /**
  * #4368: an input-object field that names an entity takes `<entity>Ref` too. `setAgentAssetUploadEnabled` carries its ref in
- * `input`, which the argument tables above never see. The two deprecated v1 asset calls (beginAssetUpload, agentAssets) keep
- * `agentUrn` until their deprecation window ends (gate decision, #4368).
+ * `input`, which the argument tables above never see. The deprecated v1 asset read (agentAssets) keeps `agentUrn` until its
+ * deprecation window ends (gate decision, #4368); the v1 beginAssetUpload, the other, was removed (#6153).
  */
 describe('#4368 — setAgentAssetUploadEnabled names its Agent with agentRef', () => {
   const input = buildSchema(typeDefs).getType('SetAgentAssetUploadEnabledInput') as GraphQLInputObjectType;
@@ -322,7 +322,7 @@ const EXPECTED_INPUT_REF_FIELDS: string[] = [
   'SearchReplaceInNodesInput.nodeRefs', 'SearchReplaceInNodesInput.memoryRefs',
   'SpecSearchReplaceInput.nodeRefs',
   'BeginAssetUploadV2Input.memoryRef',
-  'CreateAgentTaskInput.parentTaskRef', 'CloneAgentTaskInput.parentTaskRef',
+  'CreateAgentTaskInput.parentTaskRef', 'CloneAgentTaskInput.parentTaskRef', 'PreviewAgentTaskMatchItemInput.parentTaskRef',
   'TickerInput.channelRefs', 'TickerPatch.channelRefs',
   'BatchThrough.channelRef',
   // #5163: the compare-and-set guard of resumeSession, an id or a worker URN through resolveWorkerRef.
@@ -345,6 +345,7 @@ const ALLOWED_INPUT_ID_FIELDS: Record<string, string> = {
   'UsageEventInput.sessionId': 'Session: excluded, no ref resolver',
   'RegisterContextResetRecoveryInput.sessionId': 'Session: excluded, no ref resolver',
   'EndAgentlessSessionInput.sessionId': 'Session: excluded, no ref resolver',
+  'PiiAccessEntryInput.sessionId': 'Session: excluded, no ref resolver',
   'SessionInput.customerId': 'an external label',
   'GrantCreditsInput.sourceId': 'provenance: the id of the thing that sourced the credit, not a Hadron entity ref',
   // Added after the #5080 walk (Billing A1, A7): the same provenance pair as GrantCreditsInput.sourceType/sourceId.
@@ -369,7 +370,6 @@ const ALLOWED_INPUT_ID_FIELDS: Record<string, string> = {
   'IssueHostOperationInput.hostId': "the host's token within the App; no resolver",
   'ReportHostOperationInput.id': 'a HostOperation primary key',
   'RecordHostSweepRunInput.runId': 'a caller-chosen idempotency token',
-  'BeginAssetUploadInput.uploadRequestId': 'asset uploads: excluded',
   'BeginAssetUploadV2Input.uploadRequestId': 'asset uploads: excluded',
   'CompleteAssetUploadInput.uploadId': 'asset uploads: excluded',
   'AgentTaskFindingInput.id': 'a finding label (F1, F2, ...)',
@@ -409,8 +409,8 @@ describe('#5080 — input-type fields that name an entity take <entity>Ref', () 
     expect(t, `${type} is missing from the SDL`).toBeDefined();
     expect(Object.keys(t!.getFields()), `${key}: cor:api:140:01`).toContain(field);
   });
-  it('lists all 22 renamed input fields (21 from #5080, ResumeSessionInput.expectedWorkerRef from #5163)', () => {
-    expect(EXPECTED_INPUT_REF_FIELDS).toHaveLength(22);
+  it('lists all 23 input fields (21 renamed in #5080, ResumeSessionInput.expectedWorkerRef from #5163, PreviewAgentTaskMatchItemInput.parentTaskRef from #6431)', () => {
+    expect(EXPECTED_INPUT_REF_FIELDS).toHaveLength(23);
   });
   it('no input type declares an unlisted <entity>Id / id field', () => {
     expect(inputIdProblems()).toEqual([]);

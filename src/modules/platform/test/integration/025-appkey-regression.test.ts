@@ -11,7 +11,7 @@
  *
  * The deeper coverage already lives in:
  *   - src/middleware/auth.test.ts (App Key auth describe block, 6 tests)
- *   - src/api/graphql/schema/resolvers.userApiKey.test.ts
+ *   - src/modules/auth/api/graphql/schema/resolvers.userApiKey.test.ts
  *     (createUserApiKey / revokeUserApiKey / myUserApiKeys all
  *     reject AppKey callers with UNAUTHENTICATED)
  *   - src/mcp/server.app-resolution.test.ts (AppKey caller skips
@@ -30,11 +30,8 @@ import { randomBytes } from 'crypto';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, makeMcpReq, makeMcpRes } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import {
-  APP_KEY_PREFIX,
-  hashAppKey,
-  resolveAuthContext,
-} from '../../../auth/middleware/auth.js';
+import { APP_KEY_PREFIX, hashAppKey } from '../../../auth/middleware/auth.js';
+import { resolveAuthContext } from '../../lib/requestSessionBinding.js';
 import { handleMcpRequest } from '../../../../composition/mcp/server.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 
@@ -140,7 +137,7 @@ describe('spec 025 US6 — AppKey regression suite', () => {
   // "AppKey is App-scoped, hdr_user_<…> is user-scoped" boundary
   // that US6 protects.
   //
-  // Deeper coverage: src/api/graphql/schema/resolvers.userApiKey.test.ts
+  // Deeper coverage: src/modules/auth/api/graphql/schema/resolvers.userApiKey.test.ts
   // §"rejects AppKey-resolved callers with UNAUTHENTICATED" on
   // each operation individually.
   it.each([

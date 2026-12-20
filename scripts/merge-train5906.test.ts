@@ -11,7 +11,7 @@ afterEach(() => { for (const p of roots.splice(0)) rmSync(p, { recursive: true, 
 const base = 'a'.repeat(40), head = 'b'.repeat(40), prHead = 'c'.repeat(40);
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), 'push5906-')); roots.push(dir);
-  const state = { repo: 'hadron-memory/hadron-server', base, head, worktree: dir, historical: false, diagnostic: false, merged: [{ number: 42, head: prHead, ref: 'worker/feature', commit: head }], dropped: [] };
+  const state = { repo: 'amalitlab/hadron-server', base, head, worktree: dir, historical: false, diagnostic: false, merged: [{ number: 42, head: prHead, ref: 'worker/feature', commit: head }], dropped: [] };
   const result = { version: 1, repo: state.repo, baseMain: base, batchHead: head, historical: false, diagnostic: false, suite: 'PASS', wallSeconds: 10, failures: [], flaky: [], reason: null, maxWorkers: 12, testSlot: false, prs: [{ number: 42, head: prHead }], dropped: [] };
   const save = () => { writeFileSync(join(dir, 'merge-train-build.json'), JSON.stringify(state)); writeFileSync(join(dir, 'merge-train-test.json'), JSON.stringify(result)); };
   save();
@@ -29,12 +29,13 @@ function fixture() {
       if (a[0] === 'rev-parse' && a[1] === 'HEAD') return ok(head);
       if (a[0] === 'rev-parse') return ok(main);
       if (a[0] === 'status') return ok(clean ? '' : ' M source.ts');
+      if (a[0] === 'remote' && a[1] === 'get-url') return ok('https://github.com/amalitlab/hadron-server.git\n'); // #6208
       if (a[0] === 'fetch') { fetched = true; return ok(); }
       if (a[0] === 'merge-base') return a[2] === head && a[3] === base ? { code: 1, stdout: '', stderr: '' } : ok();
       if (a[0] === 'push') { main = head; return ok(); }
     }
     if (cmd === 'gh') {
-      if (args[1] === 'graphql') return ok(JSON.stringify({ data: { repository: { pullRequest: { closingIssuesReferences: { nodes: [{ url: 'https://github.com/hadron-memory/hadron-server/issues/7' }], pageInfo: { hasNextPage: false } } } } } }));
+      if (args[1] === 'graphql') return ok(JSON.stringify({ data: { repository: { pullRequest: { closingIssuesReferences: { nodes: [{ url: 'https://github.com/amalitlab/hadron-server/issues/7' }], pageInfo: { hasNextPage: false } } } } } }));
       if (args[1]?.includes('/pulls/')) return ok(JSON.stringify({ number: 42, merged, head: { sha: prHead }, merge_commit_sha: prMergeCommit, merged_at: '2026-12-03T08:28:00Z' }));
       if (args[1]?.includes('/issues/')) return ok(JSON.stringify({ state: closed ? 'closed' : 'open' }));
     }
@@ -88,7 +89,7 @@ describe('#5906 guarded push', () => {
     expect(r).toMatchObject({ status: 'PUSHED', verified: true, batchHead: head });
     expect(pushes(f)[0][1]).toEqual(['-C', f.dir, 'push', 'origin', `${head}:refs/heads/main`]);
     const receipt = JSON.parse(readFileSync(join(f.dir, PUSH_STATE_FILE), 'utf8'));
-    expect(receipt).toMatchObject({ version: 1, repo: f.state.repo, batchHead: head, baseMain: base, verified: true, prs: [{ number: 42, head: prHead, mergeCommit: head, closedIssues: ['https://github.com/hadron-memory/hadron-server/issues/7'] }] });
+    expect(receipt).toMatchObject({ version: 1, repo: f.state.repo, batchHead: head, baseMain: base, verified: true, prs: [{ number: 42, head: prHead, mergeCommit: head, closedIssues: ['https://github.com/amalitlab/hadron-server/issues/7'] }] });
   });
   it.each(['PR', 'issue'])('does not save a successful receipt when post-push %s verification fails', async which => {
     const f = fixture(); if (which === 'PR') f.setMerged(false); else f.setClosed(false);
@@ -250,12 +251,12 @@ describe('#5906 review regression pins', () => {
     f.options.checkReady.mockImplementation((_r, _repo, n) => n === 42 ? f.row : { ...f.row, number: 43, head: second.head });
     f.run.mockImplementation((cmd, args) => {
       const r = old(cmd, args);
-      if (cmd === 'gh' && args[1] === 'graphql' && args.includes('number=43')) return { ...r, stdout: JSON.stringify({ data: { repository: { pullRequest: { closingIssuesReferences: { nodes: [{ url: 'https://github.com/hadron-memory/hadron-server/issues/8' }], pageInfo: { hasNextPage: false } } } } } }) };
+      if (cmd === 'gh' && args[1] === 'graphql' && args.includes('number=43')) return { ...r, stdout: JSON.stringify({ data: { repository: { pullRequest: { closingIssuesReferences: { nodes: [{ url: 'https://github.com/amalitlab/hadron-server/issues/8' }], pageInfo: { hasNextPage: false } } } } } }) };
       if (cmd === 'gh' && args[1]?.includes('/pulls/')) return { ...r, stdout: JSON.stringify({ merged: true, head: { sha: args[1].endsWith('/43') ? second.head : prHead }, merge_commit_sha: args[1].endsWith('/43') ? head : 'e'.repeat(40), merged_at: '2026-12-03T08:28:00Z' }) };
       return r;
     });
     const r = await pushTrain({ ...f.options, push: true });
-    expect(r.prs).toEqual([{ number: 42, head: prHead, mergeCommit: 'e'.repeat(40), closedIssues: ['https://github.com/hadron-memory/hadron-server/issues/7'] }, { number: 43, head: second.head, mergeCommit: head, closedIssues: ['https://github.com/hadron-memory/hadron-server/issues/8'] }]);
+    expect(r.prs).toEqual([{ number: 42, head: prHead, mergeCommit: 'e'.repeat(40), closedIssues: ['https://github.com/amalitlab/hadron-server/issues/7'] }, { number: 43, head: second.head, mergeCommit: head, closedIssues: ['https://github.com/amalitlab/hadron-server/issues/8'] }]);
     expect(pushes(f)).toHaveLength(1);
   });
 });

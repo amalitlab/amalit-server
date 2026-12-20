@@ -6,7 +6,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { computeApprovalHash } from '../approvalHash.js';
-import { signatureChallenge, signaturePayloadBytes, UnsupportedSignaturePayloadError } from './payload.js';
+import { signaturePayloadBytes, UnsupportedSignaturePayloadError } from './payload.js';
+import { signatureChallenge } from '../../../auth/lib/signing/challenge.js';
 import { compareSignaturesForDisplay, deriveSignatureState, rollUpSignatureState, type SignatureStateInput } from './state.js';
 
 const t = (iso: string) => new Date(`2026-10-13T${iso}Z`);
@@ -76,7 +77,7 @@ describe('roll-up and display order (cor:dmo:130:06)', () => {
 });
 
 describe('the S0 fixture still pins the approval hash, and its v1 payload is no longer built (#1629, R80)', () => {
-  const fixture = JSON.parse(readFileSync('src/shared/lib/signaturePayload.fixture.json', 'utf8')) as {
+  const fixture = JSON.parse(readFileSync(new URL('../../../../../src/shared/lib/signaturePayload.fixture.json', import.meta.url), 'utf8')) as {
     cases: Array<{ name: string; input: { nodeId: string; fields: { title: string | null; abstract: string | null; content: string | null } };
       approvalHash: string; canonical: string; challengeHex: string }>;
   };

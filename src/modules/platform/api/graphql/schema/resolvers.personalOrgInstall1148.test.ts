@@ -1,5 +1,5 @@
 /** #1148 / ruling0235: current owner membership is a live licence condition, not a one-time install grant. */
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, chatNodeByLocOrThrow, createDbAgentImport, createDbAgentOrgGrant } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -8,11 +8,11 @@ import { isAgentInstalledAndLicensed, activeAppInstallLicenseIdsForAgent } from 
 import { installMemoryAudience, readableInstallMemoryIds, writableInstallMemoryIds } from '../../../lib/auth/installMemory.js';
 import { serveChatPrompt } from './resolvers.mutation.chat.js';
 import { resolveServedBootPrompt } from '../../../lib/bootPrompt/serve.js';
-import { canReadMemory, participantSystemMemoryFolds, getAppMemoryAccess } from '../../../../core/mcp/access-control.js';
+import { canReadMemory } from '../../../../core/mcp/access-control.js';
+import { participantSystemMemoryFolds, getAppMemoryAccess } from '../../../lib/auth/appIdFold.js';
 import { requirePersonalAppAgentInstall } from './resolvers.helpers.agentInstall.js';
 import { sessionScopedMemoryIds } from '../../../lib/auth/sessionScopedMemoryIds.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js',()=>({writeNodeToGit:vi.fn().mockResolvedValue(undefined)}));
 const mutation=resolvers.Mutation as any;
 /** An explicit guard in place of a `!`: a null makes the test fail with a named reason instead of a later opaque error. */
 function present<T>(value:T|null|undefined,what:string):T{ if(value===null||value===undefined) throw new Error(`expected ${what} to exist`); return value; }
@@ -301,7 +301,7 @@ it('a refused bind conceals the current name of an unreadable retained Agent',as
 for(const clientId of ['app-key','run:synthetic1148']) it(`userless ${clientId} gains no personal org chat text`,async()=>{
  await seedChatConversation();
  await expect(mutation.startChat({}, {agentRef: agentId,scope:'private'},{db,appId,clientId,roles:[]}))
-  .rejects.toThrow('No target memory available for this chat');
+  .rejects.toThrow('A user-owned App has no anonymous chats');
  await db.orgMember.update({where:{organizationId_userId:{organizationId:orgId,userId:ownerId}},data:{deletedAt:new Date()}});
  await expect(mutation.startChat({}, {agentRef: agentId,scope:'private'},{db,appId,clientId,roles:[]}))
   .rejects.toMatchObject({code:'AGENT_NOT_FOUND'});

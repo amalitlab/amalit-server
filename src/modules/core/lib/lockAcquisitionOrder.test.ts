@@ -26,19 +26,12 @@
  * evidence.
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { acquireLockSet, compareLockKeys, type LockKey } from './nodeSubtreeLock.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 let org: { id: string; urn: string };
 let admin: { id: string };
@@ -238,10 +231,10 @@ function firstAcquisitionsOrdered(keys: ActualKey[]): boolean {
 }
 
 it('the loc-order observer excludes the independent one-argument memory-key namespace (#1213)', async () => {
-  const { lockMemoriesForChannelChange } = await import('../../platform/lib/channels.js');
+  const { lockMemoryStructures } = await import('./memoryStructureLock.js');
   const { ctx: c, keys } = recordingCtx();
   await c.db.$transaction(async tx => {
-    await lockMemoriesForChannelChange(tx, [memory.id]);
+    await lockMemoryStructures(tx, [memory.id]);
     await acquireLockSet(tx, [{ memoryId: memory.id, loc: 'a' }, { memoryId: memory.id, loc: 'b' }]);
   });
   const expected = await db.$queryRaw<ActualKey[]>`

@@ -3,8 +3,8 @@
  * write grant and #2883's per-automation read grant are gone (their rows are deleted at deploy); a run reaches another memory only
  * through a signed `memory.read` / `memory.write` grant held by its App. This writes such a grant ACTIVE, around the signing
  * ceremony (the database guard refuses an ACTIVE insert, so the one trigger is disabled for this insert only), so a test that needs
- * the REACH does not walk the passkey ceremony. The ceremony and its refusals are pinned in src/lib/grants/memoryRead5321.test.ts
- * and src/api/graphql/schema/resolvers.memoryWriteGrant5404.test.ts.
+ * the REACH does not walk the passkey ceremony. The ceremony and its refusals are pinned in src/modules/platform/lib/grants/memoryRead5321.test.ts
+ * and src/modules/platform/api/graphql/schema/resolvers.memoryWriteGrant5404.test.ts.
  */
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { db as defaultDb } from '../../../shared/integrations/db/client.js';
@@ -42,9 +42,12 @@ export function activeMemoryWriteGrant(
   return insertActive(opts.db ?? defaultDb, appId, 'memory.write', { memory, prefix: opts.prefix ?? WHOLE_MEMORY }, opts.issuerUserId);
 }
 
-/** An ACTIVE `memory.read` grant held by `appId`: `memory` is one memory id, a list, or the App's own organization id (form (a)). */
-export function activeMemoryReadGrant(appId: string, memory: string | string[], opts: AppGrantOpts): Promise<string> {
-  return insertActive(opts.db ?? defaultDb, appId, 'memory.read', { memory }, opts.issuerUserId);
+/**
+ * An ACTIVE `memory.read` grant held by `appId`: `memory` is one memory id, a list, or the App's own organization id (form (a)).
+ * With `branch` (#5412) it reads that one memory under that loc only.
+ */
+export function activeMemoryReadGrant(appId: string, memory: string | string[], opts: AppGrantOpts & { branch?: string }): Promise<string> {
+  return insertActive(opts.db ?? defaultDb, appId, 'memory.read', opts.branch === undefined ? { memory } : { memory, branch: opts.branch }, opts.issuerUserId);
 }
 
 /** Revoke a grant through the guarded row update (the grant guards admit a revoke; no trigger is disabled, so a lock test sees the

@@ -12,7 +12,8 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import { createServer as createHttpServer, type Server } from 'node:http';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../startServerFixture.js';
+import { configureGitHubSignInEnv } from '../githubSignInEnv.js';
 
 let server: Server;
 let baseUrl: string;
@@ -27,7 +28,12 @@ const APPLE_ENV_VARS = [
 // vars isn't clobbered for later test files.
 const savedEnv: Partial<Record<(typeof APPLE_ENV_VARS)[number], string | undefined>> = {};
 
+// #7190: /auth/github answers 503 unless GitHub sign-in is configured (client id AND secret), so this file's GitHub
+// logins configure it. The helper restores it in afterAll.
+let restoreGitHubEnv: () => void;
+
 beforeAll(async () => {
+  restoreGitHubEnv = configureGitHubSignInEnv();
   for (const v of APPLE_ENV_VARS) savedEnv[v] = process.env[v];
   process.env.APPLE_CLIENT_ID = 'com.hadronmemory.signin';
   process.env.APPLE_TEAM_ID = 'TEAMID9999';
@@ -41,6 +47,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  restoreGitHubEnv();
   for (const v of APPLE_ENV_VARS) {
     if (savedEnv[v] === undefined) delete process.env[v];
     else process.env[v] = savedEnv[v];

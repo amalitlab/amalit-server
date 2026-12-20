@@ -8,7 +8,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 
 const RECIPIENT = 'throw.target@example.test';
 const sendMock = vi.hoisted(() => vi.fn());
@@ -75,5 +75,20 @@ describe('sign-in link route: a thrown send (#3165)', () => {
     expect(await r.json()).toEqual({ ok: true });
     expect(sendMock).not.toHaveBeenCalled();
     expect(captureMock).not.toHaveBeenCalled();
+  });
+
+  // Jill F2 (#7153): with no sender the link can never be sent, so no sign-in leg is written for it.
+  it('writes no sign-in leg when no mail sender is configured, and answers the same 200 { ok: true }', async () => {
+    await db.user.create({ data: { handle: 'fsi-7110', email: RECIPIENT, roles: [] } });
+    vi.stubEnv('EMAIL_FROM', '');
+    try {
+      const r = await startEmail(RECIPIENT);
+      expect(r.status).toBe(200);
+      expect(await r.json()).toEqual({ ok: true });
+      expect(sendMock).not.toHaveBeenCalled();
+      expect(await db.freshSignIn.count()).toBe(0);
+    } finally {
+      vi.stubEnv('EMAIL_FROM', 'Test Sender <noreply@example.test>');
+    }
   });
 });

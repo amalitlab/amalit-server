@@ -12,7 +12,7 @@
  *     test instead of being skipped, and so does a dynamic import() whose specifier is not a string literal, since its
  *     target cannot be known, so no unresolved or computed edge can hide a chain (#5986 BLIND F1, deltas F1).
  * (2) Every name server.ts exported before the move still resolves from '../../../composition/mcp/server.js' and is the same binding as the
- *     module's, so no import path outside src/mcp changes.
+ *     module's: the exports resolve to the same bindings at their new location (src/composition/mcp/server.ts).
  * (3) Presence and absence: each moved helper is a module-scope value binding of its destination module and is not one
  *     of server.ts, read from the TypeScript AST (functions, classes, enums, value-bearing namespaces, every declarator
  *     of a variable statement, destructured names, and `var` declarations inside module-level blocks, which are
@@ -23,9 +23,10 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import ts from 'typescript';
 import * as server from '../../../composition/mcp/server.js';
 import * as edgeWriters from './edgeWriters.js';
-import { chainTo, topLevelBindings, withFixture } from '../../../shared/test/serverSeam46.js';
+import { chainTo, topLevelBindings, withFixture, projectOptions } from '../../../shared/test/serverSeam46.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (f: string): string => readFileSync(resolve(HERE, f), 'utf8');
@@ -113,6 +114,58 @@ describe('hadron-server#46 seam A', () => {
         expect(walk.unresolved).toEqual(["a.ts: './missing.js'"]);
       });
     });
+  });
+
+  it('follows a literal-template import through its leaf to the target (#6030 F4)', () => {
+    withFixture({
+      'a.ts': 'export const load = () => import(`./leaf.js`);',
+      'leaf.ts': "import './server.js';",
+      'server.ts': 'export const s = 1;',
+    }, dir => expect(chainTo(resolve(dir, 'a.ts'), resolve(dir, 'server.ts')).chain).toEqual(['a.ts', 'leaf.ts', 'server.ts']));
+  });
+
+  it('follows and reports a require bound by createRequire, the real ESM loader (#6030 F3)', () => {
+    // F3 (a shadowed `require` can be reported though it loads nothing) is closed, not fixed: a local `require` may be
+    // the real loader, as here, so skipping shadowed calls would hide a chain. The report fails closed; rename the local.
+    const loader = "import { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);\n";
+    withFixture({
+      'a.ts': `${loader}require('./server.js');`,
+      'b.ts': `${loader}export const load = (name: string) => require(name);`,
+      'server.ts': 'export const s = 1;',
+    }, dir => {
+      expect(chainTo(resolve(dir, 'a.ts'), resolve(dir, 'server.ts')).chain).toEqual(['a.ts', 'server.ts']);
+      expect(chainTo(resolve(dir, 'b.ts'), resolve(dir, 'server.ts')).computed).toEqual(['b.ts:3: require(name)']);
+    });
+  });
+
+  it('rejects a malformed tsconfig (#6030 F5)', () => {
+    withFixture({ 'tsconfig.json': '{ invalid' }, dir => {
+      expect(() => projectOptions(resolve(dir, 'tsconfig.json'))).toThrow();
+    });
+    withFixture({ 'tsconfig.json': '{"compilerOptions":{"moduleResolution":"invalid"}}', 'a.ts': 'export {};' }, dir => {
+      expect(() => projectOptions(resolve(dir, 'tsconfig.json'))).toThrow(/moduleResolution/i);
+    });
+  });
+
+  it('uses Bundler resolution for an extensionless relative import (#6030 F5)', () => {
+    withFixture({
+      'tsconfig.json': JSON.stringify({ compilerOptions: { module: 'ESNext', moduleResolution: 'Bundler' }, include: ['*.ts'] }),
+      'a.ts': "import './leaf';",
+      'leaf.ts': "import './server.js';",
+      'server.ts': 'export const s = 1;',
+    }, dir => {
+      const options = projectOptions(resolve(dir, 'tsconfig.json'));
+      expect(options.moduleResolution).toBe(ts.ModuleResolutionKind.Bundler);
+      expect(chainTo(resolve(dir, 'a.ts'), resolve(dir, 'server.ts'), options).chain).toEqual(['a.ts', 'leaf.ts', 'server.ts']);
+      const node16 = { module: ts.ModuleKind.Node16, moduleResolution: ts.ModuleResolutionKind.Node16 };
+      expect(ts.resolveModuleName('./leaf', resolve(dir, 'a.ts'), node16, ts.sys, undefined, undefined, ts.ModuleKind.ESNext).resolvedModule).toBeUndefined();
+    });
+  });
+
+  it('does not count a type-only namespace as a runtime binding (#6030 F2)', () => {
+    const names = topLevelBindings('namespace Types { export type T = number; export const enum E { A } }\nnamespace Values { export const x = 1; }', 'x.ts');
+    expect(names.has('Types')).toBe(false);
+    expect(names.has('Values')).toBe(true);
   });
 
   it('server.ts still exports the edge helpers it exported before the move, as the same bindings', () => {

@@ -18,21 +18,19 @@
  * - loadAiConfigByRef: the URN arm reads by id only: pin 6; its concealing read replaced by an ungated URN lookup: pin 6b.
  * - setAppChatbotAiConfig: the own-App check dropped for a URN: pin 7.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError, buildASTSchema, parse, type GraphQLObjectType } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { encryptToken } from '../../../../../shared/lib/tokenCrypto.js';
-import { emitEdgeUrnV2 } from '../../../../core/lib/urnEmit.js';
+import { emitEdgeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { composeAiConfigUrn } from '../../../lib/entityRef/aiConfigRef.js';
 import { composeWorkerUrnV2 } from '../../../../../shared/lib/urn.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const Q = resolvers.Query as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;

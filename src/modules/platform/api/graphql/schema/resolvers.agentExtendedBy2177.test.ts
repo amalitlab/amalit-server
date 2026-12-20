@@ -6,9 +6,10 @@
  * answers for that audience. Everything else pins one way that could drift from it: the page cap
  * before visibility, a token that names a hidden row, a token replayed by someone else.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey, createDbAppAgent } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { encryptToken } from '../../../../../shared/lib/tokenCrypto.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
@@ -18,10 +19,6 @@ import {
   InvalidExtendedByCursorError, sealExtendedByCursor,
 } from '../../../lib/agentExtendedByCursor.js';
 import { EXTENDED_BY_SCAN_CAP } from './resolvers.agentExtendedBy.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const A = resolvers.Agent as any;
 const Q = resolvers.Query as any;

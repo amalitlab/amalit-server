@@ -55,14 +55,33 @@ describe('validation and the generic-path gate', () => {
 });
 
 describe('prisma/comment-invariants.sql', () => {
-  it('is copied verbatim into the migration (prod does not run post-push.sql)', () => {
+  it('is carried by the migrations (prod does not run post-push.sql)', () => {
     const invariants = read('../../../../../prisma/comment-invariants.sql');
     const dir = fileURLToPath(new URL('../../../../../prisma/migrations/', import.meta.url));
-    // The newest comment migration carries the current text (#2040).
-    const migration = readdirSync(dir)
-      .filter((d) => /_(comment_(nodes|rulings)|encrypted_comment_anchor_nullable|encrypted_anchor_hash_scrub|system_memories_commentable|include_edges_lifecycle)$/.test(d)).sort().at(-1)!;
-    expect(migration).toMatch(/_include_edges_lifecycle$/);
-    expect(read(`../../../../../prisma/migrations/${migration}/migration.sql`)).toContain(invariants);
+    const carriers = readdirSync(dir)
+      .filter((d) => /_(comment_(nodes|rulings)|encrypted_comment_anchor_nullable|encrypted_anchor_hash_scrub|system_memories_commentable|include_edges_lifecycle|drop_node_mint_columns|edge_delete_governed_lookups)$/.test(d)).sort();
+    // #6835: the newest carrier replaces ONLY hadron_edges_governed_immutable() (its CREATE adds the #5096 SET search_path, which the
+    // canonical file leaves to the guard loop that post-push runs last); the whole file was last copied verbatim by #6254's migration.
+    const newest = carriers.at(-1)!;
+    expect(newest).toMatch(/_edge_delete_governed_lookups$/);
+    const functionOf = (sql: string) => {
+      const start = sql.indexOf('CREATE OR REPLACE FUNCTION hadron_edges_governed_immutable()');
+      expect(start, 'the governed-edge function must be in the file').toBeGreaterThanOrEqual(0);
+      return sql.slice(start, sql.indexOf('END $$;', start) + 'END $$;'.length);
+    };
+    const withoutSetClause = (sql: string) => sql.replace('LANGUAGE plpgsql SET search_path = public, pg_temp AS $$', () => 'LANGUAGE plpgsql AS $$');
+    expect(functionOf(invariants)).toBe(withoutSetClause(functionOf(read(`../../../../../prisma/migrations/${newest}/migration.sql`))));
+    // Past its header, the rest of the file is exactly what #6254's migration copied: only that function differs from it.
+    const lastWhole = carriers.filter((d) => /_drop_node_mint_columns$/.test(d)).at(-1)!;
+    const copied = read(`../../../../../prisma/migrations/${lastWhole}/migration.sql`);
+    // A change to any OTHER function in the file fails this on purpose: it needs its own carrier migration and an edit here.
+    // (The header comment names the carrying migrations and grows with each one; the statements start at the first rule.)
+    const statements = (sql: string) => {
+      const from = sql.indexOf('-- A comment is never approved');
+      expect(from, 'the first rule of the file moved: update this marker').toBeGreaterThanOrEqual(0);
+      return sql.slice(from);
+    };
+    expect(copied).toContain(statements(invariants).replace(functionOf(invariants), () => functionOf(copied)));
     expect(read('../../../../../prisma/post-push.sql')).toContain('\\ir comment-invariants.sql');
   });
 });

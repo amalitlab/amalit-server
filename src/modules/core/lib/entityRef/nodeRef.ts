@@ -124,7 +124,7 @@ async function findHistoricalMemories(
 export async function isConcealedNodeRefAmbiguity(
   db: Pick<PrismaClient, 'node'>,
   error: unknown,
-  canReadMemoryId: (memoryId: string) => Promise<boolean>,
+  canReadClaimant: (memoryId: string, loc: string) => Promise<boolean>,
 ): Promise<boolean> {
   if (!(error instanceof AmbiguousLegacyUrnError) || !error.candidateNodeIds) return false;
   const claimants = await db.node.findMany({
@@ -132,10 +132,12 @@ export async function isConcealedNodeRefAmbiguity(
       id: { in: [...error.candidateNodeIds] }, deletedAt: null,
       memory: { deletedAt: null },
     },
-    select: { memoryId: true },
+    select: { memoryId: true, loc: true },
   });
-  for (const memoryId of new Set(claimants.map((n) => n.memoryId))) {
-    if (await canReadMemoryId(memoryId)) return false;
+  // #6509: a node claimant counts as read when the door's single read would admit THAT node (its loc too: a branch grant
+  // admits some nodes of a memory and not others), so the predicate takes the node's address, not only its memory.
+  for (const n of claimants) {
+    if (await canReadClaimant(n.memoryId, n.loc)) return false;
   }
   return true;
 }

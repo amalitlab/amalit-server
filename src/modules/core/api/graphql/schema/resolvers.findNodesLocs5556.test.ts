@@ -15,9 +15,10 @@
  *   9. appNodes refuses `locs`. (8, MCP parity, is server.findNodesLocs5556.test.ts.)
  */
 import { randomUUID } from 'node:crypto';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { MAX_LOCS } from '../../../lib/retrieval/locList.js';
 import { LOC_SEGMENTS_MAX_LIMIT } from '../../../lib/memoryLocSegments.js';
@@ -25,10 +26,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import type { EmbeddingClient } from '../../../lib/embedding/index.js';
 import { setEmbeddingClientForTests, resetEmbeddingClientForTests } from '../../../lib/embedding/index.js';
 import { embedNode } from '../../../jobs/embedNodes.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const Q = resolvers.Query as any;
 const admin = (): Context => ({ db, roles: ['ADMIN'], userId: 'admin-5556' });

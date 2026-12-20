@@ -10,30 +10,34 @@ import { mcpRequestSessionContext } from '../../auth/mcp/requestSession.js';
  */
 import { z } from 'zod';
 import { GraphQLError } from 'graphql';
-import type { HadronMcpServer as McpServer } from '../../../composition/mcp/hadronMcpServer.js';
-import { offTeamTool } from '../../../composition/mcp/disabledTools.js';
+import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
+import { offTeamTool } from '../../../shared/mcp/disabledTools.js';
+import { resolverView } from '../../../shared/mcp/resolverView.js';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
 import { appKeyCaller } from '../../platform/lib/appKeyScopes/scopes.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { type AuthContext, validateSessionBinding } from '../../auth/middleware/auth.js';
+import { type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import { stopSignalMutations, stopSignalQueries } from '../api/graphql/schema/resolvers.stopSignal.js';
+import { type AuthContext } from '../../auth/middleware/auth.js';
+import { validateSessionBinding } from '../../platform/lib/requestSessionBinding.js';
 import { runAsActor } from '../../../shared/lib/requestActor.js';
 import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import type { StopSignalView } from '../api/graphql/schema/resolvers.stopSignal.js';
 import { resolveAppRef } from '../../platform/lib/entityRef/appRef.js';
 import { stopNames } from '../lib/stopSignals/names.js';
-import { isTrustedRefusal } from '../../../composition/api/graphql/formatError.js';
+import { isTrustedRefusal } from '../../core/api/graphql/formatError.js';
 import { refusalText } from '../../../shared/lib/refEcho.js';
 
 type Row = Record<string, any>;
 type Resolver<A, R> = (parent: unknown, args: A, ctx: Context) => Promise<R>;
-const Q = resolvers.Query as unknown as {
+// The team's own resolver maps: the same functions the composed GraphQL map serves (#6153).
+const Q = resolverView<{
   teamStopSignals: Resolver<{ appRef: string; worker?: string; includeEnded?: boolean; first?: number; after?: string }, { signals: StopSignalView[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } }>;
-};
-const M = resolvers.Mutation as unknown as {
+}>()(stopSignalQueries);
+const M = resolverView<{
   setTeamStopSignal: Resolver<{ input: Row }, StopSignalView>;
   liftTeamStopSignal: Resolver<{ appRef: string; id: string }, { signal: StopSignalView; changed: boolean }>;
-};
+}>()(stopSignalMutations);
 
 /** The write tools: gated by the caller-session gate. */
 export const STOP_SIGNAL_WRITE_TOOLS = ['hadron_stop_signal_set', 'hadron_stop_signal_lift'] as const;

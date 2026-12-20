@@ -8,10 +8,11 @@
  * never gets that exemption. Redaction: a subject is named only when `audience.ctx` may read it;
  * otherwise only its position and the count are given.
  */
-import type { Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { canReadMemoryRecord, requireAgentAccess, requireReadableAgent } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { classifyOrgAgentLicense } from '../auth/orgAgentInstallLicense.js';
+import { requireAgentDefinitionAccess } from '../auth/agentDefinitionAccess.js';
 import { AgentNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
 
 /** Raw blocker -> the public code S1 throws and S2 shows. */
@@ -61,7 +62,7 @@ async function usable(db: Db, audience: CloneAudience, agentId: string): Promise
 }
 
 /** The Agent read gate as a boolean, for naming a subject only to a caller who may read it. */
-async function mayReadAgent(ctx: Context, agentId: string): Promise<{ name: string } | null> {
+export async function mayReadAgent(ctx: Context, agentId: string): Promise<{ name: string } | null> {
   const agent = await ctx.db.agent.findUnique({ where: { id: agentId } });
   try {
     await requireReadableAgent(ctx, agent, agentId);
@@ -83,7 +84,8 @@ export async function cloneBlockers(db: Db, sourceAgentId: string, audience: Clo
   const out: CloneBlocker[] = [];
 
   if (source.visibility !== 'PUBLIC') {
-    const exempt = audience.kind === 'org' && audience.orgId === source.organizationId && (await manages(audience.ctx, source));
+    // #6902 (QPF A): the exemption is the Agent's definition managers', not the platform role's alone.
+    const exempt = audience.kind === 'org' && audience.orgId === source.organizationId && (await managesDefinition(audience.ctx, source));
     if (!exempt) out.push(blocker(CLONE_BLOCKER_CODES.AGENT_NOT_PUBLIC, [{ position: 0 }]));
   }
   if (source.deletedAt) {
@@ -122,6 +124,21 @@ export async function cloneBlockers(db: Db, sourceAgentId: string, audience: Clo
   }
   if (bad.length) out.push(blocker(CLONE_BLOCKER_CODES.IMPORT_UNUSABLE, bad));
   return out;
+}
+
+/**
+ * #6902 (QPF A): the definition gate ({@link requireAgentDefinitionAccess}) as a boolean. A clone copies the source's
+ * instructions into a new Agent, so a non-PUBLIC source is exempt only for one of the Agent's definition managers; the
+ * platform role alone is not one. A caller who is not a platform admin is judged exactly as by {@link manages}.
+ */
+async function managesDefinition(ctx: Context, agent: { organizationId: string | null; ownerUserId: string | null }): Promise<boolean> {
+  try {
+    await requireAgentDefinitionAccess(ctx, agent);
+    return true;
+  } catch (e) {
+    if ((e as { extensions?: { code?: string } }).extensions?.code === 'FORBIDDEN') return false;
+    throw e;
+  }
 }
 
 /** The cor:dmo:050:13 manage gate as a boolean. */

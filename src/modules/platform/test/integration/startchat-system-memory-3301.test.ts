@@ -12,16 +12,13 @@
  * The refusal is the same "No target memory available" answer as any unreadable target, and a
  * refused call creates no Chat, Message, node or memory.
  */
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey, createDbAppAgent, createDbAppMember } from '../../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../appWithKey.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { serveAgentBootPrompt } from '../servedBootPrompt.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 let suffix: string;
 let orgId: string;

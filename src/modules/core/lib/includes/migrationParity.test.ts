@@ -1,10 +1,15 @@
-/** #2040 — the lifecycle migration yields exactly the definitions the post-push path built. */
+/**
+ * #2040 — the lifecycle migration yields exactly the definitions the post-push path built, except hadron_edges_governed_immutable(),
+ * which #6835's migration (20261219010000_edge_delete_governed_lookups) replaced: its text is compared in the second test below.
+ */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { describe, expect, it } from 'vitest';
+import { withoutHistoricalMintClause } from '../../../../shared/test/helpers.js';
 
-const sql = readFileSync(fileURLToPath(new URL('../../../../../prisma/migrations/20261018230100_include_edges_lifecycle/migration.sql', import.meta.url)), 'utf8');
+// #6254: the copied comment invariant's mint clause reads columns that are gone; replay the rest.
+const sql = withoutHistoricalMintClause(readFileSync(fileURLToPath(new URL('../../../../../prisma/migrations/20261018230100_include_edges_lifecycle/migration.sql', import.meta.url)), 'utf8'));
 
 // #5096: a post-push-built database ends with every function's search_path pinned (prisma/guard-search-path-invariants.sql, applied last),
 // and the migration's CREATE OR REPLACE FUNCTION (no SET clause) resets it, so the pinned line is left out of the comparison. In a
@@ -20,6 +25,9 @@ const DEFS = `
   SELECT 'ck:' || conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'chk_edges_governed_anchor'
   ORDER BY 1`;
 
+const replaysOf = (migration: string) => readFileSync(fileURLToPath(new URL(`../../../../../prisma/migrations/${migration}/migration.sql`, import.meta.url)), 'utf8');
+const GOVERNED_FN = 'fn:hadron_edges_governed_immutable';
+
 describe('migration 20261018230100_include_edges_lifecycle', () => {
   it('leaves a post-push-built database unchanged (same functions, triggers and CHECK)', async () => {
     const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
@@ -30,10 +38,33 @@ describe('migration 20261018230100_include_edges_lifecycle', () => {
       expect(before.length).toBeGreaterThanOrEqual(8);
       await client.query(sql);
       const after = (await client.query(DEFS)).rows;
-      expect(after).toEqual(before);
+      // The governed-edge function is #6835's now (a later migration replaced the text this one carries).
+      const kept = (rows: { k: string }[]) => rows.filter((r) => r.k !== GOVERNED_FN);
+      expect(kept(after)).toEqual(kept(before));
     } finally {
       await client.query('ROLLBACK').catch(() => {});
       await client.end();
     }
+  });
+});
+
+describe('migration 20261219010000_edge_delete_governed_lookups (#6835)', () => {
+  it('leaves a post-push-built database unchanged: its function text is the canonical one', async () => {
+    const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    await client.connect();
+    try {
+      await client.query('BEGIN');
+      const before = (await client.query(DEFS)).rows;
+      expect(before.some((r: { k: string }) => r.k === GOVERNED_FN)).toBe(true);
+      await client.query(replaysOf('20261219010000_edge_delete_governed_lookups'));
+      expect((await client.query(DEFS)).rows).toEqual(before);
+    } finally {
+      await client.query('ROLLBACK').catch(() => {});
+      await client.end();
+    }
+  });
+
+  it('carries its own search_path pin (a CREATE OR REPLACE without SET resets the #5096 pin)', () => {
+    expect(replaysOf('20261219010000_edge_delete_governed_lookups')).toMatch(/LANGUAGE plpgsql SET search_path = public, pg_temp AS \$\$/);
   });
 });

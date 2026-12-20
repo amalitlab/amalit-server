@@ -11,9 +11,7 @@ import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
 import * as locValidation from '../lib/validateLoc.js';
 import * as urnValidation from '../../../shared/lib/urn.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 
 let mcp: ReturnType<typeof createTestableMcpServer>;
 let server: Server;

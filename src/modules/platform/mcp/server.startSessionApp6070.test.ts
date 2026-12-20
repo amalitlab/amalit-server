@@ -16,11 +16,12 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey } from '../../../shared/test/helpers.js';
+import { cleanDb } from '../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../test/appWithKey.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { mintUserApiKey } from '../../auth/middleware/auth.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
-import { SHAPE_HADRON_START_SESSION } from '../../../composition/mcp/toolShapes.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
+import { SHAPE_HADRON_START_SESSION } from './platformToolShapes.js';
 
 let server: Server;
 let baseUrl: string;
@@ -68,6 +69,15 @@ async function post(body: unknown, opts: { key?: string; headers?: Record<string
   try { json = JSON.parse(data.length ? data[data.length - 1] : text); } catch { /* not JSON */ }
   return { status: res.status, text, json };
 }
+/**
+ * #7244: a batch streams one SSE event per response, in the order the calls FINISH, so the last event is not the last
+ * call's answer. Every event's message (a JSON-RPC array is flattened), found by `id`, never by position.
+ */
+const messagesOf = (text: string): any[] => {
+  const events = text.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).filter(Boolean);
+  const parsed = (events.length ? events : [text]).map((e) => { try { return JSON.parse(e); } catch { return null; } });
+  return parsed.flat().filter(Boolean);
+};
 const resultText = (result: any): string => result?.content?.map((c: { text: string }) => c.text).join('\n') ?? '';
 const toolText = (r: { json: any }): string => resultText(r.json?.result);
 const isToolError = (r: { json: any }): boolean => r.json?.result?.isError === true;
@@ -141,6 +151,20 @@ describe('#6070 (a): the named App is admitted only through the participation ga
   });
 });
 
+describe('#7244: a batch answer is read by id, whatever order the calls finish in', () => {
+  const setApp = { jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: 'ok' }] } };
+  const started = { jsonrpc: '2.0', id: 7, result: { content: [{ type: 'text', text: 'Session started: s1' }] } };
+  const sse = (...m: unknown[]) => m.map((x) => `event: message\ndata: ${JSON.stringify(x)}\n`).join('\n');
+  it('the start_session answer is found when it streams before the set_active_app answer', () => {
+    const found = messagesOf(sse(started, setApp)).find((m) => m.id === 7);
+    expect(startedId(resultText(found?.result))).toBe('s1');
+  });
+  it('and when it streams after, or arrives as one JSON array', () => {
+    expect(messagesOf(sse(setApp, started)).find((m) => m.id === 7)).toBeTruthy();
+    expect(messagesOf(JSON.stringify([setApp, started])).find((m) => m.id === 7)).toBeTruthy();
+  });
+});
+
 describe('#6070 (b): the argument outranks a selection naming another App, with no refusal', () => {
   it('a stored selection (client id) naming App B: the session is started in App A', async () => {
     sessionless();
@@ -157,8 +181,7 @@ describe('#6070 (b): the argument outranks a selection naming another App, with 
     sessionless();
     const key = await mintKey();
     const r = await post([call('hadron_set_active_app', { app: appB.urn }, 1), start({ app: appA.id })], { key });
-    const results: any[] = Array.isArray(r.json) ? r.json : [r.json];
-    const started = results.find((m) => m?.id === 7);
+    const started = messagesOf(r.text).find((m) => m?.id === 7);
     expect(started?.result?.isError).not.toBe(true);
     const id = startedId(resultText(started?.result));
     expect((await db.session.findUniqueOrThrow({ where: { id: id! } })).appId).toBe(appA.id);

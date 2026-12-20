@@ -6,17 +6,19 @@
 -- 20261013170000_encrypted_comment_anchor_nullable, then #1869's insert check in
 -- 20261013180000_encrypted_anchor_hash_scrub, then #1935's commentable system
 -- memories in 20261015100000_system_memories_commentable, then #2040's kind-aware
--- governed-edge triggers (INCLUDE) in 20261018230100_include_edges_lifecycle. Change it only together with a new
+-- governed-edge triggers (INCLUDE) in 20261018230100_include_edges_lifecycle, then #6254's mint-free comment check in
+-- 20261208200000_drop_node_mint_columns, then #6835's delete-branch kind test in 20261219010000_edge_delete_governed_lookups (that
+-- migration carries only hadron_edges_governed_immutable(), the one function it changes). Change it only together with a new
 -- migration that carries the new text. Idempotent.
 --
 -- The application path refuses every case first with a typed error; these are
 -- the backstop that makes a path bug fail loudly instead of corrupting.
 
--- A comment is never approved or minted (cor:dmo:110:06).
+-- A comment is never approved (cor:dmo:110:06).
 ALTER TABLE "nodes" DROP CONSTRAINT IF EXISTS "chk_nodes_comment_unapproved";
 ALTER TABLE "nodes" ADD CONSTRAINT "chk_nodes_comment_unapproved" CHECK (
   "node_type" <> 'comment'
-  OR ("approved_rev_no" IS NULL AND "approval_hash" IS NULL AND "minted_at" IS NULL AND "minted_hash" IS NULL));
+  OR ("approved_rev_no" IS NULL AND "approval_hash" IS NULL));
 
 -- An anchor carries its revision and an optional hash; other edges carry neither (cor:dmo:110:01).
 ALTER TABLE "edges" DROP CONSTRAINT IF EXISTS "chk_edges_governed_anchor";
@@ -183,10 +185,14 @@ BEGIN
     END IF;
     RETURN NEW;
   END IF;
-  IF OLD.governed_kind IN ('COMMENT_ANCHOR', 'COMMENT_REPLY')
-     AND EXISTS (SELECT 1 FROM nodes WHERE id = OLD.source_id)
-     AND EXISTS (SELECT 1 FROM memories WHERE id = OLD.memory_id) THEN
-    RAISE EXCEPTION 'COMMENT_INVARIANT: governed comment edge % is removed only with its comment', OLD.id USING ERRCODE = 'check_violation';
+  -- #6835: the kind is decided from the row alone, in its own IF, so an ordinary or INCLUDE edge (the NULL kind never enters it)
+  -- reads neither table. As one condition the planner may order the table lookups ahead of the kind test, and a plan cached while
+  -- `nodes` was small then scanned it once per deleted edge.
+  IF OLD.governed_kind IN ('COMMENT_ANCHOR', 'COMMENT_REPLY') THEN
+    IF EXISTS (SELECT 1 FROM nodes WHERE id = OLD.source_id)
+       AND EXISTS (SELECT 1 FROM memories WHERE id = OLD.memory_id) THEN
+      RAISE EXCEPTION 'COMMENT_INVARIANT: governed comment edge % is removed only with its comment', OLD.id USING ERRCODE = 'check_violation';
+    END IF;
   END IF;
   RETURN OLD;
 END $$;

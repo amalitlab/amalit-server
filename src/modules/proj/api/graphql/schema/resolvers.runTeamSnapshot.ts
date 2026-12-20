@@ -7,12 +7,12 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { managesApp } from '../../../../platform/lib/auth/appManagement.js';
 import { requirePersonAsThemselves, requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
-import { isAppRefResolutionFailure } from '../../../../platform/lib/auth/workerRead.js';
+import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import type { Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import type { ActInstruction } from '../../../../platform/lib/auth/instructedAct.js';
+import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { automationGrantAdmission, finalAutomationGrantAdmission, lockAutomationGrantActor, refuseAutomationGrantPrincipal } from '../../../../platform/api/graphql/schema/automationGrantInstruction.js';
-import { appendCredentialInstructionEvent } from '../../../lib/agentTasks/events.js';
+import { appendCredentialInstructionEvent } from '../../../../platform/lib/agentTasks/events.js';
 
 const denied = () => authorizationDenied();
 const APP_SELECT = { id: true, organizationId: true, ownerUserId: true } as const;
@@ -42,7 +42,7 @@ async function appOf(ctx: Context, ref: string) {
 }
 async function manager(ctx: Context, observed: App) {
   const app = await ctx.db.app.findFirst({ where: { id: observed.id, deletedAt: null, uninstalledAt: null }, select: APP_SELECT });
-  if (!app || app.organizationId !== observed.organizationId || app.ownerUserId !== observed.ownerUserId || !await managesApp(ctx, app)) throw denied();
+  if (!app || app.organizationId !== observed.organizationId || app.ownerUserId !== observed.ownerUserId || !await managesApp(ctx, app, 'content')) throw denied();
 }
 async function triggerLive(ctx: Context, appId: string, kind: string, id: string) {
   const where = { id, appId, deletedAt: null };

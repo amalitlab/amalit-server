@@ -4,7 +4,7 @@
  * credential: a sign-in JWT on /graphql, and nothing else. The Apollo context is
  * the one place that sets it, so a hand-built Context cannot stand in for this.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { db } from '../../../../shared/integrations/db/client.js';
@@ -12,9 +12,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { signJwt } from '../../../auth/auth/jwt.js';
 import { mintUserApiKey } from '../../../auth/middleware/auth.js';
-import { createServerOnCleanDb } from '../../../../shared/test/startServerFixture.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+import { createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 
 let server: Server;
 let baseUrl: string;

@@ -9,7 +9,7 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { readFileSync } from 'node:fs';
 import { Client } from 'pg';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { cleanDb, withoutHistoricalMintClause } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
@@ -19,10 +19,6 @@ import { isCiphertext, parseDataKey } from '../../../../../shared/lib/crypto.js'
 import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
 import { encryptNodeFieldsWithKey } from '../../../lib/nodeCrypto.js';
 import { buildNodeRevisionSnapshot, createNodeRevision, editorFromAuth } from '../../../lib/nodeRevisionSnapshot.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 let admin: { id: string };
 let orgId: string;
@@ -340,7 +336,8 @@ describe('#1663 review — encrypted memories (local P2-2)', () => {
     const client = new Client({ connectionString: process.env.DATABASE_URL });
     await client.connect();
     try {
-      await client.query(readFileSync(new URL('../../../../../../prisma/migrations/20261013170000_encrypted_comment_anchor_nullable/migration.sql', import.meta.url), 'utf8'));
+      // #6254: the copied comment invariant's mint clause reads columns that are gone; replay the rest.
+      await client.query(withoutHistoricalMintClause(readFileSync(new URL('../../../../../../prisma/migrations/20261013170000_encrypted_comment_anchor_nullable/migration.sql', import.meta.url), 'utf8')));
       // The replay installs that migration's invariants; restore the current
       // ones, as the later migrations do in prod, so no later test file on
       // this worker's database runs against a stale check (#1935).

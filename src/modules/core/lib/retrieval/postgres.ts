@@ -10,7 +10,7 @@ import { openThreadsSql } from '../comments/openThreads.js';
  */
 import { Prisma } from '../../../../generated/prisma/index.js';
 import { contentScopeSql, effectiveContentScope } from '../comments/scope.js';
-import { approvalStateSql, mintedSql } from '../nodeApproval.js';
+import { approvalStateSql } from '../nodeApproval.js';
 import type {
   NodeRetrievalProvider,
   LexicalHit,
@@ -29,7 +29,7 @@ import type {
 import type { VectorHit, ChunkHit } from '../../services/embedding/vectors.js';
 import { vectorSearchNodes, vectorSearchChunks, vectorRanksOf, type NodeVectorScope } from '../../services/embedding/vectors.js';
 import { UnindexableQueryError, compileBooleanQuery } from './tsquery.js';
-import { compileNodeWhere, compileNodePropertySort } from './nodeWhere.js';
+import { compileNodeWhere, compileNodePropertySort, NODE_TIE_BREAK } from './nodeWhere.js';
 import { regexSearchTimeoutMs } from './regexTimeout.js';
 import { defaultExcludedNodeTypes } from './defaultNodeTypes.js';
 import { PARENT_LOC_SQL } from '../childLoc.js';
@@ -48,6 +48,8 @@ function filterClause(f: NodeSqlFilter | undefined, bind: (v: unknown) => string
   // #5412 section 5: the branch arm first, so every leg (lexical, regex, browse, counts, vector) carries it.
   const branch = branchSqlClause(flt.branches, bind);
   if (branch) parts.push(branch);
+  // #1885: and what the effective memory leaves out of its bases, on every leg too.
+  if (flt.excludeNodeIds?.length) parts.push(`id <> ALL(${bind([...flt.excludeNodeIds])}::text[])`);
   if (flt.tombstoneMemoryIds !== undefined) {
     parts.push(`(deleted_at IS NULL OR (node_type <> 'comment' AND memory_id = ANY(${bind(flt.tombstoneMemoryIds)}::text[])))`);
   }
@@ -82,10 +84,8 @@ function filterClause(f: NodeSqlFilter | undefined, bind: (v: unknown) => string
   if (flt.where) parts.push(`(${compileNodeWhere(flt.where, bind)})`);
   const approval = approvalStateSql(flt.approvalState); // #1591
   if (approval) parts.push(approval);
-  const mint = mintedSql(flt.minted);
-  if (mint) parts.push(mint);
-  // #1607 (cor:dmo:110:06) — approval and mint status sets never contain comments.
-  if (approval || flt.minted != null) parts.push("node_type <> 'comment'");
+  // #1607 (cor:dmo:110:06) — an approval status set never contains comments.
+  if (approval) parts.push("node_type <> 'comment'");
   // #1608 (cor:dmo:110:08) — content, comments or both; CONTENT by default.
   const threads = openThreadsSql(flt.hasOpenThreads, bind, 'nodes.id', 'nodes.memory_id', flt.syntheticCommentMemoryIds);
   if (threads) parts.push(threads);
@@ -105,9 +105,9 @@ function filterClause(f: NodeSqlFilter | undefined, bind: (v: unknown) => string
 function browseOrderByClause(sort: BrowseSort | undefined, propertySort?: NodePropertySort): string {
   if (propertySort) return compileNodePropertySort(propertySort);
   switch (sort) {
-    case 'seq': return 'seq ASC NULLS LAST, loc ASC';
-    case 'updatedAt': return 'updated_at DESC, loc ASC';
-    default: return 'loc ASC';
+    case 'seq': return `seq ASC NULLS LAST, loc ASC${NODE_TIE_BREAK}`;
+    case 'updatedAt': return `updated_at DESC, loc ASC${NODE_TIE_BREAK}`;
+    default: return `loc ASC${NODE_TIE_BREAK}`;
   }
 }
 
@@ -118,9 +118,9 @@ function browseOrderByClause(sort: BrowseSort | undefined, propertySort?: NodePr
 function orderByClause(sort: LexicalSort | undefined, propertySort?: NodePropertySort): string {
   if (propertySort) return compileNodePropertySort(propertySort);
   switch (sort) {
-    case 'loc': return 'loc ASC';
-    case 'seq': return 'seq ASC NULLS LAST, loc ASC';
-    case 'updatedAt': return 'updated_at DESC';
+    case 'loc': return `loc ASC${NODE_TIE_BREAK}`;
+    case 'seq': return `seq ASC NULLS LAST, loc ASC${NODE_TIE_BREAK}`;
+    case 'updatedAt': return `updated_at DESC, loc ASC${NODE_TIE_BREAK}`;
     default: return 'score DESC, loc ASC';
   }
 }

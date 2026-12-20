@@ -1,14 +1,15 @@
 /** #3354: credentialOnly override contract, authority-vs-candidate fence, userless startChat query skip. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppAgent, createDbAppWithKey } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
-import { canReadMemory, canWriteToMemory, getAppMemoryAccess, getAppMemoryCandidates, getPrincipalAppMemoryAccess } from '../../../../core/mcp/access-control.js';
+import { canReadMemory, canWriteToMemory } from '../../../../core/mcp/access-control.js';
+import { getAppMemoryAccess, getAppMemoryCandidates, getPrincipalAppMemoryAccess } from '../../../lib/auth/appIdFold.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const mutations = resolvers.Mutation as any;
 let fixture: Awaited<ReturnType<typeof seed>>;
 

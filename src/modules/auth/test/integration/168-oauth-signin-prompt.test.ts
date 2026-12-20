@@ -14,7 +14,8 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { signJwt } from '../../auth/jwt.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
+import { configureGitHubSignInEnv } from '../../../../composition/test/githubSignInEnv.js';
 
 // Only the identity-provider boundary is synthetic. Login state, callback,
 // JWT cookie and the authorize/consent handlers run locally for real (#2625).
@@ -77,7 +78,12 @@ const REDIRECT = 'com.hadronmemory.ios://oauth/callback';
 const clientId = `dcr_${'b'.repeat(32)}`;
 let mcpResource: string;
 
+// #7190: /auth/github answers 503 unless GitHub sign-in is configured (client id AND secret), so this file's GitHub
+// logins configure it. The helper restores it in afterAll.
+let restoreGitHubEnv: () => void;
+
 beforeAll(async () => {
+  restoreGitHubEnv = configureGitHubSignInEnv();
   const app = await createServerOnCleanDb();
   server = createHttpServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -86,6 +92,7 @@ beforeAll(async () => {
   mcpResource = `${baseUrl}/mcp`;
 });
 afterAll(async () => {
+  restoreGitHubEnv();
   await closeServerIfStarted(server);
 });
 beforeEach(async () => {

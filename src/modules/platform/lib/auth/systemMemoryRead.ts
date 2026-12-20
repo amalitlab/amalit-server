@@ -4,40 +4,14 @@
  * Caps report existing writes; callers use presence for record admission.
  */
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
-import { FULL, READ, WRITE, type GrantWithCaps } from '@hadron-memory/access-control';
+import { FULL, NONE, READ, WRITE, type GrantWithCaps } from '@hadron-memory/access-control';
 import { resolveUserApps } from '../../../auth/auth/user-app-resolution.js';
-import { getAppMemoryCandidates, participantSystemMemoryFolds } from '../../../core/mcp/access-control.js';
+import { getAppMemoryCandidates, participantSystemMemoryFolds } from './appIdFold.js';
 import { getManagedSystemMemoryIds } from './managedSystemMemory.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
-import { installMemoryAudience, isInstallMemoryRow } from './installMemory.js';
-
-type GrantPrincipal = { userId?: string | null; roles?: readonly string[]; impersonation?: { orgId: string } | null; clientId?: string | null };
-
-/**
- * #1813: the principal-keyed lookups {@link systemMemoryReadGrants} repeats per record, memoized for ONE list.
- *
- * Bound to the principal at construction, so a batch cannot be handed a different caller: every memo below is
- * a pure function of (db, principal) and nothing else. It lives only as long as the list that built it (never
- * module- or request-global), so a revocation committed before the NEXT request is always seen by it.
- * Per-record rows (the memory, its Agent, its org) are deliberately not memoized here.
- */
-export type SystemMemoryGrantBatch = {
-  principal: GrantPrincipal;
-  /** The user's Apps, resolved once. */
-  apps?: ReturnType<typeof resolveUserApps>;
-  /** Ids the manager helper admits, over EVERY Agent system memory; callers filter by id. Keeps restrictToOrgId. */
-  managedIds?: Promise<Set<string>>;
-  /** Per-App licensed fold, computed on first use by an App that survives the impersonation filter. */
-  appAccess: Map<string, Promise<Map<string, string>>>;
-  /** Per-App attribution rows (urn + the caller's membership role). */
-  appAttribution: Map<string, Promise<{ urn: string | undefined; role: string | undefined }>>;
-  participantFolds?: ReturnType<typeof participantSystemMemoryFolds>;
-};
-
-/** A fresh, empty batch for one list read by `principal`. */
-export function createSystemMemoryGrantBatch(principal: GrantPrincipal): SystemMemoryGrantBatch {
-  return { principal, appAccess: new Map(), appAttribution: new Map() };
-}
+import { installMemoryAudience } from './installMemory.js';
+import { isInstallMemoryRow } from '../../../core/lib/auth/installMemoryRow.js';
+import type { GrantPrincipal, SystemMemoryGrantBatch } from './systemMemoryGrantBatch.js';
 
 export async function systemMemoryReadGrants(
   db: PrismaClient,
@@ -77,15 +51,15 @@ export async function systemMemoryReadGrants(
       // while this principal carries plain strings from the request context;
       // widening the package helper for a no-behavior-change pin was ruled
       // out at #1841. Keep these two lines equivalent to isPlatformAdmin.
-      // #1787 (cor:dmo:050:13): a platform admin who may manage the Agent
-      // (requireAgentAccess) reads its definition — read-only, exactly what
-      // canReadMemoryRecord admits. Every other user-owned memory stays the
-      // owner's alone, and impersonation carries no platform role.
+      // #1787: a platform admin who may shut the Agent down (requireAgentAccess) opens its system memory's RECORD.
+      // #6715 (QMT A, cor:dmo:050:13): with no capability on it: a platform admin, by that role, neither reads nor
+      // writes an Agent's instructions, so the grant carries no read (the content gates agree). Every other user-owned
+      // memory stays the owner's alone, and impersonation carries no platform role.
       grants.push({
         source: 'PLATFORM_ROLE',
         role: principal.roles!.includes('OWNER') ? 'OWNER' : 'ADMIN',
         via: null,
-        caps: READ,
+        caps: NONE,
       });
     }
     return grants;
@@ -93,8 +67,10 @@ export async function systemMemoryReadGrants(
   if (!agent.organizationId) return [];
   const org = await db.organization.findFirst({ where: { id: agent.organizationId, deletedAt: null }, select: { urn: true } });
   if (!org) return [];
+  // #6715 (QMX A, cor:dmo:050:13): the platform role opens the record of an organization's Agent's system memory, with
+  // no capability on it; a platform admin who is also a live ADMIN/OWNER of the organization holds the ORG_ROLE below.
   if (!principal.impersonation && (principal.roles?.includes('ADMIN') || principal.roles?.includes('OWNER'))) {
-    grants.push({ source: 'PLATFORM_ROLE', role: principal.roles.includes('OWNER') ? 'OWNER' : 'ADMIN', via: null, caps: WRITE });
+    grants.push({ source: 'PLATFORM_ROLE', role: principal.roles.includes('OWNER') ? 'OWNER' : 'ADMIN', via: null, caps: NONE });
   }
   if (managed) {
     // Attribution only: authority was decided by the shared manager helper.

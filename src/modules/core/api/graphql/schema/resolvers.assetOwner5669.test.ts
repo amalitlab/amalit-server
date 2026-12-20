@@ -4,6 +4,8 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeResolvers } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
+import { randomBytes } from 'node:crypto';
+import { hashUserApiKey, resolveCredentialContextWithStatus, USER_API_KEY_PREFIX } from '../../../../auth/middleware/auth.js';
 import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
 
 vi.mock('../../../integrations/objectstore/index.js', async (importOriginal) => ({
@@ -13,7 +15,6 @@ vi.mock('../../../integrations/objectstore/index.js', async (importOriginal) => 
   headObject: vi.fn().mockResolvedValue({ exists: true }),
   getObjectStoreBucket: vi.fn().mockReturnValue('test-bucket'),
 }));
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let ownerId: string, appId: string, memoryId: string, memoryUrn: string, assetId: string;
 beforeEach(async () => {
@@ -22,6 +23,7 @@ beforeEach(async () => {
   const owner = await db.user.create({ data: { handle: 'assetowner5669' } });
   const agent = await db.agent.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:agent`, name: 'agent' } });
   const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:app`, name: 'app', appAgents: { create: { agentId: agent.id } } } });
+  await db.orgMember.create({ data: { organizationId: org.id, userId: owner.id, role: 'READER' } });
   const memory = await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:personal`, name: 'personal', class: 'personal', userId: owner.id, appId: app.id, userMemoryOfAgentId: agent.id, acceptsUploads: true } });
   await db.agentSubscription.create({ data: { userId: owner.id, agentId: agent.id, activatedAt: new Date(), revokedAt: new Date() } });
   const asset = await db.asset.create({ data: { id: generateId(), memoryId: memory.id, filename: 'proof.pdf', mimeType: 'application/pdf', sizeBytes: 123, storageKey: 'proof.pdf', scanStatus: 'CLEAN', uploadedBy: owner.id } });
@@ -79,30 +81,44 @@ describe('#5885 Node.asset cross-memory: subscription state per principal', () =
       : { activatedAt: null, revokedAt: null, expiresAt: null };
     await db.agentSubscription.update({ where: { userId_agentId: { userId: ownerId, agentId: memory.userMemoryOfAgentId! } }, data });
   };
-  const parentNode = async (assetRef = assetId) => {
-    const parent = await db.memory.create({ data: { id: generateId(), organizationId: (await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).organizationId, urn: `asset-owner-5669:parent-${generateId().slice(-6).toLowerCase()}`, name: 'parent', class: 'knowledge' } });
-    expect(parent.id).not.toBe(memoryId); // cross-memory: the same-memory branch skips the second gate
-    return { memoryId: parent.id, data: { asset: { id: assetRef } } };
+  const parentNode = async (ctx: Context, assetRef = assetId) => {
+    const memory = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
+    const parent = await db.memory.create({ data: { id: generateId(), organizationId: memory.organizationId, urn: `asset-owner-5669:parent-${generateId().slice(-6).toLowerCase()}`, name: 'parent', class: 'knowledge', visibility: 'PUBLIC' } });
+    const node = await db.node.create({ data: { id: generateId(), memoryId: parent.id, loc: 'pointer', name: 'pointer', data: { asset: { id: assetRef } } } });
+    expect(parent.id).not.toBe(memoryId);
+    // Prove the parent is actually readable by this principal, not a forged resolver parent.
+    const read = await resolvers.Query.node({}, { ref: node.id }, ctx);
+    expect(read?.id).toBe(node.id);
+    return read!;
+  };
+  const verifiedOwner = async (): Promise<Context> => {
+    const raw = USER_API_KEY_PREFIX + randomBytes(32).toString('hex');
+    await db.userApiKey.create({ data: { userId: ownerId, keyHash: hashUserApiKey(raw), keyPreview: raw.slice(-4), oauthScopes: [] } });
+    const { auth, credentialStatus } = await resolveCredentialContextWithStatus({ headers: { authorization: `Bearer ${raw}` }, ip: '127.0.0.1' } as never, db);
+    expect(credentialStatus).toBe('authenticated');
+    expect(auth.userId).toBe(ownerId);
+    return { ...auth, db, appId } as Context;
   };
   const principal = async (kind: 'session' | 'run'): Promise<Context> => {
     const memory = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
     if (kind === 'run') return { db, ...runAuthContext({ id: generateId(), appId, userId: ownerId, organizationId: memory.organizationId }) } as Context;
     const sessionId = generateId();
     await db.session.create({ data: { id: sessionId, appId, userId: ownerId, agentId: memory.userMemoryOfAgentId, memoryId } });
-    return context({ sessionId });
+    return { ...(await verifiedOwner()), sessionId };
   };
 
   it.each(states)('direct owner (verified user key, no binding), subscription %s: asset returned', async (state) => {
     await setState(state);
-    expect((await typeResolvers.Node.asset(await parentNode(), {}, context()))?.id).toBe(assetId);
+    const ctx = await verifiedOwner();
+    expect((await typeResolvers.Node.asset(await parentNode(ctx), {}, ctx))?.id).toBe(assetId);
   });
 
   for (const kind of ['session', 'run'] as const) {
-    it.each(states)(`${kind} principal for the owner, matching App, subscription %s`, async (state) => {
+    it.each(states.map(state => [state, state === 'live' ? 'asset returned' : 'null'] as const))(`${kind} principal for the owner, matching App, subscription %s: %s`, async (state) => {
       // the live counterpart on the same fixture first: the refusal below is the subscription's, not a missing App/memory/asset
       await setState('live');
-      const node = await parentNode();
       const ctx = await principal(kind);
+      const node = await parentNode(ctx);
       expect((await typeResolvers.Node.asset(node, {}, ctx))?.id).toBe(assetId);
       await setState(state);
       const got = await typeResolvers.Node.asset(node, {}, ctx);
@@ -117,10 +133,11 @@ describe('#5885 Node.asset cross-memory: subscription state per principal', () =
     const theirs = await db.memory.create({ data: { id: generateId(), organizationId: memory.organizationId, urn: `asset-owner-5669:theirs`, name: 'theirs', class: 'personal', userId: other.id, appId, userMemoryOfAgentId: memory.userMemoryOfAgentId } });
     const theirAsset = await db.asset.create({ data: { id: generateId(), memoryId: theirs.id, filename: 't.pdf', mimeType: 'application/pdf', sizeBytes: 1, storageKey: 't.pdf', scanStatus: 'CLEAN', uploadedBy: other.id } });
     const gone = await db.asset.create({ data: { id: generateId(), memoryId, filename: 'g.pdf', mimeType: 'application/pdf', sizeBytes: 1, storageKey: 'g.pdf', scanStatus: 'CLEAN', uploadedBy: ownerId, deletedAt: new Date() } });
-    expect((await typeResolvers.Node.asset(await parentNode(), {}, context()))?.id).toBe(assetId); // reachable control
-    expect(await typeResolvers.Node.asset(await parentNode(theirAsset.id), {}, context())).toBeNull();
-    expect(await typeResolvers.Node.asset(await parentNode(gone.id), {}, context())).toBeNull();
-    expect(await typeResolvers.Node.asset(await parentNode(generateId()), {}, context())).toBeNull();
+    const ctx = await verifiedOwner();
+    expect((await typeResolvers.Node.asset(await parentNode(ctx), {}, ctx))?.id).toBe(assetId); // reachable control
+    expect(await typeResolvers.Node.asset(await parentNode(ctx, theirAsset.id), {}, ctx)).toBeNull();
+    expect(await typeResolvers.Node.asset(await parentNode(ctx, gone.id), {}, ctx)).toBeNull();
+    expect(await typeResolvers.Node.asset(await parentNode(ctx, generateId()), {}, ctx)).toBeNull();
   });
 });
 

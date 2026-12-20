@@ -7,18 +7,19 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
+// #6153: the task-warning fields are declared by the module that reads them, on a context that extends core's.
+import type { TaskWarningsContext as Context } from './resolvers.taskWarnings.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { taskWarningsPlugin } from '../taskWarningsPlugin.js';
 import { pendingTaskWakes } from '../../../lib/agentTasks/taskWakes.js';
 import { loadStallInputs } from '../../../lib/agentTasks/stall.js';
 import * as warnings from './resolvers.taskWarnings.js';
 import * as workerGate from '../../../../platform/api/graphql/schema/resolvers.worker.js';
-import { appendTaskEvent } from '../../../lib/agentTasks/events.js';
+import { appendTaskEvent } from '../../../../platform/lib/agentTasks/events.js';
 import { finishableParents, finishField, type Assignee } from '../../../../../shared/test/finishWarningCarrier.js';
 useTeamEventHorizonTimeout(); // #4316: this file waits on the horizon; its own 30 s timeout, not an import side effect.
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 const M = resolvers.Mutation as any;
 const Q = settledTeamEventQueries(resolvers.Query, db) as any;
 let app: { id: string };

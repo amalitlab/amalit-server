@@ -1,17 +1,18 @@
 /** #3305 / ruling0108: an App membership never grants item reach to a user session. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey } from '../../../shared/test/helpers.js';
+import { cleanDb } from '../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../test/appWithKey.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { runAuthContext } from '../../auth/lib/auth/runPrincipal.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import { canReadMemory, canWriteToMemory, getAppMemoryAccess, getMemoryAccess, getPrincipalAppMemoryAccess } from '../../core/mcp/access-control.js';
+import { canReadMemory, canWriteToMemory, getMemoryAccess } from '../../core/mcp/access-control.js';
+import { getAppMemoryAccess, getPrincipalAppMemoryAccess } from '../lib/auth/appIdFold.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { getAccessibleMemoryIds } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { independentUserItemAccess } from '../../core/lib/auth/independentUserItemAccess.js';
 import type { RunToolContext } from '../lib/runner/tools/types.js';
 import { testRunAgentId } from '../test/runAgent.js';
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const mutationResolvers = resolvers.Mutation as any;
 const queryResolvers = resolvers.Query as any;
 const LOC = 'docs:entry';

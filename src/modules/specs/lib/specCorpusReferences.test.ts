@@ -1,24 +1,23 @@
 import { withIncludeHistoryTransaction } from '../../core/lib/includes/includeHistoryFence.js';
 import { waitForLockWaitersOfType } from '../../../shared/test/lockWait.js';
-import { drainNodeUsage } from '../../analytics/lib/usageRecorder.js';
+import { drainNodeUsage } from '../../../shared/lib/pendingUsageWrites.js';
 /** #1449: backlinks, unresolved references and renumber in a draft spec corpus. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { GraphQLError } from 'graphql';
+import { GraphQLError, buildSchema, graphql } from 'graphql';
+import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { allBacklinks, allUnresolved } from '../test/specReferenceLists.js';
-import { specCorpusRenumberMutations, specCorpusMintMutations } from '../api/graphql/schema/resolvers.specCorpus.js';
+import { specCorpusRenumberMutations } from '../api/graphql/schema/resolvers.specCorpus.js';
+
 import { resolveNodeRefForCaller } from '../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
 import { resolveNodeRef } from '../../core/lib/entityRef/nodeRef.js';
 import { AmbiguousLegacyUrnError, NodeNotFoundError } from '../../../shared/lib/entityRef/errors.js';
 import { nodeMoveOps } from '../../core/api/graphql/schema/resolvers.mutation.node.js';
 import { mirrorNodeMoveToGit } from '../../../tools/gh/integrations/github/mirrorNodeMove.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 vi.mock('../../../tools/gh/integrations/github/mirrorNodeMove.js', () => ({
   mirrorNodeMoveToGit: vi.fn().mockResolvedValue(undefined),
 }));
@@ -29,7 +28,7 @@ let org: { id: string; urn: string };
 let draft: { id: string; urn: string };
 let minted: { id: string; urn: string };
 
-const as = (userId = admin.id): Context => ({ db, userId, roles: [] });
+const as = (userId = admin.id, clientId?: string): Context => ({ db, userId, roles: [], ...(clientId !== undefined ? { clientId } : {}) });
 /** A portal link to a spec in the draft, as Micromentor's corpus writes it. */
 const link = (label: string, loc: string) => `[${label} [${loc}]](https://hadronmemory.com/app/u/hrn:node:${draft.urn}:${loc})`;
 const spec = (loc: string, name: string, content: string | null) => db.node.create({
@@ -115,8 +114,29 @@ describe('specUnresolvedReferencesPage, every page (#1449)', () => {
 });
 
 describe('renumberSpec (#1449)', () => {
-  const renumber = (dryRun?: boolean, fromLoc = 'pas:010', toLoc = 'pas:040') =>
-    specCorpusRenumberMutations.renumberSpec(null, { memoryRef: draft.id, fromLoc, toLoc, ...(dryRun !== undefined ? { dryRun } : {}) }, as());
+  const renumber = (dryRun?: boolean, fromLoc = 'pas:010', toLoc = 'pas:040', clientId?: string) =>
+    specCorpusRenumberMutations.renumberSpec(null, { memoryRef: draft.id, fromLoc, toLoc, ...(dryRun !== undefined ? { dryRun } : {}) }, as(admin.id, clientId));
+  /**
+   * #6907: what a renumber announces through core's `nodesMoved` slot, as the filler hands it to the Git mirror: the db
+   * the request carried (the first argument, compared by identity and never printed), then the memory (a renumber moves
+   * inside one corpus, so source and destination are the same memory and a swap of the two cannot be seen), the moved
+   * nodes (the named one and its descendant, each with the loc it left and its new one; the order is the move's) and the
+   * client id the request carried.
+   */
+  const expectAnnounced = (carriedDb: unknown, clientId: string | null, from = 'pas:010', to = 'pas:040') => {
+    expect(mirrorNodeMoveToGit).toHaveBeenCalledTimes(1);
+    const [calledDb, opts] = vi.mocked(mirrorNodeMoveToGit).mock.lastCall!;
+    expect(calledDb === carriedDb).toBe(true);
+    expect(opts).toEqual({
+      srcMemoryId: draft.id,
+      destMemoryId: draft.id,
+      moved: [
+        { id: feature.id, previousLoc: from, loc: to },
+        { id: rule.id, previousLoc: `${from}:01`, loc: `${to}:01` },
+      ],
+      clientId,
+    });
+  };
 
   it('mirrors the moved subtree once, after its own references have been rewritten (#1478)', async () => {
     vi.mocked(mirrorNodeMoveToGit).mockClear();
@@ -124,9 +144,9 @@ describe('renumberSpec (#1449)', () => {
     vi.mocked(mirrorNodeMoveToGit).mockImplementationOnce(async () => {
       mirroredContent = (await db.node.findUniqueOrThrow({ where: { id: feature.id } })).content;
     });
-    await renumber();
+    await renumber(undefined, 'pas:010', 'pas:040', 'client-a');
     await vi.waitFor(() => expect(mirroredContent).toContain(`hrn:node:${draft.urn}:pas:040:01`));
-    expect(mirrorNodeMoveToGit).toHaveBeenCalledTimes(1);
+    expectAnnounced(db, 'client-a');
   });
 
   it('still schedules the move mirror when the post-move corpus reload fails', async () => {
@@ -153,10 +173,11 @@ describe('renumberSpec (#1449)', () => {
     });
     vi.mocked(mirrorNodeMoveToGit).mockClear();
     await expect(specCorpusRenumberMutations.renumberSpec(
-      null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040' }, { ...as(), db: failingDb },
+      null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040' }, { ...as(admin.id, 'client-a'), db: failingDb },
     )).rejects.toThrow('post-move reload failed');
     expect((await db.node.findUniqueOrThrow({ where: { id: feature.id } })).loc).toBe('pas:040');
-    expect(mirrorNodeMoveToGit).toHaveBeenCalledTimes(1);
+    // The announcement carries the request's own client, which here is the failing one, and the same moved nodes.
+    expectAnnounced(failingDb, 'client-a');
   });
 
   it('#4461: toLoc is held to the loc contract (bad charset and over-cap refuse BAD_USER_INPUT, field toLoc, no echo)', async () => {
@@ -229,16 +250,12 @@ describe('renumberSpec (#1449)', () => {
     expect(unresolved.map((r) => r.targetLoc).sort()).toEqual(['pas:030', 'pas:099']);
   });
 
-  it('refuses an occupied destination, the spec\'s own subtree, and a minted node in the subtree, writing nothing', async () => {
+  it('refuses occupied destinations and self moves, and permits a free destination', async () => {
     expect(await codeOf(renumber(false, 'pas:010', 'pas:020'))).toBe('NodeLocConflictError');
     expect(await codeOf(renumber(false, 'pas:010', 'pas:010:02'))).toBe('BAD_USER_INPUT');
-    // #1591: draft rights are per node, so one minted descendant refuses the whole renumber.
-    await db.node.updateMany({ where: { memoryId: draft.id, loc: 'pas:010:01' }, data: { mintedAt: new Date(), mintedByInfo: 'test' } });
-    // A dry run refuses exactly as the real run does (Atilla, PR #1593).
-    expect(await codeOf(renumber(true, 'pas:010', 'pas:040'))).toBe('NODE_MINTED');
-    expect(await codeOf(renumber(false, 'pas:010', 'pas:040'))).toBe('NODE_MINTED');
-    expect((await db.node.findUniqueOrThrow({ where: { id: feature.id } })).loc).toBe('pas:010');
-    expect(await db.node.count({ where: { memoryId: draft.id, loc: { startsWith: 'pas:040' } } })).toBe(0);
+    expect(await codeOf(renumber(true, 'pas:010', 'pas:040'))).toBe('NO_ERROR');
+    expect(await codeOf(renumber(false, 'pas:010', 'pas:040'))).toBe('NO_ERROR');
+    expect((await db.node.findUniqueOrThrow({ where: { id: feature.id } })).loc).toBe('pas:040');
   });
 
   it('does not let a reader renumber', async () => {
@@ -857,13 +874,13 @@ describe('#1478 item 6 — a corpus stored with the canonical double-colon Memor
   });
 });
 
-describe('renumber\'s minted check reads only this corpus (Atilla, PR #1593)', () => {
+describe('renumber does not expose a node moved into an unreadable corpus', () => {
   it('never names a node\'s loc in another memory it moved into after the scan', async () => {
     const hidden = await db.memory.create({ data: {
       id: generateId(), urn: `${org.urn}:outsiders-private`, name: 'outsiders-private',
       class: 'private', organizationId: org.id, userId: outsider.id,
     } });
-    // Move the rule (part of the moving set) into the unreadable memory, minted,
+    // Move the rule (part of the moving set) into the unreadable memory
     // right after renumber's scan: its collision check is the next node read.
     let moved = false;
     const interleaved = new Proxy(db, {
@@ -876,7 +893,7 @@ describe('renumber\'s minted check reads only this corpus (Atilla, PR #1593)', (
               if (!moved) {
                 moved = true;
                 await db.node.update({ where: { id: rule.id }, data: {
-                  memoryId: hidden.id, loc: 'secret', mintedAt: new Date(), mintedByInfo: 'test',
+                  memoryId: hidden.id, loc: 'secret',
                 } });
               }
               return n.findFirst(args);
@@ -894,18 +911,38 @@ describe('renumber\'s minted check reads only this corpus (Atilla, PR #1593)', (
   });
 });
 
-describe('renumber re-decides draft state under the move\'s lock (@codex P1 on #1453)', () => {
-  it('refuses, moving nothing, when the spec is minted between the check and the move', async () => {
+// #6252 accepted and ignored requireUnminted; #6253 removed it from the schema. The move itself is unchanged.
+describe('#6252/#6253 a node moves like any other', () => {
+  it('moves a node with a historical alias without creating a node alias', async () => {
+    const n = await db.node.create({ data: { id: generateId(), memoryId: draft.id, loc: 'movable', name: 'movable' } });
+    const historic = `${draft.urn}:legacy`;
+    await db.urnAlias.create({ data: { urn: historic, entityType: 'NODE', entityId: n.id, reason: 'RENAME' } });
+    const before = await db.urnAlias.count({ where: { entityType: 'NODE', entityId: n.id } });
+    const result = await graphql({
+      schema: buildSchema(typeDefs),
+      source: 'mutation($source: ID!, $target: String!) { moveNode(sourceRef: $source, targetUrn: $target) { id } }',
+      variableValues: { source: n.id, target: `hrn:node:${draft.urn}:moved` },
+      contextValue: as(),
+      rootValue: { moveNode: (args: unknown, ctx: Context) => resolvers.Mutation.moveNode(null, args as never, ctx) },
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data?.moveNode).toEqual({ id: n.id });
+    expect((await db.node.findUniqueOrThrow({ where: { id: n.id } })).loc).toBe('moved');
+    expect(await db.urnAlias.count({ where: { entityType: 'NODE', entityId: n.id } })).toBe(before);
+    expect((await resolveNodeRef(db, `hrn:node:${historic}`)).id).toBe(n.id);
+  });
+});
+
+describe('#6252 renumber', () => {
+  it('moves the feature through the move operation', async () => {
     const spy = vi.spyOn(nodeMoveOps, 'moveWithResult').mockImplementationOnce(async (...args) => {
       spy.mockRestore();
-      // A mint that commits after renumber's own scan, before the move's locks (#1591: per node).
-      await db.node.update({ where: { id: feature.id }, data: { mintedAt: new Date(), mintedByInfo: 'test' } });
       return nodeMoveOps.moveWithResult(...args);
     });
     expect(await codeOf(specCorpusRenumberMutations.renumberSpec(null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040' }, as())))
-      .toBe('NODE_MINTED');
-    expect(await db.node.findUniqueOrThrow({ where: { id: feature.id } })).toMatchObject({ loc: 'pas:010' });
-    expect(await db.node.count({ where: { memoryId: draft.id, loc: { startsWith: 'pas:040' } } })).toBe(0);
+      .toBe('NO_ERROR');
+    expect(await db.node.findUniqueOrThrow({ where: { id: feature.id } })).toMatchObject({ loc: 'pas:040' });
+    expect(await db.node.count({ where: { memoryId: draft.id, loc: { startsWith: 'pas:040' } } })).toBeGreaterThan(0);
   });
 });
 
@@ -972,10 +1009,6 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
   const unresolvedAt = async (targetLoc: string, userId = admin.id) =>
     (await allUnresolved(null, { memoryRef: draft.id }, as(userId)))
       .filter((r) => r.sourceLoc === 'pas:020' && r.targetLoc === targetLoc);
-  const mintBlocksOn = async (targetLoc: string) => {
-    const report = await specCorpusMintMutations.mintSpecCorpus(null, { memoryRef: draft.id, dryRun: true }, as());
-    return report.blockers.some((b) => b.kind === 'UNRESOLVED_REFERENCE' && b.targetLoc === targetLoc);
-  };
   /** The shared resolver's verdict on the same address: the report must agree with it. */
   const resolverRefuses = async (address: string) => {
     try { await resolveNodeRef(db, `hrn:node:${address}`); return false; } catch (e) { return e instanceof AmbiguousLegacyUrnError; }
@@ -1002,7 +1035,6 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
 
     expect(await resolverRefuses(address)).toBe(true);
     expect((await unresolvedAt('pas:010')).map((r) => r.reason)).toEqual(['MISSING']);
-    expect(await mintBlocksOn('pas:010')).toBe(true);
     await neitherAttributedNorRewritten();
   });
 
@@ -1018,7 +1050,6 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
 
     expect(await resolverRefuses(address)).toBe(true);
     expect((await unresolvedAt('pas:010')).map((r) => r.reason)).toEqual(['MISSING']);
-    expect(await mintBlocksOn('pas:010')).toBe(true);
     await neitherAttributedNorRewritten();
   });
 
@@ -1035,7 +1066,6 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
 
     expect(await resolverRefuses(`${shared}:pas:010`)).toBe(true);
     expect((await unresolvedAt('pas:010')).map((r) => r.reason)).toEqual(['MISSING']);
-    expect(await mintBlocksOn('pas:010')).toBe(true);
     await neitherAttributedNorRewritten();
   });
 
@@ -1076,7 +1106,6 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
 
     expect(await resolverRefuses(address)).toBe(false);
     expect(await unresolvedAt('pas:500')).toEqual([]);
-    expect(await mintBlocksOn('pas:500')).toBe(false);
   });
 
   it('CONTROL: an address claimed only by readable foreign targets stays foreign, even when ambiguous there', async () => {
@@ -1090,7 +1119,6 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
     await cite(address);
 
     expect(await unresolvedAt('pas:500')).toEqual([]);
-    expect(await mintBlocksOn('pas:500')).toBe(false);
   });
 
   /** A private memory of another user: the caller (admin) cannot read it. */
@@ -1139,7 +1167,6 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
 
       expect(await callerSees(address)).toBe('AMBIGUOUS');
       expect((await unresolvedAt('pas:010')).map((r) => r.reason)).toEqual(['MISSING']);
-      expect(await mintBlocksOn('pas:010')).toBe(true);
       await neitherAttributedNorRewritten();
     },
   );
@@ -1158,7 +1185,6 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
     // hide the ambiguity: this caller already gets the refusal from node(ref:).
     expect(await callerSees(address)).toBe('AMBIGUOUS');
     expect((await unresolvedAt('pas:010')).map((r) => r.reason)).toEqual(['MISSING']);
-    expect(await mintBlocksOn('pas:010')).toBe(true);
     await neitherAttributedNorRewritten();
   });
 
@@ -1189,7 +1215,6 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
 
     const snapshot = async () => ({
       unresolved: (await unresolvedAt('pas:010')).map((r) => r.reason),
-      blocks: await mintBlocksOn('pas:010'),
       backlinks: (await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as()))
         .filter((r) => r.kind === 'URN' && r.sourceLoc === 'pas:020'),
       rewrites: (await specCorpusRenumberMutations.renumberSpec(
@@ -1202,7 +1227,6 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
 
     expect(withRow).toEqual(withoutRow);
     expect(withRow.unresolved).toEqual(['MISSING']);
-    expect(withRow.blocks).toBe(true);
     expect(withRow.backlinks).toEqual([]);
     expect(withRow.rewrites).toEqual([]);
   });
@@ -1221,7 +1245,6 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
 
     expect(await callerSees(`${shared}:pas:010`)).toBe('AMBIGUOUS');
     expect((await unresolvedAt('pas:010')).map((r) => r.reason)).toEqual(['MISSING']);
-    expect(await mintBlocksOn('pas:010')).toBe(true);
   });
 
   it('CONTROL: when EVERY candidate is unreadable the ambiguity is concealed, and the report is what no alias at all would give', async () => {
@@ -1229,7 +1252,6 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
     const address = `${formerUrn}:pas:500`;
     await cite(address);
     const baseline = await unresolvedAt('pas:500');
-    const baselineMint = await mintBlocksOn('pas:500');
     const baselineBacklinks = await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:500' }, as());
 
     const hidden = await hiddenMemory('outsiders-private');
@@ -1241,7 +1263,6 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
 
     expect(await callerSees(address)).toBe('NOT_FOUND');
     expect(await unresolvedAt('pas:500')).toEqual(baseline);
-    expect(await mintBlocksOn('pas:500')).toBe(baselineMint);
     expect(await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:500' }, as())).toEqual(baselineBacklinks);
   });
 });
@@ -1347,5 +1368,125 @@ describe('#2063 standalone renumber reconciliation boundary', () => {
       await drainNodeUsage(db);
       usageHold.restore();
     }
+  });
+});
+
+describe('#1618 wikilinks in read-side corpus references', () => {
+  it('reports both bare forms and all four text fields over GraphQL HTTP without creating edges', async () => {
+    const { ApolloServer } = await import('@apollo/server');
+    const { startStandaloneServer } = await import('@apollo/server/standalone');
+    const a = await spec('cor:a:010', '[[pas:010]]', '[[pas:010|the B rule]]');
+    await db.node.update({ where: { id: a.id }, data: { description: '[[pas:010]]', abstract: '[[pas:010|abstract]]' } });
+    const before = [await db.edge.count(), await db.pendingEdge.count()];
+    const server = new ApolloServer<Context>({ typeDefs, resolvers });
+    const { url } = await startStandaloneServer(server, { listen: { port: 0 }, context: async () => as() });
+    try {
+      const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+        query: 'query($m: ID!, $loc: String!) { specBacklinksPage(memoryRef: $m, loc: $loc, limit: 200) { items { kind sourceNodeId field text } } }',
+        variables: { m: draft.id, loc: 'pas:010' },
+      }) });
+      const body = await response.json() as any;
+      expect(body.errors).toBeUndefined();
+      const found = body.data.specBacklinksPage.items.filter((r: any) => r.sourceNodeId === a.id);
+      expect(found.map((r: any) => [r.kind, r.field, r.text])).toEqual([
+        ['WIKILINK', 'name', '[[pas:010]]'], ['WIKILINK', 'description', '[[pas:010]]'],
+        ['WIKILINK', 'abstract', '[[pas:010|abstract]]'], ['WIKILINK', 'content', '[[pas:010|the B rule]]'],
+      ]);
+      expect([await db.edge.count(), await db.pendingEdge.count()]).toEqual(before);
+      expect(await db.edge.count({ where: { sourceId: a.id, targetId: feature.id } })).toBe(0);
+    } finally { await server.stop(); }
+  });
+
+  it('reports missing, placeholder and soft-deleted targets', async () => {
+    const gone = await spec('cor:z:030', 'Gone', '');
+    await db.node.update({ where: { id: gone.id }, data: { deletedAt: new Date() } });
+    await spec('cor:z:010', 'Source', '[[cor:z:999]] [[pas:030|reserved]] [[cor:z:030]]');
+    const rows = (await allUnresolved(null, { memoryRef: draft.id }, as())).filter(r => r.sourceLoc === 'cor:z:010');
+    expect(rows.map(r => [r.kind, r.targetLoc, r.reason, r.text])).toEqual([
+      ['WIKILINK', 'cor:z:999', 'MISSING', '[[cor:z:999]]'],
+      ['WIKILINK', 'pas:030', 'PLACEHOLDER', '[[pas:030|reserved]]'],
+      ['WIKILINK', 'cor:z:030', 'MISSING', '[[cor:z:030]]'],
+    ]);
+  });
+
+  it('counts qualified wikilinks once and preserves bare-first lookup', async () => {
+    const address = `${draft.urn}:pas:010`;
+    await spec(address, 'Local takes precedence', '');
+    const foreign = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'foreign' }, as());
+    await db.node.create({ data: { id: generateId(), memoryId: foreign.id, loc: 'pas:010', name: 'Foreign', nodeType: 'info' } });
+    const source = await spec('cor:z:011', 'Source', `[[${address}|local]] [[hrn:node:${draft.urn}:pas:010|qualified]] [[${foreign.urn}:pas:010]]`);
+    const local = (await allBacklinks(null, { memoryRef: draft.id, loc: address }, as())).filter(r => r.sourceNodeId === source.id);
+    expect(local.map(r => [r.kind, r.text])).toEqual([['WIKILINK', `[[${address}|local]]`]]);
+    const qualified = (await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as())).filter(r => r.sourceNodeId === source.id);
+    expect(qualified.map(r => [r.kind, r.text])).toEqual([['WIKILINK', `[[hrn:node:${draft.urn}:pas:010|qualified]]`]]);
+    expect((await allUnresolved(null, { memoryRef: draft.id }, as())).filter(r => r.sourceNodeId === source.id)).toEqual([]);
+  });
+
+  it('ignores wikilinks in code spans, fences, and non-loc targets', async () => {
+    const source = await spec('cor:z:012', 'Source', '[[pas:010]] `[[pas:010]]` ``[[pas:010]]``\n```md\n[[pas:010]]\n```\n~~~\n[[pas:010]]\n~~~\n[[not a loc]]');
+    const refs = (await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as())).filter(r => r.sourceNodeId === source.id);
+    expect(refs.map(r => [r.kind, r.text])).toEqual([['WIKILINK', '[[pas:010]]']]);
+    expect((await allUnresolved(null, { memoryRef: draft.id }, as())).filter(r => r.sourceNodeId === source.id)).toEqual([]);
+  });
+
+  it('reports a single-atom missing loc and accepts a legacy qualified link', async () => {
+    const source = await spec('cor:z:014', 'Source', `[[missing]] [[DOPPLER_TOKEN]] [[urn:node:${draft.urn.replace(':', '::')}::pas:010|legacy]]`);
+    const unresolved = (await allUnresolved(null, { memoryRef: draft.id }, as())).filter(r => r.sourceNodeId === source.id);
+    expect(unresolved.map(r => [r.kind, r.targetLoc, r.reason])).toEqual([['WIKILINK', 'missing', 'MISSING'], ['WIKILINK', 'DOPPLER_TOKEN', 'MISSING']]);
+    const links = (await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as())).filter(r => r.sourceNodeId === source.id);
+    expect(links.map(r => r.kind)).toEqual(['WIKILINK']);
+  });
+
+  it('conceals whether an unreadable foreign target exists', async () => {
+    const hidden = await db.memory.create({ data: {
+      id: generateId(), urn: `${org.urn}:secret`, name: 'Secret', class: 'private', organizationId: org.id, userId: outsider.id,
+    } });
+    const address = `${hidden.urn}:target`;
+    const source = await spec('cor:z:016', 'Source', `[[${address}]]`);
+    const rows = async () => (await allUnresolved(null, { memoryRef: draft.id }, as())).filter(r => r.sourceNodeId === source.id);
+    const absent = await rows();
+    await db.node.create({ data: { id: generateId(), memoryId: hidden.id, loc: 'target', name: 'Hidden target' } });
+    expect(await rows()).toEqual(absent);
+    expect(absent.map(r => [r.kind, r.targetLoc, r.reason])).toEqual([['WIKILINK', address, 'MISSING']]);
+  });
+
+  it('resolves a same-corpus node alias after a bare loc miss', async () => {
+    await db.urnAlias.create({ data: { urn: `${draft.urn}:old-loc`, entityType: 'NODE', entityId: feature.id, reason: 'RENAME' } });
+    const source = await spec('cor:z:017', 'Source', '[[old-loc]]');
+    expect((await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as())).filter(r => r.sourceNodeId === source.id).map(r => r.kind)).toEqual(['WIKILINK']);
+    expect((await allUnresolved(null, { memoryRef: draft.id }, as())).filter(r => r.sourceNodeId === source.id)).toEqual([]);
+  });
+
+  it('does not choose an ambiguous legacy node alias', async () => {
+    const address = `${draft.urn}:old-loc`;
+    await db.urnAlias.createMany({ data: [feature.id, rule.id].map(entityId => ({ urn: address, entityType: 'NODE' as const, entityId, reason: 'RENAME' as const })) });
+    const source = await spec('cor:z:018', 'Source', '[[old-loc]]');
+    expect((await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as())).filter(r => r.sourceNodeId === source.id)).toEqual([]);
+    expect((await allUnresolved(null, { memoryRef: draft.id }, as())).filter(r => r.sourceNodeId === source.id).map(r => [r.targetLoc, r.reason])).toEqual([['old-loc', 'MISSING']]);
+  });
+
+  it('reports a qualified ambiguous former-memory address without selecting an alias', async () => {
+    const former = draft.urn;
+    await resolvers.Mutation.updateMemory(null, { ref: draft.id, urn: 'specs-draft-renamed' } as never, as());
+    await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'specs-draft', slug: 'specs-draft' }, as());
+    const address = `${former}:pas:500`;
+    await db.urnAlias.createMany({ data: [feature.id, rule.id].map(entityId => ({ urn: address, entityType: 'NODE' as const, entityId, reason: 'RENAME' as const })) });
+    const source = await spec('cor:z:019', 'Source', `[[hrn:node:${address}]]`);
+    expect((await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as())).filter(r => r.sourceNodeId === source.id)).toEqual([]);
+    expect((await allUnresolved(null, { memoryRef: draft.id }, as())).filter(r => r.sourceNodeId === source.id).map(r => [r.kind, r.targetLoc, r.reason, r.text])).toEqual([['WIKILINK', 'pas:500', 'MISSING', `[[hrn:node:${address}]]`]]);
+  });
+
+  it('preserves field order across URNs and wikilinks and retains URN matching in code', async () => {
+    const u = `hrn:node:${draft.urn}:pas:010`;
+    const source = await spec('cor:z:015', 'Source', `[[pas:010]] ${u} [[pas:010|again]] \`[[${u}]]\``);
+    const rows = (await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as())).filter(r => r.sourceNodeId === source.id);
+    expect(rows.map(r => [r.kind, r.text])).toEqual([['WIKILINK', '[[pas:010]]'], ['URN', u], ['WIKILINK', '[[pas:010|again]]'], ['URN', u]]);
+  });
+
+  it('leaves bare wikilinks unchanged and reported as text citations when renumbering', async () => {
+    const source = await spec('cor:z:013', 'Source', '[[pas:010|pas:010]]');
+    const result = await specCorpusRenumberMutations.renumberSpec(null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040' }, as());
+    expect((await db.node.findUniqueOrThrow({ where: { id: source.id } })).content).toBe('[[pas:010|pas:010]]');
+    expect(result.textCitations.filter((r: any) => r.sourceNodeId === source.id).length).toBeGreaterThan(0);
   });
 });

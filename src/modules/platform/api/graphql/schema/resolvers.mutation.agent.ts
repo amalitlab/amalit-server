@@ -1,6 +1,8 @@
+import { validateChatLimitSettings } from '../../../lib/chatTurnLimits.js';
 // agentMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { collectInstallGrantReport, withLicenceInstallGrantRequests } from '../../../lib/grants/installRequests.js';
 import { softDeleteMemoryAssets } from '../../../../core/lib/asset/memoryDelete.js';
+import { assertHoldsNoSpec } from '../../../../core/lib/specPlacement.js';
 import { requireOwnerHeadroom } from '../../../../auth/lib/ownerLimits/gate.js';
 import { endHeldGrants } from '../../../lib/grants/departure.js';
 import { encryptToken } from '../../../../../shared/lib/tokenCrypto.js';
@@ -28,7 +30,6 @@ import {
 } from '../../../lib/agentSystemMemory.js';
 import {
   AiServiceConfigNotFoundError,
-  AiConfigValidationError,
   DuplicateAiServiceConfigNameError,
   DEFAULT_AI_CONFIG_NAME,
   apiKeyWriteFields,
@@ -46,6 +47,7 @@ import {
   MissingGrantError,
   PositionConflictError,
 } from '../../../controller/operations/publishAgentImport.js';
+import { requireAgentDefinitionAccess } from '../../../lib/auth/agentDefinitionAccess.js';
 import { assertMaySubscribeOrgToPublicAgent } from '../../../controller/operations/subscribeOrgToPublicAgent.js';
 import { ensureAgentOrgGrant } from '../../../controller/operations/ensureAgentOrgGrant.js';
 import { endGrantsOfAgentsNoLongerInstalled, liveAppsWhereInstalled } from '../../../lib/grants/agentInstallDeparture.js';
@@ -54,6 +56,7 @@ import { retryOnDeadlock } from '../../../../../shared/lib/serializableRetry.js'
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { writeAgentBase } from '../../../lib/agentBase.js';
 import { AgentNotFoundError, AmbiguousLegacyUrnError, NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
+import { absentAsWorkerRefusal, assertNoWorkerSessionAgentManagement, refuseRefusedSessionBinding } from '../../../lib/auth/agentManagementWorkerSession.js';
 import { canReadMemory } from '../../../../core/mcp/access-control.js';
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
 import { resolveMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
@@ -78,28 +81,29 @@ import {
   type Context,
   requireOrgRole,
   requireAgentAccess,
-  resolveReadableAgentRef,
   requireReadableAgent,
-  requireOwnerOrOrgRole,
-  aiConfigOwnerOf,
-  requireAiConfigOwnerAdmin,
   resolveRequiredUserRef,
   getAccessibleMemoryIds,
   requireMemoryWriteAccess,
   AGENT_INCLUDE,
   suppliedSlug,
   assertNameNotBlank,
-  readAiServiceConfigByUrn,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
 import { resolveReadableAgentRefArg } from './resolvers.helpers.agentInstall.js';
-import { toGqlAiServiceConfig, rethrowAiConfigTyped, assertAiConfigAppOwnerInstalled, lockAiConfigAppOwnerInstalled } from './resolvers.helpers.aiConfig.js';
+import {
+  toGqlAiServiceConfig, rethrowAiConfigTyped, assertAiConfigAppOwnerInstalled, lockAiConfigAppOwnerInstalled,
+  aiConfigOwnerOf, requireAiConfigOwnerAdmin, readAiServiceConfigByUrn,
+} from './resolvers.helpers.aiConfig.js';
 import { recordUrnRename } from '../../../../core/lib/urnAlias.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { liveTxContext, withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { backfillMemoryEmbeddings } from '../../../../core/services/embedding/enqueue.js';
 import { assertNoLiveAgentReferences } from '../../../lib/agentLiveReferences.js';
-import { assertNoMintedCorpusRemoval, reclaimTombstonedMemory } from '../../../../specs/lib/mintedSpecPermanence.js';
+import { MEMORY_REMOVAL_OPS, assertMemoryMayBeRemoved, reclaimTombstonedMemory } from '../../../../core/lib/memoryRemoval.js';
+import { PendingEdgeCountRepairs } from '../../../../core/lib/pendingEdgePromotion.js';
+import { deleteAgentTombstone } from '../../../lib/agentTombstone.js';
 import { DEFAULT_MEMBER_ROLES, normalizeMemberRoles } from '../../../lib/memberRoles.js';
 
 /**
@@ -171,12 +175,16 @@ export interface CreateAgentCoreInput {
   usesTasks?: boolean | null;
   /** #2162 (cor:agt:050:27): reset a worker's context when its task ends. Default false; null means the default. */
   resetContextAfterTask?: boolean | null;
+  /** #5902 (cor:agt:050:09): the "edit any task" setting. Default false; null means the default. */
+  mayEditAnyTask?: boolean | null;
   /** #4224 (S3 of #4229): how long this Agent's workers run. Default LONG_LIVED; null means the default. */
   lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null;
   /** #4225 (S4b of #4229): the context cap in tokens; omitted or null is no cap. */
   contextCap?: number | null;
   /** The open-task limit (Agent.openTaskLimit): omitted or null is 1. */
   openTaskLimit?: number | null;
+  /** #6113: the waiting-task weight, a decimal from 0.1 to 1 (at most two places): omitted or null is 1. */
+  waitingTaskWeight?: number | null;
   /** #2171 (R211): omitted/null = the default, owner and member. */
   memberRoles?: string[] | null;
 }
@@ -209,6 +217,18 @@ type PromotionTarget = {
 };
 
 /**
+ * #6337: the refusal when the memory a promotion names is already another Agent's system memory, ONE text and one code
+ * for the three doors that raise it (createAgent, updateAgent's first attach, and its locked re-check). A plain `Error`
+ * is a fault (`INTERNAL_SERVER_ERROR`, cor:api:260:01); this is a refusal of the caller's own input. It is raised AFTER
+ * the readable gate and the owner check, so it never tells a non-reader that a memory exists.
+ */
+function systemMemoryClaimedError(): GraphQLError {
+  return new GraphQLError('This memory is already the system memory of another agent', {
+    extensions: { code: 'BAD_USER_INPUT' },
+  });
+}
+
+/**
  * The TARGET half of every promotion door (createAgent's `systemMemoryId`,
  * updateAgent's first attach and its locked re-check), shared so they cannot
  * drift. The org role the caller holds says nothing about this one memory:
@@ -231,7 +251,9 @@ type PromotionTarget = {
  * 3b. it is not a `private` or `personal` memory (#4216, cor:dmo:050:01);
  * 4. it is not an App's install memory ({@link assertNotInstallMemory});
  * 5. it is not a memory an Agent holds for a person or an App
- *    ({@link assertNotAgentHolding}), even when its owner asks.
+ *    ({@link assertNotAgentHolding}), even when its owner asks;
+ * 6. (after the write gate, #6228) it holds no live spec: an Agent's memory holds none. Both deciding
+ *    transactions hold the memory row FOR UPDATE here, so a node writer's spec is either seen or refused.
  *
  * Owner congruence and the already-claimed check stay at the call sites.
  */
@@ -262,6 +284,7 @@ async function assertPromotableSystemMemory(ctx: Context, target: PromotionTarge
   assertNotInstallMemory(target);
   assertNotAgentHolding(target);
   await requireMemoryWriteAccess(ctx, target.id);
+  await assertHoldsNoSpec(ctx.db, target.id);
 }
 
 /** The owner columns a promotion target's authority anchors derive from. */
@@ -397,21 +420,17 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
   const existing = supplied ? await ctx.db.agent.findUnique({ where: { urn: agentUrn } }) : null;
   if (existing) {
     if (existing.deletedAt) {
-      // A retained install memory still needs this identity to enforce its org-text audience.
-      const reclaimed = await ctx.db.agent.deleteMany({
-        where: { id: existing.id, installMemories: { none: {} } },
-      }).catch((e: unknown) => {
-        // P2003 = a Worker casting still references the tombstone (Restrict):
-        // the URN slot is genuinely occupied — refuse typed, don't 500.
-        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2003') {
-          throw new AgentUrnTakenError(
-            agentUrn,
-            `URN "${agentUrn}" belongs to a deleted agent that still has Worker castings — their history keeps it reserved.`,
-          );
-        }
-        throw e;
-      });
-      if (reclaimed.count === 0) {
+      // A retained install memory still needs this identity to enforce its org-text audience, and a Worker casting's
+      // history keeps it reserved: the URN slot is genuinely occupied, so refuse typed, don't 500. #5839: the purge
+      // applies the same two protections through the same function.
+      const reclaimed = await deleteAgentTombstone(ctx.db, existing.id);
+      if (reclaimed === 'worker_casting') {
+        throw new AgentUrnTakenError(
+          agentUrn,
+          `URN "${agentUrn}" belongs to a deleted agent that still has Worker castings — their history keeps it reserved.`,
+        );
+      }
+      if (reclaimed === 'install_memory') {
         throw new AgentUrnTakenError(agentUrn, `URN "${agentUrn}" belongs to a deleted agent whose retained install memories keep it reserved.`);
       }
     } else {
@@ -448,6 +467,9 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
   // the owner moved before they were held, the whole transaction is retried
   // with a fresh snapshot (PromotionOwnerDriftError never surfaces).
   let createdAgent!: Awaited<ReturnType<typeof createAgentTx>>;
+  // #6474: a reclaimed system-memory tombstone takes the pending rows aimed at its nodes; their source memories are
+  // reconciled after the commit. Shared by every retry: a memory collected by a rolled-back attempt reconciles harmlessly.
+  const pendingEdgeRepairs = new PendingEdgeCountRepairs();
   // #4218: the one name a promotion's not-found carries: the caller's own ref, else the id they passed.
   const promotionTargetName: string | undefined = systemMemoryRef ?? systemMemoryId;
   // #5300: on a derived slug, a lost race (the winner's Agent or system memory holds the URN, seen as a unique
@@ -482,6 +504,8 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
       if (promotionOwner) {
         await lockAuthorityAnchors(tx, promotionTargetAnchors(ctx, systemMemoryId, promotionOwner), 'shared');
       }
+      // #6228 — node writers hold this row FOR SHARE: wait for them before looking for specs, as updateAgent does.
+      await tx.$queryRaw`SELECT id FROM memories WHERE id = ${systemMemoryId} FOR UPDATE`;
       const found = await tx.memory.findUnique({ where: { id: systemMemoryId }, select: PROMOTION_TARGET_SELECT });
       const decideCtx = promotionOwner ? await fencedPromotionCtx(ctx, tx, promotionOwner, found) : ctx;
       await assertPromotableSystemMemory(decideCtx, found, promotionTargetName ?? systemMemoryId);
@@ -498,7 +522,7 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
         select: { id: true },
       });
       if (otherAgent) {
-        throw new Error('This memory is already the system memory of another agent');
+        throw systemMemoryClaimedError();
       }
       await tx.memory.update({
         where: { id: systemMemoryId },
@@ -520,10 +544,9 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
       // hard-delete it first — mirrors createMemory's URN-reclaim path.
       const systemMemoryUrn = `${agentUrn}-system`;
       const staleHolder = await tx.memory.findUnique({ where: { urn: systemMemoryUrn } });
-      // #1468 — reclaim through the shared guard: a deleted mint-stamped
-      // corpus holding a protected spec refuses. A holder revived since the
-      // read above is live, the same slot-occupied case as below.
-      const reclaimed = !!staleHolder?.deletedAt && await reclaimTombstonedMemory(tx, staleHolder.id, [ctx.userId]);
+      // Reclaim refuses a question-bearing memory. A revived holder remains
+      // live and is treated as an occupied slot.
+      const reclaimed = !!staleHolder?.deletedAt && await reclaimTombstonedMemory(tx, staleHolder.id, [ctx.userId], pendingEdgeRepairs);
       if (staleHolder && !reclaimed) {
         // #935: typed — under racing creates of the same name, the loser
         // can land HERE (the winner's system memory committed between the
@@ -568,9 +591,11 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
         personaRole: personaRoleNorm,
         ...(input.usesTasks != null ? { usesTasks: input.usesTasks } : {}),
         ...(input.resetContextAfterTask != null ? { resetContextAfterTask: input.resetContextAfterTask } : {}),
+        ...(input.mayEditAnyTask != null ? { mayEditAnyTask: input.mayEditAnyTask } : {}),
         ...(input.lifecycle != null ? { lifecycle: input.lifecycle } : {}),
         ...(input.contextCap != null ? { contextCap: parseContextCap(input.contextCap) } : {}),
         ...(input.openTaskLimit != null ? { openTaskLimit: parseOpenTaskLimit(input.openTaskLimit) } : {}),
+        ...(input.waitingTaskWeight != null ? { waitingTaskWeightHundredths: parseWaitingTaskWeight(input.waitingTaskWeight) } : {}),
         createdBy: ctx.userId ?? ctx.clientId ?? null,
       },
       include: AGENT_INCLUDE,
@@ -595,6 +620,7 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
     throw e;
   });
   }
+  await pendingEdgeRepairs.run(ctx.db);
   // #2199 (cor:rag:010:01 r17): a memory promoted to class='system' is always summary-indexed. Its existing nodes were
   // written while it was an ordinary memory, so stamp them for the drain (post-commit; a fresh auto-provisioned memory
   // is empty and every later write enqueues itself). Never fails the create.
@@ -715,6 +741,23 @@ function parseContextCap(v: unknown): number {
  * matcher lets one worker hold. A whole number from 1 to 100; `chk_agents_open_task_limit` holds the same range.
  */
 export const OPEN_TASK_LIMIT_MAX = 100;
+
+/**
+ * #6113 (slice 1 of #6106): an Agent's waiting-task weight, how much a started task that only waits on an open child counts
+ * toward the open-task limit (cor:agt:060:05, cor:agt:050:04). A decimal from 0.1 to 1 with at most two places (floor,
+ * ceiling and default are Proposed and tunable). Stored in hundredths so a sum is compared exactly; `chk_agents_waiting_task_weight`
+ * holds the same range. Returns hundredths.
+ */
+export const WAITING_TASK_WEIGHT_MIN_HUNDREDTHS = 10;
+function parseWaitingTaskWeight(v: unknown): number {
+  // Judged on the value as sent: in range, and equal to its own two-decimal form, so nothing is rounded into range.
+  if (typeof v === 'number' && v >= WAITING_TASK_WEIGHT_MIN_HUNDREDTHS / 100 && v <= 1) {
+    const hundredths = Math.round(v * 100);
+    if (hundredths / 100 === v) return hundredths;
+  }
+  throw new GraphQLError('waitingTaskWeight is a number from 0.1 to 1 with at most two decimal places.', { extensions: { code: 'BAD_USER_INPUT' } });
+}
+
 function parseOpenTaskLimit(v: unknown): number {
   if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 1 || v > OPEN_TASK_LIMIT_MAX) {
     throw new GraphQLError(`openTaskLimit is a whole number from 1 to ${OPEN_TASK_LIMIT_MAX}.`, { extensions: { code: 'BAD_USER_INPUT' } });
@@ -725,7 +768,7 @@ function parseOpenTaskLimit(v: unknown): number {
 export const agentMutations = {
     createAgent: async (
       _: unknown,
-      { orgRef: orgId, name, slug, description, systemMemoryRef, visibility, type, surfaces, personaRole, usesTasks, resetContextAfterTask, lifecycle, contextCap, openTaskLimit, memberRoles }: { orgRef?: string | null; name: string; slug?: string | null; description?: string; systemMemoryRef?: string | null; visibility?: string; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; openTaskLimit?: number | null; memberRoles?: string[] | null },
+      { orgRef: orgId, name, slug, description, systemMemoryRef, visibility, type, surfaces, personaRole, usesTasks, resetContextAfterTask, mayEditAnyTask, lifecycle, contextCap, openTaskLimit, waitingTaskWeight, memberRoles }: { orgRef?: string | null; name: string; slug?: string | null; description?: string; systemMemoryRef?: string | null; visibility?: string; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; mayEditAnyTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; openTaskLimit?: number | null; waitingTaskWeight?: number | null; memberRoles?: string[] | null },
       ctx: Context,
     ) => {
       // spec 047: an agent is owned by EXACTLY ONE of an org or a user. `orgRef`
@@ -733,6 +776,9 @@ export const agentMutations = {
       // caller, namespaced under their `@<handle>`. The chosen `namespace` is
       // the URN owner-atom (org domain OR `@<handle>`) — the rest of the compose
       // path is identical, and the system memory inherits the same owner.
+      // #5902 (cor:agt:050:09, Proposed there; #3030/#6053 doctrine): a request that named a refused session binding is
+      // refused first when it names the "edit any task" setting.
+      if (mayEditAnyTask !== undefined) refuseRefusedSessionBinding(ctx, 'mayEditAnyTask');
       let resolvedOrgId: string | null = null;
       let ownerUserId: string | null = null;
       let namespace: string;
@@ -782,6 +828,9 @@ export const agentMutations = {
           throw e;
         }
       }
+      // #5902: after the person gates above (a caller who may not create still gets their refusal), a worker-bound
+      // session never sets the "edit any task" setting, whoever holds it. No target exists yet to probe.
+      if (mayEditAnyTask !== undefined) assertNoWorkerSessionAgentManagement(ctx, 'mayEditAnyTask');
       // #935: authorization + owner resolution above, provisioning in the
       // shared core.
       return createAgentCore(ctx, {
@@ -799,16 +848,18 @@ export const agentMutations = {
         personaRole,
         usesTasks,
         resetContextAfterTask,
+        mayEditAnyTask,
         lifecycle,
         contextCap,
         openTaskLimit,
+        waitingTaskWeight,
         memberRoles,
       });
     },
 
     updateAgent: async (
       _: unknown,
-      { ref, name, urn, description, systemMemoryRef, visibility, listedOnMarketplace, type, surfaces, personaRole, usesTasks, resetContextAfterTask, lifecycle, contextCap, openTaskLimit, registerDefaults, memberRoles, defaultChatHome }: { ref: string; name?: string; urn?: string; description?: string; systemMemoryRef?: string | null; visibility?: string; listedOnMarketplace?: boolean; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string | null; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; openTaskLimit?: number | null; registerDefaults?: { mentionOnly?: boolean | null } | null; memberRoles?: string[] | null; defaultChatHome?: 'APP_SHARED' | 'PERSONAL' | 'PRIVATE' | null },
+      { ref, name, urn, description, systemMemoryRef, visibility, listedOnMarketplace, type, surfaces, personaRole, usesTasks, resetContextAfterTask, mayEditAnyTask, lifecycle, contextCap, openTaskLimit, waitingTaskWeight, registerDefaults, memberRoles, defaultChatHome, chatTurnLimits }: { ref: string; name?: string; urn?: string; description?: string; systemMemoryRef?: string | null; visibility?: string; listedOnMarketplace?: boolean; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string | null; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; mayEditAnyTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; openTaskLimit?: number | null; waitingTaskWeight?: number | null; registerDefaults?: { mentionOnly?: boolean | null } | null; memberRoles?: string[] | null; defaultChatHome?: 'APP_SHARED' | 'PERSONAL' | 'PRIVATE' | null; chatTurnLimits?: unknown },
       ctx: Context,
     ) => {
       // #929 review: normalize persona dressing (blank-after-trim clears).
@@ -818,9 +869,18 @@ export const agentMutations = {
       // authorization (#554): the resource-scoped gate below still runs on the
       // RESOLVED agent. #1944: resolved through the read gate, so a caller who
       // can't read the Agent is answered as if it were absent.
-      const agent = await resolveReadableAgentRef(ctx, ref);
+      // #5902 (cor:agt:050:09, Proposed there): naming the "edit any task" setting puts this call under the #3030/#6053
+      // worker-session doctrine (agentManagementWorkerSession.ts): a refused session binding is refused first, and under a
+      // worker session a target that does not resolve answers with the worker refusal, not its not-found.
+      // #6530 BLIND F2: NAMING the field (null included) is what the worker-session refusal judges; persisting reads != null.
+      const setsMayEditAnyTask = mayEditAnyTask !== undefined;
+      if (setsMayEditAnyTask) refuseRefusedSessionBinding(ctx, 'mayEditAnyTask');
+      const agent = setsMayEditAnyTask
+        ? await absentAsWorkerRefusal(ctx, 'mayEditAnyTask', () => resolveReadableAgentRef(ctx, ref), (e) => e instanceof AgentNotFoundError)
+        : await resolveReadableAgentRef(ctx, ref);
       const { id } = agent;
       await requireAgentAccess(ctx, agent, 'ADMIN');
+      const validatedChatLimits = validateChatLimitSettings(chatTurnLimits);
       // #2171 (R211): validated after the gate, so a caller who may not edit sees the refusal, not a shape error.
       // Omitted and null both mean unchanged; an empty list is refused, not a reset.
       const memberRolesNorm = memberRoles == null ? undefined : normalizeMemberRoles(memberRoles);
@@ -944,7 +1004,7 @@ export const agentMutations = {
             select: { id: true },
           });
           if (otherAgent) {
-            throw new Error('This memory is already the system memory of another agent');
+            throw systemMemoryClaimedError();
           }
           promoteSystemMemoryId = incoming;
           promoteObservedOwner = { organizationId: target.organizationId, ownerUserId: target.ownerUserId, userId: target.userId };
@@ -996,10 +1056,13 @@ export const agentMutations = {
         const promotionAnchors = promoteSystemMemoryId && promoteObservedOwner
           ? promotionTargetAnchors(ctx, promoteSystemMemoryId, promoteObservedOwner)
           : [];
-        if (memberRolesNorm === undefined && promotionAnchors.length > 0) {
+        // #5902: the "edit any task" setting widens a task write gate, so, like memberRoles, its authority is re-judged
+        // here behind the anchors, and the worker-session refusal follows the person re-check (agentManagementWorkerSession.ts).
+        const rejudged = memberRolesNorm !== undefined || setsMayEditAnyTask;
+        if (!rejudged && promotionAnchors.length > 0) {
           await lockAuthorityAnchors(tx, promotionAnchors, 'shared');
         }
-        if (memberRolesNorm !== undefined) {
+        if (rejudged) {
           const anchors: AuthorityAnchor[] = [
             { kind: 'agent', id },
             ...(agent.organizationId ? [{ kind: 'org' as const, id: agent.organizationId }] : []),
@@ -1018,6 +1081,7 @@ export const agentMutations = {
             throw new Error('Agent ownership changed; retry the update');
           }
           await requireAgentAccess(live, current, 'ADMIN');
+          if (setsMayEditAnyTask) assertNoWorkerSessionAgentManagement(live, 'mayEditAnyTask');
         }
         // Lock and RE-READ the urn inside the transaction (PR #1080 review,
         // Codex + Copilot P2). The row above was read before the transaction
@@ -1164,6 +1228,9 @@ export const agentMutations = {
               { extensions: { code: 'BAD_USER_INPUT' } },
             );
           }
+          // The target's liveness is judged twice: `target.deletedAt` in assertPromotableSystemMemory and, behind it, the
+          // readable check (getAccessibleMemoryIds never lists a deleted memory). Removing either alone leaves the
+          // deleted-target test green, both turn it red; mutation-check-1349.sh #63 is an expected survivor for that (#6620).
           const lockedFound = await tx.memory.findUnique({
             where: { id: promoteSystemMemoryId },
             select: PROMOTION_TARGET_SELECT,
@@ -1184,9 +1251,7 @@ export const agentMutations = {
             select: { id: true },
           });
           if (claimedElsewhere) {
-            throw new GraphQLError('This memory is already the system memory of another agent', {
-              extensions: { code: 'BAD_USER_INPUT' },
-            });
+            throw systemMemoryClaimedError();
           }
           await tx.memory.update({
             where: { id: promoteSystemMemoryId },
@@ -1258,6 +1323,9 @@ export const agentMutations = {
           // #2162 (cor:agt:050:27, R116): the same gate and lock as usesTasks; null and omitted change nothing. Turning
           // it off cancels nothing in flight: a reset's claim re-reads it (SETTING_OFF).
           ...(resetContextAfterTask != null ? { resetContextAfterTask } : {}),
+          // #5902 (cor:agt:050:09): the same gate, re-judged above under the anchors; null and omitted change nothing.
+          // Turning it off refuses the worker's next edit (the task door reads it FOR SHARE); edits already made stay.
+          ...(mayEditAnyTask != null ? { mayEditAnyTask } : {}),
           // #4224 (S3 of #4229): the same gate and lock as usesTasks; null and omitted change nothing. It moves no
           // session or process by itself: the desired-state query reads it at each call.
           ...(lifecycle != null ? { lifecycle } : {}),
@@ -1267,9 +1335,13 @@ export const agentMutations = {
           // The open-task limit: the same gate and lock as usesTasks; null and omitted change nothing. Lowering it takes
           // no task from a worker: the matcher re-reads it under the worker lock, so it only stops further matches.
           ...(openTaskLimit != null ? { openTaskLimit: parseOpenTaskLimit(openTaskLimit) } : {}),
+          // #6113: the same gate and lock as openTaskLimit; null and omitted change nothing. Raising it makes a waiting task
+          // count more, which takes no task from a worker either.
+          ...(waitingTaskWeight != null ? { waitingTaskWeightHundredths: parseWaitingTaskWeight(waitingTaskWeight) } : {}),
           // #5027 (cor:acl:030:01): the same gate and lock as usesTasks. Omitted leaves it; an explicit null clears it
           // (today's behaviour). The enum is checked by the schema, so no other value reaches here.
           ...(defaultChatHome !== undefined ? { defaultChatHome } : {}),
+          ...(validatedChatLimits !== undefined ? { chatTurnLimits: validatedChatLimits === null ? Prisma.DbNull : validatedChatLimits } : {}),
           // Spec 049 Phase 5: the install-row defaults — a scalar declaration,
           // stored as given; null clears to the platform defaults.
           ...(mergedPolicy !== undefined ? { installationPolicy: mergedPolicy } : {}),
@@ -1363,10 +1435,7 @@ export const agentMutations = {
       // same pass. System memories are owned by the agent and cannot be
       // detached, so deleting the agent is the only way they get cleaned up.
       //
-      // #1468 (Codex on #1475) — a system memory can hold a minted corpus
-      // (createAgent may promote an existing memory into it), and deleting
-      // the agent would take the corpus with it. Refused in the same
-      // transaction as both soft-deletes, under the memory row lock.
+      // Question containment is checked in the same transaction.
       await withAuthorizedTx(ctx, [
         { kind: 'agent', id },
         ...(agent.organizationId ? [{ kind: 'org' as const, id: agent.organizationId }] : []),
@@ -1382,10 +1451,7 @@ export const agentMutations = {
       }, async tx => {
         await assertNoLiveAgentReferences(tx, id);
         if (agent.systemMemoryId) {
-          await assertNoMintedCorpusRemoval(tx, agent.systemMemoryId, 'delete the agent whose system memory holds', {
-            includeTombstones: false,
-            remedy: 'Deleting the agent would delete its minted corpus; keep the agent.',
-          });
+          await assertMemoryMayBeRemoved(tx, agent.systemMemoryId, MEMORY_REMOVAL_OPS.deleteAgent);
         }
         const deletedAt = new Date();
         // #4172 D4 is vacuous on main: assertNoLiveAgentReferences (above) refuses deleting an agent installed in a live App, so a
@@ -1428,7 +1494,7 @@ export const agentMutations = {
       // conceals, in writeAgentBase).
       const agent = await resolveReadableAgentRef(ctx, ref);
       const { id } = agent;
-      await requireAgentAccess(ctx, agent, 'ADMIN');
+      await requireAgentDefinitionAccess(ctx, agent); // #6902 (QPF A): the platform role alone does not set a base
       const baseId = baseRef ? (await resolveAgentRef(ctx.db, baseRef)).id : null;
       await ctx.db.$transaction((tx) =>
         writeAgentBase(tx, {
@@ -1461,7 +1527,7 @@ export const agentMutations = {
       // Agent the caller can't read answers as absent, as a retired one does.
       const agent = await resolveReadableAgentRef(ctx, args.ref);
       const { id } = agent;
-      await requireAgentAccess(ctx, agent, 'ADMIN');
+      await requireAgentDefinitionAccess(ctx, agent); // #6902 (QPF A): the platform role alone does not set an index
       // Resolve each target to its node and memory; the gates run again below,
       // inside the transaction, on what is current there.
       const resolve = async (ref: string | null | undefined) => {
@@ -1494,7 +1560,7 @@ export const agentMutations = {
           if (current.organizationId !== agent.organizationId || current.ownerUserId !== agent.ownerUserId) {
             throw new Error('Agent ownership changed; retry the operation');
           }
-          await requireAgentAccess(txCtx, current, 'ADMIN');
+          await requireAgentDefinitionAccess(txCtx, current);
           for (const t of targets) {
             const [node] = await txCtx.db.$queryRaw<Array<{ memory_id: string }>>`
               SELECT memory_id FROM nodes WHERE id = ${t.nodeId} AND deleted_at IS NULL FOR SHARE`;
@@ -1721,7 +1787,7 @@ export const agentMutations = {
       const parent = await resolveReadableAgentRef(ctx, parentAgentRef);
       const resolvedParentId = parent.id;
       // Authorization: ADMIN/OWNER of the parent Agent's owning org.
-      await requireAgentAccess(ctx, parent, 'ADMIN');
+      await requireAgentDefinitionAccess(ctx, parent); // #6902 (QPF A): not on the platform role alone
       // #1946: the imported ref only after the parent's gate, and bounded by
       // the import flow's own authority: an imported Agent the parent's manager
       // can neither read nor holds any grant row for (as the parent's org)
@@ -1761,7 +1827,7 @@ export const agentMutations = {
       // #1944: the parent through the read gate FIRST, as publishAgentImport.
       const parent = await resolveReadableAgentRef(ctx, parentAgentRef);
       const resolvedParentId = parent.id;
-      await requireAgentAccess(ctx, parent, 'ADMIN');
+      await requireAgentDefinitionAccess(ctx, parent); // #6902 (QPF A): not on the platform role alone
       // #1946: idempotent for an imported Agent the manager knows (readable,
       // or already an import edge of this parent); any other answers exactly
       // as an absent one.
@@ -1789,7 +1855,7 @@ export const agentMutations = {
           if (current.organizationId !== parent.organizationId || current.ownerUserId !== parent.ownerUserId) {
             throw new Error('Agent ownership changed; retry the operation');
           }
-          await requireAgentAccess(txCtx, current, 'ADMIN');
+          await requireAgentDefinitionAccess(txCtx, current);
         },
         (tx) => removeAgentImport(tx, resolvedParentId, resolvedImportedId, ctx.userId ?? null),
         { lockMode: 'exclusive' },
@@ -1887,107 +1953,6 @@ export const agentMutations = {
     },
 
     // ── Multi-user-agent: identity and sessions (App Key auth) ──────
-
-    updateAgentAIConfig: async (
-      _: unknown,
-      { agentRef, provider, apiKey, model }: { agentRef: string; provider: string; apiKey?: string | null; model: string },
-      ctx: Context,
-    ) => {
-      // 007-entity-id-or-urn: agentRef may be ID, bare URN, or prefixed URN.
-      // #1944: through the read gate, so an unreadable Agent answers as absent.
-      const agent = await resolveReadableAgentRef(ctx, agentRef);
-      const resolvedAgentId = agent.id;
-      // #1787 review (Rook P2-1): updating config can keep the stored key under a
-      // changed endpoint/provider — same exfil shape as the registry gate — so on a
-      // user-owned Agent this stays owner-only (clearAgentAIConfig keeps the arm).
-      await requireOwnerOrOrgRole(ctx, agent, 'ADMIN');
-      // 036-ai-service-config: upsert the Agent's 'default' registry
-      // config. Legacy key semantics preserved: a provided apiKey is
-      // encrypted with a preview; omitted/blank keeps the stored key,
-      // which must then already exist.
-      try {
-        validateProviderAndParams(provider, null);
-      } catch (e) {
-        rethrowAiConfigTyped(e);
-      }
-      const existing = await ctx.db.aiServiceConfig.findFirst({
-        where: { agentId: resolvedAgentId, name: DEFAULT_AI_CONFIG_NAME },
-      });
-      // This legacy surface cannot set an endpoint, so an openai-compatible
-      // config through it must keep the one it has (same provider) — a
-      // provider change clears the endpoint below (#1373).
-      try {
-        requireEndpointFor(provider, existing && existing.provider === provider ? existing.endpoint : null);
-      } catch (e) {
-        rethrowAiConfigTyped(e);
-      }
-      const keyData: Record<string, string> = {};
-      if (apiKey) {
-        keyData.apiKeyEncrypted = encryptToken(apiKey);
-        keyData.apiKeyPreview = apiKeyPreviewOf(apiKey);
-      } else if (!existing?.apiKeyEncrypted) {
-        rethrowAiConfigTyped(
-          new AiConfigValidationError('API key is required when no key is saved yet'),
-        );
-      }
-      if (existing) {
-        // Re-judged on the LOCKED row (#1380 / #1389 review): a concurrent edit that
-        // cleared the endpoint or key after the read above must not let this
-        // write restore a provider that now lacks them.
-        await ctx.db.$transaction(async (tx) => {
-          const cur = await lockAiServiceConfig(tx, existing.id);
-          if (!cur) throw new AiServiceConfigNotFoundError(existing.id);
-          try {
-            requireEndpointFor(provider, cur.provider === provider ? cur.endpoint : null);
-          } catch (e) {
-            rethrowAiConfigTyped(e);
-          }
-          if (!apiKey && !cur.apiKeyEncrypted) {
-            rethrowAiConfigTyped(new AiConfigValidationError('API key is required when no key is saved yet'));
-          }
-          await tx.aiServiceConfig.update({
-            where: { id: cur.id },
-            data: {
-              provider,
-              model,
-              ...keyData,
-              // #1380 review: this legacy surface can express neither a style nor
-              // an endpoint, and both were chosen for the OLD provider (its host,
-              // its protocol). Any provider change clears both, so the new
-              // provider starts from its own defaults and the new key never goes
-              // to the old host.
-              ...(provider !== cur.provider ? { endpoint: null, apiStyle: null } : {}),
-              updatedBy: ctx.userId ?? null,
-            },
-          });
-        });
-      } else {
-        // apiKey is guaranteed non-blank here (guard above); P2002 from a
-        // concurrent create surfaces as the duplicate-name typed error
-        // rather than a retry (upsert is not race-safe on the cold path).
-        try {
-          await ctx.db.aiServiceConfig.create({
-            data: {
-              agentId: resolvedAgentId,
-              name: DEFAULT_AI_CONFIG_NAME,
-              provider,
-              model,
-              ...keyData,
-              createdBy: ctx.userId ?? null,
-            },
-          });
-        } catch (e: unknown) {
-          if ((e as { code?: string }).code === 'P2002') {
-            rethrowAiConfigTyped(new DuplicateAiServiceConfigNameError(DEFAULT_AI_CONFIG_NAME));
-          }
-          throw e;
-        }
-      }
-      return ctx.db.agent.findUniqueOrThrow({
-        where: { id: resolvedAgentId },
-        include: AGENT_INCLUDE,
-      });
-    },
 
     clearAgentAIConfig: async (_: unknown, { agentRef }: { agentRef: string }, ctx: Context) => {
       // 007-entity-id-or-urn: agentRef may be ID, bare URN, or prefixed URN.

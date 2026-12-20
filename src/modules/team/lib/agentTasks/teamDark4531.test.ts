@@ -69,6 +69,9 @@ beforeEach(async () => {
     });
     await db.registerEntry.create({ data: { id: generateId(), appId: app.id, channelId: channel.id, attendeeWorkerId: w[name].id, role: 'BOTH' } });
   }
+  // #6738: a worker counts on its own account when it is a LEAD (someone reports to it), never by its role name. Cora is the
+  // lead of this team; Liam and Tove report to her and lead no one.
+  await db.worker.updateMany({ where: { id: { in: [w.Liam.id, w.Tove.id] } }, data: { reportsToWorkerId: w.Cora.id } });
 });
 
 async function say(body: string, mentions: string[]) {
@@ -324,33 +327,92 @@ describe('#4531 S6 — two evaluators, one alarm', () => {
   });
 });
 
-describe('#4531 S7 — an App with no coordinator is a valid team', () => {
-  it('no coordinator by role, workers report to no one, all working: nothing is raised', async () => {
-    await db.worker.update({ where: { id: w.Cora.id }, data: { role: 'engineer' } });
+describe('#4531 S7 / #6738 — an App where nobody reports to anyone is a valid team', () => {
+  const unlink = () => db.worker.updateMany({ where: { appId: app.id }, data: { reportsToWorkerId: null } });
+
+  it('nobody reports to anyone, all working: nothing is raised', async () => {
+    await unlink();
     await bind('Cora', { touched: after(39) });
     await bind('Liam', { touched: after(39) });
     await bind('Tove', { touched: after(39) });
     expect(await evaluate(after(40))).toEqual([]);
   });
 
-  it('a worker is a coordinator by ROLE, not because it reports to no one: a rootless engineer with no turn raises nothing', async () => {
-    await db.worker.update({ where: { id: w.Cora.id }, data: { role: 'engineer' } });
+  it('the role name makes nobody count: a `coordinator` to whom nobody reports, with no turn, raises nothing', async () => {
+    await unlink();
     await bind('Cora', { startedMinAgo: 0 });
     await bind('Liam', { touched: after(39) });
     expect(await evaluate(after(40))).toEqual([]);
   });
 
-  it('a coordinator that reports to someone is still a coordinator', async () => {
+  it('the role name makes nobody count: a `coordinator` to whom nobody reports, with a due wake past the window, raises nothing', async () => {
+    await unlink();
+    await bind('Liam', { touched: after(39) });
+    await say('hello @cora', ['cora']);
+    expect(await evaluate(after(40))).toEqual([]);
+  });
+
+  it('only the other trigger can make such an App dark: work waiting while nobody is driven', async () => {
+    await unlink();
+    await say('hello @cora', ['cora']);
+    const [id] = await evaluate(after(40));
+    expect(((await db.agentTeamEvent.findUniqueOrThrow({ where: { id } })).payload as { reason?: string }).reason).toBe('work-waiting');
+  });
+
+  it('a lead in ANY role counts: an engineer someone reports to, with no turn, makes the team dark', async () => {
+    await db.worker.update({ where: { id: w.Cora.id }, data: { role: 'engineer' } });
+    await unlink();
+    await db.worker.update({ where: { id: w.Tove.id }, data: { reportsToWorkerId: w.Liam.id } });
+    await bind('Liam', { startedMinAgo: 0 });
+    await bind('Cora', { touched: after(39) });
+    expect(await evaluate(after(40))).toHaveLength(1);
+  });
+
+  it('a lead in ANY role counts: an engineer someone reports to, with a due wake past the window, makes the team dark', async () => {
+    await unlink();
+    await db.worker.update({ where: { id: w.Tove.id }, data: { reportsToWorkerId: w.Liam.id } });
+    await bind('Cora', { touched: after(39) });
+    await say('hello @liam', ['liam']);
+    const [id] = await evaluate(after(40));
+    expect(((await db.agentTeamEvent.findUniqueOrThrow({ where: { id } })).payload as { reason?: string }).reason).toBe('wake-unacked');
+  });
+
+  it('a lead that reports to someone is still a lead', async () => {
     await db.worker.update({ where: { id: w.Cora.id }, data: { reportsToWorkerId: w.Liam.id } });
     await bind('Cora', { startedMinAgo: 0 });
     await bind('Liam', { touched: after(39) });
     expect(await evaluate(after(40))).toHaveLength(1);
   });
 
-  it('the role matches in any case', async () => {
-    await db.worker.update({ where: { id: w.Cora.id }, data: { role: 'Coordinator' } });
+  it('the role is not read at all: a lead whose role is empty or in any case counts alike', async () => {
+    await db.worker.update({ where: { id: w.Cora.id }, data: { role: null } });
     await bind('Cora', { startedMinAgo: 0 });
     expect(await evaluate(after(40))).toHaveLength(1);
+  });
+
+  it('a worker whose only report is retired is not a lead', async () => {
+    await unlink();
+    await db.worker.update({ where: { id: w.Tove.id }, data: { reportsToWorkerId: w.Cora.id, retiredAt: after(1) } });
+    await bind('Cora', { startedMinAgo: 0 });
+    await bind('Liam', { touched: after(39) });
+    expect(await evaluate(after(40))).toEqual([]);
+  });
+
+  it('a worker that reports only to itself is not a lead', async () => {
+    await unlink();
+    await db.worker.update({ where: { id: w.Cora.id }, data: { reportsToWorkerId: w.Cora.id } });
+    await bind('Cora', { startedMinAgo: 0 });
+    await bind('Liam', { touched: after(39) });
+    expect(await evaluate(after(40))).toEqual([]);
+  });
+
+  it('a deploy-time episode is judged by the new rule at the next pass: it ends as team.recovered though nothing was cured', async () => {
+    await bind('Cora', { startedMinAgo: 0 });
+    await bind('Liam', { touched: after(39) });
+    expect(await evaluate(after(40))).toHaveLength(1);
+    await db.worker.updateMany({ where: { appId: app.id }, data: { reportsToWorkerId: null } }); // Cora stops being a lead
+    expect(await evaluate(after(41))).toEqual([]);
+    expect(await recoveredEvents()).toHaveLength(1);
   });
 });
 
@@ -437,5 +499,141 @@ describe('#4531 — the end paths', () => {
   it('evidenceOf refuses a state that is not dark', async () => {
     const mod = await teamDark();
     expect(() => mod.evidenceOf({ dark: false, reason: null, windowSeconds: 1800, workers: [], darkWorkerIds: [], waitingSeconds: null })).toThrow();
+  });
+});
+
+/**
+ * #4531 remainder (QCB = B, QCC = A, QCD = A; cor:agt:050:34 S8-S11): each App's own dark-team window, 30 minutes by
+ * default, 600 to 86400 seconds, set with updateApp by whoever manages the App. Separate from the per-worker dark-alarm
+ * window (`deliveryDarkAlarmWindowSeconds`).
+ */
+describe('#4531 QCB — the per-App dark-team window', () => {
+  const setWindow = (seconds: unknown, c = ctx()) => M.updateApp({}, { ref: app.id, teamDarkWindowSeconds: seconds }, c);
+  const stored = async () => (await db.$queryRaw<{ s: number }[]>`SELECT team_dark_window_seconds AS s FROM apps WHERE id = ${app.id}`)[0]!.s;
+  const code = (e: unknown) => (e as { extensions?: { code?: string } }).extensions?.code;
+
+  it('S10: an App at 10 minutes opens an episode at 10 minutes, and a default App does not', async () => {
+    await bind('Cora', { touched: after(-5) });
+    await say('hello @cora', ['cora']);
+    expect(await stored()).toBe(1800);
+    expect(await evaluate(after(11))).toEqual([]);
+    await setWindow(600);
+    expect(await stored()).toBe(600);
+    const ids = await evaluate(after(11));
+    expect(ids).toHaveLength(1);
+    const alarm = await db.agentTeamEvent.findUniqueOrThrow({ where: { id: ids[0]! } });
+    expect((alarm.payload as { windowMinutes: number }).windowMinutes).toBe(10);
+    expect((await health()).windowSeconds).toBe(600);
+  });
+
+  it('the boundary is the App\'s own window: exactly 600 s opens nothing, 601 s does', async () => {
+    await setWindow(600);
+    await bind('Cora', { touched: after(-5) });
+    await say('hello @cora', ['cora']);
+    await db.node.updateMany({ where: { messageChannelId: channel.id }, data: { createdAt: T0 } });
+    expect(await evaluate(new Date(T0.getTime() + 600_000))).toEqual([]);
+    expect(await evaluate(new Date(T0.getTime() + 601_000))).toHaveLength(1);
+  });
+
+  it('a longer window holds an alarm a default App would raise', async () => {
+    await setWindow(7200);
+    await bind('Cora', { touched: after(-5) });
+    await say('hello @cora', ['cora']);
+    expect(await evaluate(after(40))).toEqual([]);
+    expect(await evaluate(after(125))).toHaveLength(1);
+    expect((await health()).windowSeconds).toBe(7200);
+  });
+
+  it('S11: 600 and 86400 are accepted; anything outside, or null, is BAD_USER_INPUT and writes nothing', async () => {
+    await setWindow(600);
+    await setWindow(86400);
+    expect(await stored()).toBe(86400);
+    for (const bad of [599, 86401, 0, -1, 1800.5, null]) {
+      await setWindow(bad).then(() => { throw new Error(`accepted ${String(bad)}`); }, (e: unknown) => expect(code(e)).toBe('BAD_USER_INPUT'));
+      expect(await stored()).toBe(86400);
+    }
+  });
+
+  it('a refused value writes nothing else in the same call', async () => {
+    await M.updateApp({}, { ref: app.id, name: 'Renamed', teamDarkWindowSeconds: 599 }, ctx()).then(() => { throw new Error('accepted 599'); }, (e: unknown) => expect(code(e)).toBe('BAD_USER_INPUT'));
+    expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).name).toBe('Team');
+  });
+
+  it('the database refuses a value outside the bounds, whatever wrote it', async () => {
+    await expect(db.$executeRaw`UPDATE apps SET team_dark_window_seconds = 599 WHERE id = ${app.id}`).rejects.toThrow();
+    await expect(db.$executeRaw`UPDATE apps SET team_dark_window_seconds = 86401 WHERE id = ${app.id}`).rejects.toThrow();
+    expect(await stored()).toBe(1800);
+  });
+
+  it('a non-manager is refused exactly as for every other App setting, and nothing changes', async () => {
+    const refusal = (p: Promise<unknown>) => p.then(() => null, (e: Error & { extensions?: unknown }) => ({ message: e.message, extensions: e.extensions }));
+    const member = await db.user.create({ data: { id: generateId(), githubId: 95_700 + Math.floor(Math.random() * 1000) + Math.floor(Math.random() * 1_000_000) * 1000, githubUsername: `tdm-${Date.now()}-${Math.floor(Math.random() * 1e6)}`, roles: ['READER'] } });
+    await db.appMember.create({ data: { appId: app.id, userId: member.id, role: 'member' } });
+    for (const who of [member.id, outsider.id]) {
+      const other = await refusal(M.updateApp({}, { ref: app.id, trainingMode: true }, ctx(who)));
+      const mine = await refusal(setWindow(900, ctx(who)));
+      expect(other).not.toBeNull();
+      expect(mine).toEqual(other);
+      // the access refusal comes before the range check: a bad value from a non-manager is the access refusal too
+      expect(await refusal(setWindow(599, ctx(who)))).toEqual(other);
+    }
+    expect(await stored()).toBe(1800);
+  });
+
+  it('an omitted teamDarkWindowSeconds leaves the window as it was', async () => {
+    await setWindow(900);
+    await M.updateApp({}, { ref: app.id, name: 'Renamed' }, ctx());
+    expect(await stored()).toBe(900);
+  });
+
+  it('lengthening the window during an open episode ends it as a recovery and a later silence raises a second alarm; shortening never ends one', async () => {
+    await bind('Cora', { touched: after(-5) });
+    await say('hello @cora', ['cora']);
+    expect(await evaluate(after(40))).toHaveLength(1);
+    await setWindow(600);
+    expect(await evaluate(after(41))).toEqual([]);
+    expect((await episodes()).filter((e) => e.endedAt === null)).toHaveLength(1);
+    await setWindow(7200);
+    expect(await evaluate(after(42))).toEqual([]);
+    const [ep] = await episodes();
+    expect(ep.endedAt?.getTime()).toBe(after(42).getTime());
+    expect(await recoveredEvents()).toHaveLength(1);
+    expect(await evaluate(after(125))).toHaveLength(1);
+    expect(await darkEvents()).toHaveLength(2);
+  });
+
+  it('changing the dark-team window does not move the dark-worker alarm window, and the reverse', async () => {
+    await setWindow(900);
+    const row = await db.app.findUniqueOrThrow({ where: { id: app.id }, select: { deliveryDarkAlarmWindowSeconds: true } });
+    expect(row.deliveryDarkAlarmWindowSeconds).toBe(1800);
+    await db.app.update({ where: { id: app.id }, data: { deliveryDarkAlarmWindowSeconds: 3600 } });
+    expect(await stored()).toBe(900);
+    await bind('Cora', { touched: after(-5) });
+    await say('hello @cora', ['cora']);
+    expect(await evaluate(after(16))).toHaveLength(1);
+  });
+});
+
+const wakeAgeOf = async (workerId: string, now: Date) => {
+  const row = await db.app.findUniqueOrThrow({ where: { id: app.id }, select: { id: true, organizationId: true, ownerUserId: true, teamDarkWindowSeconds: true } });
+  return (await (await teamDark()).teamDarkOf(db, row, now)).workers.find((x) => x.workerId === workerId)?.oldestWakeAgeSeconds;
+};
+
+describe('#4531 QCD — a worker with no live session counts only if it is a coordinator (S9)', () => {
+  it('a coordinator with no live session and a due wake past the window makes the team dark', async () => {
+    await bind('Liam', { touched: after(39) });
+    await say('hello @cora', ['cora']);
+    const [id] = await evaluate(after(40));
+    expect(id).toBeDefined();
+    expect(((await db.agentTeamEvent.findUniqueOrThrow({ where: { id } })).payload as { reason?: string }).reason).toBe('wake-unacked');
+    expect(await wakeAgeOf(w.Cora.id, after(40))).toBeGreaterThan(1800);
+  });
+
+  it('a non-coordinator with no live session and a due wake past the window does not, while another worker is driven', async () => {
+    await bind('Cora', { touched: after(39) });
+    await say('hello @liam', ['liam']);
+    expect(await evaluate(after(40))).toEqual([]);
+    expect(await wakeAgeOf(w.Liam.id, after(40))).toBeGreaterThan(1800);
+    expect(await darkEvents()).toHaveLength(0);
   });
 });

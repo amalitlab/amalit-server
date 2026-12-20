@@ -2,7 +2,7 @@
 import { randomBytes } from 'node:crypto';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../../../auth/middleware/auth.js';
-import { managesApp, lockAppManagerMemberships } from '../../../lib/auth/appManagement.js';
+import { managesApp, lockAppManagerMemberships, type AppManagerAct } from '../../../lib/auth/appManagement.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
@@ -20,8 +20,8 @@ type KeyApp = { id: string; organizationId: string | null; ownerUserId: string |
  * go through {@link requireAppKeyIssuer} instead.
  * Use the authenticated actor, not App participation: org admins need no AppMember row.
  */
-export async function requireAppKeyManager(ctx: Context, app: KeyApp): Promise<void> {
-  if (!(await isAppKeyManager(ctx, app))) throw authorizationDenied();
+export async function requireAppKeyManager(ctx: Context, app: KeyApp, act: AppManagerAct): Promise<void> {
+  if (!(await isAppKeyManager(ctx, app, act))) throw authorizationDenied();
 }
 
 /**
@@ -29,9 +29,9 @@ export async function requireAppKeyManager(ctx: Context, app: KeyApp): Promise<v
  * a refusal as something else: #2944's usage key filter answers a key the caller may not filter by exactly as an
  * unknown key (hrn:node:hadronmemory.com:specs:cor:acl:090:01). One predicate, so the two doors cannot drift.
  */
-export async function isAppKeyManager(ctx: Context, app: KeyApp): Promise<boolean> {
+export async function isAppKeyManager(ctx: Context, app: KeyApp, act: AppManagerAct): Promise<boolean> {
   if (currentActor().workerId) return false;
-  return managesApp(ctx, app);
+  return managesApp(ctx, app, act);
 }
 
 /**
@@ -54,7 +54,7 @@ export async function isAppKeyInventoryReader(ctx: Context, app: KeyApp): Promis
     if (actor.agentId && !actor.workerId) return false;
   }
   if (await callerIsWorkerSession(ctx)) return false;
-  return isAppKeyManager(ctx, app);
+  return isAppKeyManager(ctx, app, 'manage');
 }
 
 /**
@@ -69,7 +69,8 @@ export async function requireAppKeyIssuer(
   act: 'app-key.mint' | 'app-key.rotate' | 'agent-team-host.remove',
 ): Promise<void> {
   await requirePersonOnlyAct(ctx, act, authorizationDenied);
-  await requireAppKeyManager(ctx, app);
+  // #1734: both issuing acts hand the caller a secret; removing a host only revokes keys.
+  await requireAppKeyManager(ctx, app, act === 'agent-team-host.remove' ? 'host-remove' : 'key-issue');
 }
 
 /**

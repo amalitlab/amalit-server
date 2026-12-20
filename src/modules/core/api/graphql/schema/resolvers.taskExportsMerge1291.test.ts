@@ -1,7 +1,7 @@
 /**
  * #1291 — an atomic `exports` merge through the governed task door.
  *
- * `updateTaskNode(input, mergeExports: true)` treats `input.properties` as a PATCH merged by `mergePropertiesPatch`
+ * `updateTaskNode(input, mergeExports: true)` treats `input.properties` as a PATCH merged by `patchProperties`
  * (the function `updateNodeProperties` uses) under the node's advisory lock, on the row read after the lock. With the
  * option off the door replaces the whole bag, as before. The option lives on the task door's own argument, never on
  * the shared `UpdateNodeInput`, so no other door gains a merge mode.
@@ -15,10 +15,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const M = resolvers.Mutation as unknown as Record<string, (...a: unknown[]) => Promise<any>>;
 let adminId: string;

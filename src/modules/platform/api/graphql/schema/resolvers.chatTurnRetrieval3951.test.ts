@@ -400,3 +400,38 @@ async function markOf(memoryId: string): Promise<boolean | undefined> {
   const row = await db.agentMemoryItem.findFirst({ where: { agentId: agent.id, memoryId, deletedAt: null } }) as Any;
   return row?.retrieval;
 }
+
+describe('#3951 with #6226: a welcome turn has no user message, so only a retrievalQuery searches', () => {
+  const welcome = (userId: string, chatId: string, clientKey: string, retrievalQuery?: string) =>
+    M.runChatTurn({}, { chatId, userMessage: null, clientKey, ...(retrievalQuery !== undefined ? { retrievalQuery } : {}) }, ctxFor(userId));
+
+  it('a welcome without retrievalQuery runs no search and sends no block', async () => {
+    fakeTurn('hello');
+    const chatId = await startChat(alice.id);
+    const home = await homeOf(chatId);
+    await addNode(home.memoryId, 'data', null, { favouriteColour: 'ultramarine' });
+    const out = await welcome(alice.id, chatId, 'k-w0');
+    expect(out.state).toBe('APPLIED');
+    expect(searchCount).toBe(0);
+    expect(context()).toBe('');
+    expect(out.retrieval).toEqual({ hits: 0, degraded: null, reason: null });
+  });
+
+  it('a welcome with retrievalQuery runs the one search with it, and the block goes to the model only', async () => {
+    fakeTurn('hello');
+    const kb = await orgKnowledge(org.id, 'welcome-kb');
+    await addNode(kb.id, 'opening', 'Greet with the okapi fact.');
+    await M.addMemoryToAgent({}, { agentRef: agent.id, memoryRef: kb.id, role: 'read', retrieval: true }, ctxFor(admin.id));
+    const chatId = await startChat(alice.id);
+    const out = await welcome(alice.id, chatId, 'k-w1', 'okapi');
+    expect(out.state).toBe('APPLIED');
+    expect(searchCount).toBe(1);
+    expect(events).toEqual(['search', 'model']);
+    expect(lastSearchArgs.query).toBe('okapi');
+    expect(context()).toContain('Greet with the okapi fact.');
+    expect(out.retrieval).toMatchObject({ hits: 1 });
+    const copies = await db.node.findMany({ where: { content: { contains: 'okapi fact' } }, select: { memoryId: true } });
+    expect(copies).toEqual([{ memoryId: kb.id }]);
+    expect(JSON.stringify(await db.chatTurn.findMany())).not.toContain('okapi fact');
+  });
+});

@@ -1,13 +1,13 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
-import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
+import { tickerMutations } from '../api/graphql/schema/resolvers.ticker.js';
 import { registerTickerTools, subscribeText } from './tickerTools.js';
-import { DISABLED_TEAM_TOOLS } from '../../../composition/mcp/disabledTools.js';
+import { DISABLED_TEAM_TOOLS } from '../../../shared/mcp/disabledTools.js';
 
 // The ticker tools are registered through `offTeamTool` (#3082), which discards the handler. To call a dormant handler
 // DIRECTLY (the gate's acceptance), stand the helper in with one that records them; production code is untouched.
 const captured = vi.hoisted(() => new Map<string, (args: any) => Promise<any>>());
-vi.mock('../../../composition/mcp/disabledTools.js', async (orig) => {
-  const real = await orig<typeof import('../../../composition/mcp/disabledTools.js')>();
+vi.mock('../../../shared/mcp/disabledTools.js', async (orig) => {
+  const real = await orig<typeof import('../../../shared/mcp/disabledTools.js')>();
   return {
     ...real,
     // Still records the name (as the real helper does) and registers nothing with the SDK, and also keeps the handler.
@@ -17,8 +17,8 @@ vi.mock('../../../composition/mcp/disabledTools.js', async (orig) => {
     }) as never,
   };
 });
-vi.mock('../../auth/middleware/auth.js', async (orig) => ({
-  ...(await orig<typeof import('../../auth/middleware/auth.js')>()),
+vi.mock('../../platform/lib/requestSessionBinding.js', async (orig) => ({
+  ...(await orig<typeof import('../../platform/lib/requestSessionBinding.js')>()),
   validateSessionBinding: vi.fn(async () => ({ actor: { workerId: 'w1', agentId: 'a1' } })),
 }));
 
@@ -54,7 +54,8 @@ describe('#5899 the dormant hadron_ticker_unsubscribe handler, called directly',
     registerTickerTools({ tool: vi.fn() } as never, { db: {} as never, auth: {} as never });
     return captured.get('hadron_ticker_unsubscribe')!;
   };
-  const M = resolvers.Mutation as any;
+  // The handler reads team's own map at call time (#6153), so the stand-in goes on that map.
+  const M = tickerMutations as any;
 
   it('a role-only self-end (null subscription, live exclusion) answers the opt-out text and no subscription id', async () => {
     vi.spyOn(M, 'unsubscribeWorker').mockResolvedValue({ subscription: null, exclusion: { id: 'ex1' }, announcement: null });

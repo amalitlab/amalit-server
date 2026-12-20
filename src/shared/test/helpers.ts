@@ -1,5 +1,3 @@
-import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
-import { LIVE_ORG_MEMBERSHIP } from '../../modules/auth/lib/auth/liveOrgMembership.js';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { Client } from 'pg';
@@ -8,18 +6,16 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import { stringify } from 'yaml';
 import { createHash, randomBytes } from 'crypto';
-import { APP_KEY_PREFIX } from '../../modules/auth/middleware/auth.js';
 import type { PrismaClient, Role } from '../../generated/prisma/index.js';
 import type { Request, Response } from 'express';
 import { vi, expect } from 'vitest';
-import { drainNodeUsage } from '../../modules/analytics/lib/usageRecorder.js';
-import { clearPriceCache } from '../../modules/billing/lib/metering/priceCache.js';
+import { bindCleanupSteps } from './cleanupSteps.js';
 
-/** Build a deterministic test App key with the canonical `hdr_app_` prefix. */
-export function buildAppKey(suffix?: string): string {
-  const body = suffix ?? randomBytes(32).toString('hex');
-  return `${APP_KEY_PREFIX}${body}`;
-}
+/**
+ * What `cleanDb` asks of the modules above `shared`, bound here, when this file is loaded: the same module instances
+ * the static imports of `analytics` and `billing` that stood in this place bound (`cleanupSteps.ts` says why).
+ */
+const cleanupSteps = bindCleanupSteps();
 
 // ---------------------------------------------------------------------------
 // Database helpers
@@ -188,50 +184,96 @@ $clean_db$`;
 
 /**
  * #3835: wait until no other backend of THIS database is mid-statement or
- * holding an open transaction. cleanDb's TRUNCATEs take AccessExclusive one
- * table at a time while a leftover writer (the previous test's git-sync node
- * delete, say) takes RowExclusive on the same tables through FK cascades in a
- * different order, so overlapping them is a lock cycle (40P01), not a wait.
- * Each vitest worker owns its database clone, so every other backend here is
- * this worker's own leftover. Bounded and non-fatal: a backend still busy
- * after the bound is left to the old behavior, with its statement logged.
+ * holding an open transaction, then run cleanDb's TRUNCATE. The TRUNCATE takes
+ * AccessExclusive on its tables in list order, while a statement left over from
+ * the previous test takes its own locks in its own order: a writer RowExclusive
+ * through FK cascades (the previous test's git-sync node delete, say), a reader
+ * AccessShare on every table it names. Overlapping the two is a lock cycle
+ * (40P01), not a wait. Each vitest worker owns its database clone, so every
+ * other backend here is this worker's own leftover.
+ *
+ * Two things keep the overlap from failing a test, and neither is complete alone:
+ *
+ * 1. The wait for quiet. It looks at the backends that have started, so it cannot
+ *    see a statement the previous test queued and its client has not sent yet.
+ *    Bounded and non-fatal: a backend still busy after the bound is left alone,
+ *    with its statement logged.
+ * 2. Running the transaction again after a deadlock (hadron-server#2727). When
+ *    Postgres makes THIS transaction the victim of the cycle, it is rolled back
+ *    and holds nothing, so the other statement gets its locks and finishes; the
+ *    wait for quiet then sees it, and the same transaction runs again. Only 40P01
+ *    is run again, a fixed number of times ({@link TRUNCATE_DEADLOCK_ATTEMPTS});
+ *    the last failure is thrown as it is. Each one is logged with the other
+ *    backends' statements, so a leftover reader or writer stays visible. Nothing
+ *    of a test runs twice: only this cleanup transaction does, and it has
+ *    deleted nothing when it is rolled back.
  */
-export async function truncateAfterQuiescence(truncateSql: string, boundMs = 10_000): Promise<void> {
+/**
+ * #6926: how long cleanDb waits for other backends of the worker database to go idle before it warns, naming them,
+ * and carries on. It must stay well under vitest's hook budget (the 10 s default, which a `beforeEach(cleanDb)` uses):
+ * at 10 s the hook was cut at the same instant, so the warning never reached the log and a timeout could not name its
+ * holder. Carrying on may let a harmless straggler pass; a backend still writing `nodes` blocks the LOCK below anyway.
+ * The bound is one deadline for a whole call: the waits before a second or third attempt share it.
+ */
+export const QUIESCENCE_BOUND_MS = 5_000;
+
+/**
+ * hadron-server#2727: how many times cleanDb's TRUNCATE transaction runs at most when Postgres reports a deadlock.
+ * Postgres finds a cycle after `deadlock_timeout` (1 s by default), so the two attempts that may fail add about 2 s
+ * to the one quiescence deadline: about 7 s at worst, under the 10 s hook budget.
+ */
+export const TRUNCATE_DEADLOCK_ATTEMPTS = 3;
+
+const OTHER_BACKENDS = `FROM pg_stat_activity
+         WHERE datname = current_database() AND pid <> pg_backend_pid()
+           AND backend_type = 'client backend'`;
+
+export async function truncateAfterQuiescence(truncateSql: string, boundMs = QUIESCENCE_BOUND_MS): Promise<void> {
   // A raw pg connection, not the Prisma client: some tests spy on the client to
   // pin that a path issues no raw queries (see restoreChatSeqUniqueness).
   const client = new Client({ connectionString: process.env.DATABASE_URL });
   await client.connect();
   try {
     const deadline = Date.now() + boundMs;
-    for (;;) {
-      const { rows } = await client.query(
-        `SELECT state, left(query, 120) AS query FROM pg_stat_activity
-         WHERE datname = current_database() AND pid <> pg_backend_pid()
-           AND backend_type = 'client backend'
+    for (let attempt = 1; ; attempt++) {
+      for (;;) {
+        const { rows } = await client.query(
+          `SELECT state, left(query, 120) AS query ${OTHER_BACKENDS}
            AND state IN ('active', 'idle in transaction', 'idle in transaction (aborted)')`,
-      );
-      if (rows.length === 0) break;
-      if (Date.now() > deadline) {
-        console.warn(`cleanDb: ${rows.length} backend(s) still busy after ${boundMs}ms: ${JSON.stringify(rows)}`);
-        break;
+        );
+        if (rows.length === 0) break;
+        if (Date.now() > deadline) {
+          console.warn(`cleanDb: ${rows.length} backend(s) still busy after ${boundMs}ms: ${JSON.stringify(rows)}`);
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 20));
       }
-      await new Promise((r) => setTimeout(r, 20));
-    }
-    // A writer scheduled before this cleanup may still start after the check
-    // above (the snapshot cannot see it). Its node DELETE takes `nodes` first and
-    // then its FK cascades take their tables in FK order, while the TRUNCATE takes
-    // node_signatures first: a cycle if both are mid-flight. Take `nodes` FIRST and
-    // alone. SHARE ROW EXCLUSIVE conflicts with every writer (RowExclusive); while
-    // we wait for it we hold nothing, so a writer already inside is waited for and
-    // a later one queues behind us on its first node write.
-    await client.query('BEGIN');
-    try {
-      await client.query('LOCK TABLE nodes IN SHARE ROW EXCLUSIVE MODE');
-      await client.query(truncateSql);
-      await client.query('COMMIT');
-    } catch (err) {
-      await client.query('ROLLBACK').catch(() => undefined);
-      throw err;
+      // A writer scheduled before this cleanup may still start after the check
+      // above (the snapshot cannot see it). Its node DELETE takes `nodes` first and
+      // then its FK cascades take their tables in FK order, while the TRUNCATE takes
+      // node_signatures first: a cycle if both are mid-flight. Take `nodes` FIRST and
+      // alone. SHARE ROW EXCLUSIVE conflicts with every writer (RowExclusive); while
+      // we wait for it we hold nothing, so a writer already inside is waited for and
+      // a later one queues behind us on its first node write.
+      await client.query('BEGIN');
+      try {
+        await client.query('LOCK TABLE nodes IN SHARE ROW EXCLUSIVE MODE');
+        await client.query(truncateSql);
+        await client.query('COMMIT');
+        return;
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        // A late statement that does not touch `nodes` first (a read of two of the listed tables, say) can still
+        // make a cycle with the TRUNCATE's locks. Rolled back, this transaction holds nothing: the other statement
+        // finishes, the wait above sees it, and the same transaction runs again. Any other error, and the last
+        // deadlock, is thrown as it is.
+        if ((err as { code?: unknown }).code !== '40P01' || attempt >= TRUNCATE_DEADLOCK_ATTEMPTS) throw err;
+        const { rows } = await client.query(`SELECT pid, state, left(query, 120) AS query ${OTHER_BACKENDS} ORDER BY state_change DESC NULLS LAST LIMIT 8`);
+        console.warn(
+          `cleanDb: deadlock (40P01) on attempt ${attempt} of ${TRUNCATE_DEADLOCK_ATTEMPTS}: rolled back, nothing deleted; waiting for quiet and running the same transaction again. ` +
+            `${String((err as { detail?: unknown }).detail ?? '').replace(/\s+/g, ' ')} Other backends: ${JSON.stringify(rows)}`,
+        );
+      }
     }
   } finally {
     await client.end();
@@ -246,7 +288,7 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   // #1189: a late batched usage INSERT takes FK locks on these parents and
   // can deadlock with their DELETE/SetNull cascades. Finish all recorder chunks
   // before deleting any fixture; deleting usage rows last alone is not enough.
-  await drainNodeUsage(db);
+  await cleanupSteps.finishWrites(db);
   // #1631: test-only cleanup bypasses row-delete guards, before deleting owners.
   // #1632: signature records reference passkeys and requests; both refuse a row
   // DELETE while their node exists, so they are truncated with them.
@@ -254,7 +296,8 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   // nothing cascades it away — key generations would leak between tests otherwise.
   // #3835: no leftover writer may overlap this TRUNCATE (quiesce, then lock `nodes` first).
   // #3997: secret_events and secret_owner_tombstones are FK-free and append-only by trigger (a row DELETE is refused), so test cleanup truncates them.
-  await truncateAfterQuiescence(truncateRowsSql(['node_signatures', 'stamp_signing_keys', 'signing_requests', 'passkey_credentials', 'worker_reference_fences', 'user_deletion_audits', 'agent_clone_audits', 'user_api_key_deletions', 'secret_events', 'secret_owner_tombstones'], { cascade: true }));
+  // #6321: pii_access_records is the same. #6737: pii_access_app_owners is FK-free too.
+  await truncateAfterQuiescence(truncateRowsSql(['node_signatures', 'stamp_signing_keys', 'signing_requests', 'passkey_credentials', 'worker_reference_fences', 'user_deletion_audits', 'agent_clone_audits', 'agent_purge_audits', 'user_api_key_deletions', 'secret_events', 'secret_owner_tombstones', 'pii_access_records', 'pii_access_app_owners'], { cascade: true }));
   // Pending first-party login states (FK-free; keyed on the OAuth state).
   await db.pendingLoginState.deleteMany();
   // #1079 — the URN alias map. Deliberately FK-FREE: it must outlive the row it
@@ -320,14 +363,16 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   // truncated with them. #1708: so is worker_delivery_task_events, for the same reason.
   // #2022: a task's stop holds go with it.
   await db.$executeRawUnsafe(truncateRowsSql([
-    'alarm_escalation_ends', 'dark_worker_episodes', 'lead_cadence_episodes', 'lead_cadence_clocks', 'post_limit_episodes', 'host_sweep_episodes', 'saturation_episodes',
-    'team_dark_episodes', 'host_delivery_episodes', 'host_delivery_acks', 'host_sweep_runs', 'start_failing_episodes', 'relaunch_stuck_episodes',
+    'alarm_escalation_ends', 'dark_worker_episodes', 'lead_cadence_episodes', 'lead_cadence_clocks', 'post_limit_episodes', 'wake_ceiling_episodes', 'host_sweep_episodes', 'saturation_episodes',
+    'team_dark_episodes', 'host_delivery_episodes', 'host_lapsed_episodes', 'host_delivery_acks', 'host_sweep_runs', 'start_failing_episodes', 'relaunch_stuck_episodes',
     'worker_delivery_task_events', 'agent_team_alarm_schedule', 'agent_team_events', 'automation_adoption_events', 'secret_read_clients', 'grant_events', 'grant_signatures', 'grant_selection_signatures',
     'grant_signing_selections', 'grant_signing_requests', 'grants', 'agent_task_stop_holds', 'agent_match_outcomes', 'agent_task_counters', 'agent_task_blockers', 'agent_tasks',
   ]));
   // #974 Workers before agents: workers_agent_id_fkey is RESTRICT.
   await db.worker.deleteMany();
   await db.node.deleteMany();
+  // #6483: an edge marker has no foreign key to its node and outlives it, so the node deletes leave it.
+  await db.$executeRawUnsafe(truncateRowsSql(['node_edge_marks']));
   await db.agentMemoryItem.deleteMany();
   await db.appLogEntry.deleteMany();
   await db.appKey.deleteMany();
@@ -419,7 +464,7 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   await db.$executeRawUnsafe(truncateRowsSql(['usage_activity_cells']));
   // The price cache describes rows that no longer exist: a cached row's id would make the next unit's insert
   // fail its price-row key (#5021), so the cache is reset with the table.
-  clearPriceCache();
+  await cleanupSteps.forgetState();
   // #992 — reinstall the per-chat seq unique index if a reader fixture
   // dropped it (see restoreChatSeqUniqueness): vitest workers reuse one
   // clone across files, and rows are gone by here, so reinstalling is safe.
@@ -483,42 +528,6 @@ export async function createDbNode(
       ...(fields.isRunnable != null ? { isRunnable: fields.isRunnable } : {}),
     },
   });
-}
-
-/**
- * Insert a test App + AppKey, returning both plus the raw key. The raw key
- * is what callers send in the Authorization: Bearer header during tests;
- * the stored hash is SHA-256 of the raw key (matching the resolver).
- */
-export async function createDbAppWithKey(
-  db: PrismaClient,
-  name: string,
-  organizationId: string,
-  opts: { rawKey?: string } = {},
-): Promise<{
-  app: Awaited<ReturnType<PrismaClient['app']['create']>>;
-  appKey: Awaited<ReturnType<PrismaClient['appKey']['create']>>;
-  rawKey: string;
-}> {
-  const rawKey = opts.rawKey ?? buildAppKey();
-  const keyHash = createHash('sha256').update(rawKey).digest('hex');
-  const app = await db.app.create({
-    data: {
-      id: generateId(),
-      name,
-      urn: `${organizationId}:${name}`,
-      organizationId,
-    },
-  });
-  const appKey = await db.appKey.create({
-    data: {
-      id: generateId(),
-      appId: app.id,
-      keyHash,
-      keyPreview: rawKey.slice(-4),
-    },
-  });
-  return { app, appKey, rawKey };
 }
 
 /**
@@ -846,18 +855,6 @@ export async function chatNodeByLocOrThrow(
   return node;
 }
 
-/** #1162: attribution fixtures must name a real Worker, not an invented audit id. */
-export async function createDbWorkerAttribution(db: PrismaClient, userId: string, workerId: string, sessionId?: string): Promise<void> {
-  const suffix = generateId();
-  const membership = await db.orgMember.findFirst({ where: { userId, ...LIVE_ORG_MEMBERSHIP } });
-  const ownership = membership ? { organizationId: membership.organizationId } : { ownerUserId: userId };
-  const agent = await db.agent.create({ data: { ...ownership, name: 'Attribution fixture', urn: `fixture-${suffix}.example:role` } });
-  const app = await db.app.create({ data: { ...ownership, name: 'Attribution fixture', urn: `fixture-${suffix}.example:app` } });
-  await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
-  await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: workerId, appId: app.id, agentId: agent.id, name: 'Fixture', slug: 'fixture' } });
-  if (sessionId) await db.session.create({ data: { id: sessionId, workerId, userId, appId: app.id } });
-}
-
 /**
  * Fixture: leave nodes tombstoned the way an earlier soft delete left them,
  * without going through the delete door. The generic delete refuses a governed
@@ -881,34 +878,22 @@ export async function createDbRunConsentPrincipal(db: PrismaClient, organization
 }
 
 /**
+ * #6254: a historical migration, as text, made replayable on today's schema. The comment invariant that #1606 to #2040
+ * copied into their migrations reads `minted_at` and `minted_hash`, which #6254 dropped; this removes exactly that clause
+ * (so the CHECK comes out as today's) and nothing else. Throws when the clause is absent, so a stale use is loud.
+ */
+export function withoutHistoricalMintClause(sql: string): string {
+  const clause = ' AND "minted_at" IS NULL AND "minted_hash" IS NULL';
+  if (!sql.includes(clause)) throw new Error('withoutHistoricalMintClause: the historical mint clause is not in this SQL');
+  return sql.split(clause).join('');
+}
+
+/**
  * #3952: a new memory no longer gets a root node. Tests whose fixture relied on that auto root (a node at
  * the memory's own name, "Root node for this memory.") seed one explicitly with this helper.
  */
 export async function seedRootNode(db: PrismaClient, memoryId: string, loc: string) {
   return db.node.create({ data: { memoryId, loc, name: loc.split(':').pop() ?? loc, description: 'Root node for this memory.' } });
-}
-
-/**
- * #5088 F10: a MINT RECORD for a memory, written the one way the schema admits it. A tombstoned, minted node whose
- * mint stands on its own: `minted_at` set, owner-info only, no mint revision or hash. That is the shape
- * `chk_node_mint_complete` admits for a backfilled marker, so a change to that constraint is fixed here once, not in
- * every suite. Always tombstoned (there is no live option), so no live-loc assertion sees it; `role: null` by default (a non-spec node).
- * `client` is the Prisma client or a transaction client, for a mint driven inside a transaction.
- */
-export async function createMintMarker(
-  client: Pick<PrismaClient, 'node'>,
-  memoryId: string,
-  opts: { loc?: string; mintedAt?: Date; role?: string | null; nodeType?: string } = {},
-) {
-  const loc = opts.loc ?? 'zz:mint-marker';
-  const mintedAt = opts.mintedAt ?? new Date();
-  return client.node.create({
-    data: {
-      id: generateId(), memoryId, loc, name: loc, content: 'minted elsewhere; tombstoned',
-      role: opts.role ?? null, ...(opts.nodeType !== undefined ? { nodeType: opts.nodeType } : {}), tags: [],
-      mintedAt, mintedByInfo: 'test', deletedAt: mintedAt,
-    },
-  });
 }
 
 // ── Shared OAuth / MCP test helpers (#160) ───────────────────────────

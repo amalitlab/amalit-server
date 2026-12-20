@@ -1,4 +1,5 @@
 // agentQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
+import { requireAgentDefinitionAccess } from '../../../lib/auth/agentDefinitionAccess.js';
 import { GraphQLError } from 'graphql';
 import { agentHasNoSystemMemory } from '../../../lib/agentSystemMemory.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
@@ -25,26 +26,24 @@ import { resolveNodeContent } from '../../../../core/lib/includes/resolveNodeCon
 import { isAgentInstalledAndLicensed } from '../../../lib/appAgent.js';
 import {
   type Context,
-  type AiServiceConfigRow,
-  aiConfigOwnerOf,
   requireOrgRole,
   requireAgentAccess,
-  resolveReadableAgentRef,
   requireReadableAgent,
   requireOwnerOrOrgRole,
   resolveOrgScope,
   isPlatformAdmin,
-  readAiServiceConfigByUrn,
-  requireAiConfigOwnerAdmin,
   AGENT_INCLUDE,
   pageArgs,
   pageEnvelope,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
-import { toGqlAiServiceConfig, toGqlAiServiceConfigForPicker, requireAiConfigPickerAccess, rethrowAiConfigTyped } from './resolvers.helpers.aiConfig.js';
+import {
+  toGqlAiServiceConfig, toGqlAiServiceConfigForPicker, requireAiConfigPickerAccess, rethrowAiConfigTyped,
+  type AiServiceConfigRow, aiConfigOwnerOf, readAiServiceConfigByUrn, requireAiConfigOwnerAdmin,
+} from './resolvers.helpers.aiConfig.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
-import { pinnedConfigFor } from '../../../../chatbot/lib/chatbotAiConfig.js';
-import { storedChatAiConfigChoice } from '../../../../chatbot/api/graphql/schema/resolvers.chatbotAiConfig.js';
+import { pinnedConfigFor, storedChatAiConfigChoice } from '../../../lib/chatbotAiConfig.js';
 
 /** Credential cargo follows the selected source's management gate on both projections. */
 async function canManageResolvedConfig(ctx: Context, config: AiServiceConfigRow, agentRef?: string | null): Promise<boolean> {
@@ -132,7 +131,7 @@ export const agentQueries = {
      */
     agentRevisions: async (_: unknown, { agentRef }: { agentRef: string }, ctx: Context) => {
       const agent = await resolveReadableAgentRef(ctx, agentRef);
-      await requireAgentAccess(ctx, agent, 'ADMIN');
+      await requireAgentDefinitionAccess(ctx, agent); // #6715: never by the platform role alone
       // #4634 F2: the pin and the rows are ONE snapshot, read after the gate; the gate's own read is not served.
       const read = await readAgentRevisionList(ctx.db, agent.id);
       // #5039: an Agent deleted (or gone) after the gate answers exactly as the gate answers an unreadable one (no existence oracle).
@@ -376,28 +375,6 @@ export const agentQueries = {
       return { items, total };
     },
 
-    agentAIConfig: async (_: unknown, { agentRef }: { agentRef: string }, ctx: Context) => {
-      if (!ctx.userId) throw unauthenticatedError();
-      // 007-entity-id-or-urn: agentRef may be ID, bare URN, or prefixed URN.
-      // #1944: through the read gate first, so an unreadable Agent answers as
-      // absent; the key read itself stays owner/org-ADMIN only, below.
-      const agent = await resolveReadableAgentRef(ctx, agentRef);
-      const resolvedAgentId = agent.id;
-      // Org ADMIN on the agent's org can read the decrypted key.
-      await requireOwnerOrOrgRole(ctx, agent, 'ADMIN');
-      // 036-ai-service-config: registry-backed — the Agent's 'default'
-      // config (single-entity contract preserved; no resolution walk).
-      const config = await ctx.db.aiServiceConfig.findFirst({
-        where: { agentId: resolvedAgentId, name: DEFAULT_AI_CONFIG_NAME },
-      });
-      if (!config?.apiKeyEncrypted) return null;
-      return {
-        provider: config.provider,
-        apiKey: decryptToken(config.apiKeyEncrypted),
-        model: config.model,
-      };
-    },
-
     // ── 036-ai-service-config ─────────────────────────────────────────
 
     // #473 — the uniform single-config read. AiServiceConfig is the one
@@ -487,7 +464,7 @@ export const agentQueries = {
           const app = await ctx.db.app.findUniqueOrThrow({ where: { id } });
           effectiveOrgId = app.organizationId;
           appOwnerUserId = app.ownerUserId;
-          // The same owner-aware gate protects appAIConfig's decrypted key.
+          // Owner-aware: a user-owned App's decrypted key is the owner's alone.
           await requireOwnerOrOrgRole(ctx, app, 'ADMIN');
         }
         if (agentRef) {
@@ -535,8 +512,7 @@ export const agentQueries = {
           throw forbiddenError();
         }
         // Privileged surface (decrypted key): org ADMIN of the effective
-        // org — same gate as the legacy agentAIConfig/appAIConfig queries
-        // this supersedes. Without app/agent context, platform admin only.
+        // org. Without app/agent context, platform admin only.
         if (!resolvedAppId) {
           if (effectiveOrgId) {
             await requireOrgRole(ctx, effectiveOrgId, 'ADMIN');

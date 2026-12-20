@@ -21,7 +21,8 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppAgent, createDbAppWithKey } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAuthContext, RUN_CLIENT_PREFIX } from '../../../../auth/lib/auth/runPrincipal.js';
@@ -39,8 +40,6 @@ import { activeMemoryReadGrant, activeMemoryWriteGrant, revokeGrantRow } from '.
 import { testRunAgentId } from '../../../test/runAgent.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 beforeEach(async () => { await cleanDb(db); await upsertPlatformActions(db); });
 
 const M = resolvers.Mutation as any;

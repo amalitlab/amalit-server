@@ -15,18 +15,24 @@ import {
   hasSchemePrefix,
   UrnNotQualifiedError,
 } from '../../../shared/lib/urn.js';
-import { emitEntityUrnV2, safeNodeUrnV2, safeNodeUrnV2Result, safeEdgeUrnV2, type SafeUrnEmission } from '../lib/urnEmit.js';
+import { emitEntityUrnV2, safeNodeUrnV2, safeNodeUrnV2Result, safeEdgeUrnV2, type SafeUrnEmission } from '../../../shared/lib/urnEmit.js';
 import { findLiveUrnAliasTargets, dedupeById } from '../lib/urnAlias.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { type AuthContext } from '../../auth/middleware/auth.js';
 import { canReadMemory, canWriteToMemory, EXPLICIT_REF } from './access-control.js';
+import { mcpBranchPrefixesFor } from './branchRead.js';
+import { branchAdmitsLoc } from '../lib/auth/locPrefix.js';
 import { resolveNodeRef, isConcealedNodeRefAmbiguity } from '../lib/entityRef/nodeRef.js';
 import { isConcealedMemoryRefAmbiguity } from '../lib/entityRef/memoryRef.js';
 import { NodeNotFoundError, AmbiguousLegacyUrnError } from '../../../shared/lib/entityRef/errors.js';
 import { resolveLegacyAlias } from '../../../shared/lib/entityRef/legacyAlias.js';
 import { refusalText } from '../../../shared/lib/refEcho.js';
 
-/** Keep alias ambiguity concealed from callers who cannot read any claimant. */
+/**
+ * Keep alias ambiguity concealed from callers who cannot read any claimant. #6509 (cor:api:040:03, cor:urn:030:02): a claimant
+ * counts as read when this door's single read admits THAT node: its memory read whole, or a `branch` grant (#5412) that contains
+ * the node's loc. A branch elsewhere in the memory does not count.
+ */
 export async function resolveNodeRefForAuth(
   ref: string,
   auth: AuthContext,
@@ -36,13 +42,19 @@ export async function resolveNodeRefForAuth(
     return await resolveNodeRef(db, ref, contextMemoryId);
   } catch (error) {
     if (await isConcealedNodeRefAmbiguity(db, error,
-      (memoryId) => canReadMemory(db, auth, memoryId))) {
+      async (memoryId, loc) => await canReadMemory(db, auth, memoryId)
+        || branchAdmitsLoc(await mcpBranchPrefixesFor(db, auth, memoryId), loc))) {
       throw new NodeNotFoundError(ref);
     }
     throw error;
   }
 }
 
+/**
+ * v2 entity URN for user-facing MCP tool text (#697 emission flip). Falls back
+ * to the raw stored bare urn if a row can't compose to v2 — display strings must
+ * never crash a tool (serve-and-fall-back).
+ */
 export function safeEmitEntityUrnV2(type: 'memory' | 'app' | 'agent' | 'org', bareUrn: string): string {
   try {
     return emitEntityUrnV2(type, bareUrn);
@@ -408,6 +420,14 @@ export async function isMemoryHiddenFrom(
   // mutant deleting this line therefore survives — that is expected, not a gap.
   // Both callers hand in a memory the request named (a URN, or a node looked up
   // by a caller-supplied key), so this is an explicit reference (#1503).
-  if (need === 'write' && (await canWriteToMemory(db, auth, memoryId, EXPLICIT_REF))) return false;
+  // #6778 (cor:dmo:010:04): a write through a soft-deleted memory is refused "as if the memory did not exist", so for a
+  // write it is hidden from every caller, the owner and a platform admin included. A node-id door (`hadron_create_edge`)
+  // then answers the node of such a memory as the missing node it would answer for an id that does not exist, never as a
+  // write refusal that confirms the memory and says why. A read keeps its own gate.
+  if (need === 'write') {
+    const row = await db.memory.findUnique({ where: { id: memoryId }, select: { deletedAt: true } });
+    if (row?.deletedAt) return true;
+    if (await canWriteToMemory(db, auth, memoryId, EXPLICIT_REF)) return false;
+  }
   return !(await canReadMemory(db, auth, memoryId, EXPLICIT_REF));
 }

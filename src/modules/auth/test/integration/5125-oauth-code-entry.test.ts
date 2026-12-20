@@ -15,7 +15,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { waitForLockWaiters } from '../../../../shared/test/lockWait.js';
 import { signJwt } from '../../auth/jwt.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 
 let server: Server;
 let baseUrl: string;
@@ -155,10 +155,17 @@ describe('#5125 authorize', () => {
   });
 
   it('2: the code does not appear for a request that is not signed in; the parameter survives the sign-in bounce', async () => {
-    const res = await authorize(PAGE, pkce().challenge, {});
-    expect(res.status).toBe(302);
-    expect(decodeURIComponent(res.headers.get('location')!)).toContain('code_delivery=page');
-    expect(await db.authCode.count()).toBe(0);
+    // #7191: a sign-in bounce (302) needs a configured provider; with none the default is the email page.
+    vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_ID', 'gh-client-7191');
+    vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_SECRET', 'gh-secret-7191');
+    try {
+      const res = await authorize(PAGE, pkce().challenge, {});
+      expect(res.status).toBe(302);
+      expect(decodeURIComponent(res.headers.get('location')!)).toContain('code_delivery=page');
+      expect(await db.authCode.count()).toBe(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('deny never shows a code', async () => {

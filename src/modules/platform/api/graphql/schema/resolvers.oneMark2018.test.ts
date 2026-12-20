@@ -13,7 +13,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
-import { idleWindowMsFor } from '../../../lib/sessionActivity.js';
+import { idleWindowMsFor } from '../../../../../shared/lib/sessionIdleWindow.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../../../auth/middleware/auth.js';
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
@@ -25,7 +25,6 @@ import { recordMentionsWorker } from '../../../lib/mentionsReadResolution.js';
 import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
 import { joinHostForKey } from '../../../../team/test/agentTeamHost.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 // Rollback pin: a read-position write that fails after delivered was raised must leave both marks where they were.
 const failRead = vi.hoisted(() => ({ on: false }));

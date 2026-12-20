@@ -25,6 +25,8 @@
  * descriptions, properties, `required` and `additionalProperties` are unchanged.
  * #5280 amended exactly two (hadron_list_recovery_edges / hadron_list_questions): `edgeIds` and `assigneeId` now say they take
  * an id or a URN.
+ * #6116 amended exactly one (hadron_get_nodes): its description says the refusal names the FIRST bad ref of either kind by its
+ * position, and no longer promises an unqualified-only batch has none.
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -34,22 +36,17 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { createMcpServerInstance } from '../../../composition/mcp/server.js';
-import type { HadronMcpServer } from '../../../composition/mcp/hadronMcpServer.js';
+import type { HadronMcpServer } from '../../../shared/mcp/hadronMcpServer.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
+import { MCP_SURFACE_PRINCIPALS } from '../../../shared/test/mcpSurfacePrincipals.js';
 import { generateId } from '../../../shared/lib/id.js';
 
 const GOLDEN = new URL('../../../composition/mcp/__golden__/toolSurface2260.json', import.meta.url);
 
 type Variant = { auth: Record<string, unknown> };
-const IMPERSONATION = { sessionId: 's', actorUserId: 'admin', orgId: 'o', expiresAt: new Date('2099-01-01') };
-/** One principal of each kind that changes which tools register. */
-const VARIANTS: Record<string, Variant> = {
-  user: { auth: { userId: 'u-a', roles: ['ADMIN'], clientId: 'github:a' } },
-  userWithApp: { auth: { userId: 'u-b', roles: ['READER'], clientId: 'github:b', appId: 'app-b', organizationId: 'org-b' } },
-  appKeyOnly: { auth: { appId: 'app-c', appKeyId: 'key-c', roles: [] } },
-  impersonation: { auth: { userId: 'u-d', roles: ['READER'], clientId: 'github:d', impersonation: IMPERSONATION } },
-};
+/** One principal of each kind that changes which tools register; the surface export (#6865) lists the same ones. */
+const VARIANTS: Record<string, Variant> = Object.fromEntries(Object.entries(MCP_SURFACE_PRINCIPALS).map(([name, auth]) => [name, { auth }]));
 
 const build = (auth: Record<string, unknown>) =>
   createMcpServerInstance(auth as never, () => undefined, { kind: 'multi-app' });
@@ -157,7 +154,7 @@ describe('#5474: an argument a tool does not declare never reaches its handler',
   // shape (the added `session` field) and the handler, so this is the path every Hadron tool takes. The tool and its
   // handler are this test's own, so the handler can record exactly what it was given.
   it('strips an unknown argument key before the handler runs', async () => {
-    // createMcpServerInstance is typed as the SDK server; the gate installs `tool` on it (see ./hadronMcpServer.ts).
+    // createMcpServerInstance is typed as the SDK server; the gate installs `tool` on it (see src/shared/mcp/hadronMcpServer.ts).
     const server = build(VARIANTS.user.auth) as HadronMcpServer;
     const seen: unknown[] = [];
     server.tool('qa_record_input_5474', 'Records its input (test only).', { a: z.string() }, async (args) => {
@@ -230,7 +227,7 @@ describe('#2260 per-session state stays per-session', () => {
       }
     }
     expect(unshared, 'fields rebuilt per instance (keep any that depend on session state inline, and list them in the PR)').toEqual([]);
-    // #2605 (SDK 2.x): the `z.object` wrapping each shape is shared too (objectSchemaFor's cache, ./hadronMcpServer.ts),
+    // #2605 (SDK 2.x): the `z.object` wrapping each shape is shared too (objectSchemaFor's cache, src/shared/mcp/hadronMcpServer.ts),
     // not rebuilt per tool per instance.
     const unsharedObjects = names.filter((n) => regB[n].inputSchema !== regA[n].inputSchema);
     expect(unsharedObjects, 'object schemas rebuilt per instance').toEqual([]);

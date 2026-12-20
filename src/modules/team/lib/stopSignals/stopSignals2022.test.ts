@@ -25,12 +25,10 @@ import { countedDueAt } from '../../../proj/lib/agentTasks/stall.js';
 import { __matcherTesting } from '../../../proj/lib/agentTasks/matcher.js';
 import { loadPendingReasons } from '../tickers/checkPending.js';
 import { launchForAssignment } from '../hostOperations/launch.js';
-import { declareAllStopLanes } from '../../../../shared/test/stopLanes.js';
+import { declareAllStopLanes } from '../../test/stopLanes.js';
 import { serveEveryAgent } from '../../../platform/test/servedBootPrompt.js';
 import { joinHostForKey } from '../../test/agentTeamHost.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;

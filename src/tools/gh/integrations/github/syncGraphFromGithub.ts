@@ -6,7 +6,7 @@ import { exceedsNodeContentLimit, resultingNodeContent } from '../../../../modul
 import { requireNodeHeadroom } from '../../../../modules/auth/lib/ownerLimits/nodes.js';
 import { OWNER_LIMIT_NO_NUMBER_MESSAGE, OwnerLimitReachedError } from '../../../../modules/auth/lib/ownerLimits/errors.js';
 import { GitCommandError } from './execGit.js';
-import { syncFailureText } from './syncErrorText.js';
+import { GitSyncRefusalError, SYNC_REFUSAL_TEXT, syncFailureText } from './syncErrorText.js';
 import { stampEmbeddingObligation } from '../../../../modules/core/services/embedding/obligation.js';
 import { BOOT_PROMPT_NODE_TYPE, NOT_COMPILED_BOOT_PROMPT_WHERE, RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE, assertNoBootPromptRows, isBootPromptPartRole, isCompiledBootPrompt, isCompiledBootPromptRole } from '../../../../modules/platform/lib/bootPrompt.js';
 import { currentActor } from '../../../../shared/lib/requestActor.js';
@@ -17,8 +17,10 @@ import { COMMENT_NODE_TYPE } from '../../../../modules/core/lib/comments/index.j
 import { isQuestionFamilyRole } from '../../../../modules/platform/lib/questions/index.js';
 import { hardDeleteThreadsOfTargets } from '../../../../modules/core/lib/comments/lifecycle.js';
 import { GraphQLError } from 'graphql';
-import { assertPlaceholderKeepsSpecRole, placeholderFillPatch } from '../../../../modules/specs/lib/specCorpus.js';
+import { assertPlaceholderKeepsSpecRole, placeholderFillPatch } from '../../../../modules/core/lib/placeholder.js';
 import { governedSignalsFromMirror } from '../../../../modules/core/lib/governedSignals.js';
+import { judgeInstructionPlacement } from '../../../../modules/core/lib/instructionRoles.js';
+import { isSpecArrival, specRefusalFor, type SpecPlacementCode } from '../../../../modules/core/lib/specPlacement.js';
 import { lockMemoryConfigShared, mergedGovernedState, strictParentRefusingRole } from '../../../../modules/core/lib/governedRole.js';
 import { attestedAuthoring, judgeAuthoring, parseMirroredAuthoredWith, type AttestationRefusalCode } from '../../../../modules/core/lib/authoringAttestation.js';
 import { authoredContentChanged, clearNodeAuthorship, type NodeAuthorshipStamp } from '../../../../modules/core/lib/nodeAuthorship.js';
@@ -37,6 +39,7 @@ import { GRAPHS_PATH } from '../../../../shared/config.js';
 import { pathUnderGraphsRoot } from '../localFs/pathUnderGraphsRoot.js';
 import { InvalidNodeNameError, loadGraphFromFs, type UnreadableFile } from '../localFs/loadGraphFromFs.js';
 import { deriveEdgeLoc, isAuthoredLoc, rekeyDerivedEdgeLoc } from '../../../../modules/core/lib/edgeLoc.js';
+import { DEFAULT_EDGE_TYPE } from '../../../../modules/core/lib/edgeType.js';
 import { derivedEdgeLocForUpsert } from '../../../../modules/core/lib/edgeLocLookup.js';
 import { validateEdgeCondition } from '../../../../modules/core/lib/edge-conditions/validator.js';
 import { entryConditionOf, validateEntryCondition } from '../../../../modules/core/lib/edge-conditions/entryCondition.js';
@@ -48,18 +51,16 @@ import { execGit } from './execGit.js';
 import { validateMemorySource } from '../../lib/gitSource.js';
 import { wakeEmbeddingQueue } from '../../../../modules/core/services/embedding/enqueue.js';
 import { acquireLockSet, ancestorLocs, lockAncestorsForCreateMany } from '../../../../modules/core/lib/nodeSubtreeLock.js';
-import { createChatbotContainers, missingChatbotContainers } from '../../../../modules/chatbot/lib/chatbotAncestors.js';
+import { createContainerParents, missingContainerParents } from '../../../../modules/core/lib/containerParents.js';
 import { Prisma, type Memory, type Node, type Organization } from '../../../../generated/prisma/index.js';
 import { validateGitBranch } from '../../lib/gitRef.js';
 import { withMirrorCheckoutLock } from './mirrorCheckoutLock.js';
 import { RESTORE_DEADLINE_MS } from './originRestoreDeadline.js';
 import { mirrorFailureMetadata } from './mirrorFailureMetadata.js';
-import { lockMemoriesForChannelChange } from '../../../../modules/platform/lib/channels.js';
-import { lockMintedSpecsIn, lockMintedSpecUnmarks } from '../../../../modules/specs/lib/mintedSpecPermanence.js';
-import { recordUrnRename } from '../../../../modules/core/lib/urnAlias.js';
-import { safeNodeUrnV2 } from '../../../../modules/core/lib/urnEmit.js';
+import { lockMemoryStructures } from '../../../../modules/core/lib/memoryStructureLock.js';
 import { deletePendingEdgesTargetingNodes, reconcilePendingEdgeCount, reconcilePendingEdgeCounts } from '../../../../modules/core/lib/pendingEdgePromotion.js';
 import { ENCRYPTED_GIT_SYNC_MESSAGE, ENCRYPTED_GIT_SYNC_UNAVAILABLE } from './encryptedGitSync.js';
+import { ArchivePlanStaleError, archiveTombstone, discoverArchivePlan, validateArchivePlan } from '../../../../modules/core/lib/tombstoneArchive.js';
 import {
   buildNodeRevisionSnapshot,
   createNodeRevision,
@@ -101,8 +102,8 @@ class GitSyncUnsettledParking extends Error {
   }
 }
 
-/** #1566: an old blank-read sync may have adopted write-branch-only nodes. */
-class GitSyncRecoveryReviewRequired extends Error {
+/** #1566: an old blank-read sync may have adopted write-branch-only nodes. #2808: a typed refusal (its locs are the memory's own). */
+class GitSyncRecoveryReviewRequired extends GitSyncRefusalError {
   constructor(locs: string[]) {
     super(
       `GIT_SYNC_REVIEW_REQUIRED: ${locs.length} repo-owned node(s) are absent from the default read branch ` +
@@ -162,6 +163,9 @@ export async function runRepoWinsCleanup(tx: Prisma.TransactionClient, where: Pr
   await tx.$executeRaw`SELECT set_config('hadron.repo_wins_cleanup', '', true)`;
 }
 
+/** A file NOT synced because it would put a spec into a memory that takes none; the code says which rule refused it. */
+export interface SkippedSpec { loc: string; code: SpecPlacementCode }
+
 export function describeSkippedUndeclaredRole(s: SkippedUndeclaredRole): string {
   return `${s.loc} (role "${s.role}", strict parent "${s.strictParent}")`;
 }
@@ -180,6 +184,10 @@ export function describeSyncOutcome(result: {
   skippedOversize?: string[];
   /** #5753 — locs NOT synced because their node data or an outgoing edge's data or condition holds a `__proto__` key. */
   skippedReservedKey?: string[];
+  /** #6153 — files NOT synced because their instruction role would not be a known kind in a system memory (`loc (code, role)`). */
+  skippedInstructionPlacement?: string[];
+  /** #6228, #6248 — files NOT synced because they would put a spec into a memory that takes none; each row is kept. */
+  skippedSpecPlacement?: SkippedSpec[];
   deferredLateRows?: string[];
   heldMoves?: string[];
 }): string {
@@ -208,6 +216,18 @@ export function describeSyncOutcome(result: {
       (n) => `Skipped ${n} file(s), JSON_KEY_RESERVED (a data or condition holds a "__proto__" key, which cannot be stored; rename the key; the stored node and its edges were kept as they were):`,
     ) +
     section(
+      result.skippedInstructionPlacement,
+      (n) => `Skipped ${n} file(s) whose instruction role (prompt, chatbot) must be a known kind in a system memory (give the node a known kind, move it to a system memory or remove the role; the stored node was kept as it was):`,
+    ) +
+    section(
+      result.skippedSpecPlacement?.filter((s) => s.code === 'SPEC_NOT_ALLOWED_IN_MEMORY').map((s) => s.loc),
+      (n) => `Skipped ${n} file(s), SPEC_NOT_ALLOWED_IN_MEMORY (a memory that is part of an App, or a personal or private memory, holds no specs; keep the file in a knowledge or group memory that is not part of an App, or remove its spec tag or role; the stored node was kept as it was):`,
+    ) +
+    section(
+      result.skippedSpecPlacement?.filter((s) => s.code === 'SPEC_NOT_ALLOWED_IN_AGENT_MEMORY').map((s) => s.loc),
+      (n) => `Skipped ${n} file(s), SPEC_NOT_ALLOWED_IN_AGENT_MEMORY (an Agent's system memory holds no specs; keep the file in a knowledge memory, or remove its spec tag or role; the stored node was kept as it was):`,
+    ) +
+    section(
       result.deferredLateRows,
       (n) => `Deferred ${n} file(s) whose node changed while this sync ran; sync again to apply them:`,
     ) +
@@ -227,7 +247,7 @@ export function describeSyncOutcome(result: {
  * missing name. An unreadable file with no node at its loc is skipped as
  * before: nothing can be lost there, and a repo may hold plain documents.
  */
-export class GitSyncUnreadableFileError extends Error {
+export class GitSyncUnreadableFileError extends GitSyncRefusalError {
   constructor(readonly files: ReadonlyArray<UnreadableFile>) {
     const list = files.map((f) => JSON.stringify(f.file)).join(', ');
     super(
@@ -239,7 +259,7 @@ export class GitSyncUnreadableFileError extends Error {
   }
 }
 
-export class GitSyncEncryptedMemoryError extends Error {
+export class GitSyncEncryptedMemoryError extends GitSyncRefusalError {
   constructor() {
     super(ENCRYPTED_GIT_SYNC_MESSAGE);
     this.name = 'GitSyncEncryptedMemoryError';
@@ -303,24 +323,6 @@ export async function updateNodeFromGitSync(
       if (!(e instanceof GraphQLError) || e.extensions?.code !== 'SPEC_PLACEHOLDER_ROLE_LOCKED') throw e;
       console.warn(`[syncGraphFromGithub] kept role 'spec' on unwritten placeholder ${locked.loc}: ${e.message}`);
       const { role: _kept, ...rest } = update;
-      update = rest;
-    }
-  }
-  // #1468 — a file that drops the spec marker from a minted spec would make
-  // it deletable. Same keep-and-report rule as above: the stored tags and role
-  // are KEPT, the rest of the file applies, and nothing fails the sync.
-  if ('tags' in update || 'role' in update) {
-    const unmarked = await lockMintedSpecUnmarks(tx, expectedMemoryId, [{
-      id: locked.id,
-      tags: 'tags' in update ? (update.tags as string[]) : undefined,
-      role: 'role' in update ? (update.role as string | null) : undefined,
-    }]);
-    if (unmarked.length > 0) {
-      console.warn(
-        `[syncGraphFromGithub] kept the spec marker on minted spec ${locked.loc}: ` +
-          'the file drops it, and a minted spec stays a spec (#1468).',
-      );
-      const { tags: _keptTags, role: _keptRole, ...rest } = update;
       update = rest;
     }
   }
@@ -412,6 +414,9 @@ const syncGraphFromGithubAsSystem = async (
   skippedOversize?: string[];
   /** #5753 — locs NOT synced because a `__proto__` key sits in the node's data or an outgoing edge's data or condition; each row is kept. */
   skippedReservedKey?: string[];
+  /** #6153 — files NOT synced because their instruction role would not be a known kind in a system memory; each row is kept. */
+  skippedInstructionPlacement?: string[];
+  skippedSpecPlacement?: SkippedSpec[];
   /**
    * #1330 — files left for the next sync because the node they would write
    * arrived after this sync locked its rows (`loc (node <id>)`). Only while
@@ -558,6 +563,8 @@ const syncGraphFromGithubAsSystem = async (
     const skippedInvalidIncludes: SkippedInvalidInclude[] = [];
     const skippedOversize: string[] = [];
     const skippedReservedKey: string[] = [];
+    const skippedInstructionPlacement: string[] = [];
+    const skippedSpecPlacement: SkippedSpec[] = [];
     const deferredLateRows: string[] = [];
     const heldMoves: string[] = [];
     const reportEntries: SyncReportEntry[] = [];
@@ -633,7 +640,7 @@ const syncGraphFromGithubAsSystem = async (
     // Every accumulator restarts with the attempt: a rolled-back attempt
     // wrote nothing, so nothing it reported is true.
     embeddingWakeNeeded = false;
-    for (const acc of [writtenNodes, skippedProtected, skippedObjectTypes, skippedUndeclaredRoles, skippedAttestations, skippedInvalidIncludes, skippedOversize, skippedReservedKey, deferredLateRows, heldMoves, reportEntries]) {
+    for (const acc of [writtenNodes, skippedProtected, skippedObjectTypes, skippedUndeclaredRoles, skippedAttestations, skippedInvalidIncludes, skippedOversize, skippedReservedKey, skippedInstructionPlacement, skippedSpecPlacement, deferredLateRows, heldMoves, reportEntries]) {
       acc.length = 0;
     }
     pendingSourceMemories = [];
@@ -652,13 +659,13 @@ const syncGraphFromGithubAsSystem = async (
         if (condition === undefined) continue;
         const validation = validateEntryCondition(condition);
         if (!validation.ok) {
-          throw new Error(`Git sync node loc "${n.loc}" has an invalid entry condition (${validation.error.code}): ${validation.error.message}`);
+          throw new GitSyncRefusalError(`Git sync node loc "${n.loc}" has an invalid entry condition (${validation.error.code}): ${validation.error.message}`);
         }
       }
       // Hold every endpoint memory key in one stable order for the ENTIRE
       // snapshot-to-cleanup/edge-write interval. This includes graph.id, so it
       // preserves the cleanup-vs-resurrection serialization added earlier.
-      await lockMemoriesForChannelChange(tx, edgeEndpointMemoryIds);
+      await lockMemoryStructures(tx, edgeEndpointMemoryIds);
       // #664/#752: a git-sync bulk-upserts/moves rows into an EXISTING memory,
       // bypassing the locked create surfaces. Lock the ancestor path of every
       // synced loc (deduped, in resolved-key order) up front so a concurrent non-recursive
@@ -674,6 +681,10 @@ const syncGraphFromGithubAsSystem = async (
         .map((n) => n.loc)
         .filter((l): l is string => typeof l === 'string' && !isProtected(l));
 
+      // #7067: a soft-deleted node keeps its loc. If one holds the root page's slug loc, it is moved out of the way below,
+      // so its deleted descendants' keys belong to the one set taken here.
+      const slugPlan = rootNode && !isProtected(rootNode.loc!) ? await discoverArchivePlan(tx, graph.id, rootNode.loc!) : null;
+
       // Declare the COMPLETE loc-key set before taking any of it. Incoming
       // nodes need ancestor keys for create/delete coordination; every edge
       // source and preflighted external endpoint needs its full path (strict
@@ -685,6 +696,7 @@ const syncGraphFromGithubAsSystem = async (
         ...readmeSources.flatMap(source => [source.node.loc!, source.node.loc! + ':README']
           .map(loc => ({ memoryId: graph.id, loc }))),
         ...(rootNode ? [{ memoryId: graph.id, loc: rootNode.loc! }, { memoryId: graph.id, loc: '' }] : []),
+        ...(slugPlan?.occupant?.deletedAt ? slugPlan.descendantLocs.map((loc) => ({ memoryId: graph.id, loc })) : []),
         ...writableLocs.flatMap((loc) =>
           ancestorLocs(loc).map((ancestor) => ({ memoryId: graph.id, loc: ancestor })),
         ),
@@ -730,36 +742,38 @@ const syncGraphFromGithubAsSystem = async (
       // NodeRevision or Node write. Holding FOR SHARE while waiting for a
       // move's path would deadlock against its FOR NO KEY UPDATE Memory lock.
       await assertGitSyncMemoryPlaintext(tx, graph.id);
-      // Read draft state only after the Memory FOR SHARE fence. Minting cannot
-      // flip the corpus out of draft between this check and the node writes.
-      // #1348 uses the same fenced read for the property schema.
+      // Re-read the Memory configuration under the FOR SHARE fence; #1348
+      // uses the same fenced read for the property schema.
       const memoryState = await tx.memory.findUniqueOrThrow({
-        where: { id: graph.id }, select: { urn: true, schema: true, readBranch: true, readBranchCorrected: true },
+        where: { id: graph.id }, select: { urn: true, schema: true, readBranch: true, readBranchCorrected: true, class: true, isInstallMemory: true, appId: true },
       });
       // `graph` was fetched before Git I/O. A branch edit during that window
       // must not authorize cleanup from a tree fetched under the old config.
       if (memoryState.readBranch !== graph.readBranch) {
-        throw new Error('Git sync Read branch changed while syncing; retry with the current Memory config.');
+        throw new GitSyncRefusalError(SYNC_REFUSAL_TEXT.readBranchChanged);
       }
       const memorySchema = memoryState.schema as MemorySchema | null;
       // #1228: operator-owned rollout prerequisites, judged before any Node
       // write. Never replace a legacy root via loc fallback or silently park
       // an API node at an invalid address. README owns the slug after repair.
+      let slugTombstone: { id: string; loc: string; memoryId: string } | null = null;
       if (rootNode) {
         if (memoryState.urn !== graph.urn) {
-          throw new Error('Git root README memory was renamed while syncing; retry with the current memory.');
+          throw new GitSyncRefusalError(SYNC_REFUSAL_TEXT.readmeRenamed);
         }
         const oldRoot = await tx.node.findUnique({
           where: { loc_memoryId: { loc: '', memoryId: graph.id } },
         });
         if (oldRoot && rootNode.id !== oldRoot.id) {
-          throw new Error('Git root README must carry the existing live root id before migration; add its id to frontmatter.');
+          throw new GitSyncRefusalError(SYNC_REFUSAL_TEXT.readmeRootIdMissing);
         }
         const occupant = await tx.node.findUnique({
           where: { loc_memoryId: { loc: rootNode.loc!, memoryId: graph.id } },
         });
         if (occupant && occupant.id !== rootNode.id && occupant.ownerRepo !== ownerRepo) {
-          throw new Error('Git root README slug is occupied by an API node; an authorized operator must move it or delete it if redundant before sync.');
+          // #7067: deleting the redundant node is one of the two repairs this text asks for, so a soft delete must do.
+          if (occupant.deletedAt === null || slugPlan === null) throw new GitSyncRefusalError(SYNC_REFUSAL_TEXT.readmeSlugOccupied);
+          slugTombstone = occupant;
         }
       }
 
@@ -872,6 +886,18 @@ const syncGraphFromGithubAsSystem = async (
         readmeSourceRows.set(candidate.source, child.id);
         readmeSourceRows.set(parentSources[0].source, parent.id);
       }
+      // #7067: free the slug loc, keeping the deleted node, its text and its edges (`<slug>__deleted-<id>`, the address every
+      // other door that reuses a deleted node's loc archives it at). Here, not at the check above: the archive is the
+      // sync's first row write, and every scan that takes node rows in id order comes before it, the prelock above when a
+      // file carries a role and the README candidates' scan when none does (#7075). The scan reads live rows only, so
+      // it sees the same rows whichever side of the archive it runs on.
+      if (slugTombstone && slugPlan) {
+        try { await validateArchivePlan(tx, slugPlan); } catch (err) {
+          if (err instanceof ArchivePlanStaleError) throw new EdgeEndpointPreflightStale('The root slug changed after preflight');
+          throw err;
+        }
+        await archiveTombstone(tx, slugTombstone, slugPlan);
+      }
 
       // Locs of files refused for their role: nothing of theirs is written,
       // including the edges they declare.
@@ -915,10 +941,10 @@ const syncGraphFromGithubAsSystem = async (
 
       // #1468 — decide, BEFORE anything is parked, which id-first moves are
       // refused because the loc they target will not be vacated: it holds a
-      // minted spec (never parked), a row whose file is unusable (#1224), or
-      // a row whose own move is refused — a fixed point, so a chain
-      // (A onto B, B onto a minted spec) refuses A too instead of parking B
-      // at an invalid address it can then never leave. Judged on the rows as
+      // protected or skipped row (#1224), or a row whose own move is refused.
+      // A fixed point makes a chain (A onto B, B onto a protected row) refuse
+      // A too instead of parking B at an invalid address it can never leave.
+      // Judged on the rows as
       // they stand now; a move this refuses lands on a later sync once its
       // target is free. Only the first claimant of a file id is a move.
       const refusedMoverIds = await (async () => {
@@ -951,9 +977,6 @@ const syncGraphFromGithubAsSystem = async (
         const staying = new Set<string>([
           ...skippedRowIds,
           ...pinned.map((r) => r.id),
-          // Never a row that arrived after #1330's scan: locking it would wait
-          // under the rulebook lock. A move onto one is deferred in the loop.
-          ...(await lockMintedSpecsIn(tx, graph.id, occupants.filter((o) => !isLateRow(o)).map((o) => o.id))).map((m) => m.id),
         ]);
         const refused = new Set<string>();
         for (let changed = true; changed;) {
@@ -1124,12 +1147,10 @@ const syncGraphFromGithubAsSystem = async (
           if (node.isPlaceholder !== true) return {};
           const role = 'role' in node ? node.role : existing?.role;
           const specRole = role === 'spec' || (typeof role === 'string' && role.startsWith('spec.'));
-          // #1591: a placeholder is an unminted node; draft rights are per node.
-          const unminted = existing?.mintedAt == null;
-          if (unminted && specRole && !node.content?.trim()) return { isPlaceholder: true };
+          if (specRole && !node.content?.trim()) return { isPlaceholder: true };
           console.warn(
             `[syncGraphFromGithub] "${graphName}" loc "${loc}": ignored placeholder marker ` +
-            '(requires an unminted node, spec-family role, and blank content)',
+            '(requires a spec-family role and blank content)',
           );
           return {};
         };
@@ -1312,8 +1333,40 @@ const syncGraphFromGithubAsSystem = async (
           refusedRoleLocs.add(loc);
           return true;
         };
+        // #6153 — an instruction role (prompt, chatbot) is placed in a system memory, under a known kind. A file that would
+        // CREATE such a node elsewhere, or CHANGE a row's role into a refused one, is skipped and named, its row kept; a
+        // file that leaves an existing row's role as it is syncs as before (the judge admits the row as it was). After the
+        // authoring gate, as on every other door.
+        const refusesPlacement = (prior: Node | null): boolean => {
+          const signals = governedSignalsFromMirror(node);
+          const role = signals.role !== undefined ? signals.role : (prior?.role ?? null);
+          const code = judgeInstructionPlacement({
+            prior: prior ? { role: prior.role, memoryId: prior.memoryId } : null,
+            next: { role, memoryId: graph.id, memoryClass: memoryState.class },
+          });
+          if (code === null) return false;
+          skippedInstructionPlacement.push(`${loc} (${code}, role "${role}")`);
+          reportEntries.push({ kind: 'instruction_placement', loc, code: code as 'INSTRUCTION_ROLE_INVALID' | 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY' });
+          if (prior) protectedRowIds.add(prior.id);
+          refusedRoleLocs.add(loc);
+          return true;
+        };
+        // #6228, #6248 — an Agent's own system memory, a memory of an App, and a personal or private one take no spec, by
+        // role or by tag: such a file is skipped and named, its row kept; a file over a spec the memory already holds syncs as before. The memory row is held FOR SHARE (above).
+        const refusesSpec = (prior: Node | null): boolean => {
+          const refusal = specRefusalFor(memoryState);
+          if (!refusal) return false;
+          const signals = governedSignalsFromMirror(node);
+          const role = signals.role !== undefined ? signals.role : prior?.role;
+          if (!isSpecArrival({ prior, next: { role, tags: node.tags, memoryId: graph.id } })) return false;
+          skippedSpecPlacement.push({ loc, code: refusal.code });
+          reportEntries.push({ kind: 'spec_placement', loc, code: refusal.code });
+          if (prior) protectedRowIds.add(prior.id);
+          refusedRoleLocs.add(loc);
+          return true;
+        };
         const refusesRole = async (prior: Node | null): Promise<boolean> =>
-          refusesReservedKey(prior) || (await refusesGovernance(prior)) || (await refusesAttestation(prior)) || refusesSize(prior);
+          refusesReservedKey(prior) || (await refusesGovernance(prior)) || (await refusesAttestation(prior)) || refusesPlacement(prior) || refusesSpec(prior) || refusesSize(prior);
 
         const fileId = node.id && !claimedFileIds.has(node.id) ? node.id : null;
         const byId = fileId
@@ -1360,7 +1413,7 @@ const syncGraphFromGithubAsSystem = async (
           if (byId.loc !== loc && refusedMoverIds.has(byId.id)) {
             reportEntries.push({ kind: 'held_move', loc, fromLoc: byId.loc, code: 'DESTINATION_PROTECTED' });
             console.warn(
-              `[syncGraphFromGithub] "${graphName}": refusing move of ${byId.id} "${byId.loc}" → "${loc}" — the loc is held by a row that will not move this run (a minted spec keeps its citation, #1468)`,
+              `[syncGraphFromGithub] "${graphName}": refusing move of ${byId.id} "${byId.loc}" → "${loc}" — the destination is held by a protected or skipped row, or by a row whose own move was refused`,
             );
             protectedRowIds.add(byId.id);
             refusedMoveLocs.add(loc);
@@ -1409,27 +1462,6 @@ const syncGraphFromGithubAsSystem = async (
               reportEntries.push({ kind: 'held_move', loc, fromLoc: byId.loc, code: 'MOVE_HELD' });
               protectedRowIds.add(byId.id);
               deferredLocs.add(loc);
-              incomingEdgesWait();
-              continue;
-            }
-            if (
-              occupant && occupant.id !== byId.id
-              && (await lockMintedSpecsIn(tx, graph.id, [occupant.id])).length > 0
-            ) {
-              reportEntries.push({ kind: 'held_move', loc, fromLoc: byId.loc, code: 'DESTINATION_PROTECTED' });
-              // #1468 — a minted spec is never parked. Parking hands its
-              // published citation to the incoming node, and whether the
-              // spec's own file re-homes it later this run cannot be known
-              // here: that file may be skipped (protected or invalid path) or
-              // its own move refused, leaving the spec at an invalid address.
-              // Refuse the competing move instead (the #1224 remedy above).
-              // A swap of two minted specs' citations is therefore refused
-              // too: it is a renumbering of published citations.
-              console.warn(
-                `[syncGraphFromGithub] "${graphName}": refusing move of ${byId.id} into "${loc}" — the occupant ${occupant.loc} is a minted spec, and a minted spec keeps its citation (#1468)`,
-              );
-              protectedRowIds.add(byId.id);
-              refusedMoveLocs.add(loc);
               incomingEdgesWait();
               continue;
             }
@@ -1558,12 +1590,9 @@ const syncGraphFromGithubAsSystem = async (
           `[syncGraphFromGithub] "${graphName}": destructive cleanup SUPPRESSED — ${unprotectableSkips.length} file(s) have a path that is not a valid loc and carry no id naming a row in this memory: ${unprotectableSkips.join(', ')}`,
         );
       } else {
-        // #1468 (Holger: skip and warn, not refuse) — a spec whose file is
-        // gone from the repo is NOT pruned from a mint-stamped corpus: minted
-        // specs are permanent. It is kept, like a Channel-protected row, and
-        // reported; the rest of the cleanup proceeds. Found and locked BEFORE
-        // the edge gate below, so a kept spec's cross-memory edges don't refuse
-        // a delete that will not happen.
+        // Protected and skipped rows are excluded from cleanup. Find and lock
+        // the remaining deletion candidates before the edge gate below, so a
+        // retained row's cross-memory edges do not refuse a deletion of it.
         // #1568 (Codex P1 / Copilot on #1575): never delete at an unreadable
         // file's loc. The refusal above covers rows that existed when it ran;
         // this covers one a concurrent writer put there afterwards, including
@@ -1571,34 +1600,11 @@ const syncGraphFromGithubAsSystem = async (
         const unreadableLocFilter: Prisma.NodeWhereInput = unreadable.length
           ? { loc: { notIn: unreadable.map((f) => f.loc) } }
           : {};
-        const candidateIds = (await tx.node.findMany({
-          where: {
-            ownerRepo,
-            memoryId: graph.id,
-            id: {
-              notIn: [...upsertedIds, ...protectedRowIds, ...skippedRowIds],
-              // Same bound as the cleanup below (#1330): locking a row that
-              // arrived after the scan would wait under the rulebook lock.
-              ...(prelockedIds ? { in: prelockedIds } : {}),
-            },
-            ...(deletionFilter.notClauses.length
-              ? { NOT: { OR: deletionFilter.notClauses as Prisma.NodeWhereInput[] } }
-              : {}),
-            ...unreadableLocFilter,
-          },
-          select: { id: true },
-        })).map((n) => n.id);
-        const keptMintedSpecs = await lockMintedSpecsIn(tx, graph.id, candidateIds);
-        if (keptMintedSpecs.length > 0) {
-          console.warn(
-            `[syncGraphFromGithub] "${graphName}": kept ${keptMintedSpecs.length} minted spec(s) whose file is gone from the repo — minted specs are permanent (restore the file, or supersede the spec): ${keptMintedSpecs.map((k) => k.loc).join(', ')}`,
-          );
-        }
         const cleanupWhere: Prisma.NodeWhereInput = {
           ownerRepo,
           memoryId: graph.id,
           id: {
-            notIn: [...upsertedIds, ...protectedRowIds, ...skippedRowIds, ...keptMintedSpecs.map((k) => k.id)],
+            notIn: [...upsertedIds, ...protectedRowIds, ...skippedRowIds],
             // #1330 — only rows this sync already holds, once it holds the rulebook lock.
             ...(prelockedIds ? { in: prelockedIds } : {}),
           },
@@ -1628,7 +1634,7 @@ const syncGraphFromGithubAsSystem = async (
             cleanupWhere,
           );
           if (crossMemoryEdges > 0) {
-            throw new Error(
+            throw new GitSyncRefusalError(
               `Git sync cleanup refused: ${crossMemoryEdges} edge(s) bridge nodes selected for hard-delete to another memory. Remove or relocate those edges explicitly first.`,
             );
           }
@@ -1688,36 +1694,11 @@ const syncGraphFromGithubAsSystem = async (
             const beforeTarget = edge.targetId === movedRoot.id ? oldLoc : edge.target.loc;
             // #4583: each edge keeps the spelling its loc carries, so twins do not land on one loc.
             // #2947: an AUTHORED loc is never rewritten, even one that equals the derivation.
-            const rekeyed = edge.locAuthored ? null : rekeyDerivedEdgeLoc(edge.loc, beforeSource, edge.name, beforeTarget, edge.source.loc, edge.target.loc);
+            const rekeyed = edge.locAuthored ? null : rekeyDerivedEdgeLoc(edge.loc, beforeSource, edge.name, beforeTarget, edge.source.loc, edge.target.loc, edge.type, edge.locAuthored);
             if (rekeyed !== null) {
               await tx.edge.update({ where: { id: edge.id }, data: { loc: rekeyed } });
             }
           }
-        }
-      }
-
-      // cor:urn:030:01 — compare committed pre-sync addresses with surviving
-      // final addresses, after cleanup has removed displaced/deleted rows.
-      // The memory's URN comes from the row fenced above, not the caller's
-      // possibly stale `graph`. An unminted node has no published URN to retain
-      // (#1591, per node); its moves are the rule's sole exception. The mirror root has no
-      // round-trippable v2 node URN to alias *from*, but a published non-root
-      // address still needs an alias when its node moves *into* the root.
-      if (originalLocs.size > 0) {
-        const survivors = await tx.node.findMany({
-          where: { id: { in: [...originalLocs.keys()] }, memoryId: graph.id, deletedAt: null, mintedAt: { not: null } },
-          select: { id: true, loc: true },
-        });
-        for (const row of survivors) {
-          const originalLoc = originalLocs.get(row.id)!;
-          if (!originalLoc || originalLoc === row.loc) continue;
-          await recordUrnRename(tx, {
-            entityType: 'NODE',
-            entityId: row.id,
-            oldUrn: safeNodeUrnV2(memoryState.urn, originalLoc).slice('hrn:node:'.length),
-            newUrn: safeNodeUrnV2(memoryState.urn, row.loc).slice('hrn:node:'.length),
-            createdBy: 'system:github-sync',
-          });
         }
       }
 
@@ -1764,12 +1745,13 @@ const syncGraphFromGithubAsSystem = async (
             sourceLoc: edge.sourceLoc,
             targetLoc: targetExists.loc,
             name: edge.name,
+            type: edge.type,
           });
           const edgeCondition = edge.condition ?? null;
           const edgePriority = edge.priority ?? 0;
           const conditionValidation = validateEdgeCondition(edgeCondition);
           if (!conditionValidation.ok) {
-            throw new Error(`Git sync edge loc "${edgeLoc}" has an invalid condition: ${conditionValidation.error.message}`);
+            throw new GitSyncRefusalError(`Git sync edge loc "${edgeLoc}" has an invalid condition: ${conditionValidation.error.message}`);
           }
           const savedEdge = await tx.edge.upsert({
             where: { loc_memoryId: { loc: edgeLoc, memoryId: graph.id } },
@@ -1781,6 +1763,7 @@ const syncGraphFromGithubAsSystem = async (
               loc: edgeLoc,
               locAuthored: false, // #2947: derived from the endpoints and name
               name: edge.name,
+              ...(edge.type !== undefined ? { type: edge.type } : {}), // #721: `type:` beside `rel:`; absent = `relation`
               description: edge.description ?? null,
               ...(edge.data != null ? { data: edge.data as Prisma.InputJsonValue } : {}),
               isRunnable: edge.isRunnable ?? null,
@@ -1802,7 +1785,7 @@ const syncGraphFromGithubAsSystem = async (
             savedEdge.targetId !== edgeTargetId ||
             savedEdge.name !== edge.name
           ) {
-            throw new Error(`Git sync edge loc "${edgeLoc}" is already occupied by a different edge.`);
+            throw new GitSyncRefusalError(`Git sync edge loc "${edgeLoc}" is already occupied by a different edge.`);
           }
           await tx.pendingEdge.deleteMany({
             where: { sourceId: edgeSourceId, targetId: edgeTargetId },
@@ -1815,10 +1798,12 @@ const syncGraphFromGithubAsSystem = async (
             create: {
               id: generateId(), sourceId: edgeSourceId, targetId: edgeTargetId,
               name: edge.name, description: edge.description ?? null,
+              ...(edge.type !== undefined ? { type: edge.type } : {}),
               ...(edge.data != null ? { data: edge.data as Prisma.InputJsonValue } : {}),
             },
             update: {
               name: edge.name,
+              type: edge.type ?? DEFAULT_EDGE_TYPE, // #721 (BLIND P2): a re-parked edge whose file dropped `type:` goes back to `relation`
               description: edge.description ?? null,
               data: edge.data != null ? edge.data as Prisma.InputJsonValue : Prisma.DbNull,
             },
@@ -1859,6 +1844,7 @@ const syncGraphFromGithubAsSystem = async (
                 sourceLoc: pSrc.loc,
                 targetLoc: target.loc,
                 name: p.name,
+                type: p.type,
               });
               const promotedEdge = await tx.edge.upsert({
                 where: { loc_memoryId: { loc: pLoc, memoryId: pSrc.memoryId } },
@@ -1870,6 +1856,7 @@ const syncGraphFromGithubAsSystem = async (
                   loc: pLoc,
                   locAuthored: isAuthoredLoc(p.loc), // #2947: a loc the pending edge carried was supplied
                   name: p.name,
+                  type: p.type, // #721
                   description: p.description,
                   ...(p.data != null ? { data: p.data as Prisma.InputJsonValue } : {}),
                 },
@@ -1897,11 +1884,12 @@ const syncGraphFromGithubAsSystem = async (
         }
         await reconcilePendingEdgeCount(tx, graph.id);
         // #5390 — the container parents (`conversations`, `prompts`, `prompts:<name>`) of the conversation, stage and prompt
-        // nodes this sync wrote, when an Agent system memory lacks them. After the cleanup, so a parent the repo no longer
+        // nodes this sync wrote, when an Agent system memory lacks them, asked through core's optional `containerParents`
+        // slot, which `chatbot` fills (#6153). After the cleanup, so a parent the repo no longer
         // carries is put back; under the ancestor keys taken for every written loc. No `ownerRepo`: the repo does not own
         // them, so a later sync's cleanup leaves them, as it leaves a parent made by hand. Counted in the net below.
-        const containers = await missingChatbotContainers(tx, graph.id, writtenNodes.map((w) => w.loc));
-        await createChatbotContainers(tx, graph.id, containers, 'system:github-sync');
+        const containers = await missingContainerParents(tx, graph.id, writtenNodes.map((w) => w.loc));
+        await createContainerParents(tx, graph.id, containers, 'system:github-sync');
         liveNodesAdded += BigInt(containers.length);
         // #5015 (cor:acl:150:04, gate ruling 7) — a sync is judged once, on its NET: the live nodes it added less those its
         // cleanup removed. The net is known only now (the loop's skips decide which files insert), so the judgement is the
@@ -1983,6 +1971,12 @@ const syncGraphFromGithubAsSystem = async (
         `Sync of "${graphName}": skipped ${skippedInvalidIncludes.length} file(s) with an invalid include tag: ${skippedInvalidIncludes.map((i) => `${i.loc} (${i.code})`).join('; ')}`,
       );
     }
+    if (skippedInstructionPlacement.length > 0) {
+      console.warn(`Sync of "${graphName}": skipped ${skippedInstructionPlacement.length} file(s) whose instruction role is not placed in a system memory under a known kind: ${skippedInstructionPlacement.join('; ')}`);
+    }
+    if (skippedSpecPlacement.length > 0) {
+      console.warn(`Sync of "${graphName}": skipped ${skippedSpecPlacement.length} file(s) that would put a spec into a memory that takes none: ${skippedSpecPlacement.map((s) => `${s.loc} (${s.code})`).join('; ')}`);
+    }
     if (skippedReservedKey.length > 0) {
       console.warn(`Sync of "${graphName}": skipped ${skippedReservedKey.length} file(s) with a reserved JSON key (JSON_KEY_RESERVED): ${skippedReservedKey.join('; ')}`);
     }
@@ -1994,7 +1988,7 @@ const syncGraphFromGithubAsSystem = async (
         `Sync of "${graphName}": held ${heldMoves.length} move(s) whose destination's occupant could not be moved out of the way this sync: ${heldMoves.join('; ')}`,
       );
     }
-    return { nodeCount: fsGraph.nodes.length, writtenNodes, skippedProtected, skippedObjectTypes, skippedUndeclaredRoles, skippedAttestations, skippedInvalidIncludes, skippedOversize, skippedReservedKey, deferredLateRows, heldMoves };
+    return { nodeCount: fsGraph.nodes.length, writtenNodes, skippedProtected, skippedObjectTypes, skippedUndeclaredRoles, skippedAttestations, skippedInvalidIncludes, skippedOversize, skippedReservedKey, skippedInstructionPlacement, skippedSpecPlacement, deferredLateRows, heldMoves };
   } catch (error) {
     // #5015 — an owner-limit refusal is recorded with its code and in the form that names no owner and no number,
     // whoever started the sync: every reader of the memory reads these fields. The caller's own form is returned.
@@ -2085,7 +2079,7 @@ async function gitSync(cloneUrl: string, localPath: string, readBranch?: string)
 async function remoteDefaultBranch(localPath: string): Promise<string> {
   const { stdout } = await execGit(['ls-remote', '--symref', 'origin', 'HEAD'], { cwd: localPath });
   const match = stdout.match(/^ref: refs\/heads\/([^\t\r\n]+)\tHEAD\r?$/m);
-  if (!match) throw new Error('Git sync could not resolve the remote default branch; set readBranch explicitly.');
+  if (!match) throw new GitSyncRefusalError(SYNC_REFUSAL_TEXT.defaultBranchUnresolved);
   validateGitBranch(match[1], 'remote default branch');
   return match[1];
 }

@@ -19,10 +19,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { generateId } from '../../../../../shared/lib/id.js';
 import { clearNodeWrittenLocalHandlers, registerNodeWrittenLocalHandler } from '../../../lib/events/nodeWritten.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 let org: { id: string };
 let admin: { id: string };
 let member: { id: string };
@@ -170,7 +166,7 @@ describe('updateNodeProperties — per-host skill declarations under `exports` (
   });
 
   it('a host literally named __proto__ is refused and the node is unchanged (#1278 review, #5733)', async () => {
-    // The merge keeps a new `__proto__` host as data (exportsMerge.test.ts),
+    // The merge keeps a new `__proto__` host as data (core/lib/propertiesPatch.test.ts),
     // but Prisma's Json writer drops an own `__proto__` key, so it could never
     // be stored. Before #5733 the resolver dropped it silently; since #5733 the
     // node write core refuses it with JSON_KEY_RESERVED, naming the path, and

@@ -15,9 +15,9 @@ import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { loadGrantSignatureStatuses, type GrantSignatureStatusView, type GrantSignatureView } from '../../../lib/signing/grantStatus.js';
 import { recordedKeyRead, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
-import { countListOrOne } from '../../../../team/lib/hostOperations/hostKey.js';
+import { countListOrOne } from '../../../../core/lib/keyCallUse.js';
 import { loadApp, resolveTaskActor } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
-import { resolveRevisionEditor } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
+import { resolveRevisionEditor } from '../../../../core/api/graphql/schema/resolvers.typeFields.js';
 
 /**
  * The worker this request is, in the App that worker belongs to, or null. A worker session driven by a person: not an App

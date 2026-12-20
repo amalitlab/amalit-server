@@ -10,14 +10,12 @@
  * (charset, over-length), not just whitespace forms — and that an edge LIST holding any invalid loc is refused
  * atomically: no edge of the list is written (#4813 BLIND findings F1/F3).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 /** The exact `validateLocOrThrow(loc, 'loc')` invalid-charset message both doors must emit (byte-identical parity). */
 const INVALID_LOC =
@@ -31,7 +29,7 @@ let user: { id: string };
 let mem: { id: string; urn: string };
 const ctx = (): Context => ({ db, userId: user.id, roles: ['ADMIN'] });
 const node = (loc: string) => db.node.create({
-  data: { id: generateId(), memoryId: mem.id, loc, name: loc, content: `body of ${loc}`, mintedAt: new Date(), mintedByInfo: 'test' },
+  data: { id: generateId(), memoryId: mem.id, loc, name: loc, content: `body of ${loc}` },
 });
 const urn = (loc: string) => `hrn:node:${mem.urn}:${loc}`;
 const M = resolvers.Mutation as any;

@@ -12,7 +12,7 @@ import { rootLocForMemory } from '../localFs/loadNodeFromFs.js';
 import { loadGraphFromFs } from '../localFs/loadGraphFromFs.js';
 import { deriveEdgeLoc } from '../../../../modules/core/lib/edgeLoc.js';
 import { validateLoc } from '../../../../modules/core/lib/validateLoc.js';
-import { nodeUrnRoundTrips } from '../../../../modules/core/lib/urnEmit.js';
+import { nodeUrnRoundTrips } from '../../../../shared/lib/urnEmit.js';
 import { syncGraphFromGithub, type MemoryWithOrg } from './syncGraphFromGithub.js';
 
 vi.mock('child_process', () => ({ execFile: vi.fn((...args: unknown[]) => {
@@ -70,6 +70,16 @@ describe('#1228 root README', () => {
     expect(await db.edge.findUniqueOrThrow({ where: { id: edge.id } })).toMatchObject({ sourceId: child.id, targetId: root.id, loc: deriveEdgeLoc('child', 'uses', 'root-memory') });
     expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
     expect(await db.node.count({ where: { memoryId: graph.id, loc: 'root-memory' } })).toBe(1);
+  });
+  it('#721: a re-typed derived label-less edge rekeys to its current type\'s loc; an authored label-less loc is left alone', async () => {
+    const root = await legacyRoot();
+    const child = await db.node.create({ data: { memoryId: graph.id, loc: 'child', name: 'Child' } });
+    const derived = await db.edge.create({ data: { memoryId: graph.id, sourceId: child.id, targetId: root.id, loc: 'child:mentions:', name: null, type: 'cites', locAuthored: false } });
+    const authored = await db.edge.create({ data: { memoryId: graph.id, sourceId: child.id, targetId: root.id, loc: 'child:kept:', name: null, type: 'cites', locAuthored: true } });
+    readme();
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
+    expect((await db.edge.findUniqueOrThrow({ where: { id: derived.id } })).loc).toBe(deriveEdgeLoc('child', null, 'root-memory', 'cites'));
+    expect((await db.edge.findUniqueOrThrow({ where: { id: authored.id } })).loc).toBe('child:kept:');
   });
   it('#4583: a migrated edge and its runtime twin (both spellings of a non-BMP name) each keep their own spelling when the root moves', async () => {
     // The root's loc changes from '' to the memory slug, so both derived locs are re-derived. If both went to the SAME

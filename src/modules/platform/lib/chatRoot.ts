@@ -46,7 +46,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { GraphQLError } from 'graphql';
 import { ENGINE_KEYS, validEngineValue, lockedChatEngineState, writeChatEngineState } from './chatRootEngineState.js';
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
-import { maxMessageSeqAtLiteralLocPrefix } from '../../core/lib/literalLocPrefix.js';
+import { escapePrismaLikePattern, maxMessageSeqAtLiteralLocPrefix } from '../../core/lib/literalLocPrefix.js';
 import type { InputJsonValue } from '../../../generated/prisma/runtime/library.js';
 import {
   decryptNodeFields,
@@ -241,6 +241,23 @@ async function highWaterSeq(
   const counter = state.messageCount;
   const top = await maxMessageSeqAtLiteralLocPrefix(tx, chat.memoryId, `${chat.loc}:messages:`);
   return Math.max(counter, top);
+}
+
+/**
+ * #6395: whether the chat holds a message that counts. A soft-deleted message is not-found on every read
+ * (cor:dmo:010:04), so it does not count; a hard-deleted one is absent. The welcome's emptiness checks, the early one and
+ * the locked one, and its reply's recheck all ask this one question.
+ */
+export async function chatHasLiveMessage(
+  client: Pick<Prisma.TransactionClient, 'node'>,
+  memoryId: string,
+  chatId: string,
+): Promise<boolean> {
+  const found = await client.node.findFirst({
+    where: { memoryId, loc: { startsWith: escapePrismaLikePattern(`${chatId}:messages:`) }, nodeType: { in: ['record', 'chat-message'] }, deletedAt: null },
+    select: { id: true },
+  });
+  return found !== null;
 }
 
 /**

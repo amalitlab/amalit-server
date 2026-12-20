@@ -21,7 +21,8 @@ import { buildSchema } from 'graphql';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { cleanDb, createDbAppAgent, createDbAppMember, createDbAppWithKey } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { makeProbeBarrier, racePoolParties } from '../../../../../shared/test/derivedSlugRaceBarrier5617.js';
@@ -32,11 +33,13 @@ const hooks = vi.hoisted(() => ({
   barrier: null as null | ReturnType<typeof makeProbeBarrier>,
   probes: 0,
   candidates: [] as string[],
+  observe: null as null | (() => void),
 }));
 
 async function afterProbe(minted: string): Promise<void> {
   hooks.probes++;
   hooks.candidates.push(minted);
+  hooks.observe?.();
   const once = hooks.afterProbe;
   if (once) {
     hooks.afterProbe = null;
@@ -74,12 +77,12 @@ vi.mock('../../../../../shared/config.js', async (original) => ({
   ...await original<typeof import('../../../../../shared/config.js')>(),
   get GRAPHS_PATH() { return graphsPath; },
 }));
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 beforeAll(() => { graphsPath = mkdtempSync(join(process.env.GRAPHS_PATH!, 'derivedslugrace5300-')); });
 beforeEach(() => { rmSync(graphsPath, { recursive: true, force: true }); mkdirSync(graphsPath); });
 afterAll(() => rmSync(graphsPath, { recursive: true, force: true }));
 afterEach(() => {
   hooks.afterProbe = null;
+  hooks.observe = null;
   hooks.barrier = null;
   vi.restoreAllMocks();
 });
@@ -285,8 +288,9 @@ describe('#5300 item 1: a SUPPLIED slug is never retried and keeps the door\'s o
       }
       return result;
     }) as any);
+    // #6188: the App door's own refusal is APP_URN_TAKEN, with the taken URN.
     await expect(M.createApp({}, { orgRef: org.id, agentRef: source.id, name: 'Anything', urn: 'taken-app' }, ctx(admin.id)))
-      .rejects.toMatchObject({ extensions: { code: 'CONFLICT' } });
+      .rejects.toMatchObject({ extensions: { code: 'APP_URN_TAKEN', urn: `${org.urn}:taken-app` } });
     expect(injected).toBe(true);
     expect(await db.app.count({ where: { urn: { startsWith: `${org.urn}:taken-app-` } } })).toBe(0);
   });
@@ -349,5 +353,23 @@ describe('#5300 item 1: createAgent retries when the winner\'s SYSTEM MEMORY is 
     expect(held).toBe(`${org.urn}:sysrace-system`);
     expect(await urnOf('agent', created.id)).toBe(`${org.urn}:sysrace-2`);
     expect(await db.memory.count({ where: { urn: held, deletedAt: null } })).toBe(1);
+  });
+});
+
+
+describe('#6048 createApp derived-slug retry', () => {
+  it('the losing App insert precedes report collection; retry returns only its own report', async () => {
+    const { emptyInstallGrantReport } = await import('../../../lib/grants/installRequests.js');
+    const report = emptyInstallGrantReport();
+    const sourceRow = await db.agent.findUniqueOrThrow({ where: { id: source.id } });
+    const request = await db.node.create({ data: { id: generateId(), memoryId: sourceRow.systemMemoryId!, loc: 'grant-requests:free', name: 'free', objectType: 'grant-request', content: 'Please', properties: {} } });
+    const sizesAtProbe: number[] = [];
+    hooks.observe = () => sizesAtProbe.push(report.written.length + report.alreadyPending.length + report.skipped.length);
+    hooks.afterProbe = async minted => { await writeWinner('app', `${org.urn}:${minted}`); };
+    const created = await M.createApp({}, { orgRef: org.id, agentRef: source.id, name: 'Report Racer' }, { ...ctx(admin.id), installGrantReportCollector: report });
+    expect(hooks.probes).toBeGreaterThanOrEqual(2);
+    expect(sizesAtProbe).toHaveLength(hooks.probes);
+    expect(sizesAtProbe.slice(0, 2)).toEqual([0, 0]);
+    expect(report).toEqual({ written: [], alreadyPending: [], skipped: [{ appId: created.id, requestNodeId: request.id, reason: 'NO_ACTION' }] });
   });
 });
