@@ -1361,8 +1361,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     });
     await apollo.start();
 
-    // #499 — schema discovery for CLI / raw-`hadron api` agents. Apollo
-    // introspection is disabled in production (its default), yet `hadron api
+    // #499 — schema discovery for CLI / raw-`amalit api` agents. Apollo
+    // introspection is disabled in production (its default), yet `amalit api
     // <raw GraphQL>` is the documented fallback for anything the curated CLI
     // commands don't cover — which is unusable without the schema. Serve the SDL
     // at a stable route for any AUTHENTICATED principal (an anonymous scraper

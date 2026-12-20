@@ -11090,7 +11090,7 @@ model RateLimitPolicyAudit {
 /// - A row never changes except that it is revoked once, and it is deleted only with its App; a trigger
 ///   enforces both (prisma/app-automation-team-snapshot-grant-invariants.sql).
 /// - The read is allowed only for a running run of that App whose root trigger still exists and holds a live
-///   grant. This is checked again at every read (`runMayReadTeam`, src/lib/auth/runTeamRead.ts). The grant
+///   grant. This is checked again at every read (`runMayReadTeam`, src/modules/platform/lib/auth/runTeamRead.ts). The grant
 ///   gives reading only.
 ///
 /// Rule: hrn:node:hadronmemory.com:specs:cor:agt:050:23. Background: #3350, #2925.

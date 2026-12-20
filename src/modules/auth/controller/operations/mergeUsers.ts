@@ -4,7 +4,7 @@ import { GraphQLError } from 'graphql';
 import { assertOwnerLimitSnapshotFresh, deleteOwnerLimits, logOwnerLimitChanges, type OwnerLimitChange } from '../../lib/ownerLimits/changes.js';
 import { AuthoritySnapshotStale, lockAuthorityAnchors } from '../../lib/auth/authorityAnchors.js';
 import { consumeUserMergeConsent, mergeConsentAlreadyApplied } from '../../lib/userMergeConsent.js';
-import { droppedCodesOf, liveApiKeysOf, livePasskeysOf, openAlarmChainCount, openSignInsOf } from '../../lib/userMergeEffects.js';
+import { droppedCodesWhere, liveApiKeysWhere, livePasskeysWhere, openAlarmChainCount, openSignInsWhere } from '../../lib/userMergeEffects.js';
 import { Prisma, type PrismaClient, type User } from '../../../../generated/prisma/index.js';
 import { runUsersMerged } from '../../lib/hooks/ownerRoot.js';
 import { releasePrincipal } from '../../lib/principal/mintPrincipal.js';
@@ -520,7 +520,7 @@ async function runMergeTxn(
       throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
     // A passkey's owner never changes (cor:aut:040:05), so a merge can't carry one. While the source holds a live
     // (unrevoked) passkey the merge is refused; the user revokes them first (Holger, 2026-10-21, team chat #29507).
-    const livePasskeys = await tx.passkeyCredential.count({ where: livePasskeysOf(sourceUserId) });
+    const livePasskeys = await tx.passkeyCredential.count({ where: livePasskeysWhere(sourceUserId) });
     if (livePasskeys > 0) {
       throw new GraphQLError('The source account still holds a passkey. Revoke its passkeys before merging.',
         { extensions: { code: 'MERGE_SOURCE_HAS_PASSKEYS', passkeyCount: livePasskeys } });
@@ -787,16 +787,16 @@ async function runMergeTxn(
     // of lineage or the two accounts' roles.
     // #6915: these predicates are shared with the preview's counts (lib/userMergeEffects.ts).
     await tx.$executeRaw`UPDATE sign_ins SET ended_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'), end_reason = 'user-merged'
-      WHERE ${openSignInsOf(sourceUserId)}`;
+      WHERE ${openSignInsWhere(sourceUserId)}`;
     await tx.$executeRaw`UPDATE user_api_keys SET revoked_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
-      WHERE ${liveApiKeysOf(sourceUserId)}`;
+      WHERE ${liveApiKeysWhere(sourceUserId)}`;
     // #5712 (cor:api:010:02, ruling A extended): an unspent code is a key (or a login) not yet issued, so it is deleted whether or
     // not it descends from a sign-in; redeemed after the merge it would mint on the target from the source's consent. A SPENT
     // code with no sign-in keeps moving with the rest of DIRECT_USER_REFERENCES (its row is a record, not a credential).
     // Lock order: the source anchor (exclusive), the users rows, then these code rows. A redeemer takes the anchor SHARED and
     // then its code row, so it either finished before this merge (its key is revoked above) or finds no code after it.
-    await tx.$executeRaw`DELETE FROM auth_codes WHERE ${droppedCodesOf(sourceUserId)}`;
-    await tx.$executeRaw`DELETE FROM auth_handoff_codes WHERE ${droppedCodesOf(sourceUserId)}`;
+    await tx.$executeRaw`DELETE FROM auth_codes WHERE ${droppedCodesWhere(sourceUserId)}`;
+    await tx.$executeRaw`DELETE FROM auth_handoff_codes WHERE ${droppedCodesWhere(sourceUserId)}`;
 
     // #1336 (§10 P2-1/P2-2): a HUMAN authorship stamp names a person (no FK), so
     // it follows the survivor. `authored_by_human` is part of the node's state

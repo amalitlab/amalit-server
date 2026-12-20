@@ -126,14 +126,12 @@ export async function cloneBlockers(db: Db, sourceAgentId: string, audience: Clo
   return out;
 }
 
-/**
- * #6902 (QPF A): the definition gate ({@link requireAgentDefinitionAccess}) as a boolean. A clone copies the source's
- * instructions into a new Agent, so a non-PUBLIC source is exempt only for one of the Agent's definition managers; the
- * platform role alone is not one. A caller who is not a platform admin is judged exactly as by {@link manages}.
- */
-async function managesDefinition(ctx: Context, agent: { organizationId: string | null; ownerUserId: string | null }): Promise<boolean> {
+type AgentOwnerRow = { organizationId: string | null; ownerUserId: string | null };
+
+/** A gate that throws FORBIDDEN, read as a boolean: any other error still propagates. */
+async function passes(gate: (ctx: Context, agent: AgentOwnerRow) => Promise<unknown>, ctx: Context, agent: AgentOwnerRow): Promise<boolean> {
   try {
-    await requireAgentDefinitionAccess(ctx, agent);
+    await gate(ctx, agent);
     return true;
   } catch (e) {
     if ((e as { extensions?: { code?: string } }).extensions?.code === 'FORBIDDEN') return false;
@@ -141,13 +139,12 @@ async function managesDefinition(ctx: Context, agent: { organizationId: string |
   }
 }
 
+/**
+ * #6902 (QPF A): the definition gate ({@link requireAgentDefinitionAccess}) as a boolean. A clone copies the source's
+ * instructions into a new Agent, so a non-PUBLIC source is exempt only for one of the Agent's definition managers; the
+ * platform role alone is not one. A caller who is not a platform admin is judged exactly as by {@link manages}.
+ */
+const managesDefinition = (ctx: Context, agent: AgentOwnerRow): Promise<boolean> => passes(requireAgentDefinitionAccess, ctx, agent);
+
 /** The cor:dmo:050:13 manage gate as a boolean. */
-export async function manages(ctx: Context, agent: { organizationId: string | null; ownerUserId: string | null }): Promise<boolean> {
-  try {
-    await requireAgentAccess(ctx, agent, 'ADMIN');
-    return true;
-  } catch (e) {
-    if ((e as { extensions?: { code?: string } }).extensions?.code === 'FORBIDDEN') return false;
-    throw e;
-  }
-}
+export const manages = (ctx: Context, agent: AgentOwnerRow): Promise<boolean> => passes((c, a) => requireAgentAccess(c, a, 'ADMIN'), ctx, agent);

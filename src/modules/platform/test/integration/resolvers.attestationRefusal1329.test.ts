@@ -55,7 +55,7 @@ describe('#1329 the run surface', () => {
       urn: 'hrn:node:refuse-org:mem:a', content: 'y',
     }));
     expect(e.message).toContain('hadron_read_node');
-    expect(e.message).not.toContain('hadron node get');
+    expect(e.message).not.toMatch(/(hadron|amalit) node get/);
     expect(e.extensions).toMatchObject({ code: 'AUTHORING_ATTESTATION_MISSING', task: 'hrn:node:refuse-org:mem:task', taskRevision: 2 });
   });
 });

@@ -1,7 +1,7 @@
 /**
  * #1300 — REPRODUCTION FIRST. A customer who is OWNER of her org could create
  * spec nodes through `createSpecNode` but every `createEdge` between them was
- * refused `Forbidden` — `hadron spec new` then left an orphan, and both
+ * refused `Forbidden` — `amalit spec new` then left an orphan, and both
  * remedies it suggested (`edge add`, `spec link`) call the same mutation.
  *
  * The caller here is shaped like a real customer account: GLOBAL platform

@@ -147,7 +147,7 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // `teamAttentionSwitchoverPreview` and the `confirmTeamAttentionSwitchover`
 // mutation are gone, and with them the `hadron_team_attention*` MCP tools
 // (already wire-disabled by #3082). A router still polling must move to the
-// wake path (`dueWakes` / the CLI's `hadron team wakes`); the explicit
+// wake path (`dueWakes` / the CLI's `amalit team wakes`); the explicit
 // `markOwnTeamChatRead` mark and every wake/mark/resume rule it shared a module
 // with are unchanged.
 //
@@ -644,6 +644,10 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // an ask for instructions (`isRunnable: true`, or a role in an instruction family: every type but chat-message), the memory-class SYSTEM default, access, deleted rows and
 // comments. `findObjects` applies no node-type default (it is scoped by `objectType`), so it now also returns `system` and `chat-message` objects. The task matcher names no
 // node type. No migration.
+// 0.109.0 — BEHAVIOR CHANGE (GraphQL) (#7258, cor:dmo:060:08): `updateMemoryShareRole` takes `role` optionally. Left out (or null), the stored
+// role is kept, as a left-out `endsAt` keeps the end time, so an end-time-only change cannot overwrite a role another write set in between. A call
+// with neither `role` nor `endsAt` is refused BAD_USER_INPUT and nothing is written (`endsAt: null` counts as given). Authorization and the
+// not-found answer are unchanged. Required to optional argument, so not a breaking SDL change. No migration.
 // 0.110.0 — ADDITIVE (GraphQL) (#6849, cor:acl:070:01, cor:urn:010:01): `AppSecurityReviewer.urn` and `PiiAccessActor.urn` (a person `hrn:user:<handle>`, a worker
 // `hrn:worker:<root>:<app-slug>:<worker-slug>` built on the slug; null when the account or worker no longer exists, the handle cannot form a URN, the App's URN cannot be
 // composed, or the record is read after the App was deleted or uninstalled; never null because of who reads), and `PiiAccessRecord.reviewers` (a REVIEWERS_CHANGE row's set as
@@ -733,13 +737,15 @@ export interface DeploymentInfo {
 }
 
 /** #5961: a full git commit SHA, the only shape `buildCommit` ever returns. */
-const COMMIT_SHA = /^[0-9a-f]{40}$/;
+const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/;
 
 /**
  * #5961 (cor:api:020:01) — the commit the running image was built from, or null when the build recorded none (a local
  * checkout, a test run) or recorded anything but 40 lowercase hex: a short SHA, padding, upper case or any other text
  * is never echoed, so a misconfigured build argument cannot put arbitrary text on the surface. The value comes from the
  * `HADRON_COMMIT_SHA` build argument, which the Dockerfile keeps in the image environment; nothing else is a source.
+ * It is trusted deployment metadata: this function checks only its shape, never where it came from, so whoever sets
+ * the build argument (or the process environment) decides which SHA is reported.
  *
  * It is NOT part of {@link getDeploymentInfo}: only a signed-in caller may read it (Holger, QCE answer B: any user or
  * key; anonymous gets null), so each surface asks for it after its own authentication check. The env is read per call
@@ -747,7 +753,7 @@ const COMMIT_SHA = /^[0-9a-f]{40}$/;
  */
 export function buildCommit(): string | null {
   const raw = process.env.HADRON_COMMIT_SHA;
-  return raw !== undefined && COMMIT_SHA.test(raw) ? raw : null;
+  return raw !== undefined && COMMIT_SHA_PATTERN.test(raw) ? raw : null;
 }
 
 /**

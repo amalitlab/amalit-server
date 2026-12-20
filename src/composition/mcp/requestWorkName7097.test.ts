@@ -1,6 +1,7 @@
 /** hadron-server#7097 — how an MCP request line is named, and the outcome of a tool call. */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { Request } from 'express';
+import { redirectLogOutput } from '../../shared/lib/log/index.js';
 import { newWorkScope, nameWork, runInChildWorkScope, runInWorkScope, setWorkOutcome, type WorkScope } from '../../shared/lib/telemetry/workScope.js';
 import {
   finishMcpRequestWork, jsonRpcErrorOutcome, mcpRequestWorkName, noteJsonRpcSent, noteToolCallReached, observeTransportSends,
@@ -113,11 +114,43 @@ describe('#7162 finishMcpRequestWork', () => {
 
   it('a failure while adding the refused lines does not skip the name or the outcome', async () => {
     const scope = await inRequest(() => { noteJsonRpcSent(refusal(4, -32601)); });
-    // A body whose own iteration throws: the refused-lines step fails, naming and the outcome still run.
-    const body = new Proxy([call(1)], { get: (target, key) => { if (key === Symbol.iterator) throw new Error('mk7162 body'); return Reflect.get(target, key); } });
+    // A message whose `method` cannot be read fails the refused-lines step only: a batch is named without reading it.
+    const body = [{ get method(): string { throw new Error('mk7162 body'); } }];
     expect(() => finishMcpRequestWork(post(body), scope)).not.toThrow();
     expect(scope.name).toBe('batch');
     expect(scope.outcome).toBe('METHOD_NOT_FOUND');
+  });
+});
+
+/** Every line the logger writes from here, debug included, until the test ends. */
+let restoreLog: (() => void) | undefined;
+afterEach(() => { restoreLog?.(); restoreLog = undefined; });
+function captureLog(): string[] {
+  const lines: string[] = [];
+  restoreLog = redirectLogOutput((line) => { lines.push(line); }, 'debug');
+  return lines;
+}
+const swallowed = (lines: string[]) => lines.map((line) => JSON.parse(line) as Record<string, unknown>)
+  .filter((l) => l.event === 'request_line.swallowed_error');
+
+describe('#7324 a swallowed error leaves a debug line with no request text and no error message', () => {
+  it('names the failed step of finishMcpRequestWork, and only the step', async () => {
+    const scope = await inRequest(() => { noteJsonRpcSent(refusal(4, -32601)); });
+    const lines = captureLog();
+    finishMcpRequestWork(post([{ get method(): string { throw new Error('mk7324pattern'); } }]), scope);
+    expect(swallowed(lines)).toEqual([expect.objectContaining({ level: 'debug', step: 'refused_lines' })]);
+    expect(lines.join('')).not.toContain('mk7324pattern');
+  });
+
+  it('says when a transport observer threw, and still sends', async () => {
+    const sent: unknown[] = [];
+    const transport = { send: async (message: unknown) => { sent.push(message); } };
+    observeTransportSends(transport, () => { throw new Error('mk7324pattern'); });
+    const lines = captureLog();
+    await transport.send({ id: 'mk7324id' });
+    expect(sent).toHaveLength(1);
+    expect(swallowed(lines)).toEqual([expect.objectContaining({ level: 'debug', step: 'observe_send' })]);
+    expect(lines.join('')).not.toMatch(/mk7324/);
   });
 });
 
@@ -139,5 +172,24 @@ describe('#7162 observeTransportSends', () => {
     observeTransportSends(transport, () => { throw new Error('mk7162 observer'); });
     await expect(transport.send({ id: 2 })).resolves.toBeUndefined();
     expect(sent).toEqual([{ id: 2 }]);
+  });
+
+  it('reports a message before it goes out', async () => {
+    const order: string[] = [];
+    const transport = { send: async (_message: unknown) => { order.push('sent'); } };
+    observeTransportSends(transport, () => { order.push('observed'); });
+    await transport.send({ id: 3 });
+    expect(order).toEqual(['observed', 'sent']);
+  });
+
+  it('adds nothing to the transport object, and marks it only once it is wrapped', async () => {
+    const seen: unknown[] = [];
+    const transport = {} as { send: (message: unknown) => Promise<void> };
+    expect(() => observeTransportSends(transport, (m) => { seen.push(m); })).toThrow(TypeError); // no `send` yet
+    transport.send = async () => {};
+    observeTransportSends(transport, (m) => { seen.push(m); });
+    await transport.send({ id: 4 });
+    expect(seen).toEqual([{ id: 4 }]);
+    expect(Reflect.ownKeys(transport)).toEqual(['send']);
   });
 });

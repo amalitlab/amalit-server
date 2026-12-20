@@ -50,7 +50,7 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) process.once(signal, () => 
   shuttingDown = true;
   // #2998: probes still served while draining answer /ready 503 stopping.
   readiness.markStopping();
-  // #7184: the process.minute line ends with the process; its timer is unref'd, so this only makes the end explicit.
+  // #7304: writes the last partial process.minute line, then stops it (#7184).
   stopProcessMinuteLine();
   // #3021: keep accepting connections for a bounded window so a proxy polling
   // /ready sees 503 stopping before the listener closes. The hard deadline is

@@ -607,7 +607,7 @@ if (!CONSENT_TEMPLATE.includes(CONSENT_RETURNS_TO_LINE)) throw new Error('consen
 const LOOPBACK_CONSENT_TEMPLATE = CONSENT_TEMPLATE.replace(
   CONSENT_RETURNS_TO_LINE,
   `${CONSENT_RETURNS_TO_LINE}
-    <p class="hint" id="loopback-guidance">This address is on the computer the application runs on. If the next page says the site can’t be reached, the application is on another computer: copy the full address from this browser’s address bar and paste it into the application if it asks for one. For the Hadron CLI, run <code>hadron auth login --no-browser</code> there instead; it shows a code to type in.</p>`,
+    <p class="hint" id="loopback-guidance">This address is on the computer the application runs on. If the next page says the site can’t be reached, the application is on another computer: copy the full address from this browser’s address bar and paste it into the application if it asks for one. For the Hadron CLI, run <code>amalit auth login --no-browser</code> there instead; it shows a code to type in.</p>`,
 );
 
 /**

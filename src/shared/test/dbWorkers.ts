@@ -491,6 +491,26 @@ export function workerDbUrl(poolId: string | number): string {
 }
 
 /**
+ * #6697: the `application_name` every test backend of a worker carries, so a horizon refusal's holder list names the
+ * run, the worker slot and the test file that opened each transaction. Postgres cuts it at 63 bytes; the file's
+ * path keeps its tail (the file name), the run and slot lead.
+ */
+export function testApplicationName(runId: string, poolId: string | number, testPath: string | undefined): string {
+  const head = `t${runId} w${poolId}`;
+  if (!testPath) return head;
+  const file = testPath.replace(/^.*\/src\//, 'src/');
+  const room = 63 - head.length - 1;
+  return `${head} ${file.length <= room ? file : `..${file.slice(-(room - 2))}`}`;
+}
+
+/** The worker URL with its `application_name` set (`testApplicationName`); the database is the same. */
+export function taggedWorkerDbUrl(poolId: string | number, testPath: string | undefined): string {
+  const u = new URL(workerDbUrl(poolId));
+  u.searchParams.set('application_name', testApplicationName(testRunId(), poolId, testPath));
+  return u.toString();
+}
+
+/**
  * A maintenance-DB URL for CREATE/DROP DATABASE. `CREATE DATABASE ... TEMPLATE`
  * requires no open connections to the template, so it must run from a *different*
  * database — the always-present `postgres` maintenance DB.

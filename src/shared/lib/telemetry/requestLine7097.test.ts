@@ -138,12 +138,13 @@ describe('#7097 request lines', () => {
   });
 
   it('a refused child has duration 0 and no database work beside a sibling, and is the whole request when alone (#7162)', async () => {
-    const alone = newWorkScope('mcp');
+    // A whole `startedAt`, so that the duration is exact.
+    const alone = Object.assign(newWorkScope('mcp'), { startedAt: 1000 });
     addRefusedChild(alone, 'tools/call (refused)', 'tools/call', 'INVALID_PARAMS');
     alone.dbOps = 3;
     alone.dbRows = 5;
     // A request with exactly one line is that line: it carries the request's own duration and database work.
-    expect(requestLineFields(alone, done, null, alone.startedAt + 12.5)).toEqual([
+    expect(requestLineFields(alone, done, null, 1012.5)).toEqual([
       expect.objectContaining({ duration_ms: 12.5, db_ops: 3, db_rows: 5, outcome: 'INVALID_PARAMS' }),
     ]);
 
