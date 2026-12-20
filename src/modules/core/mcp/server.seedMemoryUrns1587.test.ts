@@ -19,8 +19,15 @@ const exec = promisify(execFile);
 let mike: { id: string; roles: string[] };
 let personal: Array<{ id: string; urn: string; appId: string | null; userId: string | null }>;
 
+/** #6697: the worker URL carries an `application_name` tag (run, slot, test file); the database is what must match. */
+function withoutApplicationName(value: string): string {
+  const u = new URL(value);
+  u.searchParams.delete('application_name');
+  return u.toString();
+}
+
 function seedDatabaseName(value: string | undefined, expected: string): string {
-  if (!value || value !== expected) throw new Error('Seed fixture requires its configured Vitest database');
+  if (!value || withoutApplicationName(value) !== expected) throw new Error('Seed fixture requires its configured Vitest database');
   let name: string;
   try { name = decodeURIComponent(new URL(value).pathname.slice(1)); }
   catch { throw new Error('Seed fixture requires a valid configured Vitest database'); }
