@@ -1174,7 +1174,7 @@ export function build(run, { repo = DEFAULT_REPO, repoDir = process.cwd(), tmpdi
       }
       // #7215: a re-read happens only when the first read was a sole MERGEABILITY_UNKNOWN, so the suffix says that, not
       // that the last hold was about mergeability.
-      const after = rereads ? ` (after ${rereads} re-read${rereads === 1 ? '' : 's'} (first read: ${HELD.MERGEABILITY_UNKNOWN}), ${MERGEABILITY_REREAD_WAIT_MS / 1000} s apart)` : '';
+      const after = rereads ? ` (after ${rereads} re-read${rereads === 1 ? '' : 's'}, first read ${HELD.MERGEABILITY_UNKNOWN}, ${MERGEABILITY_REREAD_WAIT_MS / 1000} s apart)` : '';
       if (r.error) { drop(n, DROP.NOT_READY, `readiness unavailable: ${r.error.message}${after}`); continue; }
       const ready = r.row;
       // #7215: the head is compared before the hold is judged, on the first read too: a PR whose head moved is HEAD_MOVED.

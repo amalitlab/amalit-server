@@ -170,7 +170,7 @@ describe('#6651 MERGEABILITY_UNKNOWN alone is read again, a bounded number of ti
     expect(out.merged).toEqual([]);
     expect(drop).toMatchObject({ number: 1, reason: 'NOT_READY' });
     expect(drop!.detail).toContain(`MERGEABILITY_UNKNOWN: ${UNKNOWN.detail}`);
-    expect(drop!.detail).toContain(`after ${train.MERGEABILITY_REREADS} re-reads (first read: MERGEABILITY_UNKNOWN), ${train.MERGEABILITY_REREAD_WAIT_MS / 1000} s apart`);
+    expect(drop!.detail).toContain(`after ${train.MERGEABILITY_REREADS} re-reads, first read MERGEABILITY_UNKNOWN, ${train.MERGEABILITY_REREAD_WAIT_MS / 1000} s apart`);
     expect(checkReady).toHaveBeenCalledTimes(1 + train.MERGEABILITY_REREADS);
     expect(wait).toHaveBeenCalledTimes(train.MERGEABILITY_REREADS);
   });
@@ -187,7 +187,7 @@ describe('#6651 MERGEABILITY_UNKNOWN alone is read again, a bounded number of ti
     const fx = fixture();
     const { drop } = buildWith(fx, (f) => [held(f.heads[1], UNKNOWN), held(f.heads[1], NOT_CLEAN)]);
     expect(drop!.detail).toContain(`NOT_CLEAN: ${NOT_CLEAN.detail}`);
-    expect(drop!.detail).toContain(`after 1 re-read (first read: MERGEABILITY_UNKNOWN), ${train.MERGEABILITY_REREAD_WAIT_MS / 1000} s apart`);
+    expect(drop!.detail).toContain(`after 1 re-read, first read MERGEABILITY_UNKNOWN, ${train.MERGEABILITY_REREAD_WAIT_MS / 1000} s apart`);
     expect(drop!.detail).not.toMatch(/re-reads?[^(]*of mergeability/);
   });
 
@@ -248,9 +248,28 @@ describe('#6651 the head is compared after the last read', () => {
       expect(out.merged).toEqual([]);
       expect(drop).toMatchObject({ number: 1, reason: 'HEAD_MOVED' });
       expect(drop!.detail).toContain('dddddddd');
+      expect(drop!.detail).not.toContain('after the wait');
       expect(checkReady).toHaveBeenCalledTimes(1);
       expect(wait).not.toHaveBeenCalled();
     }
+  });
+
+  it('#7215: a row with no head on the FIRST read is judged by its hold, not as a moved head', () => {
+    const fx = fixture();
+    const noHead = { status: 'HELD', head: undefined, reasons: [NOT_CLEAN] } as unknown as Row;
+    const { drop, wait } = buildWith(fx, () => [noHead]);
+    expect(drop).toMatchObject({ number: 1, reason: 'NOT_READY' });
+    expect(drop!.detail).toContain(`NOT_CLEAN: ${NOT_CLEAN.detail}`);
+    expect(wait).not.toHaveBeenCalled();
+  });
+
+  it('#7215: a row with no head AFTER a re-read is HEAD_MOVED, and the line says it was after the wait', () => {
+    const fx = fixture();
+    const noHead = { status: 'HELD', head: undefined, reasons: [NOT_CLEAN] } as unknown as Row;
+    const { drop } = buildWith(fx, (f) => [held(f.heads[1], UNKNOWN), noHead]);
+    expect(drop).toMatchObject({ number: 1, reason: 'HEAD_MOVED' });
+    expect(drop!.detail).toContain('after the wait');
+    expect(drop!.detail).toContain('after 1 re-read, first read MERGEABILITY_UNKNOWN');
   });
 
   it('the rest of the batch continues after a drop', () => {
@@ -311,7 +330,7 @@ describe('#7215 the re-read path through the real `list`', () => {
     const wait = vi.fn();
     const out = train.build(realListRun(fx, ['unknown', 'dirty'], () => fx.heads[1]), options(fx, wait));
     expect(out.dropped).toEqual([expect.objectContaining({ number: 1, reason: 'NOT_READY', detail: expect.stringContaining('CONFLICTING') })]);
-    expect(out.dropped[0].detail).toContain('after 1 re-read (first read: MERGEABILITY_UNKNOWN)');
+    expect(out.dropped[0].detail).toContain('after 1 re-read, first read MERGEABILITY_UNKNOWN');
   });
 
   it('a head that already moved on the first read: dropped HEAD_MOVED, not NOT_READY, and never waited for', () => {
