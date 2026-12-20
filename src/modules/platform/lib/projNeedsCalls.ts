@@ -1,0 +1,20 @@
+/**
+ * What `platform`'s `createApp` and worker view ask of `proj`, through `platform`'s slots `projectZero` and `modelGroups`
+ * (`../needs.ts`, "Two slots of `proj`"; hadron-server#6882, slice 18 of #6153).
+ *
+ * As in `needsCalls.ts`: each call has the name and the arguments of the function that answers it, so its callers call
+ * it exactly as they called `proj`'s function before the slot. The caller's client or transaction is handed on as it
+ * is. A call asks its slot each time; nothing is kept between calls. `matchingModelGroupNames` was synchronous; it
+ * answers with a promise now, because every slot does.
+ */
+import { platformNeeds } from '../needs.js';
+import type { ModelGroupsNeed, ProjectZeroNeed } from '../needs.js';
+
+export const ensureProjectZero: ProjectZeroNeed['ensureProjectZero'] = async (tx, appId, owner) =>
+  (await platformNeeds.use('projectZero')()).ensureProjectZero(tx, appId, owner);
+
+export const effectiveModelGroups: ModelGroupsNeed['effectiveModelGroups'] = async (db, appId, agentId) =>
+  (await platformNeeds.use('modelGroups')()).effectiveModelGroups(db, appId, agentId);
+
+export const matchingModelGroupNames = async (...args: Parameters<ModelGroupsNeed['matchingModelGroupNames']>): Promise<string[]> =>
+  (await platformNeeds.use('modelGroups')()).matchingModelGroupNames(...args);

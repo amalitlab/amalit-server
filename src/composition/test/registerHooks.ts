@@ -408,6 +408,16 @@ platformNeeds.provide('hostKeys', 'team', async () => {
   return Object.freeze({ keyEverHeldHostOperate: m.keyEverHeldHostOperate, recordHostKeyUseApart: m.recordHostKeyUseApart, recordedKeyCall: m.recordedKeyCall });
 });
 
+// `platform`'s two slots of `proj` (`platform/needs.ts`, "Two slots of `proj`"), the same way: `proj`'s own functions.
+platformNeeds.provide('projectZero', 'proj', async () => {
+  const m = await import('../../modules/proj/lib/agentTasks/projectZero.js');
+  return Object.freeze({ ensureProjectZero: m.ensureProjectZero });
+});
+platformNeeds.provide('modelGroups', 'proj', async () => {
+  const m = await import('../../modules/proj/lib/agentTasks/modelGroups.js');
+  return Object.freeze({ effectiveModelGroups: m.effectiveModelGroups, matchingModelGroupNames: m.matchingModelGroupNames });
+});
+
 // `proj`'s two slots (`proj/needs.ts`, hadron-server#6887), the same way: `team`'s steps of the matcher tick and the
 // stall tick, its own functions, loaded on the call, so a test that mocks one of `team`'s files gets its mock.
 projNeeds.provide('matcherTickSteps', 'team', async () => {
