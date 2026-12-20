@@ -315,3 +315,42 @@ describe('#6518 blind F1 (Wolfgang, A, comment 7892606920): an uninstalled App, 
   });
 });
 
+describe('#6518 shard 9 (Wolfgang #194186, A): a note is content (#1734, cor:dmo:050:12), so the platform role alone neither reads nor blanks one on a person\'s App', () => {
+  /** The App becomes the member's own (a person's App); the outsider holds only the platform ADMIN role. */
+  async function personsApp(): Promise<{ g: string; second: string; adminKey: string }> {
+    const { g, second } = await grantWithTwoUses();
+    await db.app.update({ where: { id: w.appId }, data: { organizationId: null, ownerUserId: memberId } });
+    await db.user.update({ where: { id: outsiderId }, data: { roles: ['ADMIN'] } });
+    return { g, second, adminKey: outsiderKey };
+  }
+
+  it('P1: the platform admin lists the grant (manage) with an empty uses page, and blanking answers as an unknown event, writing nothing', async () => {
+    const { g, second, adminKey } = await personsApp();
+    const listed = await post(adminKey, null, APP_GRANTS, { a: w.appId });
+    expect(listed.errors, JSON.stringify(listed.errors)).toBeUndefined();
+    expect(listed.data.appGrants.items.find((i: any) => i.id === g).uses).toEqual({ total: 0, items: [] });
+    const refused = await post(adminKey, null, BLANK, { e: second });
+    const unknown = await post(adminKey, null, BLANK, { e: generateId() });
+    expect(`${code(refused)}|${refused.errors?.[0]?.message}`).toBe(`${code(unknown)}|${unknown.errors?.[0]?.message}`);
+    expect(code(refused)).toBe('GRANT_NOT_MANAGER');
+    expect((await events(g)).find((e) => e.id === second).detail).toBe(NOTE_2);
+  });
+
+  it('P3: the App\'s own owner reads the notes and blanks one there', async () => {
+    const { g, second } = await personsApp();
+    const listed = await post(memberKey, null, APP_GRANTS, { a: w.appId });
+    expect(listed.data.appGrants.items.find((i: any) => i.id === g).uses.total).toBe(2);
+    const r = await post(memberKey, null, BLANK, { e: second });
+    expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
+    expect(r.data.blankGrantUseNote.uses.total).toBe(2);
+    expect((await events(g)).find((e) => e.id === second)).toMatchObject({ detail: null, detail_blanked_by_user_id: memberId });
+  });
+
+  it('P4: on an organization\'s App the platform role gives content (#7044), so the platform admin reads and blanks', async () => {
+    const { g, second } = await grantWithTwoUses();
+    await db.user.update({ where: { id: outsiderId }, data: { roles: ['ADMIN'] } });
+    expect((await post(outsiderKey, null, APP_GRANTS, { a: w.appId })).data.appGrants.items.find((i: any) => i.id === g).uses.total).toBe(2);
+    expect((await post(outsiderKey, null, BLANK, { e: second })).errors).toBeUndefined();
+  });
+});
+

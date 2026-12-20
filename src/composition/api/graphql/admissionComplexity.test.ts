@@ -29,6 +29,7 @@ const REVIEWED_PAGED_FIELDS = [
   "AppKey.hostUsesPage", // #5061: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
   "Chat.servedPrompts",
   "CompiledBootPrompt.lintWarnings", // #2048: default 50, cap 100; shared pageLintWarnings.
+  "Grant.uses", // #6518: clampListTake, default 20, cap 200; the common omitted bound 100 is conservative.
   "Memory.appLinksPage", // #5276: clampListTake, default 20, cap 200; the common omitted bound 100 is conservative.
   "Mutation.collectHostOperations",
   "Mutation.planNodeMove", // #3424: limit default100/cap1000; common omitted bound100 matches.
