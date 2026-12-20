@@ -644,7 +644,12 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // an ask for instructions (`isRunnable: true`, or a role in an instruction family: every type but chat-message), the memory-class SYSTEM default, access, deleted rows and
 // comments. `findObjects` applies no node-type default (it is scoped by `objectType`), so it now also returns `system` and `chat-message` objects. The task matcher names no
 // node type. No migration.
-export const HADRON_SERVER_VERSION = '0.108.0';
+// 0.110.0 — ADDITIVE (GraphQL) (#6849, cor:acl:070:01, cor:urn:010:01): `AppSecurityReviewer.urn` and `PiiAccessActor.urn` (a person `hrn:user:<handle>`, a worker
+// `hrn:worker:<root>:<app-slug>:<worker-slug>` built on the slug; null when the account or worker no longer exists, the handle cannot form a URN, the App's URN cannot be
+// composed, or the record is read after the App was deleted or uninstalled; never null because of who reads), and `PiiAccessRecord.reviewers` (a REVIEWERS_CHANGE row's set as
+// `PiiAccessReviewer { id, name, urn, erased }` in the order of `reviewerUserIds`, which stays; the name follows cor:acl:070:01 and is the handle where the reader may not see it;
+// null on every other kind, empty when the new set names nobody). Who may read the record and the reviewers is unchanged. No migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.110.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
