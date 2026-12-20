@@ -322,6 +322,29 @@ describe('#3659 parity: one test drives the read and the recorder', () => {
   });
 });
 
+/** #7000: the statements one call issued that the other did not (a multiset difference), with the counts, for the failure message. */
+function differingStatements(few: string[], many: string[]): string {
+  return `${few.length} vs ${many.length}`;
+}
+
+describe('#7000 the cost case names the statement that differs', () => {
+  it('a statement only the 20-node call issued is named, with both counts', () => {
+    const msg = differingStatements(['SELECT 1', 'SELECT 2'], ['SELECT 1', 'SELECT 2', 'SELECT 3']);
+    expect(msg).toContain('4 nodes issued 2 statements, 20 nodes 3');
+    expect(msg).toContain('+ many only: SELECT 3');
+    expect(msg).not.toContain('few only');
+  });
+  it('a statement only the 4-node call issued is named (the direction of the CI failure: 31 vs 30)', () => {
+    const msg = differingStatements(['SELECT 1', 'SELECT warm', 'SELECT 2'], ['SELECT 1', 'SELECT 2']);
+    expect(msg).toContain('- few only:  SELECT warm');
+    expect(msg).not.toContain('many only');
+  });
+  it('a repeated statement is counted, not collapsed to one', () => {
+    const msg = differingStatements(['SELECT m', 'SELECT m', 'SELECT m'], ['SELECT m', 'SELECT m']);
+    expect(msg.match(/few only:  SELECT m/g)).toHaveLength(1);
+  });
+});
+
 describe('#3659 cost', () => {
   it('j. selecting the field on a list costs the same for 4 nodes as for 20, and each memory keeps its own set', async () => {
     const other = (await db.memory.create({ data: { id: generateId(), organizationId: orgId, urn: 'vt-org:mem2', name: 'mem2', class: 'knowledge', visibility: 'ORGANIZATION' } })).id;
@@ -333,18 +356,19 @@ describe('#3659 cost', () => {
     const second = await make(other, 10);
 
     const counted = new PrismaClient({ log: [{ emit: 'event', level: 'query' }] });
-    let queries = 0;
-    (counted as any).$on('query', () => { queries += 1; });
+    // #7000: keep the SQL text of each call, so a count mismatch names the statement that differs (the count alone cannot).
+    let statements: string[] = [];
+    (counted as any).$on('query', (e: { query: string }) => { statements.push(e.query); });
     const cost = async (nodes: typeof first) => {
       const c = person(leo, { db: counted as never });
-      queries = 0;
+      statements = [];
       const out = await Promise.all(nodes.map((n) => N.validationTasks(n, {}, c)));
-      return { out, queries };
+      return { out, statements, queries: statements.length };
     };
     try {
       const few = await cost([...first.slice(0, 2), ...second.slice(0, 2)]);
       const many = await cost([...first, ...second]);
-      expect(many.queries).toBe(few.queries);
+      expect(many.queries, differingStatements(few.statements, many.statements)).toBe(few.queries);
       expect(many.out.slice(0, 10).every((s) => s.tasks[0].taskId === v)).toBe(true);
       expect(many.out.slice(10).every((s) => s.tasks[0].taskId === w)).toBe(true);
     } finally {
