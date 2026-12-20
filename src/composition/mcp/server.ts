@@ -800,7 +800,7 @@ function emptyNodeLocRefusal(ref: string, field: string) {
  * #1332: a trusted resolver refusal as `[<code>] <message>`, then its public extensions as
  * `key: value` lines (the comment tools' format). Only called for a trusted refusal.
  */
-function codedRefusalText(e: unknown): string {
+export function codedRefusalText(e: unknown): string {
   if (!(e instanceof GraphQLError)) return 'Error: refused';
   const { code, ...rest } = publicErrorExtensions(e.extensions ?? {});
   const extras = Object.entries(rest).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`);

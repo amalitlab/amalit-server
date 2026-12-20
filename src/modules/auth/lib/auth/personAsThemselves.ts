@@ -20,10 +20,25 @@ export interface PersonGateContext {
  * shapes too. Returns the person's user id.
  */
 export async function requirePersonAsThemselves(ctx: PersonGateContext, refuse: () => Error): Promise<string> {
-  if (!ctx.userId || ctx.impersonation || isRunPrincipal(ctx)) throw refuse();
-  if (boundWorkerId() || currentActorAmbiguity() !== null || ctx.sessionBindingRefused) throw refuse();
-  if (ctx.sessionId && await ctx.db.session.findFirst({ where: { id: ctx.sessionId, workerId: { not: null } }, select: { id: true } })) throw refuse();
+  if (!ctx.userId || await notPersonShape(ctx)) throw refuse();
   return ctx.userId;
+}
+
+/** The kinds of caller {@link notPersonShape} names, in the order it judges them (#7269). */
+export type NotPersonShape = 'IMPERSONATION' | 'RUN' | 'WORKER_SESSION';
+
+/**
+ * Which kind of non-person a caller is, or null when it is none of the three kinds: an impersonation, a run principal, a
+ * worker-bound session, judged in that order, so a caller of several kinds has one answer. The worker kinds are the ones
+ * {@link requirePersonAsThemselves} reads (the published actor, an ambiguous MCP actor, a refused session binding, the
+ * session row). It does not read `userId`: a caller with none is the caller of the gate's own refusal.
+ */
+export async function notPersonShape(ctx: PersonGateContext): Promise<NotPersonShape | null> {
+  if (ctx.impersonation) return 'IMPERSONATION';
+  if (isRunPrincipal(ctx)) return 'RUN';
+  if (boundWorkerId() || currentActorAmbiguity() !== null || ctx.sessionBindingRefused) return 'WORKER_SESSION';
+  if (ctx.sessionId && await ctx.db.session.findFirst({ where: { id: ctx.sessionId, workerId: { not: null } }, select: { id: true } })) return 'WORKER_SESSION';
+  return null;
 }
 
 /**

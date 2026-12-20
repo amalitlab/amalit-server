@@ -15,8 +15,8 @@
  * context: the gate then consumes the request and its ceremony in the door's transaction, so the act and the consumption
  * commit together or not at all, after every gate of the door has been judged again.
  *
- * Refused with nothing staged: a caller that is not a person acting as themselves (a worker session, an App key, a run, an
- * impersonation), a person with no registered passkey (PASSKEY_REGISTRATION_REQUIRED; QLG = C), and a person whose every
+ * Refused with nothing staged: a caller that can never confirm (an impersonation, a run, a worker session, an App key: the
+ * coded refusal PASSKEY_CONFIRMATION_UNAVAILABLE with `extensions.reason` of that kind, #7269), a person with no registered passkey (PASSKEY_REGISTRATION_REQUIRED; QLG = C), and a person whose every
  * live passkey is still in its first-passkey window (PASSKEY_COOLING_OFF, with `windowEndsAt`). With either passkey
  * switch off the gate is not there: the three acts behave as before this change (spec check item 8).
  */
@@ -25,7 +25,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import { getProjectBaseUrl } from '../../../../shared/lib/baseUrl.js';
-import { requirePersonAsThemselves, type PersonGateContext } from '../auth/personAsThemselves.js';
+import { notPersonShape, requirePersonAsThemselves, type PersonGateContext } from '../auth/personAsThemselves.js';
 import { signingSurfacePolicy } from '../signing/surface.js';
 import { passkeyRpId } from '../signing/config.js';
 import type { VerifiedAssertion } from '../passkeys/ceremony.js';
@@ -57,6 +57,18 @@ const MESSAGE = 'This act needs your passkey confirmation on the server page.';
 /** The one refusal of a door. A request exists only when `requestId` and `ceremonyUrl` are present. */
 export function confirmationRequired(extra: { requestId: string; ceremonyUrl: string } | Record<string, never> = {}): GraphQLError {
   return new GraphQLError(MESSAGE, { extensions: { code: 'PASSKEY_CONFIRMATION_REQUIRED', ...extra } });
+}
+/** The kinds of caller that can never confirm, in the order they are judged (#7269, QRC = A). CLOSED: clients branch on it. */
+export const CONFIRMATION_UNAVAILABLE_REASONS = ['IMPERSONATION', 'RUN', 'WORKER_SESSION', 'APP_KEY'] as const;
+export type ConfirmationUnavailableReason = (typeof CONFIRMATION_UNAVAILABLE_REASONS)[number];
+/**
+ * #7269: a caller that can never confirm (no ceremony can be run as it) is refused with the kind of caller it is, which it
+ * already knows. The message is fixed and names no reason; nothing is staged.
+ */
+export function confirmationUnavailable(reason: ConfirmationUnavailableReason): GraphQLError {
+  return new GraphQLError('This act needs your passkey confirmation, which this kind of caller cannot give.', {
+    extensions: { code: 'PASSKEY_CONFIRMATION_UNAVAILABLE', reason },
+  });
 }
 /** QLG = C: a person with no registered passkey is refused and must register one first. Nothing is staged. */
 export function passkeyRegistrationRequired(): GraphQLError {
@@ -113,7 +125,8 @@ export class ActConfirmationRefused extends Error { constructor() { super('Confi
  * The gate every door calls in its write transaction, after its own gates and just before its first write.
  * - Off (either switch): null, the door goes on as before.
  * - A completion in the context: consumes it for exactly this act and these terms, or throws; null, the door goes on.
- * - Otherwise: refuses a caller that is not a person as themselves (no request), a person with no live passkey (no
+ * - Otherwise: refuses a caller that can never confirm (UNAVAILABLE with its reason, no request; a caller with no user id keeps
+ *   REQUIRED with none), a person with no live passkey (no
  *   request), or stages a request and RETURNS the refusal for the door to deliver after its commit.
  */
 export async function confirmActOrStage(
@@ -128,7 +141,11 @@ export async function confirmActOrStage(
     await consumeConfirmation(tx, ctx, act, terms, ctx.actConfirmation);
     return null;
   }
-  if (ctx.appKeyId || ctx.appId) throw confirmationRequired();
+  // #7269: the kind of caller that can never confirm, one reason, in the closed set's order. A run of an App carries the
+  // App too, so the App is judged after the person shapes. A caller with no userId and none of the four keeps today's refusal.
+  const shape = await notPersonShape({ ...ctx, db: tx } as unknown as PersonGateContext);
+  if (shape) throw confirmationUnavailable(shape);
+  if (ctx.appKeyId || ctx.appId) throw confirmationUnavailable('APP_KEY');
   const requester = await requirePersonAsThemselves({ ...ctx, db: tx } as unknown as PersonGateContext, () => confirmationRequired());
   // A live passkey is usable unless its first-passkey window is still open: the completion's own test, on the same
   // clock. With none usable, refuse here with nothing staged and say when the earliest window ends (#7225 BLIND P2-1).

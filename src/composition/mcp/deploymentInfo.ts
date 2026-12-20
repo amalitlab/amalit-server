@@ -638,7 +638,15 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // memory, the new nullable `MergeEntitlementOutcome.appId` the App; listed under `App.attachedMemories`' gates). `appId` is null on
 // every other kind. The preview's credential counts, passkey blocker and alarm count now share their predicates with the merge.
 // No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.107.0';
+// 0.108.0 — ANSWER CHANGE (GraphQL and MCP) (#7269, cor:aut:040, QRC = A): at the five passkey-confirmed doors of 0.100.0 (`createUserApiKey`,
+// `deleteUser`, `addOrgMember` and `updateOrgMember` with role OWNER, `createUserInvitation` with memberRole OWNER), a caller that can never
+// confirm (a worker session, App key, run or impersonated session) is no longer refused PASSKEY_CONFIRMATION_REQUIRED with no request: it gets
+// PASSKEY_CONFIRMATION_UNAVAILABLE with `extensions.reason` from the closed set IMPERSONATION, RUN, WORKER_SESSION, APP_KEY (one reason, judged in
+// that order, so a run of an App is RUN). The message is fixed and names no reason. Over MCP the coded refusal text prints `reason: <value>` after
+// the code. A person acting as themselves (REQUIRED with a request), a person with no passkey (REGISTRATION_REQUIRED), the cooling-off answer,
+// a caller with no user id, and both switches off are unchanged. `createUserApiKey` still refuses an impersonated session FORBIDDEN, before the gate.
+// No migration, no SDL shape change (descriptions only).
+export const HADRON_SERVER_VERSION = '0.108.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
