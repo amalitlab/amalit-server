@@ -19,6 +19,15 @@ describe('#6896 a module merges its resolver maps with no field twice', () => {
     expect(() => mergeResolverMaps('specs.Mutation', { retireSpec: 1 }, { retireSpec: 2 })).toThrow(/specs\.Mutation: the field retireSpec/);
   });
 
+  // LOCAL delta F1 on #7476: with Query back to a plain spread every pin above still passed. The manifest merges
+  // both roots with the guard.
+  it('specs\' manifest merges its Query and Mutation maps with the guard, not a spread', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('../../modules/specs/module.ts', import.meta.url), 'utf8');
+    expect(src).toMatch(/Query:\s*mergeResolverMaps\('specs\.Query'/);
+    expect(src).toMatch(/Mutation:\s*mergeResolverMaps\('specs\.Mutation'/);
+  });
+
   it('specs\' manifest loads, so no field repeats among its Query or Mutation maps (the merge would throw)', () => {
     const { Query, Mutation } = moduleManifests.specs.schema;
     expect(Object.keys(Query).length).toBeGreaterThan(0);
@@ -28,6 +37,9 @@ describe('#6896 a module merges its resolver maps with no field twice', () => {
 
 describe('#6896 the cost tables take each module entry once', () => {
   it('carries specs\' entries from its manifest', () => {
+    // BLIND delta N1 on #7476: both sides undefined would pass the comparison, so each entry must be there.
+    expect(FIXED_LIST_SIZE['SpecDocument.entries']).toBeDefined();
+    expect(FIXED_FIELD_COST['Query.specDocument']).toBeDefined();
     expect(FIXED_LIST_SIZE['SpecDocument.entries']).toBe(moduleManifests.specs.admission.fixedListSize['SpecDocument.entries']);
     expect(FIXED_FIELD_COST['Query.specDocument']).toBe(moduleManifests.specs.admission.fixedFieldCost['Query.specDocument']);
   });
