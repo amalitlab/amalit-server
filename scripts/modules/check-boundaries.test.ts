@@ -526,6 +526,7 @@ describe('#6866 the check counts table access across modules', () => {
       writes: ['AgentTask', 'Node', 'User'],
       rawSql: false,
     });
+    expect(of('(db.node as any).update({}); (db.user satisfies object).create({}); (<any>db.app).findMany({});')).toEqual({ reads: [], writes: ['Node', 'User'], rawSql: false });
     expect(of("db['node'].update({}); db['user']!.create({});")).toEqual({ reads: [], writes: [], rawSql: false });
   });
 
@@ -580,7 +581,7 @@ describe('#6866 the check counts table access across modules', () => {
       expect(run(root, '--rebuild').status).toBe(0);
       const r = run(root);
       expect(r.stdout).toContain('Totals: import 0, test-import 0, test-mock 0.');
-      expect(r.stdout).toContain('Table access: table-read-up 1, table-write 1. Raw SQL ($queryRaw, $executeRaw and their Unsafe forms) is not parsed and not counted: 2 source files call it.');
+      expect(r.stdout).toContain('Table access: table-read-up 1, table-write 1. Raw SQL ($queryRaw, $executeRaw, their Unsafe forms and $queryRawTyped) is not parsed and not counted: 2 source files call it.');
       expect(JSON.parse(run(root, '--json').stdout)).toMatchObject({ ok: true, totals: { import: 0, 'table-read-up': 1, 'table-write': 1 }, rawSqlFileCount: 2 });
       expect(JSON.parse(run(root, '--json').stdout)).not.toHaveProperty('rawSqlFiles');
     } finally {

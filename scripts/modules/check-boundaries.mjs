@@ -41,7 +41,7 @@
 // related table reached inside one call (`include`, `select`, a nested write), and access through a helper another
 // folder exports. Any receiver counts, so an object that is not the client but has a property named like a model
 // and a method named like a client method is counted too. A tree with no `prisma/schema.prisma` has no table kinds.
-// With a schema, a model with no row in the owners list, or with an owner that is no folder, stops the check (exit
+// With a schema, a model with no row in the owners list, with an owner that is no folder, or listed twice, stops the check (exit
 // 2): its access could not be judged.
 //
 // An import count is of imported FILES, not of import statements, and a table count is of distinct MODELS, not of
@@ -148,8 +148,9 @@ export const mocksOf = (text) => tiesOf(text).mocks;
 const READS = new Set(READ_METHODS);
 const WRITES = new Set(WRITE_METHODS);
 const RAW_SQL = new Set(['$queryRaw', '$queryRawUnsafe', '$queryRawTyped', '$executeRaw', '$executeRawUnsafe']);
-/** `(db.node)` and `db.node!` name the same model access as `db.node`. */
-const unwrapped = (node) => (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) ? unwrapped(node.expression) : node);
+/** `(db.node)`, `db.node!`, `db.node as T` and `db.node satisfies T` name the same model access as `db.node`. */
+const unwrapped = (node) =>
+  ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node) ? unwrapped(node.expression) : node;
 
 /**
  * `{ reads, writes, rawSql }` for a source text: the models it reads and the models it writes through a Prisma
@@ -418,7 +419,7 @@ function renderText({ rises, falls }, why, totals, rawSqlFiles, testComposition)
   if (rawSqlFiles) {
     const n = rawSqlFiles.length;
     out.push(
-      `Table access: ${TABLE_KINDS.map((k) => `${k} ${totals[k]}`).join(', ')}. Raw SQL ($queryRaw, $executeRaw and their Unsafe forms) is not parsed and not counted: ${n} source file${n === 1 ? ' calls' : 's call'} it.`,
+      `Table access: ${TABLE_KINDS.map((k) => `${k} ${totals[k]}`).join(', ')}. Raw SQL ($queryRaw, $executeRaw, their Unsafe forms and $queryRawTyped) is not parsed and not counted: ${n} source file${n === 1 ? ' calls' : 's call'} it.`,
     );
   }
   const split = (per) => Object.entries(per).map(([f, c]) => `${f} ${c}`).join(', ');
