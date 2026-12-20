@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error untyped ESM script
-import { DEFAULT_REPO, ownerNames, pullRequestUrls } from './merge-train-repo.mjs';
+import { DEFAULT_REPO, dedupeTasksById, ownerNames, pullRequestUrls } from './merge-train-repo.mjs';
 // @ts-expect-error untyped ESM script
 import { rejectInvalidTasks } from './merge-train-operator-reject-invalid-tasks.mjs';
 // @ts-expect-error untyped ESM script
@@ -37,7 +37,7 @@ describe('hadron-internal#147 merge-train repository names', () => {
       calls.push([cmd, ...args]);
       if (cmd === 'hadron' && args[2] === 'mine') return JSON.stringify({ tasks: [{ handle: 'AT0.1.9.1', status: 'PENDING', title: 'Merge hadron-server#7' }] });
       if (cmd === 'gh') return JSON.stringify({ state: 'open', head: 'a'.repeat(40) });
-      if (cmd === 'hadron' && args[2] === 'list') return JSON.stringify({ tasks: args.includes(OLD) ? [{ handle: 'AT0.1' }] : [] });
+      if (cmd === 'hadron' && args[2] === 'list') return JSON.stringify({ tasks: args.includes(OLD) ? [{ id: 'id-1', handle: 'AT0.1' }] : [] });
       if (cmd === 'hadron' && args[2] === 'readiness') return JSON.stringify({ ready: true, slots: [] });
       throw new Error(`unexpected ${cmd} ${args.join(' ')}`);
     };
@@ -45,5 +45,17 @@ describe('hadron-internal#147 merge-train repository names', () => {
     rejectInvalidTasks(run, { operator: 'Maren', log: (l: string) => lines.push(l) });
     expect(calls.some((c) => c.includes('readiness') && c.includes('AT0.1'))).toBe(true);
     expect(lines.join('\n')).not.toMatch(/no build task found/);
+  });
+});
+
+describe('#7273: dedupeTasksById', () => {
+  it('a task read under both owner names is one row; distinct tasks stay, in first-seen order', () => {
+    const a = { id: 'a', handle: 'AT0.1' }; const b = { id: 'b', handle: 'AT0.2' };
+    expect(dedupeTasksById([a, b, { ...a }])).toEqual([a, b]);
+  });
+
+  it('a row without an id is refused, never merged with another keyless row', () => {
+    expect(() => dedupeTasksById([{ handle: 'AT0.1' }, { handle: 'AT0.2' }])).toThrow(/without an id/);
+    expect(() => dedupeTasksById([{ id: '', handle: 'AT0.1' }])).toThrow(/without an id/);
   });
 });

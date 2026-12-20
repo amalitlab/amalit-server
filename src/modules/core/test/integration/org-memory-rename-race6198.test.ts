@@ -88,7 +88,7 @@ describe('#6198 memory and organization renames', () => {
   /** A refused promotion writes nothing: the row is still the anonymous scratch memory. */
   async function expectStillAnonymous(id: string) {
     const row = await db.memory.findUniqueOrThrow({ where: { id } });
-    expect(row).toMatchObject({ userId: null, class: 'app', isEncrypted: false, urn: `${NEW}:anonymous` });
+    expect(row).toMatchObject({ userId: null, createdBy: null, class: 'app', isEncrypted: false, urn: `${NEW}:anonymous` });
     expect(row.anonymousExpiresAt).not.toBeNull();
   }
   /** The retry must run unpaused. */

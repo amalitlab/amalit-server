@@ -151,6 +151,26 @@ describe('#7098 HADRON_LOG_DETAIL', () => {
     expect(() => readLogDetail()).toThrow(/HADRON_LOG_DETAIL/);
   });
 
+  it('a process that never booted says once that its value is malformed, without echoing it (#7304)', () => {
+    const lines = capture();
+    vi.stubEnv('HADRON_LOG_DETAIL', 'detail99x');
+    undo.push(() => vi.unstubAllEnvs());
+    undo.push(setLogDetailForTest(null));
+    expect(statementLinesOn()).toBe(false);
+    expect(statementLinesOn()).toBe(false);
+    expect(lines).toEqual([expect.objectContaining({ level: 'warn', event: 'log.detail_invalid' })]);
+    expect(JSON.stringify(lines)).not.toContain('detail99x');
+  });
+
+  it('a logger that throws on that warning does not fail the caller (#7304)', () => {
+    vi.stubEnv('HADRON_LOG_DETAIL', 'detail99x');
+    undo.push(() => vi.unstubAllEnvs());
+    undo.push(setLogDetailForTest(null));
+    const sink = throwingSink();
+    expect(statementLinesOn()).toBe(false);
+    expect(sink.threw).toBe(1);
+  });
+
   it('writing a db.op line never throws, whatever the logger does (#7184, security P3-1, mutant J4)', () => {
     const sink = throwingSink();
     expect(() => writeDbOpLine('Worker', 'findMany', 1, 2, false)).not.toThrow();
@@ -233,9 +253,11 @@ describe('#7098 the process.minute line', () => {
     undo.push(() => line.stop());
     burnCpu(40);
     const sink = throwingSink();
+    // #7304: taken before the failing flush, which takes its baseline when it starts, so however long the failure takes,
+    // the next interval is no longer than the time since this anchor.
+    const failedAt = performance.now();
     line.flush();
     expect(sink.threw).toBe(1);
-    const failedAt = performance.now();
     undo.pop()!();
     const lines = capture();
     line.flush();
@@ -244,6 +266,15 @@ describe('#7098 the process.minute line', () => {
     // The lost line's interval (40 ms of CPU and more) is not carried into this one.
     expect(lines[0].interval_ms as number).toBeLessThanOrEqual(Math.ceil(sinceFailed));
     expect((lines[0].cpu_user_ms as number) + (lines[0].cpu_system_ms as number)).toBeLessThan(40);
+  });
+
+  it('stopping the process line writes the time since the last line first (#7304)', () => {
+    const lines = capture();
+    startProcessMinuteLine({ intervalMs: 3_600_000 });
+    undo.push(() => processLine.stopProcessMinuteLine());
+    processLine.stopProcessMinuteLine();
+    processLine.stopProcessMinuteLine(); // nothing runs: no second line
+    expect(lines.map((l) => l.event)).toEqual(['process.minute']);
   });
 
   it('starts once: a second start hands back the running line, and a stop lets the next start begin anew (#7184, Blind F8)', () => {

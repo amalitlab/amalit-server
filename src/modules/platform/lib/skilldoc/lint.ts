@@ -25,7 +25,7 @@
  * predates all three.)
  *
  * Ported from `internal/skilldoc`'s `Lint` / `LintCollisions`. The message text
- * is part of the port: an operator reading `hadron skill lint` and a portal
+ * is part of the port: an operator reading `amalit skill lint` and a portal
  * reading this surface must be told the same thing about the same node, and a
  * reworded rule is a silent divergence between two clients of one corpus.
  *
@@ -221,7 +221,7 @@ export function lintNode(node: SkillNode, host: string = HOST_CLAUDE_SKILL): Fin
     add(
       'skill-not-runnable',
       'error',
-      'node declares a skill but isRunnable is not true — a skill is a runnable task; set it (`hadron node update <urn> --runnable`) or drop the declaration',
+      'node declares a skill but isRunnable is not true — a skill is a runnable task; set it (`amalit node update <urn> --runnable`) or drop the declaration',
     );
   }
 

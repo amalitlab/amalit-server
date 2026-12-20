@@ -139,6 +139,11 @@ export function writeNodeFile(localPath: string, node: NodeForGit, memoryUrn?: s
     role: node.role,
     isRunnable: node.isRunnable,
     isPlaceholder: node.isPlaceholder,
+    // The verified authoring claim crosses the mirror on both export paths (cor:int:020:01);
+    // without it a governed node's later repository edit is refused as unattested.
+    authorshipKind: node.authorshipKind,
+    authoredByTask: node.authoredByTask,
+    authoredByRevision: node.authoredByRevision,
   }, node.outgoingEdges);
   preserveUnmanagedFrontmatter(frontmatter, mdPath);
 

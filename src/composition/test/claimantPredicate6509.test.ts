@@ -154,11 +154,11 @@ beforeEach(async () => {
   await nodeCase('branch-sibling-prefix', 'unavailable', (x) => activeGrant({ memory: x.id, branch: 'docs' }).then(() => undefined), false, { target: 'docs2' });
   // A moved node with ONE claimant is not ambiguous: it is read through, or concealed, by the single read's own gate.
   await nodeCase('moved-whole', 'read', (x) => activeGrant({ memory: x.id }).then(() => undefined), false, { single: true });
-  // Read ADMISSION by a branch is not uniform and is not what #6509 decides: GraphQL node(ref:) and MCP hadron_get_nodes serve a
-  // moved node inside the branch; MCP hadron_get_node (old address in an unreadable memory) and GraphQL nodeBatch (not a branch
-  // surface, #5412) answer as a miss. Pinned as they are today; reported, not changed here.
+  // Read ADMISSION by a branch is not uniform and is not what #6509 decides: GraphQL node(ref:), GraphQL nodeBatch (#7037) and MCP
+  // hadron_get_nodes serve a moved node inside the branch; MCP hadron_get_node (old address in an unreadable memory) answers as a miss.
+  // Pinned as it is today; reported, not changed here.
   await nodeCase('moved-branch-inside', 'read', (x) => activeGrant({ memory: x.id, branch: 'docs' }).then(() => undefined), false,
-    { single: true, except: { mcpNode: 'unavailable', gqlBatch: 'unavailable' } });
+    { single: true, except: { mcpNode: 'unavailable' } });
   await nodeCase('moved-branch-outside', 'unavailable', (x) => activeGrant({ memory: x.id, branch: 'other' }).then(() => undefined), false, { single: true });
 });
 
@@ -230,5 +230,59 @@ describe('#6509: one claimant predicate on every door', () => {
     const judged = keyCtx();
     await Q.nodeBatch({}, { refs: [scenarios.get('memory unreadable')!.addr] }, judged);
     expect(judged.branchScopeCache).toBeDefined();
+  });
+});
+
+/**
+ * #7302: the off-shape-is-error rule of `outcomeOf` / `missShape`, pinned on synthetic texts (no door is asked). A text that is
+ * not a door's own miss shape must classify as `error`, never `unavailable`; otherwise a fault would pass for a concealment.
+ * Mutants each case kills (all three were applied by hand and shown red):
+ *   M1 the fallthrough at the end of `outcomeOf` answers `unavailable` instead of `error`: the four per-door cases turn red;
+ *   M2 `missShape` accepts anything for mcpBatch or gqlNode: the MCP tool-error and GraphQL error-with-miss cases of those doors;
+ *   M3 the `!text.includes('"errors"')` exclusion dropped from gqlBatch's `missShape`: the direct `missShape` case.
+ */
+describe('#7302: an off-shape text classifies as error on every door', () => {
+  const REF = 'hrn:node:off6509:shape:docs';
+  const mcpMiss = JSON.stringify(`Unavailable (denied or not found):\n  - ${REF}`);
+  const gqlBatchMiss = `"data":{"nodeBatch":{"nodes":[],"unavailable":[${JSON.stringify(REF)}]}}`;
+  /** One synthetic MCP tool-error text and one GraphQL error-with-miss text per door. */
+  const offShape: Record<Door, Record<string, string>> = {
+    mcpBatch: {
+      'MCP tool-error text': JSON.stringify('Error: hadron_get_nodes failed: internal fault'),
+      'GraphQL error-with-miss text': `{${gqlBatchMiss},"errors":[{"message":"boom"}]}`,
+    },
+    mcpNode: {
+      'MCP tool-error text': JSON.stringify('Error: hadron_get_node failed: internal fault'),
+      'GraphQL error-with-miss text': `{"data":{"node":null},"errors":[{"message":"boom"}]}`,
+    },
+    gqlBatch: {
+      'MCP tool-error text': JSON.stringify('Error: nodeBatch failed: internal fault'),
+      'GraphQL error-with-miss text': `{${gqlBatchMiss},"errors":[{"message":"boom"}]}`,
+    },
+    gqlNode: {
+      'MCP tool-error text': JSON.stringify('Error: node failed: internal fault'),
+      'GraphQL error-with-miss text': `{"data":{"node":null},"errors":[{"message":"boom"}]}`,
+    },
+  };
+
+  for (const door of DOORS) {
+    it(`${door}: MCP tool-error and GraphQL error-with-miss texts are error, not unavailable`, () => {
+      for (const [label, text] of Object.entries(offShape[door])) {
+        expect(outcomeOf(door, REF, text), `${door}: ${label}`).toBe('error');
+      }
+    });
+  }
+
+  it('control: each door\'s own miss shape is still unavailable, so the error pins are not vacuous', () => {
+    expect(outcomeOf('mcpBatch', REF, mcpMiss)).toBe('unavailable');
+    expect(outcomeOf('gqlBatch', REF, `{${gqlBatchMiss}}`)).toBe('unavailable');
+    expect(outcomeOf('gqlNode', REF, '{"data":{"node":null}}')).toBe('unavailable');
+    expect(outcomeOf('mcpNode', REF, JSON.stringify('Memory not found.'))).toBe('unavailable');
+  });
+
+  it('missShape alone refuses an error-bearing or marker-bearing miss on the batch doors (the exclusions are not leaned on from outcomeOf)', () => {
+    expect(missShape('gqlBatch', REF, `{${gqlBatchMiss},"errors":[{"message":"boom"}]}`)).toBe(false);
+    expect(missShape('gqlBatch', REF, `{${gqlBatchMiss},"x":"marker6509"}`)).toBe(false);
+    expect(missShape('mcpBatch', REF, `${mcpMiss} marker6509`)).toBe(false);
   });
 });

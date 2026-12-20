@@ -14,12 +14,12 @@ beforeEach(() => cleanDb(db));
 
 it('lists a membership collision on a readable group memory and not on a readable memory of another class', async () => {
   const n = generateId().slice(-8);
-  const person = async (h: string, roles: string[] = ['READER']) => (await db.user.create({ data: { handle: `${h}-${n}`, roles: roles as never } })).id;
+  const person = async (h: string, roles: Array<'ADMIN' | 'READER'> = ['READER']) => (await db.user.create({ data: { handle: `${h}-${n}`, roles } })).id;
   const [admin, source, target] = [await person('c6915-admin', ['ADMIN']), await person('c6915-source'), await person('c6915-target')];
   const org = await db.organization.create({ data: { name: 'C6915', urn: `c6915-${n}.example` } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: admin, role: 'OWNER' } });
   const group = await db.memory.create({ data: { name: 'group', urn: `${org.urn}:group`, class: 'group', organizationId: org.id } });
-  const knowledge = await db.memory.create({ data: { name: 'k', urn: `${org.urn}:k`, class: 'knowledge', visibility: 'ORGANIZATION', organizationId: org.id } as never });
+  const knowledge = await db.memory.create({ data: { name: 'k', urn: `${org.urn}:k`, class: 'knowledge', visibility: 'ORGANIZATION', organizationId: org.id } });
   for (const memoryId of [group.id, knowledge.id]) await db.memoryMember.createMany({ data: [
     { memoryId, userId: source, role: 'reader' }, { memoryId, userId: target, role: 'writer' },
   ] });

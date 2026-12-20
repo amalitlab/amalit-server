@@ -64,8 +64,8 @@ import { isServerLocalPath } from './server-local-path.js';
 import { SIGNIN_PROMPT_EMAIL_FALLBACK, SIGNIN_PROMPT_TEMPLATE } from './signin-prompt.template.js';
 import {
   DEFAULT_SIGN_IN_ORDER,
-  SIGN_IN_PROVIDER_LABELS,
   defaultLoginProvider,
+  signInProviderLabel,
   isSignInProviderConfigured,
 } from './signInProviders.js';
 import { redirectAnchor } from './redirectAnchor.js';
@@ -607,7 +607,7 @@ if (!CONSENT_TEMPLATE.includes(CONSENT_RETURNS_TO_LINE)) throw new Error('consen
 const LOOPBACK_CONSENT_TEMPLATE = CONSENT_TEMPLATE.replace(
   CONSENT_RETURNS_TO_LINE,
   `${CONSENT_RETURNS_TO_LINE}
-    <p class="hint" id="loopback-guidance">This address is on the computer the application runs on. If the next page says the site can’t be reached, the application is on another computer: copy the full address from this browser’s address bar and paste it into the application if it asks for one. For the Hadron CLI, run <code>hadron auth login --no-browser</code> there instead; it shows a code to type in.</p>`,
+    <p class="hint" id="loopback-guidance">This address is on the computer the application runs on. If the next page says the site can’t be reached, the application is on another computer: copy the full address from this browser’s address bar and paste it into the application if it asks for one. For the Hadron CLI, run <code>amalit auth login --no-browser</code> there instead; it shows a code to type in.</p>`,
 );
 
 /**
@@ -1096,7 +1096,7 @@ function buildHandleAuthorizeGet(
           const providerLinks = DEFAULT_SIGN_IN_ORDER
             // #7190: the shared check, the one /capabilities reports.
             .filter((id) => id !== loginProvider && isSignInProviderConfigured(id))
-            .map((id) => `<a class="button" href="${escapeHtml(`/auth/${id}?return_to=${returnTo}`)}">Continue with ${SIGN_IN_PROVIDER_LABELS[id]}</a>`)
+            .map((id) => `<a class="button" href="${escapeHtml(`/auth/${id}?return_to=${returnTo}`)}">Continue with ${signInProviderLabel(id)}</a>`)
             .join('\n    ');
           // #7191: with no provider configured, the default and so the main
           // button is email, and the "Use email instead" line is left out.
@@ -1104,12 +1104,15 @@ function buildHandleAuthorizeGet(
           res.type('html').send(
             renderTemplate(
               SIGNIN_PROMPT_TEMPLATE
+                // Function replacements (#7201): a `$` in either fragment is never read as a replacement pattern.
                 .replace('{{providerLinks}}', () => providerLinks)
-                .replace('{{emailFallback}}', isEmail ? '' : SIGNIN_PROMPT_EMAIL_FALLBACK),
+                .replace('{{emailFallback}}', () => (isEmail ? '' : SIGNIN_PROMPT_EMAIL_FALLBACK)),
               {
                 clientName,
                 redirectAnchor: redirectAnchor(redirectUri),
-                signInLabel: isEmail ? 'email' : SIGN_IN_PROVIDER_LABELS[loginProvider as keyof typeof SIGN_IN_PROVIDER_LABELS],
+                // `loginProvider` passed the LOGIN_PROVIDERS allow-list above, so the label lookup throws only for a
+                // provider added there without a label (#7201): a loud failure, never "Continue with undefined".
+                signInLabel: isEmail ? 'email' : signInProviderLabel(loginProvider),
                 signInUrl: isEmail ? emailUrl : `/auth/${loginProvider}?return_to=${returnTo}`,
                 emailUrl,
               },

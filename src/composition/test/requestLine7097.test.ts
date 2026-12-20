@@ -73,6 +73,13 @@ const parsed = () => lines.map((line) => JSON.parse(line) as Record<string, unkn
 const requestLines = (requestId: string | null) => parsed().filter((l) => l.event === 'request' && l.requestId === requestId);
 /** The lines are written when the response closes, just after the client has read it. */
 const linesOf = async (requestId: string | null, count: number) => {
+  // #7324: "no line" cannot be waited for. Send a request that does write one and wait for that line first: the
+  // earlier response closed before this request was sent, so a line it owed is written by then.
+  if (count === 0) {
+    expect(requestId).toBeTruthy();
+    const next = await graphql({ query: '{ __typename }' }, userKey);
+    await vi.waitFor(() => expect(requestLines(next.requestId)).toHaveLength(1));
+  }
   await vi.waitFor(() => expect(requestLines(requestId)).toHaveLength(count));
   // Nothing more arrives for the request.
   await new Promise((resolve) => setTimeout(resolve, 50));
@@ -324,6 +331,14 @@ describe('#7162 which paths open a request scope, and which get the large-body l
   it('a path that is no mount keeps the 100 kB limit', async () => {
     const res = await fetch(`${baseUrl}/graphqlx`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pad: 'x'.repeat(150_000) }) });
     expect(res.status).toBe(413);
+  });
+});
+
+describe('#7324 a second superseded session for one user', () => {
+  it('is built beside the first', async () => {
+    const first = await supersededSession(userId);
+    const second = await supersededSession(userId);
+    expect(second).not.toBe(first);
   });
 });
 
