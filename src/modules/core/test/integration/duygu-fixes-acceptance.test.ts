@@ -85,7 +85,7 @@ beforeAll(async () => {
 
   const mint = async (userId: string, label: string, oauthScopes: OAuthScope[]) =>
     (await mintUserApiKey(db, { userId, label, createdBy: userId, issuedVia: 'test', oauthScopes })).rawKey;
-  // `account` is what `hadron auth login` mints since v0.15.0; unscoped is a
+  // `account` is what `amalit auth login` mints since v0.15.0; unscoped is a
   // pre-OAuth `hdr_user_*` key. Both must behave identically here.
   key.ownerAccount = await mint(owner.id, 'owner-account', ['account']);
   key.ownerUnscoped = await mint(owner.id, 'owner-unscoped', []);
@@ -304,7 +304,7 @@ describe('#1301/#1305 — a governed refusal names a route, and that route works
     expect(e.extensions).toMatchObject({ code: 'ROLE_GOVERNED', kind: 'spec', door: 'updateSpecNode', mcpDoor: null, merge: 'data' });
     expect(e.message).toContain('no door merges');
     expect(e.message).toContain('including the keys it already has');
-    expect(e.message).toContain("`hadron node update <ref> --data '<object>'`");
+    expect(e.message).toContain("`amalit node update <ref> --data '<object>'`");
     expect(e.message).not.toContain('MCP');
   });
 

@@ -71,7 +71,7 @@ export interface AuthContext {
    * for keying that client's stored MCP selection (`selectionClientKey`); it is never an authorization input.
    *
    * Absent for a portal or legacy key, a JWT, an App key, and a key MINTED BY an OAuth-issued key. That last one
-   * inherits `issuedVia`, but it is handed to some other client (`hadron auth token create` for an agent's MCP
+   * inherits `issuedVia`, but it is handed to some other client (`amalit auth token create` for an agent's MCP
    * config), and several such keys would otherwise share one OAuth client's selection and the per-user record:
    * agents on API keys following one record, which ruling 7 (Holger, 2026-11-20) kept them out of.
    */

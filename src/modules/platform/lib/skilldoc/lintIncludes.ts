@@ -1,6 +1,6 @@
 /**
  * #2048 S11d, cor:dmo:150:03 (R9): an exported node whose include tags cannot be read by the exporter ships the
- * broken-include notice in its body, and `hadron skill lint` warns about it. This rule is server-only: it judges the
+ * broken-include notice in its body, and `amalit skill lint` warns about it. This rule is server-only: it judges the
  * RESOLVED body, which the pure per-node rules in `lint.ts` (a port with Go parity fixtures) never see, so it
  * lives beside them rather than inside `lintNode`.
  *

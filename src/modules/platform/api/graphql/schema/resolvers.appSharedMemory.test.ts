@@ -7,7 +7,7 @@
  * chat post, so a freshly installed App's only memory was the Agent's system
  * memory — read-only from every App that runs it (cor:dmo:050:03). The App had
  * no writable memory at all, which is what badged a correctly-built team App
- * "read-only" in the portal and made `hadron team init -m <memory>` unrunnable
+ * "read-only" in the portal and made `amalit team init -m <memory>` unrunnable
  * (the memory it needs did not exist yet).
  */
 import { describe, it, expect, beforeEach } from 'vitest';

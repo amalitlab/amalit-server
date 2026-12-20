@@ -89,7 +89,7 @@ export interface GovernedKindEntry {
    * it can actually go (#1301): the GraphQL mutation above is not an MCP tool.
    */
   mcpDoors: { create: string; update: string } | null;
-  /** Extra CLI guidance for this kind, beyond `hadron node create|update`. */
+  /** Extra CLI guidance for this kind, beyond `amalit node create|update`. */
   cliNote?: string;
   /**
    * #1641 — the kind is written only by its own purpose-built OPERATIONS, one
@@ -174,7 +174,7 @@ export const GOVERNED_KINDS: readonly GovernedKindEntry[] = [
     doors: { create: 'createSpecNode', update: 'updateSpecNode' },
     // By design (#1201): an agent's node surface cannot author platform law.
     mcpDoors: null,
-    cliNote: '`hadron spec new` and `hadron spec edit` are the spec commands',
+    cliNote: '`amalit spec new` and `amalit spec edit` are the spec commands',
   },
   {
     // #1641 — a human question (`question`) and its log (`question.log`), one
@@ -527,10 +527,10 @@ export class RoleGovernedError extends GraphQLError {
         : 'The generic node surface does not reach it.';
     // #1301: name a route on EVERY surface the refusal can reach, because the
     // GraphQL mutation alone is a door most readers cannot open. A CLI user is
-    // routed by `hadron node create|update` without asking; an agent needs the
+    // routed by `amalit node create|update` without asking; an agent needs the
     // MCP tool, or to be told plainly that there is none.
     const kindWord = entry.kind === 'task' ? 'runnable' : entry.kind;
-    const cli = `From the CLI, \`hadron node ${op}\` routes to it by itself${entry.cliNote ? `; ${entry.cliNote}` : ''}.`;
+    const cli = `From the CLI, \`amalit node ${op}\` routes to it by itself${entry.cliNote ? `; ${entry.cliNote}` : ''}.`;
     const mcp = mcpDoor
       ? `Over MCP, use ${mcpDoor}.`
       : `No MCP tool writes a ${kindWord} node.`;
@@ -540,7 +540,7 @@ export class RoleGovernedError extends GraphQLError {
     // refused write. Not for a multi-kind node (every door fails on the other
     // kind), not outside a node write, and not for a CREATE that un-governs a
     // node it resurrects: the MCP create doors force the signal back ON, and
-    // `hadron node create` routes by the input, which here names no kind
+    // `amalit node create` routes by the input, which here names no kind
     // (@codex, PR #1305). Where false, no route is offered in the prose OR in
     // `extensions.mcpDoor`: a client routing from extensions must not be sent
     // where the message declined to send a reader.
@@ -565,7 +565,7 @@ export class RoleGovernedError extends GraphQLError {
         : routable && merge
           ? // A merge cannot be redirected to the door as-is: the door REPLACES.
             `This ${merge} MERGE edits ${subject}, and no door merges: ${door} REPLACES ${merge} instead, so send the whole object, including the keys it already has. ` +
-            `From the CLI, \`hadron node update <ref> --${merge} '<object>'\` routes to ${door} by itself.` +
+            `From the CLI, \`amalit node update <ref> --${merge} '<object>'\` routes to ${door} by itself.` +
             // An MCP merge arrives by delegation (Context.transport); the MCP
             // doors take a whole ${merge} object, so they replay a replace.
             (onMcp ? (mcpDoor ? ` Over MCP, pass the whole ${merge} object to ${mcpDoor}.` : ` No MCP tool writes a ${kindWord} node.`) : '')
