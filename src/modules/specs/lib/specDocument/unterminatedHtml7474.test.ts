@@ -12,7 +12,7 @@ const ALL = ['commonmark.js', 'markdown-it', 'marked'];
 
 describe('#7474 the filed shapes: every reader loses the anchor on main and keeps it now', () => {
   it.each([
-    // 1. A type 6 name right before the start: the line is a paragraph, `<style>` is inline.
+    // 1. A type 6 (or type 1: `pre`) name right before the start: the line is a paragraph, `<style>` is inline.
     ['<!\n\n<div<style>', '<!\n\n<div&lt;style>'],
     ['<!\n\n<p<style>', '<!\n\n<p&lt;style>'],
     ['<!\n\n<pre<style>', '<!\n\n<pre&lt;style>'],
@@ -39,6 +39,8 @@ describe('#7474 a body with CRLF line ends keeps them: only the start is escaped
     expect(out).toBe('one\r\n\r\ntwo\r\n\r\n<!\r\n\r\n#<a&lt;style>');
     expect(out.replace('&lt;', '<')).toBe(body);
     expect(losers(out)).toEqual([]);
+    // The LF form of the body is escaped the same way: the CRLF form is that, with its line ends kept.
+    expect(out.replace(/\r\n/g, '\n')).toBe(neutraliseBodyEnd(body.replace(/\r\n/g, '\n')));
   });
 
   it('a bare CR still leaves the start unescaped, as on main (#6022)', () => {
@@ -48,31 +50,46 @@ describe('#7474 a body with CRLF line ends keeps them: only the start is escaped
 });
 
 describe('#7474 where the anchor already holds, or an escape would move nothing: the body stays as written', () => {
+  // A link reference definition (CommonMark 4.7): the start is the destination, or part of it. Every reader keeps the anchor.
   it.each([
-    // A link reference definition (CommonMark 4.7): the start is the destination, or part of it. Every reader keeps the anchor.
     '<!\n\n[a]: <style>',
     '<!\n\n[a]:<style>',
     '<!\n\n [a]: <style>',
     '<!\n\n[a]: x<style>',
     '<!\n\n[a]: <style x>',
     '<!\n\n[a]: <style> "t"',
-    // A fence opener: the start is in the info string and so no markup. The readers lose the anchor to the fence itself, which is #5288's.
-    '<!\n\n```<a<style>',
-    '<!\n\n~~~<a<style>',
-    '<!\n\n   ``` x<a<style>',
-  ])('stays as written: %j', (body) => {
+    '<!\n\n[a]: (x)<style>',
+  ])('a definition stays as written and keeps the anchor: %j', (body) => {
+    expect(losers(body)).toEqual([]);
     expect(neutraliseBodyEnd(body)).toBe(body);
   });
 
-  it('a line that is no definition keeps its escape: the start is live in every reader', () => {
-    for (const [body, written] of [
-      ['<!\n\n[a]: <style>x', '<!\n\n[a]: &lt;style>x'],
-      ['<!\n\n[a]: /u <style>', '<!\n\n[a]: /u &lt;style>'],
-    ] as const) {
-      expect(losers(body)).toEqual(ALL);
-      expect(neutraliseBodyEnd(body)).toBe(written);
-      expect(losers(written)).toEqual([]);
-    }
+  // A fence opener: the start is in the info string and so no markup. The readers lose the anchor to the fence itself, which is #5288's.
+  it.each(['<!\n\n```<a<style>', '<!\n\n~~~<a<style>', '<!\n\n   ``` x<a<style>'])('a fence opener stays as written: %j', (body) => {
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+
+  // A line that is no definition keeps its escape: the start is live in every reader (#7523 BLIND P2: a blank label, an unbalanced bare destination, a control character).
+  it.each([
+    ['<!\n\n[a]: <style>x', '<!\n\n[a]: &lt;style>x'],
+    ['<!\n\n[a]: /u <style>', '<!\n\n[a]: /u &lt;style>'],
+    ['<!\n\n[ ]: <style>', '<!\n\n[ ]: &lt;style>'],
+    ['<!\n\n[\t]: <style>', '<!\n\n[\t]: &lt;style>'],
+    ['<!\n\n[a]: x(<style>', '<!\n\n[a]: x(&lt;style>'],
+    ['<!\n\n[a]: x)<style>', '<!\n\n[a]: x)&lt;style>'],
+    ['<!\n\n[a]: x\u0001<style>', '<!\n\n[a]: x\u0001&lt;style>'],
+  ])('no definition, so it keeps its escape: %j', (body, written) => {
+    expect(losers(body)).not.toEqual([]);
+    expect(neutraliseBodyEnd(body)).toBe(written);
+    expect(losers(written)).toEqual([]);
+  });
+
+  it('a line past the read bound is read as no definition: the start keeps its escape (#5369)', () => {
+    const body = `<!\n\n[a]: <style>${' '.repeat(5000)}y`;
+    expect(losers(body)).not.toEqual([]);
+    const out = neutraliseBodyEnd(body);
+    expect(out).toBe(body.replace('<style>', '&lt;style>'));
+    expect(losers(out)).toEqual([]);
   });
 });
 
