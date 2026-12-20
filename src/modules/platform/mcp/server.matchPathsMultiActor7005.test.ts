@@ -2,6 +2,9 @@
  * #7005 item 11 — `hadron_match_paths` is actor-neutral (cor:api:020:01): a connection that carries two workers' sessions
  * is not asked which of them is calling. The call names no `session` and gets an answer, over the real Streamable HTTP
  * transport, where the shared-connection registry lives.
+ *
+ * #7367 — no MCP tool binds a worker since #3082, so no call can make a connection ambiguous. The two bindings are
+ * recorded on the registry directly; the write control shows the gate then treats the connection as ambiguous.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
@@ -14,6 +17,7 @@ import { startWorkerSessionGql } from '../test/startWorkerSessionGql.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { mintUserApiKey } from '../../auth/middleware/auth.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
+import { rememberConnectionBinding } from '../../../composition/mcp/transportRegistry.js';
 
 let server: Server;
 let baseUrl: string;
@@ -27,9 +31,10 @@ beforeAll(async () => {
 });
 afterAll(async () => { await closeServerIfStarted(server); });
 
-let sessions: string[];
+let userId: string;
+let appId: string;
 let workerIds: string[];
-let starter: () => Promise<void>;
+let agentId: string;
 beforeEach(async () => {
   await cleanDb(db);
   const org = await db.organization.create({ data: { id: generateId(), name: 'Neutral 7005', urn: 'neutral7005.example' } });
@@ -46,18 +51,14 @@ beforeEach(async () => {
   await db.node.create({ data: {
     id: generateId(), memoryId: memory.id, loc: 'review:dart', name: 'Dart gate',
     properties: { appliesWhen: { changedPathGlobs: ['**/*.dart'] } },
-  } as never });
-  const ctx = { db, userId: user.id, appId: app.id, roles: ['READER'] };
+  } });
+  userId = user.id;
+  appId = app.id;
+  agentId = agent.id;
   workerIds = [];
   for (const name of ['Iris', 'Dara']) {
     workerIds.push((await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId: agent.id, name, slug: name.toLowerCase() } })).id);
   }
-  starter = async () => {
-    sessions = [];
-    for (const [i, id] of workerIds.entries()) {
-      sessions.push(await startWorkerSessionGql({ workerRef: id, force: i === 0, userId: user.id, appId: app.id, ctx: ctx as never }));
-    }
-  };
   ({ rawKey: token } = await mintUserApiKey(db, { userId: user.id, label: null, createdBy: user.id, issuedVia: 'test' }));
   await serveEveryAgent(db);
 });
@@ -72,22 +73,32 @@ describe('#7005 hadron_match_paths on a connection carrying two workers', () => 
     expect(init.status).toBe(200);
     const sid = init.headers.get('mcp-session-id')!;
     let id = 10;
-    const call = async (name: string, args: Record<string, unknown>, hadronSession?: string) => {
+    const call = async (name: string, args: Record<string, unknown>) => {
       const res = await fetch(`${baseUrl}/mcp`, {
-        method: 'POST', headers: { ...h, 'mcp-session-id': sid, ...(hadronSession ? { 'x-hadron-session': hadronSession } : {}) },
+        method: 'POST', headers: { ...h, 'mcp-session-id': sid },
         body: JSON.stringify({ jsonrpc: '2.0', id: id++, method: 'tools/call', params: { name, arguments: args } }),
       });
       expect(res.status).toBe(200);
-      return res.text();
+      // The reply is one JSON-RPC message, bare or as the `data:` line of an event stream.
+      const raw = await res.text();
+      const data = raw.split('\n').find((line) => line.startsWith('data: '));
+      const { result } = JSON.parse(data ? data.slice('data: '.length) : raw) as {
+        result: { isError?: boolean; content: Array<{ text: string }> };
+      };
+      return { isError: result.isError === true, text: result.content[0].text };
     };
-    await starter();
-    // Both sessions are present on the one connection.
-    for (const s of sessions) await call('hadron_whoami', {}, s);
+    for (const workerId of workerIds) {
+      const session = await startWorkerSessionGql({ workerRef: workerId, userId, appId });
+      rememberConnectionBinding(sid, session, { workerId, agentId });
+    }
+    // Control: the connection really is ambiguous, so a tool that acts for someone refuses a call naming no session.
+    const write = await call('hadron_create_node', { urn: `hrn:node:${MEMORY_URN}:note`, name: 'Note' });
+    expect(write.isError).toBe(true);
+    expect(write.text).toContain('[session_ambiguous]');
+
     const out = await call('hadron_match_paths', { memoryUrn: `hrn:mem:${MEMORY_URN}`, paths: ['lib/a.dart'] });
-    // The answer is a result, not an error result (a refusal would carry isError and name the missing session).
-    expect(out).not.toContain('"isError":true');
-    expect(out).not.toContain('SESSION_AMBIGUOUS');
-    expect(out).toContain('Found 1 node(s)');
-    expect(out).toContain('Dart gate');
+    expect(out.isError).toBe(false);
+    expect(out.text).toContain('Found 1 node(s)');
+    expect(out.text).toContain('Dart gate');
   });
 });
