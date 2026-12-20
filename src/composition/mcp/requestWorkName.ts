@@ -59,7 +59,17 @@ export function jsonRpcErrorOutcome(error: unknown): string {
   return typeof code === 'number' && JSON_RPC_CODES[code] ? JSON_RPC_CODES[code] : 'INTERNAL_ERROR';
 }
 
-/** Per request: the JSON-RPC error each answered id carried, and the ids of the tool calls that reached a handler. */
+/**
+ * Per request: the JSON-RPC error each answered id carried, and the ids of the tool calls that reached a handler.
+ *
+ * Held here, keyed by the request's root scope, and not on the {@link WorkScope}: the scope is the shared telemetry
+ * type (src/shared/lib/telemetry/workScope.ts) and these two are MCP's own bookkeeping, which `finishMcpRequestWork`
+ * alone reads and which must not widen what every surface's scope carries. The coupling is the root scope: a call
+ * noted from a child scope lands on the root's entry (`rootWorkScope()`), and the entries go with the scope when the
+ * request is collected. Both are keyed by JSON-RPC id, so two messages of one batch that share an id (a malformed
+ * batch: ids are meant to be unique) are one entry: the first error answered to that id stands, and a refused
+ * `tools/call` with that id gets a refused line for each message that carries it unless one of them reached a handler.
+ */
 const answeredErrors = new WeakMap<WorkScope, Map<string | number, string>>();
 const reachedCalls = new WeakMap<WorkScope, Set<string | number>>();
 
@@ -91,14 +101,45 @@ export function noteToolCallReached(id: unknown): void {
   ids.add(key);
 }
 
+const OBSERVED = Symbol('hadron.observedTransportSends');
+
+/**
+ * #7097, #7162: report every message a transport sends to `observe`, before the message goes out. Wrapping the same
+ * transport again does nothing, so a message is never reported twice. An observer that throws loses the observation
+ * only: the answer goes out whatever happens in it. The wrapper is a plain async function, so the caller's async
+ * context (the request's work scope) is the one `observe` runs in, on a sessionful stream as on a sessionless call.
+ */
+export function observeTransportSends(
+  transport: { send: (message: unknown, options?: unknown) => Promise<void> },
+  observe: (message: unknown) => void,
+): void {
+  const marked = transport as typeof transport & { [OBSERVED]?: true };
+  if (marked[OBSERVED]) return;
+  marked[OBSERVED] = true;
+  const send = transport.send.bind(transport);
+  transport.send = async (message, options) => {
+    try { observe(message); } catch { /* the line only: the answer goes out whatever happens here */ }
+    return send(message, options);
+  };
+}
+
 /**
  * #7097: complete an MCP request's scope before its lines are written. A `tools/call` the SDK answered with an error
  * before any handler ran gets a line of its own, named `tools/call (refused)` (its tool name is what failed). A request
  * that called no tool is named by {@link mcpRequestWorkName} and takes the first error it was answered with.
+ *
+ * A refused method that rides in a batch beside a tool call writes no line of its own: only a refused `tools/call`
+ * is a unit of work with a line, and the batch's lines are its tool calls'. Each of the three steps runs on its own
+ * (#7162), so one that fails leaves the others to run: a request is never left unnamed, or `ok`, because the refused
+ * lines could not be built.
  */
 export function finishMcpRequestWork(req: Request, scope: WorkScope): void {
   const errors = answeredErrors.get(scope);
-  if (errors && req.method === 'POST') {
+  const step = (run: () => void) => {
+    try { run(); } catch { /* an observation: the step is lost, the next one still runs */ }
+  };
+  step(() => {
+    if (!errors || req.method !== 'POST') return;
     const reached = reachedCalls.get(scope);
     const messages: unknown[] = Array.isArray(req.body) ? req.body : [req.body];
     for (const message of messages) {
@@ -108,9 +149,13 @@ export function finishMcpRequestWork(req: Request, scope: WorkScope): void {
       const outcome = errors.get(key);
       if (outcome) addRefusedChild(scope, 'tools/call (refused)', 'tools/call', outcome);
     }
-  }
-  if (scope.name === null) scope.name = mcpRequestWorkName(req);
-  if (scope.children.length === 0 && errors && errors.size > 0 && (scope.outcome === null || scope.outcome === 'ok')) {
-    scope.outcome = errors.values().next().value!;
-  }
+  });
+  step(() => {
+    if (scope.name === null) scope.name = mcpRequestWorkName(req);
+  });
+  step(() => {
+    if (scope.children.length === 0 && errors && errors.size > 0 && (scope.outcome === null || scope.outcome === 'ok')) {
+      scope.outcome = errors.values().next().value!;
+    }
+  });
 }
