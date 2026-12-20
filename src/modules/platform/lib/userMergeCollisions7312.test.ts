@@ -15,6 +15,7 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import type { AuthRequest } from '../../auth/lib/auth/authRequest.js';
 import { readableUserMergeCollisions } from './userMergeCollisions.js';
+import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
 
 let n: string;
 let admin: string;
@@ -103,11 +104,24 @@ describe('#7312 item 1: a failing reviewer read rejects the preview', () => {
 
   it('rejects when the person gate cannot read the caller’s session, and does not drop the row', async () => {
     const app = await reviewedApp();
-    const session = await db.session.create({ data: { userId: admin, expiresAt: new Date(Date.now() + 600_000) } });
+    const session = await db.session.create({ data: { id: generateId(), userId: admin } });
     // A session with no worker passes the person gate: the row is listed.
     expect(await rows(asAdmin(db, { sessionId: session.id }))).toEqual([{ kind: 'app-security-reviewer', resourceId: app.id, rule: 'target-wins' }]);
     const failing = instrumented((model, method) => model === 'session' && method === 'findFirst');
     await expect(rows(asAdmin(failing.db, { sessionId: session.id }))).rejects.toThrow('injected: session.findFirst');
+  });
+});
+
+describe('#7312 item 4: the reviewer arm keeps the person gate of appSecurityReviewers', () => {
+  it('lists no reviewer row to a worker-bound session, and lists it to the same person’s own session', async () => {
+    const app = await reviewedApp();
+    const sys = await db.memory.create({ data: { class: 'system', organizationId: org.id, name: 'w-sys', urn: `${org.urn}:w-sys` } });
+    const agent = await db.agent.create({ data: { organizationId: org.id, name: 'W', urn: `${org.urn}:w`, systemMemoryId: sys.id } });
+    const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId: agent.id, name: 'Wren', slug: 'wren', heldByUserId: admin } });
+    const bound = await db.session.create({ data: { id: generateId(), appId: app.id, workerId: worker.id, agentId: agent.id, userId: admin } });
+    const own = await db.session.create({ data: { id: generateId(), userId: admin } });
+    expect(await rows(asAdmin(db, { sessionId: bound.id }))).toEqual([]);
+    expect(await rows(asAdmin(db, { sessionId: own.id }))).toEqual([{ kind: 'app-security-reviewer', resourceId: app.id, rule: 'target-wins' }]);
   });
 });
 
