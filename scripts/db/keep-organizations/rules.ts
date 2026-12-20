@@ -49,6 +49,7 @@ export const RULES: Readonly<Record<string, Rule>> = {
   chat_root_counters: 'need chat_root_node_id>nodes',
   chat_root_engine_states: 'need chat_root_node_id>nodes',
   chat_turns: 'need chat_root_node_id>nodes',
+  chat_message_mention_keys: 'need channel_id>channels, node_id>nodes',
 
   // Memories
   memory_licenses: MEMORY,
@@ -179,6 +180,8 @@ export const RULES: Readonly<Record<string, Rule>> = {
   launch_grants: 'none',
   resume_claims: 'none',
   sign_ins: 'none',
+  // An open confirmation of a key mint, an account deletion or an owner grant: it must not complete on the copy.
+  act_confirmation_requests: 'none',
   fresh_sign_ins: 'none',
   pending_email_sign_ins: 'none',
   pending_login_states: 'none',
@@ -227,6 +230,7 @@ export const RULES: Readonly<Record<string, Rule>> = {
   host_key_uses: 'none',
   host_delivery_acks: 'none',
   host_delivery_episodes: 'none',
+  host_lapsed_episodes: 'none',
   host_sweep_runs: 'none',
   host_sweep_episodes: 'none',
   task_session_end_requests: 'none',

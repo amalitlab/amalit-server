@@ -34,6 +34,7 @@ const EXACT: Readonly<Record<string, string>> = {
   'worker_ticker_exclusions.ended_subscription_id': 'ticker_subscriptions',
   'worker_availability.context_reset_id': 'context_resets',
   'asset_public_link_audits.asset_id': 'assets',
+  'chat_message_mention_keys.channel_id': 'channels',
 };
 
 /** First match wins, on the column name alone. */
