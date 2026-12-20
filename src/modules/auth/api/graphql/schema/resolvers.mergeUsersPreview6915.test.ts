@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { approvedMergeProof } from '../../../test/mergeConsent.js';
+import { insertSoftPasskey, softPasskey } from '../../../test/softPasskey.js';
 import { authNeeds } from '../../../needs.js';
 import { orgQueries } from './resolvers.query.org.js';
 import { orgMutations } from './resolvers.mutation.org.js';
@@ -19,6 +20,8 @@ const CLIENT_ID = `dcr_${'6'.repeat(32)}`;
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const preview = (input: { source: string; target: string; consentProof?: string }, ctx: AuthRequest) =>
   (orgQueries as any).mergeUsersPreview({}, { input }, ctx);
+/** #7423 F7: `credentialsLost` is compared as a set; its order is no part of the contract (cor:api:010:02). */
+const sorted = (list: string[]) => [...list].sort();
 
 beforeEach(() => cleanDb(db));
 afterEach(() => vi.restoreAllMocks());
@@ -48,9 +51,10 @@ async function handoffCode(userId: string, opts: { signInId?: string; redeemed?:
 const signIn = (userId: string, ended = false) => db.signIn.create({ data: {
   userId, method: 'email', expiresAt: new Date(Date.now() + 600_000), ...(ended ? { endedAt: new Date(), endReason: 'logout' } : {}),
 } });
-const apiKey = (userId: string, revoked = false) => db.userApiKey.create({ data: {
+/** #7423 F4: the row's id and revocation time, the two fields the cases read, selected by name. */
+const apiKey = (userId: string, revoked = false): Promise<{ id: string; revokedAt: Date | null }> => db.userApiKey.create({ data: {
   userId, keyHash: randomBytes(16).toString('hex'), keyPreview: 'p6915', oauthScopes: [], ...(revoked ? { revokedAt: new Date() } : {}),
-} });
+}, select: { id: true, revokedAt: true } });
 
 describe('#6915 credential effects: preview against execution', () => {
   it('counts exactly the sign-ins, keys and codes the merge ends, revokes and deletes, and none of the target’s', async () => {
@@ -61,6 +65,7 @@ describe('#6915 credential effects: preview against execution', () => {
     await signIn(f.source.id, true); // ended: not counted
     await apiKey(f.source.id);
     const revokedKey = await apiKey(f.source.id, true); // revoked: not counted
+    expect(revokedKey.revokedAt).toBeInstanceOf(Date);
     await authCode(f.source.id); // unspent, no sign-in: deleted
     await authCode(f.source.id, { signInId: live.id, redeemed: true }); // spent, of a sign-in: deleted
     const keptCode = await authCode(f.source.id, { redeemed: true }); // spent, no sign-in: a record, kept
@@ -77,7 +82,7 @@ describe('#6915 credential effects: preview against execution', () => {
     const plan = await preview(f.input, f.ctx);
     expect(plan.credentialEffects).toEqual({ signIns: 1, apiKeys: 1, authCodes: 2, handoffCodes: 3 });
     // The fixture's accounts carry no scalar credential the target overwrites, so only the four effects are lost.
-    expect(plan.credentialsLost).toEqual(['signIns', 'apiKeys', 'authCodes', 'handoffCodes']);
+    expect(sorted(plan.credentialsLost)).toEqual(sorted(['signIns', 'apiKeys', 'authCodes', 'handoffCodes']));
 
     const before = {
       authCodes: await db.authCode.count({ where: { userId: f.source.id } }),
@@ -115,7 +120,6 @@ describe('#6915 credential effects: preview against execution', () => {
 describe('#6915 blockers: preview against execution', () => {
   it('does not block on a revoked passkey, and the merge does not refuse it either', async () => {
     const f = await fixture();
-    const { insertSoftPasskey, softPasskey } = await import('../../../test/softPasskey.js');
     await insertSoftPasskey(db, f.source.id, softPasskey(), { label: 'revoked' });
     await db.$executeRaw`UPDATE passkey_credentials SET revoked_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::timestamp(3) WHERE owner_id = ${f.source.id}`;
     expect((await preview(f.input, f.ctx)).blockers).toEqual([]);
@@ -153,16 +157,29 @@ describe('#6915 the proof is judged again after the reads', () => {
     const f = await fixture();
     const key = { proofHash: sha(f.proof) };
     // #7312 item 3: the proof changes inside every slot the preview reads through, whichever they are, so the test names none.
+    // #7423 F3: the change happens once, after the first slot call has seen the proof still good: the first consent read
+    // passed, so the refusal can only come from a read after the change, and the case cannot pass vacuously.
     const use = authNeeds.use.bind(authNeeds);
+    let change: Promise<{ consumedAt: Date | null; expiresAt: Date }> | undefined;
     vi.spyOn(authNeeds, 'use').mockImplementation(name => {
-      const slot: (...args: never[]) => unknown = use(name);
+      const slot: unknown = use(name);
+      expect(slot, `slot ${name}`).toBeTypeOf('function');
       const spendingFirst = async (...args: unknown[]) => {
-        await db.userMergeConsent.update({ where: key, data: scenario === 'spent' ? { consumedAt: new Date() } : { expiresAt: new Date(0) } });
-        return Reflect.apply(slot, undefined, args);
+        change ??= (async () => {
+          const good = await db.userMergeConsent.findUniqueOrThrow({ where: key });
+          await db.userMergeConsent.update({ where: key, data: scenario === 'spent' ? { consumedAt: new Date() } : { expiresAt: new Date(0) } });
+          return good;
+        })();
+        await change;
+        return Reflect.apply(slot as (...a: unknown[]) => unknown, undefined, args);
       };
       return spendingFirst as ReturnType<typeof use>;
     });
     await expect(preview(f.input, f.ctx)).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
+    expect(change).toBeDefined();
+    const good = await change!;
+    expect(good.consumedAt).toBeNull();
+    expect(good.expiresAt.getTime()).toBeGreaterThan(Date.now());
   });
 });
 
