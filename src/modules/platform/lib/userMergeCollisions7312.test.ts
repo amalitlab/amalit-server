@@ -125,6 +125,53 @@ describe('#7312 item 4: the reviewer arm keeps the person gate of appSecurityRev
   });
 });
 
+describe('#7312 item 4: the batched reviewer gate admits exactly the Apps the caller manages (BLIND F2 of #7384)', () => {
+  // Not a platform ADMIN: that role manages every organization App (planManagesApp), which would hide a gate that admits too much.
+  async function orgAdmin() {
+    const id = await person('m7312-orgadmin');
+    await db.orgMember.create({ data: { organizationId: org.id, userId: id, role: 'ADMIN' } });
+    return id;
+  }
+  async function strangersApp() {
+    const stranger = await person('m7312-stranger');
+    const app = await db.app.create({ data: { name: 'theirs', urn: `m7312-stranger-${n}:theirs`, ownerUserId: stranger } });
+    // Both accounts are eligible reviewers of a person's App as its members (eligibleReviewers).
+    await db.appMember.createMany({ data: [{ appId: app.id, userId: source, role: 'member' }, { appId: app.id, userId: target, role: 'member' }] });
+    await db.appSecurityReviewer.createMany({ data: [{ appId: app.id, userId: source }, { appId: app.id, userId: target }] });
+    return { app, stranger };
+  }
+  const reviewerRows = async (ctx: AuthRequest) => (await rows(ctx)).filter(r => r.kind === 'app-security-reviewer');
+
+  it('lists the row of the App the caller manages and not that of a person’s App they do not, in one batch', async () => {
+    const managed = await reviewedApp('managed');
+    const { app: theirs, stranger } = await strangersApp();
+    const caller = await orgAdmin();
+    const asCaller = { db, userId: caller, roles: ['READER'] } as AuthRequest;
+    expect(await reviewerRows(asCaller)).toEqual([{ kind: 'app-security-reviewer', resourceId: managed.id, rule: 'target-wins' }]);
+    // The stranger's row is there to be withheld: its owner sees it.
+    expect(await reviewerRows({ db, userId: stranger, roles: ['READER'] } as AuthRequest))
+      .toEqual([{ kind: 'app-security-reviewer', resourceId: theirs.id, rule: 'target-wins' }]);
+  });
+
+  it('lists no reviewer row to an organization member without a manage role', async () => {
+    await reviewedApp();
+    const member = await person('m7312-member');
+    await db.orgMember.create({ data: { organizationId: org.id, userId: member, role: 'CONTRIBUTOR' } });
+    expect(await reviewerRows({ db, userId: member, roles: ['READER'] } as AuthRequest)).toEqual([]);
+  });
+
+  it.each([
+    ['an impersonated session', { impersonation: { adminUserId: 'x', targetUserId: 'y', orgId: 'z' } }],
+    ['an App key', { appKeyId: 'k' }],
+  ] as const)('lists no reviewer row to %s of a caller who manages the App', async (_label, extra) => {
+    await reviewedApp();
+    const caller = await orgAdmin();
+    const asCaller = { db, userId: caller, roles: ['READER'] } as AuthRequest;
+    expect(await reviewerRows(asCaller)).toHaveLength(1);
+    expect(await reviewerRows({ ...asCaller, ...extra } as AuthRequest)).toEqual([]);
+  });
+});
+
 describe('#7312 item 2: a deleted App lists no reviewer and no memory-link row', () => {
   it('drops the app-security-reviewer row once the App is deleted', async () => {
     const app = await reviewedApp();

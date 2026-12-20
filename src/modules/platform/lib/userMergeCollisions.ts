@@ -107,6 +107,10 @@ async function idsWhere<T extends { id: string }>(rows: T[], keep: (row: T) => P
  * The gate of `appSecurityReviewers` (`requireSettingsManager`: a person acting as themselves who manages the live App,
  * cor:dmo:050:12), read for many Apps at once (#7312 item 4): the live App rows the caller manages. A caller the person gate
  * refuses manages none; any other failure rejects.
+ *
+ * The same gate, not a neighbour of it: `requireSettingsManager` is `requirePersonAsThemselves` then `appManager`, which is
+ * `loadLiveApp` then `managesApp(ctx, app, 'secret')`. `managedApps` is the same live-App read and
+ * `managesAppBatch(ctx, apps, 'secret')`, which shares `planManagesApp` with `managesApp`; its rows are `PiiApp`s.
  */
 async function settingsManagedApps(ctx: AuthRequest, appIds: string[]) {
   if (appIds.length === 0) return [];
