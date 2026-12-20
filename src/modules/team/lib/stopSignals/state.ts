@@ -137,19 +137,10 @@ export async function coveringSignals(db: Db, appId: string, workerIds: string[]
 }
 
 /**
- * The deciding moment after a transaction's lock waits (Xan #2166 LOCAL-1): `now` advanced by the monotonic time
- * elapsed since `anchor`, where `anchor` is the `performance.now()` sampled TOGETHER with `now` (Xan's delta: pairing an
- * old pass `now` with a later function-entry anchor lost the pass's earlier latency). So a pass hands its decider both
- * halves of one sample, `anchorNow()`; a caller that samples `now` itself passes no anchor and gets one taken at entry,
- * next to that sample. A signal whose until passed in the meantime is ended for the decider, and one set is seen. `now`
- * stays the clock seam, so an injected `now` keeps its meaning (the #2102 `freshAfterWait` pattern, acknowledge.ts).
+ * The deciding moment after a transaction's lock waits, and the monotonic half of a clock sample, taken where its `now`
+ * is taken. Both live in `shared` (#6887, #6889) and are re-exported here unchanged.
  */
-export function afterWaits(now: Date, anchor: number): Date {
-  return new Date(now.getTime() + Math.max(0, performance.now() - anchor));
-}
-
-/** The monotonic half of a clock sample, taken where its `now` is taken (see `afterWaits`). It lives in `shared` (#6887). */
-export { anchorNow } from '../../../../shared/lib/clockAnchor.js';
+export { afterWaits, anchorNow } from '../../../../shared/lib/clockAnchor.js';
 
 /** The strongest level among `signals` (R69: every live one applies, so the worker is stopped as the highest says). */
 export function strongestLevel(signals: Pick<StopSignal, 'level'>[]): StopLevel | null {
@@ -159,7 +150,7 @@ export function strongestLevel(signals: Pick<StopSignal, 'level'>[]): StopLevel 
 }
 
 /** The workers of `covering` under a `pause` or `halt` (ticks and stall time stop, R68; R71's creator). */
-export function timeStoppedWorkers(covering: Map<string, StopSignal[]>): Set<string> {
+export function timeStoppedWorkers(covering: ReadonlyMap<string, readonly Pick<StopSignal, 'level'>[]>): Set<string> {
   const out = new Set<string>();
   for (const [w, list] of covering) if (list.some((s) => stopsTime(s.level))) out.add(w);
   return out;

@@ -1263,7 +1263,7 @@ async function writeNodeCoreRaw(
         const inlineLocs = resolvedEdges.map((edge) => edge.loc ?? deriveEdgeLoc(writtenNode.loc, edge.name, edge.targetLoc, edge.type));
         // #6948: the set as it stood just before this write, read in the write's own transaction before the delete, so
         // a save that sends its links again makes none of them new. Only a GraphQL operation gets advice (afterCommit).
-        if (includeWarningLifetime.path !== 'mcp') {
+        if (includeWarningLifetime.graphql) {
           const before = await liveOutgoingLinkKeys(tx, writtenNode.id);
           inlineNewLinks = resolvedEdges.flatMap((edge, i) => before.has(linkKey(edge.targetNodeId, edge.name)) ? [] : [{
             sourceId: writtenNode.id, targetId: edge.targetNodeId, name: edge.name, memoryId: writtenNode.memoryId, loc: inlineLocs[i]!,
@@ -2084,7 +2084,7 @@ async function writeNodeCoreRaw(
         if (includeWarningContentSaved) attachIncludePinWarnings(includeWarningContext, finalNode, input.content, includeWarningStoredContent, { ...ctx, db: pooledDb }, includeWarningLifetime);
         // #6948: reverse-link advice for the links this write made new, looked up once per operation at the response.
         // A write with no GraphQL operation (an MCP or internal caller) has no response path, so it gives none.
-        if (inlineNewLinks.length && includeWarningLifetime.path !== 'mcp') {
+        if (inlineNewLinks.length && includeWarningLifetime.graphql) {
           const readCtx = { ...ctx, db: pooledDb };
           recordNewLinks(includeWarningContext, includeWarningLifetime.path, inlineNewLinks, links => graphqlReverseEdgeWarnings(readCtx, links));
         }
