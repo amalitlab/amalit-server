@@ -71,7 +71,8 @@ export async function readRecords(ctx: Context, appId: string, take: number, aft
 
 /**
  * One page of the deleted Apps whose record this person may still read and that still has a row, the latest deletion first
- * (#6737). `orgIds` are the organizations they administer now. `after` is the `seq` of the last App already seen.
+ * in the order they were stored (#6737): `seq` is given out inside each deletion's transaction and `deleted_at` is a server instance's own clock, so two Apps whose deletions overlapped can come the other way round. `orgIds` are
+ * the organizations they administer now. `after` is the `seq` of the last App already seen.
  */
 export async function readDeletedApps(db: Db, userId: string, orgIds: string[], take: number, after: bigint | null) {
   const found = await db.$queryRaw<Array<{ appId: string; name: string; deletedAt: Date; seq: bigint }>>`
