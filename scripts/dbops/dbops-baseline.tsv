@@ -5,11 +5,11 @@
 # a rise that is right is a hand edit with its reason in the pull request; a fall is kept with `pnpm dbops:lower`.
 # per_worker: operations per added worker (measured from 20 to 40 workers); `-` means the count does not grow with them.
 request	caller	step	ops	per_worker
-node get (small)	platform-admin	ResolveUrn	10	-
-node get (small)	platform-admin	LiveRevisions (urn)	39	-
-node get (small)	platform-admin	GetNode	23	-
-node get (small)	platform-admin	LiveRevisions (id)	36	-
-node get (small)	platform-admin	CommentSummaries	24	-
+node get (small)	platform-admin	ResolveUrn	9	-
+node get (small)	platform-admin	LiveRevisions (urn)	36	-
+node get (small)	platform-admin	GetNode	21	-
+node get (small)	platform-admin	LiveRevisions (id)	33	-
+node get (small)	platform-admin	CommentSummaries	22	-
 node get (small)	member	ResolveUrn	11	-
 node get (small)	member	LiveRevisions (urn)	48	-
 node get (small)	member	GetNode	28	-
@@ -20,11 +20,11 @@ node get (small)	member-session	LiveRevisions (urn)	49	-
 node get (small)	member-session	GetNode	31	-
 node get (small)	member-session	LiveRevisions (id)	46	-
 node get (small)	member-session	CommentSummaries	32	-
-node get (large)	platform-admin	ResolveUrn	10	-
-node get (large)	platform-admin	LiveRevisions (urn)	39	-
-node get (large)	platform-admin	GetNode	24	-
-node get (large)	platform-admin	LiveRevisions (id)	36	-
-node get (large)	platform-admin	CommentSummaries	24	-
+node get (large)	platform-admin	ResolveUrn	9	-
+node get (large)	platform-admin	LiveRevisions (urn)	36	-
+node get (large)	platform-admin	GetNode	22	-
+node get (large)	platform-admin	LiveRevisions (id)	33	-
+node get (large)	platform-admin	CommentSummaries	22	-
 node get (large)	member	ResolveUrn	11	-
 node get (large)	member	LiveRevisions (urn)	48	-
 node get (large)	member	GetNode	29	-
@@ -38,8 +38,8 @@ node get (large)	member-session	CommentSummaries	32	-
 task list	platform-admin	AgentTaskList	16	-
 task list	member	AgentTaskList	16	-
 task list	member-session	AgentTaskList	19	-
-chat read	platform-admin	TeamChatReadHead	20	-
-chat read	platform-admin	TeamChatReadPage	21	-
+chat read	platform-admin	TeamChatReadHead	19	-
+chat read	platform-admin	TeamChatReadPage	20	-
 chat read	member	TeamChatReadHead	35	-
 chat read	member	TeamChatReadPage	35	-
 chat read	member-session	TeamChatReadHead	51	-
