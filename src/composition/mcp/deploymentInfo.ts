@@ -632,7 +632,13 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // database clock (a fast host clock; the host dropped the refused row, so the record lost the fact that accesses were missed). The row is stored with
 // `gapLastAt` lowered to the database's time, and `gapFirstAt` lowered with it when it would lie after. The count and the other refusals (a count outside
 // 1 to 1,000,000, a missing time, a first time after the last as sent) are unchanged. No SDL shape change, no migration.
-export const HADRON_SERVER_VERSION = '0.106.0';
+// 0.107.0 — ADDITIVE (GraphQL) (#6915, cor:api:010:02): `mergeUsersPreview.entitlements` also lists the two collisions the merge
+// resolves by keeping the target's row that it left out, both with rule `target-wins`: `app-security-reviewer` (resourceId the App;
+// listed to whoever manages the App, only while both accounts are still eligible reviewers) and `app-memory-link` (resourceId the
+// memory, the new nullable `MergeEntitlementOutcome.appId` the App; listed under `App.attachedMemories`' gates). `appId` is null on
+// every other kind. The preview's credential counts, passkey blocker and alarm count now share their predicates with the merge.
+// No migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.107.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

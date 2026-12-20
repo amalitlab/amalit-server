@@ -30,7 +30,7 @@ export const SPEC_NOT_ALLOWED_IN_AGENT_MEMORY_CODE = 'SPEC_NOT_ALLOWED_IN_AGENT_
 export const SPEC_NOT_ALLOWED_IN_AGENT_MEMORY_MESSAGE =
   'An Agent\'s system memory cannot hold specs (a node tagged spec, or with the role spec or spec.*): keep them in a knowledge memory.';
 
-/** Proposed until the owner rules on the code and the wording (QNV). */
+/** The code and the wording: Holger, question QNV, answer A (2026-12-16). */
 export const SPEC_NOT_ALLOWED_IN_MEMORY_CODE = 'SPEC_NOT_ALLOWED_IN_MEMORY';
 /** Fixed text: it names no node and gives no count. */
 export const SPEC_NOT_ALLOWED_IN_MEMORY_MESSAGE =
