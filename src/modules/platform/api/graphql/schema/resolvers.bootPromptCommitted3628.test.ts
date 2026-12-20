@@ -9,7 +9,6 @@ import { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_NODE_TYPE, withCompileWrite } fr
 import { resolveAppInstallation } from '../../../lib/appInstallations.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const boundary = { beforeTransaction: null as null | (() => Promise<void>), pointerWritten: false, afterCommit: null as null | (() => Promise<void>), missSnapshot: false, armMissAfterWrite: false, snapshotSawWrite: false };
 vi.mock('../../../lib/bootPromptPointer.js', async importOriginal => {
   const real = await importOriginal<typeof import('../../../lib/bootPromptPointer.js')>();

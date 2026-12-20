@@ -3,21 +3,20 @@
  * a task's assignee may set, change and remove the task's references through the one-call edit, as it writes
  * properties. Only references move; every other field stays refused to the assignee with TASK_NOT_OWNER.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as any;
 let org: any, app: any, owner: any, manager: any, assignee: any, sibling: any, outsider: any, task: any;
 const ctx = (userId: string = owner.id): Context => ({ db, userId, roles: ['READER'] });
-const PR1 = 'https://github.com/hadron-memory/hadron-server/pull/1';
-const PR2 = 'https://github.com/hadron-memory/hadron-server/pull/2';
-const ISSUE = 'https://github.com/hadron-memory/hadron-server/issues/3441';
+const PR1 = 'https://github.com/amalitlab/hadron-server/pull/1';
+const PR2 = 'https://github.com/amalitlab/hadron-server/pull/2';
+const ISSUE = 'https://github.com/amalitlab/hadron-server/issues/3441';
 const code = (c: string) => ({ extensions: { code: c } });
 const edit = (input: Record<string, unknown>, userId: string = assignee.id, taskId: string = task.id) =>
   M.updateAgentTask({}, { taskRef: taskId, input }, ctx(userId));

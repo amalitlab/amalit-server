@@ -18,8 +18,6 @@ import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { taskSearchLimits } from '../../../../platform/lib/global-search/entities.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 // A fault inside the task URN compose (only a compose refusal may read as null, #2975), switchable per test.
 const composeFault = vi.hoisted(() => ({ error: null as Error | null }));
 vi.mock('../../../../../shared/lib/urn.js', async (importOriginal) => {

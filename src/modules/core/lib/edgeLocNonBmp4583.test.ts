@@ -116,14 +116,14 @@ describe("deriveEdgeLocAlternates / rekeyDerivedEdgeLoc", () => {
   });
 
   it('rekeyDerivedEdgeLoc keeps the spelling the loc carries, and leaves an authored loc alone', () => {
-    const rekey = (loc: string) => rekeyDerivedEdgeLoc(loc, 'old', 'a😀b', 'leaf', 'new', 'leaf');
+    const rekey = (loc: string) => rekeyDerivedEdgeLoc(loc, 'old', 'a😀b', 'leaf', 'new', 'leaf', undefined, false);
     expect(rekey('old:a--b:leaf')).toBe('new:a--b:leaf'); // the runtime spelling stays the runtime spelling
     expect(rekey('old:a-b:leaf')).toBe('new:a-b:leaf'); // the migrated one stays the migrated one
     expect(rekey('old:authored:leaf')).toBeNull();
     expect(rekey('old:a---b:leaf')).toBeNull();
     // A name with one spelling: as before.
-    expect(rekeyDerivedEdgeLoc('old:has-space:leaf', 'old', 'has space', 'leaf', 'new', 'leaf')).toBe('new:has-space:leaf');
-    expect(rekeyDerivedEdgeLoc('old:other:leaf', 'old', 'has space', 'leaf', 'new', 'leaf')).toBeNull();
+    expect(rekeyDerivedEdgeLoc('old:has-space:leaf', 'old', 'has space', 'leaf', 'new', 'leaf', undefined, false)).toBe('new:has-space:leaf');
+    expect(rekeyDerivedEdgeLoc('old:other:leaf', 'old', 'has space', 'leaf', 'new', 'leaf', undefined, false)).toBeNull();
   });
 });
 
@@ -150,14 +150,14 @@ describe('the backfill collision suffix, one rule for lookup, re-key and census 
   });
 
   it('rekeyDerivedEdgeLoc carries the suffix to the new base (a moved endpoint keeps the same edge reachable)', () => {
-    const rekey = (loc: string) => rekeyDerivedEdgeLoc(loc, 'old', 'a😀b', 'leaf', 'new', 'leaf2');
+    const rekey = (loc: string) => rekeyDerivedEdgeLoc(loc, 'old', 'a😀b', 'leaf', 'new', 'leaf2', undefined, false);
     expect(rekey('old:a-b:leaf:2')).toBe('new:a-b:leaf2:2');
     expect(rekey('old:a-b:leaf:17')).toBe('new:a-b:leaf2:17');
     expect(rekey('old:a-b:leaf:1')).toBeNull();
     expect(rekey('old:a-b:leaf:02')).toBeNull();
     expect(rekey('old:a-b:leaf:x')).toBeNull();
     // A name with one spelling has no suffix handling (as on main).
-    expect(rekeyDerivedEdgeLoc('old:has-space:leaf:2', 'old', 'has space', 'leaf', 'new', 'leaf')).toBeNull();
+    expect(rekeyDerivedEdgeLoc('old:has-space:leaf:2', 'old', 'has space', 'leaf', 'new', 'leaf', undefined, false)).toBeNull();
   });
 });
 

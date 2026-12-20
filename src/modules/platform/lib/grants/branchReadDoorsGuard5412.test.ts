@@ -15,7 +15,7 @@
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { buildSchema } from 'graphql';
 import { db } from '../../../../shared/integrations/db/client.js';
@@ -28,10 +28,6 @@ import { upsertPlatformActions } from './actions.js';
 import { DB_NOW, raw, insertGrantUnguarded, type World } from './grantFixtures3668.js';
 import { createMcpServerInstance, createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import { emitNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 // ── 1. Classification ────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -51,10 +47,10 @@ const CLOSED_QUERY = `
   agentTasksPage agentTeamEvents agentTeamEventsPage agentTeamHost agentTeamHosts agentTickerSubscriptions agentTickerTemplates agentWebhooks agents
   aiModelPrice aiModelPrices aiProviderEndpoints aiServiceConfig aiServiceConfigs aiSpend app appDeliverySettings
   appGrants appKeyScopeCatalogue appKeys appKeysPage appMemoryScope appNodes appNodesPage appPiiAccessList appRoleLists appRun
-  appRuns appSecurityReviewers appTickerSettings apps assetDownloadUrl assets attachableMemories attendeeRegister authContext authenticationStatus
+  appRuns appSecurityReviewers appTickerSettings appWorkerGrants apps assetDownloadUrl assets attachableMemories attendeeRegister authContext authenticationStatus
   automationApproval automationApprovals automationTeamSnapshotGrant automationTeamSnapshotGrants calendarEvent
   calendarEvents calendarSchedule calendars castWorkerPreview channel channelMessageSearch channelMessages channelReadState channels
-  chatAiConfigChoices chatEffectiveToolChoice checkNodeSchema chatHistory chatServedPrompts chatToolChoiceFor comment commentThreads
+  chatAiConfigChoices chatEffectiveToolChoice checkNodeSchema chatHistory chatServedPrompts chatToolChoiceFor chatTurnLimitMaximums comment commentThreads
   compiledPromptProvenance connectionFlow connectionGrant connectionGrants contextReset creditBalance creditLedgerEntries
   dashboardWidgetData dashboardWidgetPresets dashboardWidgetPresetsPage dashboardWidgets dashboardWidgetsPage deletedAppsWithPiiAccessRecord deleteWorkerPreview
   deliveryBatches driveFile driveFileExport driveFiles dueWakes edge edges effectiveAccess effectiveActionPolicy effectiveModelGroups

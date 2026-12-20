@@ -16,6 +16,7 @@ import { assertStorableText } from '../../../shared/lib/unstorableTextInput.js';
 import { isId } from '../../../shared/lib/entityRef/shape.js';
 import { assertFullyQualifiedUrn, parseUrnInput, UrnNotQualifiedError, validateUrnType } from '../../../shared/lib/urn.js';
 import { splitNodeUrnTolerant } from './splitNodeUrnTolerant.js';
+import type { AuthoredWithInput } from './taskUsed.js';
 import { REV_LABEL_MAX_LEN } from './nodeRevisionSnapshot.js';
 
 /** The most nodes one `updateNodes` call takes. Read per call, like `BATCH_READ_MAX_NODES`. */
@@ -38,6 +39,8 @@ export interface UpdateNodesRequest {
   patch: NodeClassificationPatch;
   reason: string;
   dryRun?: boolean | null;
+  /** #7040 — ONE claim for the whole batch, judged at the door and carried by every node's write. */
+  authoredWith?: AuthoredWithInput | null;
 }
 
 export type UpdateNodesStatus = 'UPDATED' | 'WOULD_UPDATE' | 'UNCHANGED' | 'UNAVAILABLE' | 'SKIPPED';
@@ -110,7 +113,9 @@ export function screenUpdateNodesRequest(input: UpdateNodesRequest): { nodes: st
     clean.objectType = patch.objectType;
   }
   if (patch.seq !== undefined) {
-    if (patch.seq !== null && !(Number.isSafeInteger(patch.seq) && Math.abs(patch.seq as number) <= 2147483647)) {
+    // Both bounds of the GraphQL Int (32-bit) range: Math.abs refused its minimum, -2147483648 (#6972).
+    const seq = patch.seq as number;
+    if (patch.seq !== null && !(Number.isSafeInteger(seq) && seq >= -2147483648 && seq <= 2147483647)) {
       throw badInput('updateNodes: `seq` must be a 32-bit integer or null.', { field: 'seq' });
     }
     clean.seq = patch.seq;

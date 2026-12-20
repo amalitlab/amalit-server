@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { testTrain } from './merge-train-test.mjs';
 
 const batch = {
-  repo: 'hadron-memory/hadron-server', base: 'a'.repeat(40), head: 'b'.repeat(40),
+  repo: 'amalitlab/hadron-server', base: 'a'.repeat(40), head: 'b'.repeat(40),
   worktree: '/disk/train', historical: false, diagnostic: false,
   merged: Array.from({ length: 6 }, (_, i) => ({ number: i + 1, head: String(i + 1).repeat(40), ref: `w/p${i + 1}`, commit: 'c'.repeat(40) })),
   dropped: [],

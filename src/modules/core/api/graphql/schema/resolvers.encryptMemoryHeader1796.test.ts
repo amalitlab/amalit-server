@@ -29,8 +29,6 @@ import { resolvers } from '../../../../../composition/api/graphql/schema/resolve
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
-
 const dataKey = Buffer.alloc(32, 41).toString('base64');
 const wrongKey = Buffer.alloc(32, 42).toString('base64');
 const passphrase = 'correct horse battery staple 1796';

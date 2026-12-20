@@ -17,7 +17,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const R = resolvers as any;
@@ -25,7 +24,7 @@ const M = R.Mutation;
 const Q = R.Query;
 let app: any, owner: any;
 const ctx = (): Context => ({ db, userId: owner.id, roles: ['READER'] }) as Context;
-const X = 'https://github.com/hadron-memory/hadron-server/issues/1999';
+const X = 'https://github.com/amalitlab/hadron-server/issues/1999';
 
 /**
  * Wait until every transaction that began before this call has ended (#6127: the shared helper, so the wait holds the

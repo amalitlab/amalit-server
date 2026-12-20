@@ -2,7 +2,7 @@
  * #4809 (cor:dmo:050:11): the deleteWorker reference census is bounded, runs once inside the SERIALIZABLE
  * transaction, and an unfinished census FAILS CLOSED with its own code (never admits, never WORKER_IN_USE).
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -12,7 +12,6 @@ import pg from 'pg';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { miscastHasReferences, WorkerCensusIncompleteError, workerCensusTimeoutMs } from '../../../lib/workerMiscastRepair.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 let f: any;

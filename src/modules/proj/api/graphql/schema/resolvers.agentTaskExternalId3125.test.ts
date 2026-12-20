@@ -6,21 +6,20 @@
  * names no task and can only ever concern the caller's own App.
  * Filterable in `agentTasks(externalId:)` inside the App read gate. GraphQL only (#2937).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 let org: any, app: any, other: any, owner: any, member: any, outsider: any;
 const ctx = (userId: string = owner.id): Context => ({ db, userId, roles: ['READER'] });
 
-const X = 'https://github.com/hadron-memory/hadron-server/issues/1999';
+const X = 'https://github.com/amalitlab/hadron-server/issues/1999';
 
 const create = (input: Record<string, unknown>, userId: string = owner.id, appRef: string = app.id) =>
   M.createAgentTask({}, { input: { appRef, title: 'T', ...input } }, ctx(userId));

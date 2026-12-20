@@ -109,7 +109,7 @@ describe('#3069 what the portal filter relies on', () => {
     expect(await exported('owner', await orgTaskSet('owner'))).toEqual(['tasks:agent-task', 'tasks:org-task']);
   });
 
-  // #6715 (QMX A; Peter's ruling B on #6826, https://github.com/hadron-memory/hadron-server/pull/6826#issuecomment-7756927858):
+  // #6715 (QMX A; Peter's ruling B on #6826, https://github.com/amalitlab/hadron-server/pull/6826#issuecomment-7756927858):
   // turned round. A platform ADMIN who is only an org READER no longer reads the Agent's instructions, but keeps the
   // record read (the gate's point 4), so the unfiltered org system list still names the Agent's system memory, and
   // createScope refuses a set holding it, as for any memory the caller cannot read. Leaving it out is the portal's job

@@ -24,8 +24,6 @@ import { MEMORY_INCLUDE } from '../../../../core/api/graphql/schema/resolvers.he
 import { testRunAgentId } from '../../../test/runAgent.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 const NodeR = (resolvers as any).Node;
 
 let n: number;

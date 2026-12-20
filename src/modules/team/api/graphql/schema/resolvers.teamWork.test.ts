@@ -18,7 +18,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignat
  * / WORKER_RETIRED) instead of the retired agent-roster checks.
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -30,13 +30,6 @@ import {
   WORKLOG_OBJECT_TYPE,
   WORK_DETAIL_MAX_CHARS,
 } from './resolvers.teamWork.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -477,16 +470,16 @@ describe('recordTeamWork — storage, governance, and races', () => {
 
 describe('teamWorkItems — the provenance read surface', () => {
   it('ownerless repo-number refs find every matching owner without changing qualified lookups', async () => {
-    await record(ctx(contrib.id), { ref: 'hadron-memory/hadron-cli#793' });
+    await record(ctx(contrib.id), { ref: 'amalitlab/hadron-cli#793' });
     await record(ctx(contrib.id), { ref: 'other/cli#793' });
     await record(ctx(contrib.id), { ref: 'other/clip#793' });
     await record(ctx(contrib.id), { ref: 'other/cli#1793' });
-    await record(ctx(contrib.id), { kind: 'repo', ref: 'hadron-memory/hadron-cli' });
+    await record(ctx(contrib.id), { kind: 'repo', ref: 'amalitlab/hadron-cli' });
 
     const tail = await items(ctx(contrib.id), { ref: 'cli#793' });
     expect(tail.total).toBe(2);
     expect(new Set(tail.items.map((item: { ref: string }) => item.ref))).toEqual(
-      new Set(['hadron-memory/hadron-cli#793', 'other/cli#793']),
+      new Set(['amalitlab/hadron-cli#793', 'other/cli#793']),
     );
     expect((await items(ctx(contrib.id), { ref: 'hadron-cli#793' })).total).toBe(1);
     expect((await items(ctx(contrib.id), { ref: 'other/cli#793' })).total).toBe(1);

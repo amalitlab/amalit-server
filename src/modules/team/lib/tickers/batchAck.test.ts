@@ -24,8 +24,6 @@ import { acknowledgeBatchProofs } from './acknowledge.js';
 import { batchProofPayload, type LoadedBatch } from './deliveryBatch.js';
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
 async function code(p: Promise<unknown> | (() => unknown)): Promise<string | undefined> {

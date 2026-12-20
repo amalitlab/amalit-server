@@ -14,7 +14,6 @@ import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 const header = 'x-hadron-operation-key';
 const key = Buffer.alloc(32, 71).toString('base64');
 const wrongKey = Buffer.alloc(32, 72).toString('base64');

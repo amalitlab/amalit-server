@@ -7,7 +7,7 @@
  * cannot read the memory keeps the missing-memory answer) and again under the
  * row lock.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
@@ -20,13 +20,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { mintUserApiKey } from '../../../../auth/middleware/auth.js';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null, writtenNodes: [] }),
-}));
 
 const REFUSAL = 'APP_MEMORY_SLUG_FIXED';
 const MESSAGE = 'A personal or private memory in an App keeps its slug. Its display name can be changed.';

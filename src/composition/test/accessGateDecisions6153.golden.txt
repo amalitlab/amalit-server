@@ -798,10 +798,10 @@ o1-reader | k:o2:linked | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDE
 o1-reader | k:o2:org | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND mWd=- mWo=- gWd=FORBIDDEN mB=-- gB=-- gML=- gRecL=-
 o1-reader | k:o2:public | mR=Y mRx=Y mW=- mF=Y mL=Y gN=Y gL=Y gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=r--- mWd=- mWo=- gWd=FORBIDDEN mB=-- gB=-- gML=- gRecL=Y
 o1-reader | p:free:o1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND mWd=- mWo=- gWd=FORBIDDEN mB=-- gB=-- gML=- gRecL=-
-o1-reader | p:free:o1:reader-share | mR=- mRx=- mW=- mF=- mL=- gN=Y gL=Y gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=r--- mWd=- mWo=- gWd=FORBIDDEN mB=-- gB=-- gML=- gRecL=Y
+o1-reader | p:free:o1:reader-share | mR=Y mRx=Y mW=- mF=Y mL=Y gN=Y gL=Y gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=r--- mWd=- mWo=- gWd=FORBIDDEN mB=-- gB=-- gML=- gRecL=Y
 o1-reader | p:free:solo | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND mWd=- mWo=- gWd=FORBIDDEN mB=-- gB=-- gML=- gRecL=-
 o1-reader | p:in-app-gone | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND mWd=- mWo=- gWd=FORBIDDEN mB=-- gB=-- gML=- gRecL=-
-o1-reader | p:in-app1 | mR=- mRx=- mW=- mF=- mL=- gN=Y gL=Y gRec=Y gW=W gWp=W gM=FORBIDDEN eA=rw-- mWd=- mWo=- gWd=W mB=-- gB=-- gML=- gRecL=Y
+o1-reader | p:in-app1 | mR=Y mRx=Y mW=Y mF=Y mL=Y gN=Y gL=Y gRec=Y gW=W gWp=W gM=FORBIDDEN eA=rw-- mWd=Y mWo=Y gWd=W mB=-- gB=-- gML=- gRecL=Y
 o1-reader | p:in-app1:no-sub | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND mWd=- mWo=- gWd=FORBIDDEN mB=-- gB=-- gML=- gRecL=-
 o1-reader | p:po:agent-z | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND mWd=- mWo=- gWd=FORBIDDEN mB=-- gB=-- gML=- gRecL=-
 o1-reader | p:po:free | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND mWd=- mWo=- gWd=FORBIDDEN mB=-- gB=-- gML=- gRecL=-
@@ -870,7 +870,7 @@ padmin | app:worker:app1 | mR=Y mRx=Y mW=Y mF=Y mL=Y gN=Y gL=Y gRec=Y gW=W gWp=W
 padmin | g:o1 | mR=Y mRx=Y mW=Y mF=Y mL=Y gN=Y gL=Y gRec=Y gW=W gWp=W gM=M eA=rwmd mWd=Y mWo=Y gWd=W mB=-- gB=-- gML=- gRecL=Y
 padmin | g:o1:in-app1 | mR=Y mRx=Y mW=Y mF=Y mL=Y gN=Y gL=Y gRec=Y gW=W gWp=W gM=M eA=rwmd mWd=Y mWo=Y gWd=W mB=-- gB=-- gML=- gRecL=Y
 padmin | install:app1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=Y gW=FORBIDDEN gWp=W gM=M eA=-w-d mWd=- mWo=- gWd=FORBIDDEN mB=-- gB=-- gML=Y gRecL=Y
-padmin | k:o1:deleted | mR=Y mRx=Y mW=Y mF=Y mL=- gN=- gL=- gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=M eA=NOT_FOUND mWd=Y mWo=Y gWd=FORBIDDEN mB=-- gB=-- gML=- gRecL=Y
+padmin | k:o1:deleted | mR=Y mRx=Y mW=- mF=Y mL=- gN=- gL=- gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=M eA=NOT_FOUND mWd=- mWo=- gWd=FORBIDDEN mB=-- gB=-- gML=- gRecL=Y
 padmin | k:o1:holding | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND mWd=- mWo=- gWd=FORBIDDEN mB=-- gB=-- gML=- gRecL=-
 padmin | k:o1:in-app-gone | mR=Y mRx=Y mW=Y mF=Y mL=Y gN=Y gL=Y gRec=Y gW=W gWp=W gM=M eA=rwmd mWd=Y mWo=Y gWd=W mB=-- gB=-- gML=- gRecL=Y
 padmin | k:o1:in-app1 | mR=Y mRx=Y mW=Y mF=Y mL=Y gN=Y gL=Y gRec=Y gW=W gWp=W gM=M eA=rwmd mWd=Y mWo=Y gWd=W mB=-- gB=-- gML=- gRecL=Y

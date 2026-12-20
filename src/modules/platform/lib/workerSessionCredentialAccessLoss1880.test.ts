@@ -5,7 +5,7 @@
  * Every door's case has the same shape: bind, lose access through the DOOR, regain it, and only then check. With no
  * check in between, S1's own stamp (made when a check runs) cannot be what ended it. A change that leaves the holder
  * able to hold the worker (hrn:node:hadronmemory.com:specs:cor:agt:020:09) leaves the credential live.
- * The gate's list: https://github.com/hadron-memory/hadron-server/issues/1880#issuecomment-7750786817
+ * The gate's list: https://github.com/amalitlab/hadron-server/issues/1880#issuecomment-7750786817
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
@@ -54,6 +54,8 @@ async function bind(t: { appId: string; workerId: string }, who = holder, roles:
   const session = await M.startSession({}, { input: { id: generateId(), workerRef: t.workerId, appRef: t.appId, force: true } }, as(who, roles));
   return { session, raw: S.credential(session) as string };
 }
+/** #7044: the platform role alone takes no free name, but keeps one held already; so these tests start from a held worker. */
+const hold = (t: { workerId: string }) => db.worker.update({ where: { id: t.workerId }, data: { heldByUserId: holder.id, heldAt: new Date() } });
 const orgRole = (role: string, who = holder) => db.orgMember.create({ data: { organizationId: orgId, userId: who.id, role: role as never } });
 const appRole = (appId: string, role: string, who = holder) => db.appMember.create({ data: { appId, userId: who.id, role } });
 
@@ -149,6 +151,7 @@ describe('#1880 S2b: the organization doors', () => {
     it(`updateUserRoles ends it when the platform ${role} role was the only standing`, async () => {
       const t = await team({ organizationId: orgId });
       await db.user.update({ where: { id: holder.id }, data: { roles: [role] as never } });
+      await hold(t);
       const { session, raw } = await bind(t, holder, [role]);
       await M.updateUserRoles({}, { userId: holder.id, roles: ['READER'] }, platformAdmin());
       expect(await row(session.id)).toMatchObject({ revokedReason: 'holder-may-not-hold' });
@@ -160,6 +163,7 @@ describe('#1880 S2b: the organization doors', () => {
   it('updateUserRoles leaves it live when the holder has another standing, or keeps a platform role that suffices', async () => {
     const t = await team({ organizationId: orgId });
     await db.user.update({ where: { id: holder.id }, data: { roles: ['ADMIN', 'OWNER'] } });
+    await hold(t);
     const { raw } = await bind(t, holder, ['ADMIN', 'OWNER']);
     await M.updateUserRoles({}, { userId: holder.id, roles: ['ADMIN'] }, platformAdmin());
     expect(await check(raw)).toMatchObject({ live: true });
@@ -517,6 +521,7 @@ describe('#1880 S2b: connections', () => {
     try {
       const t = await team({ organizationId: orgId });
       await db.user.update({ where: { id: holder.id }, data: { roles: ['ADMIN'] } });
+      await hold(t);
       const { session } = await bind(t, holder, ['ADMIN']);
       await M.updateUserRoles({}, { userId: holder.id, roles: ['READER'] }, { ...platformAdmin(), db: single } as Context);
       expect(await row(session.id)).toMatchObject({ revokedReason: 'holder-may-not-hold' });
