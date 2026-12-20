@@ -5,6 +5,7 @@
  * boundary (`withToolErrorBoundary`), so these tests sample tools and arguments instead of naming each handler.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
@@ -150,6 +151,44 @@ describe('#7459 a malformed URN argument answers a typed refusal, on every MCP t
   /** `{ a: { b: { c: bad } } }` for the path a.b.c: what a caller sends, as far as the gate can tell (a list item is read as its object). */
   const nest = (path: string[], leaf: unknown): Record<string, unknown> => path.reduceRight<unknown>((inner, key) => ({ [key]: inner }), leaf) as Record<string, unknown>;
 
+  /** The arguments that speak of a URN, that the gate does not reach, and that are not named as not a reference. */
+  function unplacedOf(found: Array<{ tool: string; path: string[] }>): string[] {
+    return found
+      .filter((f) => !(f.path.at(-1)! in NOT_A_REFERENCE) && malformedUrnArgument(nest(f.path, 'a\u0000')) === null
+        // A container (install, instruction) holds the references and is not one: it counts when a URN-named field put under it, at
+        // its full path, is refused (so every key above it is read and it is itself a container, not a string the gate skips).
+        && malformedUrnArgument(nest([...f.path, 'urn'], 'a\u0000')) === null)
+      .map((f) => `${f.tool}.${f.path.join('.')}`);
+  }
+  const walkTool = (tool: string, shape: Record<string, Walker>) => {
+    const found: Array<{ tool: string; path: string[] }> = [];
+    for (const [arg, z] of Object.entries(shape)) walkSchema(z, [arg], tool, found);
+    return found;
+  };
+
+  // #7483: the schema walk excuses a container only when the argument is an object (or a list of objects).
+  it('#7483: a STRING argument named like a container is not excused, an object of the same name is', () => {
+    for (const name of ['install', 'edges', 'addEdges', 'instruction', 'input', 'blocks', 'sources', 'specsTouched', 'specsMustChange']) {
+      const asString = walkTool('t', { [name]: z.string().describe('the URN of the thing') });
+      expect(unplacedOf(asString), `${name} as a string`).toEqual([`t.${name}`]);
+      const asOptionalString = walkTool('t', { [name]: z.string().optional().describe('the URN of the thing') });
+      expect(unplacedOf(asOptionalString), `${name} as an optional string`).toEqual([`t.${name}`]);
+      const asObject = walkTool('t', { [name]: z.object({ urn: z.string() }).describe('the URN of the thing') });
+      expect(unplacedOf(asObject), `${name} as an object`).toEqual([]);
+      const asList = walkTool('t', { [name]: z.array(z.object({ urn: z.string() })).describe('the URN of the thing') });
+      expect(unplacedOf(asList), `${name} as a list of objects`).toEqual([]);
+    }
+  });
+
+  it('#7483: the walk reaches a URN argument inside a union, a tuple and a lazy schema', () => {
+    const inUnion = walkTool('t', { either: z.union([z.string(), z.object({ node: z.string().describe('the node URN') })]) });
+    expect(inUnion.map((f) => f.path.join('.'))).toEqual(['either.node']);
+    const inTuple = walkTool('t', { pair: z.tuple([z.string(), z.object({ node: z.string().describe('the node URN') })]) });
+    expect(inTuple.map((f) => f.path.join('.'))).toEqual(['pair.node']);
+    const inLazy = walkTool('t', { later: z.lazy(() => z.object({ node: z.string().describe('the node URN') })) });
+    expect(inLazy.map((f) => f.path.join('.'))).toEqual(['later.node']);
+  });
+
   it('every registered argument that speaks of a URN is reached and judged by the gate from the top, or named as not a reference', () => {
     const server = (createMcpServerInstance as unknown as (...a: unknown[]) => { _registeredTools: Record<string, { inputSchema?: { shape?: Record<string, Walker> } & Record<string, Walker> }> })(
       { userId: 'x', roles: ['ADMIN'], clientId: 'user:x' }, () => undefined, null, {},
@@ -161,12 +200,7 @@ describe('#7459 a malformed URN argument answers a typed refusal, on every MCP t
     }
     expect(found.length, 'the walk reads the tools').toBeGreaterThan(50);
     // Reached, not only named: a value with a NUL sent at the argument's full path has to be refused by the gate.
-    const unplaced = found
-      .filter((f) => !(f.path.at(-1)! in NOT_A_REFERENCE) && malformedUrnArgument(nest(f.path, 'a\u0000')) === null
-        // A container (install, instruction) holds the references and is not one: it counts when a URN-named field put under it, at
-        // its full path, is refused (so every key above it is read and it is itself a container, not a string the gate skips).
-        && malformedUrnArgument(nest([...f.path, 'urn'], 'a\u0000')) === null)
-      .map((f) => `${f.tool}.${f.path.join('.')}`);
+    const unplaced = unplacedOf(found);
     expect(unplaced, 'arguments that speak of a URN, that the gate does not reach, and that are not named as not a reference').toEqual([]);
     // The allowlist holds nothing the gate already judges, and nothing that no tool declares any more.
     for (const name of Object.keys(NOT_A_REFERENCE)) {
