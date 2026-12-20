@@ -21,7 +21,7 @@
  *
  * Idempotent — if the user already has an AppMember row, the existing
  * row is returned with no role change, also when the row appears while
- * the join runs (#6862, QPG = A): the self-join only creates.
+ * the join runs (#6862): the self-join only creates (cor:dmo:050:04).
  */
 
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';

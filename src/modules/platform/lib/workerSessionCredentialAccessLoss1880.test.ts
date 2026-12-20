@@ -23,6 +23,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
 import { checkWorkerSessionCredential, issueWorkerSessionCredential } from './workerSessionCredential.js';
 import { endDepartedMemberGrants } from './grants/departure.js';
 import { joinApp } from '../controller/operations/joinApp.js';
+import { ensureAppMember } from '../controller/operations/ensureAppMember.js';
 
 const M = resolvers.Mutation as any;
 const S = (resolvers as any).Session;
@@ -356,7 +357,7 @@ describe('#6862: the departure end judges this organization only, and only after
 });
 
 describe('#6862: a self-join never changes a role the person already holds', () => {
-  const ownerOf = async (t: { appId: string; workerId: string }, maxMembers: number | 'unlimited' = 'unlimited') => {
+  const setPolicy = async (t: { appId: string; workerId: string }, maxMembers: number | 'unlimited' = 'unlimited') => {
     await db.agent.updateMany({
       where: { appAgents: { some: { appId: t.appId } } },
       data: { installationPolicy: { maxMembers, memberRoles: ['owner', 'member'], selfJoinRole: 'member' } },
@@ -397,6 +398,22 @@ describe('#6862: a self-join never changes a role the person already holds', () 
     expect(await db.appMember.findUniqueOrThrow({ where: { appId_userId: { appId: t.appId, userId: holder.id } } })).toMatchObject({ role: 'member', createdBy: holder.id });
   });
 
+  it('returns an existing member as stored: a role the App no longer offers, or an App at its limit, refuses nothing', async () => {
+    const t = await team({ ownerUserId: owner.id });
+    await setPolicy(t, 1);
+    await appRole(t.appId, 'owner');
+    expect(await ensureAppMember(db, t.appId, holder.id, 'member', { actorId: holder.id, createOnly: true })).toEqual({ priorRole: 'owner', role: 'owner' });
+    expect(await ensureAppMember(db, t.appId, holder.id, 'nonesuch', { actorId: holder.id, createOnly: true })).toEqual({ priorRole: 'owner', role: 'owner' });
+    expect((await db.appMember.findUniqueOrThrow({ where: { appId_userId: { appId: t.appId, userId: holder.id } } })).role).toBe('owner');
+  });
+
+  it('the managers\' path still writes the role it is given, and answers with it and the prior one', async () => {
+    const t = await team({ ownerUserId: owner.id });
+    await appRole(t.appId, 'owner');
+    expect(await ensureAppMember(db, t.appId, holder.id, 'member')).toEqual({ priorRole: 'owner', role: 'member' });
+    expect((await db.appMember.findUniqueOrThrow({ where: { appId_userId: { appId: t.appId, userId: holder.id } } })).role).toBe('member');
+  });
+
   it('keeps an owner role granted between its read and its write, answers owner, and leaves a live credential live', async () => {
     const t = await team({ ownerUserId: owner.id });
     const sessionId = generateId();
@@ -408,7 +425,7 @@ describe('#6862: a self-join never changes a role the person already holds', () 
 
   it('does the same with the App at its member limit: the existing membership, not MaxMembersExceededError', async () => {
     const t = await team({ ownerUserId: owner.id });
-    await ownerOf(t, 1);
+    await setPolicy(t, 1);
     const sessionId = generateId();
     const answer = await joinApp(racing(grantOwner(t, sessionId)), { appId: t.appId, userId: holder.id });
     expect(answer.role).toBe('owner');
@@ -436,6 +453,8 @@ describe('#6862: a self-join never changes a role the person already holds', () 
     url.searchParams.set('options', '-c default_transaction_isolation=repeatable\\ read');
     const repeatable = new PrismaClient({ datasourceUrl: url.toString() });
     try {
+      const [{ iso }] = await repeatable.$queryRaw<Array<{ iso: string }>>`SELECT current_setting('default_transaction_isolation') AS iso`;
+      expect(iso).toBe('repeatable read'); // the client really defaults to it, so the test cannot pass for want of the setting
       const observed = observeTransactionBackend(repeatable);
       const sessionId = generateId();
       let running!: Promise<unknown>;

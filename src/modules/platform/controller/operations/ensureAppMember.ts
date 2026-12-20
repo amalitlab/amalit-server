@@ -113,8 +113,9 @@ export async function ensureAppMember(
   ctx: {
     actorId?: string | null;
     /**
-     * #6862 (QPG = A, Holger): the self-join door. It only ever creates: a membership that exists, including one committed while this
-     * call waited, is returned as stored, with no role change, no credential end and no capacity refusal.
+     * #6862: the self-join door (a self-join never changes a role the person already holds, cor:dmo:050:04). It only ever creates: a
+     * membership that exists, including one committed while this call waited, is returned as stored, with no role change, no
+     * credential end and no capacity refusal. When this call opens its own transaction it is READ COMMITTED, so it sees that row.
      */
     createOnly?: boolean;
   } = {},
@@ -162,7 +163,8 @@ export async function ensureAppMember(
     }
     if (!offered.roles.includes(role)) throw new InvalidRoleError(role, offered.roles);
     if (role === 'owner') await requireOwnerIsOrgMember(tx, appId, userId);
-    const existing = await tx.appMember.findUnique({
+    // createOnly has read the row above (and returned if it was there): nothing is held here.
+    const existing = ctx.createOnly ? null : await tx.appMember.findUnique({
       where: { appId_userId: { appId, userId } },
     });
     if (!existing && maxMembers !== 'unlimited') {
@@ -200,7 +202,7 @@ export async function ensureAppMember(
   // A transaction-scoped lock needs a transaction: run in the caller's, or
   // open one.
   if ('$transaction' in db && typeof db.$transaction === 'function') {
-    return (db as PrismaClient).$transaction((tx) => admit(tx));
+    return (db as PrismaClient).$transaction((tx) => admit(tx), ctx.createOnly ? { isolationLevel: 'ReadCommitted' } : undefined);
   }
   return admit(db as Prisma.TransactionClient);
 }
