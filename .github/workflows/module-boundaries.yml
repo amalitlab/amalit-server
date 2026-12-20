@@ -18,8 +18,10 @@ name: Module Boundaries
 #    the read is refused when the script is run (`NeedsNotComposedError`); this names the script before that.
 #
 # It listens to `merge_group` so that two pull requests that each hold are also judged together on the merged tree.
-# NOT a required check yet: making it one is a change to the `main` ruleset (Holger's ruling of 2026-12-05 on #6153:
-# required from the day the team resumes). Until then a red run here does not block a merge; it is a finding to fix.
+# REQUIRED (#6868, Holger's ruling of 2026-12-05 on #6153): the `main` ruleset requires the check `module-boundaries`,
+# so a red run blocks the merge. The check context is the job id below: renaming the job, giving it a `name:`, a
+# matrix, a job-level `if:` or a `paths:` filter would leave the required check unreported and block every merge
+# (`scripts/check-merge-queue-workflows.test.ts`, REQUIRED).
 #
 # No `paths:` filter: any file under `src/` can add an import. The report and the check take seconds; the install is
 # the rest of the run.

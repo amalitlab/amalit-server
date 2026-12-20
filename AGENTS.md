@@ -36,8 +36,8 @@ The source is split into modules (#6153). The rules, the tools and what to do wh
 - **A stand-alone entry point** (a script, a seed, a hand-run job) that uses the shared database client starts with a
   static `import '<path>/src/composition/hooks.js';`. `pnpm modules:slots` names one that does not.
 
-The `Module Boundaries` workflow runs `modules:check` and `modules:slots` on every pull request. It is not a required
-check, so a red run does not block the merge queue: it is still yours to fix before the merge.
+The `Module Boundaries` workflow runs `modules:check` and `modules:slots` on every pull request and queue entry. Its
+check `module-boundaries` is required (#6868): a red run blocks the merge.
 
 ## Use of Hadron
 
@@ -162,9 +162,9 @@ one role and leaves `MIGRATE_DATABASE_URL` unset.
 ## Merge notes (merge queue, #4819)
 
 `main` merges through a GitHub merge queue. Required checks: `test`, `tsc`, `no-agent-specific-code`,
-`no-station-refs`, `urn-rename-aliased` (the live ruleset is authoritative). A `merge_group` run has no PR number, so
-its `concurrency` group is its own `run_id` and it is never cancelled. A new workflow needs an entry in
-`scripts/check-merge-queue-workflows.test.ts`. Never re-run a red required check hoping it turns green. Details:
+`no-station-refs`, `urn-rename-aliased`, `module-boundaries` (the live ruleset is authoritative). A `merge_group` run
+has no PR number, so its `concurrency` group is its own `run_id` and it is never cancelled. A new workflow needs an
+entry in `scripts/check-merge-queue-workflows.test.ts`. Never re-run a red required check hoping it turns green. Details:
 `docs/engineering/merge-queue.md`.
 
 ## Seed fixtures

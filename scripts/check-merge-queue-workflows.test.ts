@@ -40,7 +40,7 @@ const DECISIONS: Record<string, Decision> = {
   'workflow-guard.yml': { queue: true, why: 'advisory in the queue (not required): whole-tree over every workflow file, so two PRs adding workflows are judged together; seconds' },
   'conflict-markers.yml': { queue: true, why: 'advisory in the queue (not required): whole-tree git grep over tracked files (#5655), so a marker a merge brings in is caught on the merged tree; unfiltered, seconds' },
   'no-unscoped-loc.yml': { queue: true, why: 'advisory in the queue (not required): whole-tree grep guard on src; seconds; a path filter, if GitHub ignores it on merge_group, only makes it run on every entry' },
-  'module-boundaries.yml': { queue: true, why: 'advisory in the queue (not required yet): whole-tree; it installs the dependencies without their install scripts, because the check reads files with the TypeScript parser. It prints the import report and fails when a per-file count in scripts/modules/boundary-baseline.tsv rises (#6153), so two PRs that each hold are judged together on the merged tree. Making it required is a ruleset change (ruled for the day the team resumes) and then it also belongs in REQUIRED below' },
+  'module-boundaries.yml': { queue: true, why: 'REQUIRED (#6868): whole-tree; it installs the dependencies without their install scripts, because the check reads files with the TypeScript parser. It prints the import report and fails when a per-file count in scripts/modules/boundary-baseline.tsv rises (#6153), so two PRs that each hold are judged together on the merged tree; about a minute' },
   'db-ops-budget.yml': { queue: true, why: 'advisory in the queue (not required): the database operations of the most common requests may only fall (#7101, scripts/dbops/dbops-baseline.tsv), so two PRs that each hold are judged together on the merged tree; unfiltered, about 3 minutes beside the shards. Making it required is a ruleset change, the project lead\'s decision, and then it also belongs in REQUIRED below' },
   'restore-private-cluster.yml': {
     queue: false,
@@ -211,8 +211,8 @@ describe('merge queue workflow contract (#4819)', () => {
   // The two prose lists of the required checks (AGENTS.md, which CLAUDE.md imports, and the merge-queue guide) are
   // read by every agent before a merge; they drifted from this table once already (#6868 found both still at five).
   it.each([
-    ['AGENTS.md', /Required checks: ([\s\S]*?)\(the live ruleset/],
-    ['docs/engineering/merge-queue.md', /\*\*Required checks:\*\* ([\s\S]*?)\(read the live ruleset/],
+    ['AGENTS.md', /Required checks: ([\s\S]*?)the live ruleset/],
+    ['docs/engineering/merge-queue.md', /\*\*Required checks:\*\* ([\s\S]*?)read the live ruleset/],
   ])('%s lists exactly the required checks of REQUIRED', (doc, re) => {
     const m = readFileSync(join(process.cwd(), doc), 'utf8').match(re);
     expect(m, `${doc}: the required-checks sentence is gone`).not.toBeNull();
