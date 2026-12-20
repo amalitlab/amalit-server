@@ -89,7 +89,6 @@ import { readableUserMergeCollisions } from '../modules/platform/lib/userMergeCo
 import { userMergeOpenAlarmCount } from '../modules/proj/lib/agentTasks/userMergeAlarmCount.js';
 import { markNeedsComposed } from '../shared/lib/needs.js';
 import { refuseReservedTeamHandle } from '../modules/platform/lib/teamTagSnapshot.js';
-import { organizationsOnceNamed } from '../modules/core/lib/urnAlias.js';
 import { coreNeeds } from '../modules/core/needs.js';
 import { dbClientNeeds } from '../shared/integrations/db/needs.js';
 import {
@@ -133,7 +132,6 @@ import { attributedRequestActivity } from '../modules/platform/lib/requestActivi
 import { resolveRunTools } from './lib/runner/tools/index.js';
 import { usageQueries } from '../modules/analytics/api/graphql/schema/resolvers.query.usage.js';
 import { isUsageActivityBucketSize } from '../modules/analytics/lib/usageActivity.js';
-import { authoredNodeFields } from '../modules/core/lib/nodeTrackedFields.js';
 import { workerReferenceError } from '../modules/platform/lib/workerReferenceError.js';
 import { questionLogBeforeMemoryReconfigured, questionsBeforeMemoryRemoved } from '../modules/platform/lib/questions/memoryContainment.js';
 import { platformOwnedNodeFamilies } from '../modules/platform/lib/ownedNodeFamilies.js';
@@ -165,7 +163,7 @@ import { holdsContentReadIndependently } from '../modules/core/api/graphql/schem
 import { endDepartedMemberGrants } from '../modules/platform/lib/grants/departure.js';
 import { personAccessReduced } from '../modules/platform/lib/workerSessionCredential.js';
 import { assertLedgerSnapshotFresh, detachOwnerFromLedger } from '../modules/billing/lib/metering/ledgerOwner.js';
-import { assertPersonMemoriesMayBeErased } from '../modules/core/controller/operations/erasePersonMemories.js';
+import { fillCore, fillCoreAuthNeeds, fillCoreDbClientNeeds } from '../modules/core/fill.js';
 import {
   deleteOwnerSecrets, endPersonGrants, erasePersonConnections, erasePersonMemberships, erasePersonOwnedData,
   releasePersonHoldsAndSessions, removeOrganizationChatTools,
@@ -194,12 +192,12 @@ registerLinkReader();
 /** `auth`'s slots: QOJ's merge-preview collision answer is filled by platform and alarm count by proj; absent providers refuse the call. */
 export function provideAuthNeeds(): void {
   authNeeds.provide('refuseReservedHandle', 'platform', refuseReservedTeamHandle);
-  authNeeds.provide('organizationsOnceNamed', 'core', organizationsOnceNamed);
+  // `core`'s two slots here (`organizationsOnceNamed`, `beforePersonMemoriesErased`): `core` fills them itself (#6896).
+  fillCoreAuthNeeds();
   authNeeds.provide('userMergeCollisions', 'platform', readableUserMergeCollisions);
   authNeeds.provide('userMergeOpenAlarmCount', 'proj', userMergeOpenAlarmCount);
   // Deleting an owner (`auth/needs.ts`, "Deleting an owner"): `auth` owns the transaction and asks each module for its part.
   authNeeds.provide('ownerLedgerSnapshotFresh', 'billing', assertLedgerSnapshotFresh);
-  authNeeds.provide('beforePersonMemoriesErased', 'core', assertPersonMemoriesMayBeErased);
   authNeeds.provide('erasePersonOwnedData', 'platform', erasePersonOwnedData);
   authNeeds.provide('releasePersonHoldsAndSessions', 'platform', releasePersonHoldsAndSessions);
   authNeeds.provide('erasePersonConnections', 'platform', erasePersonConnections);
@@ -214,7 +212,6 @@ export function provideAuthNeeds(): void {
   authNeeds.provide('personAccessReduced', 'platform', personAccessReduced);
 }
 
-provideAuthNeeds();
 
 /**
  * `core`'s slots (`core/needs.ts`). Required: the module above that can hold a memory against its removal, the one that
@@ -263,7 +260,6 @@ export function provideCoreNeeds(): void {
   coreNeeds.provide('installTarget', 'platform', () => appInstallTargetWrites);
 }
 
-provideCoreNeeds();
 
 // The records below are frozen: every caller of a slot is handed the same object, and none may change it.
 /** What fills `platform`'s slot `usageActivity`: `analytics`' query and guard, nothing added. */
@@ -324,7 +320,6 @@ export function providePlatformNeeds(): void {
   platformNeeds.provide('hostKeys', 'team', async () => teamHostKeys);
 }
 
-providePlatformNeeds();
 
 /**
  * `analytics`' slot (`analytics/needs.ts`), required: whether a request counts as live activity of the session it is
@@ -334,7 +329,6 @@ export function provideAnalyticsNeeds(): void {
   analyticsNeeds.provide('requestCountsAsActivity', 'platform', attributedRequestActivity);
 }
 
-provideAnalyticsNeeds();
 
 /** `team`'s steps of the matcher tick, its own functions as they are (`proj/needs.ts`). */
 const teamMatcherTickSteps: MatcherTickSteps = Object.freeze<MatcherTickSteps>({
@@ -362,15 +356,42 @@ export function provideProjNeeds(): void {
   projNeeds.provide('stoppedAndHeld', 'team', async () => teamStoppedAndHeld);
 }
 
-provideProjNeeds();
 
 /** The database client's two required slots (`shared/integrations/db/needs.ts`): what it does for a module on every write. */
 export function provideDbClientNeeds(): void {
-  dbClientNeeds.provide('authoredNodeFields', 'core', authoredNodeFields);
+  // `authoredNodeFields`: `core` fills it itself (#6896).
+  fillCoreDbClientNeeds();
   dbClientNeeds.provide('refusalOfDatabaseError', 'platform', workerReferenceError);
 }
 
-provideDbClientNeeds();
+
+/**
+ * The modules that fill their own slots (#6896; D7: the providing module fills them itself), each under its name. A
+ * module's `fill` lives in its `fill.ts`, which its `module.ts` re-exports as the manifest's `fill`: this file imports
+ * the `fill.ts`, not the manifest, because it is the first import of every stand-alone script and the manifest loads
+ * the module's jobs, routes and resolvers. `src/composition/test/moduleFills6896.test.ts` keeps this list and the
+ * manifests' `fill` in step.
+ */
+export const moduleFills: Readonly<Record<string, () => void>> = { core: fillCore };
+
+/**
+ * Fills every register, in this order: the composition's fills of `auth`, `core`, `platform`, `analytics`, `proj` and
+ * the database client, then each module's own fill in list order. `provideAuthNeeds()` and `provideDbClientNeeds()`
+ * also ask `core` for its part, so a test that empties one of those registers and calls the function gets the whole
+ * register back; at start that part is filled twice, and the second fill replaces each function with itself
+ * (`provide` keeps a provider's place). Exported for the pin of the fill order (`moduleFills6896.test.ts`).
+ */
+export function fillRegisters(): void {
+  provideAuthNeeds();
+  provideCoreNeeds();
+  providePlatformNeeds();
+  provideAnalyticsNeeds();
+  provideProjNeeds();
+  provideDbClientNeeds();
+  for (const fill of Object.values(moduleFills)) fill();
+}
+
+fillRegisters();
 
 // Every register is filled: from here on a slot may be read (`shared/lib/needs.ts`). A process that never gets here
 // and reads a slot is refused, so an optional slot's default is never the answer of a script that forgot this file.
