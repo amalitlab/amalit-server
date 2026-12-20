@@ -474,9 +474,14 @@ describe('#4885: a withdrawn negative verdict is its own bucket, not a negative'
   it('a withdrawal event naming another seat\'s verdict does not withdraw this one', async () => {
     const a = await review({ verdict: 'CHANGES_REQUESTED' });
     const b = await review({ verdict: 'CHANGES_REQUESTED' });
-    await withdraw(b);
-    expect(a).toBeTruthy();
-    expect(await rows()).toMatchObject([{ reviews: 2, negativeReviews: 1, withdrawnNegativeReviews: 1 }]);
+    const bVerdict = await db.agentTeamEvent.findFirstOrThrow({ where: { taskId: b.id, type: 'review.verdict' } });
+    // The withdrawal sits on seat A's task but names seat B's verdict event (written directly: the mutation only ever
+    // names the seat's own verdict), so only the verdictEventId match in `is_withdrawn` can tell it is not A's.
+    await db.agentTeamEvent.create({ data: {
+      appId: app.id, taskId: a.id, type: 'review.verdict.withdrawn', actorUserId: holder.id, createdAt: MID_NOV,
+      payload: { slot: 'sA', head: H, verdictEventId: bVerdict.id, receipt: 'https://example.test/receipt' },
+    } });
+    expect(await rows()).toMatchObject([{ reviews: 2, negativeReviews: 2, withdrawnNegativeReviews: 0 }]);
   });
 
   it('the SDL states both counts as non-null Ints', async () => {

@@ -125,6 +125,11 @@ function reEscape(s: string): string {
  * scoped `entry_node_urn` rewrites — nothing was ever namespaced under it — but
  * still runs the FK-scoped `urn` rewrites (which heal drift). Idempotent, and
  * must run inside the same transaction as the `User.handle` update.
+ *
+ * **Test seam (#7237).** No production code calls this. The owner-root hooks run `core`'s `renameUserMemories` and
+ * `platform`'s `renamePlatformOwnerUrns` as two handlers (`ownerRootHandlers.ts`, registered in
+ * `src/composition/hooks.ts`); this runs both in one transaction for the tests that want the whole cascade. A test of
+ * the platform half alone calls the handler (`platformOwnerRootHandlers6161.test.ts`).
  */
 export async function renameOwnerNamespacedUrns(
   tx: Prisma.TransactionClient,
