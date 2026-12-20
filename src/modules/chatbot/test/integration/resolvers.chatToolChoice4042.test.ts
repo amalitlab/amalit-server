@@ -1,7 +1,7 @@
 /**
  * #4042 (cor:dmo:050:10, cor:acl:030:01) — the chat turn's tool-choice decision, exposed on the resolved config
  * (`ResolvedAiConfig.toolChoice`, `Query.chatEffectiveToolChoice`) and for an unsaved pair (`Query.chatToolChoiceFor`).
- * Both read the ONE predicate in `lib/llm/chatToolChoice.ts`.
+ * Both read the ONE predicate in `src/modules/platform/lib/llm/chatToolChoice.ts`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Organization, User, Agent, App, AiServiceConfig } from '../../../../generated/prisma/index.js';
