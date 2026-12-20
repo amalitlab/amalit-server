@@ -2065,6 +2065,8 @@ function type7OpenerAbove(lines: string[], starts: number[], states: ReadonlyMap
 /** #6585 — the lines of the one shape {@link htmlBlockBeforeFence} recognises. */
 const SHAPE_FINISHED_HEADING_OR_BREAK = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$)/;
 const SHAPE_BARE_FENCE = /^(`{3,}|~{3,})[ \t]*$/;
+/** #7376 — a column-0 fence that opens a completed block before the HTML block: its info string may hold anything, but a backtick fence's holds no backtick (CommonMark 4.5). */
+const SHAPE_FENCE_OPENER = /^(`{3,}|~{3,})(.*)$/;
 const SHAPE_TYPE6_OPENER = new RegExp(`^ {0,3}<\\/?(?:${BLOCK6})(?:[ \\t]|>|\\/>|$)`, 'i');
 const SHAPE_BLOCK_MARKER_LINE = /^(?:[-*+]|\d{1,9}[.)])[ \t]+[\p{L}\p{N}][^`~<]*$/u;
 const SHAPE_BLOCK_TEXT_LINE = /^[\p{L}\p{N}][^`~<]*$/u;
@@ -2080,19 +2082,22 @@ const SHAPE_BLOCK_TEXT_LINE = /^[\p{L}\p{N}][^`~<]*$/u;
  * here says those bodies keep it): a block line whose text after the marker does not start with a letter or digit (`- *a*`, `> x`, `- <b>`)
  * or holds a backtick, a tilde or `<`; an opener indented four or more spaces (an indented code block); a block after a list item or a
  * quote; a second item after a blank; a blank-free run (the fence is then inside the block: `k >= i`); and a completed block before the
- * HTML block that is not a bare fence, such as a fence with an info string or a tab-indented one (a known limit: three readers lose the anchor
- * there, hadron-server#7376). What it DOES take, since only the marker and text lines' first character is constrained: `<p>` (type 6), an
- * entity such as `&amp;` in a block line, several blank lines, CRLF line ends. The fence line itself is never read, so an info string or a tab
+ * HTML block that is not a column-0 fence, a heading or a thematic break (#7376 made a fence with an info string one, where a marker line is in
+ * the block: a backtick fence's info string holds no backtick; an indented fence is not one, and a tab-indented line before the block is
+ * {@link outerFenceOpenAtEnd}'s). What it DOES take, since only the marker and text lines' first character is constrained: `<p>` (type 6), an
+ * entity such as `&amp;` in a block line, several blank lines, CRLF line ends. The LAST fence line (the one at `i`) is never read, so an info string or a tab
  * on it changes nothing here. htmlBlockShapes6585.test.ts pins the answer row by row.
  */
 export function htmlBlockBeforeFence(lines: string[], i: number): 0 | 6 | 7 {
   const at = (k: number): string => lines[k]!.replace(/\r$/, '');
   let k = 0;
+  let infoFence = false;
   for (; k < i; k += 1) {
     const l = at(k);
     if (l.trim() === '' || SHAPE_FINISHED_HEADING_OR_BREAK.test(l)) continue;
-    const open = SHAPE_BARE_FENCE.exec(l);
-    if (!open) break;
+    const open = SHAPE_FENCE_OPENER.exec(l);
+    if (!open || (open[1]![0] === '`' && open[2]!.includes('`'))) break;
+    if (open[2]!.trim() !== '') infoFence = true;
     let c = k + 1;
     const run = open[1]!;
     while (c < i && !(SHAPE_BARE_FENCE.exec(at(c))?.[1]?.startsWith(run))) c += 1;
@@ -2103,9 +2108,14 @@ export function htmlBlockBeforeFence(lines: string[], i: number): 0 | 6 | 7 {
   const opener = at(k);
   const type = SHAPE_TYPE6_OPENER.test(opener) ? 6 : /^ {0,3}</.test(opener) && isType7Line(opener.replace(/^ {1,3}/, '')) ? 7 : 0;
   if (type === 0) return 0;
+  let markers = false;
   for (k += 1; k < i && at(k).trim() !== ''; k += 1) {
-    if (!SHAPE_BLOCK_MARKER_LINE.test(at(k)) && !SHAPE_BLOCK_TEXT_LINE.test(at(k))) return 0;
+    if (SHAPE_BLOCK_MARKER_LINE.test(at(k))) markers = true;
+    else if (!SHAPE_BLOCK_TEXT_LINE.test(at(k))) return 0;
   }
+  // #7376: a block with no marker line has no list item for marked to hold the fence in, and #6427's walk already closes it right; the shape
+  // is taken after an info-string fence only where a marker line is what loses the anchor (the comparison with main changed no other body).
+  if (infoFence && !markers) return 0;
   if (k >= i) return 0; // no blank: the fence is inside the block (#6024's pin for a heading line, #6940's rows for plain lines after a closed fence)
   for (; k < i; k += 1) if (at(k).trim() !== '') return 0;
   return type;
@@ -2255,7 +2265,13 @@ function outerFenceOpenAtEnd(text: string): boolean {
       open = { ch: opener[1]![0]!, len: opener[1]!.length };
       continue;
     }
-    if (!/^[A-Za-z][A-Za-z0-9 .,;:'"()-]*$/.test(line)) return false;
+    // #7376: a line indented four columns or more (a tab is to the next tab stop, so any leading tab) is indented code, or a paragraph's
+    // continuation: never a fence and never a container, so a fence run in it opens nothing (CommonMark 4.4). What follows the indent is judged
+    // as any line is: a fence run (with its info string) or plain prose; anything else is left to the caller's walk.
+    const indented = /^(?: {4,}|\t)[ \t]*(.*)$/.exec(line);
+    const text = indented ? indented[1]! : line;
+    if (indented && (text === '' || /^(?:`{3,}|~{3,})[^`]*$/.test(text))) continue;
+    if (!/^[A-Za-z][A-Za-z0-9 .,;:'"()-]*$/.test(text)) return false;
   }
   return open !== null;
 }

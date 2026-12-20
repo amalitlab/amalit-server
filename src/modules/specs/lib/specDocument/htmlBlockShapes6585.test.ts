@@ -57,7 +57,7 @@ describe('#6585 three HTML-block shapes', () => {
 // htmlBlockBeforeFence answers for the last line, the fence (0: not the shape, so #6427's walk decides; 6 or 7: the shape, with the block's
 // type; the rows pin the shape's own answer, so a widened indent or a dropped guard is red on the row, not only on a rewritten output); the
 // readers that still lose it after neutraliseBodyEnd (`lostAfter`); and the exact output, null when the body is returned unchanged.
-// A row with a non-empty `lostAfter` is a KNOWN LIMIT: the anchor is lost today, the row pins today's output, and the fix is its own issue
+// A row with a non-empty `lostAfter` would be a KNOWN LIMIT: the anchor is lost today, the row pins today's output, and the fix is its own issue
 // (cor:spc:030:02 (b): the server escapes or closes only to keep the anchor, so a lost anchor is a finding, never a correct result).
 // `</x>` and `<x>` open a type 7 block, `</div>` and `<p>` a type 6 one; `</textarea>` is type 7 too, and marked reads it as text.
 describe('#6940 shapes next to the #6585 shape', () => {
@@ -85,9 +85,21 @@ describe('#6940 shapes next to the #6585 shape', () => {
     ['an entity in a block line', '</x>\n- a &amp; b\n\n  ~~~', all, 7, [], '</x>\n- a &amp; b\n\n  ~~~\n~~~x\n~~~'],
     ['emphasis starts a block line', '</x>\n- *a*\n\n  ~~~', all, 0, [], '</x>\n- *a*\n\n  ~~~\n~~~x\n~~~'],
     ['a quote line in the block', '</x>\n> x\n\n  ~~~', all, 0, [], '</x>\n> x\n\n  ~~~\n~~~'],
-    ['KNOWN LIMIT (#7376): a closed fence with an info string before the block', '```js\ncode\n```\n</x>\n- a\n\n  ~~~', all, 0, all, null],
-    ['KNOWN LIMIT (#7376): the same before a textarea block', '```js\ncode\n```\n</textarea>\n- a\n\n  ~~~', textarea, 0, textarea, null],
-    ['KNOWN LIMIT (#7376): a tab-indented opening fence before the block', '\t```\ncode\n```\n</x>\n- a\n\n  ~~~', all, 0, all, null],
+    ['a closed fence with an info string before the block (#7376)', '```js\ncode\n```\n</x>\n- a\n\n  ~~~', all, 7, [], '```js\ncode\n```\n</x>\n- a\n\n  ~~~\n~~~x\n~~~'],
+    ['the same before a textarea block (#7376)', '```js\ncode\n```\n</textarea>\n- a\n\n  ~~~', textarea, 7, [], '```js\ncode\n```\n</textarea>\n- a\n\n  ~~~\n~~~x\n~~~'],
+    ['a tab-indented line before the block is code, so the bare run after it opens the fence (#7376)', '\t```\ncode\n```\n</x>\n- a\n\n  ~~~', all, 0, [], '\t```\ncode\n```\n</x>\n- a\n\n  ~~~\n```'],
+    ['a tilde fence with an info string before the block (#7376)', '~~~tilde\ncode\n~~~\n</x>\n- a\n\n  ~~~', all, 7, [], '~~~tilde\ncode\n~~~\n</x>\n- a\n\n  ~~~\n~~~x\n~~~'],
+    ['an info string of several words (#7376)', '```js title="x"\ncode\n```\n</x>\n- a\n\n  ~~~', all, 7, [], '```js title="x"\ncode\n```\n</x>\n- a\n\n  ~~~\n~~~x\n~~~'],
+    ['an info-string fence closed by a longer run (#7376)', '```js\ncode\n`````\n</x>\n- a\n\n  ~~~', all, 7, [], '```js\ncode\n`````\n</x>\n- a\n\n  ~~~\n~~~~~x\n~~~~~'],
+    ['a type 6 opener after an info-string fence (#7376)', '```js\ncode\n```\n<p>\n- a\n\n  ~~~', all, 6, [], '```js\ncode\n```\n<p>\n- a\n\n  ~~~\n~~~'],
+    ['an info-string fence and a block with no marker line: not the shape, #6427\'s closer stands as on main (#7376)', '```js\ncode\n```\n</x>\n\n  ~~~', all, 0, [], '```js\ncode\n```\n</x>\n\n  ~~~\n~~~'],
+    ['an info-string fence and a plain text line, no marker: the same', '```js\ncode\n```\n</x>\ntext\n\n  ~~~', all, 0, [], '```js\ncode\n```\n</x>\ntext\n\n  ~~~\n~~~'],
+    ['KNOWN LIMIT (#7376 follow-up): a backtick in a backtick fence\'s info string makes a paragraph, which the shape does not judge', '```a`b\ncode\n```\n</x>\n- a\n\n  ~~~', all, 0, all, null],
+    ['a four-space indented line before the closed fence is code, so the bare run opens the fence (#7376)', '    ```\ncode\n```\n</x>\n- a\n\n  ~~~', all, 0, [], '    ```\ncode\n```\n</x>\n- a\n\n  ~~~\n```'],
+    ['a tab-indented fence with an info string (#7376)', '\t```js\ncode\n```\n</x>\n- a\n\n  ~~~', all, 0, [], '\t```js\ncode\n```\n</x>\n- a\n\n  ~~~\n```'],
+    ['a tab-indented fence line after a paragraph line (#7376)', 'p\n\t```\ncode\n```\n</x>\n- a\n\n  ~~~', all, 0, [], 'p\n\t```\ncode\n```\n</x>\n- a\n\n  ~~~\n```'],
+    ['a tab-indented tilde fence: the anchor is kept on the raw body, output unchanged (#7376)', '\t~~~\ncode\n~~~\n</x>\n- a\n\n  ~~~', [], 0, [], null],
+    ['KNOWN LIMIT (#7376 follow-up): a tab-indented fence line after a list item belongs to the item, which the walk does not judge', '- i\n\t```\ncode\n```\n</x>\n- a\n\n  ~~~', all, 0, all, null],
   ])('%s', (_name, body, lost, shape, lostAfter, output) => {
     expect(losers(body)).toEqual(lost);
     const lines = body.split('\n');
