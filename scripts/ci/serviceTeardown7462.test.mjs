@@ -153,7 +153,13 @@ test('5b. with no container id the script does nothing and exits 0', () => {
 test('6. the check names are unchanged: the job ids and the inputs of the `test` aggregator', () => {
   const jobs = wf().jobs;
   expect(Object.keys(jobs)).toEqual(['node-regressions', 'scope', 'test-shard', 'test-related', 'test']);
-  // No job carries a display name, so each check is named by its id (and matrix value).
-  for (const id of Object.keys(jobs)) expect(jobs[id].name, id).toBeUndefined();
+  // Each check's name, exactly as on main at 137a9dc299: the two test jobs carry a display name, the rest are named by id.
+  expect(Object.fromEntries(Object.entries(jobs).map(([id, j]) => [id, j.name]))).toEqual({
+    'node-regressions': undefined,
+    scope: undefined,
+    'test-shard': "test-shard (${{ matrix.shard }}${{ matrix.pg == 16 && ', pg16' || '' }})",
+    'test-related': 'test-related (${{ matrix.shard }})',
+    test: undefined,
+  });
   expect(jobs.test.needs).toEqual(['scope', 'test-shard', 'test-related', 'node-regressions']);
 });
