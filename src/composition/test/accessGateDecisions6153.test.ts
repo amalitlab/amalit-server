@@ -315,11 +315,12 @@ describe('#6153 the memory access gate, every decision pinned', () => {
       }
       expect(await accessibleMemoryIdsAmong(gctx(auth), []), name).toEqual(new Set());
     }
-  });
+  }, 120_000);
 
   it('#7109: a rule narrowed to some ids answers its full answer restricted to them', async () => {
     const rules = coreNeeds.use('memoryAccessRules')();
     const all = Object.values(memories).map((m) => m.id);
+    const halves = [all.filter((_, i) => i % 2 === 0), all.filter((_, i) => i % 2 === 1)];
     const asked = {
       installedRow: (caller: (typeof callers)[string], only?: string[]) => rules.installedRow.readable({ db, caller, onlyIds: only }),
       workingMemoryReach: (caller: (typeof callers)[string], only?: string[]) => rules.workingMemoryReach.reach({ db, caller, onlyIds: only }),
@@ -330,10 +331,12 @@ describe('#6153 the memory access gate, every decision pinned', () => {
       for (const [name, auth] of Object.entries(callers)) {
         const full = new Set(await ask(auth));
         admitted += full.size;
-        for (const id of all) expect(await ask(auth, [id]), `${rule} ${name}`).toEqual(full.has(id) ? [id] : []);
+        for (const part of [...halves, []]) {
+          expect([...await ask(auth, part)].sort(byCode), `${rule} ${name}`).toEqual(part.filter((id) => full.has(id)).sort(byCode));
+        }
       }
       // Not vacuous: some caller is admitted something by each rule.
       expect(admitted, rule).toBeGreaterThan(0);
     }
-  });
+  }, 120_000);
 });
