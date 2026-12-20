@@ -111,6 +111,60 @@ describe('#7098 the job.pass line', () => {
     expect(sink.calls).toBe(2);
   });
 
+  // #7294 item 9: a step error the job swallows leaves `outcome: ok`; `failed_steps` counts the steps that did not end ok.
+  it('counts the failed steps of a pass that ends ok: one failed step is 1, none is 0, a pass with no step is 0 (#7294)', async () => {
+    const lines = capture();
+    await runJobPass('task-stall', async () => {
+      await jobStep('first', () => 1);
+      await jobStep('failing', async () => { throw Object.assign(new Error('x'), { code: 'P2025' }); }).catch(() => undefined);
+      await jobStep('last', () => 2);
+    });
+    await runJobPass('task-matcher', async () => { await jobStep('only', () => 1); });
+    await runJobPass('empty', async () => undefined);
+    expect(lines.map((l) => [l.job, l.outcome, l.failed_steps])).toEqual([
+      ['task-stall', 'ok', 1], ['task-matcher', 'ok', 0], ['empty', 'ok', 0],
+    ]);
+  });
+
+  it('counts every failed step, and a pass that skips itself after a failed step counts that step (#7294)', async () => {
+    const lines = capture();
+    // The stall pass's shape: its first step throws, the job catches it and skips the rest of the pass.
+    await runJobPass('task-stall', async () => {
+      try { await jobStep('record-pass', async () => { throw new Error('x'); }); } catch { return; }
+      await jobStep('never', () => 1);
+    });
+    await runJobPass('two-failed', async () => {
+      await jobStep('a', async () => { throw new Error('x'); }).catch(() => undefined);
+      await jobStep('b', () => 1);
+      await jobStep('c', async () => { throw Object.assign(new Error('y'), { code: 'P1001' }); }).catch(() => undefined);
+    });
+    expect(lines.map((l) => [l.job, l.outcome, l.failed_steps])).toEqual([['task-stall', 'ok', 1], ['two-failed', 'ok', 2]]);
+  });
+
+  it('counts the failed steps of a pass that itself throws, next to the pass\'s own outcome (#7294)', async () => {
+    const lines = capture();
+    await expect(runJobPass('j', async () => {
+      await jobStep('a', async () => { throw new Error('x'); }).catch(() => undefined);
+      throw Object.assign(new Error('boom'), { code: 'P1001' });
+    })).rejects.toThrow('boom');
+    expect(lines[0]).toMatchObject({ outcome: 'P1001', failed_steps: 1 });
+  });
+
+  // #7422 (Local F1 of #7410): a step with no outcome yet is read as `ok`, here and in the step lines, so it is not a failed step.
+  it('a step that has no outcome yet is not a failed step, and its line says ok (#7422)', async () => {
+    await runJobPass('j', async () => {
+      const pass = currentWorkScope()!;
+      await jobStep('failed', async () => { throw new Error('x'); }).catch(() => undefined);
+      await jobStep('running', async () => {
+        const running = pass.children[1]!;
+        expect(running.outcome).toBeNull();
+        const fields = jobPassLineFields(pass);
+        expect(fields.failed_steps).toBe(1);
+        expect((fields.steps as Array<Record<string, unknown>>).map((s) => [s.step, s.outcome])).toEqual([['failed', 'error'], ['running', 'ok']]);
+      });
+    });
+  });
+
   it('sums the database work of the scope and of each step from the counters', () => {
     const scope = newWorkScope('job');
     scope.name = 'j';

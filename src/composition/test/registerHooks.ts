@@ -23,8 +23,8 @@ import { dbClientNeeds } from '../../shared/integrations/db/needs.js';
 import { platformNeeds, type UsageActivityRead, type WorkerTerminalNeed } from '../../modules/platform/needs.js';
 import { analyticsNeeds } from '../../modules/analytics/needs.js';
 import {
-  projNeeds, type AssigneeStops, type AssignmentLaunch, type ContextResets, type EventPayloads, type HostKeyDoors, type MatcherTickSteps,
-  type SessionEnds, type StallTickSteps, type StoppedAndHeld, type WakeBudget,
+  projNeeds, type AlarmDoors, type AssigneeStops, type AssignmentLaunch, type ContextResets, type EventPayloads, type HostKeyDoors,
+  type MatcherTickSteps, type SessionEnds, type StallTickSteps, type StoppedAndHeld, type WakeBudget,
 } from '../../modules/proj/needs.js';
 import { isUsageActivityBucketSize } from '../../modules/analytics/lib/usageActivity.js';
 import { authoredNodeFields } from '../../modules/core/lib/nodeTrackedFields.js';
@@ -411,6 +411,16 @@ platformNeeds.provide('hostKeys', 'team', async () => {
   return Object.freeze({ keyEverHeldHostOperate: m.keyEverHeldHostOperate, recordHostKeyUseApart: m.recordHostKeyUseApart, recordedKeyCall: m.recordedKeyCall });
 });
 
+// `platform`'s two slots of `proj` (`platform/needs.ts`, "Two slots of `proj`"), the same way: `proj`'s own functions.
+platformNeeds.provide('projectZero', 'proj', async () => {
+  const m = await import('../../modules/proj/lib/agentTasks/projectZero.js');
+  return Object.freeze({ ensureProjectZero: m.ensureProjectZero });
+});
+platformNeeds.provide('modelGroups', 'proj', async () => {
+  const m = await import('../../modules/proj/lib/agentTasks/modelGroups.js');
+  return Object.freeze({ effectiveModelGroups: m.effectiveModelGroups, matchingModelGroupNames: m.matchingModelGroupNames });
+});
+
 // `proj`'s two slots (`proj/needs.ts`, hadron-server#6887), the same way: `team`'s steps of the matcher tick and the
 // stall tick, its own functions, loaded on the call, so a test that mocks one of `team`'s files gets its mock.
 projNeeds.provide('matcherTickSteps', 'team', async () => {
@@ -451,6 +461,16 @@ projNeeds.provide('stoppedAndHeld', 'team', async () => {
     lockStopFence: state.lockStopFence, coveringSignals: state.coveringSignals, timeStoppedWorkers: state.timeStoppedWorkers,
     liveSql: state.liveSql, pendingSessionEndSql: sessionEnd.PENDING_SESSION_END_SQL, heldWorkerSql: hostDelivery.heldWorkerSql,
     loadLaunchable: hosts.loadLaunchable, loadPendingReasons: checkPending.loadPendingReasons, exemptPending: darkWorker.EXEMPT_PENDING,
+  });
+});
+// `proj`'s slot `alarmDoors` (hadron-server#6888), the same way: `team`'s own functions, loaded on the call.
+projNeeds.provide('alarmDoors', 'team', async () => {
+  const hosts = await import('../../modules/team/lib/agentTasks/hosts.js');
+  const contextReset = await import('../../modules/team/lib/contextReset/contextReset.js');
+  const teamDark = await import('../../modules/team/lib/agentTasks/teamDark.js');
+  return Object.freeze<AlarmDoors>({
+    lockAppHostLapse: hosts.lockAppHostLapse, cancelLiveReset: contextReset.cancelLiveReset,
+    holdForStopLease: contextReset.holdForStopLease, teamHealthView: teamDark.teamHealthView,
   });
 });
 

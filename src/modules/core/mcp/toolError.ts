@@ -15,6 +15,7 @@ import { NodeContentTooLargeError } from '../lib/nodeContentLimit.js';
 import { concealRefEcho } from '../../../shared/lib/refEcho.js';
 import { FieldNotDeclaredError } from '../lib/objectStore.js';
 import { coreNeeds } from '../needs.js';
+import { malformedUrnArgument, malformedUrnRefusalText } from './urnArgumentGate.js';
 
 // Backstop for wrappers that copied the diagnostic and discarded its class.
 // Use distinctive ORM signatures, not broad words like "query" or "database",
@@ -179,12 +180,24 @@ export function toolErrorResult(
   return refusalResult(domainText());
 }
 
+/**
+ * #7459 (cor:api:140:01): the typed refusal for a URN argument no URN can be: `[bad_user_input]` text, as every MCP tool words an
+ * unqualified URN, and the URN_NOT_QUALIFIED code as structured data. It names the argument and quotes nothing (ruling #5225).
+ */
+export function malformedUrnResult(argument: string) {
+  const message = malformedUrnRefusalText(argument);
+  return { ...refusalResult(`[bad_user_input] ${message}`), structuredContent: { error: { code: 'URN_NOT_QUALIFIED' as const, message } } };
+}
+
 /** Catch before the SDK serializes an uncaught tool exception's raw message. */
 export function withToolErrorBoundary(
   name: string,
   callback: (args: unknown, extra: unknown) => unknown,
 ) {
   return async (args: unknown, extra: unknown) => {
+    // #7459: a NUL or a lone surrogate in a URN argument is refused here, typed, before the tool reads anything.
+    const malformed = malformedUrnArgument(args);
+    if (malformed !== null) return malformedUrnResult(malformed);
     try {
       return await callback(args, extra);
     } catch (error) {

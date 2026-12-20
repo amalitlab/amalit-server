@@ -74,10 +74,13 @@
  * | `stopSignals`, `workerResets`, `launchGrants`, `generatedTickers`, `roleRepoAffinity`, `workerTerminal`, all required | `team` (its own functions, for a session start and a worker write) |
  * | `teamHosts`, `hostKeyUseReads`, `postStamps`, `actionAnswers`, `pendingChecks`, all required | `team` (its own functions, for App key scopes, a team-chat post, the task-match instruction and the worker check status) |
  * | `hostKeys`, required | `team` (which App keys are host keys, and the record of a host key's use; for the session write gate and `updateApp`) |
+ * | `projectZero`, `modelGroups`, both required | `proj` (its own functions: the App's reserved project `AT0` made in `createApp`'s transaction, and the model groups a worker shows) |
  *
  * | Slot of `proj` (`needs.ts`) | Filled by |
  * |---|---|
  * | `matcherTickSteps`, `stallTickSteps`, both required | `team` (its steps of the matcher tick and the stall tick, its own functions, each run by `proj` at its place in the pass) |
+ * | `stoppedAndHeld`, required | `team` (which workers are stopped, held or launchable now, and the App's stop fence; its own functions and values) |
+ * | `alarmDoors`, required | `team` (the host-lapse lock, the end of a live context reset with its stop lease, and the team's health, for the alarm and availability doors; its own functions) |
  * | `assigneeStops`, `wakeBudget`, `assignmentLaunch`, `sessionEnds`, `contextResets`, `hostKeyDoors`, `eventPayloads`, all required | `team` (its own functions, called by `proj`'s task doors where they called them before, in the write's own transaction; #6890) |
  *
  * Importing this module registers them. `registerOwnerRootHooks` is exported for a test that cleared them.
@@ -96,7 +99,7 @@ import { dbClientNeeds } from '../shared/integrations/db/needs.js';
 import {
   platformNeeds, type GeneratedTickersNeed, type LaunchGrantsNeed, type RoleRepoAffinityNeed, type StopSignalsNeed,
   type UsageActivityRead, type WorkerResetsNeed, type WorkerTerminalNeed,
-  type ActionAnswersNeed, type HostKeyUseReadsNeed, type HostKeysNeed, type PendingChecksNeed, type PostStampsNeed, type TeamHostsNeed,
+  type ActionAnswersNeed, type HostKeyUseReadsNeed, type HostKeysNeed, type ModelGroupsNeed, type PendingChecksNeed, type PostStampsNeed, type ProjectZeroNeed, type TeamHostsNeed,
 } from '../modules/platform/needs.js';
 import { appStopSignalLive, coveringSignals, liveSql, lockStopFence, timeStoppedWorkers } from '../modules/team/lib/stopSignals/state.js';
 import { reconcileStopCoverage } from '../modules/team/lib/stopSignals/lifecycle.js';
@@ -111,6 +114,8 @@ import { alarmReasonsOf, enumReasons } from '../modules/team/lib/tickers/reasonV
 import { loadAppRepoAffinity } from '../modules/team/lib/roleRepoAffinity.js';
 import { workerTerminalView, type StoredWorkerTerminal } from '../modules/team/lib/workerTerminal.js';
 import { isLiveTeamHost } from '../modules/team/lib/hostOperations/teamHosts.js';
+import { ensureProjectZero } from '../modules/proj/lib/agentTasks/projectZero.js';
+import { effectiveModelGroups, matchingModelGroupNames } from '../modules/proj/lib/agentTasks/modelGroups.js';
 import { appKeyHostUses, appKeyHostUsesPage } from '../modules/team/api/graphql/schema/resolvers.hostOperation.js';
 import { lockStampAuthority, wakeStampsFor } from '../modules/team/lib/tickers/postStamp.js';
 import { askingAgentId } from '../modules/team/api/graphql/schema/resolvers.actionRegisterIndex.js';
@@ -118,23 +123,23 @@ import { resolveActionAnswer } from '../modules/team/lib/actionRegister/answer.j
 import { loadPendingReasons } from '../modules/team/lib/tickers/checkPending.js';
 import { analyticsNeeds } from '../modules/analytics/needs.js';
 import {
-  projNeeds, type AssigneeStops, type AssignmentLaunch, type ContextResets, type EventPayloads, type HostKeyDoors, type MatcherTickSteps,
-  type SessionEnds, type StallTickSteps, type StoppedAndHeld, type WakeBudget,
+  projNeeds, type AlarmDoors, type AssigneeStops, type AssignmentLaunch, type ContextResets, type EventPayloads, type HostKeyDoors,
+  type MatcherTickSteps, type SessionEnds, type StallTickSteps, type StoppedAndHeld, type WakeBudget,
 } from '../modules/proj/needs.js';
 import { refuseStoppedAssignee } from '../modules/team/lib/stopSignals/enforce.js';
 import { lockWakeBudget } from '../modules/team/lib/tickers/dueWakes.js';
-import { loadLaunchable, sweepLostHosts } from '../modules/team/lib/agentTasks/hosts.js';
+import { loadLaunchable, lockAppHostLapse, sweepLostHosts } from '../modules/team/lib/agentTasks/hosts.js';
 import { sweepExpiredStopSignals } from '../modules/team/lib/stopSignals/sweep.js';
 import { contextCapTick } from '../modules/team/lib/contextReset/capSweep.js';
 import { startDesiredWorkers } from '../modules/team/lib/desiredState/desiredStart.js';
 import { evaluateHostDelivery, heldWorkerSql } from '../modules/team/lib/agentTasks/hostDelivery.js';
 import { evaluateDarkWorkers, eventPayloadFor, EXEMPT_PENDING } from '../modules/team/lib/agentTasks/darkWorker.js';
 import { evaluateStaleSweeps } from '../modules/team/lib/agentTasks/sweepRuns.js';
-import { evaluateTeamDark } from '../modules/team/lib/agentTasks/teamDark.js';
+import { evaluateTeamDark, teamHealthView } from '../modules/team/lib/agentTasks/teamDark.js';
 import { evaluateRelaunchStuck } from '../modules/team/lib/agentTasks/relaunchStuck.js';
 import { PENDING_SESSION_END_SQL, requestSessionEnd, sweepSessionEndRequests, withdrawSessionEndRequests } from '../modules/team/lib/hostOperations/sessionEnd.js';
 import { sweepUnreportedHostOperations } from '../modules/team/lib/hostOperations/settle.js';
-import { requestContextResetSafely, sweepContextResets } from '../modules/team/lib/contextReset/contextReset.js';
+import { cancelLiveReset, holdForStopLease, requestContextResetSafely, sweepContextResets } from '../modules/team/lib/contextReset/contextReset.js';
 import { attributedRequestActivity } from '../modules/platform/lib/requestActivity.js';
 import { resolveRunTools } from './lib/runner/tools/index.js';
 import { usageQueries } from '../modules/analytics/api/graphql/schema/resolvers.query.usage.js';
@@ -293,6 +298,8 @@ const teamHostKeyUseReads: HostKeyUseReadsNeed = Object.freeze({ appKeyHostUses,
 const teamPostStamps: PostStampsNeed = Object.freeze({ lockStampAuthority, wakeStampsFor });
 const teamActionAnswers: ActionAnswersNeed = Object.freeze({ askingAgentId, resolveActionAnswer });
 const teamPendingChecks: PendingChecksNeed = Object.freeze({ loadPendingReasons });
+const projProjectZero: ProjectZeroNeed = Object.freeze({ ensureProjectZero });
+const projModelGroups: ModelGroupsNeed = Object.freeze({ effectiveModelGroups, matchingModelGroupNames });
 const teamHostKeys: HostKeysNeed = Object.freeze({ keyEverHeldHostOperate, recordHostKeyUseApart, recordedKeyCall });
 /** `workers.terminal` is JSON that only `team` writes; the filler names its type and does nothing else. */
 const teamWorkerTerminal: WorkerTerminalNeed = Object.freeze<WorkerTerminalNeed>({
@@ -328,6 +335,9 @@ export function providePlatformNeeds(): void {
   // Host keys (`platform/needs.ts`, "`hostKeys`"): `team`'s three functions as they are. `recordedKeyCall` is the
   // one `core`'s slot `recordedCall` is filled with above, so one call is one use row whichever module's door ran it.
   platformNeeds.provide('hostKeys', 'team', async () => teamHostKeys);
+  // `proj`'s two slots (`platform/needs.ts`, "Two slots of `proj`"): its own functions as they are, on the client the caller hands them.
+  platformNeeds.provide('projectZero', 'proj', async () => projProjectZero);
+  platformNeeds.provide('modelGroups', 'proj', async () => projModelGroups);
 }
 
 providePlatformNeeds();
@@ -356,6 +366,8 @@ const teamStoppedAndHeld: StoppedAndHeld = Object.freeze<StoppedAndHeld>({
   lockStopFence, coveringSignals, timeStoppedWorkers, liveSql, pendingSessionEndSql: PENDING_SESSION_END_SQL, heldWorkerSql,
   loadLaunchable, loadPendingReasons, exemptPending: EXEMPT_PENDING,
 });
+/** What the alarm and availability doors ask of `team`, its own functions as they are (`proj/needs.ts`, #6888). */
+const teamAlarmDoors: AlarmDoors = Object.freeze<AlarmDoors>({ lockAppHostLapse, cancelLiveReset, holdForStopLease, teamHealthView });
 /** `team`'s calls of `proj`'s task doors, its own functions as they are (`proj/needs.ts`, "The task doors' slots", #6890). */
 const teamAssigneeStops: AssigneeStops = Object.freeze<AssigneeStops>({ refuseStoppedAssignee });
 const teamWakeBudget: WakeBudget = Object.freeze<WakeBudget>({ lockWakeBudget });
@@ -368,13 +380,14 @@ const teamEventPayloads: EventPayloads = Object.freeze<EventPayloads>({ eventPay
 /**
  * `proj`'s slots (`proj/needs.ts`), all required: the steps of `team` that `proj`'s matcher tick and stall tick run,
  * each at its place in the pass (hadron-server#6887), `team`'s answers about stopped and held workers
- * (hadron-server#6889), and `team`'s calls of `proj`'s task doors (hadron-server#6890). The test setup fills them under
- * the same name (`test/registerHooks.ts`).
+ * (hadron-server#6889), what the alarm and availability doors ask of `team` (hadron-server#6888), and `team`'s calls of
+ * `proj`'s task doors (hadron-server#6890). The test setup fills them under the same name (`test/registerHooks.ts`).
  */
 export function provideProjNeeds(): void {
   projNeeds.provide('matcherTickSteps', 'team', async () => teamMatcherTickSteps);
   projNeeds.provide('stallTickSteps', 'team', async () => teamStallTickSteps);
   projNeeds.provide('stoppedAndHeld', 'team', async () => teamStoppedAndHeld);
+  projNeeds.provide('alarmDoors', 'team', async () => teamAlarmDoors);
   projNeeds.provide('assigneeStops', 'team', async () => teamAssigneeStops);
   projNeeds.provide('wakeBudget', 'team', async () => teamWakeBudget);
   projNeeds.provide('assignmentLaunch', 'team', async () => teamAssignmentLaunch);

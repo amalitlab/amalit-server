@@ -14,9 +14,10 @@ import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-// #7120: nothing here writes under GRAPHS_PATH. A memory create projects no root node since #3952, and the Git
-// mirror is not subscribed in tests (#6892), so the private graph root this file kept (#2796) and its file counts
-// are gone; a probe of every test here saw no read of GRAPHS_PATH and no entry under the root.
+// #7120: a memory create writes no file under GRAPHS_PATH, so this file keeps no private graph root (#2796) and
+// counts no files. What covers that now: the #6892 pin (no Git mirror subscriber in tests,
+// src/composition/test/gitMirrorNotSubscribedInTests6892.test.ts) and the node counts here (a create projects no
+// root node since #3952). PR #7433 describes the one-off probe of every test here.
 afterEach(() => vi.restoreAllMocks());
 
 const M = resolvers.Mutation as any;

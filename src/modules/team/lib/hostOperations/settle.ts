@@ -23,10 +23,10 @@ import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { appendHostOperationEvent } from '../../../platform/lib/agentTasks/events.js';
 import { lockAppHostLapse } from '../agentTasks/hosts.js';
 import { handoffSessionId, newestHandoff } from '../workerHandoff.js';
+import { HOST_REPORT_TIMEOUT_DEFAULT_MINUTES, HOST_REPORT_TIMEOUT_MAX_MINUTES, HOST_REPORT_TIMEOUT_MIN_MINUTES } from '../../../proj/lib/agentTasks/alarmWords.js';
 
-export const HOST_REPORT_TIMEOUT_DEFAULT_MINUTES = 60;
-export const HOST_REPORT_TIMEOUT_MIN_MINUTES = 5;
-export const HOST_REPORT_TIMEOUT_MAX_MINUTES = 1440;
+/** #6888: the three bounds are `proj`'s words (the schedule is its table); handed out here under the same names. */
+export { HOST_REPORT_TIMEOUT_DEFAULT_MINUTES, HOST_REPORT_TIMEOUT_MAX_MINUTES, HOST_REPORT_TIMEOUT_MIN_MINUTES };
 
 type Db = PrismaClient | Prisma.TransactionClient;
 type OpRow = Prisma.HostOperationGetPayload<Record<string, never>>;

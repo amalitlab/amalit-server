@@ -146,38 +146,31 @@ export const matchPathsQueries = {
     // cor:dmo:050:14 — an Agent's system memory reads with what it inherits.
     const inheritance = await effectiveScope(ctx.db, await whole(memoryId));
 
+    // What the search can return. The subtree anchor asks the same, so a comment node, or a base's boot prompt, which is
+    // not passed down, anchors nothing.
+    const searchable = {
+      memoryId: { in: inheritance.memoryIds },
+      deletedAt: null,
+      nodeType: { not: COMMENT_NODE_TYPE },
+      ...(inheritance.excludeNodeIds.length > 0 ? { id: { notIn: inheritance.excludeNodeIds } } : {}),
+    } satisfies Prisma.NodeWhereInput;
+
     let subtree: Prisma.NodeWhereInput[] = [];
     if (parent !== null) {
       const under: Prisma.NodeWhereInput = {
         OR: [{ loc: parent }, { loc: { startsWith: escapePrismaLikePattern(`${parent}:`) } }],
       };
       // A subtree root with nothing live at or under it is a mistake to name, not an empty answer.
-      const anchor = await ctx.db.node.findFirst({
-        where: {
-          memoryId: { in: inheritance.memoryIds },
-          deletedAt: null,
-          // What the search itself cannot return (a comment node, or a base's boot prompt, which is not passed down) is
-          // not an anchor either.
-          nodeType: { not: COMMENT_NODE_TYPE },
-          ...(inheritance.excludeNodeIds.length > 0 ? { id: { notIn: inheritance.excludeNodeIds } } : {}),
-          AND: [under],
-        },
-        select: { id: true },
-      });
+      const anchor = await ctx.db.node.findFirst({ where: { ...searchable, AND: [under] }, select: { id: true } });
       if (!anchor) throw badInput('parentRel names no live node at or under that loc in this memory or what it inherits.');
       subtree = [under];
     }
 
     const rows = await ctx.db.node.findMany({
       where: {
-        memoryId: { in: inheritance.memoryIds },
-        deletedAt: null,
-        nodeType: { not: COMMENT_NODE_TYPE },
+        ...searchable,
         properties: { path: ['appliesWhen', 'changedPathGlobs'], not: Prisma.AnyNull },
-        AND: [
-          ...subtree,
-          ...(inheritance.excludeNodeIds.length > 0 ? [{ id: { notIn: inheritance.excludeNodeIds } }] : []),
-        ],
+        AND: subtree,
       },
       select: { id: true, loc: true, name: true, memoryId: true, properties: true },
       take: MATCH_PATHS_MAX_NODES + 1,

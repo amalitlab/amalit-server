@@ -13,7 +13,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 import { workerSlugBase } from '../../../platform/lib/workerSlug.js';
 import { touchLiveSession } from '../../../platform/lib/sessionActivity.js';
-import { ACTIVITY_ENDED_ALARM_TYPES, markFirstActivityAfterAlarm } from './activityMarks.js';
+import { ACTIVITY_ENDED_ALARM_TYPES, markFirstActivityAfterAlarm } from '../../../platform/lib/agentTasks/activityMarks.js';
 import { STALL_EVENT_TYPE, endedAlarmEpisodeInstants, alarmEpisodeKey } from './stall.js';
 
 const HOUR = 3_600_000;

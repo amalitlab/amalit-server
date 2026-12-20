@@ -56,6 +56,8 @@ export interface NodeSqlFilter {
   nodeTypes?: string[] | null;
   /** #5637 — every node type: lifts only the node-type default (`checkAllNodeTypesFilter`). Never set with `nodeType` or `nodeTypes`. */
   allNodeTypes?: boolean | null;
+  /** #3951 — internal: every node type but these, in place of the default; an explicit `nodeType` / `nodeTypes` wins. */
+  excludeNodeTypes?: readonly string[];
   /** #725 — collection discriminator facet (which domain object; e.g. "competitor"). */
   objectType?: string | null;
   isRunnable?: boolean | null;
@@ -89,6 +91,11 @@ export interface NodeSqlFilter {
    * EFFECTIVE scope ({@link effectiveContentScope}); absent means CONTENT.
    */
   contentScope?: ContentScope | null;
+  /**
+   * #3951 — internal only (never from a caller): every row strictly below `loc` in `memoryId` is left out, in every leg,
+   * before ranking, paging and limits. The row at `loc` itself is not.
+   */
+  excludeSubtrees?: ReadonlyArray<{ memoryId: string; loc: string }>;
 }
 
 /** Ordering for the no-query browse (relevance is meaningless without a query). */

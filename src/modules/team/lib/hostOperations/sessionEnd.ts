@@ -58,11 +58,13 @@ import { HOST_LAPSE_CHECK_INS_DEFAULT, lockAppHostLapse } from '../agentTasks/ho
 import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js';
 import { lockWorkersForAssignment } from '../../../platform/lib/agentTasks/workerLock.js';
 import { OPEN_SESSION_PLACEMENT_JOIN } from '../../../platform/lib/sessionPlacement.js';
+import { SESSION_END_GRACE_DEFAULT_MINUTES, SESSION_END_GRACE_MAX_MINUTES, SESSION_END_GRACE_MIN_MINUTES } from '../../../proj/lib/agentTasks/alarmWords.js';
 
-/** cor:agt:050:10 — the default grace, in minutes, when the App has not set one. */
-export const SESSION_END_GRACE_DEFAULT_MINUTES = 10;
-export const SESSION_END_GRACE_MIN_MINUTES = 1;
-export const SESSION_END_GRACE_MAX_MINUTES = 1440;
+/**
+ * cor:agt:050:10 — the default grace, in minutes, when the App has not set one.
+ * #6888: the three bounds are `proj`'s words (the schedule is its table); handed out here under the same names.
+ */
+export { SESSION_END_GRACE_DEFAULT_MINUTES, SESSION_END_GRACE_MAX_MINUTES, SESSION_END_GRACE_MIN_MINUTES };
 
 export const SESSION_END_REQUESTED_EVENT = 'task.session-end-requested';
 
