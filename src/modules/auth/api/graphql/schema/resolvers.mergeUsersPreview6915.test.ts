@@ -60,7 +60,7 @@ describe('#6915 credential effects: preview against execution', () => {
     const live = await signIn(f.source.id);
     await signIn(f.source.id, true); // ended: not counted
     await apiKey(f.source.id);
-    await apiKey(f.source.id, true); // revoked: not counted
+    const revokedKey = await apiKey(f.source.id, true); // revoked: not counted
     await authCode(f.source.id); // unspent, no sign-in: deleted
     await authCode(f.source.id, { signInId: live.id, redeemed: true }); // spent, of a sign-in: deleted
     const keptCode = await authCode(f.source.id, { redeemed: true }); // spent, no sign-in: a record, kept
@@ -71,12 +71,13 @@ describe('#6915 credential effects: preview against execution', () => {
     // The target's own credentials are not the merge's to touch.
     const targetSignIn = await signIn(f.target.id);
     await apiKey(f.target.id);
-    await authCode(f.target.id);
-    await handoffCode(f.target.id);
+    const targetCode = await authCode(f.target.id);
+    const targetHandoff = await handoffCode(f.target.id);
 
     const plan = await preview(f.input, f.ctx);
     expect(plan.credentialEffects).toEqual({ signIns: 1, apiKeys: 1, authCodes: 2, handoffCodes: 3 });
-    expect(plan.credentialsLost).toEqual(expect.arrayContaining(['signIns', 'apiKeys', 'authCodes', 'handoffCodes']));
+    // The fixture's accounts carry no scalar credential the target overwrites, so only the four effects are lost.
+    expect(plan.credentialsLost).toEqual(['signIns', 'apiKeys', 'authCodes', 'handoffCodes']);
 
     const before = {
       authCodes: await db.authCode.count({ where: { userId: f.source.id } }),
@@ -84,8 +85,10 @@ describe('#6915 credential effects: preview against execution', () => {
     };
     await orgMutations.mergeUsers({}, { input: f.input }, f.ctx);
     expect(await db.signIn.count({ where: { userId: f.source.id, endReason: 'user-merged' } })).toBe(plan.credentialEffects.signIns);
-    expect(await db.userApiKey.count({ where: { userId: f.source.id, revokedAt: { gte: new Date(Date.now() - 60_000) }, keyPreview: 'p6915' } }))
-      .toBe(plan.credentialEffects.apiKeys + 1); // + the key revoked in the fixture, a minute ago at most
+    // The keys the merge revoked are the source's revoked keys but the one revoked in the fixture, which keeps its time.
+    expect(await db.userApiKey.count({ where: { userId: f.source.id, revokedAt: { not: null }, id: { not: revokedKey.id } } }))
+      .toBe(plan.credentialEffects.apiKeys);
+    expect((await db.userApiKey.findUniqueOrThrow({ where: { id: revokedKey.id } })).revokedAt).toEqual(revokedKey.revokedAt);
     expect(before.authCodes - await db.authCode.count({ where: { OR: [{ userId: f.source.id }, { id: keptCode.id }] } }))
       .toBe(plan.credentialEffects.authCodes);
     expect(before.handoffCodes - await db.authHandoffCode.count({ where: { OR: [{ userId: f.source.id }, { id: keptHandoff.id }] } }))
@@ -93,10 +96,9 @@ describe('#6915 credential effects: preview against execution', () => {
     expect(await db.signIn.findUniqueOrThrow({ where: { id: targetSignIn.id } })).toMatchObject({ endedAt: null });
     expect(await db.userApiKey.count({ where: { userId: f.target.id, revokedAt: null } })).toBe(1);
     // A spent code with no sign-in is a record, not a credential: it moves to the target with the other user references.
-    expect(await db.authCode.findMany({ where: { userId: f.target.id }, select: { id: true } })).toEqual(expect.arrayContaining([{ id: keptCode.id }]));
-    expect(await db.authCode.count({ where: { userId: f.target.id } })).toBe(2);
-    expect(await db.authHandoffCode.findMany({ where: { userId: f.target.id }, select: { id: true } })).toEqual(expect.arrayContaining([{ id: keptHandoff.id }]));
-    expect(await db.authHandoffCode.count({ where: { userId: f.target.id } })).toBe(2);
+    const idsOf = (rows: Array<{ id: string }>) => rows.map(r => r.id).sort();
+    expect(idsOf(await db.authCode.findMany({ where: { userId: f.target.id }, select: { id: true } }))).toEqual([keptCode.id, targetCode.id].sort());
+    expect(idsOf(await db.authHandoffCode.findMany({ where: { userId: f.target.id }, select: { id: true } }))).toEqual([keptHandoff.id, targetHandoff.id].sort());
   });
 
   it('reports no credential effects, and lists none lost, for a source with only spent, ended or revoked credentials', async () => {
@@ -150,15 +152,16 @@ describe('#6915 the proof is judged again after the reads', () => {
   it.each(['spent', 'expired'] as const)('refuses when the proof is %s while the preview reads', async scenario => {
     const f = await fixture();
     const key = { proofHash: sha(f.proof) };
+    // #7312 item 3: the proof changes inside every slot the preview reads through, whichever they are, so the test names none.
     const use = authNeeds.use.bind(authNeeds);
-    vi.spyOn(authNeeds, 'use').mockImplementation(((name: string) => {
-      const slot = use(name as never) as (...args: unknown[]) => Promise<unknown>;
-      if (name !== 'userMergeOpenAlarmCount') return slot;
-      return async (...args: unknown[]) => {
+    vi.spyOn(authNeeds, 'use').mockImplementation(name => {
+      const slot: (...args: never[]) => unknown = use(name);
+      const spendingFirst = async (...args: unknown[]) => {
         await db.userMergeConsent.update({ where: key, data: scenario === 'spent' ? { consumedAt: new Date() } : { expiresAt: new Date(0) } });
-        return slot(...args);
+        return Reflect.apply(slot, undefined, args);
       };
-    }) as never);
+      return spendingFirst as ReturnType<typeof use>;
+    });
     await expect(preview(f.input, f.ctx)).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
   });
 });
