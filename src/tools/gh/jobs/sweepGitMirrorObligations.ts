@@ -9,7 +9,7 @@ import { join } from 'path';
 import { memoryLocalPath, withMirrorCheckout } from '../integrations/github/gitMirrorCheckout.js';
 import { writeNodeFile, removeNodeFile, restoreLegacyRootFile, nodePayloadHasCiphertext, type NodeForGit } from '../integrations/github/writeNodeToGit.js';
 import { loadLegacyRootAheadOf, loadNodeForGit } from '../integrations/github/nodeWrittenSubscriber.js';
-import { LegacyRootOwnsReadmeError, legacyRootAheadOf } from '../integrations/github/rootPages.js';
+import { LegacyRootOwnsReadmeError, RepositoryOwnsReadmeError, legacyRootAheadOf, repositoryReadmeAheadOf } from '../integrations/github/rootPages.js';
 import { nodeFilePath, orphanedLegacyPaths, readNodeFileId } from '../integrations/github/nodeFrontmatter.js';
 import { legacySidecarEdgesFile } from '../integrations/github/legacySidecar.js';
 import { validateMemorySource } from '../lib/gitSource.js';
@@ -189,6 +189,8 @@ export async function gitMirrorSweepTick(db: PrismaClient, now = new Date()): Pr
               try {
                 // #7067: the legacy root owns README.md. Row-local, so only this write stays owed.
                 if (await legacyRootAheadOf(db, memoryId, memoryUrn, node.loc)) throw new LegacyRootOwnsReadmeError(node.id);
+                // #7069: and the repository's own README.md owns it ahead of an API-made slug node.
+                if (await repositoryReadmeAheadOf(db, localPath, memoryId, memoryUrn, node.loc, node.id)) throw new RepositoryOwnsReadmeError(node.id);
                 const child = node.loc ? await liveOwner(node.loc + ':README') : null;
                 mutateMirrorFiles(localPath, paths(node.loc), () => { writeNodeFile(localPath, node, memoryUrn, child !== null); });
               }

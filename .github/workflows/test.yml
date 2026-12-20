@@ -190,9 +190,14 @@ jobs:
             -c "ALTER SYSTEM SET synchronous_commit = off" \
             -c "ALTER SYSTEM SET checkpoint_timeout = '30s'" \
             -c "ALTER SYSTEM SET track_io_timing = on" \
+            -c "ALTER SYSTEM SET log_checkpoints = on" \
+            -c "ALTER SYSTEM SET log_lock_waits = on" \
+            -c "ALTER SYSTEM SET log_min_duration_statement = '2s'" \
             -c "SELECT pg_reload_conf()"
           # #4377: the serve-role smoke's checkpoint reading uses pg_buffercache (dirty buffers by database), and
           # pg_stat_io's write time needs track_io_timing. Both are for that diagnostic only, on this cluster only.
+          # #6792: the log settings only add lines to this cluster's own log (checkpoints, lock waits past
+          # deadlock_timeout, statements over 2 s, rare on a healthy shard); the failure step below prints it.
           psql "${DATABASE_URL%/*}/postgres" -v ON_ERROR_STOP=1 -q -c "CREATE EXTENSION IF NOT EXISTS pg_buffercache"
           # pg_reload_conf() only signals the server: a fresh session sees the new values once the reload lands.
           for _ in $(seq 1 10); do
@@ -208,6 +213,7 @@ jobs:
       # a database the parallel suite never reads.
 
       - name: Run vitest suite (shard ${{ matrix.shard }}/${{ env.SHARD_TOTAL }}, PG${{ matrix.pg }})
+        id: suite
         # Go through the `pnpm test` script (= `vitest run`) so CI can't drift
         # from it. `--shard=i/N` deterministically splits the test FILES into N
         # slices and runs slice i here; a non-zero exit fails the job. NOTE: the
@@ -273,10 +279,33 @@ jobs:
       # #4487: the pg16 floor lane also runs the file holding #4476's version-dependent pins, whichever shard owns it:
       # here the PG17-only pins skip and the no-GUC guard path is the live executor (the PG17 lanes run the rest).
       - name: PG16 floor - the transaction_timeout guard's no-GUC path (#4487)
+        id: floor
         if: matrix.pg == 16
         env:
           HADRON_TEST_MAX_WORKERS: '1'
         run: pnpm test src/modules/proj/api/graphql/schema/resolvers.teamReadStatementTimeout4476.test.ts
+
+      # #6792: when a test step fails, the evidence for a stall, to match against the suite's [sampler] times: the
+      # cluster's whole log for this run (checkpoints, lock waits, slow statements, each timestamped), pg_stat_io and
+      # the checkpoint counters (pg_stat_checkpointer from PG17; pg_stat_bgwriter, which held them on PG16). A green run
+      # skips the step.
+      # It only reads: continue-on-error, the 5 min cap and the bounded psql calls keep the job's result the suite's.
+      - name: Postgres evidence for a failed test step (#6792)
+        if: failure() && (steps.suite.outcome == 'failure' || steps.floor.outcome == 'failure')
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          set +e
+          echo "::group::Postgres service log (this run)"
+          docker logs --timestamps ${{ job.services.postgres.id }} 2>&1
+          echo "::endgroup::"
+          q() { timeout -k 5 30 psql "$DATABASE_URL" -X -P pager=off -c "$1"; }
+          q "SELECT now() AS dumped_at, pg_postmaster_start_time() AS cluster_started_at, version()"
+          q "SELECT * FROM pg_stat_io ORDER BY backend_type, object, context"
+          ver=$(timeout -k 5 30 psql "$DATABASE_URL" -X -Atc "SHOW server_version_num")
+          if [ "${ver:-0}" -ge 170000 ]; then q "SELECT * FROM pg_stat_checkpointer"; fi
+          q "SELECT * FROM pg_stat_bgwriter"
+          exit 0
 
       # #4377 (measurement): the cluster's own checkpoint log (PG15+ logs checkpoints by default). Each
       # "checkpoint complete" line splits write, sync and total time, so time spent outside the buffer writes shows.
@@ -373,9 +402,14 @@ jobs:
             -c "ALTER SYSTEM SET synchronous_commit = off" \
             -c "ALTER SYSTEM SET checkpoint_timeout = '30s'" \
             -c "ALTER SYSTEM SET track_io_timing = on" \
+            -c "ALTER SYSTEM SET log_checkpoints = on" \
+            -c "ALTER SYSTEM SET log_lock_waits = on" \
+            -c "ALTER SYSTEM SET log_min_duration_statement = '2s'" \
             -c "SELECT pg_reload_conf()"
           # #4377: the serve-role smoke's checkpoint reading uses pg_buffercache (dirty buffers by database), and
           # pg_stat_io's write time needs track_io_timing. Both are for that diagnostic only, on this cluster only.
+          # #6792: the log settings only add lines to this cluster's own log (checkpoints, lock waits past
+          # deadlock_timeout, statements over 2 s, rare on a healthy shard); the failure step below prints it.
           psql "${DATABASE_URL%/*}/postgres" -v ON_ERROR_STOP=1 -q -c "CREATE EXTENSION IF NOT EXISTS pg_buffercache"
           # pg_reload_conf() only signals the server: a fresh session sees the new values once the reload lands.
           for _ in $(seq 1 10); do
@@ -391,6 +425,7 @@ jobs:
       # a database the parallel suite never reads.
 
       - name: Run vitest suite (shard ${{ matrix.shard }}/${{ env.SHARD_TOTAL }}, PG17)
+        id: suite
         # Related mode invokes vitest directly through the watchdog (#6176), keeping
         # each selected path a separate argument instead of one oversized shell command.
         # `--shard=i/N` splits the selected test files; non-zero fails the job.
@@ -450,6 +485,28 @@ jobs:
           timeout -k 10 120 psql "$DATABASE_URL" -Atc "SELECT 'cluster: ' || version()"
           # Unquoted on purpose: empty on a public run (no argument at all), two arguments on the private mirror.
           node scripts/ci/run-related-tests.mjs "${{ matrix.shard }}" "$SHARD_TOTAL" $VITEST_TIMEOUT_ARGS
+
+      # #6792: when a test step fails, the evidence for a stall, to match against the suite's [sampler] times: the
+      # cluster's whole log for this run (checkpoints, lock waits, slow statements, each timestamped), pg_stat_io and
+      # the checkpoint counters (pg_stat_checkpointer from PG17; pg_stat_bgwriter, which held them on PG16). A green run
+      # skips the step.
+      # It only reads: continue-on-error, the 5 min cap and the bounded psql calls keep the job's result the suite's.
+      - name: Postgres evidence for a failed test step (#6792)
+        if: failure() && steps.suite.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          set +e
+          echo "::group::Postgres service log (this run)"
+          docker logs --timestamps ${{ job.services.postgres.id }} 2>&1
+          echo "::endgroup::"
+          q() { timeout -k 5 30 psql "$DATABASE_URL" -X -P pager=off -c "$1"; }
+          q "SELECT now() AS dumped_at, pg_postmaster_start_time() AS cluster_started_at, version()"
+          q "SELECT * FROM pg_stat_io ORDER BY backend_type, object, context"
+          ver=$(timeout -k 5 30 psql "$DATABASE_URL" -X -Atc "SHOW server_version_num")
+          if [ "${ver:-0}" -ge 170000 ]; then q "SELECT * FROM pg_stat_checkpointer"; fi
+          q "SELECT * FROM pg_stat_bgwriter"
+          exit 0
 
       # #4377 (measurement): the cluster's own checkpoint log (PG15+ logs checkpoints by default). Each
       # "checkpoint complete" line splits write, sync and total time, so time spent outside the buffer writes shows.

@@ -78,6 +78,10 @@ function parseClaim(input: AuthoredWithInput | null | undefined): AuthoredWithIn
   if (input.reason != null && input.reason.length > TASK_USED_REASON_MAX_LEN) {
     throw badInput(`authoredWith.reason is at most ${TASK_USED_REASON_MAX_LEN} characters.`);
   }
+  // #7267 — a NUL byte cannot be stored in Postgres text: it is the caller's malformed text, so it is refused as a shape
+  // fault here, before any read, not left to reach a lookup or a write (a masked INTERNAL_SERVER_ERROR).
+  if (input.reason != null && input.reason.includes('\u0000')) throw badInput('authoredWith.reason holds no NUL byte.');
+  if (typeof input.task === 'string' && input.task.includes('\u0000')) throw badInput('authoredWith.task holds no NUL byte.');
   if (input.task === NO_TASK) {
     if (input.revision != null) throw badInput('authoredWith.revision is omitted when task is "none".');
   } else if (!Number.isInteger(input.revision) || (input.revision as number) < 1) {

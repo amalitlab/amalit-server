@@ -2056,11 +2056,11 @@ function type7OpenerAbove(lines: string[], starts: number[], states: ReadonlyMap
 }
 
 /** #6585 — the lines of the one shape {@link htmlBlockBeforeFence} recognises. */
-const SHAPE_HEADING_OR_BREAK = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$)/;
-const SHAPE_FENCE = /^(`{3,}|~{3,})[ \t]*$/;
-const SHAPE_BLOCK6 = new RegExp(`^ {0,3}<\\/?(?:${BLOCK6})(?:[ \\t]|>|\\/>|$)`, 'i');
-const SHAPE_MARKER = /^(?:[-*+]|\d{1,9}[.)])[ \t]+[\p{L}\p{N}][^`~<]*$/u;
-const SHAPE_TEXT = /^[\p{L}\p{N}][^`~<]*$/u;
+const SHAPE_FINISHED_HEADING_OR_BREAK = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$)/;
+const SHAPE_BARE_FENCE = /^(`{3,}|~{3,})[ \t]*$/;
+const SHAPE_TYPE6_OPENER = new RegExp(`^ {0,3}<\\/?(?:${BLOCK6})(?:[ \\t]|>|\\/>|$)`, 'i');
+const SHAPE_BLOCK_MARKER_LINE = /^(?:[-*+]|\d{1,9}[.)])[ \t]+[\p{L}\p{N}][^`~<]*$/u;
+const SHAPE_BLOCK_TEXT_LINE = /^[\p{L}\p{N}][^`~<]*$/u;
 
 /**
  * #6585 (cor:spc:030:02 (b)) — whether lines `0..i-1` are exactly: completed blocks (blank lines, headings, thematic breaks, closed bare
@@ -2068,29 +2068,38 @@ const SHAPE_TEXT = /^[\p{L}\p{N}][^`~<]*$/u;
  * then a blank line. The markers are lines of the block, not list items, so the fence after the blank is at the top
  * level. Deliberately narrow: #6427's backward walk judges every other text as before (a paragraph, a quote, an indented or fenced line keeps
  * the old answer, since a reader may hold a list item there). Returns the block's type, or 0.
+ *
+ * #6940 — what the shape answers 0 for, so that #6427's walk decides as it did on `main` (the shape does not look at the anchor, so nothing
+ * here says those bodies keep it): a block line whose text after the marker does not start with a letter or digit (`- *a*`, `> x`, `- <b>`)
+ * or holds a backtick, a tilde or `<`; an opener indented four or more spaces (an indented code block); a block after a list item or a
+ * quote; a second item after a blank; a blank-free run (the fence is then inside the block: `k >= i`); and a completed block before the
+ * HTML block that is not a bare fence, such as a fence with an info string or a tab-indented one (a known limit: three readers lose the anchor
+ * there, hadron-server#7376). What it DOES take, since only the marker and text lines' first character is constrained: `<p>` (type 6), an
+ * entity such as `&amp;` in a block line, several blank lines, CRLF line ends. The fence line itself is never read, so an info string or a tab
+ * on it changes nothing here. htmlBlockShapes6585.test.ts pins the answer row by row.
  */
-function htmlBlockBeforeFence(lines: string[], i: number): 0 | 6 | 7 {
+export function htmlBlockBeforeFence(lines: string[], i: number): 0 | 6 | 7 {
   const at = (k: number): string => lines[k]!.replace(/\r$/, '');
   let k = 0;
   for (; k < i; k += 1) {
     const l = at(k);
-    if (l.trim() === '' || SHAPE_HEADING_OR_BREAK.test(l)) continue;
-    const open = SHAPE_FENCE.exec(l);
+    if (l.trim() === '' || SHAPE_FINISHED_HEADING_OR_BREAK.test(l)) continue;
+    const open = SHAPE_BARE_FENCE.exec(l);
     if (!open) break;
     let c = k + 1;
     const run = open[1]!;
-    while (c < i && !(SHAPE_FENCE.exec(at(c))?.[1]?.startsWith(run))) c += 1;
+    while (c < i && !(SHAPE_BARE_FENCE.exec(at(c))?.[1]?.startsWith(run))) c += 1;
     if (c >= i) return 0;
     k = c;
   }
   if (k >= i) return 0;
   const opener = at(k);
-  const type = SHAPE_BLOCK6.test(opener) ? 6 : /^ {0,3}</.test(opener) && isType7Line(opener.replace(/^ {1,3}/, '')) ? 7 : 0;
+  const type = SHAPE_TYPE6_OPENER.test(opener) ? 6 : /^ {0,3}</.test(opener) && isType7Line(opener.replace(/^ {1,3}/, '')) ? 7 : 0;
   if (type === 0) return 0;
   for (k += 1; k < i && at(k).trim() !== ''; k += 1) {
-    if (!SHAPE_MARKER.test(at(k)) && !SHAPE_TEXT.test(at(k))) return 0;
+    if (!SHAPE_BLOCK_MARKER_LINE.test(at(k)) && !SHAPE_BLOCK_TEXT_LINE.test(at(k))) return 0;
   }
-  if (k >= i) return 0; // no blank: the fence is inside the block (#6024's pin)
+  if (k >= i) return 0; // no blank: the fence is inside the block (#6024's pin for a heading line, #6940's rows for plain lines after a closed fence)
   for (; k < i; k += 1) if (at(k).trim() !== '') return 0;
   return type;
 }
@@ -2366,23 +2375,77 @@ const HASH_FENCE_ITEM = /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+[^ \t\r]/;
 const HASH_FENCE_CONTINUATION = /^[ \t]*[\p{L}\p{N}]/u;
 
 /**
- * #6473 — a bare `<!`, a blank line and a `<textarea` start at a line head, with only plain lines (if any) before the `<!`. Attribute values are
- * a narrow set, so the start is one complete open tag in every reader and in HTML.
+ * #6473 / #7033 — the textarea start of the shape: one complete open tag (the grammar of {@link CM_OPEN_TAG_BASE}, so the attributes may be
+ * quoted, unquoted or bare and the tag may end in `/>`; a start that never completes does not match and stays as the first pass leaves it).
  */
-const BARE_TEXTAREA_START = /^(?:\p{L}[^<`~\r\n]*\r?\n|\r?\n)*<!\r?\n[ \t]*\r?\n {0,3}<textarea(?:[ \t\r\n]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:="[A-Za-z0-9 _-]*")?)*[ \t\r\n]*>/iu;
-/** #6473 — an end tag that ends a type 1 HTML block in some reader, so what follows it is Markdown again. */
-const TYPE1_END_TAG = /<\/(?:textarea|pre|script|style)/i;
+const TEXTAREA_OPEN = CM_OPEN_TAG_BASE.source.replace('^<[A-Za-z][A-Za-z0-9-]*', '<textarea');
+// A change to CM_OPEN_TAG_BASE's head must not leave the start matching nothing without a word: the head's `^` has to be gone (it would also be a hazard under the sticky flag).
+if (TEXTAREA_OPEN === CM_OPEN_TAG_BASE.source || !TEXTAREA_OPEN.startsWith('<textarea')) throw new Error('unterminatedHtml: TEXTAREA_OPEN is not derived from CM_OPEN_TAG_BASE');
+/** #7033 V3 — a bare `<!`, then one or more blank lines, then up to three spaces and the start. */
+const BARE_TEXTAREA_HEAD = `<!\\r?\\n(?:[ \\t]*\\r?\\n)+ {0,3}${TEXTAREA_OPEN}`;
+/** #6473 — the shape with only plain lines (if any) before the `<!`, anchored at the body's start. */
+const BARE_TEXTAREA_START = new RegExp(`^(?:\\p{L}[^<\`~\\r\\n]*\\r?\\n|\\r?\\n)*${BARE_TEXTAREA_HEAD}`, 'iu');
+/** #7033 V2 — the same, tried at a line-head `<!` that complete blocks and a blank line precede. */
+const BARE_TEXTAREA_AT = new RegExp(BARE_TEXTAREA_HEAD, 'iuy');
+/** #7033 V2 — a `<!` alone on its line, at a line head. */
+const BARE_BANG_LINE = /(?:^|\n)(?=<!\r?\n)/g;
+/** The most line-head `<!` {@link bareTextareaEnd} tries: each costs two scans of the text before it, as in {@link closeFenceAtEnd}. */
+const MAX_BARE_BANGS = 8;
+/**
+ * #6473 / #7033 — an end tag that ends a type 1 HTML block in some reader, so what follows it is Markdown again. Whole tag names: `</scripting>`
+ * is no end tag of `script` to any reader.
+ */
+const TYPE1_END_TAG = /<\/(?:textarea|pre|script|style)(?=[\s/>]|$)/i;
+
+/**
+ * #6473 / #7033 — where the textarea start of the shape ends (one past its `>`), or -1. Either only plain lines stand before the `<!`
+ * (#6473), or the `<!` is alone on a line below a blank line (or at the body's start) and what stands before it holds no construct a reader
+ * could read past the blank line: no open fence and nothing unterminated, as {@link fenceHides} tests in both readers (#7033 V2). A fence or
+ * a comment still open before the `<!`, and a `<!` that a quote or list item carries, are not matched.
+ */
+function bareTextareaEnd(text: string): number {
+  const plain = BARE_TEXTAREA_START.exec(text);
+  if (plain !== null) return plain[0].length;
+  BARE_BANG_LINE.lastIndex = 0;
+  for (let tried = 0; tried < MAX_BARE_BANGS; tried += 1) {
+    const head = BARE_BANG_LINE.exec(text);
+    if (head === null) return -1;
+    const at = head.index + head[0].length;
+    if (head[0].length === 0) BARE_BANG_LINE.lastIndex += 1;
+    if (at > 0) {
+      const above = text.lastIndexOf('\n', at - 2) + 1;
+      if (!/^[ \t]*\r?$/.test(text.slice(above, at - 1))) continue;
+      const before = text.slice(0, at);
+      if (fenceHides(before, 'commonmark') || fenceHides(before, 'marked')) continue;
+    }
+    BARE_TEXTAREA_AT.lastIndex = at;
+    const start = BARE_TEXTAREA_AT.exec(text);
+    BARE_TEXTAREA_AT.lastIndex = 0;
+    if (start !== null) return at + start[0].length;
+  }
+  return -1;
+}
+
+/** #7033 — the line ending the closer takes: CRLF when every line feed of the body follows a CR, else LF (an LF body, a mixed body, no line feed). */
+function bodyLineEnding(text: string): string {
+  let crlf = false;
+  for (let k = text.indexOf('\n'); k !== -1; k = text.indexOf('\n', k + 1)) {
+    if (text[k - 1] !== '\r') return '\n';
+    crlf = true;
+  }
+  return crlf ? '\r\n' : '\n';
+}
 
 /**
  * #6473 (cor:spc:030:02 (b)) — the textarea start {@link escapeUnterminatedHtml} leaves alone because escaping it would turn the blocks behind
  * it (a list, a heading, a quote) from the textarea's text into blocks of the page. It is closed instead: with no type 1 end tag after it, the
  * HTML block runs to the end of the body in every reader, so a `</textarea>` line appended there ends it and moves nothing. Only `textarea`:
- * closing a `script` would let an unterminated one run.
+ * closing a `script` would let an unterminated one run. #7033: the closer's line ending follows the body's (CRLF throughout: CRLF).
  */
 function closeBareTextareaAtEnd(text: string): string {
-  const start = BARE_TEXTAREA_START.exec(text);
-  if (start === null || TYPE1_END_TAG.test(text.slice(start[0].length))) return text;
-  return `${text}${text.endsWith('\n') ? '' : '\n'}</textarea>`;
+  const end = bareTextareaEnd(text);
+  if (end === -1 || TYPE1_END_TAG.test(text.slice(end))) return text;
+  return `${text}${text.endsWith('\n') ? '' : bodyLineEnding(text)}</textarea>`;
 }
 
 /**

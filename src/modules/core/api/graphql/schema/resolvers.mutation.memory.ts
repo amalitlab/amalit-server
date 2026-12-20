@@ -53,6 +53,8 @@ import {
   MemoryShareNotFoundError,
 } from '../../../controller/operations/updateMemoryShareRole.js';
 import { ShareEndTimeNotInFutureError, parseShareEnd } from '../../../lib/memoryShareEnd.js';
+import { attachReverseEdgeWarnings, movedLinksAfterMerge } from '../../../lib/reverseEdgeWarning.js';
+import { graphqlReverseEdgeWarnings } from './resolvers.mutation.node.js';
 import {
   addMemoryMemberInTx,
   InvalidMemoryClassForMemberError,
@@ -168,7 +170,7 @@ import { requireOrgAction } from '../../../../auth/lib/auth/orgAction.js';
 import { deleteMemoryInTx } from './memoryDelete.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { refuseBillingMemberRole } from '../../../../auth/lib/auth/billingRole.js';
-import { forbiddenError } from '../../../../../shared/lib/refusals.js';
+import { forbiddenError, appUserNotFoundError } from '../../../../../shared/lib/refusals.js';
 import { isUserHolding, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
 import { withFsProjectionRollback } from '../../../lib/fsProjectionRollback.js';
 
@@ -429,6 +431,7 @@ export const memoryMutations = {
       // Spec: cor:api:080:01 (collide vs relocate), cor:api:080:02 (source
       // disposition + constraints).
       let merged: MergeMemoryResult;
+      const movedEdgeIds: string[] = []; // #6948
       try {
         merged = await mergeMemoryGraph(ctx.db, {
           sourceMemoryId: sourceMem.id,
@@ -438,6 +441,7 @@ export const memoryMutations = {
           editor,
           principal: ctx,
           ownerLimitCaller: ownerLimitCaller(ctx),
+          movedEdgeIds,
         });
       } catch (e) {
         // Surface the same typed error mergeNodes does, with the offending loc.
@@ -467,10 +471,14 @@ export const memoryMutations = {
           await backfillMemoryEmbeddings(ctx.db, targetMem.id);
         }
 
-        return await ctx.db.memory.findUniqueOrThrow({
+        const mergedTarget = await ctx.db.memory.findUniqueOrThrow({
           where: { id: targetMem.id },
           include: MEMORY_INCLUDE,
         });
+        // #6948: reverse-link advice for the links a fold re-pointed, as they stand after the whole merge committed (a
+        // later phase can still move or drop one). A refused merge, even a partly applied one, reaches none of this.
+        attachReverseEdgeWarnings(mergedTarget, await graphqlReverseEdgeWarnings(ctx, await movedLinksAfterMerge(ctx.db, movedEdgeIds)));
+        return mergedTarget;
       } catch (e) {
         throw withPartialMerge(e, {
           applied: true,
@@ -2075,7 +2083,7 @@ export const memoryMutations = {
       });
       if (!user) {
         if (app.createUserPermission === 'DENY') {
-          throw new Error('User not found and createUserPermission=DENY');
+          throw appUserNotFoundError('DENY'); // #6607
         }
         // Handle is NOT NULL (spec 047). This magic-link-provisioned app
         // end-user gets a RANDOM handle — addressed by (externalAppId,
