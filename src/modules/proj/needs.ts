@@ -13,6 +13,13 @@
  * | `matcherTickSteps` | The four steps of `team` the matcher tick runs, at their places in the pass | `team` | the server does not start (`NeedsUnfilledError`) |
  * | `stallTickSteps` | The eight steps of `team` the stall tick runs, at their places in the pass | `team` | the same |
  * | `stoppedAndHeld` | Which workers are stopped, held, ending a session or launchable now, and the App's stop fence | `team` | the same |
+ * | `assigneeStops` | Refuse a task write that names a stopped worker as its assignee | `team` | the same |
+ * | `wakeBudget` | Lock the App's wake budget inside a task write | `team` | the same |
+ * | `assignmentLaunch` | Start an assigned worker through its host, after the write | `team` | the same |
+ * | `sessionEnds` | Ask, or withdraw, an assignee's session end inside a task write | `team` | the same |
+ * | `contextResets` | Ask an assignee's context reset inside a task's end | `team` | the same |
+ * | `hostKeyDoors` | The host a key operates as; run a call whose key use its caller records | `team` | the same |
+ * | `eventPayloads` | An event's payload as one reader may see it | `team` | the same |
  *
  * **Each step keeps its place.** The steps of `team` run between `proj`'s own, so a slot is not a list run in one
  * place: it is a record of named steps, and each tick calls each member at the step it always ran in, under the same
@@ -49,9 +56,49 @@
  *
  * The ruling for these slots is the blanket one for slots that carry existing behaviour unchanged (question QOS of
  * the remainder epic, answered by Holger on 2026-12-16).
+ *
+ * ## The task doors' slots (hadron-server#6890, slice 26)
+ *
+ * Task creation, assignment, reassignment, rejection, finishing and cancellation (`api/graphql/schema/resolvers.agentTask.ts`)
+ * and the matcher's assignment (`lib/agentTasks/matcher.ts`) take part in `team`'s stop signals, host operations,
+ * session ends, context resets and wake budget, and read `team`'s host key doors and its view of an event's payload.
+ * Each such effect is one slot here, filled by `team` with its own functions as they are; `lib/agentTasks/taskWriteNeeds.ts`
+ * holds the calls, each under the name and with the arguments of the function that answers it, so a task door calls
+ * it where and as it called `team`'s function: the same client, the same place in the transaction, the same lock
+ * order (decided for now: counted in-transaction slots, an outbox later; question QOR of hadron-server#6864, answered
+ * A by Holger on 2026-12-16). Three more of the doors' calls go through slots that already exist: the stop fence
+ * through `stoppedAndHeld` above, and `isWorkerResetting`, `recordedKeyCall` and `resolveActionAnswer` through
+ * `platform`'s `workerResets`, `hostKeys` and `actionAnswers` (`platform/needs.ts`).
+ *
+ * What the filler must keep to:
+ *
+ * - **Every member is `team`'s function itself**, nothing added and nothing removed.
+ * - **Each runs on the client it is handed.** The in-transaction members are handed the task write's own transaction
+ *   and open none of their own: `refuseStoppedAssignee` decides under the stop fence the write already holds, and the
+ *   session end, its withdrawal and the context reset commit or roll back with the write. `launchForAssignment` alone
+ *   is called after the write committed, on the root client, and opens its own transaction (cor:agt:070:08).
+ * - **Every slot is required.** An empty one throws `NeedsUnfilledError` at the call, so the task door fails; it never
+ *   reads as "no stop covers the assignee" or "no session end to ask" (question QI of hadron-server#6864: the stopped
+ *   assignee check refuses, so its slot is required, and the others follow it).
+ *
+ * The locks each member takes (the order between them is the caller's, and is unchanged by the slot; cor:agt:090:03):
+ *
+ * | Slot | Member | Lock it takes in the transaction it is handed |
+ * |---|---|---|
+ * | `assigneeStops` | `refuseStoppedAssignee` | none (reads the live signals under the caller's stop fence) |
+ * | `wakeBudget` | `lockWakeBudget` | advisory `wakebudget:<appId>`, exclusive, after the worker-pool locks and before the worker row |
+ * | `assignmentLaunch` | `launchForAssignment` | none in the caller's; its own transaction after the commit |
+ * | `sessionEnds` | `requestSessionEnd` | the request row it writes; it reads under the per-worker lock the caller holds |
+ * | | `withdrawSessionEndRequests` | the request rows, by one conditional update |
+ * | `contextResets` | `requestContextResetSafely` | a savepoint, and the reset row it writes |
+ * | `hostKeyDoors` | `keyHostId` | none (one read on the client it is handed) |
+ * | | `runAsSelfRecordedKeyCall` | none (marks the call in `team`'s own async context) |
+ * | `eventPayloads` | `eventPayloadFor` | none (reads, judged for the reader's context: cor:agt:100:06) |
  */
 import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { defineNeeds } from '../../shared/lib/needs.js';
+import type { Context } from '../core/api/graphql/schema/resolvers.helpers.js';
+import type { EventActor } from '../platform/lib/agentTasks/events.js';
 
 /** `team`'s steps of the matcher tick (`jobs/taskMatcher.ts`), each named for the function that fills it. */
 export interface MatcherTickSteps {
@@ -116,6 +163,67 @@ export interface StoppedAndHeld {
   readonly exemptPending: ReadonlySet<string>;
 }
 
+/** The task as `team`'s session end reads it: as it was BEFORE the write (`team/lib/hostOperations/sessionEnd.ts`). */
+export type SessionEndTask = { id: string; closeSessionWhenDone: boolean; assigneeWorkerId: string | null };
+/** Why a session end is asked for a task that did not end (#4265, #6054): see `requestSessionEnd`. */
+export type SessionEndCause = 'reassigned' | 'handed-back' | 'rejected';
+
+/** `team`'s check that a stop signal covers no worker a task write names as its assignee (cor:agt:090:03). */
+export interface AssigneeStops {
+  /** Refuse `TASK_STOPPED` while a live stop signal covers `workerId`. Reads only, under the caller's stop fence; takes no lock. */
+  readonly refuseStoppedAssignee: (tx: Prisma.TransactionClient, appId: string, workerId: string, now: Date, taskId?: string) => Promise<void>;
+}
+
+/** `team`'s wake-budget lock, for a task write that needs it before a worker row (#5899). */
+export interface WakeBudget {
+  /** LOCKS: the App's wake budget, one advisory transaction lock. */
+  readonly lockWakeBudget: (tx: Pick<Prisma.TransactionClient, '$executeRaw'>, appId: string) => Promise<void>;
+}
+
+/** `team`'s start of an assigned worker through its host (cor:agt:070:08). */
+export interface AssignmentLaunch {
+  /** After the assignment committed, on the root client, in a transaction of its own; never throws. Answers the operation id, or null. */
+  readonly launchForAssignment: (
+    db: PrismaClient,
+    a: { appId: string; taskId: string; workerId: string; family?: string },
+    now?: Date,
+    anchor?: number,
+  ) => Promise<string | null>;
+}
+
+/** `team`'s session-end requests (cor:agt:050:10, #1709). */
+export interface SessionEnds {
+  /** Ask the assignee to end its session, in the caller's transaction. Answers the request, or null when none is asked. */
+  readonly requestSessionEnd: (
+    tx: Prisma.TransactionClient,
+    args: { appId: string; task: SessionEndTask; actor: EventActor; now: Date; cause?: SessionEndCause },
+  ) => Promise<{ id: string; sessionId: string; dueAt: Date } | null>;
+  /** Withdraw a worker's open session-end requests when it is given an open task (#7057); answers how many. */
+  readonly withdrawSessionEndRequests: (tx: Prisma.TransactionClient, workerId: string | null | undefined, now: Date) => Promise<number>;
+}
+
+/** `team`'s context reset at a task's end (cor:agt:050:27, #2162). */
+export interface ContextResets {
+  /** Ask for a reset inside a savepoint of the caller's transaction: a failure rolls back to it and answers null. */
+  readonly requestContextResetSafely: (
+    tx: Prisma.TransactionClient,
+    a: { appId: string; task: { id: string; assigneeWorkerId: string | null }; wasStarted: boolean; sessionEndRequested: boolean; actor: EventActor; now: Date },
+  ) => Promise<{ resetId: string; issued: boolean } | null>;
+}
+
+/** `team`'s host key doors (cor:agt:070:04, cor:agt:070:07). The use record itself goes through `platform`'s `hostKeys`. */
+export interface HostKeyDoors {
+  /** The host this key operates as now, or null. Reads on the client it is handed (the caller's transaction where it has one). */
+  readonly keyHostId: (db: Db, key: { appKeyId: string; appId: string }) => Promise<string | null>;
+  /** Run `fn` as a call whose host-key use its caller records itself, so the shared read wrappers write no second row. */
+  readonly runAsSelfRecordedKeyCall: <T>(fn: () => Promise<T>) => Promise<T>;
+}
+
+/** `team`'s view of an event's payload for one reader (cor:agt:100:06: a dark-worker alarm's evidence). */
+export interface EventPayloads {
+  readonly eventPayloadFor: (e: { type: string; appId: string; payload: unknown }, ctx: Context) => Promise<unknown>;
+}
+
 export interface ProjNeeds {
   /** `team`'s steps of the matcher tick, as a record. See the head of this file. */
   matcherTickSteps: () => Promise<MatcherTickSteps>;
@@ -123,10 +231,31 @@ export interface ProjNeeds {
   stallTickSteps: () => Promise<StallTickSteps>;
   /** `team`'s answers about stopped and held workers, as a record. See the head of this file. */
   stoppedAndHeld: () => Promise<StoppedAndHeld>;
+  /** `team`'s stopped-assignee check. See "The task doors' slots" at the head of this file. */
+  assigneeStops: () => Promise<AssigneeStops>;
+  /** `team`'s wake-budget lock. The same. */
+  wakeBudget: () => Promise<WakeBudget>;
+  /** `team`'s start of an assigned worker. The same. */
+  assignmentLaunch: () => Promise<AssignmentLaunch>;
+  /** `team`'s session-end requests. The same. */
+  sessionEnds: () => Promise<SessionEnds>;
+  /** `team`'s context reset at a task's end. The same. */
+  contextResets: () => Promise<ContextResets>;
+  /** `team`'s host key doors. The same. */
+  hostKeyDoors: () => Promise<HostKeyDoors>;
+  /** `team`'s view of an event's payload. The same. */
+  eventPayloads: () => Promise<EventPayloads>;
 }
 
 export const projNeeds = defineNeeds<ProjNeeds>('proj', {
   matcherTickSteps: { required: true },
   stallTickSteps: { required: true },
   stoppedAndHeld: { required: true },
+  assigneeStops: { required: true },
+  wakeBudget: { required: true },
+  assignmentLaunch: { required: true },
+  sessionEnds: { required: true },
+  contextResets: { required: true },
+  hostKeyDoors: { required: true },
+  eventPayloads: { required: true },
 });

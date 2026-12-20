@@ -82,7 +82,7 @@ import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js
 import { loadAvailabilityByFamily, loadFamilyAvailability, type WorkerAvailabilityView } from './availability.js';
 import { modelOfFamily, recordIsEmpty, runFamilyOf, taskRunSettingsOf, workerRunRecordOf, type TaskRunSettings, type WorkerRunRecord } from './runSettings.js';
 import { appendTaskEvent, ASSIGNED_EVENT_TYPES, PLATFORM_ACTOR } from '../../../platform/lib/agentTasks/events.js';
-import { launchForAssignment } from '../../../team/lib/hostOperations/launch.js';
+import { launchForAssignment } from './taskWriteNeeds.js';
 import { normalizeFamily, tierOf, tierOfAssignedModel, type ModelTier } from '../../../platform/lib/family.js';
 import { effectiveModelGroups, modelGroupsAllowed, normalizeModelGroupName, type EffectiveModelGroup } from './modelGroups.js';
 import { combinationsOf, decisionClock, recordMatchOutcome, type Combination, type DbInstant } from './matchOutcomes.js';

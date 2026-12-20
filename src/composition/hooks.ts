@@ -78,6 +78,7 @@
  * | Slot of `proj` (`needs.ts`) | Filled by |
  * |---|---|
  * | `matcherTickSteps`, `stallTickSteps`, both required | `team` (its steps of the matcher tick and the stall tick, its own functions, each run by `proj` at its place in the pass) |
+ * | `assigneeStops`, `wakeBudget`, `assignmentLaunch`, `sessionEnds`, `contextResets`, `hostKeyDoors`, `eventPayloads`, all required | `team` (its own functions, called by `proj`'s task doors where they called them before, in the write's own transaction; #6890) |
  *
  * Importing this module registers them. `registerOwnerRootHooks` is exported for a test that cleared them.
  */
@@ -100,7 +101,7 @@ import {
 import { appStopSignalLive, coveringSignals, liveSql, lockStopFence, timeStoppedWorkers } from '../modules/team/lib/stopSignals/state.js';
 import { reconcileStopCoverage } from '../modules/team/lib/stopSignals/lifecycle.js';
 import { isWorkerResetting } from '../modules/team/lib/contextReset/contextReset.js';
-import { consumeGrant, failOperation, loadLiveGrant, sameHold } from '../modules/team/lib/hostOperations/launch.js';
+import { consumeGrant, failOperation, launchForAssignment, loadLiveGrant, sameHold } from '../modules/team/lib/hostOperations/launch.js';
 import {
   GeneratedAgentNotInstalledError, GeneratedNameTooLongError, GeneratedTickerLimitError, GeneratedTickerNameTakenError,
   endGeneratedTickersForWorker, instantiateAgentTickerTemplates, lockAgentTemplates, planGeneratedTickers,
@@ -116,19 +117,24 @@ import { askingAgentId } from '../modules/team/api/graphql/schema/resolvers.acti
 import { resolveActionAnswer } from '../modules/team/lib/actionRegister/answer.js';
 import { loadPendingReasons } from '../modules/team/lib/tickers/checkPending.js';
 import { analyticsNeeds } from '../modules/analytics/needs.js';
-import { projNeeds, type MatcherTickSteps, type StallTickSteps, type StoppedAndHeld } from '../modules/proj/needs.js';
+import {
+  projNeeds, type AssigneeStops, type AssignmentLaunch, type ContextResets, type EventPayloads, type HostKeyDoors, type MatcherTickSteps,
+  type SessionEnds, type StallTickSteps, type StoppedAndHeld, type WakeBudget,
+} from '../modules/proj/needs.js';
+import { refuseStoppedAssignee } from '../modules/team/lib/stopSignals/enforce.js';
+import { lockWakeBudget } from '../modules/team/lib/tickers/dueWakes.js';
 import { loadLaunchable, sweepLostHosts } from '../modules/team/lib/agentTasks/hosts.js';
 import { sweepExpiredStopSignals } from '../modules/team/lib/stopSignals/sweep.js';
 import { contextCapTick } from '../modules/team/lib/contextReset/capSweep.js';
 import { startDesiredWorkers } from '../modules/team/lib/desiredState/desiredStart.js';
 import { evaluateHostDelivery, heldWorkerSql } from '../modules/team/lib/agentTasks/hostDelivery.js';
-import { evaluateDarkWorkers, EXEMPT_PENDING } from '../modules/team/lib/agentTasks/darkWorker.js';
+import { evaluateDarkWorkers, eventPayloadFor, EXEMPT_PENDING } from '../modules/team/lib/agentTasks/darkWorker.js';
 import { evaluateStaleSweeps } from '../modules/team/lib/agentTasks/sweepRuns.js';
 import { evaluateTeamDark } from '../modules/team/lib/agentTasks/teamDark.js';
 import { evaluateRelaunchStuck } from '../modules/team/lib/agentTasks/relaunchStuck.js';
-import { PENDING_SESSION_END_SQL, sweepSessionEndRequests } from '../modules/team/lib/hostOperations/sessionEnd.js';
+import { PENDING_SESSION_END_SQL, requestSessionEnd, sweepSessionEndRequests, withdrawSessionEndRequests } from '../modules/team/lib/hostOperations/sessionEnd.js';
 import { sweepUnreportedHostOperations } from '../modules/team/lib/hostOperations/settle.js';
-import { sweepContextResets } from '../modules/team/lib/contextReset/contextReset.js';
+import { requestContextResetSafely, sweepContextResets } from '../modules/team/lib/contextReset/contextReset.js';
 import { attributedRequestActivity } from '../modules/platform/lib/requestActivity.js';
 import { resolveRunTools } from './lib/runner/tools/index.js';
 import { usageQueries } from '../modules/analytics/api/graphql/schema/resolvers.query.usage.js';
@@ -147,7 +153,7 @@ import { chatbotContainerParents } from '../modules/chatbot/lib/containerParents
 import { agentListsTask } from '../modules/platform/lib/agentListsTask.js';
 import { appInstallTargetWrites } from '../modules/platform/lib/installTarget.js';
 import { recordEmbeddingSpend } from '../modules/billing/lib/metering/embeddingSpend.js';
-import { keyEverHeldHostOperate, recordHostKeyUseApart, recordedKeyCall } from '../modules/team/lib/hostOperations/hostKey.js';
+import { keyEverHeldHostOperate, keyHostId, recordHostKeyUseApart, recordedKeyCall, runAsSelfRecordedKeyCall } from '../modules/team/lib/hostOperations/hostKey.js';
 import { platformUrnKindList } from '../modules/platform/lib/urnKinds.js';
 import { projUrnKindList } from '../modules/proj/lib/urnKinds.js';
 import { urnKindsByWord } from '../modules/core/lib/urnKinds.js';
@@ -350,16 +356,32 @@ const teamStoppedAndHeld: StoppedAndHeld = Object.freeze<StoppedAndHeld>({
   lockStopFence, coveringSignals, timeStoppedWorkers, liveSql, pendingSessionEndSql: PENDING_SESSION_END_SQL, heldWorkerSql,
   loadLaunchable, loadPendingReasons, exemptPending: EXEMPT_PENDING,
 });
+/** `team`'s calls of `proj`'s task doors, its own functions as they are (`proj/needs.ts`, "The task doors' slots", #6890). */
+const teamAssigneeStops: AssigneeStops = Object.freeze<AssigneeStops>({ refuseStoppedAssignee });
+const teamWakeBudget: WakeBudget = Object.freeze<WakeBudget>({ lockWakeBudget });
+const teamAssignmentLaunch: AssignmentLaunch = Object.freeze<AssignmentLaunch>({ launchForAssignment });
+const teamSessionEnds: SessionEnds = Object.freeze<SessionEnds>({ requestSessionEnd, withdrawSessionEndRequests });
+const teamContextResets: ContextResets = Object.freeze<ContextResets>({ requestContextResetSafely });
+const teamHostKeyDoors: HostKeyDoors = Object.freeze<HostKeyDoors>({ keyHostId, runAsSelfRecordedKeyCall });
+const teamEventPayloads: EventPayloads = Object.freeze<EventPayloads>({ eventPayloadFor });
 
 /**
- * `proj`'s three slots (`proj/needs.ts`), required: the steps of `team` that `proj`'s matcher tick and stall tick run,
- * each at its place in the pass (hadron-server#6887), and `team`'s answers about stopped and held workers
- * (hadron-server#6889). The test setup fills them under the same name (`test/registerHooks.ts`).
+ * `proj`'s slots (`proj/needs.ts`), all required: the steps of `team` that `proj`'s matcher tick and stall tick run,
+ * each at its place in the pass (hadron-server#6887), `team`'s answers about stopped and held workers
+ * (hadron-server#6889), and `team`'s calls of `proj`'s task doors (hadron-server#6890). The test setup fills them under
+ * the same name (`test/registerHooks.ts`).
  */
 export function provideProjNeeds(): void {
   projNeeds.provide('matcherTickSteps', 'team', async () => teamMatcherTickSteps);
   projNeeds.provide('stallTickSteps', 'team', async () => teamStallTickSteps);
   projNeeds.provide('stoppedAndHeld', 'team', async () => teamStoppedAndHeld);
+  projNeeds.provide('assigneeStops', 'team', async () => teamAssigneeStops);
+  projNeeds.provide('wakeBudget', 'team', async () => teamWakeBudget);
+  projNeeds.provide('assignmentLaunch', 'team', async () => teamAssignmentLaunch);
+  projNeeds.provide('sessionEnds', 'team', async () => teamSessionEnds);
+  projNeeds.provide('contextResets', 'team', async () => teamContextResets);
+  projNeeds.provide('hostKeyDoors', 'team', async () => teamHostKeyDoors);
+  projNeeds.provide('eventPayloads', 'team', async () => teamEventPayloads);
 }
 
 provideProjNeeds();

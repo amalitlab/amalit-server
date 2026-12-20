@@ -298,8 +298,12 @@ export interface PendingChecksNeed {
   loadPendingReasons: (db: Db, appId: string, workerIds: string[], now: Date) => Promise<Map<string, PendingReason | null>>;
 }
 
-/** What a host key did, as `platform` records it: a refused session write, a refused App write. `team` knows more. */
-export type PlatformHostKeyAction = 'session' | 'app_write';
+/**
+ * What a host key did, as the modules below `team` record it: a refused session write and a refused App write
+ * (`platform`), and a read and a task write of `proj`'s task doors (hadron-server#6890, which records them through
+ * this slot as slice 27 of #6864 plans). `team` knows more.
+ */
+export type PlatformHostKeyAction = 'session' | 'app_write' | 'read' | 'task_write';
 
 /** Host keys (cor:agt:070:04, cor:agt:070:07). See "`hostKeys`" at the head of this file. */
 export interface HostKeysNeed {
