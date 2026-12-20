@@ -67,6 +67,18 @@ describe('#7241 item 1: a fence opened under a #x line, then a bare run at colum
   });
 });
 
+describe('#7241 item 1: a bare run after a closed block above', () => {
+  // #6580 listed this as a limit (closed only, the anchor lost in two readers): the bare run is now taken.
+  it('escapes the opener and closes the run', () => {
+    const body = '```\nx\n```\n- a\n#x\n  ~~~js\n```';
+    expect(losers(body).length).toBeGreaterThan(0);
+    const out = neutraliseBodyEnd(body);
+    expect(out).toBe('```\nx\n```\n- a\n#x\n  &#126;&#126;&#126;js\n```\n```');
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out)).toBe(out);
+  });
+});
+
 describe('#7241 item 1: a bare run of the other character', () => {
   it.each([['- a\n#x\n  ```\n~~~'], ['- a\n#x\n  ~~~\n```']])('keeps the anchor after %j', body => {
     expect(losers(body)).toEqual(['commonmark', 'markdownIt', 'marked']);
@@ -76,14 +88,39 @@ describe('#7241 item 1: a bare run of the other character', () => {
   });
 });
 
-describe('#7241 item 1: what stays as authored', () => {
-  // An item's fence that may be open above a prose-only tail: the opener is its code, so it is closed as before (main's answer), never escaped.
-  it('closes, and does not escape, an opener that may be code of an item fence', () => {
-    const body = '- ```\n#x\n  ~~~\nx';
-    expect(losers(body)).toEqual(['commonmark', 'markdownIt', 'marked']);
+describe('#7241 item 1: where the body is not rewritten', () => {
+  // Found by the LOCAL and QA seats at the first head: every reader keeps these, or the closing pass already fixes them, so the wider tail
+  // must not escape the opener (it would turn a code block into literal text). A run of another length than the opener's is not taken; nor
+  // is an opener below a line that may start an HTML block.
+  it.each([
+    ['- a\n#x\n  ````\n```\n````'],
+    ['- a\n#x\n  ~~~~\n~~~\n~~~~'],
+    ['<div>\n- a\n#x\n   ```\n\nhello world'],
+  ])('does not touch %j, which every reader keeps', body => {
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+  it.each([
+    ['- a\n#x\n  ````\n```'],
+    ['- a\n#x\n  ```\n````\n```'],
+  ])('only closes %j, as before', body => {
     const out = neutraliseBodyEnd(body);
     expect(out.startsWith(`${body}\n`)).toBe(true);
+    expect(out).not.toMatch(/&#(?:96|126);/);
     expect(losers(out)).toEqual([]);
+  });
+  // The blank-line half of the guard: an item's fence above may still be open, so the opener is its code and stays as written.
+  it.each([['- ```\n#x\n  ~~~\n\nprose'], ['- ```\n#x\n  ~~~\n']])('leaves %j as authored', body => {
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+});
+
+describe('#7241 item 1: what stays as authored', () => {
+  // An item's fence that may be open above a prose-only tail: main escapes the opener (#6580) and so does this head, as before the wider tail.
+  it('leaves the prose-only tail as #6580 wrote it', () => {
+    const body = '- ```\n#x\n  ~~~\nx';
+    expect(neutraliseBodyEnd(body)).toBe('- ```\n#x\n  &#126;&#126;&#126;\nx');
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
   });
   // An earlier fence may still be open: the opener is then its code. The tail is taken only where no fence run sits above the opener.
   it.each([

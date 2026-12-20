@@ -2274,6 +2274,15 @@ export function outerFenceOpenAtEnd(text: string): OuterFence {
  * The closer lines are not part of any stored body: the document is rendered output and nothing parses it back into part bodies.
  */
 export function closeFenceAtEnd(text: string): string {
+  const closed = tryCloseFenceAtEnd(text);
+  if (closed !== null) return closed;
+  // The anchor stays swallowed in a reader, as it was before this pass; the text is unchanged. Fixed text: no body, no length.
+  console.warn('spec_document_fence_close_failed: no closing lines leave the next anchor live; the body is shown as authored');
+  return text;
+}
+
+/** #7241 — {@link closeFenceAtEnd} without its warning: the closed text (the text itself where nothing needs closing), or null where no closing lines work. */
+function tryCloseFenceAtEnd(text: string): string | null {
   closeScans = 0;
   if (!/`{3}|~{3}/.test(text)) return text;
   const hidden = (t: string, model: ReaderModel): boolean => {
@@ -2319,9 +2328,7 @@ export function closeFenceAtEnd(text: string): string {
     const probe = commonmarkProbeLines ? `${text}${sep}${commonmarkProbeLines.join('\n')}` : t;
     if (!hidden(probe, 'commonmark') && !hidden(t, 'marked')) return t;
   }
-  // The anchor stays swallowed in a reader, as it was before this pass; the text is unchanged. Fixed text: no body, no length.
-  console.warn('spec_document_fence_close_failed: no closing lines leave the next anchor live; the body is shown as authored');
-  return text;
+  return null;
 }
 
 /**
@@ -2342,7 +2349,15 @@ function escapeHashInterruptedListFence(text: string): string {
   if (!fence) return text;
   // #7241: a blank line or a bare run in the tail is taken only where no earlier fence may still be open above the opener (an item's, which the
   // walk does not model): the opener is then its code, which must stay as written. A fence closed above does not count.
-  if (lines.slice(k + 1).some((l) => HASH_FENCE_BLANK.test(l) || HASH_FENCE_BARE_RUN.test(l)) && fenceMayBeOpenAt(lines, FENCE_LINE_HEAD, k, true)) return text;
+  // #7241: the wider tail is taken only where main's closing pass is known to leave the anchor lost: a bare run of the opener's own length (a
+  // run of another length may fail to pair, and the body is then kept by every reader or fixed by the closing pass, which must not be rewritten),
+  // and no line above that could start an HTML block (the opener would be markup of it, not a fence).
+  if (lines.slice(k + 1).some((l) => HASH_FENCE_BLANK.test(l) || HASH_FENCE_BARE_RUN.test(l))) {
+    if (fenceMayBeOpenAt(lines, FENCE_LINE_HEAD, k, true)) return text;
+    const length = fence[2]!.length;
+    if (lines.slice(k + 1).some((l) => HASH_FENCE_BARE_RUN.test(l) && /^(?:`+|~+)/.exec(l)![0].length !== length)) return text;
+    if (lines.slice(0, k).some((l) => /^ {0,3}</.test(l))) return text;
+  }
   let i = k - 1;
   if (i >= 0 && /^[ \t]*\r?$/.test(lines[i]!)) i -= 1;
   // #6580: one or more hash lines, each no heading.

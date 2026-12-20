@@ -88,11 +88,9 @@ describe('#6580 shapes that stay as they were', () => {
     'a\n#x\n  ~~~',
     // A blank line ends the item: the hash line is no continuation.
     '- a\n\nb\n#x\n  ~~~',
-    // The outer fence is closed above, so the later lines are no code of it.
-    '```\nx\n```\n- a\n#x\n  ~~~js\n```',
   ])('only closes %j', body => {
     expect(neutraliseBodyEnd(body)).toBe(`${body}\n~~~`);
-    // The closer is the old behaviour, so no reader is worse off (the last shape still loses the anchor in two readers, as on main).
+    // The closer is the old behaviour, so no reader is worse off. (A closed outer fence above and a bare run after the opener was listed here until #7241, which escapes it.)
     expect(losers(neutraliseBodyEnd(body)).filter(name => !losers(body).includes(name))).toEqual([]);
   });
   // Lines after the opener that could start a block or an inline are not prose: nothing is escaped. (A blank line then prose was listed here
