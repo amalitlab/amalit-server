@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { approvedMergeProof } from '../../../test/mergeConsent.js';
+import { insertSoftPasskey, softPasskey } from '../../../test/softPasskey.js';
 import { orgQueries } from './resolvers.query.org.js';
 import { orgMutations } from './resolvers.mutation.org.js';
 import type { AuthRequest } from '../../../lib/auth/authRequest.js';
@@ -27,10 +28,16 @@ describe('#838 consent-bound read-only user merge preview', () => {
     const plan = await preview(input, f.ctx);
     expect(plan.credentialsGained).toContain('googleId');
     expect(plan.credentialsLost).toContain('email');
-    expect(plan.fields).toEqual(expect.arrayContaining([
-      expect.objectContaining({ field: 'googleId', winner: 'SOURCE' }),
-      expect.objectContaining({ field: 'email', winner: 'TARGET', sourceDropped: true }),
-    ]));
+    // #7423 F1: every row the plan reports, exactly (#7312 item 3 asked this of the 6915 test and its neighbours).
+    const none = (field: string) => ({ field, winner: 'NONE', sourceDropped: false });
+    expect(plan.fields).toEqual([
+      { field: 'handle', winner: 'TARGET', sourceDropped: true },
+      none('githubId'), none('githubUsername'),
+      { field: 'googleId', winner: 'SOURCE', sourceDropped: false },
+      none('appleId'),
+      { field: 'email', winner: 'TARGET', sourceDropped: true },
+      none('identityProvider'), none('name'), none('avatarUrl'), none('externalAppId'), none('externalId'), none('linkedAt'),
+    ]);
     expect(plan.blockers).toEqual([]);
     const after = await db.userMergeConsent.findUniqueOrThrow({ where: key });
     expect(after).toEqual(before);
@@ -132,7 +139,8 @@ describe('#838 collision privacy and merge consequences', () => {
     const result = await preview(input, f.ctx);
     expect(result.credentialEffects).toMatchObject({ signIns: 1, apiKeys: 1 });
     // The source's email is overwritten by the target's (plan.credentialsLost), then the two effects this fixture seeds.
-    expect(result.credentialsLost).toEqual(['email', 'signIns', 'apiKeys']);
+    // #7423 F7: compared as a set; the order is no part of the contract (cor:api:010:02).
+    expect([...result.credentialsLost].sort()).toEqual(['email', 'signIns', 'apiKeys'].sort());
     await orgMutations.mergeUsers({}, { input }, f.ctx);
     expect(await db.signIn.count({ where: { userId: f.source.id, endedAt: null } })).toBe(0);
     expect(await db.userApiKey.count({ where: { userId: f.source.id, revokedAt: null } })).toBe(0);
@@ -142,7 +150,6 @@ describe('#838 collision privacy and merge consequences', () => {
 describe('#838 blocker and external identity predictions', () => {
   it('lists a live passkey as a blocker without spending the proof or exposing passkey details', async () => {
     const f = await fixture();
-    const { insertSoftPasskey, softPasskey } = await import('../../../test/softPasskey.js');
     await insertSoftPasskey(db, f.source.id, softPasskey(), { label: 'private label' });
     const input = { source: f.source.id, target: f.target.id, consentProof: f.proof };
     const result = await preview(input, f.ctx);

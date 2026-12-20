@@ -653,10 +653,18 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // composed, or the record is read after the App was deleted or uninstalled; never null because of who reads), and `PiiAccessRecord.reviewers` (a REVIEWERS_CHANGE row's set as
 // `PiiAccessReviewer { id, name, urn, erased }` in the order of `reviewerUserIds`, which stays; the name follows cor:acl:070:01 and is the handle where the reader may not see it;
 // null on every other kind, empty when the new set names nobody). Who may read the record and the reviewers is unchanged. No migration, no MCP change.
-// 0.111.0 — ADDITIVE (GraphQL) (#7322, cor:api:120:02): `sessionsPage` and `usageEventsPage` take `sort`, with the enums, rules and
+// 0.111.0 — ANSWER CHANGE (GraphQL and MCP) (#7269, cor:aut:040, QRC = A): at the five passkey-confirmed doors of 0.100.0 (`createUserApiKey`,
+// `deleteUser`, `addOrgMember` and `updateOrgMember` with role OWNER, `createUserInvitation` with memberRole OWNER), a caller that can never
+// confirm (a worker session, App key, run or impersonated session) is no longer refused PASSKEY_CONFIRMATION_REQUIRED with no request: it gets
+// PASSKEY_CONFIRMATION_UNAVAILABLE with `extensions.reason` from the closed set IMPERSONATION, RUN, WORKER_SESSION, APP_KEY (one reason, judged in
+// that order, so a run of an App is RUN). The message is fixed and names no reason. Over MCP the coded refusal text prints `reason: <value>` after
+// the code. A person acting as themselves (REQUIRED with a request), a person with no passkey (REGISTRATION_REQUIRED), the cooling-off answer,
+// a caller with no user id and none of the four kinds (it keeps REQUIRED with no request; a run or an App key with no user id is one of the four), and both switches off are unchanged. `createUserApiKey` still refuses an impersonated session FORBIDDEN, before the gate.
+// No migration, no SDL shape change (descriptions only).
+// 0.112.0 — ADDITIVE (GraphQL) (#7322, cor:api:120:02): `sessionsPage` and `usageEventsPage` take `sort`, with the enums, rules and
 // field sets of `sessions` and `usageEvents` (#603). Left out, null or empty keeps newest first; `total`, `hasMore`, the filters and
 // the read gates are unchanged. No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.111.0';
+export const HADRON_SERVER_VERSION = '0.112.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

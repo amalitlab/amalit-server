@@ -14,7 +14,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import type { AuthRequest } from '../../auth/lib/auth/authRequest.js';
-import { readableUserMergeCollisions } from './userMergeCollisions.js';
+import { GATE_BATCH, readableUserMergeCollisions } from './userMergeCollisions.js';
 import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
 
 let n: string;
@@ -41,15 +41,17 @@ type Failure = (model: string, method: string, args: unknown[]) => boolean;
 
 /**
  * The shared client behind a proxy that counts the model and raw reads in flight and fails the ones `fail` names. Only
- * this test's own caller context goes through it; the fixtures use the plain client.
+ * this test's own caller context goes through it; the fixtures use the plain client. `latencyMs` holds every read that
+ * long before it runs (#7423 F6), so reads that may overlap do overlap and the peak is the code's, not the timing's.
  */
-function instrumented(fail: Failure = () => false) {
+function instrumented(fail: Failure = () => false, latencyMs = 0) {
   let inFlight = 0;
   let peak = 0;
   const track = (run: () => PromiseLike<unknown>) => {
     inFlight += 1;
     peak = Math.max(peak, inFlight);
-    return Promise.resolve().then(run).finally(() => { inFlight -= 1; });
+    const held = latencyMs > 0 ? new Promise(resolve => setTimeout(resolve, latencyMs)) : Promise.resolve();
+    return held.then(run).finally(() => { inFlight -= 1; });
   };
   const call = (model: string, method: string, fn: (...args: unknown[]) => PromiseLike<unknown>, self: object) =>
     (...args: unknown[]) => track(() => (fail(model, method, args) ? Promise.reject(new Error(`injected: ${model}.${method}`)) : fn.apply(self, args)));
@@ -225,13 +227,15 @@ describe('#7312 item 4: the reads in flight do not grow with the collisions', ()
   const byKey = (r: Row) => `${r.kind}:${r.resourceId}:${r.appId ?? ''}`;
   const sorted = (list: Row[]) => [...list].sort((a, b) => byKey(a).localeCompare(byKey(b)));
 
-  it('lists every collision of a pair with many, and reads no more at once than for a pair with a few', async () => {
+  it('lists every collision of a pair with many, and never has more than GATE_BATCH reads in flight', async () => {
     const few = await collisions(10, 'few');
-    const small = instrumented();
-    expect(sorted(await rows(asAdmin(small.db)))).toEqual(sorted(few));
+    expect(sorted(await rows(asAdmin(instrumented().db)))).toEqual(sorted(few));
     const many = [...few, ...await collisions(30, 'many')];
-    const large = instrumented();
+    // #7423 F6 (BLIND of #7384): an absolute ceiling, not one run against another. Each read is held 30 ms, so every read
+    // the code lets overlap does overlap: unbatched, the 40 App gates alone would hold 40 reads at once.
+    const large = instrumented(() => false, 30);
     expect(sorted(await rows(asAdmin(large.db)))).toEqual(sorted(many));
-    expect(large.peak()).toBeLessThanOrEqual(small.peak());
+    expect(many.length / 4).toBeGreaterThan(GATE_BATCH); // CONTROL: more gates per arm than one batch
+    expect(large.peak()).toBeLessThanOrEqual(GATE_BATCH);
   });
 });

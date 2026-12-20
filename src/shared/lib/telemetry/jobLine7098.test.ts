@@ -112,7 +112,7 @@ describe('#7098 the job.pass line', () => {
   });
 
   // #7294 item 9: a step error the job swallows leaves `outcome: ok`; `failed_steps` counts the steps that did not end ok.
-  it('counts the failed steps of a pass that ends ok: one failed step is 1, none is 0 (#7294)', async () => {
+  it('counts the failed steps of a pass that ends ok: one failed step is 1, none is 0, a pass with no step is 0 (#7294)', async () => {
     const lines = capture();
     await runJobPass('task-stall', async () => {
       await jobStep('first', () => 1);
@@ -141,17 +141,28 @@ describe('#7098 the job.pass line', () => {
     expect(lines.map((l) => [l.job, l.outcome, l.failed_steps])).toEqual([['task-stall', 'ok', 1], ['two-failed', 'ok', 2]]);
   });
 
-  it('counts failed steps when the pass itself throws, and from the scope it is given (#7294)', async () => {
+  it('counts the failed steps of a pass that itself throws, next to the pass\'s own outcome (#7294)', async () => {
     const lines = capture();
     await expect(runJobPass('j', async () => {
       await jobStep('a', async () => { throw new Error('x'); }).catch(() => undefined);
       throw Object.assign(new Error('boom'), { code: 'P1001' });
     })).rejects.toThrow('boom');
     expect(lines[0]).toMatchObject({ outcome: 'P1001', failed_steps: 1 });
+  });
 
-    const scope = newWorkScope('job');
-    scope.name = 'j';
-    expect(jobPassLineFields(scope, scope.startedAt)).toMatchObject({ failed_steps: 0, steps: [] });
+  // #7422 (Local F1 of #7410): a step with no outcome yet is read as `ok`, here and in the step lines, so it is not a failed step.
+  it('a step that has no outcome yet is not a failed step, and its line says ok (#7422)', async () => {
+    await runJobPass('j', async () => {
+      const pass = currentWorkScope()!;
+      await jobStep('failed', async () => { throw new Error('x'); }).catch(() => undefined);
+      await jobStep('running', async () => {
+        const running = pass.children[1]!;
+        expect(running.outcome).toBeNull();
+        const fields = jobPassLineFields(pass);
+        expect(fields.failed_steps).toBe(1);
+        expect((fields.steps as Array<Record<string, unknown>>).map((s) => [s.step, s.outcome])).toEqual([['failed', 'error'], ['running', 'ok']]);
+      });
+    });
   });
 
   it('sums the database work of the scope and of each step from the counters', () => {

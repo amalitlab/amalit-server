@@ -13,7 +13,7 @@
  * What counts as an importer. Every `.ts`, `.mts`, `.js` and `.mjs` file under `src/` (but `src/generated/`) and
  * `scripts/` whose name does not end in `.test.<ext>`; test helpers count, because a test reaches what they import.
  * Each file's static `import … from`, side-effect `import '…'`, `export … from` and dynamic `import('…')` with a
- * relative literal path. A statement that imports types only (`import type …`, `export type … from`) is left out:
+ * relative literal path, with or without its extension. A statement that imports types only (`import type …`, `export type … from`) is left out:
  * TypeScript erases it, so it loads nothing. A file that RE-EXPORTS from one of the two is a door to it: the files
  * that import the door are importers too, and so on (`tools/gh/integrations/github/github.ts` is such a door today,
  * with no importer).
@@ -24,6 +24,7 @@
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 const ROOT = process.cwd();
@@ -55,22 +56,26 @@ interface ImportRef { kind: ImportKind; specifier: string }
 
 /**
  * The relative module specifiers `text` loads at run time, with how each is loaded. Type-only statements are left
- * out. Comments and strings are not stripped: an import written in either counts, which errs on the side of a failure.
+ * out. Read from the TypeScript syntax tree, so a comment inside a statement hides nothing (#7437), and an import
+ * written in a comment or a string is not one.
  */
 function importsOf(text: string): ImportRef[] {
   const refs: ImportRef[] = [];
-  // `import x from '…'`, `import { a, b } from '…'` (over several lines), `import * as n from '…'`.
-  for (const m of text.matchAll(/(?:^|[^\w$.])import\s+(type\s+)?([\w$*{][^;'"]*?)\s+from\s*['"]([^'"]+)['"]/g)) {
-    if (!m[1]) refs.push({ kind: 'import', specifier: m[3]! });
-  }
-  // `import '…'`.
-  for (const m of text.matchAll(/(?:^|[^\w$.])import\s*['"]([^'"]+)['"]/g)) refs.push({ kind: 'side-effect', specifier: m[1]! });
-  // `export { a } from '…'`, `export * from '…'`, `export * as n from '…'`.
-  for (const m of text.matchAll(/(?:^|[^\w$.])export\s+(type\s+)?([*{][^;'"]*?)\s*from\s*['"]([^'"]+)['"]/g)) {
-    if (!m[1]) refs.push({ kind: 'export-from', specifier: m[3]! });
-  }
-  // `import('…')`, `await import("…")`.
-  for (const m of text.matchAll(/(?:^|[^\w$.])import\s*\(\s*['"]([^'"]+)['"]\s*\)/g)) refs.push({ kind: 'dynamic', specifier: m[1]! });
+  const add = (kind: ImportKind, specifier: ts.Node | undefined): void => {
+    if (specifier && ts.isStringLiteralLike(specifier)) refs.push({ kind, specifier: specifier.text });
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node)) {
+      if (!node.importClause) add('side-effect', node.moduleSpecifier);
+      else if (!node.importClause.isTypeOnly) add('import', node.moduleSpecifier);
+    } else if (ts.isExportDeclaration(node)) {
+      if (!node.isTypeOnly) add('export-from', node.moduleSpecifier);
+    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      add('dynamic', node.arguments[0]);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile('scanned.ts', text, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS));
   return refs.filter((r) => r.specifier.startsWith('.'));
 }
 
@@ -89,10 +94,14 @@ function sourceFiles(dir: string): string[] {
   return found;
 }
 
-/** The repository-relative source file a relative specifier of `from` names (`./x.js` is `./x.ts` on disk). */
-function resolveSpecifier(from: string, specifier: string): string {
-  const abs = resolve(ROOT, dirname(from), specifier);
-  return relative(ROOT, abs).replace(/\.js$/, '.ts').replace(/\.mjs$/, '.mts');
+/**
+ * The repository-relative source files a relative specifier of `from` may name: `./x.js` is `./x.ts` on disk, and
+ * Bundler resolution also takes `./x` for `x.ts` or `x/index.ts` (#7437). The disk is not asked which one exists:
+ * a candidate too many errs on the side of a failure.
+ */
+function resolveSpecifier(from: string, specifier: string): string[] {
+  const path = relative(ROOT, resolve(ROOT, dirname(from), specifier)).replace(/\.js$/, '.ts').replace(/\.mjs$/, '.mts');
+  return [path, `${path}.ts`, `${path}/index.ts`];
 }
 
 /** For one target, every file that imports it, directly or through a file that re-exports from it. */
@@ -104,9 +113,9 @@ function importersOf(target: string, graph: Map<string, ImportRef[]>): string[] 
     const current = targets.pop()!;
     for (const [file, refs] of graph) {
       for (const ref of refs) {
-        const resolved = resolveSpecifier(file, ref.specifier);
         // A `.mts`/`.mjs` script may name a `.ts` source by its `.js` or `.mjs` spelling; compare both.
-        if (resolved !== current && resolved.replace(/\.mts$/, '.ts') !== current) continue;
+        const names = resolveSpecifier(file, ref.specifier).some((c) => c === current || c.replace(/\.mts$/, '.ts') === current);
+        if (!names) continue;
         importers.add(file);
         if (ref.kind === 'export-from' && !seen.has(file)) {
           seen.add(file);
@@ -193,5 +202,43 @@ describe('#7120: the Git mirror\'s entry files have the importers this file name
       ['src/y/d.ts', importsOf("import { t } from '../x/other.js';")],
     ]);
     expect(importersOf('src/x/target.ts', doors)).toEqual(['src/x/b.ts', 'src/x/c.ts']);
+  });
+
+  it('control (#7437): a comment inside an import or export list does not hide the importer', () => {
+    const sample = [
+      'import {',
+      "  a, // don't call this",
+      "} from './quoteInImport.js';",
+      'import {',
+      '  b, // first; then the rest',
+      "} from './semicolonInImport.js';",
+      'export {',
+      "  c, // don't call this; ever",
+      "} from './commentInExport.js';",
+      "const d = await import(/* the mirror's file; */ './commentInDynamic.js');",
+    ].join('\n');
+    expect(importsOf(sample)).toEqual(expect.arrayContaining([
+      { kind: 'import', specifier: './quoteInImport.js' },
+      { kind: 'import', specifier: './semicolonInImport.js' },
+      { kind: 'export-from', specifier: './commentInExport.js' },
+      { kind: 'dynamic', specifier: './commentInDynamic.js' },
+    ]));
+  });
+
+  it('control (#7437): an extensionless or directory specifier names the file it resolves to', () => {
+    const graph = new Map<string, ImportRef[]>([
+      ['src/x/extensionless.ts', importsOf("import { t } from './target';")],
+      ['src/x/door.ts', importsOf("export * from './target';")],
+      ['src/x/behindDoor.ts', importsOf("import { t } from './door';")],
+      ['src/y/dynamic.ts', importsOf("await import('../x/target');")],
+    ]);
+    expect(importersOf('src/x/target.ts', graph)).toEqual([
+      'src/x/behindDoor.ts',
+      'src/x/door.ts',
+      'src/x/extensionless.ts',
+      'src/y/dynamic.ts',
+    ]);
+    const directory = new Map<string, ImportRef[]>([['src/y/e.ts', importsOf("import { t } from '../x';")]]);
+    expect(importersOf('src/x/index.ts', directory)).toEqual(['src/y/e.ts']);
   });
 });

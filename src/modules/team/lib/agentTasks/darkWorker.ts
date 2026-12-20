@@ -37,7 +37,7 @@ import { loadWorkerCheckStatuses, type WorkerCheckStatus } from '../../../platfo
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { computeDueWakes, type DueWakeOut } from '../tickers/dueWakes.js';
 import { LEAD_CADENCE_EVENT_TYPE, LEGACY_LEAD_CADENCE_EVENT_TYPE, RELAUNCH_STUCK_EVENT_TYPE, type AlarmChain } from '../../../platform/lib/agentTasks/events.js';
-import { darkAlarmChain } from '../../../proj/lib/agentTasks/alarmChain.js';
+import { darkAlarmChain } from '../../../platform/lib/agentTasks/alarmChain.js';
 import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serializationFailure.js';
 import { isWorkerHeld, markHeldDarkEpisodes, releaseHeldDarkEpisodes } from './hostDelivery.js';
 

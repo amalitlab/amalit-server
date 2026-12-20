@@ -6691,6 +6691,12 @@ const restTypeDefs = `#graphql
     id: ID!
     memory: Memory!
     role: String!
+    """
+    #3951 (hrn:node:hadronmemory.com:specs:cor:dmo:050:09): true when the Agent's server-owned chat turns search this
+    memory as well as the chat's home memory (hrn:node:hadronmemory.com:specs:cor:cht:020:01). It limits and never grants:
+    a turn reads the memory only as far as its caller may.
+    """
+    retrieval: Boolean!
     createdAt: DateTime!
   }
 
@@ -15636,17 +15642,24 @@ const restTypeDefs = `#graphql
     of the Agent's org admits a cross-tenant link up to its level (READER read, CONTRIBUTOR read-write).
     The caller must hold that capability. Activation and license add no check beyond the memory read gate.
 
+    #3951 (hrn:node:hadronmemory.com:specs:cor:dmo:050:09): retrieval sets or clears the item's retrieval mark under the
+    same gate as the attach (which already requires read access to the memory). Omitted: false on a new item, unchanged on
+    an existing one.
+
     Accepts the entity's ID or URN.
     """
-    addMemoryToAgent(agentRef: ID!, memoryRef: ID!, role: String): Agent!
+    addMemoryToAgent(agentRef: ID!, memoryRef: ID!, role: String, retrieval: Boolean): Agent!
 
     """
     Update an Agent's role on an attached Memory. #3253 (hrn:node:hadronmemory.com:specs:cor:dmo:050:09):
     the same subscription, caller-capability, class and PUBLIC-Agent gates apply as on addMemoryToAgent.
+    #3951: retrieval sets or clears the item's retrieval mark under the same gate; omitted leaves it unchanged.
+    role omitted keeps the item's role and judges the caller at read, the level the mark needs (hrn:node:hadronmemory.com:specs:cor:dmo:050:09);
+    at least one of role and retrieval is required (BAD_USER_INPUT, after the gate).
 
     Accepts the entity's ID or URN.
     """
-    updateAgentMemoryRole(agentRef: ID!, memoryRef: ID!, role: String!): Agent!
+    updateAgentMemoryRole(agentRef: ID!, memoryRef: ID!, role: String, retrieval: Boolean): Agent!
 
     """
     Detach a Memory from an Agent.
@@ -16281,9 +16294,19 @@ const restTypeDefs = `#graphql
     After the user message is written, a failure is returned, not thrown: state FAILED (the provider refused, or the reply
     could not be applied; errorCode says which) or UNKNOWN (the call timed out: it may have been answered and is never
     re-sent). Every model attempt records one chat-turn usage event naming the App's organization and the user.
-    Retrieval from knowledge memories is not run yet (#3951).
+
+    #3951, retrieval (hrn:node:hadronmemory.com:specs:cor:cht:020:01, "Retrieval from memories"): before the user message
+    is written the turn runs ONE node search (hrn:node:hadronmemory.com:specs:cor:api:090), in hybrid mode, over the chat's
+    home memory (always) and the memories the chat's Agent marks for retrieval on its memory items (AgentMemoryItem.retrieval),
+    each searched once, as the caller. A memory the caller cannot read gives nothing, exactly as a missing one. Nodes below
+    this chat's own root are never hits; the root itself and other chats are. The query is retrievalQuery, else the first
+    512 characters of userMessage; an empty query runs no search, so a welcome (no userMessage) searches only with a
+    retrievalQuery, and its hits go with the welcome's opening input to the model. At most 8 hits, 2,000 characters of
+    text each and 8,000 in all, cut in rank order and never refused. The hits go to the model framed as untrusted data, each with its node URN
+    and title, as a text part of the current user message of their own (never the system prompt, never stored).
+    retrievalQuery: optional, at most 512 characters (BAD_USER_INPUT, before anything is written).
     """
-    runChatTurn(chatId: String!, userMessage: String, clientKey: String!, aiConfigChoice: String): ChatTurnResult!
+    runChatTurn(chatId: String!, userMessage: String, clientKey: String!, aiConfigChoice: String, retrievalQuery: String): ChatTurnResult!
     """
     #1418: judge one assistant reply of a chat against a criterion on the server, with the chat's AI config: the tester's
     judge, the same instructions and parsing as the portal's. Only the Agent's author or admin who may also use the chat;
@@ -17931,8 +17954,10 @@ const restTypeDefs = `#graphql
     are both on, the mint is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED
     with extensions.requestId and extensions.ceremonyUrl, a server page link to copy verbatim; the act happens only when
     they complete that page with their own passkey, and nothing else changes. A person with no registered passkey is
-    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key, a run or an impersonated session gets
-    PASSKEY_CONFIRMATION_REQUIRED with no request; neither stages anything. More than five open requests of one person
+    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key or a run is refused
+    PASSKEY_CONFIRMATION_UNAVAILABLE with extensions.reason WORKER_SESSION, APP_KEY or RUN (one reason, judged in the order RUN,
+    WORKER_SESSION, APP_KEY) and no request; neither stages anything. An impersonated session never reaches this answer here: this door
+    refuses it FORBIDDEN first, whether or not passkey confirmation is on. More than five open requests of one person
     are refused ACT_CONFIRMATION_LIMIT.
     """
     createUserApiKey(label: String): UserApiKeyCreateResult!
@@ -18153,6 +18178,25 @@ const restTypeDefs = `#graphql
     assistantMessageId: ID
     "Why the turn is FAILED or UNKNOWN: LLM_CALL_FAILED, LLM_OUTCOME_UNKNOWN, INVALID_MODEL_RESPONSE, QUOTA_EXCEEDED, DEADLINE_EXCEEDED, TURN_ABANDONED, or the code processChatResponse refused the reply with."
     errorCode: String
+    "#3951: what the turn's one search found. Null on a replay (replayed: true); the search itself is never stored."
+    retrieval: ChatTurnRetrieval
+  }
+
+  """
+  #3951 (hrn:node:hadronmemory.com:specs:cor:cht:020:01): the outcome of a server-owned turn's search, as counts and
+  codes. Computed after the access filter, so nothing here reflects a memory the caller cannot read.
+  """
+  type ChatTurnRetrieval {
+    "The hits handed to the model, after the limits."
+    hits: Int!
+    """
+    The search's reduced-fidelity codes, comma-separated, as FindNodesResult.degraded: no_vector_index when a searched
+    memory the caller can read has no vector index (it was matched by keyword alone), embedding_unavailable,
+    literal_fallback, and_relaxed_to_or, stopped_early. Null when the search ran at full fidelity or did not run.
+    """
+    degraded: String
+    "The search's reason, as FindNodesResult.reason."
+    reason: String
   }
 
   "#1418: the result of judgeChatReply."
