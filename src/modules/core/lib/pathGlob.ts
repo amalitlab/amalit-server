@@ -7,9 +7,14 @@
  * Hand-rolled with no regular expression: a stored pattern is written by whoever writes the memory, and a backtracking
  * regex built from it could hang the server. Both loops below only ever return to the LAST star, so a match costs at
  * most pattern length times path length. The caller's budget bounds the work: compiling a pattern is charged its
- * length, each loop step is charged, and compiling keeps one star of a run so the loops after them cannot walk one free.
+ * length plus {@link SEGMENT_STEPS} for each segment, each loop step is charged, and compiling keeps one star of a run so the loops after them cannot walk one free.
  */
 const GLOBSTAR = Symbol('**');
+/**
+ * What compiling charges for each `/`-separated segment, on top of the pattern's length: a segment costs an array and a
+ * match loop of its own, which the length alone does not show (a pattern of slashes is cheap by length, dear to match).
+ */
+const SEGMENT_STEPS = 8;
 
 export type CompiledGlob = ReadonlyArray<typeof GLOBSTAR | readonly string[]>;
 export type SplitPath = ReadonlyArray<readonly string[]>;
@@ -33,9 +38,10 @@ export function splitPath(path: string): SplitPath {
 }
 
 export function compileGlob(pattern: string, budget?: GlobBudget): CompiledGlob {
-  if (budget) spend(budget, pattern.length);
+  const segments = pattern.split('/');
+  if (budget) spend(budget, pattern.length + SEGMENT_STEPS * segments.length);
   const compiled: Array<typeof GLOBSTAR | readonly string[]> = [];
-  for (const segment of pattern.split('/')) {
+  for (const segment of segments) {
     if (segment !== '**') compiled.push([...segment.replace(/\*{2,}/g, '*')]);
     else if (compiled[compiled.length - 1] !== GLOBSTAR) compiled.push(GLOBSTAR);
   }
