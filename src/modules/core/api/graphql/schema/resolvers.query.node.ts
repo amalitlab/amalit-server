@@ -158,6 +158,13 @@ export interface FindNodesArgs {
    */
   excludeSubtrees?: ReadonlyArray<{ memoryId: string; loc: string }> | null;
   /**
+   * #3951 (hrn:node:hadronmemory.com:specs:cor:cht:020:01), internal only: not in the SDL and never read from a caller.
+   * Every node type except these, in place of node search's default (#5452: `info` only); an explicit `nodeType` or
+   * `nodeTypes` still wins. The server-owned chat turn names its exclusions (system and chat-message) so that a chat's
+   * record messages and its root stay candidates whatever the default is (Bennett, team chat #193524).
+   */
+  excludeNodeTypes?: readonly string[] | null;
+  /**
    * #3951, internal only: a hybrid search whose readable scope holds a memory with no vector index (so that memory is
    * matched by keyword alone) says so with `no_vector_index` in `degraded`, also when other memories of the scope are
    * indexed. Judged on the scope after the access filter, so an unreadable memory never sets it.
@@ -1154,7 +1161,7 @@ export const nodeQueries = {
       let unindexedInScope = false;
       const core = async ({
         query, mode, filter, fields, sort, sortProperty, expand, granularity, orgRef, limit, offset, minScore, includeTotal,
-        excludeSubtrees, declareUnindexedScope,
+        excludeSubtrees, declareUnindexedScope, excludeNodeTypes,
       }: FindNodesArgs) => {
       let f = filter ?? {};
       const nodeTypes = nodeTypesOrRefuse(f, 'findNodes'); // #3113 — already refused above; the validated list
@@ -1317,6 +1324,8 @@ export const nodeQueries = {
       const inheritanceExcluded = new Set(inheritance.excludeNodeIds);
       const syntheticCommentMemoryIds = [...inheritance.inheritedFrom.keys()];
       const threadWhere = openThreadsWhere(f.hasOpenThreads, syntheticCommentMemoryIds);
+      // #3951: an internal node-type exclusion list (never from a caller) in place of the default, in both forms.
+      const typeExclusions = excludeNodeTypes && excludeNodeTypes.length > 0 ? [...excludeNodeTypes] : null;
       // #3951: internal subtree exclusions (never from a caller), the same rule in the Prisma and the SQL form.
       const subtrees = (excludeSubtrees ?? []).filter((t) => typeof t.memoryId === 'string' && typeof t.loc === 'string' && t.loc !== '');
       const subtreeWhere = subtrees.map((t) => ({
@@ -1336,7 +1345,7 @@ export const nodeQueries = {
         // orthogonal to the memory-class exclusion above).
         // #3113 — an explicit list (validated above) is explicit too: it narrows
         // to the named types and replaces the default.
-        ...(nodeTypes ? { nodeType: { in: nodeTypes } } : f.nodeType ? { nodeType: f.nodeType } : f.allNodeTypes === true ? {} : { nodeType: defaultNodeTypeClause(f) }), // #5637: allNodeTypes lifts this default only; #5452: info only; #5485: asking for instructions keeps every type but chat-message
+        ...(nodeTypes ? { nodeType: { in: nodeTypes } } : f.nodeType ? { nodeType: f.nodeType } : typeExclusions ? { nodeType: { notIn: typeExclusions } } : f.allNodeTypes === true ? {} : { nodeType: defaultNodeTypeClause(f) }), // #5637: allNodeTypes lifts this default only; #5452: info only; #5485: asking for instructions keeps every type but chat-message
         ...(f.objectType ? { objectType: f.objectType } : {}),
         ...(f.isRunnable != null ? { isRunnable: f.isRunnable } : {}),
         ...(f.role != null
@@ -1412,6 +1421,7 @@ export const nodeQueries = {
         nodeType: f.nodeType ?? null,
         nodeTypes,
         allNodeTypes: f.allNodeTypes === true, // #5637 (validated above: never with nodeType/nodeTypes)
+        ...(typeExclusions ? { excludeNodeTypes: typeExclusions } : {}),
         objectType: f.objectType ?? null,
         isRunnable: f.isRunnable ?? null,
         hasOpenThreads: f.hasOpenThreads ?? null, syntheticCommentMemoryIds,

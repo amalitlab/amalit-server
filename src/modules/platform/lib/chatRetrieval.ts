@@ -40,6 +40,9 @@ export const CHAT_RETRIEVAL_LIMITS = {
   queryChars: MAX_QUERY_CHARS,
 } as const;
 
+/** The node types a turn's search leaves out (cor:cht:020:01), in place of node search's default. */
+export const CHAT_RETRIEVAL_EXCLUDED_NODE_TYPES: readonly string[] = Object.freeze(['system', 'chat-message']);
+
 /** What a turn says about its search: counts and codes only, never a memory it could not read. */
 export interface ChatRetrievalSummary {
   /** The hits handed to the model, after every limit. */
@@ -122,6 +125,10 @@ export async function retrieveForTurn(
     expand: 0,
     // The turn's own chat: every node below its root, inside this one search, before ranking (the root stays a candidate).
     excludeSubtrees: [{ memoryId: homeMemoryId, loc: chatRootLoc }],
+    // cor:cht:020:01 keeps node search's exclusions as they were written (system and chat-message nodes; comments stay out
+    // through the content scope), named here so a chat's record messages and its root stay candidates whatever node
+    // search's default is (#5452 made it `info` only; option A, Bennett, team chat #193524).
+    excludeNodeTypes: CHAT_RETRIEVAL_EXCLUDED_NODE_TYPES,
     declareUnindexedScope: true,
   }, ctx);
 

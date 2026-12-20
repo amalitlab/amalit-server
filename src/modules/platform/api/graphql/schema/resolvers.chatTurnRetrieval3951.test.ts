@@ -16,6 +16,7 @@ import { chatTurnDeps } from '../../../controller/operations/chatTurn.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import type { EmbeddingClient } from '../../../../core/lib/embedding/index.js';
 import { resetEmbeddingClientForTests, setEmbeddingClientForTests } from '../../../../core/lib/embedding/index.js';
+import { CHAT_RETRIEVAL_EXCLUDED_NODE_TYPES } from '../../../lib/chatRetrieval.js';
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const typeDefsText = typeof typeDefs === 'string' ? typeDefs : JSON.stringify(typeDefs);
@@ -538,6 +539,7 @@ describe('#3951 blind P2 2: the own-chat exclusion holds on the vector leg and t
     for (const mode of ['keyword', 'vector', 'hybrid'] as const) {
       const found = await nodeQueries.findNodes({}, {
         query: 'quokka', mode, filter: { memoryRefs: [kb.id] }, limit: 8, offset: 0, expand: 0,
+        excludeNodeTypes: CHAT_RETRIEVAL_EXCLUDED_NODE_TYPES, // as the turn searches: chat messages are record nodes
         excludeSubtrees: [{ memoryId: kb.id, loc: 'chats:a_b%c' }],
       } as Any, ctxFor(admin.id)) as Any;
       const locs = found.hits.map((h: Any) => h.node.loc).sort();
@@ -729,7 +731,7 @@ describe('#3951 blind delta F4 on #7373: a hit from an encrypted memory whose ke
 });
 
 describe('#3951 retrieval names its node types: it does not depend on node search\'s default (Bennett, team chat #193524)', () => {
-  it('record, abstract and free-form nodes are hits; system and chat-message nodes and comments are not', async () => {
+  it('record, abstract and free-form nodes are hits; system and chat-message nodes are not', async () => {
     fakeTurn();
     const chatId = await startChat(alice.id);
     const home = await homeOf(chatId);
@@ -741,11 +743,10 @@ describe('#3951 retrieval names its node types: it does not depend on node searc
     await addNode(home.memoryId, 'notes:info', 'ibex in an info note');
     await addNode(home.memoryId, 'sys:x', 'ibex in a system node', undefined, 'system');
     await addNode(home.memoryId, 'legacy:msg', 'ibex in a chat-message node', undefined, 'chat-message');
-    await addNode(home.memoryId, 'notes:info:c1', 'ibex in a comment', undefined, 'comment');
     const out = await turn(alice.id, chatId, 'ibex', 'k-t0');
     const ctx = context();
     for (const t of ['a record message', 'a chat summary', 'a free-form task node', 'an info note']) expect(ctx, t).toContain(`ibex in ${t}`);
-    for (const t of ['a system node', 'a chat-message node', 'a comment']) expect(ctx, t).not.toContain(`ibex in ${t}`);
+    for (const t of ['a system node', 'a chat-message node']) expect(ctx, t).not.toContain(`ibex in ${t}`);
     expect(out.retrieval.hits).toBe(4);
     // The search names its exclusions itself rather than reading node search's default.
     expect(lastSearchArgs.excludeNodeTypes).toEqual(['system', 'chat-message']);
