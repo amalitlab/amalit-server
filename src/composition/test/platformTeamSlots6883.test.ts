@@ -29,8 +29,9 @@ import * as stopLifecycle from '../../modules/team/lib/stopSignals/lifecycle.js'
 import * as resets from '../../modules/team/lib/contextReset/contextReset.js';
 import * as launch from '../../modules/team/lib/hostOperations/launch.js';
 import * as templates from '../../modules/team/lib/tickers/agentTickerTemplates.js';
-import * as ticker from '../../modules/team/api/graphql/schema/resolvers.ticker.js';
-import * as teamRole from '../../modules/team/api/graphql/schema/resolvers.teamRole.js';
+import * as tickerLock from '../../modules/team/lib/tickers/appTickerLock.js';
+import * as reasonViews from '../../modules/team/lib/tickers/reasonViews.js';
+import * as roleAffinity from '../../modules/team/lib/roleRepoAffinity.js';
 import { workerTerminalView } from '../../modules/team/lib/workerTerminal.js';
 import { assertRequiredNeedsFilled, NeedsUnfilledError, unfilledRequiredNeeds } from '../../shared/lib/needs.js';
 
@@ -52,19 +53,19 @@ const TEAMS_OWN: Record<Exclude<TeamSlot, 'workerTerminal'>, Record<string, unkn
     failOperation: launch.failOperation,
   },
   generatedTickers: {
-    lockAppTickers: ticker.lockAppTickers,
+    lockAppTickers: tickerLock.lockAppTickers,
     lockAgentTemplates: templates.lockAgentTemplates,
     planGeneratedTickers: templates.planGeneratedTickers,
     instantiateAgentTickerTemplates: templates.instantiateAgentTickerTemplates,
     endGeneratedTickersForWorker: templates.endGeneratedTickersForWorker,
-    enumReasons: ticker.enumReasons,
-    alarmReasonsOf: ticker.alarmReasonsOf,
+    enumReasons: reasonViews.enumReasons,
+    alarmReasonsOf: reasonViews.alarmReasonsOf,
     GeneratedTickerLimitError: templates.GeneratedTickerLimitError,
     GeneratedAgentNotInstalledError: templates.GeneratedAgentNotInstalledError,
     GeneratedTickerNameTakenError: templates.GeneratedTickerNameTakenError,
     GeneratedNameTooLongError: templates.GeneratedNameTooLongError,
   },
-  roleRepoAffinity: { loadAppRepoAffinity: teamRole.loadAppRepoAffinity },
+  roleRepoAffinity: { loadAppRepoAffinity: roleAffinity.loadAppRepoAffinity },
 };
 
 const asked = (slot: TeamSlot): Promise<Record<string, unknown>> =>

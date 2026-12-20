@@ -73,7 +73,7 @@ const text = (v: unknown) => (typeof v === 'string' ? v : null);
  * What an OWNER can do, as hrn:node:hadronmemory.com:specs:cor:dmo:040:03 (QLM) says it: only an owner or a platform
  * admin gives the owner role, or demotes or removes an owner (#7240).
  */
-export const OWNER_NOTE = 'An OWNER can make others owners and can demote or remove any owner. Only owners and platform admins can do that; an organization admin cannot.';
+export const OWNER_NOTE = 'An OWNER can give the owner role, and demote or remove an owner, as long as one owner remains. Only owners and platform admins can do that; an organization admin cannot.';
 
 /** What the page shows after the proof: one plain line for the act, then its details. Read, never written. */
 async function summarize(db: Pick<PrismaClient, 'user' | 'organization'>, r: ActConfirmationRequestRow) {

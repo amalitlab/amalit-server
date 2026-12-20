@@ -6,6 +6,10 @@
  * (hrn:node:hadronmemory.com:specs:cor:aut:040, #6560), or the entry says why it is exempt. A new writer with neither fails,
  * and so does an entry whose writer is gone. The start list is #7225 comment 7861626173.
  *
+ * Each entry also pins how many writes it holds (`writes`), so a new OWNER write inside an already-listed function, or
+ * a second function of the same name in one file, fails here. The check does NOT show that the gate dominates the write: a
+ * gated entry only has to call `confirmActOrStage(…, 'OWNER_GRANT', …)` somewhere in its function.
+ *
  * Seen: `x.orgMember.<write>(` / `x.userInvitation.<write>(` whatever `x` is, a nested relation write under `members`,
  * `memberships`, `invitations` or `sentInvitations`, and raw SQL that inserts into or updates either table. Not seen: a
  * destructured delegate, SQL built from pieces at run time.
@@ -15,32 +19,32 @@ import { join, relative } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
-type Entry = { gate: 'OWNER_GRANT' } | { exempt: string };
+type Entry = ({ gate: 'OWNER_GRANT' } | { exempt: string }) & { writes: number };
 const ORG = 'src/modules/auth/api/graphql/schema/resolvers.mutation.org.ts';
 const CANNOT = 'cannot set OWNER: ';
 
 /** Every writer, and how it stands. The reasons are what a reviewer checks when the list changes. */
 const WRITERS: Record<string, Entry> = {
-  [`${ORG}#createUserInvitation`]: { gate: 'OWNER_GRANT' },
-  [`${ORG}#addOrgMember`]: { gate: 'OWNER_GRANT' },
-  [`${ORG}#updateOrgMember`]: { gate: 'OWNER_GRANT' },
+  [`${ORG}#createUserInvitation`]: { gate: 'OWNER_GRANT', writes: 1 },
+  [`${ORG}#addOrgMember`]: { gate: 'OWNER_GRANT', writes: 2 },
+  [`${ORG}#updateOrgMember`]: { gate: 'OWNER_GRANT', writes: 1 },
   // QQV = A (hrn:node:hadronmemory.com:hadron-dev-team-shared:questions:QQV): accepting carries the role of an invitation
   // whose creation is gated; an OWNER invitation created before the deploy, or while a passkey switch was off, is accepted
   // as grandfathered.
-  [`${ORG}#acceptInvitation`]: { exempt: 'carries a gated invitation\'s role; older OWNER invitations grandfathered per QQV = A' },
-  [`${ORG}#createOrganization`]: { exempt: 'not a grant to another person: the creator owns their own new organization' },
+  [`${ORG}#acceptInvitation`]: { exempt: 'carries a gated invitation\'s role; older OWNER invitations grandfathered per QQV = A', writes: 2 },
+  [`${ORG}#createOrganization`]: { exempt: 'not a grant to another person: the creator owns their own new organization', writes: 1 },
   // QQW = A (hrn:node:hadronmemory.com:hadron-dev-team-shared:questions:QQW).
-  'src/modules/auth/controller/operations/mergeUsers.ts#runMergeTxn': { exempt: 'out of scope per QQW = A: OWNER carried between one person\'s two accounts (platform admin plus both accounts\' fresh-login consent); its user_invitations write only retargets sender and new user' },
-  [`${ORG}#inviteUser`]: { exempt: `${CANNOT}an invitation to no organization, as READER` },
-  [`${ORG}#removeOrgMember`]: { exempt: `${CANNOT}sets deletedAt only` },
-  'src/modules/auth/controller/operations/deleteUser.ts#runDeletionTxn': { exempt: `${CANNOT}soft-deletes the deleted person's memberships` },
-  'src/modules/auth/lib/auth/revokeOrgInvitations.ts#revokeOrgInvitationsByIssuer': { exempt: `${CANNOT}revokes invitations` },
-  'src/modules/auth/lib/auth/revokeOrgInvitations.ts#revokeAllOrgInvitations': { exempt: `${CANNOT}revokes invitations` },
-  'src/modules/platform/controller/operations/ensureAppMember.ts#requireOwnerIsOrgMember': { exempt: `${CANNOT}SET id = id, a row lock` },
-  'scripts/e2e/seed.ts#seed': { exempt: 'not a runtime path: the disposable E2E stack\'s seed' },
-  'prisma/seed.ts#main': { exempt: 'not a runtime path: the dev database seed' },
-  'src/modules/platform/lib/grants/branchReadFixtures5982.ts#alicesMemory': { exempt: 'not a runtime path: a test fixture' },
-  'src/modules/platform/lib/grants/triggerGrantFixtures3483.ts#seedTriggerWorld': { exempt: 'not a runtime path: a test fixture' },
+  'src/modules/auth/controller/operations/mergeUsers.ts#runMergeTxn': { exempt: 'out of scope per QQW = A: OWNER carried between one person\'s two accounts (platform admin plus both accounts\' fresh-login consent); its user_invitations write only retargets sender and new user', writes: 3 },
+  [`${ORG}#inviteUser`]: { exempt: `${CANNOT}an invitation to no organization, as READER`, writes: 1 },
+  [`${ORG}#removeOrgMember`]: { exempt: `${CANNOT}sets deletedAt only`, writes: 1 },
+  'src/modules/auth/controller/operations/deleteUser.ts#runDeletionTxn': { exempt: `${CANNOT}soft-deletes the deleted person's memberships`, writes: 1 },
+  'src/modules/auth/lib/auth/revokeOrgInvitations.ts#revokeOrgInvitationsByIssuer': { exempt: `${CANNOT}revokes invitations`, writes: 1 },
+  'src/modules/auth/lib/auth/revokeOrgInvitations.ts#revokeAllOrgInvitations': { exempt: `${CANNOT}revokes invitations`, writes: 1 },
+  'src/modules/platform/controller/operations/ensureAppMember.ts#requireOwnerIsOrgMember': { exempt: `${CANNOT}SET id = id, a row lock`, writes: 1 },
+  'scripts/e2e/seed.ts#seed': { exempt: 'not a runtime path: the disposable E2E stack\'s seed', writes: 1 },
+  'prisma/seed.ts#main': { exempt: 'not a runtime path: the dev database seed', writes: 1 },
+  'src/modules/platform/lib/grants/branchReadFixtures5982.ts#alicesMemory': { exempt: 'not a runtime path: a test fixture', writes: 1 },
+  'src/modules/platform/lib/grants/triggerGrantFixtures3483.ts#seedTriggerWorld': { exempt: 'not a runtime path: a test fixture', writes: 1 },
 };
 
 const REPO_ROOT = process.cwd();
@@ -143,6 +147,11 @@ describe('#7240 every writer that could give an organization\'s OWNER role is ga
   it('every gated entry calls confirmActOrStage with OWNER_GRANT in its own function', () => {
     const ungated = Object.entries(WRITERS).filter(([k, e]) => 'gate' in e && sites.has(k) && !sites.get(k)!.gated).map(([k]) => k);
     expect(ungated).toEqual([]);
+  });
+
+  it('the number of writes of each entry is pinned: a new write inside an exempt or gated function fails, two same-named functions in one file cannot hide one', () => {
+    const counts = Object.fromEntries(Object.keys(WRITERS).filter((k) => sites.has(k)).map((k) => [k, sites.get(k)!.lines.length]));
+    expect(counts).toEqual(Object.fromEntries(Object.entries(WRITERS).filter(([k]) => sites.has(k)).map(([k, e]) => [k, e.writes])));
   });
 
   it('no entry outlives its writer', () => {

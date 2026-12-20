@@ -10,7 +10,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { ensureChannelWithRoot } from '../../../platform/lib/channels.js';
 import { appendChatMessage } from '../../../platform/lib/chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../../core/lib/nodeCrypto.js';
-import { collectRegisterRows } from '../../../platform/lib/resolveRegister.js';
+import { collectRegisterRows, resolveRegister } from '../../../platform/lib/resolveRegister.js';
 import { loadWorkerWorkStates, matchQueuedTasks } from '../../lib/agentTasks/matcher.js';
 import { openSessionPlacement } from '../../../platform/lib/sessionPlacement.js';
 import { setUpResetFixture, M as ResetM, ctx as resetCtx } from '../../../team/test/contextResetFixture.js';
@@ -64,6 +64,31 @@ describe('#6398 agent changes start new channel positions at the change', () => 
     await change();
     expect(await channelsOf()).toContain(shared.id);
     expect(await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: shared.id } })).toBeNull();
+  });
+
+  // #6786 P4: the pin above only sees that no row is written; this one reads through the real path, which treats the missing row as position 0.
+  it('P4: delivers the backlog of an already attended shared channel with no stored position, through the real read path, after an agent change', async () => {
+    const shared = (await ensureChannelWithRoot(db, { memoryId: memory.id, loc: 'chats:p4-shared', name: 'p4 shared', createdBy: admin.id })).channel;
+    await db.registerEntry.create({ data: { id: generateId(), appId: app.id, channelId: shared.id, role: 'BOTH' } });
+    const enc = await getMemoryEncryptionInfo(db, shared.memoryId);
+    for (const content of ['one', 'two', 'three']) {
+      await appendChatMessage(db, { id: shared.chatRootNodeId, memoryId: shared.memoryId, loc: shared.loc }, enc,
+        ({ tx, seq, msgNum }) => tx.node.create({ data: {
+          id: generateId(), memoryId: shared.memoryId, loc: `${shared.loc}:messages:${msgNum}`, name: msgNum,
+          nodeType: 'chat-message', seq, messageChannelId: shared.id, content, data: { mentions: [] },
+        } }), { asChannel: true });
+    }
+    expect(await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: shared.id } })).toBeNull();
+    await change();
+    const session = await bind();
+    const own = ctx({ sessionId: session.id });
+    const row = (await resolveRegister(db, { attendee: { workerId: worker.id }, actor: own }))?.rows.find(r => r.channel.id === shared.id);
+    expect(row).toBeDefined();
+    expect(row?.readState ?? null).toBeNull(); // no row stored: the register view reads it as position 0
+    expect(await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: shared.id } })).toBeNull();
+    // The position the reader uses is the one the register view reports (none, so 0), then the real message read.
+    const page = await Q.channelMessages({}, { channelRef: shared.id, sinceSeq: row?.readState?.lastSeenSeq ?? 0, limit: 50 }, own);
+    expect(page.items.map((item: { seq: number }) => item.seq)).toEqual([1, 2, 3]);
   });
 
   it('starts at head on returning to an earlier agent when no position was stored', async () => {

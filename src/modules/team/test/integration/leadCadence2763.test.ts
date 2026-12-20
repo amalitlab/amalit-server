@@ -9,20 +9,15 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 import { ensureChannelWithRoot } from '../../../platform/lib/channels.js';
-import { evaluateLeadCadence } from './leadCadence.js';
-import { leadWorkerIds } from './leads.js';
-import { matchingTeamPool } from './matcher.js';
+import { evaluateLeadCadence } from '../../../proj/lib/agentTasks/leadCadence.js';
+import * as leads from '../../../proj/lib/agentTasks/leads.js';
+import { matchingTeamPool } from '../../../proj/lib/agentTasks/matcher.js';
 import * as stopState from '../../../team/lib/stopSignals/state.js';
 import { Prisma } from '../../../../generated/prisma/index.js';
 import { eventPayloadFor } from '../../../team/lib/agentTasks/darkWorker.js';
-import { taskStallTick } from '../../jobs/taskStallEvaluator.js';
+import { taskStallTick } from '../../../proj/jobs/taskStallEvaluator.js';
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-// A pass-through spy, so a test can count how many times the lead set is read (#4950).
-vi.mock('./leads.js', async (orig) => {
-  const m = await orig<typeof import('./leads.js')>();
-  return { ...m, leadWorkerIds: vi.fn(m.leadWorkerIds) };
-});
 
 const MIN = 60_000;
 const NOW = new Date('2026-11-03T12:00:00.000Z');
@@ -337,7 +332,7 @@ describe('#4375 the alarm watches every lead (rulings 0270, 0271)', () => {
     expect(await alarms('Cass')).toHaveLength(1);
     const [a] = await alarms('Ada');
     const cassEpisode = () => db.leadCadenceEpisode.findFirstOrThrow({ where: { workerId: w.Cass.id } });
-    const { pendingTaskWakes } = await import('./taskWakes.js');
+    const { pendingTaskWakes } = await import('../../../proj/lib/agentTasks/taskWakes.js');
     const adaWakes = async (at: Date) => ((await pendingTaskWakes(db, [w.Cass.id], at)).get(w.Cass.id) ?? []).some((p) => p.eventId === a.id);
     expect(await adaWakes(NOW)).toBe(true);
     await db.worker.update({ where: { id: w.Liam.id }, data: { reportsToWorkerId: null } }); // nobody reports to Ada any more
@@ -364,13 +359,15 @@ describe('#4375 the alarm watches every lead (rulings 0270, 0271)', () => {
     w.Cass = await mk('Cass', null, 'owner');
     await db.worker.update({ where: { id: w.Ada.id }, data: { reportsToWorkerId: w.Cass.id } });
     await lateAda();
-    vi.mocked(leadWorkerIds).mockClear();
+    // A pass-through spy on the real function (it calls through), so the count is of reads of the lead set (#4950), with no module replaced.
+    const leadReads = vi.spyOn(leads, 'leadWorkerIds');
     const raised = await evaluateLeadCadence(db, NOW);
     expect(raised).toHaveLength(2); // Ada and Cass are both late
     // One read for the pass, shared by both candidates, plus one per raise transaction (the decision it re-derives). The
     // count is an implementation detail on purpose: a SERIALIZABLE retry inside a raise would add a read, and this pin
     // should then be revisited, not loosened silently.
-    expect(vi.mocked(leadWorkerIds)).toHaveBeenCalledTimes(1 + raised.length);
+    expect(leadReads).toHaveBeenCalledTimes(1 + raised.length);
+    leadReads.mockRestore();
   });
 
   it('an open episode ends when its lead is retired while reports still point at it (the module doc\'s way 2, #4950)', async () => {
@@ -564,7 +561,7 @@ describe('#2763 the database and the surfaces', () => {
     await evaluateLeadCadence(db, NOW);
     const [a] = await alarms();
     expect((a.chain as { workerId?: string }[])[0]).toEqual({ workerId: w.Cass.id });
-    const { pendingTaskWakes } = await import('./taskWakes.js');
+    const { pendingTaskWakes } = await import('../../../proj/lib/agentTasks/taskWakes.js');
     const pending = (await pendingTaskWakes(db, [w.Cass.id], NOW)).get(w.Cass.id) ?? [];
     expect(pending.filter((p) => p.eventId === a.id)).toHaveLength(1);
     expect(pending.find((p) => p.eventId === a.id)?.title).toBe('Ada has stopped assigning work');
@@ -581,7 +578,7 @@ describe('#4375 an alarm raised before the rename (type alarm.coordinator-cadenc
     });
     await db.leadCadenceEpisode.create({ data: { appId: app.id, workerId: w.Ada.id, eventId: legacy.id, openedAt: at(5) } });
     await db.agentTeamAlarmSchedule.create({ data: { eventId: legacy.id, chainIndex: 0, dueAt: at(5), wokenAt: at(5) } });
-    const { pendingTaskWakes } = await import('./taskWakes.js');
+    const { pendingTaskWakes } = await import('../../../proj/lib/agentTasks/taskWakes.js');
     const pending = (await pendingTaskWakes(db, [w.Cass.id], NOW)).get(w.Cass.id) ?? [];
     expect(pending.find((p) => p.eventId === legacy.id)?.title).toBe('Ada has stopped assigning work');
     expect(pending.find((p) => p.eventId === legacy.id)?.handle).toBe('CADENCE'); // the one entry serves both spellings (#4950)
@@ -661,7 +658,7 @@ describe('#2763 fix head: the decision is re-derived inside the raise transactio
     await lateAda();
     await evaluateLeadCadence(db, NOW);
     const [a] = await alarms();
-    const { pendingTaskWakes } = await import('./taskWakes.js');
+    const { pendingTaskWakes } = await import('../../../proj/lib/agentTasks/taskWakes.js');
     expect(((await pendingTaskWakes(db, [w.Cass.id], NOW)).get(w.Cass.id) ?? []).some((p) => p.eventId === a.id)).toBe(true);
     await event('task.assigned', 'Ada', -1);
     await evaluateLeadCadence(db, later(2));
@@ -678,7 +675,7 @@ describe('#2763 fix head: the decision is re-derived inside the raise transactio
     expect(a.chain).toEqual([{ workerId: w.Cass.id }, { workerId: w.Dee.id }]);
     await event('task.assigned', 'Ada', -1);
     await evaluateLeadCadence(db, later(2)); // the episode ends
-    const { wakeDueOwners } = await import('./stall.js');
+    const { wakeDueOwners } = await import('../../../proj/lib/agentTasks/stall.js');
     expect(await wakeDueOwners(db, later(70))).toBe(0);
     const rows = await db.agentTeamAlarmSchedule.findMany({ where: { eventId: a.id }, orderBy: { chainIndex: 'asc' } });
     expect(rows[1].wokenAt).toBeNull();
