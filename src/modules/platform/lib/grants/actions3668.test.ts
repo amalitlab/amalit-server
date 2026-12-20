@@ -159,7 +159,7 @@ describe('action-register and grant GraphQL surface inventory', () => {
 // #7219 adds Query.appWorkerGrants (a manager's read of the AppGrant rows, gated as appGrants) with AppGrantsPage and AppGrantState; no writer.
 // #3690 added createGrant; #4175 and #5525 add install-derived writes and report successors.
 const BASELINE = [
-  'Mutation.addAgentToAppWithGrantReport', 'Mutation.cloneAgentWithGrantReport', 'Mutation.createAgentOrgGrant', 'Mutation.createAgentOrgGrantWithGrantReport', 'Mutation.createAppWithGrantReport',
+  'Mutation.addAgentToAppWithGrantReport', 'Mutation.blankGrantUseNote', 'Mutation.cloneAgentWithGrantReport', 'Mutation.createAgentOrgGrant', 'Mutation.createAgentOrgGrantWithGrantReport', 'Mutation.createAppWithGrantReport',
   'Mutation.createConnectionGrant', 'Mutation.createGrant', 'Mutation.createPrincipalGrant', 'Mutation.grantApp', 'Mutation.grantAppKeyScope',
   'Mutation.grantCredits', 'Mutation.mintActionTickets', 'Mutation.publishAgentImportWithGrantReport', 'Mutation.recordAppAction', 'Mutation.recordGrantUse', 'Mutation.reinstallAppWithGrantReport', 'Mutation.requestGrantSelectionSignature',
   'Mutation.requestGrantSignature', 'Mutation.revokeAgentOrgGrant', 'Mutation.revokeAppGrant', 'Mutation.revokeAutomationTeamSnapshotGrant', 'Mutation.revokeConnectionGrant',
@@ -174,7 +174,7 @@ const BASELINE = [
   'TYPE CreateGrantInput', 'TYPE EffectiveActionPolicy', 'TYPE Grant', 'TYPE GrantAction', 'TYPE GrantActionParameter',
   'TYPE GrantActionsPage', 'TYPE GrantAnnouncement', 'TYPE GrantCreditsInput', 'TYPE GrantHolderDepartureReason', 'TYPE GrantHolderKind',
   'TYPE GrantSignature', 'TYPE GrantSignatureState', 'TYPE GrantSignatureStatus', 'TYPE GrantSigningRequest', 'TYPE GrantSigningRequestState',
-  'TYPE GrantSigningSelection', 'TYPE GrantSigningSelectionState', 'TYPE GrantState', 'TYPE GrantUseReceipt', 'TYPE GrantsPage', 'TYPE InstallGrantRequestsReport',
+  'TYPE GrantSigningSelection', 'TYPE GrantSigningSelectionState', 'TYPE GrantState', 'TYPE GrantUse', 'TYPE GrantUseReceipt', 'TYPE GrantUsesPage', 'TYPE GrantsPage', 'TYPE InstallGrantRequestsReport',
   'TYPE InstallGrantSkipReason', 'TYPE InstallGrantSkipped', 'TYPE InstallGrantWritten', 'TYPE MintActionTicketsInput', 'TYPE PrProtocolAction',
   'TYPE PrincipalGrant', 'TYPE PrincipalGrantsPage', 'TYPE PublishAgentImportWithGrantReportPayload', 'TYPE RecordAppActionResult', 'TYPE ReinstallAppWithGrantReportPayload', 'TYPE SkillExportAction',
   'TYPE TickAction', 'TYPE TickActionState',

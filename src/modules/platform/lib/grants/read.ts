@@ -139,7 +139,7 @@ export async function listGrantsForWorker(db: Db, reader: GrantReader, page: { t
   const total = Number(n);
   if (take === 0 || total === 0) return { items: [], total };
   const rows = await db.$queryRaw<Row[]>(Prisma.sql`SELECT ${COLUMNS} ${from} ORDER BY g.created_at DESC, g.id DESC LIMIT ${take} OFFSET ${skip}`);
-  return { items: rows.map((r) => view(r)), total };
+  return { items: rows.map((r) => markUseReader(view(r))), total };
 }
 
 /** A RUN reading its own agent's grants (#3710): the run's App and the Agent the run names (`AppRun.agentId`, required by #3689). */
@@ -194,6 +194,54 @@ const managerAudience = new WeakSet<object>();
 export function markManagerAudience<T extends object>(row: T): T { managerAudience.add(row); return row; }
 export function isManagerAudience(row: object): boolean { return managerAudience.has(row); }
 
+const useReaderAudience = new WeakSet<object>();
+/**
+ * #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, QHA answer A: "Whoever may read the grant"): mark a row read by one of the grant's
+ * readers under cor:acl:140:05 (whoever manages the App; a holder, its own, a worker also through its role agent), so `Grant.uses` shows
+ * its notes. A mark on the parent object, as the others are. Fails closed: a row no read marked (the plain record revokeGrant and
+ * withdrawGrant hand an issuer or requester who does not manage the App, or any new surface) lists no uses.
+ */
+export function markUseReader<T extends object>(row: T): T { useReaderAudience.add(row); return row; }
+export function isUseReader(row: object): boolean { return useReaderAudience.has(row); }
+
+/** #6518: one recorded use of a grant, scalars only. `detailBlankedByUserId` is carried for the field resolver, which shows it to a manager only. */
+export interface GrantUseView {
+  id: string;
+  at: Date;
+  workerId: string | null;
+  sessionId: string | null;
+  runId: string | null;
+  detail: string | null;
+  detailBlankedAt: Date | null;
+  detailBlankedByUserId: string | null;
+}
+
+/**
+ * #6518 (cor:acl:140:03): a grant's USE events, newest first, paged, and no other event. WHO may read is the parent's mark
+ * ({@link isUseReader}), judged by the field resolver before this runs. Each item is marked a manager read when the parent was one,
+ * so who blanked a note is the manager's alone, as `Grant.revokedByUserId` is.
+ */
+export async function listGrantUses(db: Db, grantId: string, page: { take: number; skip: number }, asManager: boolean): Promise<{ items: GrantUseView[]; total: number }> {
+  const where = { grantId, action: 'USE' };
+  const total = await db.grantEvent.count({ where });
+  if (page.take === 0 || total === 0) return { items: [], total };
+  const rows = await db.grantEvent.findMany({
+    where, orderBy: [{ at: 'desc' }, { id: 'desc' }], take: page.take, skip: page.skip,
+    select: { id: true, at: true, workerId: true, sessionId: true, runId: true, detail: true, detailBlankedAt: true, detailBlankedByUserId: true },
+  });
+  // An erased blanker reads null, as an erased revoker does (cor:acl:140:08); the sealed id is never echoed.
+  // Only a manager reads the blanker (the field resolver nulls it for anyone else), so only a manager's page looks it up (blind F5).
+  const blankers = asManager ? [...new Set(rows.map((r) => r.detailBlankedByUserId).filter((u): u is string => u !== null))] : [];
+  const live = new Set(blankers.length === 0 ? [] : (await db.user.findMany({ where: { id: { in: blankers }, deletedAt: null }, select: { id: true } })).map((u) => u.id));
+  return {
+    items: rows.map((r) => {
+      const item = { ...r, detailBlankedByUserId: r.detailBlankedByUserId !== null && live.has(r.detailBlankedByUserId) ? r.detailBlankedByUserId : null };
+      return asManager ? markManagerAudience(item) : item;
+    }),
+    total,
+  };
+}
+
 const personAudience = new WeakSet<object>();
 /** Mark a row as one a PERSON listed through `myGrants`. A mark on the parent object, so aliases and fragments cannot bypass it and the shared per-request status load never carries it. */
 export function markPersonAudience<T extends object>(row: T): T { personAudience.add(row); return row; }
@@ -203,7 +251,7 @@ export function isPersonAudience(row: object): boolean { return personAudience.h
 export async function getGrantForWorker(db: Db, reader: GrantReader, id: string): Promise<GrantView | null> {
   const from = scope(reader, await roleAgentReachedBy(db, reader.appId, reader.workerId));
   const rows = await db.$queryRaw<Row[]>(Prisma.sql`SELECT ${COLUMNS} ${from} AND g.id = ${id}`);
-  return rows[0] ? view(rows[0]) : null;
+  return rows[0] ? markUseReader(view(rows[0])) : null;
 }
 
 /**
@@ -223,7 +271,7 @@ export async function listGrantsForPerson(db: Db, userId: string, page: { take?:
   const total = Number(n);
   if (take === 0 || total === 0) return { items: [], total };
   const rows = await db.$queryRaw<Row[]>(Prisma.sql`SELECT ${COLUMNS} ${from} ORDER BY g.created_at DESC, g.id DESC LIMIT ${take} OFFSET ${skip}`);
-  return { items: rows.map((r) => markPersonAudience(view(r))), total };
+  return { items: rows.map((r) => markUseReader(markPersonAudience(view(r)))), total };
 }
 
 /**
@@ -232,7 +280,12 @@ export async function listGrantsForPerson(db: Db, userId: string, page: { take?:
  * App's own rows only, a soft-deleted App concealing its grants as everywhere. Each item carries the audit facts (revoker,
  * the holder's departure) and is marked ({@link markManagerAudience}) so its nested signature list is the manager's.
  */
-export async function listGrantsForManager(db: Db, appId: string, page: { take?: number; skip?: number }): Promise<{ items: GrantView[]; total: number }> {
+/**
+ * `readsNotes` (required, so a caller must choose): whether the caller also reads the grants' use notes, a 'content' act of the #1734 table
+ * (#6518, Wolfgang #194186; cor:dmo:050:12): the caller asks `managesApp(…, 'content')`, which the platform role alone does not give on a
+ * person's App. Without it the manager reads the grants and an empty `uses` page.
+ */
+export async function listGrantsForManager(db: Db, appId: string, page: { take?: number; skip?: number }, readsNotes: boolean): Promise<{ items: GrantView[]; total: number }> {
   const take = page.take ?? 20;
   const skip = page.skip ?? 0;
   const from = Prisma.sql`FROM grants g JOIN apps a ON a.id = g.app_id AND a.deleted_at IS NULL WHERE g.app_id = ${appId}`;
@@ -240,18 +293,22 @@ export async function listGrantsForManager(db: Db, appId: string, page: { take?:
   const total = Number(n);
   if (take === 0 || total === 0) return { items: [], total };
   const rows = await db.$queryRaw<Row[]>(Prisma.sql`SELECT ${COLUMNS} ${from} ORDER BY g.created_at DESC, g.id DESC LIMIT ${take} OFFSET ${skip}`);
-  return { items: rows.map((r) => markManagerAudience(view(r, true))), total };
+  return { items: rows.map((r) => { const v = markManagerAudience(view(r, true)); return readsNotes ? markUseReader(v) : v; }), total };
 }
 
 /**
  * One grant of the App by id, null when absent or in another App. `asManager` (required, so a caller must choose) true is a manager's read (the audit facts and the
  * manager audience mark); false is the plain record with neither and with the signature list withheld (the person mark), for an issuer or requester who does not manage the App.
  */
-export async function getGrantForManager(db: Db, appId: string, id: string, asManager: boolean): Promise<GrantView | null> {
+export async function getGrantForManager(db: Db, appId: string, id: string, asManager: boolean, readsNotes: boolean): Promise<GrantView | null> {
   const rows = await db.$queryRaw<Row[]>(Prisma.sql`SELECT ${COLUMNS} FROM grants g JOIN apps a ON a.id = g.app_id AND a.deleted_at IS NULL
     WHERE g.app_id = ${appId} AND g.id = ${id}`);
   if (!rows[0]) return null;
   // A non-manager (the issuer, a requester who no longer manages the App) reads the PERSON projection: the signature list stays withheld, as
   // myGrants withholds it (V56; Dorian F1 and Riana P2-2 on 91002379).
-  return asManager ? markManagerAudience(view(rows[0], true)) : markPersonAudience(view(rows[0]));
+  // #6518: only the manager's read is a reader of the grant's notes; the issuer's or requester's plain record is not (cor:acl:140:05). And
+  // only a manager who may read the App's content: `readsNotes` (see listGrantsForManager).
+  if (!asManager) return markPersonAudience(view(rows[0]));
+  const v = markManagerAudience(view(rows[0], true));
+  return readsNotes ? markUseReader(v) : v;
 }

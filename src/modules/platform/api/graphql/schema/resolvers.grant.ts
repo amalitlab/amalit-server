@@ -7,7 +7,7 @@
 import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
 import { requirePersonAsThemselves } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
-import { getGrantForWorker, isManagerAudience, isPersonAudience, listGrantsForPerson, listGrantsForWorker, type GrantReader, type GrantView } from '../../../lib/grants/read.js';
+import { getGrantForWorker, isManagerAudience, isPersonAudience, isUseReader, listGrantUses, listGrantsForPerson, listGrantsForWorker, type GrantReader, type GrantUseView, type GrantView } from '../../../lib/grants/read.js';
 import { composeGrantUrn, resolveGrantRef } from '../../../lib/entityRef/grantRef.js';
 import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { UrnNotQualifiedError, UrnParseError } from '../../../../../shared/lib/urn.js';
@@ -151,6 +151,16 @@ export const grantFieldResolvers = {
     /** #3711 (V56): the revoker and the holder's departure are the MANAGER's. Read off the parent's own mark, so a worker's or a person's read of the same grant never carries them. */
     revokedByUserId: (g: { revokedBy?: string | null }) => (isManagerAudience(g) ? g.revokedBy ?? null : null),
     holderDepartedAt: (g: { holderDepartedAt?: Date | null }) => (isManagerAudience(g) ? g.holderDepartedAt ?? null : null),
+    /**
+     * #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, QHA and QHL answer A): the grant's recorded uses and their notes, newest
+     * first, for exactly whoever may read the grant (cor:acl:140:05): the parent's reader mark, set by the reads that are the grant's
+     * readers, never judged again here. Any other parent (the plain record handed to an issuer or requester who does not manage the
+     * App) lists nothing, the same empty page a grant with no uses gives.
+     */
+    uses: async (g: { id: string }, { limit, offset }: { limit?: number | null; offset?: number | null }, ctx: Context) => {
+      if (!isUseReader(g)) return { items: [], total: 0 };
+      return listGrantUses(ctx.db, g.id, { take: clampListTake(limit), skip: Math.max(0, offset ?? 0) }, isManagerAudience(g));
+    },
     /** #3649 slice D (cor:acl:140:07): the grant's signatures, re-verified on this read. */
     signatureStatus: async (g: { id: string }, _: unknown, ctx: Context) => {
       const status = await loadGrantSignatureStatus(ctx, g.id);
@@ -159,6 +169,10 @@ export const grantFieldResolvers = {
       // cached value and a worker's read of the same grant in the same request are untouched.
       return isPersonAudience(g) ? { state: status.state, integrityProblems: status.integrityProblems, signatures: [] } : status;
     },
+  },
+  GrantUse: {
+    /** #6518 (QHL answer A): who blanked the note is the manager's alone, as `Grant.revokedByUserId` is; every other reader reads null. */
+    detailBlankedByUserId: (u: GrantUseView) => (isManagerAudience(u) ? u.detailBlankedByUserId : null),
   },
   GrantSignature: {
     /** cor:acl:140:08: a live person as handle and URN; an erased signer reads null (a deleted user). The sealed id is never echoed. */
