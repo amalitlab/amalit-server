@@ -72,7 +72,8 @@ describe('the budget bounds the work, not only the backtracking', () => {
     try {
       const patterns = Array.from({ length: 20 }, () => 'x'.repeat(200));
       await matchingPatterns(patterns, [splitPath('y')], { steps: 100_000, pauseBelow: 99_000 }, 1_000);
-      // 20 patterns of 200 steps against a 1,000-step slice: about four pauses; the default pause is the only caller.
+      // 20 patterns of 200 steps against a 1,000-step slice: about four pauses. No `pause` argument is passed, so each
+      // one is the default pause, which is what calls setImmediate here.
       expect(spy.mock.calls.length).toBeGreaterThanOrEqual(3);
     } finally {
       spy.mockRestore();

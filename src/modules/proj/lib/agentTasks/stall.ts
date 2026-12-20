@@ -59,7 +59,6 @@ import { loadWorkersActivity } from '../../../platform/lib/workerActivity.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { loadLastGapEnd } from './stallGap.js';
 import { ASSIGNED_EVENT_TYPES, ASSIGNEE_CLEARED_EVENT_TYPES, LEAD_CADENCE_EVENT_TYPES, PASSIVE_EVENT_TYPES, HOST_LAPSED_EVENT_TYPE, RELAUNCH_STUCK_EVENT_TYPE, appendAlarmEvent, type AlarmChain, type AlarmEventType, type TaskParty } from '../../../platform/lib/agentTasks/events.js';
-import { heldWorkerSql } from '../../../team/lib/agentTasks/hostDelivery.js';
 import { markStalled } from './availability.js';
 import { ACTIVITY_ENDED_ALARM_TYPES } from './activityMarks.js';
 import { SATURATION_EVENT_TYPE } from './saturation.js';
@@ -138,10 +137,14 @@ async function loadWindows(db: Db, appIds: string[]): Promise<Map<string, StallW
 
 // ── Inputs ────────────────────────────────────────────────────────────────
 
-import { afterWaits, anchorNow, lockStopFence } from '../../../team/lib/stopSignals/state.js';
+import { afterWaits, anchorNow } from '../../../../shared/lib/clockAnchor.js';
+import { projNeeds } from '../../needs.js';
 import { createAlarmSchedule, updateAlarmSchedule } from '../../../platform/lib/agentTasks/teamLogStore.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
+
+/** #6889: `team`'s answers about stopped and held workers (`proj/needs.ts`, `stoppedAndHeld`), read where they are used. */
+const stoppedAndHeld = () => projNeeds.use('stoppedAndHeld')();
 
 const TASK_SELECT = {
   id: true, appId: true, status: true, matchFailedAt: true, parentTaskId: true, blocked: true, releasedAt: true,
@@ -689,7 +692,7 @@ export async function raiseStallAlarm(
   return db.$transaction(async (tx) => {
     // #2022: the App's stop fence, shared, so a raise and a stop signal change are ordered; the re-evaluation below
     // then reads the coverage ledger as the last signal change left it.
-    await lockStopFence(tx, candidate.appId, 'shared');
+    await (await stoppedAndHeld()).lockStopFence(tx, candidate.appId, 'shared');
     await tx.$queryRaw`SELECT id FROM agent_tasks WHERE id = ${candidate.taskId} FOR SHARE`;
     // #2022 (Xan #2166 LOCAL-1): re-decided at the moment after the waits, so a stop that began or ended while this
     // raise waited is counted as it is now.
@@ -1329,6 +1332,7 @@ export async function wakeDueOwners(db: PrismaClient, now = new Date()): Promise
     // or ended, never both), so on a long history it prices the due read above `jit_above_cost` and compiles for ~460 ms
     // a read that executes in under a millisecond and almost always returns nothing. The plan and the answer are unchanged.
     await tx.$executeRaw`SELECT set_config('jit', 'off', true)`;
+    const { heldWorkerSql } = await stoppedAndHeld();
     const due = await tx.$queryRaw<{ eventId: string; chainIndex: number; appId: string; taskId: string | null; type: string; episodeStart: Date | null; raisedAt: Date }[]>`
       SELECT /* wake-due-owners */ w.event_id AS "eventId", w.chain_index AS "chainIndex", e.app_id AS "appId",
              e.task_id AS "taskId", e.type, e.episode_start AS "episodeStart", e.created_at AS "raisedAt"

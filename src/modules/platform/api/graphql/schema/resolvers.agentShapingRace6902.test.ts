@@ -1,10 +1,10 @@
 /**
- * #6902 (QPF A): publishAgentImport and removeAgentImport judge the caller twice, before their transaction and again
+ * #6902 (QPF A): publishAgentImport, removeAgentImport and setAgentBase judge the caller twice, before their transaction and again
  * inside it, and both judgements are the definition gate (`requireAgentDefinitionAccess`). These pins stage the window
  * between the two: Pat holds the platform ADMIN role AND is an ADMIN of Acme, which owns R, so the first check admits
  * Pat as a manager; Acme then drops Pat (as a concurrent revoker would) before the transaction. Inside it Pat's only
  * claim is the platform role, which the definition gate refuses: nothing is written. The hook runs right after the
- * imported Agent's ref is resolved, which both doors do after their first check and before their transaction.
+ * imported Agent's (or the base's) ref is resolved, which each door does after its first check and before its transaction.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -82,5 +82,21 @@ describe('#6902 removeAgentImport re-judges inside its transaction with the defi
     expect(await codeOf(M.removeAgentImport({}, { parentAgentRef: R, importedAgentRef: R2 }, patCtx()))).toBe('FORBIDDEN');
     expect(hooks.afterResolve).toBeUndefined();
     expect(await edges()).toBe(1);
+  });
+});
+
+describe('#6902 setAgentBase re-judges inside its transaction with the definition gate (Joran BLIND F1 on #7074)', () => {
+  const baseOf = async () => (await db.agent.findUniqueOrThrow({ where: { id: R }, select: { extendsAgentId: true } })).extendsAgentId;
+
+  it('control: Pat, a platform ADMIN who is also an Acme ADMIN, sets R\'s base', async () => {
+    expect(await codeOf(M.setAgentBase({}, { ref: R, baseRef: R2 }, patCtx()))).toBe('NO_ERROR');
+    expect(await baseOf()).toBe(R2);
+  });
+
+  it('Pat, dropped from Acme after the first check, is refused inside the transaction on the platform role alone; no base is set', async () => {
+    hooks.afterResolve = dropPatFromAcme();
+    expect(await codeOf(M.setAgentBase({}, { ref: R, baseRef: R2 }, patCtx()))).toBe('FORBIDDEN');
+    expect(hooks.afterResolve).toBeUndefined();
+    expect(await baseOf()).toBeNull();
   });
 });

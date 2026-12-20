@@ -147,7 +147,7 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // `teamAttentionSwitchoverPreview` and the `confirmTeamAttentionSwitchover`
 // mutation are gone, and with them the `hadron_team_attention*` MCP tools
 // (already wire-disabled by #3082). A router still polling must move to the
-// wake path (`dueWakes` / the CLI's `hadron team wakes`); the explicit
+// wake path (`dueWakes` / the CLI's `amalit team wakes`); the explicit
 // `markOwnTeamChatRead` mark and every wake/mark/resume rule it shared a module
 // with are unchanged.
 //
@@ -644,7 +644,16 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // an ask for instructions (`isRunnable: true`, or a role in an instruction family: every type but chat-message), the memory-class SYSTEM default, access, deleted rows and
 // comments. `findObjects` applies no node-type default (it is scoped by `objectType`), so it now also returns `system` and `chat-message` objects. The task matcher names no
 // node type. No migration.
-export const HADRON_SERVER_VERSION = '0.108.0';
+// 0.109.0 — BEHAVIOR CHANGE (GraphQL) (#7258, cor:dmo:060:08): `updateMemoryShareRole` takes `role` optionally. Left out (or null), the stored
+// role is kept, as a left-out `endsAt` keeps the end time, so an end-time-only change cannot overwrite a role another write set in between. A call
+// with neither `role` nor `endsAt` is refused BAD_USER_INPUT and nothing is written (`endsAt: null` counts as given). Authorization and the
+// not-found answer are unchanged. Required to optional argument, so not a breaking SDL change. No migration.
+// 0.110.0 — ADDITIVE (GraphQL) (#6849, cor:acl:070:01, cor:urn:010:01): `AppSecurityReviewer.urn` and `PiiAccessActor.urn` (a person `hrn:user:<handle>`, a worker
+// `hrn:worker:<root>:<app-slug>:<worker-slug>` built on the slug; null when the account or worker no longer exists, the handle cannot form a URN, the App's URN cannot be
+// composed, or the record is read after the App was deleted or uninstalled; never null because of who reads), and `PiiAccessRecord.reviewers` (a REVIEWERS_CHANGE row's set as
+// `PiiAccessReviewer { id, name, urn, erased }` in the order of `reviewerUserIds`, which stays; the name follows cor:acl:070:01 and is the handle where the reader may not see it;
+// null on every other kind, empty when the new set names nobody). Who may read the record and the reviewers is unchanged. No migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.110.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

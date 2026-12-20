@@ -1,6 +1,6 @@
 /**
  * #4039 (gate B3/B4; cor:cht:020:02): the save-time refusal `INVALID_ENTRY_CONDITION` on every covered GraphQL writer
- * (createNode, updateNode, updateNodeData, which is also the CLI's `hadron node update` door). A conversation node
+ * (createNode, updateNode, updateNodeData, which is also the CLI's `amalit node update` door). A conversation node
  * (`conversations:<name>`, any memory) whose `data.entryCondition` is invalid, or reads a variable with no value at chat
  * start (`chat.*`, `message.data.*`), never lands; the node is unchanged after every refusal.
  */
@@ -71,7 +71,7 @@ describe('#4039 INVALID_ENTRY_CONDITION on the GraphQL writers', () => {
     expect((await db.node.findUniqueOrThrow({ where: { id: node.id } })).data).toEqual({ stageOrder: ['s1'] });
   });
 
-  it('6 updateNodeData (the CLI `hadron node update` door) merges, then refuses; the node is unchanged', async () => {
+  it('6 updateNodeData (the CLI `amalit node update` door) merges, then refuses; the node is unchanged', async () => {
     const node = await existing();
     const r = await code(M.updateNodeData({}, { nodeRef: node.id, data: { entryCondition: CHAT_VAR } }, ctx()));
     expect(r).toMatchObject({ code: 'INVALID_ENTRY_CONDITION', reason: 'SCOPE_NOT_AVAILABLE_AT_START' });

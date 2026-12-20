@@ -4,46 +4,62 @@
 # Checked by `pnpm test:dbops` (workflow db-ops-budget.yml). A count may only fall, like scripts/modules/boundary-baseline.tsv:
 # a rise that is right is a hand edit with its reason in the pull request; a fall is kept with `pnpm dbops:lower`.
 # per_worker: operations per added worker (measured from 20 to 40 workers); `-` means the count does not grow with them.
+# member-session vs member (hadron-server#7318, traced per operation): every member-session row carries the session
+# binding (bindPresentedSession, about 3). What else the worker-session rows read, and why it stays:
+# - chat read head (+12 over member): the delivery heartbeat (session read, heartbeat, first-activity mark) and the own
+#   channel read's effects (superseded-session check, own live session, App and participation re-check, keep-alive,
+#   check stamp; cor:agt:020:11, #2138). A plain key read has neither.
+# - chat read page (+80): the same, plus the own mentions read mark (cor:agt:080:16): decided in one transaction under
+#   the authority anchors, the membership, worker and session rows, the ticker lock and the wake lock, re-reading the
+#   session, the register and the reading rights after those locks (#2101, #2102), so a change that committed while the
+#   read waited is seen.
+# - acknowledgement (+52 over host-key, a different arm): the own-session check before the transaction and again for
+#   each batch under its locks (live session, own worker, own App; cor:agt:080:17), and the caller's and the holder's
+#   reading rights re-decided under the lock (#2102; hrn:node:hadronmemory.com:hadron-server:findings:ack-rights-read-after-lock-wait-is-pinned).
+#   The holder is the caller here, but the caller's rights also depend on its key and run context, so the two sets are
+#   not provably equal and both are read.
+# #7318 removed what was a repeat: the last-usage-event probe where the session row alone proves the session live
+# (isSessionLiveNow), and ownBatchSession's second read of the session row on its unlocked pass.
 request	caller	step	ops	per_worker
-node get (small)	platform-admin	ResolveUrn	9	-
-node get (small)	platform-admin	LiveRevisions (urn)	36	-
-node get (small)	platform-admin	GetNode	21	-
-node get (small)	platform-admin	LiveRevisions (id)	33	-
-node get (small)	platform-admin	CommentSummaries	22	-
+node get (small)	platform-admin	ResolveUrn	10	-
+node get (small)	platform-admin	LiveRevisions (urn)	39	-
+node get (small)	platform-admin	GetNode	23	-
+node get (small)	platform-admin	LiveRevisions (id)	36	-
+node get (small)	platform-admin	CommentSummaries	24	-
 node get (small)	member	ResolveUrn	11	-
 node get (small)	member	LiveRevisions (urn)	48	-
 node get (small)	member	GetNode	28	-
 node get (small)	member	LiveRevisions (id)	45	-
 node get (small)	member	CommentSummaries	29	-
 node get (small)	member-session	ResolveUrn	13	-
-node get (small)	member-session	LiveRevisions (urn)	49	-
-node get (small)	member-session	GetNode	31	-
-node get (small)	member-session	LiveRevisions (id)	46	-
-node get (small)	member-session	CommentSummaries	32	-
-node get (large)	platform-admin	ResolveUrn	9	-
-node get (large)	platform-admin	LiveRevisions (urn)	36	-
-node get (large)	platform-admin	GetNode	22	-
-node get (large)	platform-admin	LiveRevisions (id)	33	-
-node get (large)	platform-admin	CommentSummaries	22	-
+node get (small)	member-session	LiveRevisions (urn)	47	-
+node get (small)	member-session	GetNode	29	-
+node get (small)	member-session	LiveRevisions (id)	44	-
+node get (small)	member-session	CommentSummaries	30	-
+node get (large)	platform-admin	ResolveUrn	10	-
+node get (large)	platform-admin	LiveRevisions (urn)	39	-
+node get (large)	platform-admin	GetNode	24	-
+node get (large)	platform-admin	LiveRevisions (id)	36	-
+node get (large)	platform-admin	CommentSummaries	24	-
 node get (large)	member	ResolveUrn	11	-
 node get (large)	member	LiveRevisions (urn)	48	-
 node get (large)	member	GetNode	29	-
 node get (large)	member	LiveRevisions (id)	45	-
 node get (large)	member	CommentSummaries	29	-
 node get (large)	member-session	ResolveUrn	13	-
-node get (large)	member-session	LiveRevisions (urn)	49	-
-node get (large)	member-session	GetNode	32	-
-node get (large)	member-session	LiveRevisions (id)	46	-
-node get (large)	member-session	CommentSummaries	32	-
+node get (large)	member-session	LiveRevisions (urn)	47	-
+node get (large)	member-session	GetNode	30	-
+node get (large)	member-session	LiveRevisions (id)	44	-
+node get (large)	member-session	CommentSummaries	30	-
 task list	platform-admin	AgentTaskList	16	-
 task list	member	AgentTaskList	16	-
 task list	member-session	AgentTaskList	19	-
-chat read	platform-admin	TeamChatReadHead	19	-
-chat read	platform-admin	TeamChatReadPage	20	-
+chat read	platform-admin	TeamChatReadHead	20	-
+chat read	platform-admin	TeamChatReadPage	21	-
 chat read	member	TeamChatReadHead	35	-
 chat read	member	TeamChatReadPage	35	-
-chat read	member-session	TeamChatReadHead	51	-
-chat read	member-session	TeamChatReadPage	121	-
+chat read	member-session	TeamChatReadHead	47	-
+chat read	member-session	TeamChatReadPage	115	-
 event read	platform-admin	AgentTeamEventsPage	10	-
 event read	member	AgentTeamEventsPage	10	-
 event read	member-session	AgentTeamEventsPage	13	-
@@ -53,6 +69,6 @@ team roster	member-session	TeamRoster	65	-
 wake poll	host-key	DueWakes	248	3.8
 wake poll	member-session	DueWakes	160	2
 delivery-batch read	host-key	DeliveryBatches	113	-
-delivery-batch read	member-session	DeliveryBatches	112	-
+delivery-batch read	member-session	DeliveryBatches	102	-
 acknowledgement	host-key	AcknowledgeDeliveryBatches	46	-
-acknowledgement	member-session	AcknowledgeDeliveryBatches	103	-
+acknowledgement	member-session	AcknowledgeDeliveryBatches	98	-

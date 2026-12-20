@@ -478,7 +478,7 @@ async function writeNodeCoreRaw(
      * the kind doors, the two merges), whose refusal can honestly name a
      * node-write route. Every other caller (clone, import, run tools, session
      * handoffs, asset references…) leaves it unset and its refusal offers no
-     * route: "use hadron node create" does not perform a clone or a run step
+     * route: "use amalit node create" does not perform a clone or a run step
      * (@codex, PR #1305).
      */
     governedContext?: GovernedContext;
@@ -1263,7 +1263,7 @@ async function writeNodeCoreRaw(
         const inlineLocs = resolvedEdges.map((edge) => edge.loc ?? deriveEdgeLoc(writtenNode.loc, edge.name, edge.targetLoc, edge.type));
         // #6948: the set as it stood just before this write, read in the write's own transaction before the delete, so
         // a save that sends its links again makes none of them new. Only a GraphQL operation gets advice (afterCommit).
-        if (includeWarningLifetime.path !== 'mcp') {
+        if (includeWarningLifetime.graphql) {
           const before = await liveOutgoingLinkKeys(tx, writtenNode.id);
           inlineNewLinks = resolvedEdges.flatMap((edge, i) => before.has(linkKey(edge.targetNodeId, edge.name)) ? [] : [{
             sourceId: writtenNode.id, targetId: edge.targetNodeId, name: edge.name, memoryId: writtenNode.memoryId, loc: inlineLocs[i]!,
@@ -2084,7 +2084,7 @@ async function writeNodeCoreRaw(
         if (includeWarningContentSaved) attachIncludePinWarnings(includeWarningContext, finalNode, input.content, includeWarningStoredContent, { ...ctx, db: pooledDb }, includeWarningLifetime);
         // #6948: reverse-link advice for the links this write made new, looked up once per operation at the response.
         // A write with no GraphQL operation (an MCP or internal caller) has no response path, so it gives none.
-        if (inlineNewLinks.length && includeWarningLifetime.path !== 'mcp') {
+        if (inlineNewLinks.length && includeWarningLifetime.graphql) {
           const readCtx = { ...ctx, db: pooledDb };
           recordNewLinks(includeWarningContext, includeWarningLifetime.path, inlineNewLinks, links => graphqlReverseEdgeWarnings(readCtx, links));
         }
@@ -3128,7 +3128,7 @@ export const nodeMutations = {
     //
     // PURE ROUTING, deliberately (@Holger): a door validates nothing and knows
     // nothing beyond which kind it is the door for. The authoring RULES stay in
-    // the tool that owns them — `hadron spec` and `hadron coding` are
+    // the tool that owns them — `amalit spec` and `amalit coding` are
     // closed-list exceptions on the audience ground, so porting their logic
     // here is exactly what we are NOT doing.
     //

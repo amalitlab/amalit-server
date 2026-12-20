@@ -72,7 +72,7 @@ export function signInProviderLabel(id: string): string {
 export const DEFAULT_SIGN_IN_ORDER: readonly SignInProvider[] = ['github', 'google', 'apple'];
 
 /**
- * #7191 — the provider `GET /oauth/authorize` uses when the request names none (`hadron login`, an MCP connector):
+ * #7191 — the provider `GET /oauth/authorize` uses when the request names none (`amalit login`, an MCP connector):
  * the first configured one in {@link DEFAULT_SIGN_IN_ORDER}, else `'email'`, which needs no identity provider. Read per
  * request, like {@link isSignInProviderConfigured}, so it never names a provider whose route answers 503. A provider
  * the request names explicitly is never replaced by this default.

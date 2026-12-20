@@ -560,7 +560,7 @@ describe('#960 — updateTeamRole (#1050: description only)', () => {
     // affinity, writes it, then reads again would otherwise deterministically
     // see the pre-update map (PR #1071 review, Codex).
     const shared = ctx(admin.id);
-    const { loadAppRepoAffinity } = await import('./resolvers.teamRole.js');
+    const { loadAppRepoAffinity } = await import('../../../lib/roleRepoAffinity.js');
 
     await M.updateTeamRole(
       {},
@@ -629,7 +629,7 @@ describe('#960 — updateTeamRole (#1050: description only)', () => {
     // for exactly the writers that do not know about it. The shared write seam
     // clears it instead.
     const shared = ctx(admin.id);
-    const { loadAppRepoAffinity } = await import('./resolvers.teamRole.js');
+    const { loadAppRepoAffinity } = await import('../../../lib/roleRepoAffinity.js');
     await M.updateTeamRole(
       {},
       { appRef: app.id, role: 'backend-engineer', repos: ['acme/before'] },
