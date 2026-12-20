@@ -529,7 +529,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     if (!(await persistStateOrFail(res, state, { provider: 'github', data: { redirect, returnTo, clientState } }))) {
       return;
     }
-    res.redirect(buildAuthUrl(state));
+    // #6772: the sign-in choice after "Switch account" asks for GitHub's account picker; nothing else does.
+    res.redirect(buildAuthUrl(state, { selectAccount: req.query.select_account === '1' }));
   });
 
   app.get('/auth/github/callback', authRate, async (req, res) => {
@@ -723,7 +724,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     if (!(await persistStateOrFail(res, state, { provider: 'google', data: { redirect, returnTo, clientState, providerNonceHash: nonceHash } }))) {
       return;
     }
-    res.redirect(buildGoogleAuthUrl(state, nonce));
+    // #6772: the sign-in choice after "Switch account" asks for Google's account chooser; nothing else does.
+    res.redirect(buildGoogleAuthUrl(state, nonce, { selectAccount: req.query.select_account === '1' }));
   });
 
   app.get('/auth/google/callback', authRate, async (req, res) => {
