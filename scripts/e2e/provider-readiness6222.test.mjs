@@ -37,13 +37,33 @@ function keys(mapping, indentation, key) {
 
 // #7382: the guard reads keys by their written text, so a YAML merge key (`<<`) or an alias (`*name`) would add or
 // override keys it cannot see (`<<: *off` over `x-off: &off {disable: true}`). Refuse either in a mapping it reads.
-// Comment lines and quoted strings (the healthcheck command) are not YAML structure and are skipped.
+// The mapping is tokenised first, so a comment (`# ... *x`) and the inside of a quoted string (the healthcheck command,
+// a note) are not read as structure; a quoted `"<<"` key still is a merge key. An alias is `*name` where a node starts
+// (after `:`, `-`, `,`, `[`, `{` or the line start): `rm -rf *tmp` in a plain scalar is text.
+function structure(mapping) {
+  let out = '';
+  for (let i = 0; i < mapping.length; i++) {
+    const c = mapping[i];
+    if (c === '#' && (i === 0 || /\s/.test(mapping[i - 1]))) {
+      while (i < mapping.length && mapping[i] !== '\n') i++;
+      out += '\n';
+    } else if (c === '"' || c === "'") {
+      let text = '';
+      for (i++; i < mapping.length; i++) {
+        if (c === '"' && mapping[i] === '\\') { text += mapping[i] + (mapping[i + 1] ?? ''); i++; continue; }
+        if (mapping[i] === c) { if (c === "'" && mapping[i + 1] === "'") { text += "''"; i++; continue; } break; }
+        text += mapping[i];
+      }
+      out += text === '<<' ? '<<' : '""';
+    } else out += c;
+  }
+  return out.replace(/\r/g, '');
+}
+
 function refuseMergeKeyOrAlias(mapping, where) {
-  for (const raw of mapping.split(/\r?\n/)) {
-    const line = raw.replace(/^\s*#.*$/, '');
-    const stripped = line.replace(/"(?:[^"\\]|\\.)*"(?!\s*:)|'(?:[^']|'')*'(?!\s*:)/g, '""');
-    assert.ok(!/(^|[\s{,])["']?<<["']?\s*:/.test(stripped), `${where} must not use a YAML merge key or alias (merge key or alias refused: ${raw.trim()})`);
-    assert.ok(!/(^|[\s:[{,-])\*[\w-]+/.test(stripped), `${where} must not use a YAML merge key or alias (merge key or alias refused: ${raw.trim()})`);
+  for (const line of structure(mapping).split('\n')) {
+    assert.ok(!/(^|[\s{,])<<\s*:/.test(line), `${where} must not use a YAML merge key (<<): ${line.trim()}`);
+    assert.ok(!/(^|:\s+|-\s+|[[{,]\s*)\*[^\s,\]}]+/.test(line), `${where} must not use a YAML alias (*name): ${line.trim()}`);
   }
 }
 
@@ -131,14 +151,14 @@ const healthRetries = '      retries: 30\n  app:\n';
 const withLine = (extra) => `      retries: 30\n${extra}  app:\n`;
 const dependencyCondition = '        condition: service_healthy\n      s3-init:';
 Object.assign(mutations, {
-  'a merge key in the healthcheck': [healthRetries, withLine('      <<: *off\n'), checkDependency, /merge key or alias/],
-  'a quoted merge key in the healthcheck': [healthRetries, withLine('      "<<": *off\n'), checkDependency, /merge key or alias/],
-  'an alias value in the healthcheck': [healthRetries, withLine('      retries: *thirty\n'), checkDependency, /merge key or alias/],
+  'a merge key in the healthcheck': [healthRetries, withLine('      <<: *off\n'), checkDependency, /merge key/],
+  'a quoted merge key in the healthcheck': [healthRetries, withLine('      "<<": *off\n'), checkDependency, /merge key/],
+  'an alias value in the healthcheck': [healthRetries, withLine('      retries: *thirty\n'), checkDependency, /alias/],
   'a quoted merge key before a trailing comment that holds a quote': [healthRetries, withLine('      "<<": *off # "x"\n'), checkDependency, /merge key/],
   'a merge key before a trailing comment': [healthRetries, withLine("      <<: *off # it's disabled\n"), checkDependency, /merge key/],
   'an alias value before a trailing comment': [healthRetries, withLine('      interval: *fast # "fast"\n'), checkDependency, /alias/],
-  'a merge key in the provider dependency': [dependencyCondition, dependencyCondition.replace('      s3-init:', '        <<: *dep\n      s3-init:'), checkDependency, /merge key or alias/],
-  'a merge key read by the healthcheck command check': [healthRetries, withLine('      <<: *off\n'), checkReadinessProbe, /merge key or alias/],
+  'a merge key in the provider dependency': [dependencyCondition, dependencyCondition.replace('      s3-init:', '        <<: *dep\n      s3-init:'), checkDependency, /merge key/],
+  'a merge key read by the healthcheck command check': [healthRetries, withLine('      <<: *off\n'), checkReadinessProbe, /merge key/],
 });
 
 for (const [name, [from, to, check, failure]] of Object.entries(mutations)) {
@@ -154,7 +174,7 @@ for (const [name, [from, to, check, failure]] of Object.entries(mutations)) {
 
 test('#7382: the issue\'s x-off merge key over a disabling anchor is rejected', () => {
   const anchored = mutate(source, 'services:\n', 'x-off: &off {disable: true}\nservices:\n');
-  assert.throws(() => checkDependency(mutate(anchored, healthRetries, withLine('      <<: *off\n'))), /merge key or alias/);
+  assert.throws(() => checkDependency(mutate(anchored, healthRetries, withLine('      <<: *off\n'))), /merge key/);
 });
 
 test('#7382: a comment or a quoted string that merely shows << or * is not a merge key or alias', () => {
