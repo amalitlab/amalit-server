@@ -179,16 +179,16 @@ const ctePlans = (n: PlanNode, into = new Map<string, PlanNode>()): Map<string, 
  * CTE that reads itself ends there instead of recursing.
  */
 const tuplestoreScans = (n: PlanNode, ctes: Map<string, PlanNode>, reading: ReadonlySet<string> = new Set()): Set<PlanNode> => {
-  const names = new Set<PlanNode>();
-  if (n['Node Type'] === 'Named Tuplestore Scan') names.add(n);
+  const found = new Set<PlanNode>();
+  if (n['Node Type'] === 'Named Tuplestore Scan') found.add(n);
   const cte = n['CTE Name'] ?? '';
   if (n['Node Type'] === 'CTE Scan' && ctes.has(cte) && !reading.has(cte)) {
-    for (const t of tuplestoreScans(ctes.get(cte)!, ctes, new Set([...reading, cte]))) names.add(t);
+    for (const t of tuplestoreScans(ctes.get(cte)!, ctes, new Set([...reading, cte]))) found.add(t);
   }
   for (const c of n.Plans ?? []) {
-    if (!isCteDefinition(c)) for (const t of tuplestoreScans(c, ctes, reading)) names.add(t);
+    if (!isCteDefinition(c)) for (const t of tuplestoreScans(c, ctes, reading)) found.add(t);
   }
-  return names;
+  return found;
 };
 /** The join nodes of a plan with a transition-table scan under more than one of their inputs: a join of old_rows to new_rows. */
 const tuplestoreJoins = (n: PlanNode, ctes: Map<string, PlanNode>): string[] => [
@@ -207,7 +207,8 @@ const tuplestoreSubplans = (n: PlanNode, ctes: Map<string, PlanNode>): string[] 
   if (n['Node Type'] === 'Named Tuplestore Scan') own.add(n);
   for (const c of kids.filter((k) => k['Parent Relationship'] !== 'SubPlan')) for (const t of tuplestoreScans(c, ctes)) own.add(t);
   const perRow = kids.some((c) => c['Parent Relationship'] === 'SubPlan' && tuplestoreScans(c, ctes).size > 0) && own.size > 0;
-  return [...(perRow ? ['SubPlan'] : []), ...kids.flatMap((c) => tuplestoreSubplans(c, ctes))];
+  // Every input is searched, a CTE's definition too: a SubPlan inside it runs per row of what the CTE reads.
+  return [...(perRow ? ['SubPlan'] : []), ...(n.Plans ?? []).flatMap((c) => tuplestoreSubplans(c, ctes))];
 };
 /** What a plan shows of a pairing of the transition tables: how many transition-table scans it has, and the nodes that tie one to another. */
 const pairings = (plan: PlanNode) => {
@@ -236,6 +237,10 @@ describe('#6853 the plan readers (hand-made plans)', () => {
     // A SubPlan over a table the node does not itself read is not a pairing of the two.
     expect(pairings(node('Result', { 'Node Type': 'Seq Scan', 'Parent Relationship': 'Outer' }, sub)).ties).toEqual([]);
   });
+  it('a SubPlan inside a CTE definition is a tie too', () => {
+    const sub = { ...node('Aggregate', scan('new_rows')), 'Parent Relationship': 'SubPlan' };
+    expect(pairings(node('Append', cte('o', node('Result', scan('old_rows'), sub)), cteScan('o'))).ties).toEqual(['SubPlan']);
+  });
   it('a CTE read twice is one scan, not two', () => {
     const plan = node('Append', cte('o', scan('old_rows')), cteScan('o'), cteScan('o'));
     expect(pairings(plan).scans).toBe(1);
@@ -251,7 +256,8 @@ describe('#6853 the update function pairs old and new rows without joining the t
   /**
    * The plans of the statements `fn` (null: the installed function, otherwise that SQL text installed first) runs for an
    * update of several rows of `edges` itself, as auto_explain reports them, in a private clone and a transaction that is
-   * rolled back (#7343: the installed trigger, not a copy of the table with a trigger of the test's own). Each statement:
+   * rolled back (#7343: the installed trigger, not a copy of the table with a trigger of the test's own; the copy stays
+   * in the setting test above, which only needs the functions to run). Each statement:
    * its text, how many transition-table scans its plan has, and the nodes that tie one to another (see {@link pairings}).
    * `LOAD 'auto_explain'` needs the contrib module and a superuser (or the module in $libdir/plugins): CI's
    * pgvector/pgvector:pg17 runs as `postgres`, and orca1's test role is a superuser. A plan that cannot be read fails the
@@ -272,6 +278,7 @@ describe('#6853 the update function pairs old and new rows without joining the t
         if (fn) await pg.query(fn);
         await pg.query(`LOAD 'auto_explain'; SET LOCAL auto_explain.log_min_duration = 0; SET LOCAL auto_explain.log_nested_statements = on;
           SET LOCAL auto_explain.log_format = json; SET LOCAL auto_explain.log_level = notice; SET LOCAL client_min_messages = notice`);
+        pg.removeAllListeners('notice');
         pg.on('notice', (msg) => {
           const json = msg.message?.match(/plan:\s*(\{[\s\S]*\})\s*$/)?.[1];
           if (!json) return;
