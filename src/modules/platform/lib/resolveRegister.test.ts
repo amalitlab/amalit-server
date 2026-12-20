@@ -23,7 +23,7 @@ import { resolvers, type Context } from '../../../composition/api/graphql/schema
 import { ensureChannelWithRoot } from './channels.js';
 import { appendChatMessage } from './chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../core/lib/nodeCrypto.js';
-import { collectRegisterRows, parseRunRegisterSnapshot, renderDerivedBlocks, resolveRegister } from './resolveRegister.js';
+import { collectRegisterRows, initializeNewRegisterHeads, parseRunRegisterSnapshot, renderDerivedBlocks, resolveRegister } from './resolveRegister.js';
 import { ensureInstallRegisterRows } from './registerInstall.js';
 import { mintAppRun } from '../jobs/appRuns.js';
 import { serveAgentBootPrompt, serveEveryAgent } from '../test/servedBootPrompt.js';
@@ -439,5 +439,112 @@ describe('#6398 new worker channel positions', () => {
     await db.channel.update({ where: { id: later.id }, data: { lastSeq: 30 } });
     await M.createRegisterEntry({}, { input: { ownerRef: app.urn, channelRef: later.id, attendeeRef: worker.id } }, ctx(admin.id));
     expect((await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: later.id } }))?.lastSeenSeq).toBe(21);
+  });
+
+  // ── #6786: pins for the seeding paths (each turns red under the mutation named on the issue) ──────────────────────────────────────
+
+  /** Wait until a statement of this test's database waits on a lock (each vitest worker has its own database, so the wait is the call's). */
+  async function untilSomeoneWaitsOnALock() {
+    for (let i = 0; ; i += 1) {
+      const [{ n }] = await db.$queryRaw<Array<{ n: number }>>`
+        SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+      if (n > 0) return;
+      if (i > 200) throw new Error('the call never waited on a lock');
+      await new Promise(r => setTimeout(r, 25));
+    }
+  }
+
+  it('P1: a soft-deleted channel gets no read position, at cast and on a new register entry', async () => {
+    const gone = (await ensureChannelWithRoot(db, { memoryId: appMem.id, loc: 'chats:gone', name: 'gone', createdBy: admin.id })).channel;
+    await db.channel.update({ where: { id: gone.id }, data: { lastSeq: 5, deletedAt: new Date() } });
+    const everyone = await db.registerEntry.create({ data: { id: generateId(), appId: app.id, channelId: gone.id } });
+    const cast = await M.castWorker({}, { appRef: app.id, agentRef: agent.id, name: 'Late' }, ctx(admin.id));
+    // The control: the live channel the cast inherits does get its position, so the cast did seed.
+    expect(await db.channelReadState.findFirst({ where: { workerId: cast.id, channelId: channel.id } })).not.toBeNull();
+    expect(await db.channelReadState.findFirst({ where: { workerId: cast.id, channelId: gone.id } })).toBeNull();
+    await db.registerEntry.delete({ where: { id: everyone.id } });
+    await db.$transaction(tx => initializeNewRegisterHeads(tx, { appId: app.id, organizationId: null, channelId: gone.id, attendeeWorkerId: null, attendeeAgentId: null }));
+    expect(await db.channelReadState.count({ where: { channelId: gone.id } })).toBe(0);
+  });
+
+  it('P2: a cast with no inherited channel succeeds and writes no read state', async () => {
+    await db.registerEntry.deleteMany({ where: { appId: app.id } });
+    expect((await collectRegisterRows(db, { workerId: worker.id }))?.rows).toEqual([]);
+    const cast = await M.castWorker({}, { appRef: app.id, agentRef: agent.id, name: 'Bare' }, ctx(admin.id));
+    expect(await db.worker.findUnique({ where: { id: cast.id } })).not.toBeNull();
+    expect(await db.channelReadState.count({ where: { workerId: cast.id } })).toBe(0);
+  });
+
+  it('P3: a post uncommitted when a cast starts: the cast waits for it, and the seeded head includes that message', async () => {
+    const ch = await db.channel.findUniqueOrThrow({ where: { id: channel.id } });
+    let posted!: () => void; let release!: () => void;
+    const isPosted = new Promise<void>(r => { posted = r; });
+    const gate = new Promise<void>(r => { release = r; });
+    // The post's own steps, held before its commit: the message, then the channel's watermark (which locks the channel row).
+    const post = db.$transaction(async tx => {
+      await tx.node.create({ data: {
+        id: generateId(), memoryId: ch.memoryId, loc: `${ch.loc}:messages:001`, name: '001', nodeType: 'chat-message', seq: 1,
+        messageChannelId: ch.id, content: 'in flight', data: { mentions: [] },
+      } });
+      await tx.channel.updateMany({ where: { id: ch.id }, data: { lastSeq: 1, lastMessageAt: new Date() } });
+      posted();
+      await gate;
+    }, { timeout: 30_000 });
+    await isPosted;
+    let castDone = false;
+    const cast = M.castWorker({}, { appRef: app.id, agentRef: agent.id, name: 'Waiter' }, ctx(admin.id)).then((r: { id: string }) => { castDone = true; return r; });
+    try {
+      await untilSomeoneWaitsOnALock();
+      expect(castDone).toBe(false);
+    } finally {
+      release();
+      await post;
+    }
+    const made = await cast;
+    expect((await db.channelReadState.findFirstOrThrow({ where: { workerId: made.id, channelId: ch.id } })).lastSeenSeq).toBe(1);
+  });
+
+  it('P5: the workers the install default seeds are exactly those the register says attend, with another Agent\'s worker in the App', async () => {
+    const otherAgent = await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'other agent', urn: `${org.urn}:other-agent-p5`, visibility: 'ORGANIZATION' } });
+    await db.appAgent.create({ data: { appId: app.id, agentId: otherAgent.id } });
+    const other = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId: otherAgent.id, name: 'Other', slug: 'other-p5' } });
+    await db.registerEntry.deleteMany({ where: { appId: app.id, channelId: channel.id } });
+    await db.channelReadState.deleteMany({ where: { channelId: channel.id } });
+    await db.channel.update({ where: { id: channel.id }, data: { lastSeq: 11 } });
+    await ensureInstallRegisterRows(db, app.id, { agentId: agent.id });
+    for (const [workerId, expected] of [[worker.id, true], [other.id, false]] as const) {
+      const attends = !!(await collectRegisterRows(db, { workerId }))?.rows.some(row => row.channelId === channel.id);
+      expect(attends, workerId).toBe(expected);
+      const state = await db.channelReadState.findFirst({ where: { workerId, channelId: channel.id } });
+      expect(state?.lastSeenSeq ?? null, workerId).toBe(attends ? 11 : null);
+    }
+  });
+
+  it('P6: the first read after a cast, through the real bind flow, holds only what was posted after the cast', async () => {
+    const ch = await db.channel.findUniqueOrThrow({ where: { id: channel.id } });
+    await say(ch, 'before cast');
+    const cast = await M.castWorker({}, { appRef: app.id, agentRef: agent.id, name: 'Binder' }, ctx(admin.id));
+    await say(ch, 'after cast');
+    const session = await M.startSession({}, { input: { id: generateId(), tool: 'vitest', appRef: app.id, workerRef: cast.id, force: true } }, ctx(admin.id));
+    const own = { ...ctx(admin.id), sessionId: session.id } as Context;
+    const view = await resolveRegister(db, { attendee: { workerId: cast.id }, actor: own });
+    const row = view?.rows.find(r => r.channel.id === ch.id);
+    expect(row?.readState?.lastSeenSeq).toBe(1);
+    const page = await Q.channelMessages({}, { channelRef: ch.id, sinceSeq: row?.readState?.lastSeenSeq ?? 0, limit: 50 }, own);
+    expect(page.items.map((item: { seq: number }) => item.seq)).toEqual([2]);
+  });
+
+  it('P7: a seeded row carries the incarnation of the channel when it was seeded', async () => {
+    const ch = await db.channel.findUniqueOrThrow({ where: { id: channel.id } });
+    await say(ch, 'old life');
+    await db.channel.update({ where: { id: ch.id }, data: { lastSeq: 0, lastMessageAt: null, incarnation: { increment: 1 } } });
+    expect((await db.channel.findUniqueOrThrow({ where: { id: ch.id } })).incarnation).toBe(2);
+    await say(ch, 'new life');
+    const cast = await M.castWorker({}, { appRef: app.id, agentRef: agent.id, name: 'Reborn' }, ctx(admin.id));
+    const state = await db.channelReadState.findFirstOrThrow({ where: { workerId: cast.id, channelId: ch.id } });
+    const head = (await db.channel.findUniqueOrThrow({ where: { id: ch.id } })).lastSeq;
+    expect(head).toBeGreaterThan(0);
+    expect(state.channelIncarnation).toBe(2);
+    expect(state.lastSeenSeq).toBe(head);
   });
 });
