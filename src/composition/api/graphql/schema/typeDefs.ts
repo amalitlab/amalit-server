@@ -4468,11 +4468,15 @@ const restTypeDefs = `#graphql
     hostId: String!
     "register, collect, report, availability, read (also, #5810, a read of the App's tasks, events, roster, usage or grants, or a search; #5816, a read of its sessions: the sessions, sessionsPage and session queries), (#1969) session: a refused session write (updateSession, endSession), or (#4292) an endAgentlessSession, accepted or refused, or (#1981) issue: a refused issueHostOperation; checkpoint: registerContextResetRecovery with checkpoint input (including replay/refusal); (#5810) task_write: a task write the key was refused (createAgentTask, a task mutation, linkDefectToPullRequest), always with a refusedCode; (#5815) signing: a call of a signing write door (asking for or withdrawing a signature on a node, a grant or a selection), admitted or refused; a read of a signing request or its signature status is a read; the signing fields an operation selects (signature status, signing requests, a request's nodeUrn or signature) leave at most one read row for the whole operation, and none when a signing door of the same operation already recorded. (#5817) app_write: an App write the key was refused (updateApp), always with a refusedCode; (#5814) mcp: an MCP tool call by a host key (an App key that holds or held host:operate; any other key records nothing, and a failed write is logged and the call's answer stands), recorded by its outcome: an answered call leaves an mcp row (refusedCode null) only when no door of its own committed a row for it, admitted or refused; a refused call (including one the SDK refused for invalid arguments or an unknown tool) leaves an mcp row with its refusedCode unless a door committed a refusal for it, so a call whose door recorded an admitted use before the tool refused leaves two rows, the door's and the mcp refusal; an mcp row's count is always null."
     action: String!
-    "The operation a report was about."
+    "#6234 (hrn:node:hadronmemory.com:specs:cor:agt:070:07; Holger, 2026-12-08, QEG A): every distinct action of the use, first use first; action is the first of them. One GraphQL request is one use however many root fields it selects (queries and mutations): its row lists each action its fields took. A use recorded before #6234, or outside a GraphQL request (an MCP tool call), lists its one action."
+    actions: [String!]!
+    "The operation a report was about. #6234: for a GraphQL request with several root fields, the first of operationIds."
     operationId: ID
-    "How many operations a collection returned, or workers a registration listed; (#5810) for a read, the rows it returned (a list or page its length, a single object 1, an empty or absent answer 0; #5988: counted by each read for its own answer, so a page counts the rows on the page, never its total, and teamAvailability counts its worker and family records together). Null for a refused task_write or app_write, for an mcp call, for a signing use (admitted or refused), and for the one read row an operation leaves for the signing fields it selected (the operation is the use; the row carries no count and must not be summed)."
+    "#6234 (hrn:node:hadronmemory.com:specs:cor:agt:070:07, QEG A): every operation the use named, in root-field order, no repeats; operationId is the first. Empty when it named none. A use recorded before #6234, or outside a GraphQL request, lists its one operationId."
+    operationIds: [ID!]!
+    "How many operations a collection returned, or workers a registration listed; (#5810) for a read, the rows it returned (a list or page its length, a single object 1, an empty or absent answer 0; #5988: counted by each read for its own answer, so a page counts the rows on the page, never its total, and teamAvailability counts its worker and family records together). Null for a refused task_write or app_write, for an mcp call, for a signing use (admitted or refused), and for the one read row an operation leaves for the signing fields it selected (the operation is the use; the row carries no count and must not be summed). #6234 (hrn:node:hadronmemory.com:specs:cor:agt:070:07, QEH A): a GraphQL request with several root fields is one use, and its count is the sum of the counts its fields recorded (3 tasks and 4 grants: 7), null only when none recorded a count."
     count: Int
-    "#1881 — the refusal code when the server refused this use (e.g. APP_KEY_SCOPE_REQUIRED); null for a use that succeeded. A refused use is recorded too (hrn:node:hadronmemory.com:specs:cor:agt:070:07: every use)."
+    "#1881 — the refusal code when the server refused this use (e.g. APP_KEY_SCOPE_REQUIRED); null for a use that succeeded. A refused use is recorded too (hrn:node:hadronmemory.com:specs:cor:agt:070:07: every use). #6234 (QEI A): when one root field of a request is refused and others are answered, the request's one use carries the first refusal code in root-field order."
     refusedCode: String
     usedAt: DateTime!
   }
@@ -8440,7 +8444,7 @@ const restTypeDefs = `#graphql
     direction: SortDirection
   }
 
-  "Sortable fields of sessions (#603). type orders by the declared order of session types: DEVELOPER, CHATBOT, AUTOMATION, EDGE. Left out: summary, worker, llmModel, duration and tokens (joined or computed)."
+  "Sortable fields of sessions and sessionsPage (#603, #7322). type orders by the declared order of session types: DEVELOPER, CHATBOT, AUTOMATION, EDGE. Left out: summary, worker, llmModel, duration and tokens (joined or computed)."
   enum SessionSortField {
     startedAt
     endedAt
@@ -8490,7 +8494,7 @@ const restTypeDefs = `#graphql
   }
 
   """
-  Sortable fields of usageEvents (#603): the three a reader sees on every row, whoever recorded it. Left out: nodeLoc and
+  Sortable fields of usageEvents and usageEventsPage (#603, #7322): the three a reader sees on every row, whoever recorded it. Left out: nodeLoc and
   tokens (computed), and every identity field (userId, sessionId, organizationId, appId), which another principal's row
   shows as null.
   """
@@ -11352,14 +11356,14 @@ const restTypeDefs = `#graphql
     usageEvents(type: String, memoryRef: ID, nodeRef: ID, loc: String, since: DateTime, until: DateTime, appKey: ID, limit: Int, offset: Int, "Order by these fields (#603); left out, null or empty keeps newest first." sort: [UsageEventSortInput!]): [UsageEvent!]!
     """
     #2212 - \`usageEvents\` as a page: the same principal gate, the same loc/nodeRef rules and the same two scopes
-    (own activity when no resource is named, #2817), ordered newest first with an id tiebreak, with the windowed total.
+    (own activity when no resource is named, #2817), ordered newest first with an id tiebreak unless sort says otherwise, with the windowed total.
     since is inclusive and until is exclusive: since <= createdAt < until.
     Bounds must be ISO date-times with Z or an explicit offset.
     Either bound may be omitted; invalid bounds or since >= until are BAD_USER_INPUT.
     hrn:node:hadronmemory.com:specs:cor:acl:090:01; paging: hrn:node:hadronmemory.com:specs:cor:api:120:04. Sizes as \`tickersPage\`.
     appKey filters by an App key exactly as on usageEvents (#2944), and the total counts the filtered rows.
     """
-    usageEventsPage(type: String, memoryRef: ID, nodeRef: ID, loc: String, since: DateTime, until: DateTime, appKey: ID, limit: Int, offset: Int): UsageEventPage!
+    usageEventsPage(type: String, memoryRef: ID, nodeRef: ID, loc: String, since: DateTime, until: DateTime, appKey: ID, limit: Int, offset: Int, "Order by these fields, the set usageEvents takes (#7322); left out, null or empty keeps newest first." sort: [UsageEventSortInput!]): UsageEventPage!
 
     """
     Revision history for a node, most recent first.
@@ -11530,9 +11534,9 @@ const restTypeDefs = `#graphql
     sessions(type: String, repo: String, customerId: String, workerRef: String, limit: Int, offset: Int, "Order by these fields (#603); left out, null or empty keeps newest first." sort: [SessionSortInput!]): [Session!]!
     """
     #2212 - \`sessions\` as a page: the same session scope and filters (a blank or unresolvable workerRef is
-    an empty page), newest first with an id tiebreak, with the real total. Sizes as \`tickersPage\`.
+    an empty page), newest first with an id tiebreak unless sort says otherwise, with the real total. Sizes as \`tickersPage\`.
     """
-    sessionsPage(type: String, repo: String, customerId: String, workerRef: String, limit: Int, offset: Int): SessionPage!
+    sessionsPage(type: String, repo: String, customerId: String, workerRef: String, limit: Int, offset: Int, "Order by these fields, the set sessions takes (#7322); left out, null or empty keeps newest first." sort: [SessionSortInput!]): SessionPage!
     session(id: ID!): Session
     """
     #5532 (hrn:node:hadronmemory.com:specs:cor:agt:040:10, "what would be served") - the boot prompt a bind of your

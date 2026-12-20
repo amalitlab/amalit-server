@@ -661,7 +661,10 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // the code. A person acting as themselves (REQUIRED with a request), a person with no passkey (REGISTRATION_REQUIRED), the cooling-off answer,
 // a caller with no user id and none of the four kinds (it keeps REQUIRED with no request; a run or an App key with no user id is one of the four), and both switches off are unchanged. `createUserApiKey` still refuses an impersonated session FORBIDDEN, before the gate.
 // No migration, no SDL shape change (descriptions only).
-export const HADRON_SERVER_VERSION = '0.111.0';
+// 0.112.0 — ADDITIVE (GraphQL) (#7322, cor:api:120:02): `sessionsPage` and `usageEventsPage` take `sort`, with the enums, rules and
+// field sets of `sessions` and `usageEvents` (#603). Left out, null or empty keeps newest first; `total`, `hasMore`, the filters and
+// the read gates are unchanged. No migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.112.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

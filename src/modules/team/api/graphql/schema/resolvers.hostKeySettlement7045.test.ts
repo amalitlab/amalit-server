@@ -9,7 +9,7 @@ import { randomBytes } from 'node:crypto';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { hostKeyDoorRecorded, requestHostKeyUseStorage } from '../../../../../shared/lib/requestHostKeyUse.js';
+import { hostKeyDoorRecorded, markHostKeyUsesCollected, requestHostKeyUseStorage } from '../../../../../shared/lib/requestHostKeyUse.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../../../auth/middleware/auth.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
 import { dropTestActions, seedWorld, type World } from '../../../../platform/lib/grants/grantFixtures3668.js';
@@ -83,14 +83,16 @@ describe('#7045 F3: one count for every transaction-written row', () => {
       await recordHostKeyUse(tx, { appKeyId: keyId, appId: w.appId, hostId: 'orca1' }, 'read', { count: 1 });
       throw new Error('rollback');
     }).catch(() => undefined);
-  const check = async (calls: Array<() => Promise<unknown>>) =>
+  const check = async (calls: Array<() => Promise<unknown>>, collecting = false) =>
     requestHostKeyUseStorage.run(store(), async () => {
+      if (collecting) markHostKeyUsesCollected(); // #6234: what a GraphQL request does: the uses are held, not written
       for (const call of calls) await call();
-      const count = vi.spyOn(db.hostKeyUse, 'count');
+      // A written row is asked for by `count`, a held use by its transaction's status: one query either way.
+      const spy = collecting ? vi.spyOn(db, '$queryRaw') : vi.spyOn(db.hostKeyUse, 'count');
       try {
-        return { recorded: await hostKeyDoorRecorded(db), queries: count.mock.calls.length };
+        return { recorded: await hostKeyDoorRecorded(db), queries: spy.mock.calls.length };
       } finally {
-        count.mockRestore();
+        spy.mockRestore();
       }
     });
 
@@ -102,6 +104,13 @@ describe('#7045 F3: one count for every transaction-written row', () => {
   });
   it('rows that all rolled back are not recorded', async () => {
     expect(await check([rolledBack, rolledBack])).toEqual({ recorded: false, queries: 1 });
+  });
+  it('#6234: three held uses are checked with one query', async () => {
+    expect(await check([record, record, record], true)).toEqual({ recorded: true, queries: 1 });
+    expect(await rows()).toEqual([]); // held for the request's one row, none written by the call
+  });
+  it('#6234: held uses that all rolled back are not recorded, with one query', async () => {
+    expect(await check([rolledBack, rolledBack], true)).toEqual({ recorded: false, queries: 1 });
   });
   it('no transaction row asks nothing', async () => {
     expect(await check([])).toEqual({ recorded: false, queries: 0 });

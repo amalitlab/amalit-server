@@ -331,7 +331,7 @@ async function usageEventsWhere(
   };
 }
 
-/** #603: `sessions` sorts by these, each with its column and whether the column can be NULL. */
+/** #603, #7322: `sessions` and `sessionsPage` sort by these, each with its column and whether the column can be NULL. */
 const SESSION_SORT_COLUMNS = {
   startedAt: { column: 'startedAt', nullable: false },
   endedAt: { column: 'endedAt', nullable: true },
@@ -341,7 +341,7 @@ const SESSION_SORT_COLUMNS = {
 } as const;
 type SessionSortField = keyof typeof SESSION_SORT_COLUMNS;
 
-/** #603: `usageEvents` sorts by these three, the ones every reader sees on every row (the volume fields, cor:acl:090:01). */
+/** #603, #7322: `usageEvents` and `usageEventsPage` sort by these three, the ones every reader sees on every row (the volume fields, cor:acl:090:01). */
 const USAGE_EVENT_SORT_COLUMNS = {
   createdAt: { column: 'createdAt', nullable: false },
   type: { column: 'type', nullable: false },
@@ -371,15 +371,21 @@ export const sessionQueries = {
     /** #2212 A1 — `sessions` as a page: the same audience and filters (one shared `where`), a stable `id` tiebreak, the real total. */
     sessionsPage: recordedKeyRead(async (
       _: unknown,
-      args: { type?: string; repo?: string; customerId?: string; workerRef?: string; limit?: number | null; offset?: number | null },
+      args: { type?: string; repo?: string; customerId?: string; workerRef?: string; limit?: number | null; offset?: number | null; sort?: SortInput<SessionSortField>[] | null },
       ctx: Context,
     ) => {
+      // #7322: the flat list's set and rules; a bad sort is refused before anything is read.
+      const keys = normalizeSort(args.sort, Object.keys(SESSION_SORT_COLUMNS) as SessionSortField[]);
       const where = await sessionsWhere(ctx, args);
       const { take, skip } = pageArgs(args);
       if (!where) return pageEnvelope([], 0, skip);
       const [total, items] = await ctx.db.$transaction([
         ctx.db.session.count({ where }),
-        ctx.db.session.findMany({ where, orderBy: [{ startedAt: 'desc' }, { id: 'desc' }], take, skip, include: SESSION_INCLUDE }),
+        ctx.db.session.findMany({
+          where,
+          orderBy: keys ? prismaSortOrder(keys, SESSION_SORT_COLUMNS) as Prisma.SessionOrderByWithRelationInput[] : [{ startedAt: 'desc' }, { id: 'desc' }],
+          take, skip, include: SESSION_INCLUDE,
+        }),
       ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
       return pageEnvelope(items, total, skip);
     }, (page) => page.items.length),
@@ -414,14 +420,20 @@ export const sessionQueries = {
     /** #2212 A1 — `usageEvents` as a page: the same gate and scope (one shared `where`), a stable `id` tiebreak, the real total. */
     usageEventsPage: recordedKeyRead(async (
       _: unknown,
-      args: { type?: string; memoryRef?: string; nodeRef?: string; loc?: string; since?: string | null; until?: string | null; appKey?: string | null; limit?: number | null; offset?: number | null },
+      args: { type?: string; memoryRef?: string; nodeRef?: string; loc?: string; since?: string | null; until?: string | null; appKey?: string | null; limit?: number | null; offset?: number | null; sort?: SortInput<UsageEventSortField>[] | null },
       ctx: Context,
     ) => {
+      // #7322: the flat list's set and rules; a bad sort is refused before anything is read.
+      const keys = normalizeSort(args.sort, Object.keys(USAGE_EVENT_SORT_COLUMNS) as UsageEventSortField[]);
       const where = await usageEventsWhere(ctx, args);
       const { take, skip } = pageArgs(args);
       const [total, items] = await ctx.db.$transaction([
         ctx.db.usageEvent.count({ where }),
-        ctx.db.usageEvent.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take, skip }),
+        ctx.db.usageEvent.findMany({
+          where,
+          orderBy: keys ? prismaSortOrder(keys, USAGE_EVENT_SORT_COLUMNS) as Prisma.UsageEventOrderByWithRelationInput[] : [{ createdAt: 'desc' }, { id: 'desc' }],
+          take, skip,
+        }),
       ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
       return pageEnvelope(projectUsageRowsFor(ctx, items), total, skip);
     }, (page) => page.items.length),

@@ -16,13 +16,15 @@ import { isAppTenantRow } from '../../../core/lib/auth/appIdTenant.js';
 export async function getWorkerMemoryAccess(
   db: PrismaClient,
   auth: Pick<AuthContext, 'userId' | 'impersonation'> & { membershipReadsCache?: MembershipReads },
+  /** #7109: judge only the workers of these memories. */
+  onlyIds?: readonly string[],
 ): Promise<string[]> {
   if (!auth.userId) return [];
   const orgIds = (await liveMembershipsOf(db, auth.userId, auth.impersonation?.orgId, auth.membershipReadsCache))
     .filter((m) => isOrgManagerRole(m.role)).map((m) => m.organizationId);
   const workers = await db.worker.findMany({
     where: {
-      memoryId: { not: null },
+      memoryId: onlyIds ? { in: [...onlyIds] } : { not: null },
       app: { deletedAt: null, uninstalledAt: null },
       OR: [
         ...(!auth.impersonation ? [
