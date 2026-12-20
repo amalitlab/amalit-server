@@ -23,7 +23,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { DEFAULT_REPO, pullRequestUrls } from './merge-train-repo.mjs';
+import { DEFAULT_REPO, dedupeTasksById, pullRequestUrls } from './merge-train-repo.mjs';
 
 export { DEFAULT_REPO };
 export const RUNTASK = 'hrn:node:hadronmemory.com:merge-train-operator-system:tasks:run-a-merge-train';
@@ -86,10 +86,11 @@ export function closeOutTrain(run, {
   const mergeSha = (n) => (tryRun('git', ['log', 'origin/main', '--merges', '--format=%H', '--grep', `pull request #${n} `, '-1']) ?? '').trim();
   json(run('hadron', ['team', 'task', 'mine', '--json'])); // a failed read here stops the run before anything else
   // A PR's tasks under every name its owner has had (hadron-internal#147: refs recorded before the rename name hadron-memory).
-  const tasksByPr = (n) => pullRequestUrls(repo, n).flatMap((url) => {
+  // A task listed under two names of the owner is one task (dedupeTasksById).
+  const tasksByPr = (n) => dedupeTasksById(pullRequestUrls(repo, n).flatMap((url) => {
     const lst = tryRun('hadron', ['team', 'task', 'list', '--ref', url, '--ref-kind', 'pull-request', '--json']);
     return rowsOf(lst ? json(lst) : []);
-  });
+  }));
   const info = [];
   for (const n of prs) {
     const ms = mergeSha(n);

@@ -165,7 +165,7 @@ export const SHAPE_HADRON_END_SESSION = {
     .boolean()
     .optional()
     .describe(
-      '#1956: also write a RESUME CLAIM, with the handoff and before the end, so the fresh context after this rotation recovers the worker with the CLI (`hadron team session start`, no --as). Single use, 60 seconds, redeemable only by you. Your own worker session only.',
+      '#1956: also write a RESUME CLAIM, with the handoff and before the end, so the fresh context after this rotation recovers the worker with the CLI (`amalit team session start`, no --as). Single use, 60 seconds, redeemable only by you. Your own worker session only.',
     ),
   inputTokens: z.number().optional().describe('Total input tokens used'),
   outputTokens: z.number().optional().describe('Total output tokens used'),

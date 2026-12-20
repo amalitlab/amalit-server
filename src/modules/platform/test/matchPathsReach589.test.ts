@@ -89,4 +89,21 @@ describe('an Agent system memory with a base (cor:dmo:050:14)', () => {
       ['shared', 'hrn:node:mp-org:child-sys:shared', null],
     ]);
   });
+
+  it('takes a parentRel that exists only in the base as an anchor, but not one the base does not pass down', async () => {
+    const [baseMem, childMem] = [await sys('base-sys'), await sys('child-sys')];
+    const base = await db.agent.create({ data: { id: generateId(), name: 'Base', urn: 'mp-org:base', organizationId: orgId, systemMemoryId: baseMem.id } });
+    await db.agent.create({
+      data: { id: generateId(), name: 'Child', urn: 'mp-org:child', organizationId: orgId, systemMemoryId: childMem.id, extendsAgentId: base.id },
+    });
+    await gate(baseMem.id, 'only-base');
+    await gate(baseMem.id, 'boot', { role: 'boot-prompt' });
+
+    expect((await run({ userId, roles: [] }, childMem.id, 'only-base')).data!.matchPaths.matches.map((x) => x.loc)).toEqual(['only-base']);
+    // A boot prompt is not passed down: naming it answers as naming nothing, so it cannot be told from a missing loc.
+    const none = await run({ userId, roles: [] }, childMem.id, 'no-such-loc');
+    const boot = await run({ userId, roles: [] }, childMem.id, 'boot');
+    expect(boot.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
+    expect(boot).toEqual(none);
+  });
 });

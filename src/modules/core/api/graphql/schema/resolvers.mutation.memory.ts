@@ -2912,7 +2912,7 @@ export const memoryMutations = {
         granteeRef,
         role,
         endsAt,
-      }: { memoryRef: string; granteeRef: string; role: MemoryShareRoleType; endsAt?: Date | null },
+      }: { memoryRef: string; granteeRef: string; role?: MemoryShareRoleType | null; endsAt?: Date | null },
       ctx: Context,
     ) => {
       requireCallerIdentity(ctx);
@@ -2926,6 +2926,14 @@ export const memoryMutations = {
       const memoryId = await resolveShareMemoryRef(ctx, memoryRef);
       await requireMemorySharePrincipal(ctx, memoryId);
       const resolvedGranteeId = await resolveGranteeId(ctx, { granteeRef });
+      // #7258: `role` left out (or null) keeps the stored role. A call that gives neither a role nor an end time (null clears,
+      // so it counts as given) would write nothing: refuse it, so a client bug is not read as a save. Judged after the
+      // principal gate and the grantee, so no refusal above it depends on this check.
+      if ((role === undefined || role === null) && endsAt === undefined) {
+        throw new GraphQLError('updateMemoryShareRole needs a role, an end time, or both: nothing to change', {
+          extensions: { code: 'BAD_USER_INPUT' },
+        });
+      }
       try {
         const memoryShare = await withAuthorizedMemoryTx(
           ctx,
@@ -2935,7 +2943,7 @@ export const memoryMutations = {
           (_tx, txCtx) => updateMemoryShareRole(txCtx.db, {
             memoryId,
             granteeId: resolvedGranteeId,
-            role,
+            role: role ?? undefined,
             endsAt: parseShareEnd(endsAt),
             actorId: ctx.userId!,
           }),

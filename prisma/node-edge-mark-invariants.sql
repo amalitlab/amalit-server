@@ -9,9 +9,12 @@
 -- source node when the row, before or after the write, is held in the memory the source node is in AND its target node is
 -- in that memory too. An incoming edge, one held in another memory, or one to a target in another memory never moves the
 -- marker: the first two can be written from a memory the node's reader cannot read, and the edge list hides the third
--- from a reader who cannot list the target's memory (gate acceptance 5, SEC10 P2-1 at b04267ed). The hard delete of a
--- same-memory target counts through a BEFORE DELETE trigger on nodes: when the edges' own cascade fires, the target row is
--- already gone and cannot be joined. A target's soft-delete, restore, or move into or out of the source's memory changes the
+-- from a reader who cannot list the target's memory (gate acceptance 5, SEC10 P2-1 at b04267ed). One exception: an edge
+-- row whose holding memory changes to its source's memory counts for the source whatever memory the target is in. That is
+-- a write to the node itself: the product does it only when the source node moves there or two memories merge
+-- (cor:dmo:060:03, "What moves it"). The hard delete of a same-memory target counts through a BEFORE DELETE trigger on
+-- nodes: when the edges' own cascade fires, the target row is already gone and cannot be joined. A target's soft-delete,
+-- restore, or move into or out of the source's memory changes the
 -- visible list too and counts through an AFTER UPDATE trigger on nodes (LOCAL F1 at ffb0c0fc).
 --
 -- #6483: a marker row has no foreign key to its node and outlives a hard delete, so a node re-created under the same id (Git

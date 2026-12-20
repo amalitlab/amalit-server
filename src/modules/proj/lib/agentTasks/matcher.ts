@@ -69,7 +69,8 @@ import { lockTaskGraph } from './blockers.js';
  */
 
 import { lockWorkersForAssignment } from '../../../platform/lib/agentTasks/workerLock.js';
-import { afterWaits, anchorNow, coveringSignals, liveSql, lockStopFence, timeStoppedWorkers, type StopSignal } from '../../../team/lib/stopSignals/state.js';
+import { afterWaits, anchorNow } from '../../../../shared/lib/clockAnchor.js';
+import { projNeeds, type StopCoverage } from '../../needs.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
@@ -81,9 +82,7 @@ import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js
 import { loadAvailabilityByFamily, loadFamilyAvailability, type WorkerAvailabilityView } from './availability.js';
 import { modelOfFamily, recordIsEmpty, runFamilyOf, taskRunSettingsOf, workerRunRecordOf, type TaskRunSettings, type WorkerRunRecord } from '../../../platform/lib/agentTasks/runSettings.js';
 import { appendTaskEvent, ASSIGNED_EVENT_TYPES, PLATFORM_ACTOR } from '../../../platform/lib/agentTasks/events.js';
-import { loadLaunchable } from '../../../team/lib/agentTasks/hosts.js';
 import { launchForAssignment } from '../../../team/lib/hostOperations/launch.js';
-import { PENDING_SESSION_END_SQL } from '../../../team/lib/hostOperations/sessionEnd.js';
 import { normalizeFamily, tierOf, tierOfAssignedModel, type ModelTier } from '../../../platform/lib/family.js';
 import { effectiveModelGroups, modelGroupsAllowed, normalizeModelGroupName, type EffectiveModelGroup } from './modelGroups.js';
 import { combinationsOf, decisionClock, recordMatchOutcome, type Combination, type DbInstant } from './matchOutcomes.js';
@@ -96,6 +95,13 @@ let QUEUE_PAGE = 500;
 const OPEN_STATUSES = ['pending', 'started'];
 
 type Db = PrismaClient | Prisma.TransactionClient;
+
+/**
+ * #6889: `team`'s answers about stopped and held workers (`proj/needs.ts`, `stoppedAndHeld`): the stop fence, the live
+ * coverage, who waits on a session end, what a live host can launch. Read where it is used, so the function called is
+ * the one the slot holds then.
+ */
+const stoppedAndHeld = () => projNeeds.use('stoppedAndHeld')();
 
 // ── Requirements ──────────────────────────────────────────────────────────
 
@@ -472,8 +478,9 @@ export function needsHostStart(w: { bound: boolean; live: boolean }): boolean {
 /** #1709: the workers of `ids` waiting on a session end (see the file header). */
 async function loadEndingSession(db: Db, ids: string[]): Promise<Set<string>> {
   if (ids.length === 0) return new Set();
+  const { pendingSessionEndSql } = await stoppedAndHeld();
   const rows = await db.$queryRaw<{ id: string }[]>`
-    SELECT w.id FROM workers w WHERE w.id IN (${Prisma.join(ids)}) AND ${PENDING_SESSION_END_SQL(Prisma.sql`w.id`)}`;
+    SELECT w.id FROM workers w WHERE w.id IN (${Prisma.join(ids)}) AND ${pendingSessionEndSql(Prisma.sql`w.id`)}`;
   return new Set(rows.map((r) => r.id));
 }
 
@@ -622,6 +629,7 @@ export async function loadWorkerWorkStates(db: Db, appId: string, now: Date, opt
   // The open-task limit is the session Agent's for EVERY caller (review F1): only role and usesTasks stay matcher-only.
   const sessionPlaced = await loadOpenSessionPlacements(db, ids);
   const placed = opts?.bySession ? sessionPlaced : new Map<string, { role: string; usesTasks: boolean; openTaskLimit: number; waitingTaskWeightHundredths: number }>();
+  const { loadLaunchable } = await stoppedAndHeld();
   const [activity, launchableAll, open, sessionEnding, lastAssigned, ending] = await Promise.all([
     loadAppWorkerActivity({ db } as unknown as Context, appId, { now }),
     loadLaunchable(db, { appId }, now),
@@ -742,7 +750,7 @@ async function stillFreeAs(
   // #2252 D1: the hard bound, judged on the model read AFTER the session-row locks above, so a refresh that held a
   // session row while this waited is seen (an unbound worker's is its assignments', read below). The preference order is
   // the pass's snapshot.
-  const launchableNow = bound ? null : await loadLaunchable(tx, { workerIds: [workerId] }, decidedAt);
+  const launchableNow = bound ? null : await (await stoppedAndHeld()).loadLaunchable(tx, { workerIds: [workerId] }, decidedAt);
   // #4291: unbound, the worker runs as its record says (read on the row held FOR SHARE above; a bind or a report that
   // writes it takes that row FOR UPDATE, so it is ordered with this decision). For a short-lived one a live host can
   // launch, the task's own settings are what the launch applies (`launchOverride`), re-decided here as the pass decided.
@@ -804,6 +812,7 @@ async function tryAssignInTx(
   if (!app || app.deletedAt || app.uninstalledAt) return 'task-gone';
   // #2022: the App's stop fence, shared, then the authoritative stop check: a signal set after the candidates were
   // loaded is seen here, or waits for this assignment (src/lib/stopSignals/state.ts, the lock order).
+  const { lockStopFence, coveringSignals, timeStoppedWorkers } = await stoppedAndHeld();
   await lockStopFence(tx, task.appId, 'shared');
   // Same graph-before-worker order as requirement writers; team membership cannot move under the deciding read.
   await lockTaskGraph(tx, task.appId, 'shared');
@@ -866,7 +875,8 @@ async function matchApp(db: PrismaClient, appId: string, now: Date, hooks: Match
   const out: MatchResult[] = [];
   let candidates: WorkerWorkState[] | null = null;
   let groups: EffectiveModelGroup[] = [];
-  let covering: Map<string, StopSignal[]> | null = null;
+  let covering: StopCoverage | null = null;
+  const { coveringSignals, timeStoppedWorkers } = await stoppedAndHeld();
   const spent = new Set<string>();
   // #3825: combinations already recorded as failing in this pass (cleared by an assignment), so a long queue of one shape
   // writes its row once, not once per task. The sweep has no per-candidate reason: nobody free is the coarse one.
@@ -1009,6 +1019,7 @@ export async function matchQueuedTasks(
  * a hold's time; a task nobody could take for another reason keeps counting. Resolution: one matching pass.
  */
 export async function recordStopHolds(db: PrismaClient, appId: string, now: Date): Promise<void> {
+  const { liveSql, coveringSignals, timeStoppedWorkers } = await stoppedAndHeld();
   const [{ n }] = await db.$queryRaw<{ n: bigint }[]>(Prisma.sql`
     SELECT (SELECT count(*) FROM team_stop_signals s WHERE s.app_id = ${appId} AND ${liveSql(now)})
          + (SELECT count(*) FROM agent_task_stop_holds h WHERE h.app_id = ${appId} AND h.ended_at IS NULL) AS n`);
@@ -1229,10 +1240,10 @@ export type MatchSubject = {
 };
 
 /** The App's side of a match-now: its workers' state, its model groups and who a stop signal covers. */
-export type MatchRoster = { states: WorkerWorkState[]; groups: EffectiveModelGroup[]; covering: Awaited<ReturnType<typeof coveringSignals>> };
+export type MatchRoster = { states: WorkerWorkState[]; groups: EffectiveModelGroup[]; covering: StopCoverage };
 export async function loadMatchRoster(db: Db, appId: string, now: Date): Promise<MatchRoster> {
   const states = await loadWorkerWorkStates(db, appId, now, { bySession: true });
-  return { states, groups: await loadAppModelGroups(db, appId), covering: await coveringSignals(db, appId, null, now) };
+  return { states, groups: await loadAppModelGroups(db, appId), covering: await (await stoppedAndHeld()).coveringSignals(db, appId, null, now) };
 }
 
 /** One match-now judged up to, and not including, the assignment: who could take the task, in order, or why nobody can. */
@@ -1269,7 +1280,7 @@ export async function judgeMatch(
   // #6640: free AS a family the task allows, so neither an assignment attempt nor STOP_SIGNAL counts a worker that could not take it.
   const free = eligible.filter(w => !excluded.has(w.id) && w.free && matchable(w) && eligibleFor(req, w, groups) !== null);
   const takeable = free.filter(w => !covering.has(w.id)).sort((a, b) => tierPreference(workerTier(a)) - tierPreference(workerTier(b)) || compareRank(a, b));
-  const stoppedCreator = task.createdByWorkerId && timeStoppedWorkers(covering).has(task.createdByWorkerId);
+  const stoppedCreator = task.createdByWorkerId && (await stoppedAndHeld()).timeStoppedWorkers(covering).has(task.createdByWorkerId);
   const reason: MatchFailureReason | null = stoppedCreator ? 'STOP_SIGNAL'
     : roles.length === 0 ? 'NO_ROLE'
     : pool && team.length === 0 ? 'TEAM_POOL_EMPTY'

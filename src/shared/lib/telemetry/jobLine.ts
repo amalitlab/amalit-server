@@ -24,12 +24,18 @@ function errorOutcome(err: unknown): string {
   return stableCode((err as { code?: unknown } | null)?.code) ?? 'error';
 }
 
-/** The fields of one pass's line. Exported for tests. */
+/**
+ * The fields of one pass's line. Exported for tests.
+ *
+ * #7294: `outcome` is the pass's own: a job that catches a step's error still ends `ok`. `failed_steps` counts the steps
+ * whose outcome is not `ok`, so a degraded pass shows on the line without reading each step.
+ */
 export function jobPassLineFields(scope: WorkScope, now = performance.now()): Record<string, unknown> {
   return {
     event: 'job.pass',
     job: scope.name,
     outcome: scope.outcome ?? 'ok',
+    failed_steps: scope.children.filter((step) => (step.outcome ?? 'ok') !== 'ok').length,
     duration_ms: round(now - scope.startedAt),
     db_ops: scope.dbOps,
     db_ms: round(scope.dbMs),
@@ -121,7 +127,8 @@ export function logDetail(): LogDetail {
 
 /**
  * Whether the database client writes a `db.op` line per operation. Never throws: a process that did not boot the server
- * (a script) and carries a malformed value logs no detail rather than failing its statements.
+ * (a script) and carries a malformed value logs no detail rather than failing its statements, and says so in one
+ * `log.detail_invalid` warning, without the value (#7304).
  */
 export function statementLinesOn(): boolean {
   if (detail !== null) return detail === 'statements';
@@ -130,6 +137,11 @@ export function statementLinesOn(): boolean {
     return logDetail() === 'statements';
   } catch {
     detailUnreadable = true;
+    try {
+      log.warn({ event: 'log.detail_invalid' }, 'HADRON_LOG_DETAIL must be unset, "off" or "statements"; writing no db.op lines');
+    } catch {
+      // A failing logger loses the warning only.
+    }
     return false;
   }
 }

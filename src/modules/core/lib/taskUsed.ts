@@ -72,16 +72,24 @@ interface TaskUsedState extends TaskUsedScope {
 
 const badInput = (message: string) => new GraphQLError(message, { extensions: { code: 'BAD_USER_INPUT' } });
 
+/**
+ * #7267 — a NUL byte cannot be stored in Postgres text: it is the caller's malformed text, so it is refused as a shape
+ * fault, before any read, not left to reach a lookup or a write (a masked INTERNAL_SERVER_ERROR). Exported for the run
+ * tools (#7338), which refuse this fault and apply no other claim rule.
+ */
+export function refuseNulInClaimTask(task: unknown): void {
+  if (typeof task === 'string' && task.includes('\u0000')) throw badInput('authoredWith.task holds no NUL byte.');
+}
+
 /** The input's shape, refused before any read. */
 function parseClaim(input: AuthoredWithInput | null | undefined): AuthoredWithInput | null {
   if (!input) return null;
   if (input.reason != null && input.reason.length > TASK_USED_REASON_MAX_LEN) {
     throw badInput(`authoredWith.reason is at most ${TASK_USED_REASON_MAX_LEN} characters.`);
   }
-  // #7267 — a NUL byte cannot be stored in Postgres text: it is the caller's malformed text, so it is refused as a shape
-  // fault here, before any read, not left to reach a lookup or a write (a masked INTERNAL_SERVER_ERROR).
+  // #7267 — see refuseNulInClaimTask.
   if (input.reason != null && input.reason.includes('\u0000')) throw badInput('authoredWith.reason holds no NUL byte.');
-  if (typeof input.task === 'string' && input.task.includes('\u0000')) throw badInput('authoredWith.task holds no NUL byte.');
+  refuseNulInClaimTask(input.task);
   if (input.task === NO_TASK) {
     if (input.revision != null) throw badInput('authoredWith.revision is omitted when task is "none".');
   } else if (!Number.isInteger(input.revision) || (input.revision as number) < 1) {
@@ -96,8 +104,8 @@ export function attestedClaim(input: AuthoredWithInput | null | undefined): { ta
 }
 
 export interface NodeWriteWarning {
-  /** The GraphQL response key of the mutation; `mcp` for a tool call. */
-  path: string;
+  /** The GraphQL response key of the mutation; null for a write with no GraphQL operation (a tool call): never a key, so no key can be mistaken for it (#7403). */
+  path: string | null;
   /** Who wrote, as the request's binding said at the write: the carrier answers the register for them. */
   workerId: string;
   agentId: string | null;
@@ -138,7 +146,7 @@ export async function withTaskUsed<T>(
     const key = info?.path?.key;
     const actor = currentActor();
     const filed = callWarnings.getStore() ?? warnings.get(ctx) ?? [];
-    filed.push({ path: typeof key === 'string' ? key : 'mcp', workerId: actor.workerId!, agentId: actor.agentId });
+    filed.push({ path: typeof key === 'string' ? key : null, workerId: actor.workerId!, agentId: actor.agentId });
     if (!callWarnings.getStore()) warnings.set(ctx, filed);
   }
   return result;

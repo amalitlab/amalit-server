@@ -2,7 +2,7 @@ import { authNeeds } from '../../../needs.js';
 import { requireRole } from '../../../lib/auth/platformRole.js';
 import { readApprovedUserMergeConsent, mergeConsentRequired } from '../../../lib/userMergeConsent.js';
 import { planUserMerge } from '../../../controller/operations/mergeUsersPlan.js';
-import { droppedCodesOf, liveApiKeysOf, livePasskeysOf, openSignInsOf } from '../../../lib/userMergeEffects.js';
+import { droppedCodesWhere, liveApiKeysWhere, livePasskeysWhere, openSignInsWhere } from '../../../lib/userMergeEffects.js';
 import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 // orgQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
 // Spec 049 Phase 3 — the search ladder's GraphQL entry + disclosure envelope.
@@ -47,7 +47,7 @@ export const orgQueries = {
       if (!source || source.deletedAt || !target || target.deletedAt) throw mergeConsentRequired();
       const plan = planUserMerge(source, target);
       const [passkeys, alarmCount, platformCollisions, orgCollisions, credentialCounts] = await Promise.all([
-        ctx.db.passkeyCredential.count({ where: livePasskeysOf(sourceId) }),
+        ctx.db.passkeyCredential.count({ where: livePasskeysWhere(sourceId) }),
         authNeeds.use('userMergeOpenAlarmCount')(ctx.db, sourceId, targetId),
         authNeeds.use('userMergeCollisions')(ctx, sourceId, targetId),
         ctx.db.$queryRaw<{ kind: string; resourceId: string; rule: string }[]>`
@@ -56,10 +56,10 @@ export const orgQueries = {
             JOIN organizations o ON o.id = s.organization_id AND o.deleted_at IS NULL
             WHERE s.user_id = ${sourceId} AND t.user_id = ${targetId}`,
         ctx.db.$queryRaw<{ signIns: number; apiKeys: number; authCodes: number; handoffCodes: number }[]>`
-          SELECT (SELECT count(*)::int FROM sign_ins WHERE ${openSignInsOf(sourceId)}) AS "signIns",
-                 (SELECT count(*)::int FROM user_api_keys WHERE ${liveApiKeysOf(sourceId)}) AS "apiKeys",
-                 (SELECT count(*)::int FROM auth_codes WHERE ${droppedCodesOf(sourceId)}) AS "authCodes",
-                 (SELECT count(*)::int FROM auth_handoff_codes WHERE ${droppedCodesOf(sourceId)}) AS "handoffCodes"`,
+          SELECT (SELECT count(*)::int FROM sign_ins WHERE ${openSignInsWhere(sourceId)}) AS "signIns",
+                 (SELECT count(*)::int FROM user_api_keys WHERE ${liveApiKeysWhere(sourceId)}) AS "apiKeys",
+                 (SELECT count(*)::int FROM auth_codes WHERE ${droppedCodesWhere(sourceId)}) AS "authCodes",
+                 (SELECT count(*)::int FROM auth_handoff_codes WHERE ${droppedCodesWhere(sourceId)}) AS "handoffCodes"`,
       ]);
       const blockers = [
         ...(passkeys ? [{ code: 'MERGE_SOURCE_HAS_PASSKEYS', count: passkeys }] : []),

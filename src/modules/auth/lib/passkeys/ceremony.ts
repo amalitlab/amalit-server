@@ -16,14 +16,23 @@ import { verifyAssertionOverChallenge, type AssertionParts, type VerifierCredent
  */
 export type CeremonyPurpose = 'SIGN_IN' | 'STEP_UP_ONLY' | 'REGISTER' | 'REVOKE' | 'SIGN_PROOF' | 'SIGN' | 'GRANT_SIGN_PROOF' | 'GRANT_SIGN' | 'GRANT_SELECTION_SIGN_PROOF' | 'GRANT_SELECTION_SIGN' | 'SECRET_CHANGE_PROOF' | 'SECRET_CHANGE' | 'SECRET_REVEAL' | 'ACT_CONFIRM_PROOF' | 'ACT_CONFIRM';
 
-/** Open a ceremony for the browser identified by `browserNonceHash`. */
+/** A fresh ceremony id: 32 random bytes, base64url. */
+export const newCeremonyId = (): string => randomBytes(32).toString('base64url');
+
+/**
+ * Open a ceremony for the browser identified by `browserNonceHash`. `id` is for a caller whose challenge binds the
+ * ceremony's own id (#7240: the act confirmation's completion), so it must draw the id ({@link newCeremonyId}) before it
+ * builds the challenge; only with a `challengeHash`, never with `challengeIsId`.
+ */
 export async function createCeremony(
   tx: Prisma.TransactionClient,
-  input: { purpose: CeremonyPurpose; browserNonceHash: string; ttlSeconds: number } & ({ challengeHash: string } | { challengeIsId: true }),
+  input: { purpose: CeremonyPurpose; browserNonceHash: string; ttlSeconds: number } & ({ challengeHash: string; id?: string } | { challengeIsId: true }),
 ): Promise<{ id: string }> {
   if (!/^[0-9a-f]{64}$/.test(input.browserNonceHash)) throw new Error('browser nonce hash must be 64 lowercase hex');
   if (!Number.isInteger(input.ttlSeconds) || input.ttlSeconds < 1) throw new Error('ttlSeconds must be a positive integer');
-  const id = randomBytes(32).toString('base64url');
+  const given = 'id' in input ? input.id : undefined;
+  if (given !== undefined && !/^[A-Za-z0-9_-]{43}$/.test(given)) throw new Error('a given ceremony id must be 32 bytes, base64url');
+  const id = given ?? newCeremonyId();
   // challengeIsId: the challenge is the id's own random bytes, so the server stores only its hash.
   const bound = 'challengeIsId' in input && input.challengeIsId ? createHash('sha256').update(Buffer.from(id, 'base64url')).digest('hex')
     : 'challengeHash' in input ? input.challengeHash : undefined;

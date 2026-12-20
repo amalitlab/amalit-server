@@ -23,7 +23,7 @@ import { resolvers, type Context } from '../../../composition/api/graphql/schema
 import { ensureChannelWithRoot } from './channels.js';
 import { appendChatMessage } from './chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../core/lib/nodeCrypto.js';
-import { collectRegisterRows, parseRunRegisterSnapshot, renderDerivedBlocks, resolveRegister } from './resolveRegister.js';
+import { collectRegisterRows, initializeNewRegisterHeads, parseRunRegisterSnapshot, renderDerivedBlocks, resolveRegister } from './resolveRegister.js';
 import { ensureInstallRegisterRows } from './registerInstall.js';
 import { mintAppRun } from '../jobs/appRuns.js';
 import { serveAgentBootPrompt, serveEveryAgent } from '../test/servedBootPrompt.js';
@@ -439,5 +439,124 @@ describe('#6398 new worker channel positions', () => {
     await db.channel.update({ where: { id: later.id }, data: { lastSeq: 30 } });
     await M.createRegisterEntry({}, { input: { ownerRef: app.urn, channelRef: later.id, attendeeRef: worker.id } }, ctx(admin.id));
     expect((await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: later.id } }))?.lastSeenSeq).toBe(21);
+  });
+
+  // ── #6786: pins for the seeding paths (each turns red under the mutation named on the issue) ──────────────────────────────────────
+
+  /** Wait until the cast's `SELECT ... FOR UPDATE` on the channels waits on a lock (each vitest worker has its own database, so the wait is the call's). */
+  async function untilTheSeedWaitsOnTheChannelLock(failed: Promise<unknown>) {
+    for (let i = 0; i < 100; i += 1) {
+      const [{ n }] = await db.$queryRaw<Array<{ n: number }>>`
+        SELECT count(*)::int AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%FROM channels%FOR UPDATE%'`;
+      if (n > 0) return;
+      await Promise.race([new Promise(r => setTimeout(r, 25)), failed]);
+    }
+    throw new Error('the cast never waited on the channel lock');
+  }
+
+  it('P1: a soft-deleted channel gets no read position, at cast and on a new register entry', async () => {
+    const gone = (await ensureChannelWithRoot(db, { memoryId: appMem.id, loc: 'chats:gone', name: 'gone', createdBy: admin.id })).channel;
+    await db.channel.update({ where: { id: gone.id }, data: { lastSeq: 5, deletedAt: new Date() } });
+    const everyone = await db.registerEntry.create({ data: { id: generateId(), appId: app.id, channelId: gone.id } });
+    const cast = await M.castWorker({}, { appRef: app.id, agentRef: agent.id, name: 'Late' }, ctx(admin.id));
+    // The control: the live channel the cast inherits does get its position, so the cast did seed.
+    expect(await db.channelReadState.findFirst({ where: { workerId: cast.id, channelId: channel.id } })).not.toBeNull();
+    expect(await db.channelReadState.findFirst({ where: { workerId: cast.id, channelId: gone.id } })).toBeNull();
+    await db.registerEntry.delete({ where: { id: everyone.id } });
+    // The same call for a live channel with no entry seeds the app's workers (the control), and for the deleted one it seeds none.
+    const live = (await ensureChannelWithRoot(db, { memoryId: appMem.id, loc: 'chats:p1-live', name: 'live', createdBy: admin.id })).channel;
+    await db.channel.update({ where: { id: live.id }, data: { lastSeq: 3 } });
+    const entryFor = (channelId: string) => ({ appId: app.id, organizationId: null, channelId, attendeeWorkerId: null, attendeeAgentId: null });
+    await db.$transaction(tx => initializeNewRegisterHeads(tx, entryFor(live.id)));
+    expect((await db.channelReadState.findFirstOrThrow({ where: { workerId: worker.id, channelId: live.id } })).lastSeenSeq).toBe(3);
+    await db.$transaction(tx => initializeNewRegisterHeads(tx, entryFor(gone.id)));
+    expect(await db.channelReadState.count({ where: { channelId: gone.id } })).toBe(0);
+  });
+
+  // Without the early return the empty channel list reaches `Prisma.join([])`, which throws, so the cast would fail.
+  it('P2: a cast with no inherited channel succeeds and writes no read state', async () => {
+    await db.registerEntry.deleteMany({ where: { appId: app.id } });
+    expect((await collectRegisterRows(db, { workerId: worker.id }))?.rows).toEqual([]);
+    const cast = await M.castWorker({}, { appRef: app.id, agentRef: agent.id, name: 'Bare' }, ctx(admin.id));
+    expect(await db.worker.findUnique({ where: { id: cast.id } })).not.toBeNull();
+    expect(await db.channelReadState.count({ where: { workerId: cast.id } })).toBe(0);
+  });
+
+  it('P3: a post uncommitted when a cast starts: the cast waits for it, and the seeded head includes that message', async () => {
+    const ch = await db.channel.findUniqueOrThrow({ where: { id: channel.id } });
+    let posted!: () => void; let release!: () => void;
+    const isPosted = new Promise<void>(r => { posted = r; });
+    const gate = new Promise<void>(r => { release = r; });
+    // The post's own steps, held before its commit: the message, then the channel's watermark (which locks the channel row).
+    const post = db.$transaction(async tx => {
+      await tx.node.create({ data: {
+        id: generateId(), memoryId: ch.memoryId, loc: `${ch.loc}:messages:001`, name: '001', nodeType: 'chat-message', seq: ch.lastSeq + 1,
+        messageChannelId: ch.id, content: 'in flight', data: { mentions: [] },
+      } });
+      await tx.channel.updateMany({ where: { id: ch.id }, data: { lastSeq: ch.lastSeq + 1, lastMessageAt: new Date() } });
+      posted();
+      await gate;
+    }, { timeout: 30_000 });
+    await Promise.race([isPosted, post]); // a failure before the post is held shows here, not as a hang
+    let castDone = false;
+    const cast = M.castWorker({}, { appRef: app.id, agentRef: agent.id, name: 'Waiter' }, ctx(admin.id)).then((r: { id: string }) => { castDone = true; return r; });
+    try {
+      await untilTheSeedWaitsOnTheChannelLock(cast);
+      expect(castDone).toBe(false);
+    } finally {
+      release();
+      await post;
+    }
+    const made = await cast;
+    expect((await db.channelReadState.findFirstOrThrow({ where: { workerId: made.id, channelId: ch.id } })).lastSeenSeq).toBe(ch.lastSeq + 1);
+  });
+
+  it('P5: the workers the install default seeds are exactly those the register says attend, with another Agent\'s worker in the App', async () => {
+    const otherAgent = await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'other agent', urn: `${org.urn}:other-agent-p5`, visibility: 'ORGANIZATION' } });
+    await db.appAgent.create({ data: { appId: app.id, agentId: otherAgent.id } });
+    const other = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId: otherAgent.id, name: 'Other', slug: 'other-p5' } });
+    await db.registerEntry.deleteMany({ where: { appId: app.id, channelId: channel.id } });
+    await db.channelReadState.deleteMany({ where: { channelId: channel.id } });
+    await db.channel.update({ where: { id: channel.id }, data: { lastSeq: 11 } });
+    await ensureInstallRegisterRows(db, app.id, { agentId: agent.id });
+    // Every worker of the App, so a third one cannot slip past: the seeded set is exactly the set the register says attends.
+    const everyWorker = await db.worker.findMany({ where: { appId: app.id }, select: { id: true } });
+    expect(everyWorker.map(w => w.id).sort()).toEqual([worker.id, other.id].sort());
+    for (const { id: workerId } of everyWorker) {
+      const attends = !!(await collectRegisterRows(db, { workerId }))?.rows.some(row => row.channelId === channel.id);
+      expect(attends, workerId).toBe(workerId === worker.id);
+      const state = await db.channelReadState.findFirst({ where: { workerId, channelId: channel.id } });
+      expect(state?.lastSeenSeq ?? null, workerId).toBe(attends ? 11 : null);
+    }
+  });
+
+  it('P6: the first read after a cast, through the real bind flow, holds only what was posted after the cast', async () => {
+    const ch = await db.channel.findUniqueOrThrow({ where: { id: channel.id } });
+    await say(ch, 'before cast');
+    const cast = await M.castWorker({}, { appRef: app.id, agentRef: agent.id, name: 'Binder' }, ctx(admin.id));
+    await say(ch, 'after cast');
+    const session = await M.startSession({}, { input: { id: generateId(), tool: 'vitest', appRef: app.id, workerRef: cast.id, force: true } }, ctx(admin.id));
+    const own = { ...ctx(admin.id), sessionId: session.id } as Context;
+    const view = await resolveRegister(db, { attendee: { workerId: cast.id }, actor: own });
+    const row = view?.rows.find(r => r.channel.id === ch.id);
+    expect(row?.readState?.lastSeenSeq).toBe(1);
+    const page = await Q.channelMessages({}, { channelRef: ch.id, sinceSeq: row?.readState?.lastSeenSeq ?? 0, limit: 50 }, own);
+    expect(page.items.map((item: { seq: number }) => item.seq)).toEqual([2]);
+  });
+
+  it('P7: a seeded row carries the incarnation of the channel when it was seeded', async () => {
+    const ch = await db.channel.findUniqueOrThrow({ where: { id: channel.id } });
+    // A recreation as the channel code does it (the watermark reset, the incarnation raised); the next post then takes the next number of the chat root.
+    await say(ch, 'old life');
+    await db.channel.update({ where: { id: ch.id }, data: { lastSeq: 0, lastMessageAt: null, incarnation: { increment: 1 } } });
+    expect((await db.channel.findUniqueOrThrow({ where: { id: ch.id } })).incarnation).toBe(2);
+    await say(ch, 'new life');
+    const cast = await M.castWorker({}, { appRef: app.id, agentRef: agent.id, name: 'Reborn' }, ctx(admin.id));
+    const state = await db.channelReadState.findFirstOrThrow({ where: { workerId: cast.id, channelId: ch.id } });
+    const head = (await db.channel.findUniqueOrThrow({ where: { id: ch.id } })).lastSeq;
+    expect(head).toBeGreaterThan(0);
+    expect(state.channelIncarnation).toBe(2); // the column has no default (null), so only the seed's own write can set it
+    expect(state.lastSeenSeq).toBe(head);
   });
 });

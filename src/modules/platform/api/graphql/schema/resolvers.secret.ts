@@ -2,7 +2,7 @@ import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { requireProtectedSecretHolder } from '../../../lib/secrets/protection.js';
 /**
  * General-secret-store GraphQL surface (#677) — the write path backing the
- * v1 CLI (`hadron secret create/ls/rm`) plus the inspectable read surface.
+ * v1 CLI (`amalit secret create/ls/rm`) plus the inspectable read surface.
  * The value is WRITE-ONLY: `valueEncrypted` is a column no field here ever
  * selects or exposes (redaction by construction — same posture as the
  * aiConfig / HA / Resend / MCP registries); `kind` + `metadata` are the
@@ -690,7 +690,7 @@ export const secretQueries = {
   },
 
   /**
-   * Paginated list for ONE owner scope (the `hadron secret ls` surface).
+   * Paginated list for ONE owner scope (the `amalit secret ls` surface).
    * An unresolvable ref or a non-entitled owner yields an EMPTY page — no
    * existence disclosure (cor:api:100:01 posture).
    */

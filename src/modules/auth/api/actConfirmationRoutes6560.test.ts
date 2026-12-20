@@ -58,17 +58,21 @@ class El {
 }
 const texts = (e: El): string[] => [e.textContent, ...e.children.flatMap(texts)].filter(Boolean);
 
-async function page(summary: Record<string, unknown>, done: Record<string, unknown> | { code: string }, opts: { ended?: string; clipboard?: { writeText: (v: string) => Promise<void> } } = {}) {
+async function page(summary: Record<string, unknown>, done: Record<string, unknown> | { code: string }, opts: { ended?: string; proofRefused?: boolean; proofStatus?: number; networkDown?: boolean; clipboard?: { writeText: (v: string) => Promise<void> } } = {}) {
   const base = await host(true, true);
   const script = await (await fetch(`${base}/confirmations/ceremony.js`)).text();
   const els = Object.fromEntries(['status', 'review', 'result', 'start', 'title'].map((id) => [id, new El(id)]));
   els.review.hidden = true; els.result.hidden = true;
   const failed = 'code' in done;
-  const fetchModel = vi.fn(async (url: string) => ({
-    ok: !(url.endsWith('/complete') && failed),
+  const fetchModel = vi.fn(async (url: string) => {
+    if (opts.networkDown && url.endsWith('/proof')) throw new TypeError('Failed to fetch');
+    return {
+    status: url.endsWith('/proof') && opts.proofRefused ? (opts.proofStatus ?? 403) : 200,
+    ok: !(url.endsWith('/complete') && failed) && !(url.endsWith('/proof') && opts.proofRefused),
     json: async () => url.endsWith('/proof/challenge') ? { challenge: 'AA', rpId: 'localhost', ceremonyId: 'proof' }
+      : url.endsWith('/proof') && opts.proofRefused ? { code: 'FORBIDDEN' }
       : url.endsWith('/proof') ? (opts.ended ? { outcome: 'ended', state: opts.ended } : { outcome: 'confirm', summary, challenge: 'AA', rpId: 'localhost', ceremonyId: 'complete' }) : done,
-  }));
+  }; });
   const get = vi.fn(async () => ({ rawId: new ArrayBuffer(1), response: { authenticatorData: new ArrayBuffer(1), clientDataJSON: new ArrayBuffer(1), signature: new ArrayBuffer(1) } }));
   runInNewContext(script, { document: { getElementById: (id: string) => els[id], createElement: (t: string) => new El(t) },
     location: { pathname: '/confirmations/request' }, navigator: { credentials: { get }, ...(opts.clipboard ? { clipboard: opts.clipboard } : {}) }, fetch: fetchModel, Uint8Array, ArrayBuffer, Date, Intl,
@@ -149,5 +153,57 @@ describe('#7225 UX seat: what the page says and where focus goes', () => {
     const { els } = await page(key, { act: 'API_KEY_MINT', rawKey: 'k' }, { ended: 'completed' });
     expect(els.start.hidden).toBe(true);
     expect(els.status.textContent).toMatch(/already confirmed/);
+  });
+});
+
+describe('#7240 the page: an unreadable time, the refusal lines, the notes', () => {
+  const key = { act: 'API_KEY_MINT', note: null, change: 'Create a new API key labelled "laptop"', done: 'The API key labelled "laptop" was created.', details: [], expiresAt: '2030-01-02T03:04:05Z' };
+
+  it('SECOND AT0.14313.1.10 F2: an unparsable windowEndsAt falls back to the generic cooling-off line, never a RangeError', async () => {
+    const { els, approve } = await page(key, { code: 'PASSKEY_COOLING_OFF', windowEndsAt: 'not-a-date' });
+    await approve();
+    expect(els.status.textContent).toBe('This passkey was added recently and is still in its waiting period. Nothing was changed. Approve again once the waiting period ends.');
+  });
+
+  it('UX F5: a refused proof (403) adds "If this is not your request, close this page."', async () => {
+    const { els } = await page(key, { act: 'API_KEY_MINT', rawKey: 'k' }, { proofRefused: true });
+    expect(els.status.textContent).toBe('The request is unavailable, or the passkey proof did not succeed. If this is not your request, close this page.');
+    expect(els.review.hidden).toBe(true);
+  });
+
+  it('#7425: a server error (5xx) keeps the generic line and does not tell the person to close the page', async () => {
+    const { els } = await page(key, { act: 'API_KEY_MINT', rawKey: 'k' }, { proofRefused: true, proofStatus: 503 });
+    expect(els.status.textContent).toBe('The request is unavailable, or the passkey proof did not succeed.');
+    expect(els.start.disabled).toBe(false);
+  });
+
+  it('#7425: a network error keeps the generic line and does not tell the person to close the page', async () => {
+    const { els } = await page(key, { act: 'API_KEY_MINT', rawKey: 'k' }, { networkDown: true });
+    expect(els.status.textContent).toBe('The request is unavailable, or the passkey proof did not succeed.');
+  });
+
+  it('UX F5: the uniform refusal at the completion says "Start again from the link." and leaves the approve button off', async () => {
+    const { els, approve } = await page(key, { code: 'ACT_CONFIRMATION_REFUSED' });
+    await approve();
+    expect(els.status.textContent).toBe('This could not be confirmed. Start again from the link.');
+    expect(els.review.children.find((c) => c.tagName === 'button')!.disabled).toBe(true);
+  });
+
+  it('UX F5: the door\'s own FORBIDDEN keeps its line', async () => {
+    const { els, approve } = await page(key, { code: 'FORBIDDEN' });
+    await approve();
+    expect(els.status.textContent).toBe('You can no longer do this.');
+  });
+
+  it('UX F7, F8: a note is shown before "You asked to"', async () => {
+    const note = 'An OWNER can give the owner role, and demote or remove an owner, as long as one owner remains.';
+    const { els } = await page({ ...key, act: 'OWNER_GRANT', note, change: 'Make @ben an OWNER of Acme (acme)' }, { act: 'OWNER_GRANT' });
+    expect(els.review.children.map((c) => c.tagName)).toEqual(['h2', 'p', 'dl', 'button']);
+    expect(els.review.children[1].textContent).toBe(note);
+  });
+
+  it('UX F7, F8: no note, no paragraph', async () => {
+    const { els } = await page(key, { act: 'API_KEY_MINT', rawKey: 'k' });
+    expect(els.review.children.map((c) => c.tagName)).toEqual(['h2', 'dl', 'button']);
   });
 });

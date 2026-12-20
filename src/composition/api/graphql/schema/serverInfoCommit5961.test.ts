@@ -69,8 +69,17 @@ describe('#5961 GraphQL serverInfo.commit', () => {
     expect(await commitAs({ appId })).toBeNull();
   });
 
-  it('the field is in the schema for everyone, so no capability token gates it', () => {
-    expect(typeDefs).toMatch(/type ServerInfo \{[\s\S]*?\n\s+commit: String\n[\s\S]*?\n  \}/);
+  it('the field is in the schema for everyone, so no capability token gates it', async () => {
+    // #6746 (F1): introspection, not a regex over the SDL text, so the match cannot run on into a later type.
+    const res = await server.executeOperation(
+      { query: '{ __type(name: "ServerInfo") { fields { name type { kind name } } } }' },
+      { contextValue: { db, roles: [] } as unknown as Context },
+    );
+    if (res.body.kind !== 'single') throw new Error('unexpected incremental response');
+    const r = res.body.singleResult as { data?: { __type: { fields: { name: string; type: { kind: string; name: string | null } }[] } | null }; errors?: unknown[] };
+    expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
+    // A nullable String: kind SCALAR at the top level (a non-null field would read NON_NULL with no name).
+    expect(r.data!.__type!.fields.find((f) => f.name === 'commit')?.type).toEqual({ kind: 'SCALAR', name: 'String' });
   });
 });
 

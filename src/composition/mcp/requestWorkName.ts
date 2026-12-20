@@ -1,6 +1,7 @@
 import type { Request } from 'express';
 import { callerKind } from '../../modules/auth/lib/callerKind.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
+import { log } from '../../shared/lib/log/index.js';
 import { addRefusedChild, noteCaller, rootWorkScope, type WorkScope } from '../../shared/lib/telemetry/workScope.js';
 
 /**
@@ -101,26 +102,38 @@ export function noteToolCallReached(id: unknown): void {
   ids.add(key);
 }
 
-const OBSERVED = Symbol('hadron.observedTransportSends');
+/**
+ * #7324: say at debug that an observation was lost, so a swallowed path can be seen. The line carries the step's name
+ * and nothing else: never a request argument, and never the error's message, either of which could hold a search
+ * pattern (hrn:node:hadronmemory.com:specs:cor:api:090:01).
+ */
+function noteSwallowed(step: 'observe_send' | 'refused_lines' | 'name' | 'outcome'): void {
+  try {
+    log.debug({ event: 'request_line.swallowed_error', step });
+  } catch { /* a failing logger loses the line only */ }
+}
+
+/** The transports already wrapped. Kept here so nothing is written onto the SDK's object but its `send`. */
+const observedTransports = new WeakSet<object>();
 
 /**
- * #7097, #7162: report every message a transport sends to `observe`, before the message goes out. Wrapping the same
- * transport again does nothing, so a message is never reported twice. An observer that throws loses the observation
- * only: the answer goes out whatever happens in it. The wrapper is a plain async function, so the caller's async
- * context (the request's work scope) is the one `observe` runs in, on a sessionful stream as on a sessionless call.
+ * #7097, #7162: report every message a transport sends to `observe`, before the message goes out. The dedupe is per
+ * transport, not per observer: wrapping the same transport again does nothing, even with a different observer, so a
+ * message is never reported twice. An observer that throws loses the observation only: the answer goes out whatever
+ * happens in it. The wrapper is a plain async function, so the caller's async context (the request's work scope) is
+ * the one `observe` runs in, on a sessionful stream as on a sessionless call.
  */
 export function observeTransportSends(
   transport: { send: (message: unknown, options?: unknown) => Promise<void> },
   observe: (message: unknown) => void,
 ): void {
-  const marked = transport as typeof transport & { [OBSERVED]?: true };
-  if (marked[OBSERVED]) return;
-  marked[OBSERVED] = true;
+  if (observedTransports.has(transport)) return;
   const send = transport.send.bind(transport);
   transport.send = async (message, options) => {
-    try { observe(message); } catch { /* the line only: the answer goes out whatever happens here */ }
+    try { observe(message); } catch { noteSwallowed('observe_send'); }
     return send(message, options);
   };
+  observedTransports.add(transport);
 }
 
 /**
@@ -129,16 +142,20 @@ export function observeTransportSends(
  * that called no tool is named by {@link mcpRequestWorkName} and takes the first error it was answered with.
  *
  * A refused method that rides in a batch beside a tool call writes no line of its own: only a refused `tools/call`
- * is a unit of work with a line, and the batch's lines are its tool calls'. Each of the three steps runs on its own
- * (#7162), so one that fails leaves the others to run: a request is never left unnamed, or `ok`, because the refused
- * lines could not be built.
+ * is a unit of work with a line, and the batch's lines are its tool calls'.
+ *
+ * Each of the three steps runs on its own (#7162), so one that fails leaves the others to run, and a failure is noted
+ * at debug. What a failed step leaves: the refused lines it had not yet added are missing, and if it had added one, the
+ * outcome step leaves the request's own outcome alone (the lines are then the children's). A failed naming step leaves
+ * the request's name unset, which a line with no named child reports as `unresolved`.
  */
 export function finishMcpRequestWork(req: Request, scope: WorkScope): void {
   const errors = answeredErrors.get(scope);
-  const step = (run: () => void) => {
-    try { run(); } catch { /* an observation: the step is lost, the next one still runs */ }
+  const step = (name: Parameters<typeof noteSwallowed>[0], run: () => void) => {
+    // An observation: the step is lost, the next one still runs.
+    try { run(); } catch { noteSwallowed(name); }
   };
-  step(() => {
+  step('refused_lines', () => {
     if (!errors || req.method !== 'POST') return;
     const reached = reachedCalls.get(scope);
     const messages: unknown[] = Array.isArray(req.body) ? req.body : [req.body];
@@ -150,10 +167,10 @@ export function finishMcpRequestWork(req: Request, scope: WorkScope): void {
       if (outcome) addRefusedChild(scope, 'tools/call (refused)', 'tools/call', outcome);
     }
   });
-  step(() => {
+  step('name', () => {
     if (scope.name === null) scope.name = mcpRequestWorkName(req);
   });
-  step(() => {
+  step('outcome', () => {
     if (scope.children.length === 0 && errors && errors.size > 0 && (scope.outcome === null || scope.outcome === 'ok')) {
       scope.outcome = errors.values().next().value!;
     }

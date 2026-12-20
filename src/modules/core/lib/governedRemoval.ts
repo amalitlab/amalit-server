@@ -152,7 +152,7 @@ export function governedRemovalError(
           return `${k.doors.update}${mcp} for ${k.kind === 'task' ? 'a runnable node' : `a ${k.kind}`}`;
         })
         .join('; ');
-  const cli = surface === 'graphql' ? " From the CLI, `hadron node update` routes to the kind's door by itself." : '';
+  const cli = surface === 'graphql' ? " From the CLI, `amalit node update` routes to the kind's door by itself." : '';
   const how = multi
     ? route
     : `To remove it, clear its governed marker through the kind's update door first (${route}), then ${act === 'overwrite' ? 'move over it' : 'delete it'} as an ordinary node.${cli}`;
