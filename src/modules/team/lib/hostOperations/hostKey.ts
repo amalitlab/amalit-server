@@ -92,7 +92,13 @@ export class HostKeyMcpCheckFailedError extends Error {
  * message, `meta`, stack, `name`, any other property or the error itself (a Prisma error can carry query metadata).
  */
 function hostKeyErrorDiagnostic(thrown: unknown): string[] {
-  const code = thrown instanceof Prisma.PrismaClientKnownRequestError && /^P\d{4}$/.test(thrown.code) ? [thrown.code] : [];
+  // `instanceof` reads the prototype, which a hostile value (a revoked Proxy) makes throw: a log line must never turn a refusal or a record into a throw (#7002).
+  let code: string[] = [];
+  try {
+    code = thrown instanceof Prisma.PrismaClientKnownRequestError && /^P\d{4}$/.test(thrown.code) ? [thrown.code] : [];
+  } catch {
+    code = [];
+  }
   return [diagnosticErrorClass(thrown), ...code];
 }
 

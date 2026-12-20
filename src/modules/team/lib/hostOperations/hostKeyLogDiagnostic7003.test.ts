@@ -21,7 +21,7 @@ const text = (spy: ReturnType<typeof logged>) => spy.mock.calls.map((args) => ar
 afterEach(() => vi.restoreAllMocks());
 
 describe('#7003 host-key log lines carry no error detail', () => {
-  it('the MCP host-key check (line 100): refuses as before, logs the class only', async () => {
+  it('the MCP host-key check: refuses as before, logs the class only', async () => {
     const spy = logged();
     await expect(refuseHostKeyOnMcp(failingDb(markedError()), key)).rejects.toBeInstanceOf(HostKeyMcpCheckFailedError);
     const out = text(spy);
@@ -38,7 +38,7 @@ describe('#7003 host-key log lines carry no error detail', () => {
     expect(out).toContain('the call is refused: PrismaClientKnownRequestError P2002');
   });
 
-  it('recording a use (line 207): never throws, logs the action and the class only', async () => {
+  it('recording a use : never throws, logs the action and the class only', async () => {
     const spy = logged();
     await expect(recordHostKeyUseApart(failingDb(markedError()), key, 'read')).resolves.toBeUndefined();
     const out = text(spy);
@@ -62,5 +62,19 @@ describe('#7003 host-key log lines carry no error detail', () => {
     const odd = new Prisma.PrismaClientKnownRequestError('x', { code: `P2002 ${MARKER}`, clientVersion: 'x' });
     await recordHostKeyUseApart(failingDb(odd), key, 'read');
     expect(text(spy)).not.toContain(MARKER);
+  });
+
+  it('a revoked Proxy thrown by the lookup (instanceof on it throws, #7002): the check still refuses with the typed error, the record still resolves, the log names NonError', async () => {
+    const spy = logged();
+    const revoked = () => {
+      const { proxy, revoke } = Proxy.revocable({}, {});
+      revoke();
+      return proxy;
+    };
+    await expect(refuseHostKeyOnMcp(failingDb(revoked()), key)).rejects.toBeInstanceOf(HostKeyMcpCheckFailedError);
+    await expect(recordHostKeyUseApart(failingDb(revoked()), key, 'read')).resolves.toBeUndefined();
+    const out = text(spy);
+    expect(out).toContain('the call is refused: NonError');
+    expect(out).toContain('recording a use failed: read NonError');
   });
 });
