@@ -697,3 +697,27 @@ describe('#3951 cor:dmo:050:09: the mark is set on an item the caller could crea
     expect(await markOf(group.id)).toBe(false);
   });
 });
+
+describe('#3951 blind delta F4 on #7373: a hit from an encrypted memory whose key is not cached never reaches the provider', () => {
+  it('the turn fails SESSION_EXPIRED before any write or model call, as the history path does; an unencrypted marked memory still answers', async () => {
+    fakeTurn();
+    const kb = await orgKnowledge(org.id, 'sealed-kb');
+    await M.addMemoryToAgent({}, { agentRef: agent.id, memoryRef: kb.id, role: 'read', retrieval: true }, ctxFor(admin.id));
+    await addNode(kb.id, 'sealed', 'manatee stored as if sealed');
+    const chatId = await startChat(alice.id);
+    const home = await homeOf(chatId);
+    expect((await turn(alice.id, chatId, 'manatee', 'k-e0')).state).toBe('APPLIED');
+    expect(context()).toContain('manatee stored as if sealed');
+
+    // Flag it encrypted with no key in the session cache: decryptNodesBatch then hands the stored bytes back unchanged.
+    await db.memory.update({ where: { id: kb.id }, data: { isEncrypted: true } });
+    const calls = turnCalls.length;
+    const messagesBefore = await db.node.count({ where: { memoryId: home.memoryId, loc: { startsWith: `${home.rootLoc}:messages:` } } });
+    const r = await refusal(() => turn(alice.id, chatId, 'manatee', 'k-e1'));
+    expect(r?.code).toBe('SESSION_EXPIRED');
+    expect(turnCalls).toHaveLength(calls);
+    expect(await db.node.count({ where: { memoryId: home.memoryId, loc: { startsWith: `${home.rootLoc}:messages:` } } })).toBe(messagesBefore);
+    // A query that hits nothing in it runs as before.
+    expect((await turn(alice.id, chatId, 'nothing-matches-qqq', 'k-e2')).state).toBe('APPLIED');
+  });
+});
