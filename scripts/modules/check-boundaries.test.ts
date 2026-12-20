@@ -519,11 +519,53 @@ describe('#6866 the check counts table access across modules', () => {
     expect(of('db.node.findManyish(); db.widget.findMany(); const m = db.node; node.findMany(); db.node.findMany;')).toEqual({ reads: [], writes: [], rawSql: false });
   });
 
+  it('reads a client call whose model access has a non-null assertion or parentheses around it, and not a model named by a string', () => {
+    const of = (text: string) => tableAccessOf(text, 'x.ts', CLIENT_NAMES);
+    expect(of('db.node!.update({}); (db.user).create({}); (db.app!).findMany({}); ((db.agentTask)!).deleteMany({});')).toEqual({
+      reads: ['App'],
+      writes: ['AgentTask', 'Node', 'User'],
+      rawSql: false,
+    });
+    expect(of("db['node'].update({}); db['user']!.create({});")).toEqual({ reads: [], writes: [], rawSql: false });
+  });
+
+  it('refuses a model listed twice in the owners list, as it refuses a missing row', () => {
+    const twice = fixture({ ...TABLE_TREE, 'scripts/modules/table-owners.tsv': `${OWNERS}Node\tnodes\tplatform\tlisted\t\n` });
+    try {
+      expect(() => countTree(twice)).toThrow(/Node.*more than one row in scripts\/modules\/table-owners\.tsv/s);
+    } finally {
+      rmSync(twice, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a tree with no schema while it still has an owners list or a stored table row, and --lower deletes nothing', () => {
+    const { 'prisma/schema.prisma': _schema, ...noSchema } = TABLE_TREE;
+    const withOwners = fixture({ ...noSchema, 'scripts/modules/boundary-baseline.tsv': 'kind\tfile\tcount\n' });
+    const { 'scripts/modules/table-owners.tsv': _owners, ...noOwners } = noSchema;
+    const withRows = fixture(noOwners);
+    try {
+      const a = run(withOwners);
+      expect(a.status).toBe(2);
+      expect(a.stderr).toContain('prisma/schema.prisma');
+      // no owners list, but a stored table row: --lower must not delete it
+      mkdirSync(join(withRows, 'scripts/modules'), { recursive: true });
+      const stored = 'kind\tfile\tcount\ntable-write\tsrc/modules/platform/lib/writesCore.ts\t1\n';
+      writeFileSync(join(withRows, 'scripts/modules/boundary-baseline.tsv'), stored);
+      const b = run(withRows, '--lower');
+      expect(b.status).toBe(2);
+      expect(b.stderr).toContain('prisma/schema.prisma');
+      expect(readFileSync(join(withRows, 'scripts/modules/boundary-baseline.tsv'), 'utf8')).toBe(stored);
+    } finally {
+      for (const root of [withOwners, withRows]) rmSync(root, { recursive: true, force: true });
+    }
+  }, SPAWNS_TIMEOUT_MS);
+
   it('does not parse raw SQL: it says how many source files call it, and counts none of it', () => {
     const of = (text: string) => tableAccessOf(text, 'x.ts', CLIENT_NAMES);
     expect(of('db.$queryRaw`SELECT 1 FROM nodes`').rawSql).toBe(true);
     expect(of("tx.$executeRawUnsafe('DELETE FROM nodes')").rawSql).toBe(true);
     expect(of('db.$queryRawUnsafe(sql); db.$executeRaw`UPDATE nodes SET x = 1`;')).toEqual({ reads: [], writes: [], rawSql: true });
+    expect(of('db.$queryRawTyped(sqlFile)').rawSql).toBe(true);
     expect(of("// db.$queryRaw`x`\nconst s = 'db.$executeRaw';").rawSql).toBe(false);
     const root = fixture({
       ...TABLE_TREE,
@@ -539,7 +581,8 @@ describe('#6866 the check counts table access across modules', () => {
       const r = run(root);
       expect(r.stdout).toContain('Totals: import 0, test-import 0, test-mock 0.');
       expect(r.stdout).toContain('Table access: table-read-up 1, table-write 1. Raw SQL ($queryRaw, $executeRaw and their Unsafe forms) is not parsed and not counted: 2 source files call it.');
-      expect(JSON.parse(run(root, '--json').stdout)).toMatchObject({ ok: true, totals: { import: 0, 'table-read-up': 1, 'table-write': 1 }, rawSqlFiles: 2 });
+      expect(JSON.parse(run(root, '--json').stdout)).toMatchObject({ ok: true, totals: { import: 0, 'table-read-up': 1, 'table-write': 1 }, rawSqlFileCount: 2 });
+      expect(JSON.parse(run(root, '--json').stdout)).not.toHaveProperty('rawSqlFiles');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
