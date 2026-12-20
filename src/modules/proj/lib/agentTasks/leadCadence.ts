@@ -52,13 +52,12 @@
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
-import { loadPendingReasons } from '../../../team/lib/tickers/checkPending.js';
-import { darkAlarmChain, EXEMPT_PENDING } from '../../../team/lib/agentTasks/darkWorker.js';
+import { darkAlarmChain } from './alarmChain.js';
+import { projNeeds } from '../../needs.js';
 import { LEAD_CADENCE_EVENT_TYPE } from '../../../platform/lib/agentTasks/events.js';
 import { leadWorkerIds } from './leads.js';
 import { loadWorkerWorkStates, matchingTeamPool } from './matcher.js';
 import { isSerializationFailure } from './stall.js';
-import { coveringSignals } from '../../../team/lib/stopSignals/state.js';
 import { createAlarmSchedule } from '../../../platform/lib/agentTasks/teamLogStore.js';
 
 export { LEAD_CADENCE_EVENT_TYPE, LEAD_CADENCE_EVENT_TYPES } from '../../../platform/lib/agentTasks/events.js';
@@ -140,8 +139,9 @@ async function decide(db: PrismaClient, appId: string, workerId: string, now: Da
   const first = (await firstSessionStarts(db, [workerId])).get(workerId);
   // The pending reason is read directly, not through the check status: NO_SESSION would hide it, and a lead with no live
   // session is NOT exempt (cor:agt:050:31 r3), but a paused one without a session still is.
+  const { loadPendingReasons, exemptPending, coveringSignals } = await projNeeds.use('stoppedAndHeld')();
   const reason = (await loadPendingReasons(db, appId, [workerId], now)).get(workerId);
-  if (reason && EXEMPT_PENDING.has(reason)) return null;
+  if (reason && exemptPending.has(reason)) return null;
   const clock = Math.max(last?.getTime() ?? -Infinity, first?.getTime() ?? -Infinity, observed.get(workerId)?.getTime() ?? -Infinity);
   if (now.getTime() - clock < LEAD_CADENCE_WINDOW_MINUTES * 60_000) return null;
   const pool = await matchingTeamPool(db, appId, workerId);
