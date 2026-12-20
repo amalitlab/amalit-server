@@ -71,6 +71,11 @@ beforeAll(async () => {
   const app = await db.app.create({ data: { id: generateId(), name: 'a7109', urn: 'o7109:a7109', organizationId: org.id } });
   rawKey = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
   await db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: hashAppKey(rawKey), keyPreview: rawKey.slice(-4) } });
+  const own = await db.memory.create({
+    data: { id: generateId(), name: 'own', urn: 'o7109:own', class: 'app', appId: app.id, organizationId: org.id },
+  });
+  const ownChannel = await M.createChannel(null, { input: { memoryRef: own.id, loc: 'chats:team', name: 'Team' } }, userCtx('admin'));
+  ids.ownChannel = ownChannel.id;
 });
 
 afterAll(async () => {
@@ -84,6 +89,11 @@ describe('#7109 a channel read answers as before', () => {
     expect(await read(userCtx('member'), 'heldChannel')).toBe(ids.heldChannel);
     expect(await read(userCtx('admin'), 'heldChannel')).toBe(ids.heldChannel);
     expect(await read(userCtx('outsider'), 'heldChannel')).toBeNull();
+  });
+
+  // The control for the refusals below: the key is live and reads what its App holds.
+  it('a pure App key reads a Channel held in its own App memory', async () => {
+    expect(await read(await keyCtx(), 'ownChannel')).toBe(ids.ownChannel);
   });
 
   it('a pure App key stays refused a Channel held in a PUBLIC knowledge memory (cor:acl:010:01 allows it: its own slice)', async () => {

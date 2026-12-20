@@ -3,6 +3,9 @@
 # seed: 20 workers, then 40 for the per-worker rows; 300 chat messages; 200 tasks; a small and a large node).
 # Checked by `pnpm test:dbops` (workflow db-ops-budget.yml). A count may only fall, like scripts/modules/boundary-baseline.tsv:
 # a rise that is right is a hand edit with its reason in the pull request; a fall is kept with `pnpm dbops:lower`.
+# hadron-server#7109: 12 platform-admin rows fell (node get, chat read). The admin's one-memory check passes its id to the
+#   working-memory rule, which then skips its second query when no worker has that memory. Member rows are unchanged:
+#   their one-memory check does not ask that rule with an id.
 # per_worker: operations per added worker (measured from 20 to 40 workers); `-` means the count does not grow with them.
 # member-session vs member (hadron-server#7318, traced per operation): every member-session row carries the session
 # binding (bindPresentedSession, about 3). What else the worker-session rows read, and why it stays:

@@ -1540,6 +1540,9 @@ async function liveSharesWithCaller(ctx: Context, scope: { id?: ReturnType<typeo
  * To ask about memories you already name, use {@link accessibleMemoryIdsAmong}: it answers the same rule without
  * building the whole set.
  *
+ * With `onlyMemoryId` (the point form) a caller with no user is also admitted that memory when it is PUBLIC knowledge;
+ * the full form admits one only when named in `publicTargetIds`.
+ *
  * - Clients: memories from agent subscriptions only
  * - Users: memories from org memberships + cross-org subscriptions + public memories
  * - Unauthenticated: public memories only
@@ -1573,7 +1576,9 @@ export async function getAccessibleMemoryIds(
  * here (the full form admits one only when named in `publicTargetIds`, the point form admits the named id;
  * hrn:node:hadronmemory.com:specs:cor:acl:010:01 allows that read, and admitting it here would be a change of its own).
  * No caller has an "all" arm, a platform admin included (hrn:node:hadronmemory.com:specs:cor:acl:120:01).
- * The caller's App reach is still built whole, as for every other form; it is memoized per request.
+ * Two things are still built whole and then narrowed: the App reach (memoized per request) and a bound session's ids.
+ * The number of ids is not bounded here: each goes into the branch lookups' `IN` lists, so a caller that asks about
+ * many must chunk them.
  */
 export async function accessibleMemoryIdsAmong(ctx: Context, memoryIds: Iterable<string>): Promise<Set<string>> {
   const asked = [...new Set(memoryIds)].filter(Boolean);
