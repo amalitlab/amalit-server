@@ -105,6 +105,40 @@ describe('#6948 node writes that carry their links', () => {
   });
 });
 
+describe('#6948 MCP hadron_create_node with edges (blind seat AT0.15728.1.18)', () => {
+  // A new node has no incoming link, so a create can only make a reverse pair when it resurrects a soft-deleted node
+  // whose incoming links survived the soft delete.
+  const CREATE = (edges: unknown[]) => ({ urn: nodeUrnOf('n:x'), name: 'x', nodeType: 'info', edges });
+  const toA = () => [{ targetUrn: nodeUrnOf('n:a'), name: 'contrasts-with' }];
+
+  it('a resurrecting create that makes a reverse link warns once after its receipt; a refused re-create warns nothing', async () => {
+    const xId = await node('n:x');
+    const back = await link(aId, xId, 'contrasts-with');
+    await M.deleteNode({}, { nodeRef: xId }, await ownerCtx());
+    const client = mcp();
+    const out = await client.callToolText('hadron_create_node', CREATE(toA()));
+    expect(out).toMatch(/^Node saved: /);
+    expect(out.indexOf('Warning [edge.create.reverse-exists]')).toBeGreaterThan(out.indexOf('Node saved: '));
+    expect(out).toContain(edgeUrnOf(back.loc));
+    expect(mcpWarnings(out)).toBe(1);
+
+    const refused = await client.callToolText('hadron_create_node', CREATE(toA()));
+    expect(refused).not.toMatch(/^Node saved: /);
+    expect(mcpWarnings(refused)).toBe(0);
+  });
+
+  it('a resurrecting create whose link survived the soft delete did not make it new, so it does not warn', async () => {
+    const xId = await node('n:x');
+    await link(aId, xId, 'contrasts-with');
+    await link(xId, aId, 'contrasts-with');
+    await M.deleteNode({}, { nodeRef: xId }, await ownerCtx());
+    const out = await mcp().callToolText('hadron_create_node', CREATE(toA()));
+    expect(out).toMatch(/^Node saved: /);
+    expect(mcpWarnings(out)).toBe(0);
+    expect(await db.edge.count({ where: { sourceId: xId, targetId: aId, deletedAt: null } })).toBe(1);
+  });
+});
+
 describe('#6948 renaming a link', () => {
   it('3 GraphQL updateEdge warns when the name changes to a reverse twin, not on the same name or a description', async () => {
     const first = await link(aId, bId, 'contrasts-with');
