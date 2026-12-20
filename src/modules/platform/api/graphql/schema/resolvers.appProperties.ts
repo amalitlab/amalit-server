@@ -20,7 +20,7 @@ import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { requireAppRead, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
-import { actorManagesApp, recordInstructedManagerAct, resolveParticipatedApp, taskError, withInstruction } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
+import { actorManagesApp, recordInstructedManagerAct, resolveParticipatedApp, taskError, withInstruction } from './appAccessGate.js';
 import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { writeInApp } from '../../../../team/api/graphql/schema/resolvers.ticker.js';
 import { appendAppPropertiesChangedEvent, eventActor } from '../../../lib/agentTasks/events.js';

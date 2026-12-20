@@ -9,11 +9,13 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
-import { ALLOWED, FOLDERS, OWNER_BASES, READ_METHODS, WRITE_METHODS, buildReport, folderOf, importsOf, isTest, modelsOf, renderMarkdown, resolveImport, tableAccessScanner, withoutCommentLines } from './report-boundaries.mjs';
+import { countTree, tiesOf } from './check-boundaries.mjs';
+import { ALLOWED, FOLDERS, HELPER_DIR_RE, OWNER_BASES, READ_METHODS, WRITE_METHODS, buildReport, folderOf, importsOf, isTest, modelsOf, renderMarkdown, resolveImport, tableAccessScanner, walk, withoutCommentLines } from './report-boundaries.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, '..', '..');
 const SCRIPT = join(HERE, 'report-boundaries.mjs');
+const SPAWNS_TIMEOUT_MS = 30_000;
 
 function fixture(files: Record<string, string>): string {
   const root = mkdtempSync(join(tmpdir(), 'boundaries-'));
@@ -235,6 +237,34 @@ describe('#6153 module boundary report', () => {
     expect(differing).toEqual([]);
     expect(statements).toBeGreaterThan(5000);
   }, 120_000);
+});
+
+describe('#6962 the text scanner reads test files and test helpers as the check does', () => {
+  // The files a test or a helper imports are compared as resolved files, which is what the counts are made of. Three files
+  // differ today, each for a known reason; a new difference fails, and so does one that goes away (update the list).
+  const KNOWN = [
+    // the text of an import statement inside a string, which the line scanner counts and the parser does not
+    'src/composition/test/startServerFixture.guard3066.test.ts',
+    'src/modules/platform/lib/auth/instructedActImportGraph3332.test.ts',
+    // an import list the line scanner does not read, which the parser does
+    'src/modules/platform/controller/operations/testAiServiceConfig.test.ts',
+  ];
+  it('resolves the same imports as the check\'s parser in every test file and test helper of this repository, but for the named files', () => {
+    const all: string[] = [];
+    walk(REPO_ROOT, 'src', all);
+    const files = all.filter((f) => f.endsWith('.ts') && !f.endsWith('.d.ts') && (isTest(f) || HELPER_DIR_RE.test(f)));
+    expect(files.length).toBeGreaterThan(1500);
+    const set = new Set(all);
+    const resolved = (path: string, specs: string[]): string => [...new Set(specs.map((s) => resolveImport(path, s, set)).filter(Boolean))].sort().join(',');
+    const differing: string[] = [];
+    for (const path of files) {
+      const text = readFileSync(join(REPO_ROOT, path), 'utf8');
+      const mine = resolved(path, (importsOf(text) as Array<{ spec: string }>).map((i) => i.spec));
+      const theirs = resolved(path, (tiesOf(text, path) as { imports: string[] }).imports);
+      if (mine !== theirs) differing.push(path);
+    }
+    expect(differing.sort()).toEqual([...KNOWN].sort());
+  }, 180_000);
 });
 
 const SCHEMA = `
@@ -503,6 +533,8 @@ describe('#6867 module boundary report: tests that import the composition', () =
     'src/modules/auth/lib/user.test.ts': "import type { server } from '../../../composition/server.js';\nexport type T = typeof server;\n",
     'src/modules/platform/lib/app.test.ts': "import { start } from '../../../composition/test/startServerFixture.js';\nexport const t = start;\n",
     'src/shared/lib/id.test.ts': "import { id } from './id.js';\nexport const t = id;\n",
+    // a mock written as vi.mock(import('…')) is a mock for the check and not an import: this core test has no count
+    'src/modules/core/lib/mocked.test.ts': "import { vi } from 'vitest';\nvi.mock(import('../../../composition/server.js'));\nexport const t = 1;\n",
   };
 
   it('counts, per folder, the test files that import a source file of the composition, themselves or through a test helper', () => {
@@ -511,10 +543,10 @@ describe('#6867 module boundary report: tests that import the composition', () =
       const r = buildReport(root);
       expect(r.testComposition).toEqual({
         total: 5,
-        held: ['auth', 'core'],
+        heldFolders: ['auth', 'core'],
         perFolder: { shared: 0, auth: 1, core: 3, specs: 0, platform: 1, proj: 0, team: 0, chatbot: 0, analytics: 0, fed: 0, billing: 0, 'tools/gh': 0 },
       });
-      expect(r.perFolder.core.tests).toBe(5);
+      expect(r.perFolder.core.tests).toBe(6);
       expect(r.perFolder.composition.tests).toBe(1);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -526,19 +558,40 @@ describe('#6867 module boundary report: tests that import the composition', () =
     try {
       const text = renderMarkdown(buildReport(root));
       expect(text).toContain('### Tests that import the composition');
-      expect(text).toContain('**5 of the 8 test files outside `src/composition` import a source file of it**');
+      expect(text).toContain('**5 of the 9 test files outside `src/composition` import a source file of it**');
+      expect(text).toContain('import the composition (a type-only import counts)');
+      expect(text).not.toContain('cannot run without the whole server');
       expect(text).toContain('The boundary check holds the number of `auth` and `core` per file');
       expect(text).toContain(
-        '| Folder | Test files | Import the composition | Held by the check |\n|---|---|---|---|\n| `shared` | 1 | 0 | no |\n| `auth` | 1 | 1 | yes |\n| `core` | 5 | 3 | yes |\n| `specs` | 0 | 0 | no |\n| `platform` | 1 | 1 | no |\n',
+        '| Folder | Test files | Import the composition | Held by the check |\n|---|---|---|---|\n| `shared` | 1 | 0 | no |\n| `auth` | 1 | 1 | yes |\n| `core` | 6 | 3 | yes |\n| `specs` | 0 | 0 | no |\n| `platform` | 1 | 1 | no |\n',
       );
-      expect(text).toContain('| **Total** | 8 | 5 | |');
+      expect(text).toContain('| **Total** | 9 | 5 | |');
       expect(text).not.toMatch(/\| `composition` \| 1 \| \d+ \|/);
-      const json = JSON.parse(spawnSync('node', [SCRIPT, '--root', root, '--json'], { encoding: 'utf8' }).stdout);
+      const run = spawnSync('node', [SCRIPT, '--root', root, '--json'], { encoding: 'utf8', timeout: SPAWNS_TIMEOUT_MS });
+      expect(run.status).toBe(0);
+      const json = JSON.parse(run.stdout);
       expect(json.testComposition.total).toBe(5);
-      expect(json.testComposition.held).toEqual(['auth', 'core']);
+      expect(json.testComposition.heldFolders).toEqual(['auth', 'core']);
+      expect(json.testComposition).not.toHaveProperty('held');
       expect(json.testComposition.perFolder.platform).toBe(1);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  }, SPAWNS_TIMEOUT_MS);
+
+  it('reads a vi.mock(import(…)) as the check does: a mock, not an import', () => {
+    expect(importsOf("vi.mock(import('./a.js'));\nvi.doMock( import('./b.js') );\nconst c = await import('./c.js');")).toEqual([{ spec: './c.js', typeOnly: false }]);
+    // a wrapped call too, and an import on the next line that is not an argument of the mock
+    expect(importsOf("vi.mock(\n  import('./a.js'),\n);\nvi.mock('./z.js');\nconst d = await import('./d.js');")).toEqual([{ spec: './d.js', typeOnly: false }]);
   });
+
+  it('the report counts the same test files per folder as the check on this repository', () => {
+    const report = buildReport(REPO_ROOT).testComposition.perFolder as Record<string, number>;
+    const { held, reported } = countTree(REPO_ROOT).testComposition as { held: Record<string, number>; reported: Record<string, number> };
+    const checked = { ...held, ...reported };
+    const fromReport = Object.fromEntries(Object.entries(report).filter(([, n]) => n > 0));
+    const fromCheck = Object.fromEntries(Object.entries(checked).filter(([, n]) => n > 0));
+    expect(fromReport).toEqual(fromCheck);
+    expect(Object.keys(fromReport).length).toBeGreaterThan(0);
+  }, 120_000);
 });
