@@ -123,6 +123,44 @@ describe('#7128 a call through a slot is followed to what fills it', () => {
     expect(r.unresolved.join(' ')).toContain('1 filler of the slot not followed');
   });
 
+  it('a provider name that is a constant, not a literal, still fills the slot (the appRowActs shape)', () => {
+    const r = rootOf(
+      {
+        'src/modules/auth/caller.ts': `${CALLER_HEAD}export const caller = () => db.$transaction(async (tx: any) => { await authNeeds.use('afterUser')(tx); });\n`,
+        'src/modules/core/writer.ts': writeNode,
+        'src/composition/hooks.ts':
+          "import { authNeeds } from '../modules/auth/needs';\nimport { writeNode } from '../modules/core/writer';\nconst PROVIDER = 'core+platform';\nexport function fill() { authNeeds.provide('afterUser', PROVIDER, writeNode); }\n",
+      },
+      'caller',
+    );
+    expect(r.writes).toEqual(['Node']);
+  });
+
+  it('a filler that calls a member of a lazily imported module: `(await events()).append(tx)` is followed', () => {
+    const r = rootOf(
+      {
+        'src/modules/auth/caller.ts': `${CALLER_HEAD}export const caller = () => db.$transaction(async (tx: any) => { await authNeeds.use('rec')(tx); });\n`,
+        'src/modules/core/record.ts': "const events = () => import('./events');\nexport const record = async (tx: any) => (await events()).append(tx);\n",
+        'src/modules/core/events.ts': 'export const append = async (tx: any) => { await tx.app.create({ data: {} }); };\n',
+        'src/composition/hooks.ts': "import { authNeeds } from '../modules/auth/needs';\nimport { record } from '../modules/core/record';\nexport function fill() { authNeeds.provide('rec', 'core', record); }\n",
+      },
+      'caller',
+    );
+    expect(r.writes).toEqual(['App']);
+    expect(r.unresolved).toEqual([]);
+  });
+
+  it('a callback a filler calls with the client is not followed: named, not counted (a stated limit)', () => {
+    const r = rootOf(
+      {
+        'src/modules/auth/caller.ts': `${CALLER_HEAD}export const caller = () => db.$transaction(async (tx: any) => { await authNeeds.use('run')(tx, async (t: any) => { await t.node.create({ data: {} }); }); });\n`,
+        'src/composition/hooks.ts': "import { authNeeds } from '../modules/auth/needs';\nconst filler = async (tx: any, run: any) => { await run(tx); };\nexport function fill() { authNeeds.provide('run', 'core', filler); }\n",
+      },
+      'caller',
+    );
+    expect(r.unresolved.join(' ')).toContain('callback #1 of filler');
+  });
+
   it('a slot nobody fills in the source stays a call that could not be followed, counted and named', () => {
     const r = rootOf(
       {

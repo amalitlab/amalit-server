@@ -24,7 +24,7 @@
 //     `<register>.use('<slot>')(…)` into the function that fills it; a member of the record `<register>.use('<slot>')()`
 //     answers with (also through a local function that reads the slot) into that member of the filler's record; a
 //     function taken from `<register>.each('<slot>')` by a `for … of` into every filler. The fillers are the
-//     `<register>.provide('<slot>', '<provider>', <function>)` calls under `src/`; a slot with none the script can
+//     `<register>.provide('<slot>', <provider>, <function>)` calls under `src/`; a slot with none the script can
 //     resolve stays a call that could not be followed.
 // One root per place in the source: two paths that reach the same call site are merged. Each written model keeps the
 // first call chain that reached it (`why`), so a number can be checked against the source.
@@ -239,6 +239,17 @@ export function buildTransactionInventory(root) {
       const target = dynamicImportFile(info.path, expr.expression);
       if (target) return exported(target, expr.name.text);
     }
+    if (ts.isPropertyAccessExpression(expr)) {
+      // `(await events()).append(…)` where `const events = () => import('./events.js')`: a member of a lazily imported module
+      const inner = unwrap(expr.expression);
+      if (ts.isCallExpression(inner) && ts.isIdentifier(unwrap(inner.expression))) {
+        const t = resolveCallee(info, inner.expression, inner);
+        if (t?.fn) for (const e of returnedExprs(t.fn)) {
+          const target = dynamicImportFile(t.info.path, e);
+          if (target) return exported(target, expr.name.text);
+        }
+      }
+    }
     if (ts.isPropertyAccessExpression(expr) && ts.isIdentifier(unwrap(expr.expression))) {
       const obj = unwrap(expr.expression).text;
       const p = paramOwner(at, obj);
@@ -294,13 +305,13 @@ export function buildTransactionInventory(root) {
 
   // ---------- slots of a module's register (#7128)
   // A call through a slot, `<register>.use('<slot>')(…)` or a member of the record it answers with, runs the function the
-  // composition filled the slot with, `<register>.provide('<slot>', '<provider>', <function>)`. The script finds the
-  // fillers in the source (any file under `src/` that calls `provide` with two string literals first) and follows the
+  // composition filled the slot with, `<register>.provide('<slot>', <provider>, <function>)`. The script finds the
+  // fillers in the source (any file under `src/` that calls `provide` with a string literal first and two more arguments; the provider name may be a constant) and follows the
   // call into them, so what a filler writes is counted for the transaction that calls through the slot.
   const fillersOf = new Map(); // `<register>.<slot>` -> [{ info, expr, at }]
   for (const info of files.values()) {
     (function find(node) {
-      if (ts.isCallExpression(node) && node.arguments.length === 3 && node.arguments.slice(0, 2).every((a) => ts.isStringLiteral(a))) {
+      if (ts.isCallExpression(node) && node.arguments.length === 3 && ts.isStringLiteral(node.arguments[0])) {
         const c = unwrap(node.expression);
         if (ts.isPropertyAccessExpression(c) && c.name.text === 'provide' && ts.isIdentifier(unwrap(c.expression))) {
           const key = `${unwrap(c.expression).text}.${node.arguments[0].text}`;
