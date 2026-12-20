@@ -86,10 +86,11 @@ export function closeOutTrain(run, {
   const mergeSha = (n) => (tryRun('git', ['log', 'origin/main', '--merges', '--format=%H', '--grep', `pull request #${n} `, '-1']) ?? '').trim();
   json(run('hadron', ['team', 'task', 'mine', '--json'])); // a failed read here stops the run before anything else
   // A PR's tasks under every name its owner has had (hadron-internal#147: refs recorded before the rename name hadron-memory).
-  const tasksByPr = (n) => pullRequestUrls(repo, n).flatMap((url) => {
+  // A task listed under two names of the owner is one task: rows are deduped by task id (as merge-train.mjs does).
+  const tasksByPr = (n) => [...new Map(pullRequestUrls(repo, n).flatMap((url) => {
     const lst = tryRun('hadron', ['team', 'task', 'list', '--ref', url, '--ref-kind', 'pull-request', '--json']);
     return rowsOf(lst ? json(lst) : []);
-  });
+  }).map((t) => [t.id ?? t.handle, t])).values()];
   const info = [];
   for (const n of prs) {
     const ms = mergeSha(n);

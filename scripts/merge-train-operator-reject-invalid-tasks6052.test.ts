@@ -24,6 +24,8 @@ interface World {
   prs: Record<number, { state: string; head: string } | null>;
   /** per PR number: the handles of the tasks that carry it, or null when the list fails */
   carriers: Record<number, string[] | null>;
+  /** when set, `task list --ref` answers only for PR URLs under this owner (tasks recorded before the org rename, #7273) */
+  refOwner?: string;
   /** per build handle: the readiness answer, or null when the call fails */
   readiness: Record<string, unknown>;
 }
@@ -55,6 +57,7 @@ function fake(w: World) {
     if (cmd === 'hadron' && args[0] === 'team' && args[1] === 'task' && args[2] === 'list') {
       const n = Number(/pull\/(\d+)$/.exec(args[4])?.[1]);
       const c = w.carriers[n];
+      if (w.refOwner && !args[4].startsWith(`https://github.com/${w.refOwner}/`)) return `app: hrn:app:x (from the App context)\n[]`;
       if (!c) throw new Error('hadron: list failed');
       // the CLI prints a note line before the JSON; the script must skip it
       return `app: hrn:app:x (from the App context)\n${JSON.stringify(c.map((handle) => ({ handle })))}`;
@@ -135,6 +138,14 @@ describe('#6052 reject-invalid-tasks: every other answer leaves the task', () =>
       expect(result).toEqual({ checked: 1, rejected: 0 });
     });
   }
+});
+
+describe('#7273 reject-invalid-tasks: the old owner', () => {
+  it('a build task recorded under hadron-memory is found for an amalitlab repo, so the false readiness rejects', () => {
+    // Under a lookup that names only the given owner, no build task is found and the task is left.
+    const r = go(world({ refOwner: 'hadron-memory' }), false);
+    expect(r.lines.some((l) => l.startsWith('would reject #5999'))).toBe(true);
+  });
 });
 
 describe('#6052 reject-invalid-tasks: which tasks and which build task', () => {
