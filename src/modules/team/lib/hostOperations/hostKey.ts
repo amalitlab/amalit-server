@@ -14,7 +14,7 @@ import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js
 import { diagnosticErrorClass } from '../../../core/lib/diagnosticErrorClass.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { EntityNotFoundError } from '../../../../shared/lib/entityRef/entityNotFound.js';
-import { markHostKeyDoorRecorded, markHostKeyTxRow, parkHostKeyUse, collectsHostKeyUses, takeParkedHostKeyUses, type ParkedHostKeyUse } from '../../../../shared/lib/requestHostKeyUse.js';
+import { markHostKeyDoorRecorded, markHostKeyTxRow, parkHostKeyUse, collectsHostKeyUses, takeParkedHostKeyUses, type CommittedUseCounter, type ParkedHostKeyUse } from '../../../../shared/lib/requestHostKeyUse.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -151,7 +151,7 @@ export async function recordHostKeyUse(
   if (collectsHostKeyUses()) {
     const [{ xid }] = await tx.$queryRaw<[{ xid: string }]>`SELECT pg_current_xact_id()::text AS xid`;
     const use = { appKeyId: key.appKeyId, appId: key.appId, hostId: key.hostId, action, operationId: detail.operationId ?? null, count: detail.count ?? null, refusedCode: detail.refusedCode ?? null, xid };
-    if (parkHostKeyUse(use, async (outer) => (await committedXids(outer, [xid])).has(xid))) return;
+    if (parkHostKeyUse(use, countCommittedXids)) return;
   }
   const id = generateId();
   mcpCallCover.getStore()?.inCallTx.push({ id, refusal: detail.refusedCode != null });
@@ -169,8 +169,14 @@ export async function recordHostKeyUse(
   });
   // After the write. It stands for the request only if the transaction COMMITTED (checked by id, from the outer client, at the
   // operation's end), so a failed write or a rollback leaves the field's row as the call's record.
-  markHostKeyTxRow(async (outer) => (await outer.hostKeyUse.count({ where: { id } })) > 0);
+  markHostKeyTxRow(id, countCommittedUses);
 }
+
+/** #7045: one count for every use row the request wrote in a transaction of a call (`hostKeyDoorRecorded`). */
+const countCommittedUses: CommittedUseCounter = (db, ids) => db.hostKeyUse.count({ where: { id: { in: ids } } });
+
+/** #7045: the same one question for the uses a collecting request holds, which have no row yet: by their transactions. */
+const countCommittedXids: CommittedUseCounter = async (db, xids) => (await committedXids(db, xids)).size;
 
 /**
  * #1881 (cor:agt:070:07, Holger #10849) — the host a key is recorded under when its use is not a live host's write: its

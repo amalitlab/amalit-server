@@ -144,7 +144,7 @@ import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { touchSessionIfLive } from '../../../../platform/lib/sessionActivity.js';
 import { appKeyCaller, refuseSessionBound } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import { countListOrOne, keyHostId, recordedKeyCall, runAsSelfRecordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js';
-import { fieldReadHasOperation, operationFieldReadCall } from '../../../../core/api/graphql/schema/signingKeyUse5815.js';
+import { operationFieldReadCall } from '../../../../core/api/graphql/schema/signingKeyUse5815.js';
 import { launchForAssignment } from '../../../../team/lib/hostOperations/launch.js';
 import { requestSessionEnd, withdrawSessionEndRequests } from '../../../../team/lib/hostOperations/sessionEnd.js';
 import { lockWorkersForAssignment } from '../../../../platform/lib/agentTasks/workerLock.js';
@@ -4528,7 +4528,7 @@ export const agentTaskFieldResolvers = {
       // it, not a call of its own: it joins the operation's per-request settlement (a door of the operation records its row;
       // else the operation's one null-count row is written at its end), whichever of the two resolves first. Outside a GraphQL
       // request there is no operation to join, so the read records for itself as any call does.
-      return fieldReadHasOperation() ? operationFieldReadCall(ctx, () => runAsSelfRecordedKeyCall(source)) : source();
+      return operationFieldReadCall(ctx, () => runAsSelfRecordedKeyCall(source), { outside: source });
     },
     /** #2553: the per-App handle. Never null in the database; the column is optional only in the client type. */
     handle: (t: TaskRow) => t.handle!,
