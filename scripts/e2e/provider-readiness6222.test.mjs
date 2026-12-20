@@ -35,8 +35,21 @@ function keys(mapping, indentation, key) {
   return [...mapping.matchAll(new RegExp(`^${' '.repeat(indentation)}${key}:\\s*(.*?)\\s*$`, 'gm'))].map(m => m[1]);
 }
 
+// #7382: the guard reads keys by their written text, so a YAML merge key (`<<`) or an alias (`*name`) would add or
+// override keys it cannot see (`<<: *off` over `x-off: &off {disable: true}`). Refuse either in a mapping it reads.
+// Comment lines and quoted strings (the healthcheck command) are not YAML structure and are skipped.
+function refuseMergeKeyOrAlias(mapping, where) {
+  for (const raw of mapping.split(/\r?\n/)) {
+    const line = raw.replace(/^\s*#.*$/, '');
+    const stripped = line.replace(/"(?:[^"\\]|\\.)*"(?!\s*:)|'(?:[^']|'')*'(?!\s*:)/g, '""');
+    assert.ok(!/(^|[\s{,])["']?<<["']?\s*:/.test(stripped), `${where} must not use a YAML merge key or alias (merge key or alias refused: ${raw.trim()})`);
+    assert.ok(!/(^|[\s:[{,-])\*[\w-]+/.test(stripped), `${where} must not use a YAML merge key or alias (merge key or alias refused: ${raw.trim()})`);
+  }
+}
+
 function providerHealthcheck(services) {
   const health = block(block(services, 2, 'provider-mock'), 4, 'healthcheck');
+  refuseMergeKeyOrAlias(health, 'the provider-mock healthcheck');
   // Compose reads `disable: true` as no healthcheck at all; only an absent or false `disable` keeps it.
   for (const disable of keys(health, 6, 'disable')) assert.equal(disable, 'false', 'provider healthcheck must not disable itself');
   const tests = keys(health, 6, 'test');
@@ -47,6 +60,7 @@ function providerHealthcheck(services) {
 function checkDependency(text) {
   const services = block(text, 0, 'services');
   const provider = block(block(block(services, 2, 'app'), 4, 'depends_on'), 6, 'provider-mock');
+  refuseMergeKeyOrAlias(provider, 'the app dependency on provider-mock');
   const conditions = keys(provider, 8, 'condition');
   assert.equal(conditions.length, 1, 'provider-mock dependency must have one condition');
   assert.equal(conditions[0], 'service_healthy', 'provider-mock dependency must be service_healthy');
