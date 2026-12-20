@@ -40,7 +40,7 @@ import { logEncryptedGitSyncRefusal } from './encryptedGitSync.js';
 import type { MirrorObligationRef } from './mirrorObligations.js';
 import { removeNodeFile, restoreLegacyRootFile, writeNodeFile, nodePayloadHasCiphertext, type NodeForGit } from './writeNodeToGit.js';
 import { loadLegacyRootAheadOf } from './nodeWrittenSubscriber.js';
-import { LegacyRootOwnsReadmeError, legacyRootAheadOf } from './rootPages.js';
+import { LegacyRootOwnsReadmeError, RepositoryOwnsReadmeError, legacyRootAheadOf, repositoryReadmeAheadOf } from './rootPages.js';
 
 /** One relocated node: its stable id and the loc it occupied before the move. */
 export interface MovedNodeRef {
@@ -169,6 +169,8 @@ async function mirrorMove(
         // touched; the whole move stays owed, and the retry sweep then applies every other file row by row.
         for (const row of live) {
           if (await legacyRootAheadOf(db, destMemoryId, memoryUrn, row.loc)) throw new LegacyRootOwnsReadmeError(row.id);
+          // #7069: nor from the repository's own README.md.
+          if (await repositoryReadmeAheadOf(db, localPath, destMemoryId, memoryUrn, row.loc, row.id)) throw new RepositoryOwnsReadmeError(row.id);
         }
         const children = live.length ? await db.node.findMany({
           where: { memoryId: destMemoryId, deletedAt: null, loc: { in: live.map(row => row.loc + ':README') } }, select: { loc: true },

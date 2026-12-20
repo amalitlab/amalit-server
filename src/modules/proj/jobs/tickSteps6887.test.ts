@@ -13,8 +13,8 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
 import { currentWorkScope } from '../../../shared/lib/telemetry/workScope.js';
 import { projNeeds, type MatcherTickSteps, type StallTickSteps } from '../needs.js';
-import { TASK_MATCHER_JOB, taskMatcherTick } from './taskMatcher.js';
-import { TASK_STALL_JOB, taskStallTick } from './taskStallEvaluator.js';
+import { MATCHER_TEAM_FAILURE_LINES, TASK_MATCHER_JOB, taskMatcherTick } from './taskMatcher.js';
+import { STALL_TEAM_FAILURE_LINES, TASK_STALL_JOB, taskStallTick } from './taskStallEvaluator.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -49,18 +49,6 @@ const STALL_RECORD: Record<keyof StallTickSteps, true> = {
 };
 const MATCHER_MEMBERS = Object.keys(MATCHER_RECORD) as (keyof MatcherTickSteps & string)[];
 const STALL_MEMBERS = Object.keys(STALL_RECORD) as (keyof StallTickSteps & string)[];
-
-/** The failure line each team step logs when it throws (`taskMatcher.ts`, `taskStallEvaluator.ts`): proj's own steps log others. */
-const MATCHER_TEAM_FAILURE_LINES = [
-  '[task-matcher] host lapse sweep failed:', '[task-matcher] stop signal expiry sweep failed:',
-  '[task-matcher] context cap pass failed:', '[task-matcher] desired-state starts failed:',
-];
-const STALL_TEAM_FAILURE_LINES = [
-  '[task-stall] host-delivery evaluation failed:', '[task-stall] dark-worker evaluation failed:',
-  '[task-stall] stale-sweep evaluation failed:', '[task-stall] team-dark evaluation failed:',
-  '[task-stall] relaunch-stuck evaluation failed:', '[task-stall] resolving session-end requests failed:',
-  '[task-stall] settling unreported host operations failed:', '[task-stall] sweeping context resets failed:',
-];
 
 /** The step of the pass each member runs in, in run order: the places the steps held before the slot. */
 const MATCHER_PLACES = [

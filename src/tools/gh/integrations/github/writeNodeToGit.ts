@@ -12,7 +12,7 @@ import {
 } from './nodeFrontmatter.js';
 import { buildNodeFrontmatter } from '../../../../modules/core/lib/nodeFrontmatterBuilders.js';
 import { removeLegacySidecar } from './legacySidecar.js';
-import { LegacyRootOwnsReadmeError, legacyRootAheadOf } from './rootPages.js';
+import { LegacyRootOwnsReadmeError, RepositoryOwnsReadmeError, legacyRootAheadOf, repositoryReadmeAheadOf } from './rootPages.js';
 
 export interface NodeForGit {
   id: string;
@@ -139,6 +139,11 @@ export function writeNodeFile(localPath: string, node: NodeForGit, memoryUrn?: s
     role: node.role,
     isRunnable: node.isRunnable,
     isPlaceholder: node.isPlaceholder,
+    // The verified authoring claim crosses the mirror on both export paths (cor:int:020:01);
+    // without it a governed node's later repository edit is refused as unattested.
+    authorshipKind: node.authorshipKind,
+    authoredByTask: node.authoredByTask,
+    authoredByRevision: node.authoredByRevision,
   }, node.outgoingEdges);
   preserveUnmanagedFrontmatter(frontmatter, mdPath);
 
@@ -253,6 +258,8 @@ export async function writeNodeToGit(
       const db = retryOptions.db ?? defaultDb;
       // #7067: thrown before any file is touched, so the attempt settles FAILED and the node's file stays owed.
       if (await legacyRootAheadOf(db, checkoutMemoryId, memoryUrn, latest.loc)) throw new LegacyRootOwnsReadmeError(latest.id);
+      // #7069: likewise when the repository's own README.md is the root page and this API-made node was not made from it.
+      if (await repositoryReadmeAheadOf(db, localPath, checkoutMemoryId, memoryUrn, latest.loc, latest.id)) throw new RepositoryOwnsReadmeError(latest.id);
       const child = latest.loc ? await db.node.findFirst({
         where: { memoryId: checkoutMemoryId, loc: latest.loc + ':README', deletedAt: null }, select: { id: true },
       }) : null;
