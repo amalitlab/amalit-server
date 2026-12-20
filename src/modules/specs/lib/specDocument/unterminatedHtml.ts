@@ -2089,16 +2089,16 @@ const SHAPE_BLOCK_TEXT_LINE = /^[\p{L}\p{N}][^`~<]*$/u;
  * entity such as `&amp;` in a block line, several blank lines, CRLF line ends. The LAST fence line (the one at `i`) is never read, so an info string or a tab
  * on it changes nothing here. htmlBlockShapes6585.test.ts pins the answer row by row.
  */
-export function htmlBlockBeforeFence(lines: string[], i: number): 0 | 6 | 7 {
+export function htmlBlockBeforeFence(lines: string[], i: number, legacy = false): 0 | 6 | 7 {
   const at = (k: number): string => lines[k]!.replace(/\r$/, '');
   let k = 0;
   let infoFence = false;
   for (; k < i; k += 1) {
     const l = at(k);
     if (l.trim() === '' || SHAPE_FINISHED_HEADING_OR_BREAK.test(l)) continue;
-    const open = SHAPE_FENCE_OPENER.exec(l);
-    if (!open || (open[1]![0] === '`' && open[2]!.includes('`'))) break;
-    const info = open[2]!.trim() !== '';
+    const open = legacy ? SHAPE_BARE_FENCE.exec(l) : SHAPE_FENCE_OPENER.exec(l);
+    if (!open || (open[1]![0] === '`' && open[2]?.includes('`'))) break;
+    const info = open[2] !== undefined && open[2].trim() !== '';
     if (info) infoFence = true;
     let c = k + 1;
     const run = open[1]!;
@@ -2167,7 +2167,7 @@ function fenceMayBeOpenAt(lines: string[], fenceLine: RegExp, at: number): boole
  * such a fence would open a fence once the container ends. A fence indented one to three spaces under no list item is a top-level fence.
  * An earlier container fence says nothing about the end of the text.
  */
-function lastFenceInContainer(text: string): boolean | 'marked-item' {
+function lastFenceInContainer(text: string, legacy = false): boolean | 'marked-item' {
   const lines = text.split('\n');
   let starts: number[] | undefined;
   const lineStarts = (): number[] => (starts ??= ((): number[] => { let o = 0; return lines.map((l) => { const at = o; o += l.length + 1; return at; }); })());
@@ -2191,7 +2191,7 @@ function lastFenceInContainer(text: string): boolean | 'marked-item' {
   if (/^[ ]{0,3}(?:>|[-*+][ \t]|\d{1,9}[.)][ \t])/.test(line)) return true;
   if (!/^[ \t]/.test(line)) return false;
   // #6585: a block that holds the markers leaves the fence at the top level; marked may read a type 7 block's markers as a list.
-  const shape = htmlBlockBeforeFence(lines, i);
+  const shape = htmlBlockBeforeFence(lines, i, legacy);
   if (shape !== 0) return shape === 7 ? 'marked-item' : false;
   // The reader walk does not model every container fence closer. An earlier fence after a list marker can have been
   // inside that item: keep the old conservative decision so a false open-fence report cannot add a new opener (#6414 QA).
@@ -2256,7 +2256,7 @@ function lastFenceInContainer(text: string): boolean | 'marked-item' {
  * line after the opener is its code, so the last fence line (which {@link lastFenceInContainer} judges) is no fence of its own, and the
  * closer for the open fence is a bare run at column 0.
  */
-function outerFenceOpenAtEnd(text: string): boolean {
+function outerFenceOpenAtEnd(text: string, legacy = false): boolean {
   let open: { ch: string; len: number } | null = null;
   for (const raw of text.split('\n')) {
     const line = raw.replace(/\r$/, '');
@@ -2275,7 +2275,7 @@ function outerFenceOpenAtEnd(text: string): boolean {
     // #7376: a line indented four columns or more (a tab is to the next tab stop, so any leading tab) is indented code, or a paragraph's
     // continuation: never a fence, and (outside a list item, which the walk judges) never a container, so a fence run in it opens nothing (CommonMark 4.4). What follows the indent is judged
     // as any line is: a fence run (with its info string) or plain prose; anything else is left to the caller's walk.
-    const indented = /^(?: {4,}| {0,3}\t)[ \t]*(.*)$/.exec(line);
+    const indented = legacy ? null : /^(?: {4,}| {0,3}\t)[ \t]*(.*)$/.exec(line);
     const unindented = indented ? indented[1]! : line;
     if (indented && (unindented === '' || /^(?:`{3,}|~{3,})[^`]*$/.test(unindented))) continue;
     if (!/^[A-Za-z][A-Za-z0-9 .,;:'"()-]*$/.test(unindented)) return false;
@@ -2305,6 +2305,13 @@ function outerFenceOpenAtEnd(text: string): boolean {
  * The closer lines are not part of any stored body: the document is rendered output and nothing parses it back into part bodies.
  */
 export function closeFenceAtEnd(text: string): string {
+  // #7376 (QA at 196597f6): the new readings of an info-string fence and of an indented line act only on a body main's own pass leaves as it is
+  // (such a body loses the anchor); where main already changed it, main's closer stands, so no body that kept its anchor is changed.
+  const main = closeFenceAtEndWith(text, true);
+  return main !== text ? main : closeFenceAtEndWith(text, false);
+}
+
+function closeFenceAtEndWith(text: string, legacy: boolean): string {
   closeScans = 0;
   if (!/`{3}|~{3}/.test(text)) return text;
   const hidden = (t: string, model: ReaderModel): boolean => {
@@ -2315,7 +2322,7 @@ export function closeFenceAtEnd(text: string): string {
   const hiddenMk = hidden(text, 'marked');
   if (!hiddenCm && !hiddenMk) return text;
   // #6580: a fence opened at column 0 and never closed holds every later line as code, whatever the lines in it look like.
-  const container = outerFenceOpenAtEnd(text) ? false : lastFenceInContainer(text);
+  const container = outerFenceOpenAtEnd(text, legacy) ? false : lastFenceInContainer(text, legacy);
   if (container === true) return text;
   let k = 3;
   for (const m of text.matchAll(/`{3,}|~{3,}/g)) if (m[0].length > k) k = m[0].length;

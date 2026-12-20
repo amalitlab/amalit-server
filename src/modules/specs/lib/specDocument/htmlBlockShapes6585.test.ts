@@ -89,6 +89,8 @@ describe('#6940 shapes next to the #6585 shape', () => {
     ['the same before a textarea block (#7376)', '```js\ncode\n```\n</textarea>\n- a\n\n  ~~~', textarea, 7, [], '```js\ncode\n```\n</textarea>\n- a\n\n  ~~~\n~~~x\n~~~'],
     ['an info-string fence closed by a three-space indented closer: not paired, so not the shape; KNOWN LIMIT (#7453)', '```js\ncode\n   ```\n</x>\n- a\n\n  ~~~', all, 0, all, null],
     ['an indented closer closes the info-string fence and a later bare run opens a second one: the shape is not taken, as the closer is not mispaired (#7376, blind F1)', '```js\ncode\n ```\ntext\n```\n</x>\n- a\n\n  ~~~', all, 0, [], '```js\ncode\n ```\ntext\n```\n</x>\n- a\n\n  ~~~\n```'],
+    ['where main already closes the fence and keeps the anchor, main\'s closer stands: an empty line in the fence, an ordered marker (#7376, QA)', '```js\n\n```\n</textarea>\n1. b\n\n  ```', all, 7, [], '```js\n\n```\n</textarea>\n1. b\n\n  ```\n```'],
+    ['the same with code in the fence (#7376, QA)', '```js\ncode\n```\n</textarea>\n1. b\n\n  ```', all, 7, [], '```js\ncode\n```\n</textarea>\n1. b\n\n  ```\n```'],
     ['a bare fence closed by a three-space indented closer: as on main, not paired; KNOWN LIMIT (#7453)', '```\ncode\n   ```\n</x>\n- a\n\n  ~~~', all, 0, all, null],
     ['an info-string fence closed by a longer run (four backticks) (#7376, blind F7)', '```js\ncode\n````\n</x>\n- a\n\n  ~~~', all, 7, [], '```js\ncode\n````\n</x>\n- a\n\n  ~~~\n~~~~x\n~~~~'],
     ['a shorter would-be closer does not close an info-string fence: not the shape (#7376, blind F7)', '```js\ncode\n``\n</x>\n- a\n\n  ~~~', all, 0, [], '```js\ncode\n``\n</x>\n- a\n\n  ~~~\n```'],
