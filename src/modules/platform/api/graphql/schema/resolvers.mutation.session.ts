@@ -2512,7 +2512,8 @@ export const sessionMutations = {
           });
           if (!user) {
             if (app.createUserPermission !== 'IMPLICIT') {
-              throw appUserNotFoundError(app.createUserPermission === 'DENY' ? 'DENY' : 'EXPLICIT'); // #6607
+              // #6607: IMPLICIT is excluded above, so only EXPLICIT or DENY reaches here; DENY alone gets the "does not create users" advice.
+              throw appUserNotFoundError(app.createUserPermission === 'DENY' ? 'DENY' : 'EXPLICIT');
             }
             // Handle is NOT NULL (spec 047). An implicitly-provisioned app
             // end-user gets a RANDOM handle — it's addressed by (externalAppId,

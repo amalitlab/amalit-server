@@ -36,6 +36,6 @@ export function appUserNotFoundError(policy: 'EXPLICIT' | 'DENY'): GraphQLError 
     'USER_NOT_FOUND',
     policy === 'DENY'
       ? 'This App has no such end user, and this App does not create users.'
-      : 'This App has no such end user. Create the user with createAppUser first, or ask whoever manages the App to allow implicit user creation.',
+      : 'This App has no such end user. Create the user with createAppUser first, or have an App manager allow implicit user creation.',
   );
 }
