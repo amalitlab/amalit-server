@@ -335,3 +335,17 @@ test('#7495 review: the plain-scalar skip does not apply inside a multi-line flo
   refuses('    inline: [\n      a: 1,\n        "x # y", *off ]', /alias/);
   accepts('    inline: {\n      a: 1,\n        "x # y": 2 }');
 });
+
+test('#7495 review 2: a bare `- |` block scalar ends at the dash\'s column', () => {
+  refuses('    list:\n      - |\n        "\n    <<: *off\n    other:\n      - |\n        "', /merge key/);
+  refuses('    list:\n      - !!str |\n        "\n    <<: *off\n    other:\n      - |\n        "', /merge key/);
+  accepts('    list:\n      - |\n        <<: *off\n      - x');
+});
+
+test('#7495 review 2: a bracket that is plain text does not count as an open flow collection', () => {
+  // A stray `}` in a plain scalar must not close the flow collection below it (the multi-line flow case stays refused) ...
+  refuses('    a: foo}\n    b: {\n      c: 1,\n        "x # y": 2, <<: *off }', /merge key/);
+  // ... and a stray `{` or `[` must not switch the plain-continuation skip off for the rest of the mapping.
+  refuses('    a: foo{\n    b: first\n      "x\n    <<: *off\n    c: second\n      y"', /merge key/);
+  refuses('    a: foo[\n    b: first\n      "x\n    <<: *off\n    c: second\n      y"', /merge key/);
+});
