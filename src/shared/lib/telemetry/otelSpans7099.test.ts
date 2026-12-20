@@ -1,0 +1,238 @@
+/**
+ * hadron-server#7099 (slice 3a) — the spans made from the request and job lines, their sampling, the settings that turn
+ * them on, and the seam that keeps a failing exporter from changing anything. The provider is private and registers
+ * nothing global; spans are read from an in-memory exporter.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SpanKind, SpanStatusCode, context, propagation, trace } from '@opentelemetry/api';
+import { InMemorySpanExporter, type ReadableSpan, type SpanExporter } from '@opentelemetry/sdk-trace-base';
+import { redirectLogOutput } from '../log/index.js';
+import { createTelemetry, REQUEST_SPAN_FIELDS, startTelemetry } from './otel.js';
+import { DEFAULT_TRACE_RATIO, readOtelSettings } from './otelSettings.js';
+import { requestLineFields, writeRequestLines } from './requestLine.js';
+import { jobStep, runJobPass } from './jobLine.js';
+import { emitJobSpans, emitRequestSpans, setSpanSink, shutdownSpanSink, spanSinkActive } from './spans.js';
+import { addRefusedChild, nameWork, newWorkScope, noteCaller, runInChildWorkScope, runInWorkScope, setWorkOutcome } from './workScope.js';
+
+const undo: Array<() => void> = [];
+afterEach(async () => {
+  while (undo.length) undo.pop()!();
+  await shutdownSpanSink();
+  vi.restoreAllMocks();
+});
+const quietLog = () => undo.push(redirectLogOutput(() => undefined, 'info'));
+
+function telemetryAt(ratio: number, exporter: SpanExporter = new InMemorySpanExporter()) {
+  const t = createTelemetry({ ratio, exporter, processor: 'simple' });
+  setSpanSink(t.sink);
+  return { exporter: exporter as InMemorySpanExporter, ...t };
+}
+const done = { statusCode: 200, writableFinished: true };
+const attrs = (span: ReadableSpan) => span.attributes;
+const ALLOWED_KEYS = REQUEST_SPAN_FIELDS.map((f) => `hadron.${f}`);
+
+describe('#7099 settings', () => {
+  it('off unless an endpoint is set; OTEL_SDK_DISABLED=true turns it off whatever else is set', () => {
+    expect(readOtelSettings({})).toEqual({ on: false });
+    expect(readOtelSettings({ OTEL_EXPORTER_OTLP_ENDPOINT: '  ' })).toEqual({ on: false });
+    expect(readOtelSettings({ OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example' })).toEqual({ on: true, ratio: DEFAULT_TRACE_RATIO });
+    expect(DEFAULT_TRACE_RATIO).toBe(0.02);
+    expect(readOtelSettings({ OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:4318', OTEL_SDK_DISABLED: 'false' })).toEqual({ on: true, ratio: 0.02 });
+    for (const off of ['true', 'TRUE', ' True ']) {
+      expect(readOtelSettings({ OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_SDK_DISABLED: off, OTEL_TRACES_SAMPLER: 'mk7099bad' })).toEqual({ on: false });
+    }
+  });
+
+  it('reads the ratio and the fixed sampler', () => {
+    const on = { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example' };
+    expect(readOtelSettings({ ...on, OTEL_TRACES_SAMPLER_ARG: '0' })).toEqual({ on: true, ratio: 0 });
+    expect(readOtelSettings({ ...on, OTEL_TRACES_SAMPLER_ARG: '1' })).toEqual({ on: true, ratio: 1 });
+    expect(readOtelSettings({ ...on, OTEL_TRACES_SAMPLER_ARG: ' 0.25 ' })).toEqual({ on: true, ratio: 0.25 });
+    expect(readOtelSettings({ ...on, OTEL_TRACES_SAMPLER: 'parentbased_traceidratio', OTEL_EXPORTER_OTLP_HEADERS: 'x-key=abc,other=d%20e' })).toEqual({ on: true, ratio: 0.02 });
+  });
+
+  it.each([
+    ['OTEL_SDK_DISABLED', { OTEL_SDK_DISABLED: 'mk7099marker' }],
+    ['OTEL_EXPORTER_OTLP_ENDPOINT', { OTEL_EXPORTER_OTLP_ENDPOINT: 'mk7099marker' }],
+    ['OTEL_EXPORTER_OTLP_ENDPOINT', { OTEL_EXPORTER_OTLP_ENDPOINT: 'ftp://mk7099marker.example' }],
+    ['OTEL_EXPORTER_OTLP_HEADERS', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_HEADERS: 'mk7099marker' }],
+    ['OTEL_EXPORTER_OTLP_HEADERS', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_HEADERS: 'x-key=' }],
+    ['OTEL_TRACES_SAMPLER', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_TRACES_SAMPLER: 'always_on' }],
+    ['OTEL_TRACES_SAMPLER', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_TRACES_SAMPLER: 'mk7099marker' }],
+    ['OTEL_TRACES_SAMPLER_ARG', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_TRACES_SAMPLER_ARG: 'mk7099marker' }],
+    ['OTEL_TRACES_SAMPLER_ARG', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_TRACES_SAMPLER_ARG: '1.5' }],
+    ['OTEL_TRACES_SAMPLER_ARG', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_TRACES_SAMPLER_ARG: '-0.1' }],
+    ['OTEL_TRACES_SAMPLER_ARG', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_TRACES_SAMPLER_ARG: '1e-2' }],
+  ])('a malformed %s refuses, naming the variable and not the value', (name, env) => {
+    let message = '';
+    try {
+      readOtelSettings(env);
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).toContain(name);
+    expect(message).toContain('not shown');
+    for (const value of Object.values(env)) if (value !== 'https://otlp.example') expect(message).not.toContain(value);
+    expect(message).not.toContain('mk7099marker');
+  });
+});
+
+describe('#7099 request spans', () => {
+  it('a GraphQL request is one root SERVER span, named and attributed exactly as its line, without the request id', () => {
+    const { exporter } = telemetryAt(1);
+    quietLog();
+    const scope = newWorkScope('graphql');
+    runInWorkScope(scope, () => { nameWork('query me', 'query'); noteCaller('user_key', 'none'); setWorkOutcome('ok'); });
+    scope.dbOps = 2; scope.dbMs = 1.25; scope.dbRows = 3;
+    writeRequestLines(scope, done, 'mk7099requestid');
+    const [span, ...rest] = exporter.getFinishedSpans();
+    expect(rest).toEqual([]);
+    expect(span.name).toBe('query me');
+    expect(span.kind).toBe(SpanKind.SERVER);
+    expect(span.parentSpanContext).toBeUndefined();
+    expect(span.status).toEqual({ code: SpanStatusCode.OK });
+    expect(span.events).toEqual([]);
+    expect(span.links).toEqual([]);
+    expect(span.instrumentationScope.name).toBe('hadron-server');
+    expect(Object.keys(attrs(span)).every((k) => ALLOWED_KEYS.includes(k))).toBe(true);
+    const [line] = requestLineFields(scope, done, 'x');
+    expect(attrs(span)).toEqual({
+      'hadron.surface': 'graphql', 'hadron.name': 'query me', 'hadron.op_type': 'query', 'hadron.caller': 'user_key', 'hadron.session': 'none',
+      'hadron.outcome': 'ok', 'hadron.status': 200, 'hadron.duration_ms': expect.any(Number), 'hadron.db_ops': 2, 'hadron.db_ms': line.db_ms, 'hadron.db_rows': 3,
+    });
+    expect(JSON.stringify(span.attributes)).not.toContain('mk7099requestid');
+    // Its times are the scope's: it started when the scope opened.
+    const startMs = span.startTime[0] * 1000 + span.startTime[1] / 1e6;
+    expect(Math.abs(startMs - (performance.timeOrigin + scope.startedAt))).toBeLessThan(1);
+  });
+
+  it('an MCP request with two tool calls is two root spans, one per call; an unknown tool keeps its line name', async () => {
+    const { exporter } = telemetryAt(1);
+    quietLog();
+    const batch = newWorkScope('mcp');
+    await runInWorkScope(batch, async () => {
+      noteCaller('app_key', 'bound');
+      await Promise.all([
+        runInChildWorkScope(async () => { nameWork('hadron_whoami', 'tools/call'); setWorkOutcome('ok'); }),
+        runInChildWorkScope(async () => { nameWork('tools/call (unknown tool)', 'tools/call'); setWorkOutcome('INVALID_PARAMS'); }),
+      ]);
+    });
+    writeRequestLines(batch, done, 'r');
+    const spans = exporter.getFinishedSpans();
+    expect(spans.map((s) => s.name).sort()).toEqual(['hadron_whoami', 'tools/call (unknown tool)']);
+    expect(new Set(spans.map((s) => s.spanContext().traceId)).size).toBe(2);
+    for (const s of spans) expect(s.parentSpanContext).toBeUndefined();
+    const unknown = spans.find((s) => s.name === 'tools/call (unknown tool)')!;
+    expect(unknown.status).toEqual({ code: SpanStatusCode.ERROR, message: 'INVALID_PARAMS' });
+    expect(unknown.attributes['hadron.outcome']).toBe('INVALID_PARAMS');
+  });
+
+  it('a request with one refused call is one span, with the request duration', () => {
+    const { exporter } = telemetryAt(1);
+    quietLog();
+    const scope = newWorkScope('mcp');
+    addRefusedChild(scope, 'tools/call (refused)', 'tools/call', 'INVALID_PARAMS');
+    writeRequestLines(scope, done, null);
+    expect(exporter.getFinishedSpans().map((s) => s.name)).toEqual(['tools/call (refused)']);
+  });
+
+  it('an error status carries only a stable code, never a message, and no event', () => {
+    const { exporter } = telemetryAt(1);
+    emitRequestSpans([
+      { fields: { name: 'a', outcome: 'FORBIDDEN', status: 403 }, startedAt: performance.now() - 5, endedAt: performance.now() },
+      { fields: { name: 'b', outcome: 'a message, with spaces', status: 500 }, startedAt: performance.now() - 5, endedAt: performance.now() },
+      { fields: { name: 'c', outcome: 'HTTP_500', status: 500, requestId: 'mk7099rid', variables: 'mk7099var' }, startedAt: performance.now() - 5, endedAt: performance.now() },
+    ]);
+    const byName = Object.fromEntries(exporter.getFinishedSpans().map((s) => [s.name, s]));
+    expect(byName.a.status).toEqual({ code: SpanStatusCode.ERROR, message: 'FORBIDDEN' });
+    expect(byName.b.status).toEqual({ code: SpanStatusCode.ERROR });
+    expect(byName.c.status).toEqual({ code: SpanStatusCode.ERROR, message: 'HTTP_500' });
+    for (const s of exporter.getFinishedSpans()) expect(s.events).toEqual([]);
+    expect(JSON.stringify(exporter.getFinishedSpans().map((s) => [s.name, s.attributes, s.status]))).not.toContain('mk7099');
+  });
+
+  it('ratio 0 keeps no request span; ratio 1 keeps every one', () => {
+    quietLog();
+    const run = (ratio: number) => {
+      const { exporter } = telemetryAt(ratio);
+      for (let i = 0; i < 50; i++) writeRequestLines(newWorkScope('graphql'), done, null);
+      return exporter.getFinishedSpans().length;
+    };
+    expect(run(0)).toBe(0);
+    expect(run(1)).toBe(50);
+  });
+});
+
+describe('#7099 job spans', () => {
+  it('a pass is a root span named by the job with a child per step, kept at ratio 0', async () => {
+    const { exporter } = telemetryAt(0);
+    quietLog();
+    await runJobPass('mk-job', async () => {
+      await jobStep('first', async () => undefined);
+      await jobStep('second', async () => { throw Object.assign(new Error('mk7099 step message'), { code: 'P2002' }); }).catch(() => undefined);
+    });
+    const spans = exporter.getFinishedSpans();
+    const pass = spans.find((s) => s.name === 'mk-job')!;
+    expect(pass).toBeDefined();
+    expect(pass.kind).toBe(SpanKind.INTERNAL);
+    expect(pass.parentSpanContext).toBeUndefined();
+    expect(pass.attributes).toEqual({ 'hadron.job': 'mk-job', 'hadron.outcome': 'ok', 'hadron.duration_ms': expect.any(Number), 'hadron.db_ops': 0, 'hadron.db_ms': 0, 'hadron.db_rows': 0 });
+    expect(pass.status).toEqual({ code: SpanStatusCode.OK });
+    const steps = spans.filter((s) => s !== pass);
+    expect(steps.map((s) => s.name)).toEqual(['first', 'second']);
+    for (const step of steps) {
+      expect(step.parentSpanContext?.spanId).toBe(pass.spanContext().spanId);
+      expect(step.spanContext().traceId).toBe(pass.spanContext().traceId);
+      expect(Object.keys(step.attributes).sort()).toEqual(['hadron.db_ms', 'hadron.db_ops', 'hadron.db_rows', 'hadron.duration_ms', 'hadron.job', 'hadron.outcome', 'hadron.step']);
+    }
+    expect(steps[1].status).toEqual({ code: SpanStatusCode.ERROR, message: 'P2002' });
+    expect(JSON.stringify(spans.map((s) => [s.name, s.attributes, s.status, s.events]))).not.toContain('mk7099');
+  });
+});
+
+describe('#7099 nothing global, and a failing exporter changes nothing', () => {
+  it('starting telemetry registers no global tracer provider, context manager or propagator', async () => {
+    const provider = trace.getTracerProvider();
+    const active = context.active();
+    const fields = propagation.fields();
+    const { provider: ours } = startTelemetry({ ratio: 1, exporter: new InMemorySpanExporter(), processor: 'simple' });
+    expect(spanSinkActive()).toBe(true);
+    expect(trace.getTracerProvider()).toBe(provider);
+    expect(trace.getTracerProvider()).not.toBe(ours);
+    expect(context.active()).toBe(active);
+    expect(propagation.fields()).toEqual(fields);
+    // A library's span reaches the global provider, never ours.
+    const exporter = new InMemorySpanExporter();
+    const own = createTelemetry({ ratio: 1, exporter, processor: 'simple' });
+    setSpanSink(own.sink);
+    trace.getTracer('some-library').startSpan('library span').end();
+    expect(exporter.getFinishedSpans()).toEqual([]);
+  });
+
+  it('with no sink, nothing is made and nothing throws', () => {
+    expect(spanSinkActive()).toBe(false);
+    expect(() => emitRequestSpans([{ fields: {}, startedAt: 0, endedAt: 1 }])).not.toThrow();
+  });
+
+  it('an exporter or a sink that throws loses the spans only: a pass returns and throws as before', async () => {
+    quietLog();
+    const throwing: SpanExporter = { export: () => { throw new Error('exporter down'); }, shutdown: async () => undefined };
+    telemetryAt(1, throwing);
+    expect(() => writeRequestLines(newWorkScope('graphql'), done, null)).not.toThrow();
+    await expect(runJobPass('j', async () => 42)).resolves.toBe(42);
+    const err = new Error('the pass failed');
+    await expect(runJobPass('j', async () => { throw err; })).rejects.toBe(err);
+
+    setSpanSink({
+      requestLines: () => { throw new Error('sink down'); },
+      jobPass: () => { throw new Error('sink down'); },
+      shutdown: async () => { throw new Error('sink down'); },
+    });
+    expect(() => writeRequestLines(newWorkScope('graphql'), done, null)).not.toThrow();
+    expect(() => emitJobSpans(newWorkScope('job'), {}, 0)).not.toThrow();
+    await expect(runJobPass('j', async () => 'same')).resolves.toBe('same');
+    await expect(runJobPass('j', async () => { throw err; })).rejects.toBe(err);
+    await expect(shutdownSpanSink()).resolves.toBeUndefined();
+    expect(spanSinkActive()).toBe(false);
+  });
+});
