@@ -292,3 +292,26 @@ describe('#6518 blind review of 33392144 (AT0.16187.1.2): the refusal matrix and
   });
 });
 
+describe('#6518 blind F1 (Wolfgang, A, comment 7892606920): an uninstalled App, as revokeGrant\'s manager arm (#4167)', () => {
+  it('U1: whoever manages the App blanks a note while the App is uninstalled; a non-manager gets the one answer there', async () => {
+    const { g, first, second } = await grantWithTwoUses();
+    await db.app.update({ where: { id: w.appId }, data: { uninstalledAt: new Date() } });
+    const refused = await post(memberKey, null, BLANK, { e: first });
+    const unknown = await post(memberKey, null, BLANK, { e: generateId() });
+    expect(`${code(refused)}|${refused.errors?.[0]?.message}`).toBe(`${code(unknown)}|${unknown.errors?.[0]?.message}`);
+    expect(code(refused)).toBe('GRANT_NOT_MANAGER');
+    const r = await post(managerKey, null, BLANK, { e: second });
+    expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
+    const rows = await events(g);
+    expect(rows.find((e) => e.id === second)).toMatchObject({ detail: null, detail_blanked_by_user_id: managerId });
+    expect(rows.find((e) => e.id === first).detail).toBe(NOTE_1);
+  });
+
+  it('U2: a deleted App still answers as an unknown event, for its manager too', async () => {
+    const { g, second } = await grantWithTwoUses();
+    await db.app.update({ where: { id: w.appId }, data: { deletedAt: new Date() } });
+    expect(code(await post(managerKey, null, BLANK, { e: second }))).toBe('GRANT_NOT_MANAGER');
+    expect((await events(g)).find((e) => e.id === second).detail).toBe(NOTE_2);
+  });
+});
+
