@@ -17,9 +17,10 @@
  * rewrite it, defeating the isolation.
  */
 import { Client } from 'pg';
+import { expect } from 'vitest';
 import {
   PARALLEL_DBS,
-  workerDbUrl,
+  taggedWorkerDbUrl,
   workerDbName,
   runTemplateDbName,
   createDatabaseFromTemplate,
@@ -29,7 +30,8 @@ import {
 
 if (PARALLEL_DBS) {
   const poolId = process.env.VITEST_POOL_ID ?? '1';
-  process.env.DATABASE_URL = workerDbUrl(poolId);
+  // #6697: tagged with the run, the slot and the test file, so a horizon refusal can name who held a transaction.
+  process.env.DATABASE_URL = taggedWorkerDbUrl(poolId, expect.getState().testPath);
 
   const name = workerDbName(poolId);
   const admin = new Client({ connectionString: maintenanceUrl() });

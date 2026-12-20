@@ -17,7 +17,7 @@ describe('renderBatch — S1 shared pure renderer', () => {
     const out = await render(input([msg(1)]));
     expect(out.text).toMatch(/^\[hadron chat\] 1 for Liam/);
     expect(out.text).toContain('#1 Ada: body-1');
-    expect(out.text).toContain('reply: hadron team chat post --reply-to <seq>');
+    expect(out.text).toContain('reply: amalit team chat post --reply-to <seq>');
     expect(out.overflow).toBe(0);
     expect(out.text).not.toContain('next batch');
   });
@@ -35,8 +35,8 @@ describe('renderBatch — S1 shared pure renderer', () => {
     const out = await render(input(Array.from({ length: 11 }, (_, i) => msg(i + 1))));
     expect(out.renderedCount).toBe(10);
     expect(out.overflow).toBe(1);
-    expect(out.text).toContain('+1 more waiting · read: hadron team chat inbox');
-    expect(out.text).toMatch(/reply: hadron team chat post --reply-to <seq> "@name …"$/);
+    expect(out.text).toContain('+1 more waiting · read: amalit team chat inbox');
+    expect(out.text).toMatch(/reply: amalit team chat post --reply-to <seq> "@name …"$/);
     expect(out.text).not.toContain('body-11');
     expect(out.ranges).toEqual([{ channelId: 'channel-a', fromSeq: 1, throughSeq: 10, seqs: [1,2,3,4,5,6,7,8,9,10] }]);
   });
@@ -111,8 +111,8 @@ describe('renderBatch — S1 shared pure renderer', () => {
   });
   it('exports the sole overflow command and fixed final reply hint', async () => {
     const module = await import(/* @vite-ignore */ path);
-    expect(module.OVERFLOW_READ_COMMAND).toBe('hadron team chat inbox');
-    expect(module.REPLY_HINT).toBe('reply: hadron team chat post --reply-to <seq> "@name …"');
+    expect(module.OVERFLOW_READ_COMMAND).toBe('amalit team chat inbox');
+    expect(module.REPLY_HINT).toBe('reply: amalit team chat post --reply-to <seq> "@name …"');
     const out = module.renderBatch(input([msg(1), msg(2)], { maxMessages: 1 }));
     expect(out.text.endsWith(module.REPLY_HINT)).toBe(true);
   });

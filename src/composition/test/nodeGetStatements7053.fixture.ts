@@ -1,5 +1,5 @@
 /**
- * #7053 — the world and the requests behind one `hadron node get`: the four GraphQL documents the CLI sends (five
+ * #7053 — the world and the requests behind one `amalit node get`: the four GraphQL documents the CLI sends (five
  * requests, the revision check twice), asked by a caller shaped like a team member, through the real credential path.
  */
 import { createHash } from 'node:crypto';
@@ -41,7 +41,7 @@ query NodeCommentSummaries($refs: [ID!]!) {
   nodeBatch(refs: $refs) { truncated omitted unavailable nodes { id commentSummary { openThreads resolvedThreads comments } } }
 }`;
 
-/** The requests of one `hadron node get <urn>`, in the order the CLI sends them. */
+/** The requests of one `amalit node get <urn>`, in the order the CLI sends them. */
 export const NODE_GET: ReadonlyArray<{ name: string; query: string; variables: Record<string, unknown> }> = [
   { name: 'ResolveUrn', query: RESOLVE_URN, variables: { urn: NODE_URN } },
   { name: 'LiveRevisions (urn)', query: LIVE_REVISIONS, variables: { refs: [NODE_URN] } },

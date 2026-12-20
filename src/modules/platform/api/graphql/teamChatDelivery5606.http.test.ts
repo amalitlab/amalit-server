@@ -1,6 +1,6 @@
 /**
  * #5606 (S1 of #1443) — team-chat DELIVERY over the real `/graphql` transport:
- * the door the CLI actually reads through (`hadron team chat read` posts here
+ * the door the CLI actually reads through (`amalit team chat read` posts here
  * with `X-Hadron-Session`), and — since the #3082 MCP team cut closed the MCP
  * chat-read tools — the only real transport door left for a chat read. The
  * resolver-level pins live in `schema/resolvers.teamChatUsage5606.test.ts`.

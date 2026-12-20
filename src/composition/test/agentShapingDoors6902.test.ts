@@ -109,7 +109,7 @@ describe('#6902 setAgentIndexRefs and hadron_agent_set_index_refs', () => {
       for (const [who, manager] of managers) {
         const at = `${kind}, ${who}`;
         await M.setAgentIndexRefs({}, { ref: agent.id, tasksIndexRef: target.id }, ctxOf(manager));
-        expect((await row(agent)).tasksIndexRef, at).not.toBeNull();
+        expect((await row(agent)).tasksIndexRef, at).toBe(target.id);
         expect(await mcp(manager).callToolText('hadron_agent_set_index_refs', { agentRef: agent.id, tasksIndexRef: null }), at).not.toMatch(/FORBIDDEN/);
         expect((await row(agent)).tasksIndexRef, at).toBeNull();
       }

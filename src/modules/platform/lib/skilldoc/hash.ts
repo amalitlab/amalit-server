@@ -64,7 +64,7 @@ import { normalizeBody, normalizeDescription } from './normalize.js';
  *
  * That consequence is real and is RULED IRRELEVANT rather than unnoticed:
  * already-exported skill files are not a factor (@Holger, 2026-09-21), which
- * is comfortable to rely on today for a concrete reason — `hadron skill export`,
+ * is comfortable to rely on today for a concrete reason — `amalit skill export`,
  * the only thing that writes a `hash=` header, has not shipped (hadron-cli#621
  * is open), so no such file exists anywhere. The rule is kept for the
  * uniformity above; the legacy argument for it was simply wrong.

@@ -47,7 +47,7 @@ conventions baked into several places). Relevant memories:
 
 - `hrn:mem:hadronmemory.com:dev` — findings, conventions, ops, tasks (the routing index)
 - `hrn:mem:hadronmemory.com:hadron-server` — newer server findings/conventions
-- `hrn:mem:hadronmemory.com:specs` — product specs (loc-as-citation; `hadron spec …`)
+- `hrn:mem:hadronmemory.com:specs` — product specs (loc-as-citation; `amalit spec …`)
 - `hrn:mem:hadronmemory.com:hadron-portal` — portal-specific info
 
 (1) **Before you read the code for a change or draft its plan, check Hadron for the area you'll touch.**
@@ -68,7 +68,7 @@ node that turned out to be wrong — capture, fix, or delete it immediately via
 `hadron_create_node` / `hadron_update_node` (don't batch to end-of-session; context decays).
 
 (4) The **Hadron CLI is a superset of the MCP tools** — use it as needed, e.g.
-`hadron node get hrn:node:hadronmemory.com:dev:preflight`, `hadron spec ls -m hadronmemory.com:specs`.
+`amalit node get hrn:node:hadronmemory.com:dev:preflight`, `amalit spec ls -m hadronmemory.com:specs`.
 (A **bare** v2 node URN is ambiguous to the CLI — keep the `hrn:node:` prefix, or pass
 `-m <org:memory>` with a bare loc.)
 When referring a human to a node, link `https://hadronmemory.com/app/u/<URN>`.
@@ -179,7 +179,7 @@ personal-memory isolation). It prints each App's raw `hdr_app_…` key at the en
   `prisma/*.sql`, applied by `post-push.sql`.
 - **Migrations**: `prisma/migrations/<YYYYMMDDHHMMSS>_<name>/migration.sql`, hand-edited where Prisma can't express it,
   with a hand-typed timestamp prefix.
-- **Specs**: the platform law corpus `hrn:mem:hadronmemory.com:specs` (`hadron spec get <citation>`). The old Spec Kit
+- **Specs**: the platform law corpus `hrn:mem:hadronmemory.com:specs` (`amalit spec get <citation>`). The old Spec Kit
   trees and the server constitution were retired on 2026-09-22; code comments citing them are history, not law.
   `no-agent-specific-code` exemptions: `.github/no-agent-specific-exemptions.txt`.
 

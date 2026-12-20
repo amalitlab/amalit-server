@@ -1,7 +1,7 @@
 /**
  * #5259 — joinAgentTeamHost over the real `/graphql` handler: the server half of #5210's measurement U6 (is a sign-in
- * token from `hadron auth login` admitted to the person-only key mutations?). A user key whose OAuth grant includes
- * `account` (what `hadron auth login` requests) is admitted and joins; one limited to `mcp` is refused at /graphql before
+ * token from `amalit auth login` admitted to the person-only key mutations?). A user key whose OAuth grant includes
+ * `account` (what `amalit auth login` requests) is admitted and joins; one limited to `mcp` is refused at /graphql before
  * any resolver runs. And the raw key appears in the join's response body only, never in a log line.
  * Not a measurement of the CLI: hadron-server#5210 owns U6.
  */
@@ -58,7 +58,7 @@ beforeEach(async () => {
 });
 
 describe('U6, the server half: who reaches joinAgentTeamHost through /graphql', () => {
-  it('a user key granted `account` (as `hadron auth login` asks) is admitted, and joins', async () => {
+  it('a user key granted `account` (as `amalit auth login` asks) is admitted, and joins', async () => {
     const lines: string[] = [];
     const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((m) =>
       vi.spyOn(console, m).mockImplementation((...a: unknown[]) => { lines.push(a.map(String).join(' ')); }));

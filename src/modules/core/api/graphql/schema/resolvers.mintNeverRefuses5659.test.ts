@@ -11,23 +11,16 @@
  * Kept: the lost-race alias path (retryDerivedSlugRace, pinned in resolvers.derivedSlugRace5300.test.ts) and a SUPPLIED
  * slug's own refusal (resolvers.slugArg5203.test.ts); neither door takes a supplied slug.
  */
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-let graphsPath: string;
-vi.mock('../../../../../shared/config.js', async (original) => ({
-  ...await original<typeof import('../../../../../shared/config.js')>(),
-  get GRAPHS_PATH() { return graphsPath; },
-}));
-beforeAll(() => { graphsPath = mkdtempSync(join(process.env.GRAPHS_PATH!, 'mintneverrefuses5659-')); });
-beforeEach(() => { rmSync(graphsPath, { recursive: true, force: true }); mkdirSync(graphsPath); });
-afterAll(() => rmSync(graphsPath, { recursive: true, force: true }));
+// #7120: nothing here writes under GRAPHS_PATH. A memory create projects no root node since #3952, and the Git
+// mirror is not subscribed in tests (#6892), so the private graph root this file kept (#2796) and its file counts
+// are gone; a probe of every test here saw no read of GRAPHS_PATH and no entry under the root.
 afterEach(() => vi.restoreAllMocks());
 
 const M = resolvers.Mutation as any;
