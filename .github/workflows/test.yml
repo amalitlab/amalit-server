@@ -202,7 +202,8 @@ jobs:
           # #7462: a statement over 2 s is logged with its bind parameters, in full by default. skillPlan's 33 MB
           # properties INSERT then put a 33 MB line in this log, and the runner's own "Stop containers" step, which
           # prints the service log before it removes the container, stalled on it for 40+ minutes. Each logged
-          # parameter is cut at 1 kB (log_parameter_max_length; errors log none by default).
+          # parameter is cut at 1 kB (log_parameter_max_length; errors log none by default). That bounds each
+          # parameter, not the line: a literal in the statement text is not cut, which the #7462 stop step covers.
           psql "${DATABASE_URL%/*}/postgres" -v ON_ERROR_STOP=1 -q -c "CREATE EXTENSION IF NOT EXISTS pg_buffercache"
           # pg_reload_conf() only signals the server: a fresh session sees the new values once the reload lands.
           for _ in $(seq 1 10); do
@@ -322,17 +323,19 @@ jobs:
       # #7462: the bound on the runner's own teardown. Its "Stop containers" post step prints the service container's
       # whole log, then removes the container, with no time limit; a hung print or stop held the required check for
       # 40+ minutes, and the job's timeout-minutes did not end it. This step is LAST, so the suite, the #6792 evidence
-      # and the #4377 log above have all read the cluster first. It stops the cluster (5 s grace, then SIGKILL) and
-      # empties the container's log, so the runner's print and remove have nothing left to wait on. It only cleans up:
-      # continue-on-error and its own caps keep the job's result the suite's, and a failure here leaves the runner's
-      # teardown as it was before #7462.
+      # and the #4377 log above have all read the cluster first. On any job that is not green (failed, cancelled, timed
+      # out) it first prints a bounded copy of the log, which would otherwise be lost. It stops the cluster (5 s grace,
+      # then SIGKILL) and empties the container's log, so the runner's print and remove have nothing left to wait on.
+      # It only cleans up: continue-on-error and its own caps keep the job's result the suite's, and a failure here
+      # leaves the runner's teardown as it was before #7462.
       - name: Stop the test cluster before the runner's teardown (#7462)
         if: always()
         continue-on-error: true
-        timeout-minutes: 2
+        timeout-minutes: 3
         env:
           SERVICE_ID: ${{ job.services.postgres.id }}
-        run: scripts/ci/stop-service-container.sh "$SERVICE_ID"
+          JOB_STATUS: ${{ job.status }}
+        run: scripts/ci/stop-service-container.sh "$SERVICE_ID" "$JOB_STATUS"
 
   test-related:
     # Related PR tests run on PG17; the full merge-group suite retains the PG16 lane.
@@ -435,7 +438,8 @@ jobs:
           # #7462: a statement over 2 s is logged with its bind parameters, in full by default. skillPlan's 33 MB
           # properties INSERT then put a 33 MB line in this log, and the runner's own "Stop containers" step, which
           # prints the service log before it removes the container, stalled on it for 40+ minutes. Each logged
-          # parameter is cut at 1 kB (log_parameter_max_length; errors log none by default).
+          # parameter is cut at 1 kB (log_parameter_max_length; errors log none by default). That bounds each
+          # parameter, not the line: a literal in the statement text is not cut, which the #7462 stop step covers.
           psql "${DATABASE_URL%/*}/postgres" -v ON_ERROR_STOP=1 -q -c "CREATE EXTENSION IF NOT EXISTS pg_buffercache"
           # pg_reload_conf() only signals the server: a fresh session sees the new values once the reload lands.
           for _ in $(seq 1 10); do
@@ -544,17 +548,19 @@ jobs:
       # #7462: the bound on the runner's own teardown. Its "Stop containers" post step prints the service container's
       # whole log, then removes the container, with no time limit; a hung print or stop held the required check for
       # 40+ minutes, and the job's timeout-minutes did not end it. This step is LAST, so the suite, the #6792 evidence
-      # and the #4377 log above have all read the cluster first. It stops the cluster (5 s grace, then SIGKILL) and
-      # empties the container's log, so the runner's print and remove have nothing left to wait on. It only cleans up:
-      # continue-on-error and its own caps keep the job's result the suite's, and a failure here leaves the runner's
-      # teardown as it was before #7462.
+      # and the #4377 log above have all read the cluster first. On any job that is not green (failed, cancelled, timed
+      # out) it first prints a bounded copy of the log, which would otherwise be lost. It stops the cluster (5 s grace,
+      # then SIGKILL) and empties the container's log, so the runner's print and remove have nothing left to wait on.
+      # It only cleans up: continue-on-error and its own caps keep the job's result the suite's, and a failure here
+      # leaves the runner's teardown as it was before #7462.
       - name: Stop the test cluster before the runner's teardown (#7462)
         if: always()
         continue-on-error: true
-        timeout-minutes: 2
+        timeout-minutes: 3
         env:
           SERVICE_ID: ${{ job.services.postgres.id }}
-        run: scripts/ci/stop-service-container.sh "$SERVICE_ID"
+          JOB_STATUS: ${{ job.status }}
+        run: scripts/ci/stop-service-container.sh "$SERVICE_ID" "$JOB_STATUS"
 
   # Aggregation gate: a single stable check named `test` that passes iff every
   # shard and the Node regressions passed. Keep THIS as the required status check
