@@ -32,7 +32,7 @@
  *  - a TASK reason for a stall ALARM or a CHILD_FINISHED (#1704), alone or
  *    joined as above: nudged once, then acked, recorded in the receipt like an
  *    assignment. An alarm names its task, its stall rule (read from the alarm,
- *    which must still be unacknowledged) and the `hadron team alarm ack <id>`
+ *    which must still be unacknowledged) and the `amalit team alarm ack <id>`
  *    to run after acting, because delivery is never an acknowledgement
  *    (cor:agt:050:20); a finished child names the child task.
  *  - any wake carrying another reason (END_SESSION, which needs the host
@@ -180,7 +180,7 @@ export const ACK = `mutation($p:[String!]!){acknowledgeWakes(proofs:$p){acknowle
 export const WORKER_CHECK = `query($w:ID!,$a:ID){worker(ref:$w,appRef:$a){id checkStatus{lastCheckedAt}}}`;
 /**
  * #5579 (Refs #2363): one step of the worker's reporting line (cor:agt:020:12) — the head this worker reports to,
- * with the stale-claim flag, read the same way `hadron team worker get` shows it. The escalation destination is the
+ * with the stale-claim flag, read the same way `amalit team worker get` shows it. The escalation destination is the
  * FIRST LIVE owner up this line (cor:agt:050:26; Vera's #2363 ruling: "the worker's head", never a fixed name), so a
  * retired head is walked past exactly as the server's own alarm chain walks past it (src/lib/agentTasks/alarmChain.ts:
  * the live same-App line, nearest first; only an empty line falls back elsewhere).
@@ -870,7 +870,7 @@ export class SafeError extends Error {}
 /**
  * The only way an exception becomes log text. This script's own SafeErrors keep their message; anything else (a router
  * helper's RouterError, a runner or filesystem exception, a bug) is reduced to a class plus an allowlisted code, because its
- * message can carry Orca or hadron output, a typed nudge, a draft or a proof (#2070 LOCAL P2-2, outer catch).
+ * message can carry Orca or amalit output, a typed nudge, a draft or a proof (#2070 LOCAL P2-2, outer catch).
  */
 export function describeError(e: unknown): string {
   if (e instanceof SafeError) return scrub(e.message);
@@ -920,7 +920,7 @@ export function scrub(s: string): string {
     .slice(0, 600);
 }
 
-/** Parse a hadron api reply; throws a class-only error on GraphQL/transport failure (never the server's message). */
+/** Parse a amalit api reply; throws a class-only error on GraphQL/transport failure (never the server's message). */
 function gql(run: Runner, argv: string[]): any {
   const res = run(argv);
   let data: any;
@@ -1161,7 +1161,7 @@ const realPath = (p: string): string => { try { return realpathSync(p); } catch 
 
 /**
  * The receivers on this host (#2138, Hugo #26221: a hand-kept roster missed 17 subscribed workers). A worker is reachable
- * here through a worktree among Orca's terminals whose CLI binding (`hadron team session start`) names it AND names its
+ * here through a worktree among Orca's terminals whose CLI binding (`amalit team session start`) names it AND names its
  * CURRENT session (George's #2161 P2, Ada #26314): the worker's newest session, read from the server, must be open, be
  * that worker's, and be the binding's session in the binding's App. A binding left behind after the worker ended or was
  * rebound elsewhere is stale, so a terminal later reused in that worktree is never taken for the worker. Among several
@@ -1687,10 +1687,10 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
  * output the worker's tool truncated or saved counts only once the worker has read the rest (George's #2156 residual).
  */
 export function nudgeText(tickers: string[], tasks: Array<string | NudgeTask>, openTasks = '', mappedBase: ReadonlySet<string> = new Set()): string {
-  const tagged = 'run `hadron team chat read --mentions-me --limit 1` (it prints `cursor #C; channel head #H`), '
-    + 'then `hadron team chat read --mentions-me --since C --all` and act on the tagged messages it returns; '
+  const tagged = 'run `amalit team chat read --mentions-me --limit 1` (it prints `cursor #C; channel head #H`), '
+    + 'then `amalit team chat read --mentions-me --since C --all` and act on the tagged messages it returns; '
     + 'only if that read succeeded and you saw all of its output (if your tool truncated or saved it, read the rest first; '
-    + 'if you can\'t, don\'t mark), run `hadron team chat mark-read --through H` with the H that read printed';
+    + 'if you can\'t, don\'t mark), run `amalit team chat mark-read --through H` with the H that read printed';
   // #2138 (Marco #26709): a coordinator's ticker asks for its base tick, the tagged check FIRST and then the sweep, so
   // the nudge never tells a coordinator to skip the sweep. A wake that carries both tickers is the coordinator's.
   const check = tickers.some((t) => BASE_TICK_TICKERS.has(t) && !mappedBase.has(t))
@@ -1704,7 +1704,7 @@ export function nudgeText(tickers: string[], tasks: Array<string | NudgeTask>, o
   const alarms = all.filter((t) => t.event === 'ALARM');
   const children = all.filter((t) => t.event === 'CHILD_FINISHED');
   const ticker = tickers.length ? `; ticker ${tickers.join(', ')}` : '';
-  const which = assigned.length === 1 ? `hadron team task get ${assigned[0]}` : 'hadron team task list';
+  const which = assigned.length === 1 ? `amalit team task get ${assigned[0]}` : 'amalit team task list';
   if (!alarms.length && !children.length) return `Hadron task assigned (${assigned.join(', ')}${ticker}): ${check}; then start the task (\`${which}\`). ${rule}${openTasks}`;
   // #1704: an alarm names its task and rule and how to acknowledge it, since delivery is never an acknowledgement
   // (cor:agt:050:20); a finished child names the child.
@@ -1715,8 +1715,8 @@ export function nudgeText(tickers: string[], tasks: Array<string | NudgeTask>, o
   ];
   const actions = [
     ...(assigned.length ? [`start the assigned task (\`${which}\`)`] : []),
-    ...alarms.map((a) => `act on task ${a.id} (\`hadron team task get ${a.id}\`), then acknowledge its alarm with \`hadron team alarm ack ${a.eventId}\` (this message is not an acknowledgement)`),
-    ...children.map((c) => `review the finished child task (\`hadron team task get ${c.id}\`)`),
+    ...alarms.map((a) => `act on task ${a.id} (\`amalit team task get ${a.id}\`), then acknowledge its alarm with \`amalit team alarm ack ${a.eventId}\` (this message is not an acknowledgement)`),
+    ...children.map((c) => `review the finished child task (\`amalit team task get ${c.id}\`)`),
   ];
   return `Hadron task wake (${items.join('; ')}${ticker}): ${check}; then ${actions.join('; ')}. ${rule}${openTasks}`;
 }

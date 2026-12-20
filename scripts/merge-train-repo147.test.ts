@@ -35,10 +35,10 @@ describe('hadron-internal#147 merge-train repository names', () => {
     const calls: string[][] = [];
     const run = (cmd: string, args: string[]) => {
       calls.push([cmd, ...args]);
-      if (cmd === 'hadron' && args[2] === 'mine') return JSON.stringify({ tasks: [{ handle: 'AT0.1.9.1', status: 'PENDING', title: 'Merge hadron-server#7' }] });
+      if (cmd === 'amalit' && args[2] === 'mine') return JSON.stringify({ tasks: [{ handle: 'AT0.1.9.1', status: 'PENDING', title: 'Merge hadron-server#7' }] });
       if (cmd === 'gh') return JSON.stringify({ state: 'open', head: 'a'.repeat(40) });
-      if (cmd === 'hadron' && args[2] === 'list') return JSON.stringify({ tasks: args.includes(OLD) ? [{ id: 'id-1', handle: 'AT0.1' }] : [] });
-      if (cmd === 'hadron' && args[2] === 'readiness') return JSON.stringify({ ready: true, slots: [] });
+      if (cmd === 'amalit' && args[2] === 'list') return JSON.stringify({ tasks: args.includes(OLD) ? [{ id: 'id-1', handle: 'AT0.1' }] : [] });
+      if (cmd === 'amalit' && args[2] === 'readiness') return JSON.stringify({ ready: true, slots: [] });
       throw new Error(`unexpected ${cmd} ${args.join(' ')}`);
     };
     const lines: string[] = [];

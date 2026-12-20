@@ -74,8 +74,8 @@ function world(over: Partial<World> = {}): World {
 }
 
 const WRITE_PREFIXES = [
-  'gh pr comment', 'gh issue comment', 'hadron team task start', 'hadron team task finish', 'hadron team task create',
-  'hadron team chat post', 'git worktree remove', 'git worktree prune',
+  'gh pr comment', 'gh issue comment', 'amalit team task start', 'amalit team task finish', 'amalit team task create',
+  'amalit team chat post', 'git worktree remove', 'git worktree prune',
 ];
 
 function fake(w: World, files: Record<string, string> = {}) {
@@ -106,8 +106,8 @@ function fake(w: World, files: Record<string, string> = {}) {
     }
     if (cmd === 'gh' && args[0] === 'issue' && args[1] === 'view') return `${w.issueStates?.[Number(args[2])] ?? 'CLOSED'}\n`;
     if (cmd === 'gh' && (a.startsWith('pr comment') || a.startsWith('issue comment'))) return 'https://github.com/x#issuecomment-1\n';
-    if (cmd === 'hadron' && a === 'team task mine --json') return JSON.stringify([]);
-    if (cmd === 'hadron' && a.startsWith('team task list --ref ')) {
+    if (cmd === 'amalit' && a === 'team task mine --json') return JSON.stringify([]);
+    if (cmd === 'amalit' && a.startsWith('team task list --ref ')) {
       const n = Number(/pull\/(\d+)$/.exec(args[4])?.[1]);
       if (w.refOwner && !args[4].startsWith(`https://github.com/${w.refOwner}/`)) return `note line\n[]`;
       const rows = [
@@ -116,8 +116,8 @@ function fake(w: World, files: Record<string, string> = {}) {
       ];
       return `note line\n${JSON.stringify(rows)}`;
     }
-    if (cmd === 'hadron' && a.startsWith('team task list --creator ')) return JSON.stringify(w.created);
-    if (cmd === 'hadron' && args[0] === 'team' && args[1] === 'task' && args[2] === 'get') {
+    if (cmd === 'amalit' && a.startsWith('team task list --creator ')) return JSON.stringify(w.created);
+    if (cmd === 'amalit' && args[0] === 'team' && args[1] === 'task' && args[2] === 'get') {
       reads += 1;
       // The fact phase reads each PR's merge task once (two reads); the reads after it are the stability probe, and the
       // first `unstableReads` of those fail as a deploy's 503 would.
@@ -128,14 +128,14 @@ function fake(w: World, files: Record<string, string> = {}) {
       if (reads > 2 && w.probes?.length && w.probes.shift() === false) throw new Error('503');
       const t = allTasks().find((x) => x.handle === args[3] || x.id === args[3]);
       if (!t) throw new Error('not found');
-      const late = calls.filter((c) => c[0] === 'hadron' && c[3] === 'get' && c[4] === args[3]).length > 1;
+      const late = calls.filter((c) => c[0] === 'amalit' && c[3] === 'get' && c[4] === args[3]).length > 1;
       const status = late ? (w.statusAtAct?.[t.handle] ?? t.status) : t.status;
       return JSON.stringify({ id: t.id, handle: t.handle, status, description: t.description });
     }
-    if (cmd === 'hadron' && args[0] === 'team' && args[1] === 'pr' && args[2] === 'readiness') {
+    if (cmd === 'amalit' && args[0] === 'team' && args[1] === 'pr' && args[2] === 'readiness') {
       return JSON.stringify({ ready: true, slots: [{ slot: 'local', verdict: 'APPROVE' }, { slot: 'qa', state: 'PASS' }] });
     }
-    if (cmd === 'hadron' && (a.startsWith('team task start ') || a.startsWith('team task finish ') || a.startsWith('team task create ') || a.startsWith('team chat post '))) return 'ok\n';
+    if (cmd === 'amalit' && (a.startsWith('team task start ') || a.startsWith('team task finish ') || a.startsWith('team task create ') || a.startsWith('team chat post '))) return 'ok\n';
     throw new Error(`unexpected call: ${cmd} ${a}`);
   };
   const store: Record<string, string> = { [SUITE_PATH]: JSON.stringify(w.suite), ...files };
@@ -252,11 +252,11 @@ describe('#6052 close-out: --apply', () => {
     expect(r.writes().map(short)).toEqual([
       'gh pr comment 6001 -R',
       'gh issue comment 5001 -R', 'gh issue comment 5002 -R', 'gh issue comment 5003 -R',
-      `hadron team task finish id-6001`,
+      `amalit team task finish id-6001`,
       'gh pr comment 6002 -R',
-      'hadron team task start id-6002', 'hadron team task finish id-6002',
-      `hadron team task create Check main at ${BATCH.slice(0, 10)} after merge train ${TRAIN}`,
-      `hadron team chat post ${TRAIN}: #6001 #6002 pushed at ${BATCH.slice(0, 10)}, suite green, 25 min; dropped #5932 (conflict).`,
+      'amalit team task start id-6002', 'amalit team task finish id-6002',
+      `amalit team task create Check main at ${BATCH.slice(0, 10)} after merge train ${TRAIN}`,
+      `amalit team chat post ${TRAIN}: #6001 #6002 pushed at ${BATCH.slice(0, 10)}, suite green, 25 min; dropped #5932 (conflict).`,
       'git worktree remove --force /var/tmp/mt/wt', 'git worktree prune',
     ]);
     const done = JSON.parse(r.store[STATE]).done;
@@ -303,7 +303,7 @@ describe('#6052 close-out: --apply', () => {
     // a sleep after every probe but the last: eleven sleeps before the first write
     expect(r.sleeps).toEqual(Array(11).fill(10000));
     const first = r.calls.findIndex((c) => WRITE_PREFIXES.some((w) => c.join(' ').startsWith(w)));
-    const probes = r.calls.slice(0, first).filter((c) => c[0] === 'hadron' && c[3] === 'get').length;
+    const probes = r.calls.slice(0, first).filter((c) => c[0] === 'amalit' && c[3] === 'get').length;
     expect(probes).toBe(2 + 12);
   });
 
@@ -323,8 +323,8 @@ describe('#6052 close-out: resumable', () => {
     const w = r.writes().map(short);
     expect(w).not.toContain('gh pr comment 6001 -R');
     expect(w).not.toContain('gh issue comment 5001 -R');
-    expect(w.some((c) => c.startsWith('hadron team task finish id-6001'))).toBe(false);
-    expect(w.some((c) => c.startsWith('hadron team task create'))).toBe(false);
+    expect(w.some((c) => c.startsWith('amalit team task finish id-6001'))).toBe(false);
+    expect(w.some((c) => c.startsWith('amalit team task create'))).toBe(false);
     expect(w).toContain('gh issue comment 5002 -R');
   });
 
@@ -343,7 +343,7 @@ describe('#6052 close-out: resumable', () => {
     expect(writes).not.toContain('gh pr comment 6001 -R');
     expect(writes).not.toContain('gh issue comment 5002 -R');
     expect(writes.some((c) => c.includes('id-6002'))).toBe(false);
-    expect(writes.some((c) => c.startsWith('hadron team task create'))).toBe(false);
+    expect(writes.some((c) => c.startsWith('amalit team task create'))).toBe(false);
     const done = JSON.parse(r.store[STATE]).done;
     expect(done['pr-comment-6001'] && done['evidence-5002'] && done['finish-6002'] && done['qa-task']).toBe(true);
   });
@@ -356,7 +356,7 @@ describe('#6052 close-out: resumable', () => {
 
   it('a cancelled QA task with the same title does not count as already there', () => {
     const r = go(world({ created: [{ title: `Check main at ${BATCH.slice(0, 10)} after merge train ${TRAIN}`, status: 'CANCELLED' }] }), true);
-    expect(r.writes().some((c) => c.join(' ').startsWith('hadron team task create'))).toBe(true);
+    expect(r.writes().some((c) => c.join(' ').startsWith('amalit team task create'))).toBe(true);
   });
 });
 
