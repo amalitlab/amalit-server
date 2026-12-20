@@ -62,6 +62,18 @@ export const TASK_STALL_JOB = 'task-stall';
 
 export type TaskStallTickResult = { raised: number; woken: number; cleared: number; undeliverable: number; sessionEnds: number; hostOperationsSettled: number; contextResetsEnded: number; darkRaised: number; cadenceRaised: number; staleSweepRaised: number; saturationRaised: number; teamDarkRaised: number; relaunchStuckRaised: number; hostDeliveryRaised: number };
 
+/** The line each of `team`'s eight steps logs when it throws, in run order (#7326): the test reads this list, so a reworded line cannot drift from it. */
+export const STALL_TEAM_FAILURE_LINES: readonly string[] = [
+  '[task-stall] host-delivery evaluation failed:',
+  '[task-stall] dark-worker evaluation failed:',
+  '[task-stall] stale-sweep evaluation failed:',
+  '[task-stall] team-dark evaluation failed:',
+  '[task-stall] relaunch-stuck evaluation failed:',
+  '[task-stall] resolving session-end requests failed:',
+  '[task-stall] settling unreported host operations failed:',
+  '[task-stall] sweeping context resets failed:',
+];
+
 /**
  * One pass at `now`. Each step runs even when an earlier one failed. The host-delivery, dark-worker, stale-sweep,
  * team-dark and relaunch-stuck passes and the session-end, host-operation and context-reset sweeps are `team`'s, run
@@ -81,14 +93,14 @@ export async function taskStallTick(db: PrismaClient, now = new Date()): Promise
   try {
     result.hostDeliveryRaised = await jobStep('host-delivery', async () => (await (await teamSteps()).evaluateHostDelivery(db, now)).length);
   } catch (err) {
-    console.error('[task-stall] host-delivery evaluation failed:', err);
+    console.error(STALL_TEAM_FAILURE_LINES[0], err);
   }
   // #2755: before the escalation below, so an episode whose conditions cleared is ended first and its next owner is not
   // woken on a stale schedule (the task alarms re-derive that inside wakeDueOwners; the dark alarm settles it here).
   try {
     result.darkRaised = await jobStep('dark-workers', async () => (await (await teamSteps()).evaluateDarkWorkers(db, now)).length);
   } catch (err) {
-    console.error('[task-stall] dark-worker evaluation failed:', err);
+    console.error(STALL_TEAM_FAILURE_LINES[1], err);
   }
   // #2763: with the dark-worker pass, before the escalation, for the same reason.
   try {
@@ -100,7 +112,7 @@ export async function taskStallTick(db: PrismaClient, now = new Date()): Promise
   try {
     result.staleSweepRaised = await jobStep('stale-sweeps', async () => (await (await teamSteps()).evaluateStaleSweeps(db, now)).length);
   } catch (err) {
-    console.error('[task-stall] stale-sweep evaluation failed:', err);
+    console.error(STALL_TEAM_FAILURE_LINES[2], err);
   }
   // #3819 slice 1: the saturation episodes and their alarm (cor:agt:060:14, :15). Its alarm has no chain, so the
   // escalation below never wakes anyone for it; it runs with the other episode passes for one ordering.
@@ -114,14 +126,14 @@ export async function taskStallTick(db: PrismaClient, now = new Date()): Promise
   try {
     result.teamDarkRaised = await jobStep('team-dark', async () => (await (await teamSteps()).evaluateTeamDark(db, now)).length);
   } catch (err) {
-    console.error('[task-stall] team-dark evaluation failed:', err);
+    console.error(STALL_TEAM_FAILURE_LINES[3], err);
   }
   // #5704: a host that has reported for longer than the App's limit that it cannot bring a worker back. Before the
   // escalation, so an episode whose condition is gone is ended first and its next owner is not woken.
   try {
     result.relaunchStuckRaised = await jobStep('relaunch-stuck', async () => (await (await teamSteps()).evaluateRelaunchStuck(db, now)).length);
   } catch (err) {
-    console.error('[task-stall] relaunch-stuck evaluation failed:', err);
+    console.error(STALL_TEAM_FAILURE_LINES[4], err);
   }
   try {
     result.woken = await jobStep('wake-due-owners', () => wakeDueOwners(db, now));
@@ -149,18 +161,18 @@ export async function taskStallTick(db: PrismaClient, now = new Date()): Promise
   try {
     result.sessionEnds = await jobStep('session-ends', async () => (await teamSteps()).sweepSessionEndRequests(db, now));
   } catch (err) {
-    console.error('[task-stall] resolving session-end requests failed:', err);
+    console.error(STALL_TEAM_FAILURE_LINES[5], err);
   }
   try {
     // #1881 (cor:agt:070:02): nothing stays in flight forever.
     result.hostOperationsSettled = await jobStep('host-operations', async () => (await teamSteps()).sweepUnreportedHostOperations(db, now));
   } catch (err) {
-    console.error('[task-stall] settling unreported host operations failed:', err);
+    console.error(STALL_TEAM_FAILURE_LINES[6], err);
   }
   try {
     result.contextResetsEnded = await jobStep('context-resets', async () => (await teamSteps()).sweepContextResets(db, now));
   } catch (err) {
-    console.error('[task-stall] sweeping context resets failed:', err);
+    console.error(STALL_TEAM_FAILURE_LINES[7], err);
   }
   return result;
 }

@@ -10,7 +10,7 @@
  *   - a live ADMIN / OWNER of an org-owned App's org;
  *   - a platform ADMIN / OWNER: for an org-owned App except the acts that let them in
  *     ({@link PLATFORM_ADMIN_NOT_ON_ORG_APP}, #7044), for a USER-owned App only for the acts
- *     {@link PLATFORM_ADMIN_ON_PERSONAL_APP} admits (#1734).
+ *     {@link PLATFORM_ADMIN_ACTS} admits (#1734).
  *
  * This replaces the strict reading (#1713, Rook's P1-1) that excluded the last
  * two arms. Its first reason is gone: `joinApp` never hands out `owner` since
@@ -34,11 +34,13 @@ import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 
 /**
  * #1734 (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, hrn:node:hadronmemory.com:specs:cor:acl:010:01): which acts of
- * managing a USER-owned App a platform ADMIN / OWNER has, with no membership in it. They administer the App; they do not
- * read what is in it, run its machines, or let themselves in. Every other arm of {@link managesApp} ignores the act. A
+ * managing an App a platform ADMIN / OWNER has through that role alone. On a USER-owned App this table is the whole answer
+ * (the name was `PLATFORM_ADMIN_ON_PERSONAL_APP` until #7242); on an organization's App the role gives every act but those
+ * of {@link PLATFORM_ADMIN_NOT_ON_ORG_APP}, so `AppManagerAct` is defined here for both. On a user-owned App they have no
+ * membership: they administer the App, they do not read what is in it, run its machines, or let themselves in. Every other arm of {@link managesApp} ignores the act. A
  * door that names no act gives them nothing on a user-owned App, so a new door is closed until someone decides.
  */
-const PLATFORM_ADMIN_ON_PERSONAL_APP = {
+const PLATFORM_ADMIN_ACTS = {
   /**
    * Members, listing and revoking App keys, settings, uninstalling an Agent, directing tasks (an assignment commands no
    * host); nothing that returns content.
@@ -63,7 +65,12 @@ const PLATFORM_ADMIN_ON_PERSONAL_APP = {
   'run-launch': false,
   /** A right that rests on reading the App's content: prompts, install-memory text, team notes, attaching a memory. */
   content: false,
-  /** Becoming a member of the App, or changing one's own role in it ({@link appsManagedOnlyByPlatformRole}). */
+  /**
+   * Becoming a member of the App, or changing one's own role in it. `false` here and in {@link PLATFORM_ADMIN_NOT_ON_ORG_APP}
+   * means "managed in one's own right": {@link appsManagedOnlyByPlatformRole} asks `managesAppBatch` for this act, and an App
+   * the caller manages only by the platform role is one where the answer is `false`. Change what this act means and that
+   * function changes with it (pinned in `platformAdminOrgApp7044.test.ts`).
+   */
   'self-admission': false,
   /** Taking a worker's name, which opens its working memory. */
   'hold-worker': false,
@@ -73,7 +80,7 @@ const PLATFORM_ADMIN_ON_PERSONAL_APP = {
   secret: false,
 } as const satisfies Record<string, boolean>;
 
-export type AppManagerAct = keyof typeof PLATFORM_ADMIN_ON_PERSONAL_APP;
+export type AppManagerAct = keyof typeof PLATFORM_ADMIN_ACTS;
 
 /**
  * #7044 (QLY = A, hrn:node:hadronmemory.com:specs:cor:acl:010:01, "An admin never lets themselves in"): the acts the
@@ -122,15 +129,16 @@ export const OWNER_MEMBER_OF_LIVE_APP_OWNER: Prisma.AppMemberWhereInput = {
 export function platformAdminManagesPersonalApp(
   caller: ManagerIdentity, app: Pick<ManagedApp, 'ownerUserId'>, act: AppManagerAct | undefined,
 ): boolean {
-  if (app.ownerUserId === null || act === undefined || !PLATFORM_ADMIN_ON_PERSONAL_APP[act]) return false;
+  if (app.ownerUserId === null || act === undefined || !PLATFORM_ADMIN_ACTS[act]) return false;
   if (!caller.userId || caller.impersonation || isRunPrincipal(caller)) return false;
   return holdsPlatformRole(caller);
 }
 
 /**
  * #1734, #7044: the Apps among `apps` that the platform role is this caller's ONLY claim to manage. There they may not
- * make themselves a member, by any door: `ensureAppMember` (their own role included), `joinApp` with `App.selfJoin`,
- * which promises the same answer, and the owner row `createApp` gives its creator. They choose which Agents stay
+ * make themselves a member, by any door: `ensureAppMember` (their own role included), `joinApp` (`App.selfJoin` reads this
+ * too, but from the roles the request carries where `joinApp` reads the live ones, so a token older than a role change can make
+ * the two disagree: `joinApp`'s answer decides), and the owner row `createApp` gives its creator. They choose which Agents stay
  * installed, and the oldest one left decides whether an App is open, so joining an open App admits themselves as well.
  * Empty for anyone without the platform role. Pass a transaction context to decide on live roles and memberships.
  */

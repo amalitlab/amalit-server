@@ -638,7 +638,13 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // memory, the new nullable `MergeEntitlementOutcome.appId` the App; listed under `App.attachedMemories`' gates). `appId` is null on
 // every other kind. The preview's credential counts, passkey blocker and alarm count now share their predicates with the merge.
 // No migration, no MCP change.
-// 0.108.0 — ANSWER CHANGE (GraphQL and MCP) (#7269, cor:aut:040, QRC = A): at the five passkey-confirmed doors of 0.100.0 (`createUserApiKey`,
+// 0.108.0 — BREAKING (behaviour; the SDL and MCP change in descriptions only) (#5452, Holger 2026-11-28 "By default, the search should only include `info`",
+// cor:api:090:02): an unqualified `findNodes` and `hadron_find_nodes` (`appNodes` applies no node-type default and is unchanged) (no `nodeType`, `nodeTypes` or `allNodeTypes`) includes ONLY `info` nodes, in every mode;
+// `record`, `task`, `parent`, `system`, `chat-message` and every free-form type are reached by naming them. Unchanged: an explicit `nodeType` / `nodeTypes`, `allNodeTypes`,
+// an ask for instructions (`isRunnable: true`, or a role in an instruction family: every type but chat-message), the memory-class SYSTEM default, access, deleted rows and
+// comments. `findObjects` applies no node-type default (it is scoped by `objectType`), so it now also returns `system` and `chat-message` objects. The task matcher names no
+// node type. No migration.
+// 0.109.0 — ANSWER CHANGE (GraphQL and MCP) (#7269, cor:aut:040, QRC = A): at the five passkey-confirmed doors of 0.100.0 (`createUserApiKey`,
 // `deleteUser`, `addOrgMember` and `updateOrgMember` with role OWNER, `createUserInvitation` with memberRole OWNER), a caller that can never
 // confirm (a worker session, App key, run or impersonated session) is no longer refused PASSKEY_CONFIRMATION_REQUIRED with no request: it gets
 // PASSKEY_CONFIRMATION_UNAVAILABLE with `extensions.reason` from the closed set IMPERSONATION, RUN, WORKER_SESSION, APP_KEY (one reason, judged in
@@ -646,7 +652,7 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // the code. A person acting as themselves (REQUIRED with a request), a person with no passkey (REGISTRATION_REQUIRED), the cooling-off answer,
 // a caller with no user id and none of the four kinds (it keeps REQUIRED with no request; a run or an App key with no user id is one of the four), and both switches off are unchanged. `createUserApiKey` still refuses an impersonated session FORBIDDEN, before the gate.
 // No migration, no SDL shape change (descriptions only).
-export const HADRON_SERVER_VERSION = '0.108.0';
+export const HADRON_SERVER_VERSION = '0.109.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
