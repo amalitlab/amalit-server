@@ -196,7 +196,7 @@ describe('#7240 the page: an unreadable time, the refusal lines, the notes', () 
   });
 
   it('UX F7, F8: a note is shown before "You asked to"', async () => {
-    const note = 'An OWNER can make others owners and can demote or remove any owner.';
+    const note = 'An OWNER can give the owner role, and demote or remove an owner, as long as one owner remains.';
     const { els } = await page({ ...key, act: 'OWNER_GRANT', note, change: 'Make @ben an OWNER of Acme (acme)' }, { act: 'OWNER_GRANT' });
     expect(els.review.children.map((c) => c.tagName)).toEqual(['h2', 'p', 'dl', 'button']);
     expect(els.review.children[1].textContent).toBe(note);

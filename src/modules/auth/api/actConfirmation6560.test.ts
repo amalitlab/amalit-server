@@ -37,7 +37,7 @@ async function prove(requestId: string, key = holgerKey, nonce = 'browser-nonce-
   return c.proveAct(db, { requestId, ceremonyId: open.ceremonyId, browserNonceHash: hash(nonce), credentialId: key.credentialId,
     assertion: key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(open.challenge, 'base64url'), origin: ORIGIN, rpId: RP }) });
 }
-type Proved = { outcome: 'confirm'; nonce: string; ceremonyId: string; challenge: string; summary: { act: string; change: string; done: string; details: Array<[string, string]> } };
+type Proved = { outcome: 'confirm'; nonce: string; ceremonyId: string; challenge: string; summary: { act: string; change: string; done: string; note?: string | null; details: Array<[string, string]> } };
 async function proved(requestId: string, key = holgerKey) {
   const p = await prove(requestId, key);
   expect(p.outcome).toBe('confirm');
