@@ -324,7 +324,15 @@ describe('#3659 parity: one test drives the read and the recorder', () => {
 
 /** #7000: the statements one call issued that the other did not (a multiset difference), with the counts, for the failure message. */
 function differingStatements(few: string[], many: string[]): string {
-  return `${few.length} vs ${many.length}`;
+  const left = new Map<string, number>();
+  for (const q of few) left.set(q, (left.get(q) ?? 0) + 1);
+  const only: string[] = [];
+  for (const q of many) {
+    const n = left.get(q) ?? 0;
+    if (n > 0) left.set(q, n - 1); else only.push(`  + many only: ${q}`);
+  }
+  for (const [q, n] of left) for (let i = 0; i < n; i++) only.push(`  - few only:  ${q}`);
+  return `4 nodes issued ${few.length} statements, 20 nodes ${many.length}; the statements that differ:\n${only.join('\n')}`;
 }
 
 describe('#7000 the cost case names the statement that differs', () => {
