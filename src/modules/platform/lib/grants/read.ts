@@ -230,7 +230,8 @@ export async function listGrantUses(db: Db, grantId: string, page: { take: numbe
     select: { id: true, at: true, workerId: true, sessionId: true, runId: true, detail: true, detailBlankedAt: true, detailBlankedByUserId: true },
   });
   // An erased blanker reads null, as an erased revoker does (cor:acl:140:08); the sealed id is never echoed.
-  const blankers = [...new Set(rows.map((r) => r.detailBlankedByUserId).filter((u): u is string => u !== null))];
+  // Only a manager reads the blanker (the field resolver nulls it for anyone else), so only a manager's page looks it up (blind F5).
+  const blankers = asManager ? [...new Set(rows.map((r) => r.detailBlankedByUserId).filter((u): u is string => u !== null))] : [];
   const live = new Set(blankers.length === 0 ? [] : (await db.user.findMany({ where: { id: { in: blankers }, deletedAt: null }, select: { id: true } })).map((u) => u.id));
   return {
     items: rows.map((r) => {

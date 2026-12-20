@@ -60,7 +60,7 @@ describe('#6518: the one UPDATE grant_events admits (blanking a use\'s note)', (
     for (const set of [
       // Worker and session ids are fenced against identities that exist (#1162), so they are changed to NULL, which that fence admits.
       `action = 'REVOKE'`, `actor_user_id = 'x'`, `worker_id = NULL`, `session_id = NULL`, `run_id = 'r-1'`,
-      `at = TIMESTAMP '2000-01-01'`, `app_id = '${w.app2Id}'`,
+      `at = TIMESTAMP '2000-01-01'`, `app_id = '${w.app2Id}'`, `id = 'another-id'`, `grant_id = 'another-grant'`,
     ]) {
       await refusedAndUnchanged(e, `UPDATE grant_events SET ${set} WHERE id = $1`, /grant events are append-only/);
       await refusedAndUnchanged(e, `UPDATE grant_events SET ${BLANK}, ${set} WHERE id = $1`, /grant events are append-only/);

@@ -16,6 +16,7 @@ import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../../../auth/middleware
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 import { DB_NOW, dropTestActions, insertEvent, insertGrantUnguarded, raw, seedWorld, type World } from '../../../lib/grants/grantFixtures3668.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
+import { grantManageMutations } from './resolvers.grantManage.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -54,6 +55,7 @@ const USE_FIELDS = 'total items{id at workerId sessionId runId detail detailBlan
 const RECORD = 'mutation($g:ID!,$v:JSON!,$d:String!){recordGrantUse(grantRef:$g,values:$v,detail:$d){uses}}';
 const APP_GRANTS = `query($a:String!){appGrants(appRef:$a){items{id uses{${USE_FIELDS}}}}}`;
 const GRANT = `query($r:ID!){grant(ref:$r){id uses{${USE_FIELDS}}}}`;
+const GRANTS = `query{grants{items{id uses{${USE_FIELDS}}}}}`;
 const GRANT_PAGE = `query($r:ID!,$l:Int,$o:Int){grant(ref:$r){uses(limit:$l,offset:$o){${USE_FIELDS}}}}`;
 const MY = `query{myGrants{items{id uses{${USE_FIELDS}}}}}`;
 const BLANK = `mutation($e:ID!){blankGrantUseNote(eventId:$e){id uses{${USE_FIELDS}}}}`;
@@ -122,6 +124,7 @@ describe('#6518 part 1: Grant.uses, read by whoever may read the grant', () => {
     const { g } = await grantWithTwoUses({ issuer_user_id: memberId });
     const r = await post(memberKey, null, REVOKE, { r: g });
     expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
+    // By design (blind F4 on 33392144): a non-reader's page is the empty page, total 0, the same as a grant with no uses.
     expect(r.data.revokeGrant.uses).toEqual({ total: 0, items: [] });
     expect(JSON.stringify(r)).not.toContain(NOTE_1);
   });
@@ -208,7 +211,7 @@ describe('#6518 parts 2 and 3: blankGrantUseNote', () => {
     expect([a.errors, b.errors]).toEqual([undefined, undefined]);
     const at = (r: any) => r.data.blankGrantUseNote.uses.items.find((i: any) => i.id === second).detailBlankedAt;
     expect(at(a)).toBe(at(b));
-    expect((await events(g)).find((e) => e.id === second).detail_blanked_at).toBeTruthy();
+    expect((await events(g)).find((e) => e.id === second)).toMatchObject({ detail: null, detail_blanked_by_user_id: managerId });
   });
 
   it('M6: an ended grant\'s note can be blanked: a leaked secret does not depend on the grant being live', async () => {
@@ -227,3 +230,65 @@ describe('#6518 parts 2 and 3: blankGrantUseNote', () => {
     expect(await useCount(g)).toBe(1);
   });
 });
+
+describe('#6518 blind review of 33392144 (AT0.16187.1.2): the refusal matrix and every read path', () => {
+  it('F2a: a person who holds, asked for or issued the grant, and does not manage the App, gets the one answer, and nothing is written', async () => {
+    const held = await active({ worker_id: null, user_id: memberId });
+    const heldUse = await insertEvent(w, held, { action: 'USE', detail: NOTE_2 });
+    const { g: asked, second: askedUse } = await grantWithTwoUses({ requested_by_user_id: memberId });
+    const { g: issued, second: issuedUse } = await grantWithTwoUses({ issuer_user_id: memberId });
+    const answers = new Set<string>();
+    for (const e of [heldUse, askedUse, issuedUse]) {
+      const r = await post(memberKey, null, BLANK, { e });
+      answers.add(`${code(r)}|${r.errors?.[0]?.message}`);
+    }
+    const unknown = await post(managerKey, null, BLANK, { e: generateId() });
+    expect([...answers]).toEqual([`${code(unknown)}|${unknown.errors?.[0]?.message}`]);
+    for (const g of [held, asked, issued]) expect((await events(g)).filter((e) => e.detail_blanked_at !== null)).toEqual([]);
+  });
+
+  it('F2b: the manager as a headless run, as an App key, and through an impersonated session gets the one answer; the same context minus the marker blanks', async () => {
+    const { g, second } = await grantWithTwoUses();
+    const person = { db, userId: managerId, appId: w.appId, organizationId: w.orgId, roles: [] };
+    for (const ctx of [
+      { ...person, clientId: 'run:some-run' },
+      { db, appKeyId: 'some-key', appId: w.appId, organizationId: w.orgId, roles: [] },
+      { ...person, impersonation: { orgId: w.orgId } },
+    ]) {
+      await expect(grantManageMutations.blankGrantUseNote(null, { eventId: second }, ctx as never)).rejects.toMatchObject({ extensions: { code: 'GRANT_NOT_MANAGER' } });
+    }
+    expect((await events(g)).find((e) => e.id === second).detail).toBe(NOTE_2);
+    const ok = await grantManageMutations.blankGrantUseNote(null, { eventId: second }, person as never);
+    expect(ok.id).toBe(g);
+    expect((await events(g)).find((e) => e.id === second).detail).toBeNull();
+  });
+
+  it('F3: every read path of a grant\'s readers shows its uses (grant, grants, myGrants, appGrants, a manager\'s revoke and blank); the issuer\'s and requester\'s records do not', async () => {
+    const { g } = await grantWithTwoUses();
+    const total = (page: any) => page?.total;
+    expect(total((await post(memberKey, workerSession, GRANT, { r: g })).data.grant.uses)).toBe(2);
+    expect(total((await post(memberKey, workerSession, GRANTS)).data.grants.items.find((i: any) => i.id === g).uses)).toBe(2);
+    expect(total((await post(managerKey, null, APP_GRANTS, { a: w.appId })).data.appGrants.items.find((i: any) => i.id === g).uses)).toBe(2);
+    const held = await active({ worker_id: null, user_id: memberId });
+    await insertEvent(w, held, { action: 'USE', detail: NOTE_1 });
+    expect(total((await post(memberKey, null, MY)).data.myGrants.items.find((i: any) => i.id === held).uses)).toBe(1);
+    const firstUse = (await events(g)).find((e) => e.action === 'USE').id;
+    expect(total((await post(managerKey, null, BLANK, { e: firstUse })).data.blankGrantUseNote.uses)).toBe(2);
+    expect(total((await post(managerKey, null, REVOKE, { r: g })).data.revokeGrant.uses)).toBe(2);
+  });
+
+  it('F11: an erased blanker reads null for the manager too; a page of limit 0 and one past the end are empty with the total', async () => {
+    const { g, second } = await grantWithTwoUses();
+    const helper = (await db.user.create({ data: { handle: `h-${generateId().slice(-6)}` } })).id;
+    await db.orgMember.create({ data: { organizationId: w.orgId, userId: helper, role: 'ADMIN' } });
+    expect((await post(await keyFor(helper), null, BLANK, { e: second })).errors).toBeUndefined();
+    await db.user.update({ where: { id: helper }, data: { deletedAt: new Date() } });
+    const page = (await post(managerKey, null, APP_GRANTS, { a: w.appId })).data.appGrants.items.find((i: any) => i.id === g).uses;
+    expect(page.items.find((i: any) => i.id === second)).toMatchObject({ detail: null, detailBlankedByUserId: null });
+    expect(page.items.find((i: any) => i.id === second).detailBlankedAt).toBeTruthy();
+    for (const [l, o] of [[0, 0], [5, 9]]) {
+      expect((await post(memberKey, workerSession, GRANT_PAGE, { r: g, l, o })).data.grant.uses).toEqual({ total: 2, items: [] });
+    }
+  });
+});
+
