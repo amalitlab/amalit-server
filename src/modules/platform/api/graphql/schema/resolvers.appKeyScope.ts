@@ -67,14 +67,13 @@ async function revokeScopeAsPlatformAdmin(
   apply: ApplyScope,
   instruction?: ActInstruction | null,
 ) {
-  requireWritable(ctx, app);
-  requireKnownScope(scope);
   const refuse = () => keyNotFound(key.id);
   const admit = async (txCtx: Context) => {
     const fresh = await loadApp(txCtx, app.id);
     if (!fresh || fresh.deletedAt) throw refuse();
-    requireWritable(txCtx, fresh);
+    // The live role is judged first: a token that still carries the platform role learns nothing else.
     await admitAppManagement(txCtx, fresh, refuse, instruction);
+    requireWritable(txCtx, fresh);
   };
   await withAuthorizedTx(
     ctx,
@@ -83,12 +82,14 @@ async function revokeScopeAsPlatformAdmin(
     async (tx, txCtx) => {
       await lockCallerSession(tx, txCtx.sessionId);
       await admit(txCtx);
+      requireKnownScope(scope);
       const live = await tx.appKey.findFirst({ where: { id: key.id, appId: app.id, revokedAt: null }, select: { id: true } });
       if (!live) throw refuse();
       // A person as themselves (a worker session never gets here), so there is no instructed act to record.
       await apply(tx, key.id, scope, txCtx.userId!);
     },
-    { lockMode: 'exclusive' },
+    // Admitted past the anchor so that `requireWritable` answers an uninstalled App, after the role is judged.
+    { lockMode: 'exclusive', allowUninstalledApp: true },
   );
   return ctx.db.appKey.findUniqueOrThrow({ where: { id: key.id } });
 }

@@ -3,7 +3,7 @@
  * (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, "They may still revoke a grant or a key scope"). Only revoking
  * opens. Lee owns App L; Pat is a platform ADMIN with no member row; Kim is a stranger.
  */
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { randomBytes } from 'node:crypto';
 import { APP_KEY_PREFIX, hashAppKey } from '../../modules/auth/middleware/auth.js';
@@ -108,6 +108,10 @@ describe("#7378 a platform admin and the scopes of a key on a person's App", () 
   it('is judged on the live role, not the one the request carries', async () => {
     await db.user.update({ where: { id: pat.id }, data: { roles: ['READER'] as never } });
     expect(await refusal(revoke(asPat()))).toBe('APP_KEY_NOT_FOUND');
+    // Before any other refusal: a stale token learns nothing about the key or its App.
+    expect(await refusal(revoke(asPat(), key.id, 'no:such'))).toBe('APP_KEY_NOT_FOUND');
+    await db.app.update({ where: { id: app.id }, data: { uninstalledAt: new Date() } });
+    expect(await refusal(revoke(asPat()))).toBe('APP_KEY_NOT_FOUND');
     expect(await live()).toBe(1);
   });
 
@@ -115,6 +119,19 @@ describe("#7378 a platform admin and the scopes of a key on a person's App", () 
     expect(await refusal(revoke(as(kim)))).toBe('APP_KEY_NOT_FOUND');
     expect(await refusal(revoke(as(kim), generateId()))).toBe('APP_KEY_NOT_FOUND');
     expect(await live()).toBe(1);
+  });
+
+  it("a caller the branch is not for takes no lock on the person's App", async () => {
+    const transaction = vi.spyOn(db, '$transaction');
+    try {
+      expect(await refusal(revoke(as(kim)))).toBe('APP_KEY_NOT_FOUND');
+      expect(await refusal(revoke(asPat({ appKeyId: key.id, appId: app.id })))).toBe('APP_KEY_NOT_FOUND');
+      expect(transaction).not.toHaveBeenCalled();
+      await revoke(asPat()); // the spy sees the transaction an admitted caller opens
+      expect(transaction).toHaveBeenCalled();
+    } finally {
+      transaction.mockRestore();
+    }
   });
 
   it('a deleted App answers as before', async () => {
