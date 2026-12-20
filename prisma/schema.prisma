@@ -9674,10 +9674,10 @@ model TaskSessionEndRequest {
 ///
 /// Rule: hrn:node:hadronmemory.com:specs:cor:agt:070:07. Background: #1709, #1881.
 model HostKeyUse {
-  id          String   @id
-  appKeyId    String   @map("app_key_id")
-  appId       String   @map("app_id")
-  hostId      String   @map("host_id")
+  id           String   @id
+  appKeyId     String   @map("app_key_id")
+  appId        String   @map("app_id")
+  hostId       String   @map("host_id")
   /// `register` | `collect` | `report` | `availability` | `read` (#1881: the
   /// App's host registrations or host-operations listing, read with the key;
   /// #2931: its host's tickers, `count` the rows returned) |
@@ -9690,13 +9690,21 @@ model HostKeyUse {
   /// linkDefectToPullRequest; always with a refusedCode, `count` null: no key is admitted at those doors) | `app_write`
   /// (#5817: an App write a host key is REFUSED, updateApp; always with a refusedCode, `count` null: no key is admitted there) |
   /// `mcp` (#5814: an MCP tool call by an App key that no door of its own recorded, answered with refusedCode null or refused with its code; `count` null).
-  action      String
-  operationId String?  @map("operation_id")
-  count       Int?
+  action       String
+  /// #6234 (hrn:node:hadronmemory.com:specs:cor:agt:070:07, QEG A): every distinct action one GraphQL request took, first
+  /// use first; `action` is the first of them. Null on a row written before #6234, or outside a GraphQL request (an MCP
+  /// tool call, a direct call): such a row reads as its one `action`.
+  actions      String[]
+  operationId  String?  @map("operation_id")
+  /// #6234 (Peter, team chat #193317, on QEG A): every operation one GraphQL request's root fields named, in root-field
+  /// order, no repeats; `operationId` is the first. Null when the use named none, on a row written before #6234, or outside
+  /// a GraphQL request: such a row reads as its one `operationId`.
+  operationIds String[] @map("operation_ids")
+  count        Int?
   /// #1881 (hrn:node:hadronmemory.com:specs:cor:agt:070:07, Holger #10849): the refusal's code when the call
   /// was refused, written apart from the refused call so its rollback keeps it.
-  refusedCode String?  @map("refused_code")
-  usedAt      DateTime @default(now()) @map("used_at")
+  refusedCode  String?  @map("refused_code")
+  usedAt       DateTime @default(now()) @map("used_at")
 
   appKey AppKey @relation(fields: [appKeyId], references: [id], onDelete: Cascade)
 

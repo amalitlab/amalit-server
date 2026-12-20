@@ -13,7 +13,7 @@ import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
 import { unrelatedPublicWhere } from '../../../../core/lib/auth/unrelatedPublicMemory.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
-import { mayReadAppTasks } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
+import { mayReadAppTasks } from './appAccessGate.js';
 
 /**
  * #3945: the Apps a caller's task read could ever admit, as an App `where` (a superset that tracks `isAppParticipant`
