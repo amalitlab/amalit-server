@@ -10,6 +10,10 @@
  * 3. The result: each function records exactly the nodes the first version (migration 20261214170000) recorded
  *    (cor:dmo:060:03 and the #6795 gate's acceptance 2).
  *
+ * 4. The pairing (#6853): the update function pairs each row's old and new version without joining old_rows to new_rows.
+ *    Transition tables have no statistics and the rows-read bound in 1 counts persistent tables only, so a return to the
+ *    first version's join would pass it; this reads the plans Postgres runs.
+ *
  * 1 and 3 run in a private clone of this run's template: the state needs its own statistics, and autovacuum off.
  * The text tie between the raw-SQL file and the migrations is edgeMarkPlan6720.test.ts's.
  */
@@ -156,6 +160,86 @@ describe('#6795 the three functions carry the planner setting', () => {
   });
 });
 
+type PlanNode = {
+  'Node Type': string; Plans?: PlanNode[]; 'Parent Relationship'?: string; 'Subplan Name'?: string; 'CTE Name'?: string;
+};
+const JOINS = new Set(['Nested Loop', 'Hash Join', 'Merge Join']);
+/** A CTE's own plan, which EXPLAIN shows once, as an InitPlan named `CTE <name>`; its CTE Scans read it. */
+const isCteDefinition = (n: PlanNode) => n['Parent Relationship'] === 'InitPlan' && /^CTE /.test(n['Subplan Name'] ?? '');
+const ctePlans = (n: PlanNode, into = new Map<string, PlanNode>()): Map<string, PlanNode> => {
+  if (isCteDefinition(n)) into.set(n['Subplan Name']!.slice(4), n);
+  for (const c of n.Plans ?? []) ctePlans(c, into);
+  return into;
+};
+/**
+ * Transition-table scans under `n`, a CTE Scan counted as the scans of the CTE it reads (LOCAL P3 on #7330: a join of
+ * two MATERIALIZED CTEs over old_rows and new_rows has CTE Scans for inputs). A CTE's definition is counted where it is
+ * read, not where EXPLAIN prints it.
+ */
+const tuplestoreScans = (n: PlanNode, ctes: Map<string, PlanNode>): number =>
+  (n['Node Type'] === 'Named Tuplestore Scan' ? 1 : 0)
+  + (n['Node Type'] === 'CTE Scan' && ctes.has(n['CTE Name'] ?? '') ? tuplestoreScans(ctes.get(n['CTE Name']!)!, ctes) : 0)
+  + (n.Plans ?? []).filter((c) => !isCteDefinition(c)).reduce((sum, c) => sum + tuplestoreScans(c, ctes), 0);
+/** The join nodes of a plan with a transition-table scan under more than one of their inputs: a join of old_rows to new_rows. */
+const tuplestoreJoins = (n: PlanNode, ctes: Map<string, PlanNode>): string[] => [
+  ...(JOINS.has(n['Node Type']) && (n.Plans ?? []).filter((c) => !isCteDefinition(c) && tuplestoreScans(c, ctes) > 0).length > 1 ? [n['Node Type']] : []),
+  ...(n.Plans ?? []).flatMap((c) => tuplestoreJoins(c, ctes)),
+];
+
+describe('#6853 the update function pairs old and new rows without joining the transition tables', () => {
+  /**
+   * The plans of the statements `fn` (null: the installed function, otherwise that SQL text installed first) runs for an
+   * update of several rows, as auto_explain reports them, in a transaction that is rolled back. Each statement: its text,
+   * how many transition-table scans its plan has, and the joins that read a transition table on more than one side.
+   * `LOAD 'auto_explain'` needs the contrib module and a superuser (or the module in $libdir/plugins): CI's
+   * pgvector/pgvector:pg17 runs as `postgres`, and orca1's test role is a superuser. A plan that cannot be read fails the
+   * test rather than being skipped.
+   */
+  async function updatePlans(fn: string | null): Promise<{ query: string; scans: number; joins: string[] }[]> {
+    const pg = new Client({ connectionString: process.env.DATABASE_URL });
+    await pg.connect();
+    const plans: { query: string; scans: number; joins: string[] }[] = [];
+    const unread: string[] = [];
+    try {
+      await pg.query('BEGIN');
+      if (fn) await pg.query(fn);
+      await pg.query(`CREATE TEMP TABLE t (LIKE public.edges INCLUDING DEFAULTS) ON COMMIT DROP;
+        CREATE TRIGGER u AFTER UPDATE ON t REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION ${UPDATE_FN}();
+        INSERT INTO t (id, memory_id, source_id, target_id, loc, created_at, updated_at)
+          SELECT 'e' || i, 'm', 's' || i, 't', 'e' || i, now(), now() FROM generate_series(1, 3) i`);
+      await pg.query(`LOAD 'auto_explain'; SET LOCAL auto_explain.log_min_duration = 0; SET LOCAL auto_explain.log_nested_statements = on;
+        SET LOCAL auto_explain.log_format = json; SET LOCAL auto_explain.log_level = notice; SET LOCAL client_min_messages = notice`);
+      pg.on('notice', (msg) => {
+        const json = msg.message?.match(/plan:\s*(\{[\s\S]*\})\s*$/)?.[1];
+        if (!json) return;
+        try {
+          const { 'Query Text': query, Plan: plan } = JSON.parse(json) as { 'Query Text': string; Plan: PlanNode };
+          const ctes = ctePlans(plan);
+          plans.push({ query, scans: tuplestoreScans(plan, ctes), joins: tuplestoreJoins(plan, ctes) });
+        } catch (e) {
+          unread.push(String(e));
+        }
+      });
+      expect((await pg.query(`UPDATE t SET memory_id = 'm2', source_id = source_id || 'x'`)).rowCount).toBe(3);
+      expect(unread, 'every plan auto_explain reported was read').toEqual([]);
+    } finally {
+      await pg.query('ROLLBACK').catch(() => {});
+      await pg.end();
+    }
+    return plans;
+  }
+
+  it('the installed function joins no transition table to another, and the first version is caught doing it', async () => {
+    const installed = await updatePlans(null);
+    // Not vacuous: both of the function's statements were seen, each reading both transition tables.
+    expect(installed.filter((p) => p.scans >= 2).length, JSON.stringify(installed)).toBe(2);
+    expect(installed.flatMap((p) => p.joins), 'joins of old_rows to new_rows in the installed function').toEqual([]);
+    const first = functionIn(read(`migrations/${FIRST}/migration.sql`), UPDATE_FN);
+    expect(first, 'the first version is readable').not.toBeNull();
+    expect((await updatePlans(first)).flatMap((p) => p.joins), 'the first version joins old_rows to new_rows').not.toEqual([]);
+  });
+});
+
 describe('#6795 the three functions record the nodes the first version recorded', () => {
   // Every source has an id of its own, so a case that went wrong cannot hide behind another one. m1 is the memory the
   // edges are held in, unless the id says otherwise; m2 is another memory.
@@ -164,6 +248,10 @@ describe('#6795 the three functions record the nodes the first version recorded'
     same: ['m1', false], self: ['m1', false], soft_source: ['m1', true], to_soft: ['m1', false], other_source: ['m2', false],
     to_other: ['m1', false], held_other: ['m1', false], to_gone: ['m1', false], gone_source: ['m1', false],
     moved_from: ['m1', false], moved_to: ['m1', false], rehomed: ['m1', false], rehomed_other: ['m2', false],
+    // #6853's bulk mixed update: one source per edge.
+    into_source: ['m1', false], out_of_source: ['m1', false], between_others: ['m1', false],
+    swap_from: ['m1', false], swap_to: ['m1', false], held_unmoved: ['m1', false],
+    rehome_from: ['m1', false], rehome_to: ['m3', false], renamed_a: ['m1', false], renamed_b: ['m1', false],
   };
   // [id, source, target, memory held in]
   const EDGES: [string, string, string, string][] = [
@@ -265,6 +353,32 @@ describe('#6795 the three functions record the nodes the first version recorded'
     {
       what: 'update: id changed with the memory', setup: insert([['rehome', 'rehomed_other', 'T', 'm1']]),
       statement: `UPDATE edges SET id = 'rehome2', memory_id = 'm2' WHERE id = 'rehome'`, want: [],
+    },
+    // #6853: one statement moving several edges, one case each (the spec check on the issue), every edge with its own source.
+    {
+      what: 'update: several edges in one statement, rehomed, moved to another source and left in place',
+      setup: insert([
+        ['into', 'into_source', 'other_target', 'm2'], // rehomed into its source memory, target in another: the source
+        ['out', 'out_of_source', 'T', 'm1'], // rehomed out of its source memory, target in it: the source
+        ['between', 'between_others', 'T', 'm3'], // rehomed between two memories, neither its source memory: nothing
+        ['swap', 'swap_from', 'T', 'm1'], // moved to another source, both and the target in its memory: both sources
+        ['unmoved', 'held_unmoved', 'T', 'm2'], // held outside its source memory, changed without a move: nothing
+        // rehomed with a new source, into the new source's memory, target in another: the new source only (the pair's
+        // new version decides; the old source is in neither memory)
+        ['rehome_swap', 'rehome_from', 'other_target', 'm2'],
+        // BLIND P2 on #7330: two rows whose id changes, each rehomed into its source memory with the target in another, as
+        // `into` is. A row whose id changed has no pair (as in the first version's join on id), so neither counts; a
+        // pairing that matched rows by anything but id would count them, as it counts `into`.
+        ['ren_a', 'renamed_a', 'other_target', 'm2'], ['ren_b', 'renamed_b', 'other_target', 'm2'],
+      ]),
+      statement: `UPDATE edges SET
+        id = CASE id WHEN 'ren_a' THEN 'ren_a2' WHEN 'ren_b' THEN 'ren_b2' ELSE id END,
+        memory_id = CASE id WHEN 'into' THEN 'm1' WHEN 'out' THEN 'm2' WHEN 'between' THEN 'm0' WHEN 'rehome_swap' THEN 'm3'
+          WHEN 'ren_a' THEN 'm1' WHEN 'ren_b' THEN 'm1' ELSE memory_id END,
+        source_id = CASE id WHEN 'swap' THEN 'swap_to' WHEN 'rehome_swap' THEN 'rehome_to' ELSE source_id END,
+        description = 'x'
+        WHERE id IN ('into', 'out', 'between', 'swap', 'unmoved', 'rehome_swap', 'ren_a', 'ren_b')`,
+      want: ['into_source', 'out_of_source', 'swap_from', 'swap_to', 'rehome_to'],
     },
   ])('$what', async ({ setup, statement, want }) => {
     const firstSql = read(`migrations/${FIRST}/migration.sql`);
