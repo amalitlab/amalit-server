@@ -15,6 +15,7 @@ import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { requireMemoryManageAccess } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { vectorIndexForList } from '../../modules/core/api/graphql/schema/resolvers.memoryVectorIndex.js';
+import { roleWritersRefusal } from '../../modules/core/lib/nodeRoleWriters.js';
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const Q = resolvers.Query as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
@@ -117,5 +118,44 @@ describe('#6961: unchanged, and pinned', () => {
   it('a memory that is not an Agent\'s: an unattached system row keeps the gate it had for a run on an admin\'s behalf', async () => {
     const stray = await db.memory.create({ data: { id: generateId(), class: 'system', name: 's', urn: `${org.id.toLowerCase()}:stray`, organizationId: org.id } });
     await expect(requireMemoryManageAccess(run(admin), stray)).resolves.toBeUndefined();
+  });
+});
+
+describe('#7361: the cases #6961\'s pins left out', () => {
+  const definition = () => db.memory.findUniqueOrThrow({ where: { id: agentR.systemMemoryId } });
+
+  // The default level refuses a plain contributor whoever they are, so ask at CONTRIBUTOR: there the person passes and
+  // only the run rule can refuse their run.
+  it("a plain contributor's run is refused at a level the contributor passes signed in", async () => {
+    const row = await definition();
+    await expect(requireMemoryManageAccess(direct(contributor), row, 'CONTRIBUTOR')).resolves.toBeUndefined();
+    await expect(requireMemoryManageAccess(run(contributor), row, 'CONTRIBUTOR')).rejects.toThrow('Forbidden');
+    await expect(requireMemoryManageAccess(run(contributor), row)).rejects.toThrow('Forbidden');
+    expect(await vectorIndex(row.id, run(contributor))).toBeNull();
+  });
+
+  it("an admin's run is outside a role rule's ADMIN writer level on the definition memory; the admin signed in is inside", async () => {
+    const config = await db.memoryConfig.upsert({
+      where: { memoryId: agentR.systemMemoryId }, update: {}, create: { id: generateId(), memoryId: agentR.systemMemoryId },
+    });
+    await db.nodeRoleRule.create({ data: { id: generateId(), configId: config.id, role: 'policy', writers: 'ADMIN' } });
+    const refusal = (ctx: Context) => roleWritersRefusal(db, ctx, agentR.systemMemoryId, { priorRole: null, nextRole: 'policy' });
+    expect(await refusal(direct(admin))).toBeNull();
+    expect(await refusal(run(admin))).toMatchObject({ extensions: { code: 'ROLE_WRITER_LEVEL_REQUIRED' } });
+  });
+
+  // A person with an App selected: a user id and an App, not a run. A selection is not a credential
+  // (hrn:node:hadronmemory.com:specs:cor:acl:020:01), so the two-authority conjunction of a run does not apply and the
+  // person keeps their own authority, no more and no less. Expected outcome written on #7361 before this pin.
+  it('a person with an App selected, not a run, is judged by their own authority', async () => {
+    const app = await db.app.create({
+      data: { id: generateId(), urn: `selected-${generateId().toLowerCase()}`, name: 'Selected', organizationId: org.id },
+    });
+    const selected = (u: User): Context => ({ ...direct(u), appId: app.id }) as Context;
+    const row = await definition();
+    await expect(requireMemoryManageAccess(selected(admin), row)).resolves.toBeUndefined();
+    await expect(requireMemoryManageAccess(selected(contributor), row)).rejects.toThrow('Forbidden');
+    expect((await vectorIndex(row.id, selected(admin)))?.waiting).toBeGreaterThan(0);
+    expect(await vectorIndex(row.id, selected(contributor))).toBeNull();
   });
 });
