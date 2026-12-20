@@ -38,6 +38,10 @@ describe('#7241 item 1: a fence opened under a #x line, then blank lines or pros
     ['- a\n#x\n  ```\n'],
     ['\n- a\n#x\n   ```\n'],
     ['- a\n#x\n\n  ```\n\nhello'],
+    ['- a\r\n#x\r\n  ```\r\n\r\nhello'],
+    // A fence closed above is no reason to leave it (a tilde block: a backtick run above is #5323's, see the limits below).
+    ['~~~\nx\n~~~\n\n- a\n#x\n  ```\n\nhello'],
+    ['~~~\nx\n~~~\n\n- a\n#x\n  ```\n'],
   ])('keeps the anchor after %j', body => {
     expect(losers(body)).toEqual(['marked']);
     const out = neutraliseBodyEnd(body);
@@ -53,6 +57,8 @@ describe('#7241 item 1: a fence opened under a #x line, then a bare run at colum
     ['- a\n#x\n  ~~~\n~~~'],
     ['- a\n#x\n  ```\nx\n```'],
     ['- a\n#x\n\n  ```\n```'],
+    ['- a\r\n#x\r\n  ```\r\n```'],
+    ['~~~\nx\n~~~\n\n- a\n#x\n  ```\n```'],
   ])('keeps the anchor after %j', body => {
     expect(losers(body)).toEqual(['commonmark', 'markdownIt']);
     const out = neutraliseBodyEnd(body);
@@ -71,14 +77,35 @@ describe('#7241 item 1: a bare run of the other character', () => {
 });
 
 describe('#7241 item 1: what stays as authored', () => {
+  // An item's fence that may be open above a prose-only tail: the opener is its code, so it is closed as before (main's answer), never escaped.
+  it('closes, and does not escape, an opener that may be code of an item fence', () => {
+    const body = '- ```\n#x\n  ~~~\nx';
+    expect(losers(body)).toEqual(['commonmark', 'markdownIt', 'marked']);
+    const out = neutraliseBodyEnd(body);
+    expect(out.startsWith(`${body}\n`)).toBe(true);
+    expect(losers(out)).toEqual([]);
+  });
   // An earlier fence may still be open: the opener is then its code. The tail is taken only where no fence run sits above the opener.
   it.each([
     ['- ```\n#x\n  ~~~\n~~~'],
     ['- ```\n#x\n\n  ~~~\n~~~'],
     ['x\n- ```\n#x\n  ~~~\n~~~'],
     ['- ```\n#x\n  ~~~\nx\n~~~'],
+    // A quote's fence, whose closer the walk does not read.
+    ['> ```\n> c\n> ```\n\n- ```\n#x\n  ~~~\n~~~'],
   ])('does not touch %j, which every reader keeps', body => {
     expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+  // The limits of the fix, pinned so a change to them is a decision: a bare run indented one space is no bare run here, and an earlier run of the
+  // same character above the opener may close it (#5323's guard, which the prose-only tail met before #7241), so a closed backtick block above
+  // leaves the shape as it was.
+  it.each([
+    ['- a\n#x\n  ```\n ```', ['commonmark', 'markdownIt']],
+    ['```\ncode\n```\n\n- a\n#x\n  ```\n\nhello', ['marked']],
+    ['```\ncode\n```\n\n- a\n#x\n  ```\n```', ['commonmark', 'markdownIt']],
+  ])('leaves %j as it was, the anchor lost in %j', (body, lost) => {
+    expect(losers(body)).toEqual(lost);
     expect(neutraliseBodyEnd(body)).toBe(body);
   });
   it('leaves a fence whose content holds markup as it was', () => {
@@ -124,16 +151,18 @@ describe('#7241 item 2: outerFenceOpenAtEnd', () => {
 });
 
 describe('#7241 item 3: cannot-tell is handled as not-open', () => {
-  // The outputs main wrote when the answer was a boolean (false for both): the container walk judges the text either way.
+  // The outputs main wrote when the answer was a boolean (false for both): the container walk judges the text either way. The answer each
+  // body gets is pinned with it, so a row cannot drift into the wrong kind.
   it.each([
-    ['```a`b\nx\n  ```', '```a`b\nx\n  ```\n```'],
-    ['- a\n  ```\nx', '- a\n  ```\nx'],
-    ['# h\n```\nx', '# h\n```\nx\n```'],
-    ['text\n\n```js\nx', 'text\n\n```js\nx\n```'],
-    ['```a`b\nx', '```a`b\nx'],
-    ['x\n\n```a`b\ny\n\n```\nz', 'x\n\n```a`b\ny\n\n```\nz\n```'],
-    ['- a\n#x\n  ```\nhello', '- a\n#x\n  &#96;&#96;&#96;\nhello'],
-  ])('writes %j as it did', (body, expected) => {
+    ['```a`b\nx\n  ```', 'cannot-tell', '```a`b\nx\n  ```\n```'],
+    ['- a\n  ```\nx', 'cannot-tell', '- a\n  ```\nx'],
+    ['# h\n```\nx', 'cannot-tell', '# h\n```\nx\n```'],
+    ['```a`b\nx', 'cannot-tell', '```a`b\nx'],
+    ['x\n\n```a`b\ny\n\n```\nz', 'cannot-tell', 'x\n\n```a`b\ny\n\n```\nz\n```'],
+    ['- a\n#x\n  ```\nhello', 'cannot-tell', '- a\n#x\n  &#96;&#96;&#96;\nhello'],
+    ['text\n\n```js\nx', 'open', 'text\n\n```js\nx\n```'],
+  ])('writes %j (%s) as it did', (body, answer, expected) => {
+    expect(outerFenceOpenAtEnd(body)).toBe(answer);
     expect(neutraliseBodyEnd(body)).toBe(expected);
     expect(neutraliseBodyEnd(expected)).toBe(expected);
   });

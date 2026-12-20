@@ -2101,12 +2101,15 @@ function fenceBetween(lines: string[], fenceLine: RegExp, from: number, to: numb
   return false;
 }
 
+/** The head of a line that carries a fence run: a quote or list marker, or indentation, then the run (#5523). */
+const FENCE_LINE_HEAD = /^(?:[ ]{0,3}(?:>[ \t]*)+|[ ]{0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+|[ \t]*)(?:`{3,}|~{3,})/;
+
 /**
  * #6417 — whether a fence MAY be open at the start of line `at`: a deliberately rough walk that errs toward "open", so the caller keeps its
  * conservative decision. A run opens a fence (a backtick run with a backtick in its info string does not); a bare run of the same character,
  * at least as long, closes it. A quote prefix on a closer, or a container that ends before its closer, leave the fence open here.
  */
-function fenceMayBeOpenAt(lines: string[], fenceLine: RegExp, at: number): boolean {
+function fenceMayBeOpenAt(lines: string[], fenceLine: RegExp, at: number, anyFence = false): boolean {
   let open: { ch: string; len: number; col: number; afterList: boolean } | null = null;
   let seenItem = false;
   for (let k = 0; k < at; k += 1) {
@@ -2125,7 +2128,8 @@ function fenceMayBeOpenAt(lines: string[], fenceLine: RegExp, at: number): boole
     open = { ch: run[2]![0]!, len: run[2]!.length, col: columnAfter(/^[ \t]*/.exec(l)![0]), afterList: seenItem && (marker || run[1]!.includes('>') || columnAfter(/^[ \t]*/.exec(l)![0]) > 0) };
   }
   // A fence opened before any list marker is a top-level fence: it is the walk's, as before (main answers for it).
-  return open !== null && open.afterList;
+  // #7241: `anyFence` also counts a fence opened before any list marker (a quote's fence, whose closer the walk does not read, stays open here).
+  return open !== null && (anyFence || open.afterList);
 }
 
 /**
@@ -2150,7 +2154,7 @@ function lastFenceInContainer(text: string): boolean | 'marked-item' {
     }
     return walked;
   };
-  const fenceLine = /^(?:[ ]{0,3}(?:>[ \t]*)+|[ ]{0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+|[ \t]*)(?:`{3,}|~{3,})/;
+  const fenceLine = FENCE_LINE_HEAD;
   let i = lines.length - 1;
   while (i >= 0 && !fenceLine.test(lines[i]!)) i -= 1;
   if (i < 0) return false;
@@ -2336,9 +2340,9 @@ function escapeHashInterruptedListFence(text: string): string {
   while (k > 0 && (HASH_FENCE_PROSE.test(lines[k]!) || HASH_FENCE_BLANK.test(lines[k]!) || HASH_FENCE_BARE_RUN.test(lines[k]!))) k -= 1;
   const fence = HASH_FENCE_OPENER.exec(lines[k]!);
   if (!fence) return text;
-  // #7241: a blank line or a bare run in the tail is taken only where no fence run sits above the opener: an earlier fence may still be open there
-  // (an item's, which the walk does not model), and the opener is then its code, which must stay as written.
-  if (lines.slice(k + 1).some((l) => HASH_FENCE_BLANK.test(l) || HASH_FENCE_BARE_RUN.test(l)) && /`{3}|~{3}/.test(lines.slice(0, k).join('\n'))) return text;
+  // #7241: a blank line or a bare run in the tail is taken only where no earlier fence may still be open above the opener (an item's, which the
+  // walk does not model): the opener is then its code, which must stay as written. A fence closed above does not count.
+  if (lines.slice(k + 1).some((l) => HASH_FENCE_BLANK.test(l) || HASH_FENCE_BARE_RUN.test(l)) && fenceMayBeOpenAt(lines, FENCE_LINE_HEAD, k, true)) return text;
   let i = k - 1;
   if (i >= 0 && /^[ \t]*\r?$/.test(lines[i]!)) i -= 1;
   // #6580: one or more hash lines, each no heading.
