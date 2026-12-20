@@ -26,10 +26,10 @@ export function twoRootPagesMessage(legacyRootId: string, slugNode: { id: string
  * prisma/git-mirror-obligation-invariants.sql), so a class or state of its own needs a migration, and nothing outside the
  * server shows either value (#4371). What the platform owes holds as it is
  * (hrn:node:hadronmemory.com:specs:cor:int:010:01, the written-node rule): the row is never dropped, and at the retry cap it
- * is `EXHAUSTED`, still owed, re-armed by the node's next write; and memory validation reports it as a
+ * is `EXHAUSTED`, still owed, re-armed by the node's next write or when the legacy root leaves; and memory validation reports it as a
  * `GIT_MIRROR_FAILED` problem, never a declaration, because an operator must move or delete one of the two pages
- * (hrn:node:hadronmemory.com:specs:cor:api:280:01). Known limit: deleting the legacy root does not re-arm an EXHAUSTED
- * row; the file lands on the slug node's next write or the next full push.
+ * (hrn:node:hadronmemory.com:specs:cor:api:280:01). When the legacy root is deleted or moved, an EXHAUSTED row
+ * is re-armed by a trigger (#7320, hadron_git_mirror_rearm_slug_write), so the retry sweep lands the file.
  */
 export class LegacyRootOwnsReadmeError extends Error {
   constructor(nodeId: string) {

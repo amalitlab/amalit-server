@@ -205,3 +205,30 @@ describe('#7320 the slug node\'s EXHAUSTED write is re-armed when the legacy roo
     expect(await debts()).toEqual([]);
   }, 30_000);
 });
+
+describe('#7320 the guards of the re-arm, each pinned directly', () => {
+  const state = async (nodeId: string) => (await db.gitMirrorObligation.findFirstOrThrow({ where: { memoryId, nodeId, kind: 'WRITE' } })).state;
+  const exhaust = (nodeId: string) => db.gitMirrorObligation.updateMany({ where: { memoryId, nodeId }, data: { state: 'EXHAUSTED', errorClass: 'TREE_WRITE', attempts: MAX_ATTEMPTS } });
+
+  it('a WRITE row of a node that is not live at the slug loc is not revived, even if one is somehow there', async () => {
+    const root = await legacyRoot();
+    const gone = await makeNode(SLUG, SLUG_TEXT, { deletedAt: new Date() });
+    // The delete trigger removes a deleted node's WRITE row, so a stale one is made by hand: the join on the live node is what stops it.
+    await db.gitMirrorObligation.create({ data: { memoryId, nodeId: gone.id, kind: 'WRITE', removeLoc: '', branch: 'main', state: 'EXHAUSTED', errorClass: 'TREE_WRITE', attempts: MAX_ATTEMPTS, attemptSeq: 1n } as never });
+
+    await db.node.update({ where: { id: root.id }, data: { deletedAt: new Date() } });
+
+    expect(await state(gone.id)).toBe('EXHAUSTED');
+  });
+
+  it('a legacy root that was already a tombstone clears nothing: purging it does not re-arm', async () => {
+    const root = await legacyRoot();
+    const slug = await slugNode();
+    await db.node.update({ where: { id: root.id }, data: { deletedAt: new Date() } });
+    await exhaust(slug.id);
+
+    await db.node.delete({ where: { id: root.id } });
+
+    expect(await state(slug.id)).toBe('EXHAUSTED');
+  });
+});
