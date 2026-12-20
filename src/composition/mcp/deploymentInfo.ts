@@ -722,13 +722,15 @@ export interface DeploymentInfo {
 }
 
 /** #5961: a full git commit SHA, the only shape `buildCommit` ever returns. */
-const COMMIT_SHA = /^[0-9a-f]{40}$/;
+const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/;
 
 /**
  * #5961 (cor:api:020:01) — the commit the running image was built from, or null when the build recorded none (a local
  * checkout, a test run) or recorded anything but 40 lowercase hex: a short SHA, padding, upper case or any other text
  * is never echoed, so a misconfigured build argument cannot put arbitrary text on the surface. The value comes from the
  * `HADRON_COMMIT_SHA` build argument, which the Dockerfile keeps in the image environment; nothing else is a source.
+ * It is trusted deployment metadata: this function checks only its shape, never where it came from, so whoever sets
+ * the build argument (or the process environment) decides which SHA is reported.
  *
  * It is NOT part of {@link getDeploymentInfo}: only a signed-in caller may read it (Holger, QCE answer B: any user or
  * key; anonymous gets null), so each surface asks for it after its own authentication check. The env is read per call
@@ -736,7 +738,7 @@ const COMMIT_SHA = /^[0-9a-f]{40}$/;
  */
 export function buildCommit(): string | null {
   const raw = process.env.HADRON_COMMIT_SHA;
-  return raw !== undefined && COMMIT_SHA.test(raw) ? raw : null;
+  return raw !== undefined && COMMIT_SHA_PATTERN.test(raw) ? raw : null;
 }
 
 /**
