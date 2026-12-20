@@ -435,6 +435,12 @@ describe('#7426 pins the #7206 seats deferred', () => {
     // Positive control, asserted on what the turn returns: the same node shape in the shared memory is served to her own turn.
     await put(sharedHome, filed);
     expect((await send(asUser(ann), hers)).systemMessage).toContain('industry=PERSONAL-MEMORY-7426;');
+    // N2 (#7503): the same control for the key's own turn. The key has no speaker (multiHumanDataView), so it reads only a field listed
+    // in `memoryWideKeys`, never `users.<ann>`; with such a value in the shared memory its turn serves it, so the `industry=;` below
+    // is the move and not a turn that never reads the memory.
+    await put(sharedHome, { industry: 'SHARED-CONTROL-7503', memoryWideKeys: ['industry'] });
+    expect((await send(key, sharedChat)).systemMessage).toContain('KEY TURN STAGE industry=SHARED-CONTROL-7503;');
+    await put(sharedHome, filed);
     // Moved to her personal memory (her private chat creates it), it is served to nobody: not to her, not to the key.
     await put(sharedHome, {});
     await M.startChat({}, { agentRef: agent.id, scope: 'private', appRef: app.id, conversationName: 'flow' }, asUser(ann));
@@ -448,13 +454,17 @@ describe('#7426 pins the #7206 seats deferred', () => {
     expect(JSON.stringify(await db.node.findMany({ where: { memoryId: sharedHome } }))).not.toContain('PERSONAL-MEMORY-7426');
   });
 
-  it('a chat with no stamp, or a null one, is CHAT_NOT_FOUND on both turns (an app-class chat without a stamp is refused for everyone, so the key learns nothing)', async () => {
+  it('a chat with no stamp, or a null one, is CHAT_NOT_FOUND to the key on both turns (a person\'s turn refuses the missing stamp as CHAT_MEMORY_OUT_OF_SCOPE, which is why the key must not reach it)', async () => {
     const legacy = await db.node.findFirstOrThrow({ where: { loc: sharedChat, memoryId: sharedHome } });
     const { scope: _scope, ...withoutScope } = legacy.data as Record<string, unknown>;
     for (const data of [withoutScope, { ...withoutScope, scope: null }]) {
       await db.node.update({ where: { id: legacy.id }, data: { data: data as never } });
       const before = await writes();
       for (const call of [() => send(key, sharedChat), () => respond(key, sharedChat)]) expect((await refusal(call())).code).toBe('CHAT_NOT_FOUND');
+      // N1 (#7503): a person's turn on the chat WITHOUT a stamp is refused too (the turn's own scope check), so there "refused for
+      // everyone" holds. A person's turn on a chat stamped `null` is served today (validateChatScopeInvariants lets `null` through);
+      // the key's admission refuses both, and that is all this test pins (the null case: https://github.com/amalitlab/hadron-server/issues/7532).
+      if (!('scope' in data)) expect((await refusal(send(asUser(ann), sharedChat))).code).toBe('CHAT_MEMORY_OUT_OF_SCOPE');
       expect(await writes()).toEqual(before);
     }
   });
@@ -472,6 +482,9 @@ describe('#7426 pins the #7206 seats deferred', () => {
         return typeof value === 'function' ? value.bind(target) : value;
       },
     });
+    // N3 (#7503): before the race the admission succeeds on this very chat, so the refusal below is the in-transaction recheck's.
+    const chatRow = await db.node.findFirstOrThrow({ where: { loc: sharedChat, memoryId: sharedHome } });
+    await expect(admitAppKeyChatTurn(key, chatRow)).resolves.toEqual({ appId: app.id, forUserId: ann });
     expect((await refusal(send({ ...key, db: racing } as Context, sharedChat))).code).toBe('CHAT_NOT_FOUND');
     expect(await messagesOf(sharedChat)).toEqual([]);
   });
