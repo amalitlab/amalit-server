@@ -141,7 +141,7 @@ import {
   ALL_NODE_MERGE_FIELDS,
   type NodeMergeField,
 } from '../../../lib/nodeMerge.js';
-import { mapChatSeqConflict } from '../../../../../shared/lib/prismaErrors.js';
+import { mapChatSeqConflict, isNodeIdUniqueViolation } from '../../../../../shared/lib/prismaErrors.js';
 import { assertStorableText, edgeTextFields } from '../../../../../shared/lib/unstorableTextInput.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
 import {
@@ -2063,6 +2063,13 @@ async function writeNodeCoreRaw(
             { extensions: { code: 'NODE_NOT_FOUND', loc: input.loc, memoryId: input.memoryId } },
           );
         }
+        // #6994 — the caller chose an `id` some node already holds, in a memory they may not read. The answer names only
+        // what they sent: nothing of the holder, and the same whether or not they can read it.
+        if (input.id && isNodeIdUniqueViolation(e)) {
+          throw new GraphQLError(`A node with id "${input.id}" already exists. Send another id, or omit it.`, {
+            extensions: { code: 'CONFLICT' },
+          });
+        }
         throw e;
       }
 
@@ -2821,7 +2828,11 @@ export const nodeMoveOps = {
                   OR: [{ id: source.id }, { loc: { startsWith: `${source.loc}:` } }] } });
                 relocated = subtree.map(n => ({ id: n.id, previousLoc: n.loc, loc: n.loc }));
               }
-              return tx.node.findUniqueOrThrow({ where: { id: source.id }, include: planOnly ? undefined : withEdges });
+              // #6994 — a move to the node's own address takes no row lock, so a hard delete can commit under it
+              // (cor:api:190:02, concurrent source change). Every other shape refuses in `lockSourceForMove`.
+              const unmoved = await tx.node.findUnique({ where: { id: source.id }, include: planOnly ? undefined : withEdges });
+              if (!unmoved) throw new SubtreeMoveSourceChangedError(source.id);
+              return unmoved;
             }
 
             // Rebase the whole loc-subtree via the shared helper (it locks +

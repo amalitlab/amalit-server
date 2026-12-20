@@ -26,14 +26,15 @@ import { reservedTeamPrefix } from '../../../lib/teamTagSnapshot.js';
 // (`roles:<role>` nodes, `data.names`), read at CASTING time — and only when
 // the caller names no explicit worker name. Casting with an explicit name
 // needs no Team Agent at all.
-import { effectiveModelGroups, matchingModelGroupNames, type EffectiveModelGroup } from '../../../../proj/lib/agentTasks/modelGroups.js';
+import type { EffectiveModelGroup } from '../../../needs.js';
+import { effectiveModelGroups, matchingModelGroupNames } from '../../../lib/projNeedsCalls.js';
 import { servedPromptOwnerFields } from './resolvers.servedPrompt.js';
 import { renderLintWarnings } from '../../../lib/bootPromptLint.js';
 import { bootPromptRefusal } from '../../../lib/bootPrompt/refusal.js';
 import { previewServedBootPrompt, readRecordedRevisionContent, recordServedPrompt, resolveServedBootPrompt, type PageServedMemo, type ServeTarget } from '../../../lib/bootPrompt/serve.js';
 import { tierOf } from '../../../lib/family.js';
 import { appWorkerActivity, loadWorkersActivity, queryWorkerActivity, type WorkerActivity } from '../../../lib/workerActivity.js';
-import { workerRunRecordOf, type WorkerRunRecord } from '../../../../proj/lib/agentTasks/runSettings.js';
+import { workerRunRecordOf, type WorkerRunRecord } from '../../../lib/agentTasks/runSettings.js';
 // `team`'s stop signals, tickers, role repositories and terminal view, asked through `platform`'s slots
 // (`platform/needs.ts`).
 import {
@@ -93,8 +94,8 @@ import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { runMayReadTeam } from '../../../lib/auth/runTeamRead.js';
 import { managesApp, lockAppManagerMemberships } from '../../../lib/auth/appManagement.js';
 import { withAuthorizedTx, liveTxContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import { recordInEffect } from '../../../../proj/lib/agentTasks/availability.js';
-import { resolveTaskActor, type TaskApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
+import { recordInEffect } from '../../../lib/agentTasks/availabilityRecord.js';
+import { resolveTaskActor, type TaskApp } from './appAccessGate.js';
 import { tickBatch } from '../../../../core/api/graphql/schema/tickBatch.js';
 import type { AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { appendWorkerCastEvent, appendWorkerCastingEvent, appendWorkerDeletedEvent, appendWorkerRenamedEvent, appendWorkerRetiredEvent, eventActor } from '../../../lib/agentTasks/events.js';
@@ -3483,7 +3484,7 @@ export const workerFieldResolvers = {
       if (!await maySeeWorkerInternals(ctx, worker.appId)) return null;
       const activity = await bindingModelOf(ctx, worker, info);
       if (!activity?.bindingModel) return [];
-      return matchingModelGroupNames(await loadAppModelGroups(ctx, worker.appId, info?.operation?.operation === 'query'), activity.bindingModel);
+      return await matchingModelGroupNames(await loadAppModelGroups(ctx, worker.appId, info?.operation?.operation === 'query'), activity.bindingModel);
     },
     /** #2252 — when that model was self-reported; null when the session never reported one. */
     modelReportedAt: async (

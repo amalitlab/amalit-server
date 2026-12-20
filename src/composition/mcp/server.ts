@@ -126,7 +126,6 @@ import type { NodeWhere } from '../../modules/core/lib/retrieval/nodeWhere.js';
 import { NodeSchemaViolation } from '../../modules/core/lib/validateNodeAgainstSchema.js';
 import { normalizeObjectType, normalizeRole, validateNodeSchemaOnWrite } from '../../modules/core/lib/enforceNodeSchema.js';
 import { validateLocOrThrow } from '../../modules/core/lib/validateLocOrThrow.js';
-import { retireSpecDoor } from '../../modules/specs/api/graphql/schema/resolvers.mutation.retireSpec.js';
 import {
   archiveTombstone,
   discoverArchivePlan,
@@ -179,6 +178,7 @@ import { federationRefusalOf, isFederationRefusal } from '../../modules/fed/lib/
 import { edgeTextFields, unstorableTextText } from '../../shared/lib/unstorableTextInput.js';
 import { refNamesNothing } from '../../shared/lib/entityRef/refNamesNothing.js';
 import { textResult } from '../../shared/mcp/textResult.js';
+import { moduleManifests } from '../modules.js';
 import { publicErrorExtensions } from '../../shared/lib/errorDiagnostics.js';
 import { tagsInputSchema } from '../../modules/core/mcp/tagsInput.js';
 import {
@@ -803,7 +803,7 @@ function emptyNodeLocRefusal(ref: string, field: string) {
  * #1332: a trusted resolver refusal as `[<code>] <message>`, then its public extensions as
  * `key: value` lines (the comment tools' format). Only called for a trusted refusal.
  */
-function codedRefusalText(e: unknown): string {
+export function codedRefusalText(e: unknown): string {
   if (!(e instanceof GraphQLError)) return 'Error: refused';
   const { code, ...rest } = publicErrorExtensions(e.extensions ?? {});
   const extras = Object.entries(rest).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`);
@@ -6567,41 +6567,12 @@ export function createMcpServerInstance(
     async (args) => callGovernedDoor('review', 'update', reviewUpdateArgs, args),
   );
 
-  // ── hadron_retire_spec (#3429) ────────────────────────────────────────
+  // ── the modules' MCP tools (#6896) ────────────────────────────────────
   //
-  // The MCP twin of GraphQL `retireSpec`: it DELEGATES to the one door (cor:api:240:01), so the successor test, the
-  // refusal ladder, the locks and the composed text are never a second copy. The generic node tools refuse a spec
-  // node, and this is the single route an agent has to retire one.
-  server.tool(
-    'hadron_retire_spec',
-    'Retire a spec in ONE transaction: form "rescind" (no successor; pass reason and summary, and withdrawn for a draft that never took effect) or "supersede" (pass successorRef, an EXISTING node in the same memory; reason is optional and summary defaults to the stored abstract). The server composes the superseded tag, the banner under the title and the retirement abstract, and for a supersede inserts the one superseded-by edge. expectedRevision (the spec\'s Revision from hadron_get_node) is REQUIRED: a stale read refuses with [node_write_conflict]. It also refuses, writing nothing, a spec that is already retired or already has a superseded-by* link, and an unusable successor. Adds no authority beyond writing the spec.',
-    retireSpecArgs,
-    async ({ ref, form, expectedRevision, successorRef, withdrawn, reason, summary, authoredWith }) => {
-      try {
-        const out = await retireSpecDoor(
-          {
-            ref, form: form === 'rescind' ? 'RESCIND' : 'SUPERSEDE', expectedRevision,
-            successorRef: successorRef ?? null, withdrawn: withdrawn ?? null, reason: reason ?? null, summary: summary ?? null,
-            authoredWith: authoredWith as AuthoredWithInput | undefined,
-          },
-          doorCtx(),
-        );
-        const node = out.node as { id: string; revSeq?: number };
-        const edge = out.successorEdge;
-        return textResult(
-          `spec retired (${form}): ${ref} (id: ${node.id}${node.revSeq != null ? `, revision: ${node.revSeq}` : ''})` +
-            (edge ? `\nsuperseded-by edge: ${edge.loc} (id: ${edge.id})` : ''),
-        );
-      } catch (e) {
-        // The typed over-cap refusal reads as the same prose hadron_update_node gives (no code prefix, no server fault).
-        if ((e as { extensions?: { code?: string } }).extensions?.code === 'NodeAbstractTooLongError') return refusalResult((e as Error).message);
-        return toolErrorResult(e, () => {
-          const code = (e as { extensions?: { code?: string } }).extensions?.code;
-          return code ? `[${String(code).toLowerCase()}] ${(e as Error).message}` : `Error: ${(e as Error).message}`;
-        }, 'hadron_retire_spec:resolver');
-      }
-    },
-  );
+  // Each module that states `mcpTools` in its manifest registers its tools here, where specs' `hadron_retire_spec`
+  // (#3429) has always been registered: the tool-surface golden compares names in order.
+  const moduleMcpHost = { server, doorCtx };
+  for (const m of Object.values(moduleManifests)) if ('mcpTools' in m) m.mcpTools(moduleMcpHost);
 
   // ── hadron_update_node_data ───────────────────────────────────────────
   //
@@ -7455,7 +7426,9 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
 
             // Move BY ID — id is stable across moves, so this refetch can't race a
             // concurrent move into the same slot.
-            const moved = await tx.node.findUniqueOrThrow({
+            // #6994 — a same-address move takes no row lock, so a hard delete can commit under it: no row is a
+            // concurrent source change, not a fault.
+            const moved = await tx.node.findUnique({
               where: { id: existing.id },
               include: {
                 outgoingEdges: {
@@ -7468,6 +7441,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
                 },
               },
             });
+            if (!moved) throw new SubtreeMoveSourceChangedError(existing.id);
 
             // Immediate children now living under the destination loc (the moved
             // descendants plus any that were pre-staged there).
@@ -7528,7 +7502,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           return refusalResult(`[role_governed] ${e.message}`);
         }
         if (e instanceof SubtreeMoveSourceChangedError) {
-          return textResult('The node was moved concurrently; re-read it and retry.');
+          return refusalResult('[conflict] The node was moved concurrently; re-read it and retry.');
         }
         const placementText = instructionPlacementRefusalText(e);
         if (placementText) return refusalResult(placementText);
@@ -10223,18 +10197,6 @@ const taskUpdateArgs = {
     .boolean()
     .optional()
     .describe('Set false to RETIRE this task — it stops being runnable. Omit to preserve. This door is the only way to change it: the generic surface is refused, because clearing the signal is how a governed node is un-governed.'),
-};
-
-// #3429: module scope, so the one parameter shape is shared across server instances (#2260).
-const retireSpecArgs = {
-  ref: z.string().describe('The spec: a node id or fully-qualified node URN.'),
-  form: z.enum(['rescind', 'supersede']).describe('"rescind" retires with no successor; "supersede" retires in favour of an existing successor.'),
-  expectedRevision: z.number().int().positive().max(2_147_483_647).describe('REQUIRED. The spec\'s Revision as you read it. A mismatch refuses atomically with [node_write_conflict].'),
-  successorRef: z.string().optional().describe('supersede only, required: the existing successor\'s node id or URN, in the same memory.'),
-  withdrawn: z.boolean().optional().describe('rescind only: word it as a draft that never took effect.'),
-  reason: z.string().optional().describe('Required (not blank) with rescind; optional with supersede.'),
-  summary: z.string().optional().describe('Required (not blank) with rescind; with supersede it defaults to the stored abstract.'),
-  authoredWith: AUTHORED_WITH_ARG,
 };
 
 const reviewUpdateArgs = {

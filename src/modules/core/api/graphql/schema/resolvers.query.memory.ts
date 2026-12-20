@@ -736,9 +736,12 @@ export const memoryQueries = {
       };
     },
 
-    // #6784: the paged member list of a group memory, for exactly the audience of Memory.members (one shared
-    // predicate, canListMemoryMembers). Unlike Query.memory it reaches an organization ADMIN or OWNER who is not
-    // a member. Refusal is the typed MEMORY_NOT_FOUND for a missing, deleted or unreadable memory alike
+    // #6784: the paged member list of a group memory. The audience is that of Memory.members (one shared predicate,
+    // memoryMembersArm), and on the member and platform-admin arms this door also requires canReadMemoryRecord (an
+    // impersonation bound to one organization must not list another's group memory); Memory.members sits behind its
+    // parent record's gate. The organization-role arm refuses an App key, a run and an impersonation: kept by the
+    // coordinator on #6813; proposed, not ruled by Holger. Unlike Query.memory it reaches an organization ADMIN or OWNER
+    // who is not a member. Refusal is the typed MEMORY_NOT_FOUND for a missing, deleted or unreadable memory alike
     // (cor:api:140:03); for a memory of another class, a caller who can open its record gets an empty page.
     memoryMembers: async (
       _: unknown,
@@ -758,6 +761,8 @@ export const memoryQueries = {
         const arm = await memoryMembersArm(ctx, m);
         return arm === 'org-admin' || (arm !== null && (await canReadMemoryRecord(ctx, m)));
       };
+      // The callback runs only for an ambiguous address, and that call always throws (memoryRef.ts), so an ordinary
+      // call loads the memory once, below: this `load` is not a duplicate of that one.
       const { id } = await resolveReadableMemoryRef(ctx.db, memoryRef, async (claimantId) => {
         const claimant = await load(claimantId);
         return !!claimant && (await admits(claimant));

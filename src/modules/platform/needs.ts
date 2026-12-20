@@ -23,6 +23,8 @@
  * | `actionAnswers` | The Agent a caller asks as, and the role task an action code maps to, read as the caller. | `team` | the same |
  * | `pendingChecks` | Which of these workers are not expected to check their team channel now, and why. | `team` | the same |
  * | `hostKeys` | Has this App key ever been a host key; record a host key's use apart from the call; run a call and record it as one use. | `team` | the same |
+ * | `projectZero` | Make the App's reserved project `AT0`, in the transaction that creates the App. | `proj` | the same |
+ * | `modelGroups` | The model groups in effect for an App (and an Agent), and which of them a model falls in. | `proj` | the same |
  *
  * **Why an empty slot refuses.** A run that names a tool the server does not have fails loud before any model call.
  * A server that has not said which tools it has cannot tell an unknown name from a known one, so it must not answer
@@ -100,6 +102,21 @@
  * | `actionAnswers` | `askingAgentId` | a gate: the Agent the caller asks as must be live, readable and installed | none (reads) |
  * | | `resolveActionAnswer` | reads the action register as the caller (cor:agt:110:03), in a bounded read of its own, after the caller's commit | none |
  * | `pendingChecks` | `loadPendingReasons` | reads | none |
+ *
+ * **Two slots of `proj` (hadron-server#6882, slice 18).** `proj`, above `platform`, owns the task tables. Two things
+ * `platform` shows or does touch them, so each is asked here; the other helpers of `proj` that `platform` used were
+ * `platform`'s by their idea and moved down (the run settings, the activity marks, the post-limit alarm with its alarm
+ * chain, the availability predicate, the task URN's composer, the host-token format).
+ *
+ * | Slot | Member | What it does for the caller | Lock it takes in the transaction it is handed |
+ * |---|---|---|---|
+ * | `projectZero` | `ensureProjectZero` | creates the App's reserved project `AT0` and its counter when the App has an owner, else nothing (cor:agt:050:01); idempotent | none of its own: it reads the App's `AT0`, then inserts its counter and task rows with ON CONFLICT DO NOTHING, which waits only on a concurrent insert of the same row; `createApp` holds the App row it just made |
+ * | `modelGroups` | `effectiveModelGroups` | the groups in effect for an App and an Agent, read on the client it is handed | none (reads) |
+ * | | `matchingModelGroupNames` | which of the groups a model falls in | none (no database) |
+ *
+ * **Required, because an empty one would answer wrongly.** Without `projectZero` an App made while the slot is empty
+ * would get no `AT0` until its first task; without `modelGroups` a worker would show no groups, silently. Both are
+ * `proj`'s own functions, handed over as they are (`src/composition/hooks.ts`); no member opens a transaction.
  *
  * **`hostKeys` (hadron-server#6884, slice 20, part B).** Which App keys are host keys, and the record of what a host
  * key did, are `team`'s (cor:agt:070:04, cor:agt:070:07). Two places of `platform` need them: the session write gate
@@ -298,8 +315,11 @@ export interface PendingChecksNeed {
   loadPendingReasons: (db: Db, appId: string, workerIds: string[], now: Date) => Promise<Map<string, PendingReason | null>>;
 }
 
-/** What a host key did, as `platform` records it: a refused session write, a refused App write. `team` knows more. */
-export type PlatformHostKeyAction = 'session' | 'app_write';
+/**
+ * What a host key did, as the callers of this slot record it: a refused session write, a refused App write, and a read
+ * (hadron-server#6888: `proj`'s `teamHealth` door for the App's own key records through this slot). `team` knows more.
+ */
+export type PlatformHostKeyAction = 'session' | 'app_write' | 'read';
 
 /** Host keys (cor:agt:070:04, cor:agt:070:07). See "`hostKeys`" at the head of this file. */
 export interface HostKeysNeed {
@@ -328,6 +348,23 @@ export interface WorkerTerminalNeed {
   workerTerminalView: (stored: unknown) => unknown;
 }
 
+/** An App's reserved project `AT0` (cor:agt:050:01). See "Two slots of `proj`" at the head of this file. */
+export interface ProjectZeroNeed {
+  /** Create the App's `AT0` in the caller's transaction; its row id, or null when the App has no owner yet. */
+  ensureProjectZero: (tx: Tx, appId: string, owner: { userId?: string | null; workerId?: string | null } | null) => Promise<string | null>;
+}
+
+/** Where a model group in effect comes from. */
+export type ModelGroupOrigin = 'AGENT' | 'APP_OVERRIDE' | 'APP';
+/** A model group in effect for an App: its name, its model patterns and where it comes from. */
+export type EffectiveModelGroup = { name: string; patterns: string[]; origin: ModelGroupOrigin };
+
+/** Model groups. See "Two slots of `proj`" at the head of this file. */
+export interface ModelGroupsNeed {
+  effectiveModelGroups: (db: Db, appId: string, agentId: string | null) => Promise<EffectiveModelGroup[]>;
+  matchingModelGroupNames: (groups: EffectiveModelGroup[], model: string | null | undefined) => string[];
+}
+
 export interface PlatformNeeds {
   /** Which of `names` are run tools of this server. Reads no database; see the head of this file. */
   runTools: (names: readonly string[]) => Promise<ResolvedRunTools>;
@@ -345,6 +382,8 @@ export interface PlatformNeeds {
   actionAnswers: () => Promise<ActionAnswersNeed>;
   pendingChecks: () => Promise<PendingChecksNeed>;
   hostKeys: () => Promise<HostKeysNeed>;
+  projectZero: () => Promise<ProjectZeroNeed>;
+  modelGroups: () => Promise<ModelGroupsNeed>;
 }
 
 export const platformNeeds = defineNeeds<PlatformNeeds>('platform', {
@@ -362,4 +401,6 @@ export const platformNeeds = defineNeeds<PlatformNeeds>('platform', {
   actionAnswers: { required: true },
   pendingChecks: { required: true },
   hostKeys: { required: true },
+  projectZero: { required: true },
+  modelGroups: { required: true },
 });

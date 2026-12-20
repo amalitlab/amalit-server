@@ -14,11 +14,13 @@ export interface MemoryMembersAudienceContext {
 
 /**
  * #6784 (cor:dmo:060:07, cor:acl:010:01; Holger's ruling QAA = A, 2026-12-13): who may see a group memory's member
- * list. ONE predicate, used by `Memory.members` and by `Query.memoryMembers`, so the two reads cannot drift:
+ * list. ONE audience predicate, used by `Memory.members` and by `Query.memoryMembers`, so the two reads cannot drift on who is
+ * in it. `Query.memoryMembers` adds `canReadMemoryRecord` on the member and platform-admin arms (see `memoryMembersArm`):
  *  - a platform ADMIN or OWNER;
  *  - a current member of the memory, in any role;
  *  - a live ADMIN or OWNER of the live organization that owns the memory (`LIVE_ORG_MEMBERSHIP`), acting as a
- *    person's own credential: an impersonation, an App key and a run are refused this arm (proposed, not ruled).
+ *    person's own credential: an impersonation, an App key and a run are refused this arm (kept by the coordinator on
+ *    #6813; proposed, not ruled by Holger, on `Query.memoryMembers` and on `Memory.members` alike).
  * A user-owned memory (no organization) has no organization arm. The caller checks the memory is group-class.
  */
 export type MemoryMembersArm = 'platform-admin' | 'member' | 'org-admin';

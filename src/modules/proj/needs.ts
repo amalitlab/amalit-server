@@ -13,6 +13,7 @@
  * | `matcherTickSteps` | The four steps of `team` the matcher tick runs, at their places in the pass | `team` | the server does not start (`NeedsUnfilledError`) |
  * | `stallTickSteps` | The eight steps of `team` the stall tick runs, at their places in the pass | `team` | the same |
  * | `stoppedAndHeld` | Which workers are stopped, held, ending a session or launchable now, and the App's stop fence | `team` | the same |
+ * | `alarmDoors` | What the doors of the alarm settings and of availability ask of `team`: the host-lapse lock, the end of a live context reset, the team's health | `team` | the same |
  *
  * **Each step keeps its place.** The steps of `team` run between `proj`'s own, so a slot is not a list run in one
  * place: it is a record of named steps, and each tick calls each member at the step it always ran in, under the same
@@ -46,6 +47,29 @@
  *   before, text for text. The fragment is the slot's answer, read at the call: `proj` holds no copy of its text.
  *
  * A filler that throws fails the caller's own step or transaction, as the imported function did.
+ *
+ * ## `alarmDoors`: what the alarm and availability doors ask of `team` (hadron-server#6888, slice 24)
+ *
+ * `api/graphql/schema/resolvers.agentTaskAlarms.ts` is the door of the App's alarm settings, of availability and of
+ * the team's health. Three of its doors need `team`, and ask through this slot. Its record holds `team`'s own
+ * functions, as they are, each called where the door called the imported function:
+ *
+ * - **`lockAppHostLapse` locks, and says so.** One advisory transaction lock, the App's host-lapse lock, and nothing
+ *   else. The schedule's set door takes it `exclusive` when the write carries the lapse count or the report timeout,
+ *   inside its write transaction, after the App's authority anchors and before it reads or writes the schedule row,
+ *   so a lapse or a report-timeout decision in flight finishes under the old value or waits for the new one (#1863,
+ *   #1881). That place is the door's code and does not move.
+ * - **`cancelLiveReset` and `holdForStopLease` write, inside the caller's transaction.** The availability door calls
+ *   them holding the per-worker lock, before it writes the record: the first ends the worker's live context reset and
+ *   answers its outstanding stop lease; while one is outstanding, the second keeps the worker unavailable until the
+ *   lease ends, and the door then writes nothing itself (cor:agt:050:27). Both take row locks of `team`'s own tables
+ *   and of the worker's availability record, and no advisory lock.
+ * - **`teamHealthView` reads, on the caller's client.** The door's gate decides who may read; the view is `team`'s
+ *   answer, handed to the caller as it is (cor:agt:050:34).
+ *
+ * A filler that throws fails the door's own call or transaction, as the imported function did. The bounds of the
+ * settings and the role-list words are not asked: they are `proj`'s own (`lib/agentTasks/alarmWords.ts`,
+ * `lib/agentTasks/appRoleLists.ts`). A host key's recorded read goes through `platform`'s slot `hostKeys`.
  *
  * The ruling for these slots is the blanket one for slots that carry existing behaviour unchanged (question QOS of
  * the remainder epic, answered by Holger on 2026-12-16).
@@ -116,6 +140,32 @@ export interface StoppedAndHeld {
   readonly exemptPending: ReadonlySet<string>;
 }
 
+/** One worker's line of the team's health: the age of its oldest unacknowledged wake, null when it has none. */
+export type TeamHealthWorkerLine = { workerId: string; role: string | null; oldestWakeAgeSeconds: number | null };
+/** The team's health as `Query.teamHealth` serves it (cor:agt:050:34; `asOf` and `live`: #7107). */
+export type TeamHealthAnswer = {
+  appId: string; dark: boolean; episodeStart: Date | null; windowSeconds: number; workers: TeamHealthWorkerLine[];
+  asOf: Date; live: boolean;
+};
+
+/** What the alarm and availability doors ask of `team` (see the head of this file), each named for the function that fills it. */
+export interface AlarmDoors {
+  /** LOCKS: the App's host-lapse lock, one advisory transaction lock. The schedule's writer takes it `exclusive` (#1863, #1881). */
+  readonly lockAppHostLapse: (tx: Prisma.TransactionClient, appId: string, mode: 'exclusive' | 'shared') => Promise<void>;
+  /** WRITES: end the worker's live context reset (its epoch moves); answers its outstanding stop lease, or null (cor:agt:050:27). */
+  readonly cancelLiveReset: (
+    tx: Prisma.TransactionClient, workerId: string, reason: 'CANCELLED_BY_CLEAR' | 'HOST_LOST', now: Date,
+  ) => Promise<{ resetId: string; leaseEnd: Date } | null>;
+  /** WRITES: keep the worker unavailable until the stop lease ends, instead of making it available now. */
+  readonly holdForStopLease: (
+    tx: Prisma.TransactionClient, w: { workerId: string; appId: string }, lease: { resetId: string; leaseEnd: Date }, now: Date,
+  ) => Promise<void>;
+  /** Whether the App's team is dark, the episode's start, and each worker's oldest unacknowledged wake age (cor:agt:050:34). */
+  readonly teamHealthView: (
+    db: PrismaClient, app: { id: string; organizationId: string | null; ownerUserId: string | null }, now?: Date,
+  ) => Promise<TeamHealthAnswer>;
+}
+
 export interface ProjNeeds {
   /** `team`'s steps of the matcher tick, as a record. See the head of this file. */
   matcherTickSteps: () => Promise<MatcherTickSteps>;
@@ -123,10 +173,13 @@ export interface ProjNeeds {
   stallTickSteps: () => Promise<StallTickSteps>;
   /** `team`'s answers about stopped and held workers, as a record. See the head of this file. */
   stoppedAndHeld: () => Promise<StoppedAndHeld>;
+  /** What the alarm and availability doors ask of `team`, as a record. See the head of this file. */
+  alarmDoors: () => Promise<AlarmDoors>;
 }
 
 export const projNeeds = defineNeeds<ProjNeeds>('proj', {
   matcherTickSteps: { required: true },
   stallTickSteps: { required: true },
   stoppedAndHeld: { required: true },
+  alarmDoors: { required: true },
 });

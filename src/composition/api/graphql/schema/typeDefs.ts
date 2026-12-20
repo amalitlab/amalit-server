@@ -4468,11 +4468,15 @@ const restTypeDefs = `#graphql
     hostId: String!
     "register, collect, report, availability, read (also, #5810, a read of the App's tasks, events, roster, usage or grants, or a search; #5816, a read of its sessions: the sessions, sessionsPage and session queries), (#1969) session: a refused session write (updateSession, endSession), or (#4292) an endAgentlessSession, accepted or refused, or (#1981) issue: a refused issueHostOperation; checkpoint: registerContextResetRecovery with checkpoint input (including replay/refusal); (#5810) task_write: a task write the key was refused (createAgentTask, a task mutation, linkDefectToPullRequest), always with a refusedCode; (#5815) signing: a call of a signing write door (asking for or withdrawing a signature on a node, a grant or a selection), admitted or refused; a read of a signing request or its signature status is a read; the signing fields an operation selects (signature status, signing requests, a request's nodeUrn or signature) leave at most one read row for the whole operation, and none when a signing door of the same operation already recorded. (#5817) app_write: an App write the key was refused (updateApp), always with a refusedCode; (#5814) mcp: an MCP tool call by a host key (an App key that holds or held host:operate; any other key records nothing, and a failed write is logged and the call's answer stands), recorded by its outcome: an answered call leaves an mcp row (refusedCode null) only when no door of its own committed a row for it, admitted or refused; a refused call (including one the SDK refused for invalid arguments or an unknown tool) leaves an mcp row with its refusedCode unless a door committed a refusal for it, so a call whose door recorded an admitted use before the tool refused leaves two rows, the door's and the mcp refusal; an mcp row's count is always null."
     action: String!
-    "The operation a report was about."
+    "#6234 (hrn:node:hadronmemory.com:specs:cor:agt:070:07; Holger, 2026-12-08, QEG A): every distinct action of the use, first use first; action is the first of them. One GraphQL request is one use however many root fields it selects (queries and mutations): its row lists each action its fields took. A use recorded before #6234, or outside a GraphQL request (an MCP tool call), lists its one action."
+    actions: [String!]!
+    "The operation a report was about. #6234: for a GraphQL request with several root fields, the first of operationIds."
     operationId: ID
-    "How many operations a collection returned, or workers a registration listed; (#5810) for a read, the rows it returned (a list or page its length, a single object 1, an empty or absent answer 0; #5988: counted by each read for its own answer, so a page counts the rows on the page, never its total, and teamAvailability counts its worker and family records together). Null for a refused task_write or app_write, for an mcp call, for a signing use (admitted or refused), and for the one read row an operation leaves for the signing fields it selected (the operation is the use; the row carries no count and must not be summed)."
+    "#6234 (hrn:node:hadronmemory.com:specs:cor:agt:070:07, QEG A): every operation the use named, in root-field order, no repeats; operationId is the first. Empty when it named none. A use recorded before #6234, or outside a GraphQL request, lists its one operationId."
+    operationIds: [ID!]!
+    "How many operations a collection returned, or workers a registration listed; (#5810) for a read, the rows it returned (a list or page its length, a single object 1, an empty or absent answer 0; #5988: counted by each read for its own answer, so a page counts the rows on the page, never its total, and teamAvailability counts its worker and family records together). Null for a refused task_write or app_write, for an mcp call, for a signing use (admitted or refused), and for the one read row an operation leaves for the signing fields it selected (the operation is the use; the row carries no count and must not be summed). #6234 (hrn:node:hadronmemory.com:specs:cor:agt:070:07, QEH A): a GraphQL request with several root fields is one use, and its count is the sum of the counts its fields recorded (3 tasks and 4 grants: 7), null only when none recorded a count."
     count: Int
-    "#1881 — the refusal code when the server refused this use (e.g. APP_KEY_SCOPE_REQUIRED); null for a use that succeeded. A refused use is recorded too (hrn:node:hadronmemory.com:specs:cor:agt:070:07: every use)."
+    "#1881 — the refusal code when the server refused this use (e.g. APP_KEY_SCOPE_REQUIRED); null for a use that succeeded. A refused use is recorded too (hrn:node:hadronmemory.com:specs:cor:agt:070:07: every use). #6234 (QEI A): when one root field of a request is refused and others are answered, the request's one use carries the first refusal code in root-field order."
     refusedCode: String
     usedAt: DateTime!
   }
@@ -6691,6 +6695,12 @@ const restTypeDefs = `#graphql
     id: ID!
     memory: Memory!
     role: String!
+    """
+    #3951 (hrn:node:hadronmemory.com:specs:cor:dmo:050:09): true when the Agent's server-owned chat turns search this
+    memory as well as the chat's home memory (hrn:node:hadronmemory.com:specs:cor:cht:020:01). It limits and never grants:
+    a turn reads the memory only as far as its caller may.
+    """
+    retrieval: Boolean!
     createdAt: DateTime!
   }
 
@@ -7146,6 +7156,8 @@ const restTypeDefs = `#graphql
     userId: ID!
     "Null when the person has no name or the caller may not see it."
     name: String
+    "hrn:user:<handle> (#6849). Null when the person has no handle, or one that cannot form a URN. A person's URN is visible to any signed-in viewer (hrn:node:hadronmemory.com:specs:cor:acl:070:01), so it is never null because of who reads."
+    urn: String
   }
 
   enum PiiAccessEntryKind {
@@ -7198,6 +7210,24 @@ const restTypeDefs = `#graphql
     name: String
     "Whether the account or worker no longer exists. A null name alone does not say so."
     erased: Boolean!
+    """
+    hrn:user:<handle> for a person, hrn:worker:<root>:<app-slug>:<worker-slug> for a worker, built on the slug (#6849). Null when
+    the account or worker no longer exists, the person has no handle or one that cannot form a URN, or (a worker) the App's URN
+    cannot be composed or the record is read after the App was deleted or uninstalled (a new App may hold its handle). A retired
+    worker keeps its URN. Never null because of who reads.
+    """
+    urn: String
+  }
+
+  "A person named in a past set of security reviewers (#6849). An account that is gone keeps its id and shows no name or URN."
+  type PiiAccessReviewer {
+    id: ID!
+    "The person's name where the reader may see it (hrn:node:hadronmemory.com:specs:cor:acl:070:01); otherwise the handle. Null when erased, or when the person has neither."
+    name: String
+    "hrn:user:<handle>. Null when erased, or when the handle cannot form a URN."
+    urn: String
+    "Whether the account no longer exists (a merged account counts)."
+    erased: Boolean!
   }
 
   enum PiiAccessRecordKind {
@@ -7225,6 +7255,8 @@ const restTypeDefs = `#graphql
     gapLastAt: DateTime
     entries: [PiiAccessListEntry!]
     reviewerUserIds: [ID!]
+    "REVIEWERS_CHANGE: the same set as reviewerUserIds, in the same order, each as a person (#6849). Empty when the new set names nobody; null on every other kind."
+    reviewers: [PiiAccessReviewer!]
     recordedAt: DateTime!
   }
 
@@ -8412,7 +8444,7 @@ const restTypeDefs = `#graphql
     direction: SortDirection
   }
 
-  "Sortable fields of sessions (#603). type orders by the declared order of session types: DEVELOPER, CHATBOT, AUTOMATION, EDGE. Left out: summary, worker, llmModel, duration and tokens (joined or computed)."
+  "Sortable fields of sessions and sessionsPage (#603, #7322). type orders by the declared order of session types: DEVELOPER, CHATBOT, AUTOMATION, EDGE. Left out: summary, worker, llmModel, duration and tokens (joined or computed)."
   enum SessionSortField {
     startedAt
     endedAt
@@ -8462,7 +8494,7 @@ const restTypeDefs = `#graphql
   }
 
   """
-  Sortable fields of usageEvents (#603): the three a reader sees on every row, whoever recorded it. Left out: nodeLoc and
+  Sortable fields of usageEvents and usageEventsPage (#603, #7322): the three a reader sees on every row, whoever recorded it. Left out: nodeLoc and
   tokens (computed), and every identity field (userId, sessionId, organizationId, appId), which another principal's row
   shows as null.
   """
@@ -11324,14 +11356,14 @@ const restTypeDefs = `#graphql
     usageEvents(type: String, memoryRef: ID, nodeRef: ID, loc: String, since: DateTime, until: DateTime, appKey: ID, limit: Int, offset: Int, "Order by these fields (#603); left out, null or empty keeps newest first." sort: [UsageEventSortInput!]): [UsageEvent!]!
     """
     #2212 - \`usageEvents\` as a page: the same principal gate, the same loc/nodeRef rules and the same two scopes
-    (own activity when no resource is named, #2817), ordered newest first with an id tiebreak, with the windowed total.
+    (own activity when no resource is named, #2817), ordered newest first with an id tiebreak unless sort says otherwise, with the windowed total.
     since is inclusive and until is exclusive: since <= createdAt < until.
     Bounds must be ISO date-times with Z or an explicit offset.
     Either bound may be omitted; invalid bounds or since >= until are BAD_USER_INPUT.
     hrn:node:hadronmemory.com:specs:cor:acl:090:01; paging: hrn:node:hadronmemory.com:specs:cor:api:120:04. Sizes as \`tickersPage\`.
     appKey filters by an App key exactly as on usageEvents (#2944), and the total counts the filtered rows.
     """
-    usageEventsPage(type: String, memoryRef: ID, nodeRef: ID, loc: String, since: DateTime, until: DateTime, appKey: ID, limit: Int, offset: Int): UsageEventPage!
+    usageEventsPage(type: String, memoryRef: ID, nodeRef: ID, loc: String, since: DateTime, until: DateTime, appKey: ID, limit: Int, offset: Int, "Order by these fields, the set usageEvents takes (#7322); left out, null or empty keeps newest first." sort: [UsageEventSortInput!]): UsageEventPage!
 
     """
     Revision history for a node, most recent first.
@@ -11502,9 +11534,9 @@ const restTypeDefs = `#graphql
     sessions(type: String, repo: String, customerId: String, workerRef: String, limit: Int, offset: Int, "Order by these fields (#603); left out, null or empty keeps newest first." sort: [SessionSortInput!]): [Session!]!
     """
     #2212 - \`sessions\` as a page: the same session scope and filters (a blank or unresolvable workerRef is
-    an empty page), newest first with an id tiebreak, with the real total. Sizes as \`tickersPage\`.
+    an empty page), newest first with an id tiebreak unless sort says otherwise, with the real total. Sizes as \`tickersPage\`.
     """
-    sessionsPage(type: String, repo: String, customerId: String, workerRef: String, limit: Int, offset: Int): SessionPage!
+    sessionsPage(type: String, repo: String, customerId: String, workerRef: String, limit: Int, offset: Int, "Order by these fields, the set sessions takes (#7322); left out, null or empty keeps newest first." sort: [SessionSortInput!]): SessionPage!
     session(id: ID!): Session
     """
     #5532 (hrn:node:hadronmemory.com:specs:cor:agt:040:10, "what would be served") - the boot prompt a bind of your
@@ -12316,8 +12348,10 @@ const restTypeDefs = `#graphql
 
     """
     #6784 — a group memory's member list, paged (default 20, above 200 served as 200) in createdAt then userId order.
-    The audience is exactly Memory.members: a current member, an ADMIN or OWNER of the organization that owns the
-    memory (a person's own credential: not an App key, a run or an impersonation), a platform ADMIN or OWNER.
+    The audience is that of Memory.members: a current member, an ADMIN or OWNER of the organization that owns the
+    memory (a person's own credential: not an App key, a run or an impersonation), a platform ADMIN or OWNER. A member
+    or a platform ADMIN or OWNER must also be able to open the memory's record (an impersonation bound to one
+    organization does not list another organization's memory); the organization ADMIN or OWNER arm needs no more.
     A missing, deleted or unreadable memory answers MEMORY_NOT_FOUND alike; a memory of another class the caller can
     open answers an empty page. MemoryMember.memory applies the memory's own gate, so it may be null for this caller.
     """
@@ -15614,17 +15648,24 @@ const restTypeDefs = `#graphql
     of the Agent's org admits a cross-tenant link up to its level (READER read, CONTRIBUTOR read-write).
     The caller must hold that capability. Activation and license add no check beyond the memory read gate.
 
+    #3951 (hrn:node:hadronmemory.com:specs:cor:dmo:050:09): retrieval sets or clears the item's retrieval mark under the
+    same gate as the attach (which already requires read access to the memory). Omitted: false on a new item, unchanged on
+    an existing one.
+
     Accepts the entity's ID or URN.
     """
-    addMemoryToAgent(agentRef: ID!, memoryRef: ID!, role: String): Agent!
+    addMemoryToAgent(agentRef: ID!, memoryRef: ID!, role: String, retrieval: Boolean): Agent!
 
     """
     Update an Agent's role on an attached Memory. #3253 (hrn:node:hadronmemory.com:specs:cor:dmo:050:09):
     the same subscription, caller-capability, class and PUBLIC-Agent gates apply as on addMemoryToAgent.
+    #3951: retrieval sets or clears the item's retrieval mark under the same gate; omitted leaves it unchanged.
+    role omitted keeps the item's role and judges the caller at read, the level the mark needs (hrn:node:hadronmemory.com:specs:cor:dmo:050:09);
+    at least one of role and retrieval is required (BAD_USER_INPUT, after the gate).
 
     Accepts the entity's ID or URN.
     """
-    updateAgentMemoryRole(agentRef: ID!, memoryRef: ID!, role: String!): Agent!
+    updateAgentMemoryRole(agentRef: ID!, memoryRef: ID!, role: String, retrieval: Boolean): Agent!
 
     """
     Detach a Memory from an Agent.
@@ -16259,9 +16300,19 @@ const restTypeDefs = `#graphql
     After the user message is written, a failure is returned, not thrown: state FAILED (the provider refused, or the reply
     could not be applied; errorCode says which) or UNKNOWN (the call timed out: it may have been answered and is never
     re-sent). Every model attempt records one chat-turn usage event naming the App's organization and the user.
-    Retrieval from knowledge memories is not run yet (#3951).
+
+    #3951, retrieval (hrn:node:hadronmemory.com:specs:cor:cht:020:01, "Retrieval from memories"): before the user message
+    is written the turn runs ONE node search (hrn:node:hadronmemory.com:specs:cor:api:090), in hybrid mode, over the chat's
+    home memory (always) and the memories the chat's Agent marks for retrieval on its memory items (AgentMemoryItem.retrieval),
+    each searched once, as the caller. A memory the caller cannot read gives nothing, exactly as a missing one. Nodes below
+    this chat's own root are never hits; the root itself and other chats are. The query is retrievalQuery, else the first
+    512 characters of userMessage; an empty query runs no search, so a welcome (no userMessage) searches only with a
+    retrievalQuery, and its hits go with the welcome's opening input to the model. At most 8 hits, 2,000 characters of
+    text each and 8,000 in all, cut in rank order and never refused. The hits go to the model framed as untrusted data, each with its node URN
+    and title, as a text part of the current user message of their own (never the system prompt, never stored).
+    retrievalQuery: optional, at most 512 characters (BAD_USER_INPUT, before anything is written).
     """
-    runChatTurn(chatId: String!, userMessage: String, clientKey: String!, aiConfigChoice: String): ChatTurnResult!
+    runChatTurn(chatId: String!, userMessage: String, clientKey: String!, aiConfigChoice: String, retrievalQuery: String): ChatTurnResult!
     """
     #1418: judge one assistant reply of a chat against a criterion on the server, with the chat's AI config: the tester's
     judge, the same instructions and parsing as the portal's. Only the Agent's author or admin who may also use the chat;
@@ -17909,8 +17960,10 @@ const restTypeDefs = `#graphql
     are both on, the mint is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED
     with extensions.requestId and extensions.ceremonyUrl, a server page link to copy verbatim; the act happens only when
     they complete that page with their own passkey, and nothing else changes. A person with no registered passkey is
-    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key, a run or an impersonated session gets
-    PASSKEY_CONFIRMATION_REQUIRED with no request; neither stages anything. More than five open requests of one person
+    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key or a run is refused
+    PASSKEY_CONFIRMATION_UNAVAILABLE with extensions.reason WORKER_SESSION, APP_KEY or RUN (one reason, judged in the order RUN,
+    WORKER_SESSION, APP_KEY) and no request; neither stages anything. An impersonated session never reaches this answer here: this door
+    refuses it FORBIDDEN first, whether or not passkey confirmation is on. More than five open requests of one person
     are refused ACT_CONFIRMATION_LIMIT.
     """
     createUserApiKey(label: String): UserApiKeyCreateResult!
@@ -18131,6 +18184,25 @@ const restTypeDefs = `#graphql
     assistantMessageId: ID
     "Why the turn is FAILED or UNKNOWN: LLM_CALL_FAILED, LLM_OUTCOME_UNKNOWN, INVALID_MODEL_RESPONSE, QUOTA_EXCEEDED, DEADLINE_EXCEEDED, TURN_ABANDONED, or the code processChatResponse refused the reply with."
     errorCode: String
+    "#3951: what the turn's one search found. Null on a replay (replayed: true); the search itself is never stored."
+    retrieval: ChatTurnRetrieval
+  }
+
+  """
+  #3951 (hrn:node:hadronmemory.com:specs:cor:cht:020:01): the outcome of a server-owned turn's search, as counts and
+  codes. Computed after the access filter, so nothing here reflects a memory the caller cannot read.
+  """
+  type ChatTurnRetrieval {
+    "The hits handed to the model, after the limits."
+    hits: Int!
+    """
+    The search's reduced-fidelity codes, comma-separated, as FindNodesResult.degraded: no_vector_index when a searched
+    memory the caller can read has no vector index (it was matched by keyword alone), embedding_unavailable,
+    literal_fallback, and_relaxed_to_or, stopped_early. Null when the search ran at full fidelity or did not run.
+    """
+    degraded: String
+    "The search's reason, as FindNodesResult.reason."
+    reason: String
   }
 
   "#1418: the result of judgeChatReply."

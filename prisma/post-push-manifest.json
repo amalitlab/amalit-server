@@ -526,6 +526,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_host_key_uses_actions",
+      "kind": "check-constraint",
+      "file": "host-operation-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_host_key_uses_shape",
       "kind": "check-constraint",
       "file": "host-operation-invariants.sql",
@@ -1594,6 +1600,12 @@
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
+      "name": "hadron_git_mirror_rearm_slug_write",
+      "kind": "function",
+      "file": "git-mirror-obligation-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "hadron_grant_holder_gone",
       "kind": "function",
       "file": "grant-invariants.sql",
@@ -2111,6 +2123,12 @@
     },
     {
       "name": "host_key_use_append_only",
+      "kind": "function",
+      "file": "host-operation-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "host_key_use_list_ok",
       "kind": "function",
       "file": "host-operation-invariants.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
@@ -3307,6 +3325,18 @@
       "name": "nodes.chat_message_mention_keys_update",
       "kind": "trigger",
       "file": "chat-message-mention-key-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "nodes.git_mirror_legacy_root_hard_delete",
+      "kind": "trigger",
+      "file": "git-mirror-obligation-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "nodes.git_mirror_legacy_root_leaves",
+      "kind": "trigger",
+      "file": "git-mirror-obligation-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {

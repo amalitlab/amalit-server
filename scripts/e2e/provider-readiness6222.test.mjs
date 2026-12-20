@@ -35,8 +35,47 @@ function keys(mapping, indentation, key) {
   return [...mapping.matchAll(new RegExp(`^${' '.repeat(indentation)}${key}:\\s*(.*?)\\s*$`, 'gm'))].map(m => m[1]);
 }
 
+// #7382: the guard reads keys by their written text, so a YAML merge key (`<<`) or an alias (`*name`) would add or
+// override keys it cannot see (`<<: *off` over `x-off: &off {disable: true}`). Refuse either in a mapping it reads.
+// The mapping is tokenised first, so a comment (`# ... *x`) and the inside of a quoted string (the healthcheck command,
+// a note) are not read as structure; a quoted `"<<"` key still is a merge key. A quote opens a string only where a YAML
+// node starts (the line start, or after `:`, `-`, `?`, `,`, `[` or `{`): the apostrophe in the plain scalar `it's` is
+// text. An unterminated quote fails loudly. Newlines inside a quoted string are kept, so line numbers still line up.
+// An alias is `*name` where a node starts too, with an optional tag (`!!str *x`): `rm -rf *tmp` in a plain scalar is text.
+const NODE_START = /(^|\n|[[{,])[ \t]*$|:[ \t]+$|(^|\n|[ \t])[?-][ \t]+$/;
+function structure(mapping) {
+  let out = '';
+  for (let i = 0; i < mapping.length; i++) {
+    const c = mapping[i];
+    if (c === '#' && (i === 0 || /\s/.test(mapping[i - 1]))) {
+      while (i < mapping.length && mapping[i] !== '\n') i++;
+      out += '\n';
+    } else if ((c === '"' || c === "'") && NODE_START.test(out)) {
+      let text = '';
+      let closed = false;
+      for (i++; i < mapping.length; i++) {
+        if (c === '"' && mapping[i] === '\\') { text += mapping[i] + (mapping[i + 1] ?? ''); i++; continue; }
+        if (mapping[i] === c) { if (c === "'" && mapping[i + 1] === "'") { text += "''"; i++; continue; } closed = true; break; }
+        text += mapping[i];
+      }
+      assert.ok(closed, 'the mapping has an unterminated quoted string, so the guard cannot read it');
+      out += (text === '<<' ? '<<' : '""') + text.replace(/[^\n]/g, '');
+    } else out += c;
+  }
+  return out.replace(/\r/g, '');
+}
+
+function refuseMergeKeyOrAlias(mapping, where) {
+  const written = mapping.replace(/\r/g, '').split('\n');
+  structure(mapping).split('\n').forEach((line, i) => {
+    assert.ok(!/(^|[\s{,])<<\s*:/.test(line), `${where} must not use a YAML merge key (<<): ${written[i]?.trim()}`);
+    assert.ok(!/(^[ \t]*|:[ \t]+|-[ \t]+|[[{,][ \t]*)(![^\s,\]}]*[ \t]+)?\*[^\s,\]}]+/.test(line), `${where} must not use a YAML alias (*name): ${written[i]?.trim()}`);
+  });
+}
+
 function providerHealthcheck(services) {
   const health = block(block(services, 2, 'provider-mock'), 4, 'healthcheck');
+  refuseMergeKeyOrAlias(health, 'the provider-mock healthcheck');
   // Compose reads `disable: true` as no healthcheck at all; only an absent or false `disable` keeps it.
   for (const disable of keys(health, 6, 'disable')) assert.equal(disable, 'false', 'provider healthcheck must not disable itself');
   const tests = keys(health, 6, 'test');
@@ -47,6 +86,7 @@ function providerHealthcheck(services) {
 function checkDependency(text) {
   const services = block(text, 0, 'services');
   const provider = block(block(block(services, 2, 'app'), 4, 'depends_on'), 6, 'provider-mock');
+  refuseMergeKeyOrAlias(provider, 'the app dependency on provider-mock');
   const conditions = keys(provider, 8, 'condition');
   assert.equal(conditions.length, 1, 'provider-mock dependency must have one condition');
   assert.equal(conditions[0], 'service_healthy', 'provider-mock dependency must be service_healthy');
@@ -110,6 +150,31 @@ const mutations = {
   'a disabled healthcheck': [healthcheckLine, healthcheckLine.replace('    healthcheck:\n', '    healthcheck:\n      disable: true\n'), checkDependency, /disable/],
 };
 
+// #7382: a YAML merge key (`<<`) or an alias pulls keys in that a line-based read cannot see, so `<<: *off` over
+// `x-off: &off {disable: true}` would disable the healthcheck while every check above stays green. The two mappings the
+// guard reads must carry neither. The mutations add one line to the real file, as the four above do.
+const healthRetries = '      retries: 30\n  app:\n';
+const withLine = (extra) => `      retries: 30\n${extra}  app:\n`;
+const dependencyCondition = '        condition: service_healthy\n      s3-init:';
+Object.assign(mutations, {
+  'a merge key in the healthcheck': [healthRetries, withLine('      <<: *off\n'), checkDependency, /merge key/],
+  'a quoted merge key in the healthcheck': [healthRetries, withLine('      "<<": *off\n'), checkDependency, /merge key/],
+  'an alias value in the healthcheck': [healthRetries, withLine('      retries: *thirty\n'), checkDependency, /alias/],
+  'a quoted merge key before a trailing comment that holds a quote': [healthRetries, withLine('      "<<": *off # "x"\n'), checkDependency, /merge key/],
+  'a merge key before a trailing comment': [healthRetries, withLine("      <<: *off # it's disabled\n"), checkDependency, /merge key/],
+  'an alias value before a trailing comment': [healthRetries, withLine('      interval: *fast # "fast"\n'), checkDependency, /alias/],
+  'a merge key after a plain scalar that holds an apostrophe': [healthRetries, withLine("      note: it's fine\n      <<: *off\n"), checkDependency, /merge key/],
+  'a merge key after a block scalar line with an odd apostrophe': [healthRetries, withLine("      note: |\n        don't\n      <<: *off\n"), checkDependency, /merge key/],
+  'an alias alone on an indented line': [healthRetries, withLine('      thirty:\n        *thirty\n'), checkDependency, /alias/],
+  'a tagged alias': [healthRetries, withLine('      note: !!str *x\n'), checkDependency, /alias/],
+  'an alias as a list item': [healthRetries, withLine('      list:\n        - *x\n'), checkDependency, /alias/],
+  'a merge key in a flow mapping': [healthRetries, withLine('      inline: {a: 1, <<: *x}\n'), checkDependency, /merge key/],
+  'a merge key after a flow comma': [healthRetries, withLine('      inline: {a: 1,<<: x}\n'), checkDependency, /merge key/],
+  'an unterminated quoted string': [healthRetries, withLine('      note: "open\n'), checkDependency, /unterminated/],
+  'a merge key in the provider dependency': [dependencyCondition, dependencyCondition.replace('      s3-init:', '        <<: *dep\n      s3-init:'), checkDependency, /merge key/],
+  'a merge key read by the healthcheck command check': [healthRetries, withLine('      <<: *off\n'), checkReadinessProbe, /merge key/],
+});
+
 for (const [name, [from, to, check, failure]] of Object.entries(mutations)) {
   test(`#6554: ${name} is rejected`, () => {
     assert.throws(() => check(mutate(source, from, to)), failure);
@@ -120,6 +185,37 @@ for (const [name, [from, to, check, failure]] of Object.entries(mutations)) {
     assert.throws(() => check(mutated), failure);
   });
 }
+
+test('#7382: the issue\'s x-off merge key over a disabling anchor is rejected', () => {
+  const anchored = mutate(source, 'services:\n', 'x-off: &off {disable: true}\nservices:\n');
+  assert.throws(() => checkDependency(mutate(anchored, healthRetries, withLine('      <<: *off\n'))), /merge key/);
+});
+
+test('#7382: a comment or a quoted string that merely shows << or * is not a merge key or alias', () => {
+  checkDependency(mutate(source, healthRetries, withLine('      # <<: *off\n')));
+  const probe = mutate(source, "node -e", "node -e \\\"// <<: *off\\\" -e");
+  assert.ok(healthcheckCommand(probe).includes('// <<: *off'), 'the quoted text must land in the provider-mock healthcheck command');
+  checkReadinessProbe(probe);
+});
+
+test('#7382: text that only looks like a merge key or alias in a mapping still passes', () => {
+  // A trailing comment, a plain scalar that holds `*`, and a quoted `<<` value are not YAML merge keys or aliases.
+  for (const extra of ['      retries: 30 # see *x and <<: y\n', '      note: rm -rf *tmp\n', '      note: "<<: *off"\n', "      note: 'it''s <<: *off'\n"]) {
+    const mutated = mutate(source, healthRetries, withLine(extra));
+    assert.ok(mutated.includes(extra.trimEnd()), 'the line must land in the file');
+    checkDependency(mutated);
+  }
+});
+
+test('#7382: the control line lands in the provider-mock healthcheck, so the passing cases above read it', () => {
+  const mutated = mutate(source, healthRetries, withLine('      <<: *off\n'));
+  assert.throws(() => checkDependency(mutated), /merge key/);
+});
+
+test('#7382: the refusal prints the line as written, not the tokenised one', () => {
+  const mutated = mutate(source, healthRetries, withLine('      "<<": *off # "x"\n'));
+  assert.throws(() => checkDependency(mutated), /"<<": \*off # "x"/);
+});
 
 test('#6554: the real Compose file passes on CRLF input', () => {
   const crlf = source.replace(/\r?\n/g, '\r\n');

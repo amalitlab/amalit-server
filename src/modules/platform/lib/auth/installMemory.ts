@@ -150,12 +150,15 @@ async function participantAppIds(
 export async function readableInstallMemoryIds(
   db: PrismaClient,
   principal: InstallPrincipal,
+  /** #7109: judge only these memories. */
+  onlyIds?: readonly string[],
 ): Promise<string[]> {
   if (!principal.userId || isRunPrincipal(principal)) return [];
   const where = await participantAppWhere(db, principal, { includeMemberships: true });
   if (!where) return [];
   const rows = await db.memory.findMany({
     where: {
+      ...(onlyIds ? { id: { in: [...onlyIds] } } : {}),
       class: 'system', deletedAt: null, isInstallMemory: true, appId: { not: null },
       app: { is: where },
     },

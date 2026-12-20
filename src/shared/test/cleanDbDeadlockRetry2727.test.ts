@@ -26,6 +26,7 @@ function captureWarnings(): void {
   warn = vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => { warnings.push(String(args[0])); });
 }
 const deadlockWarnings = () => warnings.filter((w) => w.includes('deadlock (40P01)'));
+const busyWarnings = () => warnings.filter((w) => w.includes('still busy'));
 
 /** A sequence counts the attempts: `nextval` is not undone by the ROLLBACK that follows a failed attempt. */
 async function resetAttempts(): Promise<void> {
@@ -73,16 +74,21 @@ describe('hadron-server#2727: a deadlock in cleanDb\'s TRUNCATE transaction', ()
       cleanup.then(() => { settled = 'resolved'; }, (e) => { settled = e; });
       await vi.waitFor(async () => {
         const waiting = await db.$queryRawUnsafe<unknown[]>(
-          `SELECT 1 FROM pg_locks WHERE NOT granted AND mode = 'AccessExclusiveLock' AND relation = 'public.sign_ins'::regclass`,
+          `SELECT 1 FROM pg_locks WHERE NOT granted AND mode = 'AccessExclusiveLock' AND relation = 'public.sign_ins'::regclass
+           AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
         );
         expect(waiting).toHaveLength(1);
       }, { timeout: 10_000, interval: 10 });
 
       // The reader asks for the table the cleanup holds: the cycle. Postgres fails one of the two.
       const second = await reader.query(`LOCK TABLE auth_codes IN ACCESS SHARE MODE /* ${TAG} second */`).then(() => 'granted' as const, (e: { code?: string }) => e.code);
-      // The reader keeps its transaction open until the cleanup has logged the deadlock, so the warning is taken
-      // while the reader's statement is still the last thing its backend ran.
-      if (second === 'granted') await vi.waitFor(() => expect(deadlockWarnings()).toHaveLength(1), { timeout: 10_000, interval: 10 });
+      // The reader keeps its transaction open until the cleanup has logged "still busy" a second time: the wait for
+      // quiet after the deadlock. A COMMIT at the deadlock warning would race that re-check, which logs only while the
+      // reader is still open (hadron-server#7400). The deadlock warning comes before it, so it too is taken while the
+      // reader's statement is still the last thing its backend ran.
+      if (second === 'granted') {
+        await vi.waitFor(() => expect(busyWarnings(), 'the cleanup waited for quiet again after the deadlock').toHaveLength(2), { timeout: 10_000, interval: 10 });
+      }
       await reader.query(second === 'granted' ? 'COMMIT' : 'ROLLBACK');
       await cleanup;
       expect(settled, 'the cleanup never fails on the deadlock').toBe('resolved');

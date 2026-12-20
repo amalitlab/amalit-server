@@ -41,7 +41,7 @@ const coolingOff=e=>'This passkey was added recently and is still in its waiting
 const errorText=e=>cancelled(e)?'The passkey step was cancelled or did not complete. Try again when you are ready.':e.code==='PASSKEY_COOLING_OFF'&&when(e.windowEndsAt)?coolingOff(e):messages[e.code]||'This could not be confirmed. Try again, or ask again where you started.';
 const post=async(p,body)=>{
  const r=await fetch('${PATH}/'+encodeURIComponent(id)+'/'+p,{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(body||{})});
- const out=await r.json();if(!r.ok){const e=new Error('Refused');e.code=out.code;e.windowEndsAt=out.windowEndsAt;throw e;}return out;
+ const out=await r.json();if(!r.ok){const e=new Error('Refused');e.code=out.code;e.windowEndsAt=out.windowEndsAt;e.status=r.status;throw e;}return out;
 };
 const assert=async opt=>{
  const c=await navigator.credentials.get({publicKey:{challenge:bytes(opt.challenge),rpId:opt.rpId,userVerification:'required',timeout:120000}});
@@ -80,7 +80,7 @@ start.onclick=async()=>{
     status.textContent=out.summary.done||(done.act==='ACCOUNT_DELETE'?'The account was deleted.':'Done.');$('title').focus();
    }catch(e){status.textContent=errorText(e);approve.disabled=terminal(e);}
   };
- }catch(e){status.textContent=cancelled(e)?errorText(e):'The request is unavailable, or the passkey proof did not succeed. If this is not your request, close this page.';start.disabled=false;}
+ }catch(e){status.textContent=cancelled(e)?errorText(e):'The request is unavailable, or the passkey proof did not succeed.'+(e.status===403?' If this is not your request, close this page.':'');start.disabled=false;}
 };
 })();`;
 

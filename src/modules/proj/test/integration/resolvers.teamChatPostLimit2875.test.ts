@@ -11,12 +11,11 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { ensureChannelWithRoot } from '../../../platform/lib/channels.js';
 import { runAsActor } from '../../../../shared/lib/requestActor.js';
-import { raisePostLimitAlarm } from '../../lib/agentTasks/postLimit.js';
+import { raisePostLimitAlarm } from '../../../platform/lib/agentTasks/postLimit.js';
 import { pendingTaskWakes } from '../../lib/agentTasks/taskWakes.js';
-import { type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { findBrokenPostLimit } from '../../../platform/lib/teamChatAdmission.js';
 import { teamChatMutations } from '../../../platform/api/graphql/schema/resolvers.teamChat.js';
-import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 

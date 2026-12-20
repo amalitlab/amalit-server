@@ -39,7 +39,10 @@ const call = (args: Record<string, unknown>, userId = readerId) =>
   }>;
 const text = async (args: Record<string, unknown>, userId = readerId) => (await call(args, userId)).content[0].text;
 
-/** The shared client, naming every memory or node table it is asked for: an empty list proves nothing was looked up. */
+/**
+ * The shared client, naming each memory, node or alias model it is asked for. It sees top-level model access only: a
+ * lookup through a transaction client or raw SQL is not recorded, so an empty list speaks for the model calls alone.
+ */
 function watchedDb() {
   const touched: string[] = [];
   const client = new Proxy(db, {
@@ -127,6 +130,8 @@ describe('#589 matching', () => {
     expect(await locs(['x.dart'], 'hrn:node:acme.com:gates:review')).toEqual(['review', 'review:dart']);
     const out = await text({ paths: ['x.dart'], parentRel: 'review' });
     expect(out).toContain('Found 2 node(s)');
+    // The tool's description gives the caller the same boundary.
+    expect(mcpFor(readerId).toolDescription('hadron_match_paths')).toContain('(`review` takes `review:x`, never `reviews:x`)');
   });
 
   it('reads a parentRel as a literal loc: % and _ are not wildcards', async () => {
@@ -282,6 +287,7 @@ describe('#589 refusals', () => {
     expect((await gql({ p: ['a.dart'], r: 'deep' })).errors).toBeUndefined();
   });
 
+  // GraphQL only: what MCP answers for such a `memoryUrn` is older than this tool and is tracked as hadron-server#7459.
   it.each([
     ['a NUL', 'hrn:mem:acme.com:ga\u0000tes'],
     ['a lone high surrogate', 'hrn:mem:acme.com:gates\ud800'],
@@ -292,6 +298,10 @@ describe('#589 refusals', () => {
     // The platform's answer for a reference that can name nothing; parentRel is a loc and answers BAD_USER_INPUT.
     expect(r.errors?.[0]?.extensions?.code).toBe('URN_NOT_QUALIFIED');
     expect(watched.touched).toEqual([]);
+    // Control: the same watch does record the lookup of a reference that can name a memory.
+    const control = watchedDb();
+    expect((await gql({ m: memUrn, p: ['a.dart'] }, readerId, control.client)).errors).toBeUndefined();
+    expect(control.touched).toContain('memory');
   });
 
   it('answers an ambiguous parent memory the caller reads no claimant of as a missing one', async () => {
@@ -317,9 +327,14 @@ describe('#589 refusals', () => {
     const hidden = await gql({ p: ['a.dart'], r: shared });
     const missing = await gql({ p: ['a.dart'], r: gone });
     expect(hidden.errors?.[0]?.extensions?.code).toBe('MEMORY_NOT_FOUND');
-    expect(hidden.errors![0].message.replace('old', 'X')).toBe(missing.errors![0].message.replace('no-such', 'X'));
-    expect((await text({ paths: ['a.dart'], parentRel: shared })).replace('old', 'X'))
-      .toBe((await text({ paths: ['a.dart'], parentRel: gone })).replace('no-such', 'X'));
+    expect(hidden.errors![0].message.replaceAll('other.com:old', 'X'))
+      .toBe(missing.errors![0].message.replaceAll('other.com:no-such', 'X'));
+    // MCP answers both with its one unreadable-memory refusal, which echoes no address.
+    for (const parentRel of [shared, gone]) {
+      const out = await call({ paths: ['a.dart'], parentRel });
+      expect(out.isError, parentRel).toBe(true);
+      expect(out.content[0].text, parentRel).toBe(UNREADABLE);
+    }
   });
 
   it('accepts a parentRel holding a valid surrogate pair', async () => {
@@ -394,6 +409,8 @@ describe('#589 refusals', () => {
     const mcp = mcpFor(readerId);
     expect(mcp.toolParamSchema('hadron_match_paths', 'paths')).toBeDefined();
     expect(() => mcp.toolParamSchema('hadron_match_paths', 'diff')).toThrow();
+    // The caller-session gate would add this parameter; server.callerSessionGate1701.test.ts holds the whole list.
+    expect(() => mcp.toolParamSchema('hadron_match_paths', 'session')).toThrow();
   });
 });
 
