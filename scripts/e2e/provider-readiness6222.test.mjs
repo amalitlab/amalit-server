@@ -249,3 +249,41 @@ test('readiness is an explicit GET 200 and unknown routes remain 404', async () 
   assert.equal((await fetch(`${base}/unknown`)).status, 404);
   assert.equal((await fetch(`${base}/__test/ready`, { method: 'POST' })).status, 404);
 });
+
+// #7495: the tokenizer's known gaps, read against the functions above (not a full YAML parser; the node-regressions lane has no
+// install, so `yaml` is not importable). Each fixture is a mapping as the guard reads it.
+const WHERE = 'the provider-mock healthcheck';
+const refuses = (mapping, pattern) => assert.throws(() => refuseMergeKeyOrAlias(mapping, WHERE), pattern);
+const accepts = mapping => assert.doesNotThrow(() => refuseMergeKeyOrAlias(mapping, WHERE));
+
+test('#7495 gap 1: a tag or an anchor before a quote still reads the string, so a # inside it hides nothing', () => {
+  refuses('    inline: {n: !!str "x # y", <<: *off}', /merge key/);
+  refuses("    inline: {n: &a 'x # y', <<: *off}", /merge key/);
+  refuses('    inline: {n: &a !!str "x # y", <<: *off}', /merge key/);
+  refuses('    inline: {n: !!str "x # y", z: *off}', /alias/);
+  // Controls: the same shapes without a merge key or alias pass, and the untagged form is refused as before.
+  accepts('    inline: {n: !!str "x # y"}');
+  accepts("    inline: {n: &a 'x # y'}");
+  refuses('    inline: {n: "x # y", <<: *off}', /merge key/);
+});
+
+test('#7495 gap 2: quote-looking text in a block or multi-line plain scalar does not open a string', () => {
+  // A line-leading quote in one block scalar, closed by the next one's, used to swallow the merge key between them.
+  refuses('    a: |\n      "\n    <<: *off\n    b: |\n      "', /merge key/);
+  refuses('    a: first\n      "x\n    <<: *off\n    b: second\n      y"', /merge key/);
+  // A lone leading quote in a block scalar is text, not an unterminated string.
+  accepts('    a: |\n      "just one');
+  accepts('    a: >-\n      it is a "\n    b: 1');
+  // Text in a scalar that looks like a merge key or alias is text; the same line outside the scalar is refused.
+  accepts('    a: |\n      <<: *off\n    b: 1');
+  refuses('    a: |\n      text\n    <<: *off', /merge key/);
+});
+
+test('#7495 gap 3: an unterminated quote names the mapping and the line, and quotes none of the YAML', () => {
+  let message = '';
+  try { refuseMergeKeyOrAlias('    ok: 1\n    note: "zzq\n    x: 1', WHERE); } catch (error) { message = error.message; }
+  assert.match(message, /unterminated quoted string/);
+  assert.match(message, /the provider-mock healthcheck/);
+  assert.match(message, /line 2/);
+  assert.doesNotMatch(message, /zzq|x: 1/);
+});
