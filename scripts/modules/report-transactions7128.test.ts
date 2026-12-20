@@ -109,6 +109,21 @@ describe('#7128 a call through a slot is followed to what fills it', () => {
     expect(r.writes).toEqual(['App', 'Node']);
   });
 
+  it('a record slot whose filler returns a record on two paths: the member of each is followed', () => {
+    const r = rootOf(
+      {
+        'src/modules/auth/caller.ts': `${CALLER_HEAD}export const caller = () => db.$transaction(async (tx: any) => { await (await authNeeds.use('rec')()).touch(tx); });\n`,
+        'src/modules/core/writer.ts': "export const touchNode = async (tx: any) => { await tx.node.update({ where: {}, data: {} }); };\n",
+        'src/modules/platform/writer.ts': "export const touchApp = async (tx: any) => { await tx.app.update({ where: {}, data: {} }); };\n",
+        'src/composition/hooks.ts':
+          "import { authNeeds } from '../modules/auth/needs';\nimport { touchNode } from '../modules/core/writer';\nimport { touchApp } from '../modules/platform/writer';\nconst a: any = Object.freeze({ touch: touchNode });\nconst b: any = Object.freeze({ touch: touchApp });\nexport function fill() { authNeeds.provide('rec', 'core', async (flag?: boolean) => { if (flag) return a; return b; }); }\n",
+      },
+      'caller',
+    );
+    expect(r.writes).toEqual(['App', 'Node']);
+    expect(r.unresolved).toEqual([]);
+  });
+
   it('a slot with one filler that resolves and one that does not: the first is followed and the call is still named', () => {
     const r = rootOf(
       {

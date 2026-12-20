@@ -426,12 +426,13 @@ export function buildTransactionInventory(root) {
       if (v?.kind === 'answer') {
         for (const f of fillersOf.get(v.key) ?? []) {
           const fill = fnOfExpr(f.info, f.expr, f.at);
-          let member = null;
+          let found = false;
           for (const e of fill ? returnedExprs(fill.fn) : []) {
             const rec = objectOf(fill.info, e);
-            member ??= rec && memberFn(rec.info, rec.obj, callee.name.text);
+            const member = rec && memberFn(rec.info, rec.obj, callee.name.text);
+            if (member) (found = true, add(member));
           }
-          add(member);
+          if (!found) add(null);
         }
       }
     } else if (ts.isIdentifier(callee)) {
