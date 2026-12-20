@@ -17954,8 +17954,10 @@ const restTypeDefs = `#graphql
     are both on, the mint is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED
     with extensions.requestId and extensions.ceremonyUrl, a server page link to copy verbatim; the act happens only when
     they complete that page with their own passkey, and nothing else changes. A person with no registered passkey is
-    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key, a run or an impersonated session gets
-    PASSKEY_CONFIRMATION_REQUIRED with no request; neither stages anything. More than five open requests of one person
+    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key or a run is refused
+    PASSKEY_CONFIRMATION_UNAVAILABLE with extensions.reason WORKER_SESSION, APP_KEY or RUN (one reason, judged in the order RUN,
+    WORKER_SESSION, APP_KEY) and no request; neither stages anything. An impersonated session never reaches this answer here: this door
+    refuses it FORBIDDEN first, whether or not passkey confirmation is on. More than five open requests of one person
     are refused ACT_CONFIRMATION_LIMIT.
     """
     createUserApiKey(label: String): UserApiKeyCreateResult!
