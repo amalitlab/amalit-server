@@ -414,6 +414,41 @@ describe('#7327 bounded concurrent lookups (the response, not the cap)', () => {
   });
 });
 
+describe('#7327 blind seat: a dropped or failing lookup is logged by a fixed event and never fails the response', () => {
+  const advice = { code: 'edge.create.reverse-exists' as const, text: 't', edgeUrn: 'u' };
+  const link1 = (loc: string) => ({ sourceId: bId, targetId: aId, name: 'r', memoryId, loc });
+
+  it('a lookup dropped for the start budget logs the fixed dropped event, no path or error', async () => {
+    const { recordNewLinks, responseNewLinkWarnings, REVERSE_EDGE_LOOKUP_CONCURRENCY, REVERSE_EDGE_RESPONSE_START_BUDGET_MS } = await import('../../modules/core/lib/reverseEdgeWarning.js');
+    const real = Date.now();
+    let offset = 0;
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => real + offset);
+    const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const ctx = {};
+      for (let i = 0; i < REVERSE_EDGE_LOOKUP_CONCURRENCY * 2; i++) {
+        recordNewLinks(ctx, `secret-path-${i}`, [link1(`l${i}`)], async () => { offset += REVERSE_EDGE_RESPONSE_START_BUDGET_MS + 1; return [advice]; });
+      }
+      await responseNewLinkWarnings(ctx, new Set());
+      expect(log).toHaveBeenCalledWith(JSON.stringify({ event: 'edge.create.reverse_warning.dropped' }));
+      expect(JSON.stringify(log.mock.calls)).not.toContain('secret-path');
+    } finally { now.mockRestore(); log.mockRestore(); }
+  });
+
+  it('a lookup that rejects gives its operation no advice, logs the fixed unavailable event, and the others still answer', async () => {
+    const { recordNewLinks, responseNewLinkWarnings } = await import('../../modules/core/lib/reverseEdgeWarning.js');
+    const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const ctx = {};
+      recordNewLinks(ctx, 'bad', [link1('l1')], async () => { throw new Error('private detail'); });
+      recordNewLinks(ctx, 'good', [link1('l2')], async () => [advice]);
+      expect(await responseNewLinkWarnings(ctx, new Set())).toEqual([{ path: 'good', ...advice }]);
+      expect(log).toHaveBeenCalledWith(JSON.stringify({ event: 'edge.create.reverse_warning.unavailable' }));
+      expect(JSON.stringify(log.mock.calls)).not.toContain('private detail');
+    } finally { log.mockRestore(); }
+  });
+});
+
 describe('#7327 a same-name link the caller may not read does not suppress the advice (the lookup\'s duplicate read)', () => {
   // The writers skip a name the node already holds anywhere (their own "before" read), so the lookup's own duplicate read is
   // pinned on the lookup itself, with real rows and the gates as arguments.
