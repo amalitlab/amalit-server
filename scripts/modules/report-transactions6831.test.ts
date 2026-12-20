@@ -16,12 +16,12 @@ const baseFiles = {
   'src/shared/db.ts': 'export const db: any = {};\n',
 };
 
-/** The file the declarations sit in: they start on line 4, after four fixed lines. */
+/** The file the declarations sit in: they start on line 4, after three fixed lines. The fixture itself only reads, so a write is the declarations'. */
 const source = (declarations: string) => `import { db } from '../../shared/db';
 export async function example() {
   await db.$transaction(async (tx: any) => {
     ${declarations}
-    await tx.user.create({ data: {} });
+    await tx.user.findFirst();
   });
 }`;
 /** Where `${declarations}` begins in `source`: four spaces in. */

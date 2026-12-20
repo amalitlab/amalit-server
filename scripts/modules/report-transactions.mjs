@@ -58,7 +58,9 @@ function read(root, rel) {
 
 /**
  * Every transaction of the tree under `root`, with the tables it writes and reads and their owners:
- * `{ summary, unresolvedRoots, roots }`, plus `truncatedPaths` when binding paths hit a bound.
+ * `{ summary, unresolvedRoots, roots }`, plus `truncatedPaths` when binding paths hit a bound: one entry
+ * `{ file, line, column, binding, path, reason }` per binding declaration and reason (`path depth` or `paths per binding`),
+ * with one path it left out, sorted by code unit (#6831).
  * Throws when the schema, the owner list or `src/` cannot be read.
  */
 export function buildTransactionInventory(root) {
@@ -457,7 +459,13 @@ export function buildTransactionInventory(root) {
   const isReal = (q) => !q.endsWith('!');
   const anyReal = (paths) => [...paths].some(isReal);
   const joinPath = (key, rest) => (rest === '' ? key : `${key}.${rest}`);
-  const keyText = (n) => (n && (ts.isIdentifier(n) || ts.isStringLiteral(n) || ts.isNumericLiteral(n)) ? n.text : null);
+  // A path is its segments joined by '.', so a property key that holds a '.' (`{ 'a.b': tx }`, read as `o['a.b']`) would
+  // read as two segments. Inside a path such a dot is KEY_DOT, so the key stays one segment and costs depth 1 (#6831).
+  const KEY_DOT = '\u0001';
+  const keyText = (n) => (n && (ts.isIdentifier(n) || ts.isStringLiteral(n) || ts.isNumericLiteral(n)) ? n.text.replaceAll('.', KEY_DOT) : null);
+  const segmentsOf = (q) => (q === '' ? 0 : q.split('.').length);
+  /** A path as the report shows it: the dot of a key written as the dot it is. */
+  const showPath = (q) => q.replaceAll(KEY_DOT, '.');
   /** The paths left after stepping into property `key`. */
   function step(paths, key) {
     const out = new Set();
@@ -547,8 +555,16 @@ export function buildTransactionInventory(root) {
       const key = bindingOf(name);
       const have = env.get(key) ?? env.set(key, new Set()).get(key);
       for (const q of paths) if (!have.has(q)) {
-        const reason = q && q.split('.').length > MAX_BINDING_PATH_DEPTH ? 'path depth' : have.size >= MAX_BINDING_PATHS ? 'paths per binding' : null;
-        if (reason) { onTruncate(name, q, reason); continue; }
+        if (segmentsOf(q) > MAX_BINDING_PATH_DEPTH) { onTruncate(name, q, 'path depth'); continue; }
+        if (have.size >= MAX_BINDING_PATHS) {
+          // At the breadth bound a path with fewer segments takes the place of the one with the most, so a shorter path
+          // is never given up for a longer one, whatever order they were found in. Equal lengths keep discovery order.
+          let longest = null;
+          for (const h of have) if (longest === null || segmentsOf(h) > segmentsOf(longest)) longest = h;
+          if (segmentsOf(longest) <= segmentsOf(q)) { onTruncate(name, q, 'paths per binding'); continue; }
+          have.delete(longest);
+          onTruncate(name, longest, 'paths per binding');
+        }
         have.add(q);
         grew = true;
       }
@@ -578,9 +594,11 @@ export function buildTransactionInventory(root) {
     if (envMemo.has(key)) return envMemo.get(key);
     const env = new Map();
     const onTruncate = (name, path, reason) => {
+      // One entry per binding declaration (file, line and column of its name) and reason, keeping the first path omitted.
       const line = lineOf(info, name);
-      const entry = { file: info.path, line, binding: name.text, path, reason };
-      const noteKey = `${info.path}:${line}:${name.text}:${reason}`;
+      const column = columnOf(info, name);
+      const entry = { file: info.path, line, column, binding: name.text, path: showPath(path), reason };
+      const noteKey = `${info.path}:${line}:${column}:${reason}`;
       if (!truncatedPaths.has(noteKey)) truncatedPaths.set(noteKey, entry);
     };
     envMemo.set(key, env);
@@ -626,6 +644,7 @@ export function buildTransactionInventory(root) {
   }
 
   const lineOf = (info, node) => info.sf.getLineAndCharacterOfPosition(node.getStart(info.sf)).line + 1;
+  const columnOf = (info, node) => info.sf.getLineAndCharacterOfPosition(node.getStart(info.sf)).character + 1;
   function nameOf(node) {
     for (let a = node; a; a = a.parent) {
       if ((ts.isFunctionDeclaration(a) || ts.isMethodDeclaration(a)) && a.name) return a.name.getText();
@@ -1020,7 +1039,9 @@ export function buildTransactionInventory(root) {
     topUnfollowed: Object.fromEntries([...unresolvedNames].sort((a, b) => b[1] - a[1]).slice(0, 40)),
     modelsInCross: count(cross, (r) => r.writes),
   };
-  const truncations = [...truncatedPaths.values()].sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.binding.localeCompare(b.binding) || a.reason.localeCompare(b.reason));
+  // By code unit, not by locale: the order must not depend on the machine's language (#6831).
+  const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  const truncations = [...truncatedPaths.values()].sort((a, b) => byCodeUnit(a.file, b.file) || a.line - b.line || a.column - b.column || byCodeUnit(a.binding, b.binding) || byCodeUnit(a.reason, b.reason));
   return { summary, unresolvedRoots, roots, ...(truncations.length ? { truncatedPaths: truncations } : {}) };
 }
 
@@ -1060,8 +1081,9 @@ export function renderMarkdown(inv) {
     '',
   );
   if (inv.truncatedPaths?.length) {
-    out.push(`Client paths were truncated at ${inv.truncatedPaths.length} binding(s); additional paths and their accesses may be absent:`, '');
-    for (const t of inv.truncatedPaths) out.push(`- ${code(`${shortPath(t.file)}:${t.line}`)} ${code(t.binding)}: ${t.reason}; omitted path ${code(t.path)} (and possibly others).`);
+    const declarations = new Set(inv.truncatedPaths.map((t) => `${t.file}:${t.line}:${t.column}`));
+    out.push(`Client paths were truncated at ${declarations.size} binding(s); additional paths and their accesses may be absent:`, '');
+    for (const t of inv.truncatedPaths) out.push(`- ${code(`${shortPath(t.file)}:${t.line}:${t.column}`)} ${code(t.binding)}: ${t.reason}; omitted path ${code(t.path)} (and possibly others).`);
     out.push('');
   }
   if (inv.unresolvedRoots.length) {
