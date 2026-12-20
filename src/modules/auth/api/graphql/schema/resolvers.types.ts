@@ -17,7 +17,6 @@ import { sharedOrganizations } from './sharedOrganizations.js';
 import { loadUserOrganizationMemberships } from '../../../lib/auth/userOrganizationMemberships.js';
 import { requirePersonAsThemselves } from '../../../lib/auth/personAsThemselves.js';
 import { isPlatformAdmin } from '../../../lib/auth/platformRole.js';
-import { ORG_OWN_INCLUDE } from './orgInclude.js';
 
 export const authTypeResolvers = {
   // #562: the current request's principal. `principalType`/`appId`/`agentId`
@@ -116,10 +115,6 @@ export const authTypeResolvers = {
       (await canSeeUserPersonalFields(ctx, u.id)) ? (u.githubId ?? null) : null,
   },
   Organization: {
-    // #6779: the members a door preloaded (`ORG_OWN_INCLUDE`: live, with their user, in creation order), or, for an
-    // organization a door read without them (`User.organizationMemberships`), the same rows read now.
-    members: async (o: { id: string; members?: unknown[] }, _: unknown, ctx: AuthRequest) =>
-      o.members ?? (await ctx.db.organization.findUnique({ where: { id: o.id }, select: { members: ORG_OWN_INCLUDE.members } }))?.members ?? [],
     hasGithubAppPrivateKey: (o: { githubAppPrivateKeyEncrypted?: string | null }) => !!o.githubAppPrivateKeyEncrypted,
     // 298: Canonicalize URN on read. Converts legacy single-colon hierarchy
     // to canonical spec-021 double-colon form for both legacy and migrated rows.

@@ -155,7 +155,7 @@ describe('one resolver for a field, at both endpoints', () => {
       ImpersonationInfo: ['actorUser'],
       ImpersonationSession: ['adminUser', 'isActive', 'organization', 'targetUser'],
       OrgMember: ['role'],
-      Organization: ['hasGithubAppPrivateKey', 'members', 'urn'],
+      Organization: ['hasGithubAppPrivateKey', 'urn'],
       PublicOrganization: ['publicAgents', 'publicAgentsPage', 'publicMemories', 'publicMemoriesPage', 'urn'],
       User: [
         'appleId', 'email', 'externalAppId', 'externalId', 'githubId', 'googleId', 'identityProvider', 'linkedAt',

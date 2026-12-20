@@ -3,7 +3,7 @@
  * User) and still decides who may see whose memberships per User, before the read (cor:dmo:040:03).
  */
 import { ApolloServer } from '@apollo/server';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
@@ -28,6 +28,8 @@ const mkOrg = (deleted = false) =>
 const join = (userId: string, organizationId: string, extra: { role?: 'READER' | 'ADMIN'; createdAt?: Date; deletedAt?: Date } = {}) =>
   db.orgMember.create({ data: { userId, organizationId, role: extra.role ?? 'READER', createdAt: extra.createdAt, deletedAt: extra.deletedAt } });
 
+afterEach(() => vi.restoreAllMocks());
+
 beforeEach(async () => {
   await cleanDb(db);
   [admin, person, other, third] = await Promise.all([mkUser('admin'), mkUser('person'), mkUser('other'), mkUser('third')]);
@@ -38,12 +40,11 @@ beforeEach(async () => {
 });
 
 describe('#6779: one read for the Users of a request', () => {
-  it('a page of N Users issues one membership read, not N (red on main: N)', async () => {
+  it('a page of N Users issues one membership read, not N', async () => {
     const spy = membershipReads();
     const c = ctx(admin.id, { roles: ['ADMIN'] });
     const rows = await Promise.all([person, other, third, admin].map((u) => field(u, c)));
     expect(spy).toHaveBeenCalledTimes(1);
-    spy.mockRestore();
     expect(rows.map((r) => r.length)).toEqual([2, 1, 0, 0]);
   });
 
@@ -54,33 +55,51 @@ describe('#6779: one read for the Users of a request', () => {
       { contextValue: ctx(admin.id, { roles: ['ADMIN'] }) },
     );
     const calls = spy.mock.calls.length;
-    spy.mockRestore();
     if (result.body.kind !== 'single') throw Error('Expected single response');
     expect(result.body.singleResult.errors).toBeUndefined();
     expect(calls).toBe(1);
     const items = (result.body.singleResult.data as any).users.items as Array<{ id: string; organizationMemberships: Array<{ organization: { id: string }; role: string }> }>;
-    const of = (id: string) => items.find((i) => i.id === id)!.organizationMemberships;
-    expect(of(person.id)).toEqual([{ organization: { id: orgs[0].id }, role: 'READER' }, { organization: { id: orgs[1].id }, role: 'ADMIN' }]);
-    expect(of(other.id)).toEqual([{ organization: { id: orgs[2].id }, role: 'READER' }]);
-    expect(of(third.id)).toEqual([]);
+    const membershipsOfUser = (id: string) => items.find((i) => i.id === id)!.organizationMemberships;
+    expect(membershipsOfUser(person.id)).toEqual([{ organization: { id: orgs[0].id }, role: 'READER' }, { organization: { id: orgs[1].id }, role: 'ADMIN' }]);
+    expect(membershipsOfUser(other.id)).toEqual([{ organization: { id: orgs[2].id }, role: 'READER' }]);
+    expect(membershipsOfUser(third.id)).toEqual([]);
   });
 
-  it('the organizations are read once for the page, and `organization { members }` still answers (loaded when asked)', async () => {
-    const orgSpy = vi.spyOn(db.organization, 'findMany');
-    const memberSpy = membershipReads();
+  it('the organizations and their members are read once for the page, however many Users and organizations', async () => {
+    const orgReads = vi.spyOn(db.organization, 'findMany');
+    const orgOne = vi.spyOn(db.organization, 'findUnique');
     const result = await server.executeOperation(
-      { query: '{ users(limit: 50) { items { id organizationMemberships { organization { id members { user { id } role } } } } } }' },
+      { query: '{ users(limit: 50) { items { id organizationMemberships { organization { id name urn members { user { id } role } } } } } }' },
       { contextValue: ctx(admin.id, { roles: ['ADMIN'] }) },
     );
-    const orgReads = orgSpy.mock.calls.filter((c) => (c[0] as any)?.where?.id?.in).length;
-    orgSpy.mockRestore();
-    memberSpy.mockRestore();
     if (result.body.kind !== 'single') throw Error('Expected single response');
     expect(result.body.singleResult.errors).toBeUndefined();
-    expect(orgReads).toBe(1);
-    const items = (result.body.singleResult.data as any).users.items as Array<{ id: string; organizationMemberships: Array<{ organization: { id: string; members: Array<{ user: { id: string }; role: string }> } }> }>;
-    const first = items.find((i) => i.id === person.id)!.organizationMemberships.find((m) => m.organization.id === orgs[0].id)!.organization;
-    expect(first.members.map((m) => m.user.id)).toEqual([person.id]);
+    // One read of the organizations, one of their members; no read per organization.
+    expect(orgReads).toHaveBeenCalledTimes(2);
+    expect(orgOne).not.toHaveBeenCalled();
+    const items = (result.body.singleResult.data as any).users.items as Array<{ id: string; organizationMemberships: Array<{ organization: { id: string; name: string; urn: string; members: Array<{ user: { id: string }; role: string }> } }> }>;
+    const orgOf = (userId: string, orgId: string) => items.find((i) => i.id === userId)!.organizationMemberships.find((m) => m.organization.id === orgId)!.organization;
+    // The other fields of the organization come with the row; the members are the live ones, with their user.
+    expect(orgOf(person.id, orgs[0].id)).toMatchObject({ name: 'Batch test', urn: expect.stringContaining('b6779-') });
+    expect(orgOf(person.id, orgs[0].id).members).toEqual([{ user: { id: person.id }, role: 'READER' }]);
+    expect(orgOf(other.id, orgs[2].id).members).toEqual([{ user: { id: other.id }, role: 'READER' }]);
+  });
+
+  it('the members of an organization are the live ones in creation order, and a removed member is left out', async () => {
+    await join(third.id, orgs[0].id, { createdAt: new Date(Date.UTC(2030, 0, 1)) });
+    const gone = await mkUser('gone');
+    await join(gone.id, orgs[0].id, { deletedAt: new Date() });
+    const [row] = await field(person, ctx(admin.id, { roles: ['ADMIN'] }));
+    const members = await (row as any).organization.members();
+    expect(members.map((m: any) => m.userId)).toEqual([person.id, third.id]);
+  });
+
+  it('two request contexts batch on their own', async () => {
+    const reads = vi.spyOn(db.orgMember, 'findMany');
+    const a = ctx(admin.id, { roles: ['ADMIN'] });
+    const b = ctx(admin.id, { roles: ['ADMIN'] });
+    await Promise.all([field(person, a), field(other, a), field(person, b), field(other, b)]);
+    expect(reads).toHaveBeenCalledTimes(2);
   });
 
   it('a platform ADMIN and OWNER reading another User get that User\'s live memberships', async () => {
@@ -99,7 +118,6 @@ describe('#6779: one read for the Users of a request', () => {
     // Only the User the caller may see is read: nobody else's id reaches the query.
     expect(spy).toHaveBeenCalledTimes(1);
     expect((spy.mock.calls[0][0] as any).where.userId.in).toEqual([person.id]);
-    spy.mockRestore();
   });
 
   it('App keys, runs, impersonation, refused bindings and userless contexts: [] and no read at all', async () => {
@@ -116,7 +134,6 @@ describe('#6779: one read for the Users of a request', () => {
       expect(await Promise.all([field(person, c), field(other, c)])).toEqual([[], []]);
     }
     expect(spy).not.toHaveBeenCalled();
-    spy.mockRestore();
   });
 
   it('only live memberships of live organizations, in creation order (createdAt, then id), for each User of the batch', async () => {
@@ -154,7 +171,6 @@ describe('#6779: one read for the Users of a request', () => {
     const c = ctx(admin.id, { roles: ['ADMIN'] });
     const [a, b] = await Promise.all([field(person, c), field(person, c)]);
     expect(spy).toHaveBeenCalledTimes(1);
-    spy.mockRestore();
     expect(a).toEqual(b);
   });
 
@@ -163,7 +179,6 @@ describe('#6779: one read for the Users of a request', () => {
     const c = ctx(admin.id, { roles: ['ADMIN'] });
     const settled = await Promise.allSettled([field(person, c), field(other, c)]);
     expect(settled.map((s) => s.status)).toEqual(['rejected', 'rejected']);
-    spy.mockRestore();
     expect((await field(person, c)).length).toBe(2);
   });
 });
