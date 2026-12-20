@@ -581,6 +581,8 @@ describe('#6867 module boundary report: tests that import the composition', () =
 
   it('reads a vi.mock(import(…)) as the check does: a mock, not an import', () => {
     expect(importsOf("vi.mock(import('./a.js'));\nvi.doMock( import('./b.js') );\nconst c = await import('./c.js');")).toEqual([{ spec: './c.js', typeOnly: false }]);
+    // a wrapped call too, and an import on the next line that is not an argument of the mock
+    expect(importsOf("vi.mock(\n  import('./a.js'),\n);\nvi.mock('./z.js');\nconst d = await import('./d.js');")).toEqual([{ spec: './d.js', typeOnly: false }]);
   });
 
   it('the report counts the same test files per folder as the check on this repository', () => {

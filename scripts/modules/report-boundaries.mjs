@@ -107,7 +107,8 @@ export function importsOf(text) {
     const before = text.slice(lineStart, m.index);
     if (IN_COMMENT_RE.test(before)) continue;
     // `vi.mock(import('…'))` and `vi.doMock(import('…'))` name a module to replace: a mock, as for the check, not an import.
-    if (MOCK_ARGUMENT_RE.test(before)) continue;
+    // The call may wrap, so the text before the match is read across lines.
+    if (MOCK_ARGUMENT_RE.test(text.slice(Math.max(0, m.index - 80), m.index))) continue;
     found.push({ at: m.index, spec: m[2], typeOnly: m[3] !== undefined || /\btypeof\s*$/.test(before) });
   }
   return found.sort((x, y) => x.at - y.at).map(({ spec, typeOnly }) => ({ spec, typeOnly }));
@@ -439,7 +440,7 @@ function renderTestComposition(r) {
   const out = [
     '### Tests that import the composition',
     '',
-    `**${n(r.testComposition.total)} of the ${n(tests)} test files outside \`src/composition\` import a source file of it**, themselves or through a test helper: tests that import the composition (a type-only import counts) (#6867). Counted from text. The boundary check holds the number of ${r.testComposition.heldFolders.map(code).join(' and ')} per file, read with the parser, as \`test-composition\` (decision D9: it may only fall). A test of another folder may import the composition; its number is reported here and held nowhere.`,
+    `**${n(r.testComposition.total)} of the ${n(tests)} test files outside \`src/composition\` import a source file of it**, themselves or through a test helper: tests that import the composition (a type-only import counts). Counted from text (#6867). The boundary check holds the number of ${r.testComposition.heldFolders.map(code).join(' and ')} per file, read with the parser, as \`test-composition\` (decision D9: it may only fall). A test of another folder may import the composition; its number is reported here and held nowhere.`,
     '',
     '| Folder | Test files | Import the composition | Held by the check |',
     '|---|---|---|---|',
