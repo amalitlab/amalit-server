@@ -193,7 +193,10 @@ describe('the sweep is actually WIRED, and not behind the reaper switch', () => 
     const entry = jobs.slice(jobs.indexOf("name: 'sessionKeySweep'"), jobs.indexOf("name: 'embeddingWorker'"));
     expect(entry).toContain('startSessionKeySweepLoop()');
     const server = readFileSync(new URL('../../../composition/server.ts', import.meta.url), 'utf8');
-    expect(server).toMatch(/for \(const job of moduleManifests\.core\.jobs\) \{\s*if \(job\.disabledReason\(\) === null\) await job\.start\(\);/);
+    // The loop over core's jobs, read loosely: a reformat must not break it, a loop that is gone must.
+    const loop = server.slice(server.indexOf('moduleManifests.core.jobs'));
+    expect(server).toContain('moduleManifests.core.jobs');
+    expect(loop.slice(0, 200)).toMatch(/disabledReason\(\)[\s\S]*\.start\(\)/);
   });
 
   it('is not behind the reaper switch: outside tests it runs with DISABLE_SESSION_REAPER=true', async () => {

@@ -217,7 +217,6 @@ export function provideAuthNeeds(): void {
   authNeeds.provide('personAccessReduced', 'platform', personAccessReduced);
 }
 
-
 /**
  * `core`'s slots (`core/needs.ts`). Required: the module above that can hold a memory against its removal, the one that
  * can hold it against a Git mirror or encryption, and the node families the modules above own. Effects: what follows a
@@ -264,7 +263,6 @@ export function provideCoreNeeds(): void {
   // Where a write that names an App's install memory runs (optional; without it such a write is refused).
   coreNeeds.provide('installTarget', 'platform', () => appInstallTargetWrites);
 }
-
 
 // The records below are frozen: every caller of a slot is handed the same object, and none may change it.
 /** What fills `platform`'s slot `usageActivity`: `analytics`' query and guard, nothing added. */
@@ -330,7 +328,6 @@ export function providePlatformNeeds(): void {
   platformNeeds.provide('modelGroups', 'proj', async () => projModelGroups);
 }
 
-
 /**
  * `analytics`' slot (`analytics/needs.ts`), required: whether a request counts as live activity of the session it is
  * attributed to. Sessions are `platform`'s, so the judgment is.
@@ -338,7 +335,6 @@ export function providePlatformNeeds(): void {
 export function provideAnalyticsNeeds(): void {
   analyticsNeeds.provide('requestCountsAsActivity', 'platform', attributedRequestActivity);
 }
-
 
 /** `team`'s steps of the matcher tick, its own functions as they are (`proj/needs.ts`). */
 const teamMatcherTickSteps: MatcherTickSteps = Object.freeze<MatcherTickSteps>({
@@ -370,14 +366,12 @@ export function provideProjNeeds(): void {
   projNeeds.provide('alarmDoors', 'team', async () => teamAlarmDoors);
 }
 
-
 /** The database client's two required slots (`shared/integrations/db/needs.ts`): what it does for a module on every write. */
 export function provideDbClientNeeds(): void {
   // `authoredNodeFields`: `core` fills it itself (#6896).
   fillCoreDbClientNeeds();
   dbClientNeeds.provide('refusalOfDatabaseError', 'platform', workerReferenceError);
 }
-
 
 /**
  * The modules that fill their own slots (#6896; D7: the providing module fills them itself), each under its name. A

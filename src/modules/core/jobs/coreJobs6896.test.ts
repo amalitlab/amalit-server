@@ -24,6 +24,31 @@ describe('#6896 core\'s jobs', () => {
     expect(coreJobs.map((j) => j.name)).toEqual(Object.keys(SWITCHES));
   });
 
+  // LOCAL F2 on #7501: each job's start calls the loop it started in server.ts, read from this module's source.
+  it('each starts its own loop, as server.ts did', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('./coreJobs.ts', import.meta.url), 'utf8');
+    const STARTS: Record<string, string[]> = {
+      anonymousMemoryCleanup: ['startAnonymousMemoryCleanupLoop(db)'],
+      assetJanitor: ['startAssetJanitorLoop(db)'],
+      assetScanSweep: ['startAssetScanSweepLoop(db)'],
+      assetOrphanSweep: ['startOrphanObjectReaperLoop(db)'],
+      pgvectorVersion: ['checkPgvectorAtBoot(db)'],
+      assetBytesSweep: ['startAssetBytesSweepLoop(db)'],
+      pendingEdgeSweep: ['startPendingEdgePromotionSweepLoop(db)'],
+      sessionKeySweep: ['startSessionKeySweepLoop()'],
+      embeddingWorker: ['assertEmbeddingObligationsReconciled(db)', 'startEmbeddingWorkerLoop(db)', 'startEmbeddingBusListener(db)'],
+    };
+    const names = coreJobs.map((j) => j.name);
+    expect(Object.keys(STARTS)).toEqual(names);
+    names.forEach((name, i) => {
+      const from = src.indexOf(`name: '${name}'`);
+      const to = i + 1 < names.length ? src.indexOf(`name: '${names[i + 1]}'`) : src.length;
+      const entry = src.slice(from, to);
+      for (const call of STARTS[name]) expect(entry, `${name} starts ${call}`).toContain(call);
+    });
+  });
+
   it('are all off in tests', () => {
     for (const job of coreJobs) expect(job.disabledReason()).toBe('NODE_ENV=test');
   });

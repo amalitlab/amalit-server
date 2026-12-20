@@ -62,4 +62,13 @@ describe('#6896 the composition reaches core\'s jobs, mounts and fills only thro
     expect(by('src/modules/core/module.js')).toEqual(['src/composition/modules.ts']);
     expect(by('src/modules/core/fill.js')).toEqual(['src/composition/hooks.ts']);
   });
+
+  // LOCAL F1 on #7501: deleting a mount call failed no test. Every mount core's manifest names is called by server.ts.
+  it('server.ts calls every mount core\'s manifest names', async () => {
+    const { moduleManifests } = await import('../modules.js');
+    const server = readFileSync(join(COMPOSITION, 'server.ts'), 'utf8');
+    const names = Object.keys(moduleManifests.core.routes);
+    expect(names.sort()).toEqual(['publicAssets', 'signingCeremony']);
+    for (const name of names) expect(server, name).toMatch(new RegExp(`moduleManifests\\.core\\.routes\\.${name}\\(app\\)`));
+  });
 });
