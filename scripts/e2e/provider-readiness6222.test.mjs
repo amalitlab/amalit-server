@@ -157,6 +157,10 @@ Object.assign(mutations, {
   'a quoted merge key before a trailing comment that holds a quote': [healthRetries, withLine('      "<<": *off # "x"\n'), checkDependency, /merge key/],
   'a merge key before a trailing comment': [healthRetries, withLine("      <<: *off # it's disabled\n"), checkDependency, /merge key/],
   'an alias value before a trailing comment': [healthRetries, withLine('      interval: *fast # "fast"\n'), checkDependency, /alias/],
+  'a merge key after a plain scalar that holds an apostrophe': [healthRetries, withLine("      note: it's fine\n      <<: *off\n"), checkDependency, /merge key/],
+  'a merge key after a block scalar line with an odd apostrophe': [healthRetries, withLine("      note: |\n        don't\n      <<: *off\n"), checkDependency, /merge key/],
+  'an alias alone on an indented line': [healthRetries, withLine('      thirty:\n        *thirty\n'), checkDependency, /alias/],
+  'an unterminated quoted string': [healthRetries, withLine('      note: "open\n'), checkDependency, /unterminated/],
   'a merge key in the provider dependency': [dependencyCondition, dependencyCondition.replace('      s3-init:', '        <<: *dep\n      s3-init:'), checkDependency, /merge key/],
   'a merge key read by the healthcheck command check': [healthRetries, withLine('      <<: *off\n'), checkReadinessProbe, /merge key/],
 });
@@ -194,8 +198,13 @@ test('#7382: text that only looks like a merge key or alias in a mapping still p
 });
 
 test('#7382: the control line lands in the provider-mock healthcheck, so the passing cases above read it', () => {
-  const mutated = mutate(source, healthRetries, withLine('      note: <<: *off\n'));
+  const mutated = mutate(source, healthRetries, withLine('      <<: *off\n'));
   assert.throws(() => checkDependency(mutated), /merge key/);
+});
+
+test('#7382: the refusal prints the line as written, not the tokenised one', () => {
+  const mutated = mutate(source, healthRetries, withLine('      "<<": *off # "x"\n'));
+  assert.throws(() => checkDependency(mutated), /"<<": \*off # "x"/);
 });
 
 test('#6554: the real Compose file passes on CRLF input', () => {
