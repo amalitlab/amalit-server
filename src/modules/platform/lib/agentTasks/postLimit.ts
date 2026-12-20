@@ -10,12 +10,12 @@
 
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
-import { lockWorkerPostAdmission } from '../../../platform/lib/teamChatAdmission.js';
+import { toNaiveUtc } from '../sessionActivity.js';
+import { lockWorkerPostAdmission } from '../teamChatAdmission.js';
 import { darkAlarmChain } from './alarmChain.js';
-import type { AlarmChain } from '../../../platform/lib/agentTasks/events.js';
+import type { AlarmChain } from './events.js';
 import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serializationFailure.js';
-import { createAlarmSchedule } from '../../../platform/lib/agentTasks/teamLogStore.js';
+import { createAlarmSchedule } from './teamLogStore.js';
 
 export const POST_LIMIT_EVENT_TYPE = 'alarm.post-limit';
 const MAX_ATTEMPTS = 5;

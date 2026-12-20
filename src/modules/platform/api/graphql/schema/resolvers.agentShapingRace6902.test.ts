@@ -99,4 +99,22 @@ describe('#6902 setAgentBase re-judges inside its transaction with the definitio
     expect(hooks.afterResolve).toBeUndefined();
     expect(await baseOf()).toBeNull();
   });
+
+  // #7443 (seats of #7438: blind F1, local F1, QA F1): the two refusals inside the transaction that are not the gate. Each case
+  // changes only the Agent row between the first check and the transaction, so only that refusal can stop the write.
+  it('R moved to another organization Pat also manages after the first check: refused as an ownership change; no base is set', async () => {
+    const beta = await db.organization.create({ data: { id: generateId(), name: 'Beta', urn: `beta7443-${generateId().slice(-8).toLowerCase()}.example` }, select: { id: true } });
+    await db.orgMember.create({ data: { organizationId: beta.id, userId: pat, role: 'ADMIN' } });
+    hooks.afterResolve = { ref: R2, run: async () => { await db.agent.update({ where: { id: R }, data: { organizationId: beta.id } }); } };
+    await expect(M.setAgentBase({}, { ref: R, baseRef: R2 }, patCtx())).rejects.toThrow('Agent ownership changed; retry the operation');
+    expect(hooks.afterResolve).toBeUndefined();
+    expect(await baseOf()).toBeNull();
+  });
+
+  it('R soft-deleted after the first check: refused as an absent Agent; no base is set', async () => {
+    hooks.afterResolve = { ref: R2, run: async () => { await db.agent.update({ where: { id: R }, data: { deletedAt: new Date() } }); } };
+    expect(await codeOf(M.setAgentBase({}, { ref: R, baseRef: R2 }, patCtx()))).toBe('AGENT_NOT_FOUND');
+    expect(hooks.afterResolve).toBeUndefined();
+    expect(await baseOf()).toBeNull();
+  });
 });

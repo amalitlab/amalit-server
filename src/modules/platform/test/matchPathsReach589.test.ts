@@ -105,5 +105,8 @@ describe('an Agent system memory with a base (cor:dmo:050:14)', () => {
     const boot = await run({ userId, roles: [] }, childMem.id, 'boot');
     expect(boot.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
     expect(boot).toEqual(none);
+    // The inherited node's own URN names the base memory, not the one searched: refused, as the description says.
+    const byUrn = await run({ userId, roles: [] }, childMem.id, 'hrn:node:mp-org:base-sys:only-base');
+    expect(byUrn.errors?.[0]?.extensions?.code).toMatch(/^(BAD_USER_INPUT|MEMORY_NOT_FOUND)$/);
   });
 });

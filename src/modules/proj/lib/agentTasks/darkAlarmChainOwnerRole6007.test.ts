@@ -8,7 +8,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
-import { darkAlarmChain } from './alarmChain.js';
+import { darkAlarmChain } from '../../../platform/lib/agentTasks/alarmChain.js';
 
 let orgId: string, appId: string, member: string;
 

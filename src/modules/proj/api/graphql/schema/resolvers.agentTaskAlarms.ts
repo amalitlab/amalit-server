@@ -36,10 +36,20 @@
 
 import { familySpellings, normalizeFamily } from '../../../../platform/lib/family.js';
 import {
+  HOST_LAPSE_CHECK_INS_DEFAULT,
+  HOST_LAPSE_CHECK_INS_MAX,
+  HOST_LAPSE_CHECK_INS_MIN,
   HOST_REPORT_TIMEOUT_DEFAULT_MINUTES,
   HOST_REPORT_TIMEOUT_MAX_MINUTES,
   HOST_REPORT_TIMEOUT_MIN_MINUTES,
-} from '../../../../team/lib/hostOperations/settle.js';
+  RELAUNCH_ALARM_DEFAULT_MINUTES,
+  RELAUNCH_ALARM_MAX_MINUTES,
+  RELAUNCH_ALARM_MIN_MINUTES,
+  SESSION_END_GRACE_DEFAULT_MINUTES,
+  SESSION_END_GRACE_MAX_MINUTES,
+  SESSION_END_GRACE_MIN_MINUTES,
+  TEAM_DARK_EVENT_TYPE,
+} from '../../../lib/agentTasks/alarmWords.js';
 import { GraphQLError, type GraphQLResolveInfo } from 'graphql';
 import type { Prisma, PrismaClient } from '../../../../../generated/prisma/index.js';
 import { type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
@@ -72,30 +82,24 @@ import {
   WAKE_BUDGET_EVENT_TYPE,
 } from '../../../../platform/lib/agentTasks/events.js';
 import { recordInEffect } from '../../../lib/agentTasks/availability.js';
-import { cancelLiveReset, holdForStopLease } from '../../../../team/lib/contextReset/contextReset.js';
 import { effectiveWindows, STALL_WINDOW_DEFAULTS, type StallWindows } from '../../../lib/agentTasks/stall.js';
 import { matchAfterChange } from '../../../lib/agentTasks/matcher.js';
-import { APP_ROLE_PURPOSES, isAppRolePurpose, normalizeRoleList, type AppRoleListsView } from '../../../../team/lib/agentTasks/appRoleLists.js';
-import { TEAM_DARK_EVENT_TYPE, teamHealthView } from '../../../../team/lib/agentTasks/teamDark.js';
+import { APP_ROLE_PURPOSES, isAppRolePurpose, normalizeRoleList, type AppRoleListsView } from '../../../lib/agentTasks/appRoleLists.js';
 import { normalizeWakeRoles, SATURATION_EVENT_TYPE, SATURATION_WAKE_ROLE_MAX_LENGTH, SATURATION_WAKE_ROLES_MAX } from '../../../lib/agentTasks/saturation.js';
-import { RELAUNCH_ALARM_DEFAULT_MINUTES, RELAUNCH_ALARM_MAX_MINUTES, RELAUNCH_ALARM_MIN_MINUTES } from '../../../../team/lib/agentTasks/relaunchStuck.js';
 import { withRosterAppRead } from './resolvers.agentTaskMatching.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
-import { countListOrOne, recordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js';
+import { countListOrOne } from '../../../../core/lib/keyCallUse.js';
+import { recordedKeyCall } from '../../../../platform/lib/hostKeyNeeds.js';
+import { projNeeds } from '../../../needs.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { applyTeamReadStatementBudget, isPrismaBusyExhaustion, TeamReadBusyError } from '../../../lib/agentTasks/teamReadBudget.js';
-import {
-  HOST_LAPSE_CHECK_INS_DEFAULT,
-  HOST_LAPSE_CHECK_INS_MAX,
-  HOST_LAPSE_CHECK_INS_MIN,
-  lockAppHostLapse,
-} from '../../../../team/lib/agentTasks/hosts.js';
-import {
-  SESSION_END_GRACE_DEFAULT_MINUTES,
-  SESSION_END_GRACE_MAX_MINUTES,
-  SESSION_END_GRACE_MIN_MINUTES,
-} from '../../../../team/lib/hostOperations/sessionEnd.js';
 import { updateTeamEvent, upsertWorkerAvailability } from '../../../../platform/lib/agentTasks/teamLogStore.js';
+
+/**
+ * #6888: what these doors ask of `team` (`proj/needs.ts`, `alarmDoors`): the host-lapse lock, the end of a live context
+ * reset with its stop lease, and the team's health. Read where it is used, so each call asks the slot.
+ */
+const alarmDoors = () => projNeeds.use('alarmDoors')();
 
 // ── Errors and parsing ────────────────────────────────────────────────────
 
@@ -353,6 +357,7 @@ export const agentTaskAlarmMutations = {
       // once (its epoch moves; the host's later steps are refused). While a granted stop could still be acted on, by
       // a live reset or one already ended, the worker is not made available before the lease ends: it stays
       // unavailable, lapsing by itself then (#2255 review: every such write, not only the first).
+      const { cancelLiveReset, holdForStopLease } = await alarmDoors();
       const lease = await cancelLiveReset(tx, workerId, 'CANCELLED_BY_CLEAR', now);
       if (lease && value.state === 'available') {
         await holdForStopLease(tx, { workerId, appId: freshApp.id }, lease, now);
@@ -501,7 +506,7 @@ export const agentTaskAlarmMutations = {
       }
       // #1863: a lapse decision in flight either finishes under the old count or waits for this one.
       // #1881: so is a report-timeout decision, which reads the timeout under the same lock shared.
-      if ('hostLapseCheckIns' in data || 'hostReportTimeoutMinutes' in data) await lockAppHostLapse(tx, freshApp.id, 'exclusive');
+      if ('hostLapseCheckIns' in data || 'hostReportTimeoutMinutes' in data) await (await alarmDoors()).lockAppHostLapse(tx, freshApp.id, 'exclusive');
       const before = await tx.agentTaskStallSchedule.findUnique({ where: { appId: freshApp.id } });
       await tx.agentTaskStallSchedule.upsert({
         where: { appId: freshApp.id },
@@ -704,7 +709,7 @@ async function stallWindowsView(ctx: Context, appId: string) {
 async function readTeamHealthAsOwnKey(ctx: Context, appRef: string, key: { appKeyId: string; appId: string }) {
   return recordedKeyCall(ctx.db as PrismaClient, key, 'read', async () => {
     try {
-      return await withReadableApp(ctx, appRef, (readCtx, app) => teamHealthView(readCtx.db as never, app), false, undefined, {
+      return await withReadableApp(ctx, appRef, async (readCtx, app) => (await alarmDoors()).teamHealthView(readCtx.db as never, app), false, undefined, {
         coherent: true,
         beforeAnchors: (tx) => applyTeamReadStatementBudget(tx),
       });
@@ -760,7 +765,7 @@ export const agentTaskAlarmQueries = {
     const key = isRunPrincipal(ctx) ? null : appKeyCaller(ctx);
     return key
       ? readTeamHealthAsOwnKey(ctx, appRef, key)
-      : withRosterAppRead(ctx, appRef, (readCtx, app) => teamHealthView(readCtx.db as never, app));
+      : withRosterAppRead(ctx, appRef, async (readCtx, app) => (await alarmDoors()).teamHealthView(readCtx.db as never, app));
   },
 
   /**

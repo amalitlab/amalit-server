@@ -8,7 +8,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { Prisma } from '../../../generated/prisma/index.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
-import { droppedCodesWhere, liveApiKeysWhere, livePasskeysWhere, openAlarmChainCount, openSignInsWhere } from './userMergeEffects.js';
+import { droppedCodesWhere, liveApiKeysWhere, livePasskeysFilter, openAlarmChainCount, openSignInsWhere } from './userMergeEffects.js';
+import { insertSoftPasskey, softPasskey } from '../test/softPasskey.js';
 
 const CLIENT_ID = `dcr_${'7'.repeat(32)}`;
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -22,12 +23,15 @@ beforeEach(async () => {
   await db.oAuthClient.create({ data: { clientId: CLIENT_ID, clientName: 'E7312', redirectUris: ['https://c.example/cb'] } });
 });
 
-/** The ids `fragment` selects from `table`, sorted. `table` is a literal of this file. */
-async function idsWhere(table: 'sign_ins' | 'user_api_keys' | 'auth_codes' | 'auth_handoff_codes', fragment: Prisma.Sql) {
-  const rows = await db.$queryRaw<Array<{ id: string }>>`SELECT id FROM ${Prisma.raw(table)} WHERE ${fragment} ORDER BY id`;
-  return rows.map(r => r.id);
-}
 const sorted = (ids: string[]) => [...ids].sort();
+/**
+ * The ids `fragment` selects from `table`, sorted. `table` is a literal of this file. #7423 F5: sorted in JS, like the
+ * expected side, never by `ORDER BY` (the database's collation need not order ids as JS does).
+ */
+async function idsWhere(table: 'sign_ins' | 'user_api_keys' | 'auth_codes' | 'auth_handoff_codes', fragment: Prisma.Sql) {
+  const rows = await db.$queryRaw<Array<{ id: string }>>`SELECT id FROM ${Prisma.raw(table)} WHERE ${fragment}`;
+  return sorted(rows.map(r => r.id));
+}
 
 const signIn = async (userId: string, ended = false) => (await db.signIn.create({ data: {
   userId, method: 'email', expiresAt: new Date(Date.now() + 600_000), ...(ended ? { endedAt: new Date(), endReason: 'logout' } : {}),
@@ -72,13 +76,12 @@ describe('#7312 the merge predicates, read directly', () => {
     expect(await idsWhere('auth_handoff_codes', droppedCodesWhere(source))).toEqual(sorted(droppedHandoffs));
   });
 
-  it('livePasskeysWhere is a Prisma where that counts the account’s unrevoked passkeys only', async () => {
-    const { insertSoftPasskey, softPasskey } = await import('../test/softPasskey.js');
+  it('livePasskeysFilter is a Prisma where that counts the account’s unrevoked passkeys only', async () => {
     await insertSoftPasskey(db, source, softPasskey(), { label: 'live' });
     await insertSoftPasskey(db, source, softPasskey(), { label: 'revoked' });
     await insertSoftPasskey(db, other, softPasskey(), { label: 'other' });
     await db.$executeRaw`UPDATE passkey_credentials SET revoked_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::timestamp(3) WHERE owner_id = ${source} AND label = 'revoked'`;
-    expect(await db.passkeyCredential.count({ where: livePasskeysWhere(source) })).toBe(1);
+    expect(await db.passkeyCredential.count({ where: livePasskeysFilter(source) })).toBe(1);
   });
 
   it('openAlarmChainCount counts each unacknowledged alarm naming either account once, and nothing else', async () => {

@@ -51,7 +51,7 @@ export async function readableUserMergeCollisions(ctx: AuthRequest, sourceId: st
       FROM app_memory_links s JOIN app_memory_links t ON t.app_id = s.app_id AND t.memory_id = s.memory_id
       WHERE s.attached_by = ${sourceId} AND t.attached_by = ${targetId}`;
   const ofKind = (kind: string) => collisions.filter(c => c.kind === kind);
-  const appIdsOf = (kind: string) => ofKind(kind).flatMap(c => (kind === 'app-memory-link' ? (c.appId ?? []) : [c.resourceId]));
+  const appIdsOf = (kind: string) => ofKind(kind).map(c => (kind === 'app-memory-link' ? linkAppId(c) : c.resourceId));
   const [apps, agents, memories] = await Promise.all([
     ctx.db.app.findMany({ where: { id: { in: [...appIdsOf('app'), ...appIdsOf('app-memory-link')] }, deletedAt: null } }),
     ctx.db.agent.findMany({ where: { id: { in: ofKind('agent-subscription').map(c => c.resourceId) }, deletedAt: null } }),
@@ -89,8 +89,19 @@ export async function readableUserMergeCollisions(ctx: AuthRequest, sourceId: st
   ];
 }
 
-/** #7312 item 4: the most record gates {@link idsWhere} runs at once. */
-const GATE_BATCH = 8;
+/**
+ * #7423 F8 (cor:api:010:02 "Previewing it"): the App of an `app-memory-link` row. The query reads `app_memory_links.app_id`,
+ * so a null cannot occur; if one ever does, the preview fails loudly (the caller sees the redacted internal error) rather
+ * than leave out an App collision the merge would then resolve. The message names only the row's memory, no account. The
+ * preview writes nothing, so a throw here leaves nothing half done.
+ */
+function linkAppId(row: UserMergeCollisionRow): string {
+  if (row.appId === null) throw new Error(`app-memory-link collision row for memory ${row.resourceId} has no appId`);
+  return row.appId;
+}
+
+/** #7312 item 4: the most record gates {@link idsWhere} runs at once. Exported for #7423 F6's absolute ceiling. */
+export const GATE_BATCH = 8;
 
 /** The ids of the rows `keep` admits, judged {@link GATE_BATCH} at a time; the first gate that throws rejects the whole read. */
 async function idsWhere<T extends { id: string }>(rows: T[], keep: (row: T) => Promise<boolean>): Promise<Set<string>> {
