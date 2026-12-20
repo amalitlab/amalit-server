@@ -12344,8 +12344,10 @@ const restTypeDefs = `#graphql
 
     """
     #6784 — a group memory's member list, paged (default 20, above 200 served as 200) in createdAt then userId order.
-    The audience is exactly Memory.members: a current member, an ADMIN or OWNER of the organization that owns the
-    memory (a person's own credential: not an App key, a run or an impersonation), a platform ADMIN or OWNER.
+    The audience is that of Memory.members: a current member, an ADMIN or OWNER of the organization that owns the
+    memory (a person's own credential: not an App key, a run or an impersonation), a platform ADMIN or OWNER. A member
+    or a platform ADMIN or OWNER must also be able to open the memory's record (an impersonation bound to one
+    organization does not list another organization's memory); the organization ADMIN or OWNER arm needs no more.
     A missing, deleted or unreadable memory answers MEMORY_NOT_FOUND alike; a memory of another class the caller can
     open answers an empty page. MemoryMember.memory applies the memory's own gate, so it may be null for this caller.
     """
