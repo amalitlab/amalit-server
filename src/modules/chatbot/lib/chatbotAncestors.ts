@@ -31,7 +31,7 @@
 
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { findEffectiveNodeIdByLoc } from '../../platform/lib/effectiveSystemMemory.js';
-import { DEFINITION_PARENT_NODE_TYPE } from '../../platform/lib/agentSkeleton.js';
+import { DEFINITION_PARENT_NODE_TYPE } from '../../platform/lib/definitionParentNodeType.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { LocProtectedError, assertLocWritable } from '../../core/lib/protectedLoc.js';
 
