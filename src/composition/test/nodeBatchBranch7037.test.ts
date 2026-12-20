@@ -15,6 +15,7 @@ import { ApolloServer } from '@apollo/server';
 import { db } from '../../shared/integrations/db/client.js';
 import { generateId } from '../../shared/lib/id.js';
 import { emitNodeUrnV2 } from '../../shared/lib/urnEmit.js';
+import { BATCH_READ_MAX_NODES } from '../../modules/core/lib/batchRead.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node, rig } from '../../modules/platform/lib/grants/branchReadFixtures5982.js';
@@ -144,7 +145,7 @@ describe('#7037 acceptance 3: outside the branch, revoked or expired answers as 
       const missing = await prefix(generateId(), 'docs');
       expect(p.data, state).toEqual(missing.data);
       expect(p.errors?.[0]?.extensions?.code, state).toBe(missing.errors?.[0]?.extensions?.code);
-      expect(JSON.stringify(p.errors).replaceAll(m.id, 'M'), state).not.toContain(m.urn);
+      expect(JSON.stringify(p.errors ?? null), state).not.toContain(m.urn);
     }
   });
 
@@ -166,7 +167,8 @@ describe('#7037 acceptance 3: outside the branch, revoked or expired answers as 
     await node(x.id, 'docs');
     await activeGrant({ memory: x.id, branch: 'docs' });
     const p = await prefix('legacy7037:kb', 'docs');
-    expect(JSON.stringify(p.errors)).toMatch(/AMBIGUOUS_LEGACY_URN|AmbiguousLegacyUrn|ambiguous/i);
+    expect(p.errors).toHaveLength(1);
+    expect(p.errors![0]!.message).toMatch(/^AMBIGUOUS_LEGACY_URN:/);
     expect(JSON.stringify(p)).not.toContain(foreign.id);
   });
 
@@ -193,5 +195,105 @@ describe('#7037: a caller who reads the memory whole is unchanged', () => {
     expect(b.data!.nodeBatch.nodes.map((n: { loc: string }) => n.loc)).toEqual(['docs:api', 'other']);
     expect(b.data!.nodeBatch.nodes[0].outgoingEdges).toHaveLength(1);
     expect(locsOf(await prefix(m.id, 'other'))).toEqual(['other']);
+  });
+});
+
+/**
+ * The request races a writer: a node is moved out of the branch, or the grant is revoked, AFTER the batch selected it. A `$transaction`-free
+ * hook on the db the request runs against fires once, immediately before the Nth `node.findMany` (1 = the id lookup, 2 = the branch arm of it,
+ * 3 = the re-validation, 4 = the branch arm of that) or before the first `$transaction` (the locked hydration of the first row).
+ */
+type Hook = { beforeFindMany?: number; beforeTransaction?: boolean; act: () => Promise<void> };
+async function gqlRacing(hook: Hook, query: string, variables: Record<string, unknown>): Promise<Body> {
+  let findManyCalls = 0;
+  let fired = false;
+  const fire = async () => { if (!fired) { fired = true; await hook.act(); } };
+  const racing = new Proxy(db, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver);
+      if (prop === 'node') {
+        return new Proxy(value as object, {
+          get(t, op) {
+            const fn = (t as Record<string | symbol, unknown>)[op];
+            if (op !== 'findMany' || typeof fn !== 'function') return fn;
+            return async (...args: unknown[]) => {
+              findManyCalls += 1;
+              if (findManyCalls === hook.beforeFindMany) await fire();
+              return (fn as (...a: unknown[]) => unknown).apply(t, args);
+            };
+          },
+        });
+      }
+      if (prop === '$transaction' && hook.beforeTransaction) {
+        return async (...args: unknown[]) => { await fire(); return (value as (...a: unknown[]) => unknown).apply(target, args); };
+      }
+      return value;
+    },
+  });
+  const res = await server.executeOperation({ query, variables }, { contextValue: { db: racing, ...keyAuth() } as unknown as Context });
+  if (res.body.kind !== 'single') throw new Error('incremental');
+  expect(fired, 'the hook fired inside the request').toBe(true);
+  return res.body.singleResult as Body;
+}
+const revokeGrantsOn = (memoryId: string) => async () => {
+  await db.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe('ALTER TABLE grants DISABLE TRIGGER grants_guard');
+    await tx.$executeRawUnsafe(`UPDATE grants SET revoked_at = ${DB_NOW}, revoked_by = $1 WHERE action = 'memory.read' AND action_values->>'memory' = $2`, rig.alice, memoryId);
+    await tx.$executeRawUnsafe('ALTER TABLE grants ENABLE TRIGGER grants_guard');
+  });
+};
+
+describe('#7037: a change that lands after the batch selected a node (the re-validation and the locked re-check)', () => {
+  it('a grant revoked before the locked read: the node is unavailable, not served from the earlier selection', async () => {
+    const m = await alicesMemory();
+    const n = await node(m.id, 'docs:api');
+    await activeGrant({ memory: m.id, branch: 'docs' });
+    const b = await gqlRacing({ beforeTransaction: true, act: revokeGrantsOn(m.id) }, REFS, { refs: [n.id] });
+    expect(b.data!.nodeBatch.nodes).toEqual([]);
+    expect(b.data!.nodeBatch.unavailable).toEqual([n.id]);
+  });
+
+  it('a node moved out of the branch before the locked read: unavailable, by id and by prefix', async () => {
+    for (const form of ['refs', 'prefix'] as const) {
+      await seedBranchRig(`nb7037move${form}`);
+      const m = await alicesMemory();
+      const n = await node(m.id, 'docs:api');
+      await activeGrant({ memory: m.id, branch: 'docs' });
+      const act = async () => { await db.node.update({ where: { id: n.id }, data: { loc: 'other:api' } }); };
+      const b = form === 'refs'
+        ? await gqlRacing({ beforeTransaction: true, act }, REFS, { refs: [n.id] })
+        : await gqlRacing({ beforeTransaction: true, act }, PREFIX, { m: m.id, p: 'docs' });
+      expect(b.data!.nodeBatch.nodes, form).toEqual([]);
+      expect(JSON.stringify(b), form).not.toContain('other:api');
+    }
+  });
+
+  it('a node moved out of the branch before the re-validation: it is not returned again by the branch arm, so it is unavailable', async () => {
+    const m = await alicesMemory();
+    const n = await node(m.id, 'docs:api');
+    await activeGrant({ memory: m.id, branch: 'docs' });
+    const act = async () => { await db.node.update({ where: { id: n.id }, data: { loc: 'other:api' } }); };
+    const b = await gqlRacing({ beforeFindMany: 3, act }, REFS, { refs: [n.id] });
+    expect(b.data!.nodeBatch.nodes).toEqual([]);
+    expect(b.data!.nodeBatch.unavailable).toEqual([n.id]);
+  });
+});
+
+describe('#7037: the batch cap counts only what the branch admits (cor:api:040:02)', () => {
+  it('prefix: rows outside the branch neither appear in nor count toward the cap; the cap still holds inside it', async () => {
+    const m = await alicesMemory();
+    const inside = BATCH_READ_MAX_NODES;
+    for (let i = 0; i < inside; i += 50) await Promise.all(Array.from({ length: Math.min(50, inside - i) }, (_, k) => node(m.id, `docs:n${String(i + k).padStart(4, '0')}`)));
+    for (let i = 0; i < 20; i += 1) await node(m.id, `other:n${i}`);
+    await activeGrant({ memory: m.id, branch: 'docs' });
+    const full = await gql(`query($m: ID, $p: String) { nodeBatch(memory: $m, locPrefix: $p) { nodes { loc } unavailable truncated omitted } }`, { m: m.id, p: '' });
+    expect(full.errors).toBeUndefined();
+    expect(full.data!.nodeBatch.nodes).toHaveLength(inside);
+    expect(full.data!.nodeBatch.truncated).toBe(false);
+    expect(full.data!.nodeBatch.omitted).toEqual([]);
+    expect(full.data!.nodeBatch.nodes.every((n: { loc: string }) => n.loc.startsWith('docs:'))).toBe(true);
+    await node(m.id, 'docs:zzz-one-more');
+    const over = await gql(`query($m: ID, $p: String) { nodeBatch(memory: $m, locPrefix: $p) { nodes { loc } } }`, { m: m.id, p: 'docs' });
+    expect(over.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
   });
 });
