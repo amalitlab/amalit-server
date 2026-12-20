@@ -168,7 +168,7 @@ import { requireOrgAction } from '../../../../auth/lib/auth/orgAction.js';
 import { deleteMemoryInTx } from './memoryDelete.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { refuseBillingMemberRole } from '../../../../auth/lib/auth/billingRole.js';
-import { forbiddenError } from '../../../../../shared/lib/refusals.js';
+import { forbiddenError, appUserNotFoundError } from '../../../../../shared/lib/refusals.js';
 import { isUserHolding, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
 import { withFsProjectionRollback } from '../../../lib/fsProjectionRollback.js';
 
@@ -2075,7 +2075,7 @@ export const memoryMutations = {
       });
       if (!user) {
         if (app.createUserPermission === 'DENY') {
-          throw new Error('User not found and createUserPermission=DENY');
+          throw appUserNotFoundError('DENY'); // #6607
         }
         // Handle is NOT NULL (spec 047). This magic-link-provisioned app
         // end-user gets a RANDOM handle — addressed by (externalAppId,

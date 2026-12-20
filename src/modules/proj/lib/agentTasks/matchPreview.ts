@@ -62,8 +62,7 @@ export async function previewMatches(
     if (t.named) { items.push({ position, named: true, pick: null, failureReason: null, candidates: [] }); continue; }
     const judged = await judgeMatch(db, t.subject, now, roster, taken);
     const eligible = new Map(judged.takeable.map((w) => [w.id, eligibleFor(judged.req, w, roster.groups)]));
-    // A worker free only as a family the task does not allow is refused by the assignment's own check, so it is no pick here.
-    const first = judged.reason === null ? judged.takeable.find((w) => eligible.get(w.id)) : undefined;
+    const first = judged.reason === null ? judged.takeable[0] : undefined;
     const pick = first ? { workerId: first.id, name: first.name, family: eligible.get(first.id)!, live: first.live, needsHostStart: needsHostStart(first) } : null;
     const failureReason = pick ? null : judged.reason ?? 'NOBODY_FREE';
     const candidates = listCandidates(judged, roster, retired).filter((c) => c.workerId !== pick?.workerId).map((c): PreviewCandidate => {

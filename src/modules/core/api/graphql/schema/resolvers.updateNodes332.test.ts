@@ -359,6 +359,7 @@ describe('#332 a server fault is not reported as a refusal', () => {
   });
 });
 
+// The App install memory half of this concealment is pinned in `resolvers.updateNodes6972.test.ts` (item 4).
 describe('#332 a writer who may not read the content learns nothing from the outcomes (security F1, #2206)', () => {
   it('a platform admin on a user-owned Agent\'s system memory: a matching and a differing value answer alike, real run and dry run', async () => {
     const admin = await db.user.create({ data: { handle: 'upd332-padmin', email: 'upd332-padmin@example.test', roles: ['ADMIN'] } });
