@@ -337,6 +337,16 @@ describe('#6795 the three functions record the nodes the first version recorded'
       what: 'update: rehomed into its source memory, target in another', setup: insert([['rehome', 'rehomed', 'other_target', 'm2']]),
       statement: `UPDATE edges SET memory_id = 'm1' WHERE id = 'rehome'`, want: ['rehomed'],
     },
+    // The database's behaviour, not a product rule (#6593): the source stays where it is (m1), its target is in m2, and the
+    // edge is held in a third memory (m3) until a direct write sets it to the source's. The marker still moves, because the
+    // trigger tests the effect (the row's memory changed and now equals its source's), not the cause. No product write
+    // reaches this: an edge's memory follows only a source that moved (rebaseMovedEdges) or a merge (mergeMemories.ts,
+    // comments/merge.ts). Restricting the second insert to a source that changed memory would turn this red.
+    {
+      what: 'update: rehomed into the memory of a source that did not move, target in a second memory, edge held in a third',
+      setup: insert([['rehome', 'rehomed', 'other_target', 'm3']]),
+      statement: `UPDATE edges SET memory_id = 'm1' WHERE id = 'rehome'`, want: ['rehomed'],
+    },
     {
       what: 'update: rehomed out of its source memory', setup: insert([['rehome', 'rehomed', 'T', 'm1']]),
       statement: `UPDATE edges SET memory_id = 'm2' WHERE id = 'rehome'`, want: ['rehomed'],
