@@ -356,13 +356,14 @@ platformNeeds.provide('launchGrants', 'team', async () => {
 });
 platformNeeds.provide('generatedTickers', 'team', async () => {
   const templates = await import('../../modules/team/lib/tickers/agentTickerTemplates.js');
-  const ticker = await import('../../modules/team/api/graphql/schema/resolvers.ticker.js');
+  const lock = await import('../../modules/team/lib/tickers/appTickerLock.js');
+  const views = await import('../../modules/team/lib/tickers/reasonViews.js');
   return Object.freeze({
-    lockAppTickers: ticker.lockAppTickers, lockAgentTemplates: templates.lockAgentTemplates,
+    lockAppTickers: lock.lockAppTickers, lockAgentTemplates: templates.lockAgentTemplates,
     planGeneratedTickers: templates.planGeneratedTickers,
     instantiateAgentTickerTemplates: templates.instantiateAgentTickerTemplates,
     endGeneratedTickersForWorker: templates.endGeneratedTickersForWorker,
-    enumReasons: ticker.enumReasons, alarmReasonsOf: ticker.alarmReasonsOf,
+    enumReasons: views.enumReasons, alarmReasonsOf: views.alarmReasonsOf,
     GeneratedTickerLimitError: templates.GeneratedTickerLimitError,
     GeneratedAgentNotInstalledError: templates.GeneratedAgentNotInstalledError,
     GeneratedTickerNameTakenError: templates.GeneratedTickerNameTakenError,
@@ -370,7 +371,7 @@ platformNeeds.provide('generatedTickers', 'team', async () => {
   });
 });
 platformNeeds.provide('roleRepoAffinity', 'team', async () => {
-  const m = await import('../../modules/team/api/graphql/schema/resolvers.teamRole.js');
+  const m = await import('../../modules/team/lib/roleRepoAffinity.js');
   return Object.freeze({ loadAppRepoAffinity: m.loadAppRepoAffinity });
 });
 platformNeeds.provide('workerTerminal', 'team', async () => {
