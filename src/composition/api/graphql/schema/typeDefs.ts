@@ -8444,7 +8444,7 @@ const restTypeDefs = `#graphql
     direction: SortDirection
   }
 
-  "Sortable fields of sessions (#603). type orders by the declared order of session types: DEVELOPER, CHATBOT, AUTOMATION, EDGE. Left out: summary, worker, llmModel, duration and tokens (joined or computed)."
+  "Sortable fields of sessions and sessionsPage (#603, #7322). type orders by the declared order of session types: DEVELOPER, CHATBOT, AUTOMATION, EDGE. Left out: summary, worker, llmModel, duration and tokens (joined or computed)."
   enum SessionSortField {
     startedAt
     endedAt
@@ -8494,7 +8494,7 @@ const restTypeDefs = `#graphql
   }
 
   """
-  Sortable fields of usageEvents (#603): the three a reader sees on every row, whoever recorded it. Left out: nodeLoc and
+  Sortable fields of usageEvents and usageEventsPage (#603, #7322): the three a reader sees on every row, whoever recorded it. Left out: nodeLoc and
   tokens (computed), and every identity field (userId, sessionId, organizationId, appId), which another principal's row
   shows as null.
   """
@@ -11356,14 +11356,14 @@ const restTypeDefs = `#graphql
     usageEvents(type: String, memoryRef: ID, nodeRef: ID, loc: String, since: DateTime, until: DateTime, appKey: ID, limit: Int, offset: Int, "Order by these fields (#603); left out, null or empty keeps newest first." sort: [UsageEventSortInput!]): [UsageEvent!]!
     """
     #2212 - \`usageEvents\` as a page: the same principal gate, the same loc/nodeRef rules and the same two scopes
-    (own activity when no resource is named, #2817), ordered newest first with an id tiebreak, with the windowed total.
+    (own activity when no resource is named, #2817), ordered newest first with an id tiebreak unless sort says otherwise, with the windowed total.
     since is inclusive and until is exclusive: since <= createdAt < until.
     Bounds must be ISO date-times with Z or an explicit offset.
     Either bound may be omitted; invalid bounds or since >= until are BAD_USER_INPUT.
     hrn:node:hadronmemory.com:specs:cor:acl:090:01; paging: hrn:node:hadronmemory.com:specs:cor:api:120:04. Sizes as \`tickersPage\`.
     appKey filters by an App key exactly as on usageEvents (#2944), and the total counts the filtered rows.
     """
-    usageEventsPage(type: String, memoryRef: ID, nodeRef: ID, loc: String, since: DateTime, until: DateTime, appKey: ID, limit: Int, offset: Int): UsageEventPage!
+    usageEventsPage(type: String, memoryRef: ID, nodeRef: ID, loc: String, since: DateTime, until: DateTime, appKey: ID, limit: Int, offset: Int, "Order by these fields, the set usageEvents takes (#7322); left out, null or empty keeps newest first." sort: [UsageEventSortInput!]): UsageEventPage!
 
     """
     Revision history for a node, most recent first.
@@ -11534,9 +11534,9 @@ const restTypeDefs = `#graphql
     sessions(type: String, repo: String, customerId: String, workerRef: String, limit: Int, offset: Int, "Order by these fields (#603); left out, null or empty keeps newest first." sort: [SessionSortInput!]): [Session!]!
     """
     #2212 - \`sessions\` as a page: the same session scope and filters (a blank or unresolvable workerRef is
-    an empty page), newest first with an id tiebreak, with the real total. Sizes as \`tickersPage\`.
+    an empty page), newest first with an id tiebreak unless sort says otherwise, with the real total. Sizes as \`tickersPage\`.
     """
-    sessionsPage(type: String, repo: String, customerId: String, workerRef: String, limit: Int, offset: Int): SessionPage!
+    sessionsPage(type: String, repo: String, customerId: String, workerRef: String, limit: Int, offset: Int, "Order by these fields, the set sessions takes (#7322); left out, null or empty keeps newest first." sort: [SessionSortInput!]): SessionPage!
     session(id: ID!): Session
     """
     #5532 (hrn:node:hadronmemory.com:specs:cor:agt:040:10, "what would be served") - the boot prompt a bind of your
