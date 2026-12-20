@@ -136,32 +136,51 @@ describe('#7459 a malformed URN argument answers a typed refusal, on every MCP t
     task: 'the authoredWith claim, whose own NUL refusal is #7267\'s',
   };
   const URN_IN_PROSE = /\burns?\b|hrn:/i;
-  type Walker = { description?: string; _def?: { description?: string; innerType?: unknown; schema?: unknown; type?: unknown; element?: unknown; shape?: unknown }; def?: unknown };
+  type Def = { description?: string; innerType?: unknown; schema?: unknown; type?: unknown; element?: unknown; shape?: unknown; options?: unknown; items?: unknown; getter?: unknown };
+  type Walker = { description?: string; _def?: Def; def?: unknown };
+  type Found = { tool: string; path: string[]; /** #7483: whether the argument is an object (or a list of objects): only that can hold references. */ isObject: boolean };
+  const defOf = (z: Walker): Def | undefined => (z?._def ?? (z as { def?: Def })?.def) as Def | undefined;
+  /** What a node is once its wrappers are off: an optional, a default, a list's item, a one-sided lazy. A union is an object only if every option is. */
+  function isObjectSchema(z: Walker | undefined, depth = 0): boolean {
+    const def = defOf(z as Walker);
+    if (!def || depth > 20) return false;
+    if (def.shape) return true;
+    if (Array.isArray(def.options)) return def.options.length > 0 && (def.options as Walker[]).every((o) => isObjectSchema(o, depth + 1));
+    if (typeof def.getter === 'function') return isObjectSchema((def.getter as () => Walker)(), depth + 1);
+    const inner = [def.element, def.innerType, def.schema].find((x) => x !== null && typeof x === 'object') as Walker | undefined;
+    return inner ? isObjectSchema(inner, depth + 1) : false;
+  }
   /** Every schema node whose description speaks of a URN, with the keys from the tool's top down to it. */
-  function walkSchema(z: Walker, path: string[], tool: string, found: Array<{ tool: string; path: string[] }>) {
-    const def = (z?._def ?? (z as { def?: Walker['_def'] })?.def) as NonNullable<Walker['_def']> | undefined;
+  function walkSchema(z: Walker, path: string[], tool: string, found: Found[], depth = 0) {
+    const def = defOf(z);
+    if (depth > 20) return;
     const text = String(z?.description ?? def?.description ?? '');
-    if (URN_IN_PROSE.test(text)) found.push({ tool, path });
+    if (URN_IN_PROSE.test(text)) found.push({ tool, path, isObject: isObjectSchema(z) });
     const shape = typeof def?.shape === 'function' ? (def.shape as () => Record<string, Walker>)() : def?.shape as Record<string, Walker> | undefined;
-    if (shape) for (const [k, v] of Object.entries(shape)) walkSchema(v, [...path, k], tool, found);
+    if (shape) for (const [k, v] of Object.entries(shape)) walkSchema(v, [...path, k], tool, found, depth + 1);
+    // #7483: a union's options, a tuple's items and a lazy schema's target hold arguments too.
+    if (Array.isArray(def?.options)) for (const o of def.options as Walker[]) walkSchema(o, path, tool, found, depth + 1);
+    if (Array.isArray(def?.items)) for (const o of def.items as Walker[]) walkSchema(o, path, tool, found, depth + 1);
+    if (typeof def?.getter === 'function') walkSchema((def.getter as () => Walker)(), path, tool, found, depth + 1);
     // An array's items (`element`) first: on Zod 4 `type` is the kind's name, a string, and would hide them.
     const inner = [def?.element, def?.innerType, def?.schema, def?.type].find((x) => x !== null && typeof x === 'object') as Walker | undefined;
-    if (!shape && inner && typeof inner === 'object') walkSchema(inner, path, tool, found);
+    if (!shape && inner && typeof inner === 'object') walkSchema(inner, path, tool, found, depth + 1);
   }
   /** `{ a: { b: { c: bad } } }` for the path a.b.c: what a caller sends, as far as the gate can tell (a list item is read as its object). */
   const nest = (path: string[], leaf: unknown): Record<string, unknown> => path.reduceRight<unknown>((inner, key) => ({ [key]: inner }), leaf) as Record<string, unknown>;
 
   /** The arguments that speak of a URN, that the gate does not reach, and that are not named as not a reference. */
-  function unplacedOf(found: Array<{ tool: string; path: string[] }>): string[] {
+  function unplacedOf(found: Found[]): string[] {
     return found
       .filter((f) => !(f.path.at(-1)! in NOT_A_REFERENCE) && malformedUrnArgument(nest(f.path, 'a\u0000')) === null
-        // A container (install, instruction) holds the references and is not one: it counts when a URN-named field put under it, at
-        // its full path, is refused (so every key above it is read and it is itself a container, not a string the gate skips).
-        && malformedUrnArgument(nest([...f.path, 'urn'], 'a\u0000')) === null)
+        // A container (install, instruction) holds the references and is not one: it counts when it IS an object (#7483: a string
+        // named like a container is not excused) and a URN-named field put under it, at its full path, is refused (so every key
+        // above it is read and it is a container the gate descends into).
+        && !(f.isObject && malformedUrnArgument(nest([...f.path, 'urn'], 'a\u0000')) !== null))
       .map((f) => `${f.tool}.${f.path.join('.')}`);
   }
   const walkTool = (tool: string, shape: Record<string, Walker>) => {
-    const found: Array<{ tool: string; path: string[] }> = [];
+    const found: Found[] = [];
     for (const [arg, z] of Object.entries(shape)) walkSchema(z, [arg], tool, found);
     return found;
   };
@@ -193,7 +212,7 @@ describe('#7459 a malformed URN argument answers a typed refusal, on every MCP t
     const server = (createMcpServerInstance as unknown as (...a: unknown[]) => { _registeredTools: Record<string, { inputSchema?: { shape?: Record<string, Walker> } & Record<string, Walker> }> })(
       { userId: 'x', roles: ['ADMIN'], clientId: 'user:x' }, () => undefined, null, {},
     );
-    const found: Array<{ tool: string; path: string[] }> = [];
+    const found: Found[] = [];
     for (const [tool, t] of Object.entries(server._registeredTools)) {
       const shape = (t.inputSchema?.shape ?? t.inputSchema ?? {}) as Record<string, Walker>;
       for (const [arg, z] of Object.entries(shape)) walkSchema(z, [arg], tool, found);
