@@ -57,7 +57,8 @@ import { getComplexity, simpleEstimator, type ComplexityEstimator } from 'graphq
 import type { GraphqlAdmissionConfig } from './admission.js';
 import { pageTake } from '../../../shared/api/graphql/pageBounds.js';
 import { listPageTake } from '../../../shared/lib/listPage.js';
-import { SPEC_DOCUMENT_MAX_NODES, SPEC_DOCUMENT_CALL_COST } from '../../../modules/specs/lib/specDocument/limits.js';
+import type { ModuleAdmission } from '../../../shared/lib/moduleManifest.js';
+import { modules } from '../../modules.js';
 
 export const QUERY_TOO_COMPLEX = 'QUERY_TOO_COMPLEX';
 
@@ -140,12 +141,25 @@ export const LIST_PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Lists with no page argument whose length is bounded by a refusal instead: costed at that bound, not at
- * `GRAPHQL_LIST_FACTOR`. #1302: `specDocument` refuses a document over its cap, so `entries` never exceeds it.
+ * #6896: the entries the modules' manifests add to one cost table, in the list's order. A `Type.field` two modules (or a
+ * module and the table here) both state is a mistake, so it throws at load instead of one silently winning.
  */
-export const FIXED_LIST_SIZE: Readonly<Record<string, number>> = {
-  'SpecDocument.entries': SPEC_DOCUMENT_MAX_NODES,
-};
+function withModuleEntries(table: keyof ModuleAdmission, own: Readonly<Record<string, number>>): Readonly<Record<string, number>> {
+  const out: Record<string, number> = { ...own };
+  for (const m of modules) {
+    for (const [key, value] of Object.entries(m.admission?.[table] ?? {})) {
+      if (key in out) throw new Error(`Admission ${table}: ${key} is stated twice (module ${m.name}).`);
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+/**
+ * Lists with no page argument whose length is bounded by a refusal instead: costed at that bound, not at
+ * `GRAPHQL_LIST_FACTOR`. Today only modules state them: #1302, specs' `SpecDocument.entries` (its manifest).
+ */
+export const FIXED_LIST_SIZE: Readonly<Record<string, number>> = withModuleEntries('fixedListSize', {});
 
 /**
  * Fields whose resolver does heavy work whatever is selected: a fixed cost added to the children's.
@@ -183,13 +197,13 @@ export const APP_SELF_JOIN_COST = 8;
  */
 export const APP_VIEWER_USER_MEMORY_CLASSES_COST = 22;
 
-export const FIXED_FIELD_COST: Readonly<Record<string, number>> = {
-  'Query.specDocument': SPEC_DOCUMENT_CALL_COST,
+// #1302: specs' `Query.specDocument` comes from its manifest (#6896).
+export const FIXED_FIELD_COST: Readonly<Record<string, number>> = withModuleEntries('fixedFieldCost', {
   // #4758: `App.selfJoin` pays the shared read gate and joinApp's own decision (two reads) for each App it reaches, on top of the
   // batched App and membership reads; selected per row on a list, the parent's list factor multiplies this.
   'App.selfJoin': APP_SELF_JOIN_COST,
   'App.viewerAppUserMemoryClasses': APP_VIEWER_USER_MEMORY_CLASSES_COST,
-};
+});
 
 export const DEFAULT_OMITTED_PAGE_SIZE = 100;
 /** Explicit resolver defaults that differ from the common fallback (reviewed against the resolvers). */

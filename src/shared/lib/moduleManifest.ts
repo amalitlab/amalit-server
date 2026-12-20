@@ -11,6 +11,9 @@
  * |---|---|
  * | `name` | The module's name, as in `src/modules/<name>`; it is the first part of the endpoint's path |
  * | `graphql` | The module's part of the public API (decisions D15 and D15a): the version of that part, its part of the schema text, and the resolvers of exactly that part |
+ * | `schema` | Resolver maps the module adds to the composed schema that `/graphql` serves, by type name (#6896). The schema text stays where it is; this carries only resolvers, for a module that has no endpoint of its own |
+ * | `admission` | The module's entries in the GraphQL cost tables (#6896): a list field's fixed size and a field's fixed cost, keyed `Type.field` |
+ * | `mcpTools` | Registers the module's MCP tools on the composed server (#6896). It is handed a host: the server and what a tool needs from the call. The module types the host it needs; the composition's host satisfies it |
  *
  * What the schema part may hold: the module's own types, and the queries and mutations it answers, written as
  * `extend type Query` and `extend type Mutation`. It may name a type of a module below it, never one above it: a
@@ -36,9 +39,24 @@ export interface ModuleGraphql<R extends ModuleResolvers = ModuleResolvers> {
   readonly resolvers: R;
 }
 
+/** A module's entries in the GraphQL cost tables (`src/composition/api/graphql/admissionComplexity.ts`), keyed `Type.field`. */
+export interface ModuleAdmission {
+  /** A list field whose length the module bounds: counted at this size instead of the page or list factor. */
+  readonly fixedListSize?: Readonly<Record<string, number>>;
+  /** A field whose resolver does heavy work whatever is selected: a fixed cost added to its children's. */
+  readonly fixedFieldCost?: Readonly<Record<string, number>>;
+}
+
 export interface ModuleManifest<R extends ModuleResolvers = ModuleResolvers> {
   readonly name: string;
   readonly graphql?: ModuleGraphql<R>;
+  readonly schema?: Readonly<Record<string, ModuleResolvers>>;
+  readonly admission?: ModuleAdmission;
+  /**
+   * Registers the module's MCP tools. `never` here, so that any host a module declares fits the list's type; the
+   * composition calls it with its own host, which must satisfy what the module declared (checked where it is called).
+   */
+  readonly mcpTools?: (host: never) => void;
 }
 
 /** One path segment: lower-case letters and digits, starting with a letter. */
