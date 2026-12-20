@@ -145,19 +145,11 @@ except('KNOWN-6: the GraphQL node gate\'s user branch admits every personal/priv
 except(PERSONAL_FREE_MAP, 'mcp-list=point', ['solo'], ['p:free:solo']);
 // #6153 S5: po-owner's personal memories (the personal App key's world) are po-owner's own strict memories, as p:free:solo is solo's.
 except(PERSONAL_FREE_MAP, 'mcp-list=point', ['po-owner'], ['p:po:agent-z', 'p:po:free', 'p:po:in-po-app']);
-except('#6715: MCP getAccessibleMemoryIds lists a platform ADMIN/OWNER\'s memories as GraphQL does, live rows only ' +
-  '(deletedAt: null); the row gate loads a row by id and never reads deletedAt (see gql-read=mcp-read below)',
-  'mcp-list=point', ['padmin'], ['k:o1:deleted']);
 except(PERSONAL_FREE_MAP, 'mcp-list=point', ['o1-contrib', 'o1-contrib+app1'], ['k:o1:holding']);
 except(
   'MCP never runs its gate for an anonymous caller (/mcp answers 401, server.401.test.ts), so its row gate has no ' +
   'anonymous arm; GraphQL\'s last branch of getAccessibleMemoryIds serves PUBLIC, App-less, ownerless memories to anyone',
   'gql-read=mcp-read', ['anon'], PUBLIC_KNOWLEDGE,
-);
-except(
-  'MCP\'s row gate loads the row by id and never reads deletedAt (the platform-admin shortcut admits it); MCP doors ' +
-  'resolve a ref to a LIVE memory before they ask. The GraphQL node gate filters deletedAt: null itself',
-  'gql-read=mcp-read', ['padmin'], ['k:o1:deleted'],
 );
 // KNOWN, NOT JUDGED HERE (see the block at the top of this file): GraphQL and MCP disagree.
 except('a #778 MemoryShare admits its grantee to a free-standing personal memory (granteeShareAccess: "the share alone ' +

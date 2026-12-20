@@ -3612,7 +3612,8 @@ const restTypeDefs = `#graphql
     availableMemberRoles: [String!]
     """
     #4490 (hrn:node:hadronmemory.com:specs:cor:api:140:02, no existence oracle): whether the caller could join this App
-    themselves, computed by the SAME check joinApp makes. Null for a caller who cannot read the App by app(ref:) (whichever
+    themselves, by the same gate decision joinApp makes, read from the roles the request carries where joinApp reads the live
+    ones: a token older than a role change can make the two disagree, and joinApp's answer decides. Null for a caller who cannot read the App by app(ref:) (whichever
     route reached it), for an App key, an impersonated session or a run, and for a request with no user: an App the caller
     cannot see answers exactly as before. A caller who is already a member reads MEMBER with no role, so an open and a closed
     App read identically to them. A platform ADMIN/OWNER who manages the App by that role alone reads CLOSED, as joinApp
@@ -4237,7 +4238,7 @@ const restTypeDefs = `#graphql
 
   """
   #4490: where an App stands for the caller on joining it themselves (joinApp). OPEN: joinApp would accept the caller as the
-  role in AppSelfJoin.role. CLOSED: it would refuse (the App has not opted in, is uninstalled, or has nothing installed, or the caller is a platform ADMIN/OWNER who manages it by that role alone, #7044).
+  role in AppSelfJoin.role. CLOSED: it would refuse, because the App has not opted in, is uninstalled or has nothing installed, or because the caller is a platform ADMIN/OWNER who manages it by that role alone (#7044).
   MEMBER: the caller is already a member, whatever the App's policy says.
   """
   enum AppSelfJoinState {

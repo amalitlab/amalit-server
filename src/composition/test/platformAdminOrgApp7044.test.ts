@@ -9,8 +9,11 @@ import { GraphQLError } from 'graphql';
 import { randomBytes } from 'node:crypto';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../modules/auth/middleware/auth.js';
-import { managesApp, managesAppBatch } from '../../modules/platform/lib/auth/appManagement.js';
-import { mayHoldWorkerOfApp } from '../../modules/platform/lib/workerSessionCredential.js';
+import { appsManagedOnlyByPlatformRole, managesApp, managesAppBatch } from '../../modules/platform/lib/auth/appManagement.js';
+import { runAuthContext } from '../../modules/auth/lib/auth/runPrincipal.js';
+import { requireAppLifecycleAccess } from '../../modules/platform/api/graphql/schema/appManageAccess.js';
+import { resolveWorkerBindCandidatesByName } from '../../modules/platform/api/graphql/schema/resolvers.worker.js';
+import { mayHoldWorkerOfApp, mayTakeWorkerOfApp } from '../../modules/platform/lib/workerSessionCredential.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../modules/platform/test/servedBootPrompt.js';
@@ -37,8 +40,8 @@ async function refusal(call: Promise<unknown>): Promise<string> {
 describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (platformRole) => {
   let pat: Row, raj: Row, ana: Row, acme: Row & { urn: string }, app: Row, agentId: string, kit: Row;
 
-  const as = (u: Row, roles: string[] = ['READER'], over: Partial<Context> = {}): Context => ({ db, userId: u.id, roles, ...over }) as Context;
-  const asPat = (over: Partial<Context> = {}) => as(pat, [platformRole], over);
+  const actingAs = (u: Row, roles: string[] = ['READER'], over: Partial<Context> = {}): Context => ({ db, userId: u.id, roles, ...over }) as Context;
+  const asPat = (over: Partial<Context> = {}) => actingAs(pat, [platformRole], over);
   const inAcme = (role: string) => db.orgMember.create({ data: { organizationId: acme.id, userId: pat.id, role: role as never } });
   const inApp = (role: string) => db.appMember.create({ data: { appId: app.id, userId: pat.id, role } });
   const patsRow = () => db.appMember.findFirst({ where: { appId: app.id, userId: pat.id } });
@@ -52,10 +55,10 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
   const join = (c: Context) => M.joinApp({}, { appRef: app.id }, c);
   const selfJoin = async (c: Context) => App.selfJoin(await db.app.findUniqueOrThrow({ where: { id: app.id } }), {}, c);
   const open = () => db.agent.update({ where: { id: agentId }, data: { installationPolicy: { memberRoles: ['owner', 'member'], maxMembers: 'unlimited', selfJoinRole: 'member' } } });
-  const take = (c: Context) => M.startSession({}, { input: { id: generateId(), workerRef: kit.id, appRef: app.id } }, c);
+  const takeWorkerName = (c: Context) => M.startSession({}, { input: { id: generateId(), workerRef: kit.id, appRef: app.id } }, c);
   const holder = async () => (await db.worker.findUniqueOrThrow({ where: { id: kit.id } })).heldByUserId;
   /** A client that runs `first` just before the next transaction opens: what committed between the check and the locks. */
-  const before = (first: () => Promise<unknown>) => {
+  const racedBy = (first: () => Promise<unknown>) => {
     const original = db.$transaction.bind(db);
     return new Proxy(db, {
       get: (target, prop) => prop !== '$transaction' ? Reflect.get(target, prop, target) : async (...args: Parameters<typeof original>) => {
@@ -75,7 +78,7 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
     ana = await user(73, 'ana', ['READER']);
     acme = await db.organization.create({ data: { name: 'Acme', urn: `acme-${n}.example` }, select: { id: true, urn: true } });
     await db.orgMember.create({ data: { organizationId: acme.id, userId: raj.id, role: 'ADMIN' } });
-    agentId = (await M.createAgent({}, { orgRef: acme.id, name: 'Team Agent', visibility: 'PUBLIC' }, as(raj))).id;
+    agentId = (await M.createAgent({}, { orgRef: acme.id, name: 'Team Agent', visibility: 'PUBLIC' }, actingAs(raj))).id;
     await db.agent.update({ where: { id: agentId }, data: { installationPolicy: { memberRoles: ['owner', 'member'], maxMembers: 'unlimited' } } });
     app = await db.app.create({ data: { organizationId: acme.id, name: 'Eng', urn: `${acme.urn}:eng` }, select: { id: true } });
     await db.appAgent.create({ data: { appId: app.id, agentId } });
@@ -95,7 +98,7 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
 
     it('a member whom Raj added can\'t change their own role through the platform role, and can leave', async () => {
       await inAcme('READER');
-      await ensure(pat, 'member', as(raj));
+      await ensure(pat, 'member', actingAs(raj));
       expect(await refusal(ensure(pat, 'owner', asPat()))).toBe('FORBIDDEN');
       expect(await patsRow()).toMatchObject({ role: 'member' });
       await M.leaveApp({}, { appRef: app.id }, asPat());
@@ -103,7 +106,7 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
     });
 
     it('whoever manages the App in their own right adds themselves: Raj, and a platform admin who is an ADMIN or OWNER of Acme', async () => {
-      await ensure(raj, 'owner', as(raj));
+      await ensure(raj, 'owner', actingAs(raj));
       expect(await db.appMember.findFirst({ where: { appId: app.id, userId: raj.id } })).toMatchObject({ role: 'owner' });
       for (const role of ['ADMIN', 'OWNER']) {
         await inAcme(role);
@@ -117,7 +120,7 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
 
     it('one who stops being an ADMIN of Acme before the locks is judged on what is left', async () => {
       await inAcme('ADMIN');
-      const client = before(() => db.orgMember.updateMany({ where: { userId: pat.id }, data: { deletedAt: new Date() } }));
+      const client = racedBy(() => db.orgMember.updateMany({ where: { userId: pat.id }, data: { deletedAt: new Date() } }));
       expect(await refusal(ensure(pat, 'member', asPat({ db: client })))).toBe('FORBIDDEN');
       expect(await patsRow()).toBeNull();
     });
@@ -130,7 +133,7 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
       expect(await selfJoin(asPat())).toEqual({ state: 'CLOSED', role: null });
       expect(await refusal(join(asPat()))).toBe('SelfJoinNotAllowedError');
       expect(await patsRow()).toBeNull();
-      await join(as(ana)); // open to a person without the platform role
+      await join(actingAs(ana)); // open to a person without the platform role
       expect(await db.appMember.count({ where: { appId: app.id, userId: ana.id } })).toBe(1);
     });
 
@@ -152,9 +155,9 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
 
     it('is judged on the standing under the locks: an Acme ADMIN removed, and a platform role given, meanwhile', async () => {
       await inAcme('ADMIN');
-      const removed = before(() => db.orgMember.updateMany({ where: { userId: pat.id }, data: { deletedAt: new Date() } }));
+      const removed = racedBy(() => db.orgMember.updateMany({ where: { userId: pat.id }, data: { deletedAt: new Date() } }));
       expect(await refusal(join(asPat({ db: removed })))).toBe('SelfJoinNotAllowedError');
-      expect(await refusal(join(as(pat, ['READER'])))).toBe('SelfJoinNotAllowedError'); // a token older than the role
+      expect(await refusal(join(actingAs(pat, ['READER'])))).toBe('SelfJoinNotAllowedError'); // a token older than the role
       expect(await patsRow()).toBeNull();
     });
   });
@@ -180,7 +183,7 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
     it.each(issues)('%s works for Raj, an Acme ADMIN or OWNER and an owner-role member who hold the platform role', async (_, issue) => {
       const clear = () => db.$transaction([db.agentTeamHost.deleteMany({ where: { appId: app.id } }), db.appKey.deleteMany({ where: { appId: app.id } })]);
       const passes = async (c: Context) => { await issue(c); expect((await keys()).filter((k) => !k.revokedAt)).toHaveLength(1); await clear(); };
-      await passes(as(raj));
+      await passes(actingAs(raj));
       for (const role of ['ADMIN', 'OWNER']) {
         await inAcme(role);
         await passes(asPat());
@@ -192,7 +195,7 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
 
     it.each(issues)('%s is judged again under the locks', async (_, issue) => {
       await inAcme('ADMIN');
-      const client = before(() => db.orgMember.updateMany({ where: { userId: pat.id }, data: { deletedAt: new Date() } }));
+      const client = racedBy(() => db.orgMember.updateMany({ where: { userId: pat.id }, data: { deletedAt: new Date() } }));
       expect(await refusal(issue(asPat({ db: client })))).toBe('FORBIDDEN');
       expect(await keys()).toEqual([]);
       expect(await hosts()).toBe(0);
@@ -203,7 +206,7 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
       expect((await Q.appKeys({}, { appRef: app.id }, asPat())).map((k: Row) => k.id)).toEqual([key.id]);
       await M.revokeAppKey({}, { id: key.id }, asPat());
       expect((await keys()).every((k) => k.revokedAt !== null)).toBe(true);
-      await M.joinAgentTeamHost({}, { input: { appRef: app.id, hostId: 'acmes' } }, as(raj));
+      await M.joinAgentTeamHost({}, { input: { appRef: app.id, hostId: 'acmes' } }, actingAs(raj));
       expect(await M.removeAgentTeamHost({}, { input: { appRef: app.id, hostId: 'acmes' } }, asPat())).toBe(true);
       expect(await db.agentTeamHost.count({ where: { appId: app.id, removedAt: null } })).toBe(0);
     });
@@ -211,7 +214,7 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
 
   describe('a worker\'s name', () => {
     it('is not theirs to take, named by id or by its name', async () => {
-      expect(await refusal(take(asPat()))).toBe('FORBIDDEN');
+      expect(await refusal(takeWorkerName(asPat()))).toBe('FORBIDDEN');
       expect(await refusal(M.startSession({}, { input: { id: generateId(), workerRef: 'Kit', appRef: app.id } }, asPat()))).toBe('FORBIDDEN');
       expect(await refusal(M.startSession({}, { input: { id: generateId(), workerRef: kit.id } }, asPat()))).toBe('FORBIDDEN');
       expect(await holder()).toBeNull();
@@ -220,7 +223,7 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
 
     it('is theirs to take as an ordinary member of the App, or a CONTRIBUTOR of Acme; not as a READER', async () => {
       await inApp('member');
-      await take(asPat());
+      await takeWorkerName(asPat());
       expect(await holder()).toBe(pat.id);
       const free = async () => {
         await db.session.deleteMany({ where: { workerId: kit.id } });
@@ -230,11 +233,11 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
       };
       await free();
       await inAcme('CONTRIBUTOR');
-      await take(asPat());
+      await takeWorkerName(asPat());
       expect(await holder()).toBe(pat.id);
       await free();
       await inAcme('READER');
-      expect(await refusal(take(asPat()))).toBe('FORBIDDEN');
+      expect(await refusal(takeWorkerName(asPat()))).toBe('FORBIDDEN');
       expect(await holder()).toBeNull();
     });
 
@@ -247,7 +250,7 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
 
     it('one they already hold stays theirs, and its credential stays good', async () => {
       await db.worker.update({ where: { id: kit.id }, data: { heldByUserId: pat.id, heldAt: new Date() } });
-      expect(await take(asPat())).toMatchObject({ workerId: kit.id, userId: pat.id });
+      expect(await takeWorkerName(asPat())).toMatchObject({ workerId: kit.id, userId: pat.id });
       expect(await holder()).toBe(pat.id);
       expect(await mayHoldWorkerOfApp(asPat(), await db.app.findUniqueOrThrow({ where: { id: app.id } }))).toBe(true);
     });
@@ -262,10 +265,118 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
       await inAcme('READER');
       expect(await create(asPat())).toEqual([]);
     });
-    it('gives one to Raj', async () => { expect(await create(as(raj))).toEqual([{ userId: raj.id, role: 'owner' }]); });
+    it('gives one to Raj', async () => { expect(await create(actingAs(raj))).toEqual([{ userId: raj.id, role: 'owner' }]); });
     it('gives one to a platform admin who is an ADMIN of Acme', async () => {
       await inAcme('ADMIN');
       expect(await create(asPat())).toEqual([{ userId: pat.id, role: 'owner' }]);
+    });
+  });
+
+  // #7242 (the deferred P3s of #7084's review). No behaviour changes: these pin what the code already answers.
+  describe('#7242: reads, batches and doors that the first pins left open', () => {
+    /** A client that records each `orgMember.findMany`, the read `App.selfJoin` pays to learn who manages an App. */
+    const countingOrgReads = (reads: string[]) => new Proxy(db, {
+      get: (target, prop) => {
+        const value = Reflect.get(target, prop, target);
+        if (prop !== 'orgMember') return value;
+        return new Proxy(value as object, { get: (t, p) => { if (p === 'findMany') reads.push('orgMember.findMany'); return Reflect.get(t, p, t); } });
+      },
+    });
+
+    it('App.selfJoin reads who manages the App only for an App that has not answered already: a member and an uninstalled App do not pay it', async () => {
+      await open();
+      const reads: string[] = [];
+      await inApp('member');
+      expect(await selfJoin(asPat({ db: countingOrgReads(reads) as never }))).toEqual({ state: 'MEMBER', role: null });
+      expect(reads).toEqual([]);
+      await db.appMember.deleteMany({ where: { userId: pat.id } });
+      await db.app.update({ where: { id: app.id }, data: { uninstalledAt: new Date() } });
+      expect(await selfJoin(asPat({ db: countingOrgReads(reads) as never }))).toEqual({ state: 'CLOSED', role: null });
+      expect(reads).toEqual([]);
+      await db.app.update({ where: { id: app.id }, data: { uninstalledAt: null } });
+      expect(await selfJoin(asPat({ db: countingOrgReads(reads) as never }))).toEqual({ state: 'CLOSED', role: null }); // the platform role alone: the read is made
+      expect(reads).toEqual(['orgMember.findMany']);
+    });
+
+    it('App.selfJoin of more Apps than one chunk (APP_CHUNK = 500) answers each as it would alone', async () => {
+      await open();
+      const total = 503;
+      const ids = Array.from({ length: total }, () => generateId());
+      await db.app.createMany({ data: ids.map((id, i) => ({ id, organizationId: acme.id, name: `Bulk ${i}`, urn: `${acme.urn}:bulk${i}` })) });
+      await db.appAgent.createMany({ data: ids.map((id) => ({ appId: id, agentId })) });
+      await db.appMember.create({ data: { appId: ids[total - 1]!, userId: pat.id, role: 'member' } }); // in the second chunk
+      await db.app.update({ where: { id: ids[1]! }, data: { uninstalledAt: new Date() } });
+      const c = asPat(); // one context, so one batch
+      const answers = await Promise.all(ids.map((id) => App.selfJoin({ id }, {}, c)));
+      expect(answers.slice(0, 1)).toEqual([{ state: 'CLOSED', role: null }]);
+      expect(answers[total - 1]).toEqual({ state: 'MEMBER', role: null });
+      expect(answers.filter((a: { state: string }) => a.state === 'CLOSED')).toHaveLength(total - 1);
+    });
+
+    it('an App key and a run get nothing through the platform role: no App is theirs by it, and nothing manages for them', async () => {
+      const row = await db.app.findUniqueOrThrow({ where: { id: app.id } });
+      const keyRow = await appKey();
+      // A real App key principal (no user, the key id, the App) and a hostile one that also claims the platform role; a real run.
+      const principals = {
+        'an App key': { appId: app.id, appKeyId: keyRow.id, roles: [] },
+        'an App key that claims the platform role': { appId: app.id, appKeyId: keyRow.id, roles: [platformRole] },
+        'a run': runAuthContext({ id: generateId(), appId: app.id, userId: pat.id, organizationId: acme.id }),
+      };
+      for (const [who, principal] of Object.entries(principals)) {
+        const caller = { ...principal, db } as never;
+        expect([who, [...(await appsManagedOnlyByPlatformRole(caller, [row]))]]).toEqual([who, []]);
+        for (const act of ['manage', 'app-lifecycle', 'hold-worker', undefined]) expect([who, act, await managesApp(caller, row, act as never)]).toEqual([who, act, false]);
+        // A principal that is not a person carries no platform role in practice (an App key's and a run's roles are empty), so the
+        // door is asked of the two real ones; the hostile key above is for the predicates, which decide on the user as well.
+        if (!who.includes('claims')) expect([who, await refusal(requireAppLifecycleAccess(caller, row))]).toEqual([who, 'FORBIDDEN']);
+      }
+    });
+
+    it('a platform role alone is admitted to app-lifecycle and refused hold-worker on an organization\'s App', async () => {
+      const row = await db.app.findUniqueOrThrow({ where: { id: app.id } });
+      await requireAppLifecycleAccess(asPat(), row);
+      expect(await mayTakeWorkerOfApp(asPat(), row)).toBe(false);
+      expect(await refusal(takeWorkerName(asPat()))).toBe('FORBIDDEN');
+    });
+
+    it('startSession keeps its refusals and their messages: not a participant of an organization\'s App, and a member of a person\'s App who does not manage it', async () => {
+      const message = async (call: Promise<unknown>) => {
+        try { await call; } catch (e) { if (e instanceof GraphQLError) return [e.extensions?.code, e.message]; throw e; }
+        throw new Error('expected a refusal, but the call passed');
+      };
+      expect(await message(takeWorkerName(asPat()))).toEqual(['FORBIDDEN', 'You are not a member of this worker\'s App, so you cannot take one of its names.']);
+      const mine = await db.app.create({ data: { ownerUserId: ana.id, name: 'Anas', urn: `ana7242:${generateId().toLowerCase()}` }, select: { id: true } });
+      await db.appAgent.create({ data: { appId: mine.id, agentId } });
+      const zed = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: mine.id, agentId, name: 'Zed', slug: 'zed' } as never, select: { id: true } });
+      const takeZed = (c: Context) => M.startSession({}, { input: { id: generateId(), workerRef: zed.id, appRef: mine.id } }, c);
+      expect(await message(takeZed(asPat()))).toEqual(['APP_NOT_FOUND', 'App not found.']); // a person's App hides from a non-participant first
+      await db.appMember.create({ data: { appId: mine.id, userId: pat.id, role: 'member' } });
+      expect(await message(takeZed(asPat()))).toEqual(['FORBIDDEN', 'Only the owner of this App, or whoever manages it, can take one of its worker names.']);
+      expect((await db.worker.findUniqueOrThrow({ where: { id: zed.id } })).heldByUserId).toBeNull();
+      await takeZed(actingAs(ana, ['READER'])); // its owner takes it
+      expect((await db.worker.findUniqueOrThrow({ where: { id: zed.id } })).heldByUserId).toBe(ana.id);
+    });
+
+    it('a bind by bare name lists the organization\'s App for a CONTRIBUTOR of it who holds the platform role, and not for a READER or for the role alone', async () => {
+      const names = async () => (await resolveWorkerBindCandidatesByName(asPat(), 'Kit')).map((c) => c.app.id);
+      expect(await names()).toEqual([]);
+      await inAcme('READER');
+      expect(await names()).toEqual([]);
+      await db.orgMember.deleteMany({ where: { userId: pat.id } });
+      await inAcme('CONTRIBUTOR');
+      expect(await names()).toEqual([app.id]);
+    });
+
+    it('a name already held by the platform-role holder is still listed, as before', async () => {
+      await db.worker.update({ where: { id: kit.id }, data: { heldByUserId: pat.id, heldAt: new Date() } });
+      expect((await resolveWorkerBindCandidatesByName(asPat(), 'Kit')).map((c) => c.app.id)).toEqual([app.id]);
+    });
+
+    it('the table says what self-admission means: managed in one\'s own right, so the role alone is never an owner row', async () => {
+      const row = await db.app.findUniqueOrThrow({ where: { id: app.id } });
+      expect([...(await appsManagedOnlyByPlatformRole(asPat(), [row]))]).toEqual([app.id]);
+      await inAcme('ADMIN');
+      expect([...(await appsManagedOnlyByPlatformRole(asPat(), [row]))]).toEqual([]);
     });
   });
 
@@ -278,7 +389,7 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
     };
     for (const act of ['key-issue', 'self-admission']) {
       expect([act, await asks(asPat(), act)]).toEqual([act, false]);
-      expect([act, await asks(as(raj), act)]).toEqual([act, true]);
+      expect([act, await asks(actingAs(raj), act)]).toEqual([act, true]);
     }
     for (const act of ['manage', 'host-remove', 'host-command', 'reporting-line', 'grant-give', 'content', 'secret', undefined]) {
       expect([act, await asks(asPat(), act)]).toEqual([act, true]);

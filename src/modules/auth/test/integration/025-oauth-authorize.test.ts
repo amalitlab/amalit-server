@@ -30,6 +30,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { signJwt } from '../../auth/jwt.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
+import { stubGitHubSignIn } from '../signInProviderEnv.js';
 
 // ── Test fixtures ────────────────────────────────────────────────────
 
@@ -344,8 +345,7 @@ describe('GET /oauth/authorize — Option-C sign-in (FR-007)', () => {
   // #7191: GitHub is the default only where GitHub sign-in is configured (the test environment configures no
   // provider), so this block configures it. The other defaults are pinned in 7191-oauth-default-provider.test.ts.
   beforeEach(() => {
-    vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_ID', 'gh-client-7191');
-    vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_SECRET', 'gh-secret-7191');
+    stubGitHubSignIn();
   });
   afterEach(() => { vi.unstubAllEnvs(); });
 

@@ -548,6 +548,10 @@ export async function resolveWorkerBindCandidatesByName(ctx: Context, name: stri
     // by this caller. Holds survive role changes: omitting that identity could
     // silently choose and claim a different same-name worker (#1597 P2-1).
     // #7044: the same for an organization's App that only the platform role reaches.
+    // The guard `(ownerUserId !== null || isPlatformAdmin(ctx))` asks `mayTakeWorkerOfApp` where it can refuse: on a user-owned
+    // App (the manager arm of #1764) and for a platform admin (the role alone is no way in, #7044). For an organization's App
+    // and a caller without the platform role, `requireWorkerReadAccess` above has already judged participation as
+    // `mayTakeWorkerOfApp` would. `startSession` asks the same decision (whyNotTakeWorkerOfApp, #7242).
     if ((app.ownerUserId !== null || isPlatformAdmin(ctx)) && row.heldBy?.id !== ctx.userId && !(await mayTakeWorkerOfApp(ctx, app))) continue;
     let urn: string | null = null;
     try { urn = composeWorkerUrn(normalizeUrnForLookup(app.urn), row.slug); } catch { /* legacy unaddressable App: use worker id */ }
