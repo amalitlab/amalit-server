@@ -98,9 +98,23 @@ async function setInstalledApp(ctx: InstallGrantReportContext, ref: string, inst
           // request left unwritten); the opposite skew (an edge stamped after the uninstall that was already installed by it) could be
           // written a request it already had, so "never a twin" is not claimed.
           // No marker of the uninstall's own membership exists to judge it any other way.
+          //
+          // #6753 (cor:acl:140:01, cor:dmo:050:06/:07): a LICENCE installs too. An imported agent counts as installed from the LATEST of its
+          // import, its importer's install and its licence (several importers: the earliest result, which is the later of the derived time
+          // and the licence time, as the licence is one for all of them). The licence time counts only for an agent of ANOTHER organization:
+          // an own-organization agent is usable without a licence row (`orgAgentLicenseUsable`), so a row added during the uninstall must not
+          // make it look new. A usable row was never reactivated (cor:dmo:050:07), so its own start is its install time here. The clock limit
+          // above applies to the licence time as well: the uninstall's application-clock stamp against the row's database `createdAt` (and its
+          // application-clock `activatedAt`).
           const since = current.uninstalledAt;
-          const owed = (await listUnfilteredAppInstallations(tx as never, current.id))
-            .filter((i) => i.installationKind === 'DERIVED' && i.createdAt > since)
+          const derived = (await listUnfilteredAppInstallations(tx as never, current.id)).filter((i) => i.installationKind === 'DERIVED');
+          const foreign = derived.filter((i) => i.agent.organizationId !== current.organizationId).map((i) => i.agentId);
+          const licences = current.organizationId && foreign.length > 0
+            ? await tx.agentOrgGrant.findMany({ where: { orgId: current.organizationId, agentId: { in: foreign } }, select: { agentId: true, createdAt: true, activatedAt: true } })
+            : [];
+          const licenceStart = new Map(licences.map((l) => [l.agentId, Math.max(l.createdAt.getTime(), l.activatedAt?.getTime() ?? 0)]));
+          const owed = derived
+            .filter((i) => Math.max(i.createdAt.getTime(), licenceStart.get(i.agentId) ?? 0) > since.getTime())
             .map((i) => i.agentId);
           if (owed.length > 0) {
             const requests = await writeInstallGrantRequests(tx, { appId: current.id, agentIds: owed, triggeredByUserId: ctx.userId ?? null });

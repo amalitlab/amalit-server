@@ -68,8 +68,16 @@ export async function admitAppKeyChatTurn(ctx: Context, chat: { id: string; memo
   const sharedHomeCount = await ctx.db.memory.count({
     where: { AND: [{ id: chat.memoryId, appId: tenant.id, ownerUserId: null, organizationId: tenant.organizationId }, teamSpaceAudienceFilter] },
   });
-  const forUserId = (row?.data as { userId?: unknown } | null)?.userId;
-  if (!row || row.memory.isEncrypted || sharedHomeCount !== 1 || typeof forUserId !== 'string') throw chatNotFoundError();
+  const stored = row?.data as { userId?: unknown; scope?: unknown } | null;
+  const forUserId = stored?.userId;
+  // #7426: the memory the chat is kept in is the gate (cor:acl:010:01, QPX B); the stamp is judged beside it, never in its
+  // place, and it must be `shared` (cor:cht:010:02: a chat in the App's shared memory carries it). A chat with no stamp is
+  // not admitted either: `validateChatScopeInvariants` treats an app-class chat root without `data.scope` as corruption
+  // (only personal and knowledge chats from before the stamp may lack one), so the turn would refuse it for every caller;
+  // refusing it here makes the key's answer the same CHAT_NOT_FOUND as every other refusal, and not the turn's
+  // CHAT_MEMORY_OUT_OF_SCOPE, which would tell the key that the chat exists. No count of stored chats is needed for that.
+  const stampAllowed = stored?.scope === 'shared';
+  if (!row || row.memory.isEncrypted || sharedHomeCount !== 1 || !stampAllowed || typeof forUserId !== 'string') throw chatNotFoundError();
   if (!(await appKeyMayActFor(ctx, forUserId))) throw chatNotFoundError();
   return { appId: tenant.id, forUserId };
 }
