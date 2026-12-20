@@ -109,6 +109,20 @@ describe('#7128 a call through a slot is followed to what fills it', () => {
     expect(r.writes).toEqual(['App', 'Node']);
   });
 
+  it('a slot with one filler that resolves and one that does not: the first is followed and the call is still named', () => {
+    const r = rootOf(
+      {
+        'src/modules/auth/caller.ts': `${CALLER_HEAD}export const caller = () => db.$transaction(async (tx: any) => { for (const filler of authNeeds.each('afterUser')) await filler(tx); });\n`,
+        'src/modules/core/writer.ts': writeNode,
+        'src/composition/hooks.ts':
+          "import { authNeeds } from '../modules/auth/needs';\nimport { writeNode } from '../modules/core/writer';\nconst pick: any = () => undefined;\nexport function fill() { authNeeds.provide('afterUser', 'core', writeNode); authNeeds.provide('afterUser', 'platform', pick()); }\n",
+      },
+      'caller',
+    );
+    expect(r.writes).toEqual(['Node']);
+    expect(r.unresolved.join(' ')).toContain('1 filler of the slot not followed');
+  });
+
   it('a slot nobody fills in the source stays a call that could not be followed, counted and named', () => {
     const r = rootOf(
       {

@@ -29,7 +29,8 @@
 // One root per place in the source: two paths that reach the same call site are merged. Each written model keeps the
 // first call chain that reached it (`why`), so a number can be checked against the source.
 //
-// Not seen: the in-transaction hooks that are handlers kept in a map (`auth`'s `ownerRoot` hooks), a write through a method of an object or class, a function kept in a variable or returned by another
+// Not seen: the in-transaction hooks that are handlers kept in a map (`auth`'s `ownerRoot` hooks), a write through a
+// method of an object or class, a function kept in a variable or returned by another
 // function, SQL built as a fragment elsewhere, a related table written inside one client call (a nested write), and
 // tables a database trigger writes. Calls that pass the client on and could not be followed are counted and named.
 //
@@ -396,12 +397,16 @@ export function buildTransactionInventory(root) {
    * The functions a call goes to through a slot, or `[]` when the callee is not one or cannot be resolved: a call of
    * `<register>.use('<slot>')` (a function slot); a member of what `<register>.use('<slot>')()` answers (a slot that
    * answers with a record); a name taken from `<register>.each('<slot>')` by a `for … of` (a slot of several fillers).
-   * Every filler of the slot is followed.
+   * Every filler of the slot is followed. `missed` counts the fillers (or members) that could not be resolved, so a slot
+   * that is only partly followed is still named as a call that could not be followed.
+   * A register is told by the name it is imported under, so an aliased import, or one name for two registers, can miss
+   * or mix its fillers: a known limit.
    */
   function slotTargets(info, calleeExpr) {
     const callee = unwrap(calleeExpr);
     const out = [];
-    const add = (t) => t && !out.some((o) => o.fn === t.fn) && out.push(t);
+    let missed = 0;
+    const add = (t) => (t ? !out.some((o) => o.fn === t.fn) && out.push(t) : missed++);
     if (ts.isCallExpression(callee)) {
       const v = slotValue(info, callee);
       if (v?.kind === 'slot') for (const f of fillersOf.get(v.key) ?? []) add(fnOfExpr(f.info, f.expr, f.at));
@@ -410,10 +415,12 @@ export function buildTransactionInventory(root) {
       if (v?.kind === 'answer') {
         for (const f of fillersOf.get(v.key) ?? []) {
           const fill = fnOfExpr(f.info, f.expr, f.at);
+          let member = null;
           for (const e of fill ? returnedExprs(fill.fn) : []) {
             const rec = objectOf(fill.info, e);
-            if (rec) add(memberFn(rec.info, rec.obj, callee.name.text));
+            member ??= rec && memberFn(rec.info, rec.obj, callee.name.text);
           }
+          add(member);
         }
       }
     } else if (ts.isIdentifier(callee)) {
@@ -426,7 +433,7 @@ export function buildTransactionInventory(root) {
         if (k?.method === 'each') for (const f of fillersOf.get(k.key) ?? []) add(fnOfExpr(f.info, f.expr, f.at));
       }
     }
-    return out;
+    return { found: out, missed };
   }
 
   // ---------- where the client sits
@@ -727,10 +734,11 @@ export function buildTransactionInventory(root) {
         const handed = onClient ? new Map() : argPaths(info, node, env);
         if (handed.size) {
           const target = resolveCallee(info, node.expression, node);
-          const slotted = target ? [] : slotTargets(info, node.expression);
-          if (slotted.length) {
+          const slotted = target?.fn || target?.param ? { found: [], missed: 0 } : slotTargets(info, node.expression);
+          if (slotted.found.length) {
             // a call through a slot of a register: every function the composition fills it with (#7128)
-            for (const t of slotted) {
+            if (slotted.missed) acc.unresolved.add(`${node.expression.getText(info.sf).replace(/\s+/g, ' ').slice(0, 60)} (${slotted.missed} filler of the slot not followed)`);
+            for (const t of slotted.found) {
               const sub = analyze(t.info, t.fn, handed);
               absorb(acc, sub, nameOf(t.fn));
               for (const p of sub.paramCalls) if (p.fn !== t.fn) acc.paramCalls.push(p);
