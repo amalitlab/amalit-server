@@ -48,6 +48,8 @@ import { GraphQLError, type GraphQLResolveInfo } from 'graphql';
 import { RegisterLookup, type RegisterEntry } from '../../../lib/actionRegister/lookup.js';
 import { boundedRead, emitTaskWarnings } from '../../../../proj/api/graphql/schema/resolvers.taskWarnings.js';
 import { ALARM_REASONS, isAlarmReason, partitionReasons } from '../../../lib/tickers/alarmReasons.js';
+import { lockAppTickers } from '../../../lib/tickers/appTickerLock.js';
+import { alarmReasonsOf, enumReasons } from '../../../lib/tickers/reasonViews.js';
 import { EVENT_REASONS, FILTER_VALUE_MAX, eventReasonsOf } from '../../../lib/tickers/eventReasons.js';
 import { tickCodeOfSlug } from '../../../lib/tickers/tickCode.js';
 import { loadDeliverySettings, parseDeliverySettingsPatch, validateDeliverySettings, type DeliverySettings } from '../../../lib/tickers/deliverySettings.js';
@@ -265,10 +267,6 @@ export function combineReasons(input: { reasons?: unknown; alarmReasons?: unknow
   if (all.length === 0 && eventCount === 0) throw badInput('reasons must name at least one reason: a ticker with none would never fire.');
   return all;
 }
-/** #5794: the closed-enum half of a stored reasons array; an alarm string never reaches `TickerReason`. */
-export const enumReasons = (stored: readonly string[]) => partitionReasons(stored).base.map(reasonEnum);
-export const alarmReasonsOf = (stored: readonly string[]) => partitionReasons(stored).alarm;
-export const reasonEnum = (k: string) => k.toUpperCase().replace(/-/g, '_');
 
 export function checkRelevance(r: unknown): string {
   if (typeof r !== 'string' || !(TICKER_RELEVANCE as readonly string[]).includes(r)) {
@@ -372,16 +370,6 @@ async function liveGrantFor(tx: Prisma.TransactionClient, appId: string, actor: 
       AND name = ${GRANT_SUBSCRIBE_WORKERS} AND revoked_at IS NULL
     FOR SHARE`;
   return rows[0]?.id ?? null;
-}
-
-/**
- * Serialize ticker creation, renames, cadence edits and settings changes per App,
- * so the live cap, the slug mint, the live-name rule and the cadence floor cannot
- * race. Taken BEFORE the ticker row everywhere (create and settings hold no ticker
- * row; subscribe takes the ticker row and never this), so there is no cycle.
- */
-export async function lockAppTickers(tx: Prisma.TransactionClient, appId: string): Promise<void> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`tickers:${appId}`}, 0))`;
 }
 
 export async function assertNameFree(tx: Prisma.TransactionClient, appId: string, name: string, exceptId?: string): Promise<void> {

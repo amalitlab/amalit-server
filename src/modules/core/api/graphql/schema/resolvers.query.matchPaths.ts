@@ -156,7 +156,9 @@ export const matchPathsQueries = {
         where: {
           memoryId: { in: inheritance.memoryIds },
           deletedAt: null,
-          // What the search itself cannot see (a base's boot prompt, which is not passed down) is not an anchor either.
+          // What the search itself cannot return (a comment node, or a base's boot prompt, which is not passed down) is
+          // not an anchor either.
+          nodeType: { not: COMMENT_NODE_TYPE },
           ...(inheritance.excludeNodeIds.length > 0 ? { id: { notIn: inheritance.excludeNodeIds } } : {}),
           AND: [under],
         },

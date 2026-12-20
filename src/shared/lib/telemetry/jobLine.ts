@@ -24,12 +24,18 @@ function errorOutcome(err: unknown): string {
   return stableCode((err as { code?: unknown } | null)?.code) ?? 'error';
 }
 
-/** The fields of one pass's line. Exported for tests. */
+/**
+ * The fields of one pass's line. Exported for tests.
+ *
+ * #7294: `outcome` is the pass's own: a job that catches a step's error still ends `ok`. `failed_steps` counts the steps
+ * whose outcome is not `ok`, so a degraded pass shows on the line without reading each step.
+ */
 export function jobPassLineFields(scope: WorkScope, now = performance.now()): Record<string, unknown> {
   return {
     event: 'job.pass',
     job: scope.name,
     outcome: scope.outcome ?? 'ok',
+    failed_steps: scope.children.filter((step) => (step.outcome ?? 'ok') !== 'ok').length,
     duration_ms: round(now - scope.startedAt),
     db_ops: scope.dbOps,
     db_ms: round(scope.dbMs),

@@ -9,19 +9,17 @@
  * DEFECT_LINK_FORBIDDEN, with nothing written.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { runAsActor } from '../../../../../shared/lib/requestActor.js';
-import { pendingTaskWakes } from '../../../../proj/lib/agentTasks/taskWakes.js';
-import { workerHasRole } from '../../../../team/lib/agentTasks/workerRole.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js'
+import { testRunAgentId } from '../../../platform/test/runAgent.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { runAsActor } from '../../../../shared/lib/requestActor.js';
+import { pendingTaskWakes } from '../../../proj/lib/agentTasks/taskWakes.js';
+import { workerHasRole } from '../../lib/agentTasks/workerRole.js';
 
-vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-// #4286: whether a run may read its App's team (a run, its root trigger and a team-snapshot grant); false unless a pin sets it.
-const runGrant = vi.hoisted(() => ({ value: false }));
-vi.mock('../../../lib/auth/runTeamRead.js', () => ({ runMayReadTeam: vi.fn(async () => runGrant.value) }));
+vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as Record<string, (...args: any[]) => Promise<any>>;
 const H1 = 'a'.repeat(40), H2 = 'b'.repeat(40), NEVER = 'c'.repeat(40);
@@ -45,7 +43,6 @@ const code = async (p: Promise<unknown>) => { try { await p; return 'RESOLVED'; 
 const refusal = async (p: Promise<unknown>) => { try { await p; return 'RESOLVED'; } catch (e: any) { return JSON.stringify({ message: e.message, extensions: e.extensions }); } };
 
 beforeEach(async () => {
-  runGrant.value = false;
   await cleanDb(db);
   const [manager, member, outsider, stranger] = await Promise.all(['dl-manager', 'dl-member', 'dl-outsider', 'dl-stranger'].map((handle) => db.user.create({ data: { handle, roles: ['READER'] } })));
   const org = await db.organization.create({ data: { name: 'Defects', urn: `defects-${generateId()}.test` } });
@@ -166,10 +163,13 @@ describe('#4280: who may link a defect to a PR', () => {
   });
 
   it('#4286: a userless run of the App that may read its team is refused DEFECT_LINK_FORBIDDEN; one that may not, as a missing task', async () => {
-    const run = { db, appId: f.app.id, organizationId: f.org.id, clientId: `run:${generateId()}`, roles: [] } as unknown as Context;
-    runGrant.value = true;
+    // Real rows, not a stub of `runMayReadTeam`: a RUNNING userless run whose root trigger (a schedule) holds a live team-snapshot grant may read the team.
+    const schedule = await db.agentSchedule.create({ data: { id: generateId(), organizationId: f.org.id, appId: f.app.id, name: 'S', cron: '* * * * *', entryNodeUrn: `${f.org.urn}:flows:entry` } });
+    const runRow = await db.appRun.create({ data: { id: generateId(), organizationId: f.org.id, appId: f.app.id, agentId: await testRunAgentId(db, f.org.id, f.app.id), triggerKind: 'SCHEDULE', triggerId: schedule.id, entryNodeUrn: `${f.org.urn}:flows:entry`, status: 'RUNNING' } as never });
+    const run = { db, appId: f.app.id, organizationId: f.org.id, clientId: `run:${runRow.id}`, roles: [] } as unknown as Context;
+    const grant = await db.appAutomationTeamSnapshotGrant.create({ data: { appId: f.app.id, triggerKind: 'SCHEDULE', triggerId: schedule.id, grantedBy: f.manager.id } });
     expect(await code(link(run)), 'a userless run that may read the task got another answer').toBe('DEFECT_LINK_FORBIDDEN');
-    runGrant.value = false;
+    await db.appAutomationTeamSnapshotGrant.update({ where: { id: grant.id }, data: { revokedAt: new Date(), revokedBy: f.manager.id } });
     expect(await code(link(run))).toBe('TASK_NOT_FOUND');
     expect(await linkEvents()).toHaveLength(0);
   });

@@ -86,6 +86,7 @@ export type NewLinkLookup = (links: NewLink[]) => Promise<ReverseEdgeAdvice[]>;
 export const REVERSE_EDGE_LINK_LIMIT = 500;
 export const REVERSE_EDGE_SKIPPED_EVENT = JSON.stringify({ event: 'edge.create.reverse_warning.skipped' });
 const UNAVAILABLE_EVENT = JSON.stringify({ event: 'edge.create.reverse_warning.unavailable' });
+const DROPPED_EVENT = JSON.stringify({ event: 'edge.create.reverse_warning.dropped' });
 
 const at = (memoryId: string, loc: string) => `${memoryId}\u0000${loc}`;
 const triple = (sourceId: string, targetId: string, name: string) => `${sourceId}\u0000${targetId}\u0000${name}`;
@@ -147,11 +148,21 @@ export async function reverseEdgeWarnings(
       const readable = await readableMemories(tx);
       if (!readable.length) return [];
       const deadline = Date.now() + 3000; // started after the gate read, as #6762's single-link lookup does
-      // A live link outside this call's new set with the same source, target and exact name: the link is not new.
-      const duplicated = new Set((await tx.edge.findMany({
-        where: { deletedAt: null, OR: links.map(l => ({ sourceId: l.sourceId, targetId: l.targetId, name: l.name })) },
-        select: { sourceId: true, targetId: true, name: true, memoryId: true, loc: true },
-      })).filter(e => !created.has(at(e.memoryId, e.loc))).map(e => triple(e.sourceId, e.targetId, e.name ?? '')));
+      // A live link outside this call's new set with the same source, target and exact name: the link is not new. Only a
+      // link the caller may read counts (#7327): a hidden same-name link must not suppress the advice, or the advice
+      // would tell the caller that one exists (rule 7 of cor:agt:110:02: a link whose gate is not answered is left out).
+      const duplicateRows = await tx.edge.findMany({
+        where: { deletedAt: null, memoryId: { in: readable }, OR: links.map(l => ({ sourceId: l.sourceId, targetId: l.targetId, name: l.name })) },
+        select: { id: true, sourceId: true, targetId: true, name: true, memoryId: true, loc: true },
+      });
+      const duplicated = new Set<string>();
+      for (const e of duplicateRows) {
+        if (created.has(at(e.memoryId, e.loc))) continue;
+        const key = triple(e.sourceId, e.targetId, e.name ?? '');
+        if (duplicated.has(key)) continue;
+        if (Date.now() >= deadline) throw new Error('advisory budget');
+        if (await canRead(tx, e.id, e.memoryId)) duplicated.add(key);
+      }
       const counted = links.filter(l => !duplicated.has(triple(l.sourceId, l.targetId, l.name)));
       if (!counted.length) return [];
       const named: ReverseEdgeWarning[] = [];
@@ -223,13 +234,44 @@ export function recordNewLinks(ctx: object, path: string, links: readonly NewLin
   if (entry) entry.links.push(...links);
   else perRequest.set(path, { links: [...links], lookup });
 }
+/**
+ * #7327: how many operations' lookups run at once (one transaction each). A different limit from the five items per
+ * operation and the twenty per response: a document with many aliased node writes would otherwise open one lookup
+ * transaction per alias at the same moment and compete for the pool.
+ */
+export const REVERSE_EDGE_LOOKUP_CONCURRENCY = 4;
+/**
+ * #7327: the response's shared time for starting lookups. A lookup that cannot start before it ends is dropped (its
+ * operation carries no advice, cor:agt:110:02 rule 7) and is never retried after the response; a lookup that has
+ * started keeps its own time limit. A response therefore waits at most this budget plus one lookup's own limit
+ * (REVERSE_EDGE_READ_TIMEOUT_MS), and a dropped lookup logs the fixed dropped event, never a path or an error.
+ */
+export const REVERSE_EDGE_RESPONSE_START_BUDGET_MS = 4000;
 export async function responseNewLinkWarnings(
   ctx: object, failed: ReadonlySet<string>,
 ): Promise<Array<{ path: string } & ReverseEdgeAdvice>> {
   const perRequest = recorded.get(ctx);
   recorded.delete(ctx);
-  // One lookup per operation, run side by side: each has its own time limit, so a response waits for the slowest only.
-  const perPath = await Promise.all([...perRequest ?? []].filter(([path]) => !failed.has(path))
-    .map(async ([path, entry]) => (await entry.lookup(entry.links)).map(warning => ({ path, ...warning }))));
+  const todo = [...perRequest ?? []].filter(([path]) => !failed.has(path));
+  const startBy = Date.now() + REVERSE_EDGE_RESPONSE_START_BUDGET_MS;
+  const perPath: Array<Array<{ path: string } & ReverseEdgeAdvice>> = todo.map(() => []);
+  let next = 0;
+  // A small pool: at most REVERSE_EDGE_LOOKUP_CONCURRENCY lookups in flight, each with its own time limit, so a
+  // response waits for at most its slowest few. Results are kept in operation order.
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const i = next++;
+      if (i >= todo.length) return;
+      if (Date.now() >= startBy) { console.warn(DROPPED_EVENT); return; }
+      const [path, entry] = todo[i];
+      try {
+        perPath[i] = (await entry.lookup(entry.links)).map(warning => ({ path, ...warning }));
+      } catch {
+        // A warning never fails the call (cor:agt:110:02 rule 7): this operation carries none, the others still answer.
+        console.warn(UNAVAILABLE_EVENT);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(REVERSE_EDGE_LOOKUP_CONCURRENCY, todo.length) }, worker));
   return perPath.flat();
 }

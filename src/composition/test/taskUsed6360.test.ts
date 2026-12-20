@@ -453,6 +453,18 @@ describe('#6360 every GraphQL node write refuses without a claim and records one
     expect(r.extensions?.warnings).toEqual([expect.objectContaining({ path: name, code: MISSING })]);
   });
 
+  // #7403: the warning is answered for the response key the write was sent under, `mcp` included. Green before the change too:
+  // the filed key `mcp` was read as "a tool call" and answered with no key, which names `mcp` again. This holds it so.
+  it.each([['createNode', 'createNode'], ['probe', 'probe: createNode'], ['mcp', 'mcp: createNode']])(
+    'a committed write that names nothing warns under the response key %s', async (key, field) => {
+      const r = await gql('worker', CREATE.replace('createNode(', `${field}(`), {
+        input: { memoryRef: notesId, loc: `key-${key}`, name: key, content: 'body' },
+      });
+      expect(r.errors).toBeUndefined();
+      expect(r.extensions?.warnings).toEqual([expect.objectContaining({ path: key, code: MISSING })]);
+    },
+  );
+
   it('an identical save that names nothing warns nothing: no write committed (George F2)', async () => {
     await seeded('d', 'cat');
     enforce('warn');

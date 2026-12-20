@@ -39,10 +39,23 @@ const call = (args: Record<string, unknown>, userId = readerId) =>
   }>;
 const text = async (args: Record<string, unknown>, userId = readerId) => (await call(args, userId)).content[0].text;
 
-async function gql(variables: Record<string, unknown>, userId = readerId) {
+/** The shared client, naming every memory or node table it is asked for: an empty list proves nothing was looked up. */
+function watchedDb() {
+  const touched: string[] = [];
+  const client = new Proxy(db, {
+    get(target, prop) {
+      if (prop === 'memory' || prop === 'node' || prop === 'urnAlias') touched.push(prop);
+      const value = Reflect.get(target, prop, target) as unknown;
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  return { client, touched };
+}
+
+async function gql(variables: Record<string, unknown>, userId = readerId, client: typeof db = db) {
   const res = await server.executeOperation(
     { query: QUERY, variables: { m: memId, ...variables } },
-    { contextValue: { db, roles: ['READER'], userId } as unknown as Context },
+    { contextValue: { db: client, roles: ['READER'], userId } as unknown as Context },
   );
   if (res.body.kind !== 'single') throw new Error('unexpected incremental response');
   return res.body.singleResult as unknown as {
@@ -178,6 +191,10 @@ describe('#589 matching', () => {
     const comment = await db.node.findFirstOrThrow({ where: { memoryId: memId, nodeType: 'comment' } });
     await db.node.update({ where: { id: comment.id }, data: { properties: { appliesWhen: DART } } });
     expect(await locs(['a.dart'])).toEqual(['review:dart']);
+    // What the search cannot return anchors no subtree either.
+    const anchored = await gql({ p: ['a.dart'], r: comment.loc });
+    expect(anchored.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
+    expect(anchored.errors?.[0]?.message).toContain('no live node');
   });
 
   it('refuses a call whose stored patterns cost more than the step budget, on both surfaces', async () => {
@@ -253,7 +270,7 @@ describe('#589 refusals', () => {
     for (const rel of ['nothing:here', 'review:gone', 'hrn:node:acme.com:gates:nothing:here']) {
       const r = await gql({ p: ['a.dart'], r: rel });
       expect(r.errors?.[0]?.extensions?.code, rel).toBe('BAD_USER_INPUT');
-      expect(r.errors?.[0]?.message, rel).toContain('no live node');
+      expect(r.errors?.[0]?.message, rel).toContain('no live node at or under that loc in this memory or what it inherits');
       const out = await call({ paths: ['a.dart'], parentRel: rel });
       expect(out.isError, rel).toBe(true);
       expect(out.content[0].text, rel).toContain('[bad_user_input]');
@@ -263,6 +280,46 @@ describe('#589 refusals', () => {
     expect((await gql({ p: ['a.dart'], r: 'review:plain' })).errors).toBeUndefined();
     await node('deep:child:leaf', { note: 'x' });
     expect((await gql({ p: ['a.dart'], r: 'deep' })).errors).toBeUndefined();
+  });
+
+  it.each([
+    ['a NUL', 'hrn:mem:acme.com:ga\u0000tes'],
+    ['a lone high surrogate', 'hrn:mem:acme.com:gates\ud800'],
+    ['a lone low surrogate', 'hrn:mem:acme.com:\udc00gates'],
+  ])('refuses a memoryRef holding %s before any memory is looked up', async (_name, m) => {
+    const watched = watchedDb();
+    const r = await gql({ m, p: ['a.dart'] }, readerId, watched.client);
+    // The platform's answer for a reference that can name nothing; parentRel is a loc and answers BAD_USER_INPUT.
+    expect(r.errors?.[0]?.extensions?.code).toBe('URN_NOT_QUALIFIED');
+    expect(watched.touched).toEqual([]);
+  });
+
+  it('answers an ambiguous parent memory the caller reads no claimant of as a missing one', async () => {
+    const other = await db.organization.create({ data: { id: generateId(), name: 'other', urn: 'other.com' } });
+    for (const slug of ['first', 'second']) {
+      await db.memory.create({
+        data: {
+          id: generateId(), organizationId: other.id, urn: `other.com:${slug}`, legacyUrn: 'other.com:old', name: slug,
+          class: 'knowledge', visibility: 'ORGANIZATION',
+        },
+      });
+    }
+    const insider = await db.user.create({ data: { githubId: 589004, githubUsername: 'mp-insider', handle: 'mp-insider', roles: [] } });
+    await db.orgMember.create({ data: { organizationId: other.id, userId: insider.id, role: 'READER' } });
+    await db.orgMember.create({ data: { organizationId: (await db.organization.findFirstOrThrow({ where: { urn: 'acme.com' } })).id, userId: insider.id, role: 'READER' } });
+    const shared = 'hrn:node:other.com:old:review';
+    const gone = 'hrn:node:other.com:no-such:review';
+    // Control: the address really is ambiguous, as a caller who reads the claimants is told.
+    const told = await gql({ p: ['a.dart'], r: shared }, insider.id);
+    expect(told.errors?.[0]?.extensions?.code).not.toBe('MEMORY_NOT_FOUND');
+    expect(told.errors?.[0]?.message).toMatch(/ambiguous/i);
+
+    const hidden = await gql({ p: ['a.dart'], r: shared });
+    const missing = await gql({ p: ['a.dart'], r: gone });
+    expect(hidden.errors?.[0]?.extensions?.code).toBe('MEMORY_NOT_FOUND');
+    expect(hidden.errors![0].message.replace('old', 'X')).toBe(missing.errors![0].message.replace('no-such', 'X'));
+    expect((await text({ paths: ['a.dart'], parentRel: shared })).replace('old', 'X'))
+      .toBe((await text({ paths: ['a.dart'], parentRel: gone })).replace('no-such', 'X'));
   });
 
   it('accepts a parentRel holding a valid surrogate pair', async () => {
@@ -344,6 +401,8 @@ describe('#7005 what a successful call leaves behind', () => {
   let putBack: () => void;
   let seen: Array<{ use: NodeUse; locs: string[] }>;
   beforeEach(() => {
+    // A snapshot, restored at once: the call needs the composition's fillers (the required slots), so they stay, and
+    // `afterEach` restores the snapshot again to drop the filler this test adds beside them.
     putBack = coreNeeds.clearForTests();
     putBack();
     seen = [];
@@ -359,7 +418,8 @@ describe('#7005 what a successful call leaves behind', () => {
 
   it('records no use when nothing matched', async () => {
     await gql({ p: ['README.md'] });
-    expect(seen.flatMap((s) => s.locs)).toEqual([]);
+    // The door announces the call with an empty list; a missing announcement would not pass.
+    expect(seen).toEqual([{ use: 'read', locs: [] }]);
   });
 
   it('is admitted against the FAN_OUT_READS rate limit, and refused once the limit is spent', async () => {
@@ -368,11 +428,14 @@ describe('#7005 what a successful call leaves behind', () => {
       where: { fieldClass: 'FAN_OUT_READS' },
       data: { principalLimit: 1, keyLimit: 100, ipLimit: 100, enforcementMode: 'ENFORCING' },
     });
-    const first = await gql({ p: ['lib/a.dart'] });
+    const admitted = watchedDb();
+    const first = await gql({ p: ['lib/a.dart'] }, readerId, admitted.client);
     expect(first.errors).toBeUndefined();
-    const second = await gql({ p: ['lib/a.dart'] });
+    expect(admitted.touched).toContain('memory');
+    const refused = watchedDb();
+    const second = await gql({ p: ['lib/a.dart'] }, readerId, refused.client);
     expect(second.errors?.[0]?.extensions?.code).toBe('RATE_LIMITED');
     // The refusal comes before any memory is looked up: it says nothing about which memory was asked for.
-    expect(JSON.stringify(second)).not.toContain('review:dart');
+    expect(refused.touched).toEqual([]);
   });
 });

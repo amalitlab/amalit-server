@@ -10,6 +10,7 @@ import { requirePersonAsThemselves } from '../../../../auth/lib/auth/personAsThe
 import { AUTHORIZATION_DENIED_CODE } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { resolveUserRef } from '../../../../auth/lib/entityRef/userRef.js';
 import { admitOperationRate, admitPiiAccessAppendRate } from '../../../../auth/lib/rateLimit/index.js';
+import { userUrn } from '../../../../auth/lib/userHandle.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { appAnchors } from '../../../lib/secrets/access.js';
@@ -42,11 +43,11 @@ function cursorOf(after?: string | null): bigint | null {
 }
 
 async function reviewersOf(ctx: Context, app: PiiApp) {
-  const named = await ctx.db.appSecurityReviewer.findMany({ where: { appId: app.id }, select: { user: { select: { id: true, name: true } } }, orderBy: { userId: 'asc' } });
+  const named = await ctx.db.appSecurityReviewer.findMany({ where: { appId: app.id }, select: { user: { select: { id: true, name: true, handle: true } } }, orderBy: { userId: 'asc' } });
   const live = await eligibleReviewers(ctx.db, app, named.map((n) => n.user.id));
   const people = named.map((n) => n.user).filter((u) => live.has(u.id));
   const names = await visibleNames(ctx, people);
-  return people.map((u) => ({ userId: u.id, name: names.get(u.id) ?? null }));
+  return people.map((u) => ({ userId: u.id, name: names.get(u.id) ?? null, urn: userUrn(u.handle) }));
 }
 
 export const piiAccessQueries = {
