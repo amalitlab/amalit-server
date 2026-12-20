@@ -4417,7 +4417,7 @@ export function createMcpServerInstance(
         shownLinks += await batchShownLinkCount(auth, n, { viaBranch: byBranch, remaining: BATCH_READ_MAX_EDGES - shownLinks });
         if (shownLinks > BATCH_READ_MAX_EDGES) {
           return refusalResult(
-            `[bad_user_input] hadron_get_nodes: the selected nodes show more than ${BATCH_READ_MAX_EDGES} links, which exceeds the link cap; nothing was returned. Read one node's links with hadron_get_node, read links in pages with the CLI (hadron edge ...) or GraphQL edges(filter, limit, offset), or select fewer nodes.`,
+            `[bad_user_input] hadron_get_nodes: the selected nodes show more than ${BATCH_READ_MAX_EDGES} links, which exceeds the link cap; nothing was returned. Read one node's links with hadron_get_node, read links in pages with the CLI (amalit edge ...) or GraphQL edges(filter, limit, offset), or select fewer nodes.`,
           );
         }
         visible.push(n);
@@ -6378,7 +6378,7 @@ export function createMcpServerInstance(
   // WHY THESE ARE ON THE AGENT SURFACE AT ALL, since the doors were originally
   // specified as absent from it. The absence rule was written for one threat —
   // an agent reaching for the GENERIC tool by habit — and it is still exactly
-  // right for `spec`, whose authoring surface is `hadron spec` in the CLI and
+  // right for `spec`, whose authoring surface is `amalit spec` in the CLI and
   // which therefore gets NO tool here. It is wrong for these two:
   //
   //   - TASK's threat is a PRINCIPAL, not a tool (#1202: a memory shared with
@@ -6763,7 +6763,7 @@ export function createMcpServerInstance(
           guidance.push('Selected nodes were skipped before text scanning; 0 scanned does not mean those selected nodes were not found.');
         }
         if (result.skipCounts.governed > 0) {
-          guidance.push('Governed nodes require their own update door: tasks use hadron_update_task; reviews use hadron_update_review; specs use the CLI hadron spec commands (no MCP spec door). Other governed kinds require their owning operation. From the CLI, `hadron node update <urn>` routes a node of one governed kind (task, review or spec) through its own door by itself.');
+          guidance.push('Governed nodes require their own update door: tasks use hadron_update_task; reviews use hadron_update_review; specs use the CLI amalit spec commands (no MCP spec door). Other governed kinds require their owning operation. From the CLI, `amalit node update <urn>` routes a node of one governed kind (task, review or spec) through its own door by itself.');
         }
         // #2048: lint warnings of each boot-prompt source this call changed (a dry run changed nothing).
         const lintLines: string[] = [];
@@ -7780,7 +7780,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
 
   server.tool(
     'hadron_start_session',
-    'Start a plain session: a record of this stint that later tool calls can name for attribution. Your CHAT SESSION (the Claude Desktop window, the Claude Code session, the IDE chat) is not this session; ending the chat does not end it, so end it with hadron_end_session. Starting a session PINS its App as the active App for this session, so no hadron_set_active_app is needed afterwards. Pass `app` (an App id or qualified URN) to name the App in this call (#6070): it outranks a selection, which on a sessionless connection lasts only for the request that made it. A WORKER SESSION (a named teammate casting) is NOT started here: MCP does not bind workers (#3082, cor:agt:020:03). Passing workerRef or launchGrant is refused with MCP_WORKER_BINDING_UNSUPPORTED before anything is read or written; start the worker with the CLI (`hadron team session start --as <name> --tool <tool>`). A worker session the CLI started may still attribute your core tool calls here: pass its id as `session` on a write, or send it in the X-Hadron-Session header.',
+    'Start a plain session: a record of this stint that later tool calls can name for attribution. Your CHAT SESSION (the Claude Desktop window, the Claude Code session, the IDE chat) is not this session; ending the chat does not end it, so end it with hadron_end_session. Starting a session PINS its App as the active App for this session, so no hadron_set_active_app is needed afterwards. Pass `app` (an App id or qualified URN) to name the App in this call (#6070): it outranks a selection, which on a sessionless connection lasts only for the request that made it. A WORKER SESSION (a named teammate casting) is NOT started here: MCP does not bind workers (#3082, cor:agt:020:03). Passing workerRef or launchGrant is refused with MCP_WORKER_BINDING_UNSUPPORTED before anything is read or written; start the worker with the CLI (`amalit team session start --as <name> --tool <tool>`). A worker session the CLI started may still attribute your core tool calls here: pass its id as `session` on a write, or send it in the X-Hadron-Session header.',
     SHAPE_HADRON_START_SESSION,
     async ({ description, app: givenApp, type, repo, branch, prNumber, customerId, language, llmModel, family, parentSessionId, prevSessionId, workerRef: givenWorkerRef, reportsTo, force, launchGrant }) => {
       // #3082 (V7 R2, cor:agt:020:03): MCP does not bind workers. This is the FIRST statement: judged before the App
@@ -7791,7 +7791,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         return {
           ...refusalResult(
             `[${MCP_WORKER_BINDING_UNSUPPORTED}] MCP does not start worker sessions. Start the worker with the CLI: ` +
-              '`hadron team session start --as <worker> --tool <tool>`. Nothing was changed.',
+              '`amalit team session start --as <worker> --tool <tool>`. Nothing was changed.',
           ),
           structuredContent: { error: { code: MCP_WORKER_BINDING_UNSUPPORTED, message: 'MCP does not start worker sessions.' } },
         };
@@ -8091,7 +8091,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       let claimNote = '';
       if (resumeClaim && auth.userId && session.workerId && session.appId) {
         const { expiresAt } = await writeResumeClaim(db, { sessionId: id, appId: session.appId, workerId: session.workerId, holderUserId: auth.userId });
-        claimNote = `\nResume claim written: the next context recovers this worker with the CLI (\`hadron team session start\`, no --as) until ${expiresAt.toISOString()} (60 seconds, once).`;
+        claimNote = `\nResume claim written: the next context recovers this worker with the CLI (\`amalit team session start\`, no --as) until ${expiresAt.toISOString()} (60 seconds, once).`;
       }
 
       // FIRST END WINS, through the SHARED writer the GraphQL resolver uses
@@ -8300,8 +8300,8 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         return textResult(
           headerLines +
           (includeEnded
-            ? 'You have no sessions. Start a plain session with hadron_start_session(description: "<task>"). A worker session starts only from the CLI (hadron team session start), never over MCP.'
-            : 'You have no open sessions. Start a plain session with hadron_start_session(description: "<task>"); pass includeEnded to see recent ended ones. A worker session starts only from the CLI (hadron team session start), never over MCP.'),
+            ? 'You have no sessions. Start a plain session with hadron_start_session(description: "<task>"). A worker session starts only from the CLI (amalit team session start), never over MCP.'
+            : 'You have no open sessions. Start a plain session with hadron_start_session(description: "<task>"); pass includeEnded to see recent ended ones. A worker session starts only from the CLI (amalit team session start), never over MCP.'),
         );
       }
 
@@ -8421,7 +8421,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           'Pass a row that is BOUND and still OPEN as `session` on a core write to attribute it to that worker; ' +
           'an unbound row attributes nothing and an [ENDED] one is refused when passed as the `session` argument ' +
           '(an ended id in the X-Hadron-Session header is not refused: the write succeeds and is attributed to nobody). Any session id works for ' +
-          'hadron_end_session. Re-fetch a worker\'s boot briefing with `hadron team worker get <name>`. ' +
+          'hadron_end_session. Re-fetch a worker\'s boot briefing with `amalit team worker get <name>`. ' +
           'A bound row is a worker session. One created by hadron_start_session has no hard expiry and ' +
           'stays open until hadron_end_session, no matter what happened to the chat session that started ' +
           'it. A session created elsewhere with a non-null hard expiry can also be ended by the reaper ' +

@@ -142,7 +142,7 @@ describe('#943 acceptance — a user-started session can author in the team chat
       ctx(admin.id),
     );
 
-    // 2. `hadron team session start --as Ada` — a USER-authenticated session
+    // 2. `amalit team session start --as Ada` — a USER-authenticated session
     //    (no App key anywhere), bound to both the worker and the App.
     const session = await startSession(ctx(contrib.id), {
       appRef: app.urn,
@@ -154,7 +154,7 @@ describe('#943 acceptance — a user-started session can author in the team chat
     expect(session.agentId).toBe(teamAgent.id);
     expect(session.userId).toBe(contrib.id);
 
-    // 3. `hadron chat post` — this returned SESSION_NOT_IN_APP before #943.
+    // 3. `amalit chat post` — this returned SESSION_NOT_IN_APP before #943.
     const message = await M.createTeamChatMessage(
       {},
       { appRef: app.id, body: 'shipping the appRef fix', sessionRef: session.id },

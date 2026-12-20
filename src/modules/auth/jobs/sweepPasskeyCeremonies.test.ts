@@ -91,8 +91,10 @@ it('a failed run logs no artifacts and schedules the next run',async()=>{
  try {
   await vi.advanceTimersByTimeAsync(1);expect(error.mock.calls).toEqual([['[passkey-ceremony-sweep] failed', { code: 'P2010', sqlState: '42501' }]]);
   expect(JSON.stringify(error.mock.calls)).not.toContain('private browser hash');
+  // #7240: the ceremonies' throw no longer skips the act confirmation requests' sweep in the same run.
+  expect(query).toHaveBeenCalledTimes(2);
   // #6560: the next run makes both statements (the ceremonies, then the ended act confirmation requests).
-  await vi.advanceTimersByTimeAsync(10);expect(query).toHaveBeenCalledTimes(3);
+  await vi.advanceTimersByTimeAsync(10);expect(query).toHaveBeenCalledTimes(4);
  } finally {await loop.stop();error.mockRestore();}
 });
 it.each([
@@ -106,11 +108,24 @@ it.each([
  const loop=startPasskeyCeremonySweepLoop({$queryRaw:query} as unknown as typeof db,{initialDelayMs:1})!;
  try {
   await vi.advanceTimersByTimeAsync(1);
-  expect(error.mock.calls).toEqual([['[passkey-ceremony-sweep] failed',expected]]);
+  // #7240: each sweep fails under its own label.
+  expect(error.mock.calls).toEqual([['[passkey-ceremony-sweep] failed',expected],['[act-confirmation-sweep] failed',expected]]);
   expect(JSON.stringify(error.mock.calls)).not.toContain('private browser hash');
  } finally {await loop.stop();error.mockRestore();}
 });
 
+it('#7240 (BLIND F11): a throw in the act confirmation sweep is logged under its own label, after the ceremonies were swept',async()=>{
+ vi.useFakeTimers();vi.stubEnv('NODE_ENV','production');vi.stubEnv('DISABLE_PASSKEY_CEREMONY_SWEEP','false');
+ const error=vi.spyOn(console,'error').mockImplementation(()=>{});
+ const log=vi.spyOn(console,'log').mockImplementation(()=>{});
+ const query=vi.fn().mockResolvedValueOnce([{id:'a'}]).mockRejectedValueOnce(Object.assign(new Error('x'),{code:'P2010',meta:{code:'40001'}})).mockResolvedValue([]);
+ const loop=startPasskeyCeremonySweepLoop({$queryRaw:query} as unknown as typeof db,{initialDelayMs:1,intervalMs:10})!;
+ try {
+  await vi.advanceTimersByTimeAsync(1);
+  expect(log.mock.calls).toEqual([['[passkey-ceremony-sweep] deleted 1 retired ceremonies']]);
+  expect(error.mock.calls).toEqual([['[act-confirmation-sweep] failed',{code:'P2010',sqlState:'40001'}]]);
+ } finally {await loop.stop();error.mockRestore();log.mockRestore();}
+});
 it('accepts the ceiling and refuses invalid active-loop configuration before scheduling',()=>{
  vi.stubEnv('PASSKEY_CEREMONY_RETENTION_SECONDS','315360000');
  expect(passkeyCeremonyRetentionSeconds()).toBe(315360000);

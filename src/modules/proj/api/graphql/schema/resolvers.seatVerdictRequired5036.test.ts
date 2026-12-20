@@ -78,7 +78,7 @@ describe('#5036 a review seat is not finished with no verdict at its assigned he
     await M.startAgentTask!({}, { taskRef: t.id }, ctx(reviewer.id));
     const e: any = await finishWith(t, 'reviewed').catch((x) => x);
     expect(e.extensions.code).toBe('SEAT_VERDICT_REQUIRED');
-    expect(e.message).toContain('hadron team pr verdict');
+    expect(e.message).toContain('amalit team pr verdict');
     expect(e.message).toContain(H);
     expect(await status(t)).toBe('started');
     expect(await db.agentTeamEvent.count({ where: { taskId: t.id, type: 'task.finished' } })).toBe(0);

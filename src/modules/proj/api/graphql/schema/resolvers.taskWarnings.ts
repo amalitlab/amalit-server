@@ -75,7 +75,7 @@ export const TASK_WARNING_TEXT: Record<TaskWarningCode, string> = {
   'task.cancel.open-children': 'This task still has open child tasks; cancelling it does not end them.',
   'alarm.ack.outside-chain': 'You acknowledged an alarm outside its chain, as a manager of the App.',
   'ticker.code.unmapped': "No register entry you can read maps this ticker's code to a task, so its wakes will say no task is mapped.",
-  'node.write.task-used-missing': 'This write names no role task. Pass the task you followed, or none with a reason; find one with `hadron agent tasks list <agent> --phrase "<what you see>"`',
+  'node.write.task-used-missing': 'This write names no role task. Pass the task you followed, or none with a reason; find one with `amalit agent tasks list <agent> --phrase "<what you see>"`',
 };
 
 export type TaskWarningRegister =

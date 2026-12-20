@@ -75,7 +75,7 @@ describe('hadron_get_nodes — link cap (#2854)', () => {
     expect(text).toContain('[bad_user_input]');
     expect(text).toContain(String(BATCH_READ_MAX_EDGES));
     expect(text).toContain('hadron_get_node');
-    expect(text).toContain('hadron edge');
+    expect(text).toContain('amalit edge');
     expect(text).not.toContain('Batch read');
     expect(text).not.toContain('N a');
   });

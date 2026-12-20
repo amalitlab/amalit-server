@@ -1,6 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
@@ -8,36 +6,21 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-// #2796: this file's projections go to its OWN graph root. The run's root
-// (process.env.GRAPHS_PATH) is shared by every worker, so a whole-root count
-// there also counted other files' legitimate writes. The private root lives
-// under the run root, so the run's teardown removes it even after a crash.
-let graphsPath: string;
-vi.mock('../../../../../shared/config.js', async (original) => ({
-  ...await original<typeof import('../../../../../shared/config.js')>(),
-  get GRAPHS_PATH() { return graphsPath; },
-}));
-beforeAll(() => { graphsPath = mkdtempSync(join(process.env.GRAPHS_PATH!, 'rootloc2730-')); });
-// Empty it per test, so one case's residue cannot mask the same residue in a later case.
-beforeEach(() => { rmSync(graphsPath, { recursive: true, force: true }); mkdirSync(graphsPath); });
-afterAll(() => rmSync(graphsPath, { recursive: true, force: true }));
+// #7120: nothing here writes under GRAPHS_PATH. A memory create projects no root node since #3952, and the Git
+// mirror is not subscribed in tests (#6892), so the private graph root this file kept (#2796) and its file counts
+// are gone; a probe of every test here saw no read of GRAPHS_PATH and no entry under the root.
 
 afterEach(() => vi.restoreAllMocks());
 
 const M = resolvers.Mutation as any;
 let org: any, app: any, agent: any, admin: any, outsider: any;
 const ctx = (userId: string): Context => ({ db, userId, roles: [] });
-/** Every entry, at any depth, under this file's private graph root. */
-const graphEntries = () => readdirSync(graphsPath, { recursive: true }).length;
 
-/** Assert a refused create leaves no graph residue, with `interleave` run between the snapshots. */
-async function refusedWithoutResidue(create: () => Promise<unknown>, interleave: () => void = () => {}) {
-  const entries = graphEntries();
-  interleave();
+/** Assert a refused create leaves no memory and no node. */
+async function refusedWithoutResidue(create: () => Promise<unknown>) {
   await expect(create()).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
   expect(await db.memory.count()).toBe(0);
   expect(await db.node.count()).toBe(0);
-  expect(graphEntries()).toBe(entries);
 }
 
 type Door = { label: string; create: (name: string, who?: string) => Promise<any> };
@@ -95,20 +78,13 @@ for (const door of ['createMemory', 'createAppMemory', 'createMemoryInApp']) {
         await refusedWithoutResidue(() => d().create(name));
       });
     }
-    it('#2796 projects into this file\'s private graph root', async () => {
-      const entries = graphEntries();
-      await d().create(`Private root ${door}`);
-      expect(graphEntries()).toBe(entries);
-    });
     for (const [label, name] of noSlug) {
-      it(`creates ${label} under the fallback slug, with no graph residue and no root node (#5203 S3)`, async () => {
-        const entries = graphEntries();
+      it(`creates ${label} under the fallback slug, with no root node (#5203 S3)`, async () => {
         const memory = await d().create(name);
         const row = await db.memory.findUniqueOrThrow({ where: { id: memory.id } });
         expect(row).toMatchObject({ organizationId: org.id, name });
         expect(row.urn.split(':').pop()).toBe('untitled');
         expect(await db.node.findMany({ where: { memoryId: memory.id } })).toEqual([]);
-        expect(graphEntries()).toBe(entries);
       });
     }
     for (const [label, name] of admitted) {
@@ -118,15 +94,6 @@ for (const door of ['createMemory', 'createAppMemory', 'createMemoryInApp']) {
         expect(await db.node.findMany({ where: { memoryId: memory.id } })).toEqual([]);
       });
     }
-    it('#2796 an entry another worker adds to the shared run root between the snapshots is not residue', async () => {
-      // The run's graph root is shared by every worker (#1951); simulate a concurrent file writing a node.
-      const other = join(process.env.GRAPHS_PATH!, `other-worker-2796-${generateId()}`);
-      try {
-        await refusedWithoutResidue(() => d().create('   '), () => mkdirSync(other));
-      } finally {
-        rmSync(other, { recursive: true, force: true });
-      }
-    });
     it('keeps the authorization refusal ahead of the name refusal', async () => {
       const code = await d().create(':', outsider.id).catch(e => e.extensions?.code);
       expect(code).not.toBe('BAD_USER_INPUT');
