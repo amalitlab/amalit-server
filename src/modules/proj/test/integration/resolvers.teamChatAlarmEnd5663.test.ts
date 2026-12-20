@@ -15,7 +15,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature
 import { workerSlugBase } from '../../../platform/lib/workerSlug.js';
 import { endedAlarmEpisodeInstants, alarmEpisodeKey } from '../../lib/agentTasks/stall.js';
 import { touchLiveSession } from '../../../platform/lib/sessionActivity.js';
-import { markFirstActivityAfterAlarm } from '../../lib/agentTasks/activityMarks.js';
+import { markFirstActivityAfterAlarm } from '../../../platform/lib/agentTasks/activityMarks.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));

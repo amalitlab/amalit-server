@@ -92,7 +92,7 @@ import { taskListDateTime } from '../../../lib/agentTasks/listDateTime.js';
 import { normalizeFamily } from '../../../../platform/lib/family.js';
 import {
   checkRunSettingsAgainst, restampAppliedRunSettings, RunSettingsError, stampAppliedRunSettings, taskRunSettingsOf, validateTaskRunSettings, type TaskRunSettings,
-} from '../../../lib/agentTasks/runSettings.js';
+} from '../../../../platform/lib/agentTasks/runSettings.js';
 import { GraphQLError } from 'graphql';
 import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
 import { lockWakeBudget } from '../../../../team/lib/tickers/dueWakes.js';

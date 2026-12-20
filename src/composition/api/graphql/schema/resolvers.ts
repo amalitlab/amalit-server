@@ -396,7 +396,7 @@ export const resolvers = {
     ...appMutations,
     ...chatMutations,
     // #1418: the server-owned chat turn and judge (src/modules/platform/controller/operations/chatTurn.ts).
-    runChatTurn: (_: unknown, args: { chatId: string; userMessage?: string | null; clientKey: string; aiConfigChoice?: string | null }, ctx: Context) => runChatTurn(ctx, args),
+    runChatTurn: (_: unknown, args: { chatId: string; userMessage?: string | null; clientKey: string; aiConfigChoice?: string | null; retrievalQuery?: string | null }, ctx: Context) => runChatTurn(ctx, args),
     judgeChatReply: (_: unknown, args: { chatId: string; messageId: string; criterion: string; clientKey: string }, ctx: Context) => judgeChatReply(ctx, args),
     ...sessionMutations,
     ...sessionRecoveryMutations,

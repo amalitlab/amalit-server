@@ -38,7 +38,7 @@ import { discoverableOrgWhere } from '../../../auth/lib/orgDiscoverability.js';
 import { aiConfigReadScope } from '../aiConfigReadScope.js';
 import { aiConfigOwnerKey, loadAiConfigOwners, type AiConfigOwnerRef } from '../aiConfigOwner.js';
 import { composeAiConfigUrn } from '../entityRef/aiConfigRef.js';
-import { AGENT_TASK_URN_PREFIX, servedAgentTaskUrn } from '../../../proj/lib/agentTasks/handle.js';
+import { AGENT_TASK_URN_PREFIX, servedAgentTaskUrn } from '../agentTasks/taskUrn.js';
 
 type AnyWhere = Record<string, unknown>;
 

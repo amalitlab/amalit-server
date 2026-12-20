@@ -711,6 +711,30 @@ export interface ChatTurnRequest {
   /** The respond tool, or null when the turn offers none (no stage, or a provider that cannot be offered tools). */
   tools: ReadonlyArray<{ name: string; description: string; parameters: unknown }> | null;
   toolChoice: 'auto' | { type: 'tool'; toolName: string } | null;
+  /**
+   * #3951 (hrn:node:hadronmemory.com:specs:cor:cht:020:01): the framed retrieval block, or null. It is sent as a text part
+   * of its own ahead of the current (last) user message, apart from the system prompt, and is never a tool result.
+   */
+  retrievedContext?: string | null;
+}
+
+/**
+ * #3951: the turn's messages for the provider, with the retrieval block as the first text part of the last user message
+ * (a user message of its own when the history ends otherwise). One message, so no provider sees two user turns in a row.
+ */
+export function chatTurnPromptMessages(req: Pick<ChatTurnRequest, 'messages' | 'retrievedContext'>) {
+  const out: Array<{ role: 'user' | 'assistant'; content: string | Array<{ type: 'text'; text: string }> }> =
+    req.messages.map((m) => ({ role: m.role, content: m.content }));
+  const block = req.retrievedContext;
+  if (!block) return out;
+  let last = -1;
+  for (let i = out.length - 1; i >= 0; i--) if (out[i]!.role === 'user') { last = i; break; }
+  if (last === out.length - 1 && last >= 0) {
+    out[last] = { role: 'user', content: [{ type: 'text', text: block }, { type: 'text', text: out[last]!.content as string }] };
+  } else {
+    out.push({ role: 'user', content: [{ type: 'text', text: block }] });
+  }
+  return out;
 }
 
 /**
@@ -737,7 +761,7 @@ export async function generateChatTurn(resolved: ResolvedAiConfig, req: ChatTurn
     const out = await aiGenerateText({
       model: languageModel,
       ...(req.system ? { system: req.system } : {}),
-      messages: req.messages.map((m) => ({ role: m.role, content: m.content })),
+      messages: chatTurnPromptMessages(req),
       ...(sdkTools ? { tools: sdkTools, ...(req.toolChoice ? { toolChoice: req.toolChoice } : {}) } : {}),
       ...settings,
       abortSignal: AbortSignal.timeout(req.timeoutMs),

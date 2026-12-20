@@ -74,31 +74,44 @@ describe('#7005 hadron_match_paths on a connection carrying two workers', () => 
     const sid = init.headers.get('mcp-session-id')!;
     let id = 10;
     const call = async (name: string, args: Record<string, unknown>) => {
+      const requestId = id++;
       const res = await fetch(`${baseUrl}/mcp`, {
         method: 'POST', headers: { ...h, 'mcp-session-id': sid },
-        body: JSON.stringify({ jsonrpc: '2.0', id: id++, method: 'tools/call', params: { name, arguments: args } }),
+        body: JSON.stringify({ jsonrpc: '2.0', id: requestId, method: 'tools/call', params: { name, arguments: args } }),
       });
       expect(res.status).toBe(200);
-      // The reply is one JSON-RPC message, bare or as the `data:` line of an event stream.
+      // The reply to this call is a JSON-RPC message with its id, bare or on a `data:` line of an event stream that may
+      // carry other messages first.
       const raw = await res.text();
-      const data = raw.split('\n').find((line) => line.startsWith('data: '));
-      const { result } = JSON.parse(data ? data.slice('data: '.length) : raw) as {
-        result: { isError?: boolean; content: Array<{ text: string }> };
-      };
+      const lines = raw.split('\n').filter((line) => line.startsWith('data: ')).map((line) => line.slice('data: '.length));
+      const messages = (lines.length > 0 ? lines : [raw]).map((message) => JSON.parse(message) as {
+        id?: number;
+        result?: { isError?: boolean; content: Array<{ text: string }> };
+        error?: { code: number; message: string };
+      });
+      const reply = messages.find((message) => message.id === requestId);
+      const result = reply?.result;
+      if (!result) throw new Error(`${name} answered no result: ${JSON.stringify(reply?.error ?? raw)}`);
       return { isError: result.isError === true, text: result.content[0].text };
     };
-    for (const workerId of workerIds) {
-      const session = await startWorkerSessionGql({ workerRef: workerId, userId, appId });
-      rememberConnectionBinding(sid, session, { workerId, agentId });
-    }
-    // Control: the connection really is ambiguous, so a tool that acts for someone refuses a call naming no session.
-    const write = await call('hadron_create_node', { urn: `hrn:node:${MEMORY_URN}:note`, name: 'Note' });
-    expect(write.isError).toBe(true);
-    expect(write.text).toContain('[session_ambiguous]');
+    try {
+      for (const workerId of workerIds) {
+        const session = await startWorkerSessionGql({ workerRef: workerId, userId, appId });
+        rememberConnectionBinding(sid, session, { workerId, agentId });
+      }
+      // Control: the connection really is ambiguous, so a tool that acts for someone refuses a call naming no session.
+      const write = await call('hadron_create_node', { urn: `hrn:node:${MEMORY_URN}:note`, name: 'Note' });
+      expect(write.isError).toBe(true);
+      expect(write.text).toContain('[session_ambiguous]');
 
-    const out = await call('hadron_match_paths', { memoryUrn: `hrn:mem:${MEMORY_URN}`, paths: ['lib/a.dart'] });
-    expect(out.isError).toBe(false);
-    expect(out.text).toContain('Found 1 node(s)');
-    expect(out.text).toContain('Dart gate');
+      const out = await call('hadron_match_paths', { memoryUrn: `hrn:mem:${MEMORY_URN}`, paths: ['lib/a.dart'] });
+      expect(out.isError).toBe(false);
+      expect(out.text).toContain('Found 1 node(s)');
+      expect(out.text).toContain('Dart gate');
+    } finally {
+      // Ending the transport drops the bindings recorded above from the process-wide registry.
+      const closed = await fetch(`${baseUrl}/mcp`, { method: 'DELETE', headers: { ...h, 'mcp-session-id': sid } });
+      expect(closed.status).toBe(200);
+    }
   });
 });

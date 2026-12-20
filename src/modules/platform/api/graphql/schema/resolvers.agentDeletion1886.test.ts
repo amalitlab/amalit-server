@@ -1,5 +1,5 @@
 /** #1886: live installs/imports refuse Agent retirement without changing any row. */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -86,8 +86,11 @@ describe('#1890 P3 fresh-role authorization pins', () => {
     await db.orgMember.create({ data: { organizationId: alpha.id, userId, role: 'ADMIN' } });
     await db.user.update({ where: { id: userId }, data: { roles: ['ADMIN'] } });
 
-    await expect(M.publishAgentImport(null, input, demotedAdminContext(() => db.orgMember.deleteMany({ where: { userId } }))))
+    // #7443 (BLIND F3 on #7438): the demotion ran, so the refusal came from the read inside the transaction, not from the first gate.
+    const demote = vi.fn(() => db.orgMember.deleteMany({ where: { userId } }));
+    await expect(M.publishAgentImport(null, input, demotedAdminContext(demote)))
       .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    expect(demote).toHaveBeenCalledTimes(1);
     expect(await db.agentImport.findMany()).toEqual([]);
     expect(await snapshot(target.id, target.systemMemoryId)).toEqual(beforeTarget);
     expect(await snapshot(parent.id, parent.systemMemoryId)).toEqual(beforeParent);
