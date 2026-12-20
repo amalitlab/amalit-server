@@ -43,14 +43,45 @@ function keys(mapping, indentation, key) {
 // text. An unterminated quote fails loudly. Newlines inside a quoted string are kept, so line numbers still line up.
 // An alias is `*name` where a node starts too, with an optional tag (`!!str *x`): `rm -rf *tmp` in a plain scalar is text.
 const NODE_START = /(^|\n|[[{,])[ \t]*$|:[ \t]+$|(^|\n|[ \t])[?-][ \t]+$/;
-function structure(mapping) {
+// #7495: a tag (`!!str`) or an anchor (`&a`), in any order, may sit between the node start and its quote or block scalar.
+const DECORATIONS = /(?<=^|[\s[{,])(?:![^\s,\]}]*|&[^\s,\]}]+)[ \t]+/g;
+const atNodeStart = out => NODE_START.test(out.replace(new RegExp(`(?:${DECORATIONS.source})+$`), ''));
+// A key with a plain value (`key: text`): its deeper-indented lines continue that scalar, so a quote there is text.
+const PLAIN_VALUE = /^([ \t]*(?:[-?][ \t]+)*)[^\s:#\[{"'|>&!*-][^:]*:[ \t]+[^\s\[{"'|>&!*#]/;
+const lineIndent = line => line.match(/^[ \t]*/)[0].length;
+// `where` and the line of the opening quote are named in the refusal; none of the YAML text is.
+function structure(mapping, where = 'the mapping') {
   let out = '';
+  let plain = null; // the key column of the plain scalar the lines below continue, or null
+  const startOfLine = () => out.slice(out.lastIndexOf('\n') + 1);
   for (let i = 0; i < mapping.length; i++) {
     const c = mapping[i];
-    if (c === '#' && (i === 0 || /\s/.test(mapping[i - 1]))) {
+    if (c === '\n') {
+      const line = startOfLine();
+      const value = PLAIN_VALUE.exec(line);
+      if (value) plain = value[1].length;
+      else if (line.trim() && !(plain !== null && lineIndent(line) > plain)) plain = null;
+      out += c;
+    } else if (c === '#' && (i === 0 || /\s/.test(mapping[i - 1]))) {
       while (i < mapping.length && mapping[i] !== '\n') i++;
-      out += '\n';
-    } else if ((c === '"' || c === "'") && NODE_START.test(out)) {
+      i--; // the newline itself is handled by the first branch, so the line state sees this line
+    } else if ((c === '|' || c === '>') && atNodeStart(out) && /^[+\-1-9]{0,2}[ \t]*(#[^\n]*)?(\r?\n|$)/.test(mapping.slice(i + 1))) {
+      // A block scalar: its body (the lines indented deeper than the key) is text, not structure. Newlines are kept.
+      const key = lineIndent(startOfLine().replace(/^([ \t]*(?:[-?][ \t]+)*).*$/, '$1'));
+      out += c;
+      i = mapping.indexOf('\n', i);
+      if (i === -1) break;
+      while (true) {
+        const end = mapping.indexOf('\n', i + 1);
+        const line = mapping.slice(i + 1, end === -1 ? mapping.length : end);
+        if (line.trim() && lineIndent(line) <= key) break;
+        out += '\n';
+        i = end === -1 ? mapping.length : end;
+        if (end === -1) break;
+      }
+      i--;
+    } else if ((c === '"' || c === "'") && atNodeStart(out) && !(plain !== null && /^[ \t]*$/.test(startOfLine()) && startOfLine().length > plain)) {
+      const opened = mapping.slice(0, i).split('\n').length;
       let text = '';
       let closed = false;
       for (i++; i < mapping.length; i++) {
@@ -58,7 +89,7 @@ function structure(mapping) {
         if (mapping[i] === c) { if (c === "'" && mapping[i + 1] === "'") { text += "''"; i++; continue; } closed = true; break; }
         text += mapping[i];
       }
-      assert.ok(closed, 'the mapping has an unterminated quoted string, so the guard cannot read it');
+      assert.ok(closed, `${where} has an unterminated quoted string opened at line ${opened}, so the guard cannot read it`);
       out += (text === '<<' ? '<<' : '""') + text.replace(/[^\n]/g, '');
     } else out += c;
   }
@@ -67,7 +98,7 @@ function structure(mapping) {
 
 function refuseMergeKeyOrAlias(mapping, where) {
   const written = mapping.replace(/\r/g, '').split('\n');
-  structure(mapping).split('\n').forEach((line, i) => {
+  structure(mapping, where).split('\n').forEach((line, i) => {
     assert.ok(!/(^|[\s{,])<<\s*:/.test(line), `${where} must not use a YAML merge key (<<): ${written[i]?.trim()}`);
     assert.ok(!/(^[ \t]*|:[ \t]+|-[ \t]+|[[{,][ \t]*)(![^\s,\]}]*[ \t]+)?\*[^\s,\]}]+/.test(line), `${where} must not use a YAML alias (*name): ${written[i]?.trim()}`);
   });
