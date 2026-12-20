@@ -453,8 +453,6 @@ async function settleTokens(db: Context['db'], held: Holding[], spent: number): 
 }
 
 const estimateTokens = (chars: number) => Math.ceil(chars / 4);
-/** #3951: the retrieved block's share of the first reservation: its text bound plus each hit's frame, URN and title. */
-const RETRIEVAL_RESERVE_CHARS = CHAT_RETRIEVAL_LIMITS.totalChars + CHAT_RETRIEVAL_LIMITS.hits * (600 + CHAT_RETRIEVAL_LIMITS.titleChars);
 
 /** Ruling 4: the newest messages that fit 50 and 32,000 characters, oldest dropped first; this turn's message always stays. */
 export function trimHistory(history: ChatTurnMessage[], limits: ChatLimits = CHAT_LIMIT_MAXIMUMS): ChatTurnMessage[] {
@@ -588,7 +586,8 @@ async function serveTurn(
   const fence = turnFence(row.id);
   // Before the user message: a refusal here writes nothing.
   let held: Holding[] | null = null;
-  const reserved = outputTokens + estimateTokens((userMessage?.length ?? 0) + limits.historyChars + RETRIEVAL_RESERVE_CHARS);
+  // #3951: the retrieved block is not in this first estimate; `admit` tops up to the request with the block in it, before any write.
+  const reserved = outputTokens + estimateTokens((userMessage?.length ?? 0) + limits.historyChars);
   let request: ModelRequest | null = null;
   let retrieval: ChatRetrieval = { block: null, summary: { hits: 0, degraded: null, reason: null } };
   // #6531: the request's size is known only once it is compiled (the system prompt is unbounded), so `sendChatMessage`

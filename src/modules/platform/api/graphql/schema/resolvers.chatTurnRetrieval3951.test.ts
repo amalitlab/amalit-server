@@ -435,3 +435,26 @@ describe('#3951 with #6226: a welcome turn has no user message, so only a retrie
     expect(JSON.stringify(await db.chatTurn.findMany())).not.toContain('okapi fact');
   });
 });
+
+describe('#3951 with #6531: the retrieved block is metered as input and reserved before any write', () => {
+  it('a block that does not fit the allowance fails the turn QUOTA_EXCEEDED with no write; the same turn with no hits runs', async () => {
+    fakeTurn();
+    const kb = await orgKnowledge(org.id, 'kb-quota');
+    for (let i = 0; i < 4; i++) await addNode(kb.id, `zebu-${i}`, `zebu ${'z'.repeat(1_990)}`);
+    await M.addMemoryToAgent({}, { agentRef: agent.id, memoryRef: kb.id, role: 'read', retrieval: true }, ctxFor(admin.id));
+    await M.updateApp({}, { ref: app.id, chatTurnLimits: { outputTokens: 20, historyChars: 8 } }, ctxFor(admin.id, ['ADMIN']));
+    await db.quotaCounter.create({ data: { id: generateId(), scopeKind: 'app', scopeId: app.id, action: 'llm.tokens', window: 'day', used: 0, limit: 1_000, resetAt: new Date(Date.now() + 3_600_000) } });
+
+    const quiet = await startChat(alice.id);
+    expect((await turn(alice.id, quiet, 'hello', 'k-q0', 'nothing-here-qqq')).state).toBe('APPLIED');
+    expect(context()).toBe('');
+
+    const chatId = await startChat(alice.id);
+    const home = await homeOf(chatId);
+    const calls = turnCalls.length;
+    const out = await turn(alice.id, chatId, 'hello', 'k-q1', 'zebu');
+    expect(out).toMatchObject({ state: 'FAILED', errorCode: 'QUOTA_EXCEEDED' });
+    expect(turnCalls).toHaveLength(calls);
+    expect(await db.node.count({ where: { memoryId: home.memoryId, loc: { startsWith: `${home.rootLoc}:messages:` } } })).toBe(0);
+  });
+});
