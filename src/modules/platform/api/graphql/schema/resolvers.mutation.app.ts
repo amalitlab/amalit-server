@@ -296,7 +296,7 @@ async function removeAppMemberWithAdmission(
   // an existence oracle. A role-authorized caller may remove anyone; everyone else may
   // remove ONLY themselves — and a self-only caller's target resolution
   // maps any miss to the same Forbidden, with the resolved id required to
-  // be the caller, so an unknown handle/email is indistinguishable from a
+  // be the caller, so an unknown handle is indistinguishable from a
   // real user they can't remove.
   assertUserRefIsNotEmail(userRef);
   const resolvedAppId = await resolveRequiredAppRef(ctx.db, appRef);
