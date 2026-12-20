@@ -14,6 +14,7 @@ import {
   pageEnvelope,
   type MemoryRecordReadBatch,
   getAccessibleMemoryIds,
+  shareArmRefusedTo,
   resolveOrgScope,
   resolveReadableMemoryId,
   resolveNodeReadableMemoryRef,
@@ -384,7 +385,9 @@ export const memoryQueries = {
         if (!ctx.userId) return empty;
         // Impersonation: personal shares are identity-scoped — invisible to
         // the shared-org-only session even though the TARGET is the grantee.
-        if (ctx.impersonation) return empty;
+        // hadron-internal#149: so is every context refused the share arm (a bound or refused session, a run, an App
+        // key, a narrowed context), as getAccessibleMemoryIds and the two single-memory doors refuse it.
+        if (shareArmRefusedTo(ctx)) return empty;
         const memberOrgIds = await getMemberOrgIds(ctx.db, ctx.userId);
         return page({
           deletedAt: null,
