@@ -318,3 +318,16 @@ test('#7495 gap 3: an unterminated quote names the mapping and the line, and quo
   assert.match(message, /line 2/);
   assert.doesNotMatch(message, /zzq|x: 1/);
 });
+
+test('#7495 review: a block scalar under a sequence item ends at the key\'s column, not the dash\'s', () => {
+  refuses('    list:\n      - k: |\n          text\n        <<: *off', /merge key/);
+  refuses('    list:\n      - k: |\n          text\n        z: *off', /alias/);
+  accepts('    list:\n      - k: |\n          <<: *off\n        z: 1');
+});
+
+test('#7495 review: the plain-scalar skip does not apply inside a multi-line flow collection', () => {
+  refuses('    inline: {\n      a: 1,\n        "x # y": 2, <<: *off }', /merge key/);
+  refuses("    inline: {\n      a: 1,\n        'x # y': *off }", /alias/);
+  refuses('    inline: [\n      a: 1,\n        "x # y", *off ]', /alias/);
+  accepts('    inline: {\n      a: 1,\n        "x # y": 2 }');
+});
