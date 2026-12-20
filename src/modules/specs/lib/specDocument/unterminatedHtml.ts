@@ -2066,6 +2066,7 @@ function type7OpenerAbove(lines: string[], starts: number[], states: ReadonlyMap
 const SHAPE_FINISHED_HEADING_OR_BREAK = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$)/;
 const SHAPE_BARE_FENCE = /^(`{3,}|~{3,})[ \t]*$/;
 /** #7376 — a column-0 fence that opens a completed block before the HTML block: its info string may hold anything, but a backtick fence's holds no backtick (CommonMark 4.5). */
+const SHAPE_FENCE_CLOSER = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 const SHAPE_FENCE_OPENER = /^(`{3,}|~{3,})(.*)$/;
 const SHAPE_TYPE6_OPENER = new RegExp(`^ {0,3}<\\/?(?:${BLOCK6})(?:[ \\t]|>|\\/>|$)`, 'i');
 const SHAPE_BLOCK_MARKER_LINE = /^(?:[-*+]|\d{1,9}[.)])[ \t]+[\p{L}\p{N}][^`~<]*$/u;
@@ -2097,10 +2098,16 @@ export function htmlBlockBeforeFence(lines: string[], i: number): 0 | 6 | 7 {
     if (l.trim() === '' || SHAPE_FINISHED_HEADING_OR_BREAK.test(l)) continue;
     const open = SHAPE_FENCE_OPENER.exec(l);
     if (!open || (open[1]![0] === '`' && open[2]!.includes('`'))) break;
-    if (open[2]!.trim() !== '') infoFence = true;
+    const info = open[2]!.trim() !== '';
+    if (info) infoFence = true;
     let c = k + 1;
     const run = open[1]!;
-    while (c < i && !(SHAPE_BARE_FENCE.exec(at(c))?.[1]?.startsWith(run))) c += 1;
+    for (; c < i; c += 1) {
+      if (SHAPE_BARE_FENCE.exec(at(c))?.[1]?.startsWith(run)) break;
+      // #7376: an info-string fence's closer may be indented one to three columns (CommonMark 4.5), which this scan does not pair. Main's
+      // bare-fence answer for it stays as it was; for the new info-string case the shape is not taken, so a mispaired fence never answers 7.
+      if (info && SHAPE_FENCE_CLOSER.exec(at(c))?.[1]?.startsWith(run)) return 0;
+    }
     if (c >= i) return 0;
     k = c;
   }
@@ -2266,12 +2273,12 @@ function outerFenceOpenAtEnd(text: string): boolean {
       continue;
     }
     // #7376: a line indented four columns or more (a tab is to the next tab stop, so any leading tab) is indented code, or a paragraph's
-    // continuation: never a fence and never a container, so a fence run in it opens nothing (CommonMark 4.4). What follows the indent is judged
+    // continuation: never a fence, and (outside a list item, which the walk judges) never a container, so a fence run in it opens nothing (CommonMark 4.4). What follows the indent is judged
     // as any line is: a fence run (with its info string) or plain prose; anything else is left to the caller's walk.
-    const indented = /^(?: {4,}|\t)[ \t]*(.*)$/.exec(line);
-    const text = indented ? indented[1]! : line;
-    if (indented && (text === '' || /^(?:`{3,}|~{3,})[^`]*$/.test(text))) continue;
-    if (!/^[A-Za-z][A-Za-z0-9 .,;:'"()-]*$/.test(text)) return false;
+    const indented = /^(?: {4,}| {0,3}\t)[ \t]*(.*)$/.exec(line);
+    const unindented = indented ? indented[1]! : line;
+    if (indented && (unindented === '' || /^(?:`{3,}|~{3,})[^`]*$/.test(unindented))) continue;
+    if (!/^[A-Za-z][A-Za-z0-9 .,;:'"()-]*$/.test(unindented)) return false;
   }
   return open !== null;
 }
