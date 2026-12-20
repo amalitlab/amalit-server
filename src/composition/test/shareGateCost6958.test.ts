@@ -7,6 +7,7 @@
  * - `getAccessibleMemoryIds` (a person's and a platform admin's) and `readableSharedMemoryIds` read the caller's share rows
  *   once per call and pass them on (they read them, then read them again in the batch gate, then once more per share).
  * - The answers are the point gates' answers, an ended share included: it is read with the others and admits nobody.
+ * - `hadron_run_task`'s memory discovery judges a platform admin's accessible set once (it judged it again in a second batch).
  *
  * The world grows in equal units: each unit is an owner with a free-standing personal memory shared `writer`, an
  * org-owned one shared `reader`, one whose `writer` share has ended, and one whose grantee left the organization. Each
@@ -137,6 +138,24 @@ describe('#6958 the MCP share gates read the shares once and cost the same at an
     expect(large.shared.shares, why).toBe(1);
     await logged.$disconnect();
   }, 600_000);
+
+  it('a platform admin\'s hadron_run_task discovery gates the accessible set once', async () => {
+    expect(writers.length, 'the world is grown by the first case').toBe(2 * UNITS);
+    const admin = signIn(adminGrantee, ['ADMIN']);
+    const scoped = async (f: () => Promise<unknown>) => {
+      await f();
+      const scope = newWorkScope('mcp');
+      await runInWorkScope(scope, f);
+      return scope.dbOps;
+    };
+    const mcp = createTestableMcpServer(admin);
+    const hint = { memory: 'no-such-memory-6958', task: 'no-such-task-6958' };
+    expect(await mcp.callToolText('hadron_run_task', hint)).toContain('No memory matches');
+    const discovery = await scoped(() => mcp.callToolText('hadron_run_task', hint));
+    const accessible = await scoped(() => getAccessibleMemoryIds(db, admin));
+    // Beyond the accessible set: its rows' names and the admin's own personal and private rows, two loads, no second gate.
+    expect(discovery - accessible, JSON.stringify({ discovery, accessible })).toBe(2);
+  }, 120_000);
 
   it.each([['a person', false], ['a platform admin', true]] as const)(
     'for %s, the batch gives the ids and levels the point gates give, an ended share and a departed grantee left out',

@@ -21,6 +21,7 @@ import { federationRefusalOf } from '../../modules/fed/lib/federationRefusal.js'
 import { textResult } from '../../shared/mcp/textResult.js';
 import { SHAPE_HADRON_RUN_ACTION, SHAPE_HADRON_GET_RUN, SHAPE_HADRON_RUN_TASK } from '../../modules/platform/mcp/platformToolShapes.js';
 import { canReadMemory, filterReadableMemoryIds, getAccessibleMemoryIds, getMemoryAccess } from '../../modules/core/mcp/access-control.js';
+import { isPlatformAdmin } from '../../modules/auth/lib/auth/platformRole.js';
 import { assembleRunNodePrompt } from '../../modules/platform/lib/runNodeRender.js';
 import { usageActionArgs } from '../../modules/platform/lib/templateArgs.js';
 import { foreignIncludeReader } from '../../modules/core/lib/includes/foreignIncludeReader.js';
@@ -419,7 +420,10 @@ export function registerRunTools(server: McpServer, deps: RunToolsDeps): void {
     // personal/private memory must match the selected App, and legacy rows also
     // require an installed Agent plus an active subscription. Apply that gate
     // in one batch before exposing memory or task names through discovery.
-    const readableIds = await filterReadableMemoryIds(db, auth, byId.keys());
+    // #6958 (P3-4): a platform admin's accessible set is already the row gate's answer (getAccessibleMemoryIds judges
+    // every candidate, the admin's own personal and private memories included), so it is not judged a second time: an
+    // own row it left out is one the gate refuses.
+    const readableIds = isPlatformAdmin(auth) ? new Set(ids) : await filterReadableMemoryIds(db, auth, byId.keys());
     return [...byId.values()].filter((memory) => readableIds.has(memory.id));
   }
 

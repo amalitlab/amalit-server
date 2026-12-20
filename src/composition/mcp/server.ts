@@ -2031,13 +2031,11 @@ export function createMcpServerInstance(
       }
       // #6352: the personal memories shared with a person acting as themselves, listed as the owner's own are: the
       // row gate already decided each (App scope included), and the write gate gives the level a writer share earns.
-      const sharedIds = new Set(await readableSharedMemoryIds(db, auth));
-      await Promise.all(
-        [...sharedIds].map(async (id) => {
-          if (levels.has(id)) return;
-          levels.set(id, (await canWriteToMemory(db, auth, id)) ? 'READ_WRITE' : 'READ_ONLY');
-        }),
-      );
+      // #6958: in one batch each: the shares and the grantee's memberships are read once, whatever their number.
+      const sharedIds = new Set(await readableSharedMemoryIds(db, auth, { access: accessMap }));
+      const unleveled = [...sharedIds].filter((id) => !levels.has(id));
+      const writableShared = await filterWritableMemoryIds(db, auth, unleveled, { access: accessMap });
+      for (const id of unleveled) levels.set(id, writableShared.has(id) ? 'READ_WRITE' : 'READ_ONLY');
 
       // Surface the active scope so a narrow list isn't silently mistaken for
       // "no access" (#282; also the #187/#190 dual-namespace confusion) — an
