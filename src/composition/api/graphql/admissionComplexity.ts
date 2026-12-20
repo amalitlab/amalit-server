@@ -144,9 +144,13 @@ export const LIST_PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
  * #6896: the entries the modules' manifests add to one cost table, in the list's order. A `Type.field` two modules (or a
  * module and the table here) both state is a mistake, so it throws at load instead of one silently winning.
  */
-function withModuleEntries(table: keyof ModuleAdmission, own: Readonly<Record<string, number>>): Readonly<Record<string, number>> {
+export function withModuleEntries(
+  table: keyof ModuleAdmission,
+  own: Readonly<Record<string, number>>,
+  manifests: ReadonlyArray<{ readonly name: string; readonly admission?: ModuleAdmission }> = modules,
+): Readonly<Record<string, number>> {
   const out: Record<string, number> = { ...own };
-  for (const m of modules) {
+  for (const m of manifests) {
     for (const [key, value] of Object.entries(m.admission?.[table] ?? {})) {
       if (key in out) throw new Error(`Admission ${table}: ${key} is stated twice (module ${m.name}).`);
       out[key] = value;

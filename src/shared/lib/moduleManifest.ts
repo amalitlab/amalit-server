@@ -105,3 +105,21 @@ export function moduleGraphqlPath(manifest: ModuleManifest): string | null {
 export function moduleGraphqlPaths(manifests: readonly ModuleManifest[]): string[] {
   return manifests.map(moduleGraphqlPath).filter((path): path is string => path !== null);
 }
+
+/** The intersection of the maps given, in order: the type of their merge. */
+type MergedMaps<T extends readonly object[]> = T extends readonly [infer H, ...infer R extends readonly object[]] ? H & MergedMaps<R> : unknown;
+
+/**
+ * #6896: merges a module's resolver maps for one type into one object, as spreading them would, but refuses a field
+ * that two of them define (the later would silently win). `where` names the module and type for the error.
+ */
+export function mergeResolverMaps<const T extends readonly object[]>(where: string, ...maps: T): MergedMaps<T> {
+  const out: Record<string, unknown> = {};
+  for (const map of maps) {
+    for (const key of Object.keys(map)) {
+      if (key in out) throw new Error(`${where}: the field ${key} is defined by two of the module's resolver maps.`);
+      out[key] = (map as Record<string, unknown>)[key];
+    }
+  }
+  return out as MergedMaps<T>;
+}

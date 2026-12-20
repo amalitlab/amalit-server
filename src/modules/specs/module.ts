@@ -6,7 +6,7 @@
  * specs has no endpoint of its own (D15), so it carries no `graphql` part: its resolvers join the composed schema that
  * `/graphql` serves, whose schema text stays in the composition.
  */
-import { defineModule } from '../../shared/lib/moduleManifest.js';
+import { defineModule, mergeResolverMaps } from '../../shared/lib/moduleManifest.js';
 import { specDocumentQueries } from './api/graphql/schema/resolvers.specDocument.js';
 import { retireSpecMutations } from './api/graphql/schema/resolvers.mutation.retireSpec.js';
 import { searchReplaceSpecMutations } from './api/graphql/schema/resolvers.searchReplaceSpec.js';
@@ -18,8 +18,10 @@ import { registerSpecsTools } from './mcp/retireSpecTool.js';
 export const specsModule = defineModule({
   name: 'specs',
   schema: {
-    Query: { ...specCorpusQueries, ...specDocumentQueries },
-    Mutation: { ...specCorpusMutations, ...retireSpecMutations, ...searchReplaceSpecMutations, ...specCorpusRenumberMutations },
+    // Merged with a guard, not spread: a field two of these maps define would otherwise silently take the later one,
+    // and the composed map's duplicate test sees only the merged object (#6896, BLIND F1).
+    Query: mergeResolverMaps('specs.Query', specCorpusQueries, specDocumentQueries),
+    Mutation: mergeResolverMaps('specs.Mutation', specCorpusMutations, retireSpecMutations, searchReplaceSpecMutations, specCorpusRenumberMutations),
     Node: {
       /** #5109 — spec content lint: pure on the stored text, under the node's own read gate (the parent resolved it). */
       specLint: (n: { loc: string; name?: string | null; role?: string | null; tags?: string[] | null; content?: string | null }) =>
