@@ -19,5 +19,10 @@ const DIAGNOSTIC_ERROR_CLASSES = [
 ] as const;
 
 export function diagnosticErrorClass(thrown: unknown): string {
-  return DIAGNOSTIC_ERROR_CLASSES.find(([, type]) => thrown instanceof type)?.[0] ?? 'NonError';
+  // `instanceof` reads the prototype, which a hostile value (a revoked Proxy) makes throw: the diagnostic must never fail the settlement (#7002).
+  try {
+    return DIAGNOSTIC_ERROR_CLASSES.find(([, type]) => thrown instanceof type)?.[0] ?? 'NonError';
+  } catch {
+    return 'NonError';
+  }
 }
