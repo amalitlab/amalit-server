@@ -10,13 +10,19 @@ const GITHUB_AUTH_URL = 'https://github.com/login/oauth/authorize';
 const GITHUB_TOKEN_URL = 'https://github.com/login/oauth/access_token';
 const GITHUB_API = 'https://api.github.com';
 
-export function buildAuthUrl(state: string): string {
+/**
+ * The GitHub authorization URL for the given state. `selectAccount` (#6772, after "Switch account" on the OAuth consent
+ * page) asks GitHub for its account picker (`prompt=select_account`, the one value GitHub documents); without it GitHub
+ * completes the step by itself for an app the user already authorized, as the same account.
+ */
+export function buildAuthUrl(state: string, opts: { selectAccount?: boolean } = {}): string {
   const params = new URLSearchParams({
     client_id: process.env.GITHUB_OAUTH_APP_CLIENT_ID!,
     redirect_uri: process.env.GITHUB_OAUTH_APP_AUTH_CALLBACK_URL ?? getCallbackUrl(),
     scope: 'read:user',
     state,
   });
+  if (opts.selectAccount) params.set('prompt', 'select_account');
   return `${GITHUB_AUTH_URL}?${params}`;
 }
 

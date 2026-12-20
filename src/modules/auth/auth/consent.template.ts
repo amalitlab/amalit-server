@@ -18,6 +18,11 @@
  *     ← `handleAuthorizePost`.
  *   - The hidden `_csrf` input MUST match the cookie set by the
  *     `generateCsrfToken` call in the GET handler.
+ *   - #6772: a second, small form (`#switch-account`, after the decision form) POSTs to
+ *     `/oauth/authorize/switch` with the same `_csrf` and the whole authorize query, including `response_type`; its
+ *     `login_provider` and `code_delivery` fields are spliced in at `{{switchOptionalFields}}` only when the request
+ *     carried them. Its inputs use single spaces, so the decision form's `state` line stays unique (the code-page
+ *     variant replaces that line).
  */
 
 import { HADRON_HEADER, HADRON_HEADER_STYLE } from './hadron-header.template.js';
@@ -129,6 +134,12 @@ export const CONSENT_TEMPLATE = `<!doctype html>
     button[name="decision"][value="approve"]:hover { background: #0855d0; }
     button[name="decision"][value="deny"]      { background: transparent; color: var(--text); border: 1px solid var(--deny-border); }
     button[name="decision"][value="deny"]:hover { background: var(--deny-hover); }
+    /* #6772 — the "Not you? Switch account" control: a small line under the decision, a link-styled button. */
+    form#switch-account { align-items: baseline; gap: 0.35rem; margin-top: 1rem; font-size: 0.9em; }
+    button.switch {
+      padding: 0; border: 0; background: none;
+      font: inherit; color: #0a66ff; text-decoration: underline; cursor: pointer;
+    }
   </style>
 ${HADRON_HEADER_STYLE}
 </head>
@@ -158,6 +169,19 @@ ${HADRON_HEADER_STYLE}
       <input type="hidden" name="state"                 value="{{state}}">
       <button type="submit" name="decision" value="deny">Deny</button>
       <button type="submit" name="decision" value="approve">Approve</button>
+    </form>
+    <form method="post" action="/oauth/authorize/switch" autocomplete="off" id="switch-account">
+      <input type="hidden" name="_csrf" value="{{csrfToken}}">
+      <input type="hidden" name="response_type" value="code">
+      <input type="hidden" name="client_id" value="{{clientId}}">
+      <input type="hidden" name="redirect_uri" value="{{redirectUri}}">
+      <input type="hidden" name="code_challenge" value="{{codeChallenge}}">
+      <input type="hidden" name="code_challenge_method" value="{{codeChallengeMethod}}">
+      <input type="hidden" name="resource" value="{{resource}}">
+      <input type="hidden" name="scope" value="{{scope}}">
+      <input type="hidden" name="state" value="{{state}}">
+      {{switchOptionalFields}}
+      <span>Not you?</span> <button type="submit" class="switch">Switch account</button>
     </form>
   </main>
 </body>
