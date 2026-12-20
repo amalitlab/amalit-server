@@ -22,6 +22,10 @@ import { REV_LABEL_MAX_LEN } from './nodeRevisionSnapshot.js';
 /** The most nodes one `updateNodes` call takes. Read per call, like `BATCH_READ_MAX_NODES`. */
 export const BATCH_UPDATE_MAX_NODES = 50;
 
+/** The GraphQL `Int` (32-bit) range, which `seq` is held to on every surface. */
+const INT32_MIN = -2147483648;
+const INT32_MAX = 2147483647;
+
 /** The closed list of fields a batch may change (the 2026-10-31 option (b), ruled by QJD B). */
 export const BATCH_UPDATE_PATCH_FIELDS = ['nodeType', 'tags', 'objectType', 'seq'] as const;
 
@@ -114,11 +118,11 @@ export function screenUpdateNodesRequest(input: UpdateNodesRequest): { nodes: st
   }
   if (patch.seq !== undefined) {
     // Both bounds of the GraphQL Int (32-bit) range: Math.abs refused its minimum, -2147483648 (#6972).
-    const seq = patch.seq as number;
-    if (patch.seq !== null && !(Number.isSafeInteger(seq) && seq >= -2147483648 && seq <= 2147483647)) {
+    const { seq } = patch;
+    if (seq !== null && !(Number.isSafeInteger(seq) && seq >= INT32_MIN && seq <= INT32_MAX)) {
       throw badInput('updateNodes: `seq` must be a 32-bit integer or null.', { field: 'seq' });
     }
-    clean.seq = patch.seq;
+    clean.seq = seq;
   }
   if (Object.keys(clean).length === 0) {
     throw badInput(`updateNodes: the patch is empty; supply at least one of ${BATCH_UPDATE_PATCH_FIELDS.join(', ')}.`, { field: 'patch' });

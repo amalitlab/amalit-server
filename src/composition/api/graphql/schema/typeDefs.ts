@@ -14326,11 +14326,13 @@ const restTypeDefs = `#graphql
     #332 — apply ONE shared classification patch (nodeType, tags, objectType, seq) to an explicit list of at most 50
     nodes, with one shared reason and an optional dry run. Every gate of updateNode applies per node; a refused node is
     SKIPPED (with that gate's code) and never fails the batch. Not all-or-nothing. A node that is missing, deleted or not
-    visible to the caller is UNAVAILABLE (one answer). No authoredWith claim: a node whose role rule names an author task
-    is SKIPPED, and a changed ungoverned node's authorship stamp reads unknown, as on a single MCP update (a seq-only change keeps the
-    stamp: seq is ordering, not authored content). A server fault on one node fails the call with an error rather than
-    reporting that node as SKIPPED; the nodes handled before the fault stay written (each node is its own transaction)
-    and the error does not list them, so run with dryRun: true first (#6972).
+    visible to the caller is UNAVAILABLE (one answer). One authoredWith claim covers the whole batch (see
+    UpdateNodesInput.authoredWith): a node whose role rule names an author task passes only when that is the claimed task,
+    otherwise it is SKIPPED, and a changed ungoverned node's authorship stamp reads unknown, as on a single MCP update (a
+    seq-only change keeps the stamp: seq is ordering, not authored content). A server fault on one node fails the call with
+    an error rather than reporting that node as SKIPPED; the nodes handled before the fault stay written (each node is its
+    own transaction) and the error does not list them. Run with dryRun: true first to see each node's outcome before
+    writing; a dry run cannot rule such a fault out (#6972).
     """
     updateNodes(input: UpdateNodesInput!): UpdateNodesResult!
 
