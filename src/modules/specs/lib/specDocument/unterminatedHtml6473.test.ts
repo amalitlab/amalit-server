@@ -39,7 +39,8 @@ describe('#6473', () => {
   it.each(FAILING)('%s: closes the textarea, leaves the authored text as written and keeps the next part', (_name, body) => {
     expect(losers(body)).toEqual(READERS);
     const out = neutraliseBodyEnd(body);
-    expect(out).toBe(`${body}\n</textarea>`);
+    // #7033: the closer's line ending follows the body's (CRLF throughout: CRLF).
+    expect(out).toBe(`${body}${body.includes('\r\n') ? '\r\n' : '\n'}</textarea>`);
     expect(losers(out)).toEqual([]);
     expect(neutraliseBodyEnd(out)).toBe(out);
     expect(keeps(twoParts(body))).toEqual(READERS);

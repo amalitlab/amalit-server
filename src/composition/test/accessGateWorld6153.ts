@@ -317,6 +317,7 @@ export async function seedWorld(): Promise<void> {
   // unset (`composition/mcp/transportRegistry.ts`); the gate reads it through `mcpRequestSessionContext`.
   callers['o1-contrib+mcp-request-session'] = { ...callers['o1-contrib']!, requestSession: { sessionId: workerSession.id, refused: false } };
   callers['run:app1:o1-contrib'] = runAuthContext({ id: generateId(), appId: app1.appId, userId: users['o1-contrib']!, organizationId: o1.id });
+  callers['run:app1:o1-admin'] = runAuthContext({ id: generateId(), appId: app1.appId, userId: users['o1-admin']!, organizationId: o1.id });
   callers['run:app1:userless'] = runAuthContext({ id: generateId(), appId: app1.appId, userId: null, organizationId: o1.id });
   const imp = await db.impersonationSession.create({
     data: { id: generateId(), adminUserId: users.padmin!, targetUserId: users['o1-reader']!, organizationId: o1.id, expiresAt: new Date(Date.now() + 3_600_000) },
@@ -331,7 +332,7 @@ export async function seedWorld(): Promise<void> {
     anon: '', padmin: 'U', 'o1-owner': 'U', 'o1-admin': 'U', 'o1-contrib': 'U', 'o1-reader': 'U', 'o1-departed': 'U',
     'o2-contrib': 'U', 'app-member': 'U', nobody: 'U', solo: 'U', 'o1-contrib+app1': 'UA', 'o1-contrib+worker-session': 'US',
     'key:app1': 'AK', 'key:app1+session': 'AKS', 'key:app2': 'AK', 'key:app-gone': 'AK', 'key:solo-app': 'AK',
-    'run:app1:o1-contrib': 'UAR', 'run:app1:userless': 'AR', 'imp:padmin>o1-reader': 'UI',
+    'run:app1:o1-contrib': 'UAR', 'run:app1:o1-admin': 'UAR', 'run:app1:userless': 'AR', 'imp:padmin>o1-reader': 'UI',
     'x-member': 'U', 'po-owner': 'U', 'po-member-in': 'U', 'po-member-out': 'U', 'key:app-x': 'AK', 'key:po-app': 'AK',
     'o1-contrib+mcp-request-session': 'U',
   });

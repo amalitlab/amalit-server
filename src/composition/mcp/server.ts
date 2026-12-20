@@ -422,7 +422,10 @@ import {
   applyIncludesInTransaction,
   replaceOutgoingEdgesInTransaction,
   addOutgoingEdgesInTransaction,
+  liveOutgoingLinkKeys,
+  mcpReverseEdgeWarnings,
 } from '../../modules/core/mcp/edgeWriters.js';
+import { renderReverseEdgeAdvice, type NewLink } from '../../modules/core/lib/reverseEdgeWarning.js';
 import {
   noteFragment,
   type ReadProjectionNode,
@@ -5238,6 +5241,7 @@ export function createMcpServerInstance(
       // ID-shape value via spec 007 dispatch). Pre-validate so short-loc
       // targets reject at the API boundary, before resolveEdgeRefs.
       let resolvedEdges: ResolvedEdge[] | null = null;
+      const createdLinks: NewLink[] = []; // #6948: the links this call made new, for the reverse-link advice
       if (edges) {
         for (const edge of edges) {
           try {
@@ -5676,7 +5680,7 @@ export function createMcpServerInstance(
               sourceMemoryId: written.memoryId,
               resolved: resolvedEdges,
               createdBy: auth.clientId ?? null,
-            });
+            }, createdLinks);
             if (edgeError) throw new InlineEdgeEndpointError(edgeError);
           }
           await applyIncludesInTransaction(tx, written, content ?? null, auth, null);
@@ -5752,7 +5756,7 @@ export function createMcpServerInstance(
       // #322: return the stable PK too — edges/replies created against the URN
       // break if the node is later moved/renamed; the id never changes.
       // #2048 (cor:agt:040:13): a boot-prompt source's link-lint warnings ride on the result; they never block the write.
-      return textResult(`Node saved: ${savedUrn} (id: ${upserted.id})${renderIncludePinWarnings(await safePlainPinWarnings(scopeCtx(), { memoryId }, content))}${renderLintWarnings(await lintWarningPageForNodeId(scopeCtx(), upserted.id))}`);
+      return textResult(`Node saved: ${savedUrn} (id: ${upserted.id})${renderIncludePinWarnings(await safePlainPinWarnings(scopeCtx(), { memoryId }, content))}${renderLintWarnings(await lintWarningPageForNodeId(scopeCtx(), upserted.id))}${renderReverseEdgeAdvice(await mcpReverseEdgeWarnings(auth, createdLinks))}`);
     },
   );
 
@@ -5922,6 +5926,7 @@ export function createMcpServerInstance(
       // #860: the additive pair. addEdges takes exactly what `edges` takes, through the same resolver; removeEdges names
       // edges of THIS node by the identifier hadron_delete_edge takes. Both are resolved before any write.
       let resolvedAdds: ResolvedEdge[] | null = null;
+      const updatedLinks: NewLink[] = []; // #6948: the links this call made new, for the reverse-link advice
       if (addEdges !== undefined) {
         for (const edge of addEdges) {
           try {
@@ -6244,11 +6249,13 @@ export function createMcpServerInstance(
                 sourceMemoryId: updated.memoryId,
                 resolved: resolvedEdges,
                 createdBy: auth.clientId ?? null,
-              });
+              }, updatedLinks);
               if (edgeError) throw new InlineEdgeEndpointError(edgeError);
             }
             // #860: removals first, then additions, in this one transaction; a refused item aborts all of it.
             if (removeTargets !== null || resolvedAdds !== null) {
+              // #6948: the set as this call found it, before its removals, so a link removed and added back is not new.
+              const existedBefore = resolvedAdds !== null ? await liveOutgoingLinkKeys(tx, updated.id) : null;
               if (removeTargets !== null && removeTargets.length > 0) {
                 const txCtx = await nodeDoorTxContext(objectCtx(), tx, [updated.memoryId]);
                 removing = true;
@@ -6258,6 +6265,8 @@ export function createMcpServerInstance(
                 }
                 removing = false;
               }
+              // #6948: `edges` never combines with addEdges/removeEdges (refused above), so updatedLinks is still empty
+              // here; this transaction is not retried, so nothing from an earlier attempt is in it either.
               if (resolvedAdds !== null) {
                 const added = await addOutgoingEdgesInTransaction(tx, {
                   sourceNodeId: updated.id,
@@ -6265,7 +6274,7 @@ export function createMcpServerInstance(
                   sourceMemoryId: updated.memoryId,
                   resolved: resolvedAdds,
                   createdBy: auth.clientId ?? null,
-                });
+                }, { out: updatedLinks, existedBefore: existedBefore! });
                 if ('error' in added) throw new InlineEdgeEndpointError(added.error);
                 edgeReceipt.added = added.added;
                 edgeReceipt.unchanged = added.unchanged;
@@ -6354,7 +6363,7 @@ export function createMcpServerInstance(
       const edgeDeltaText = removeTargets !== null || resolvedAdds !== null
         ? ` — edges: ${edgeReceipt.added} added, ${edgeReceipt.unchanged} unchanged, ${edgeReceipt.removed} removed`
         : '';
-      return textResult(`Node updated: ${updatedUrn} (id: ${existing.id})${edgeDeltaText}${includePinContentSaved ? renderIncludePinWarnings(await safePlainPinWarnings(scopeCtx(), { memoryId: existing.memoryId }, content !== undefined ? content : appendedBody, includePinPriorContent)) : ''}${renderLintWarnings(await lintWarningPageForNodeId(scopeCtx(), existing.id))}`);
+      return textResult(`Node updated: ${updatedUrn} (id: ${existing.id})${edgeDeltaText}${includePinContentSaved ? renderIncludePinWarnings(await safePlainPinWarnings(scopeCtx(), { memoryId: existing.memoryId }, content !== undefined ? content : appendedBody, includePinPriorContent)) : ''}${renderLintWarnings(await lintWarningPageForNodeId(scopeCtx(), existing.id))}${renderReverseEdgeAdvice(await mcpReverseEdgeWarnings(auth, updatedLinks))}`);
     },
   );
 
@@ -6787,7 +6796,7 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_update_nodes',
-    "Apply ONE shared classification change to an explicit list of nodes in one call: set nodeType, REPLACE the tag set, set or clear objectType, set or clear seq (at least one), with one shared `reason` recorded as every changed node's revision label. Content, name, role and every other field are NOT accepted (an argument this tool does not declare is refused, never ignored): use hadron_update_node for those. At most 50 nodes; an empty list or the same reference twice is refused before anything is read. Every gate of hadron_update_node applies to each node; a node a gate refuses is reported SKIPPED with that gate's code and never fails the batch, and a node that is missing, deleted or not visible to you is UNAVAILABLE (one answer, no reason). NOT all-or-nothing: each node is its own transaction, so earlier nodes stay written if a later one is skipped, and the result says so, one line per node in request order. Run with dryRun:true first to see every outcome without writing anything. Takes ONE authoredWith claim for the whole batch (the task you followed, or \"none\" with a reason), judged once before any node is read: a claim naming a task you do not list refuses the whole call, and so does a call with no claim where the deployment refuses unclaimed writes. A node whose role rule names an author task passes only when it names the claimed task, otherwise it is SKIPPED; a changed node no rule governs has its authorship stamp cleared to unknown (a seq-only change keeps it: seq is ordering, not authored content). A server fault on one node fails the call with an error instead of being reported as SKIPPED; the nodes handled before the fault stay written and the error does not list them, so run with dryRun:true first.",
+    "Apply ONE shared classification change to an explicit list of nodes in one call: set nodeType, REPLACE the tag set, set or clear objectType, set or clear seq (at least one), with one shared `reason` recorded as every changed node's revision label. Content, name, role and every other field are NOT accepted (an argument this tool does not declare is refused, never ignored): use hadron_update_node for those. At most 50 nodes; an empty list or the same reference twice is refused before anything is read. Every gate of hadron_update_node applies to each node; a node a gate refuses is reported SKIPPED with that gate's code and never fails the batch, and a node that is missing, deleted or not visible to you is UNAVAILABLE (one answer, no reason). NOT all-or-nothing: each node is its own transaction, so earlier nodes stay written if a later one is skipped, and the result says so, one line per node in request order. Run with dryRun:true first to see every outcome without writing anything. Takes ONE authoredWith claim for the whole batch (the task you followed, or \"none\" with a reason), judged once before any node is read: a claim naming a task you do not list refuses the whole call, and so does a call with no claim where the deployment refuses unclaimed writes. A node whose role rule names an author task passes only when it names the claimed task, otherwise it is SKIPPED; a changed node no rule governs has its authorship stamp cleared to unknown (a seq-only change keeps it: seq is ordering, not authored content). A server fault on one node fails the call with an error instead of being reported as SKIPPED; the nodes handled before the fault stay written and the error does not list them. A dry run cannot rule such a fault out.",
     SHAPE_HADRON_UPDATE_NODES,
     async ({ urns, nodeType, tags, objectType, seq, reason, dryRun, authoredWith }) => {
       const ctx: Context = {

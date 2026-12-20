@@ -1,7 +1,6 @@
 import { createDecipheriv } from 'crypto';
 import { existsSync, mkdirSync, writeFileSync, rmSync } from 'fs';
 import { join, dirname } from 'path';
-import { stringify } from 'yaml';
 import { GRAPHS_PATH } from '../../../../shared/config.js';
 import { pathUnderGraphsRoot, ProjectionPathError } from '../localFs/pathUnderGraphsRoot.js';
 import { db } from '../../../../shared/integrations/db/client.js';
@@ -17,7 +16,10 @@ import {
   nodeFilePath,
   orphanedLegacyPaths,
 } from './nodeFrontmatter.js';
-import { GIT_TWO_ROOT_PAGES, slugRootLoc, twoRootPagesMessage } from './rootPages.js';
+import {
+  GIT_ROOT_README_OWNED_BY_REPOSITORY, GIT_TWO_ROOT_PAGES, renderRootManifest, rootReadmeBelongsToRepository,
+  rootReadmeOwnedByRepositoryMessage, slugRootLoc, twoRootPagesMessage,
+} from './rootPages.js';
 import { removeLegacySidecar } from './legacySidecar.js';
 import { validateGitBranch } from '../../lib/gitRef.js';
 import { hasIncompleteMirrorMutation } from './mirrorFileMutation.js';
@@ -34,8 +36,8 @@ function memoryLocalPath(orgUrn: string, memoryUrn: string): string {
 export interface PushResult {
   nodeCount: number;
   error?: string;
-  /** Set for a typed refusal: an encrypted memory, whatever key the caller holds (R206), or two live root pages (#7067). */
-  errorCode?: typeof ENCRYPTED_GIT_SYNC_UNAVAILABLE | typeof GIT_TWO_ROOT_PAGES;
+  /** Set for a typed refusal: an encrypted memory, whatever key the caller holds (R206), two live root pages (#7067), or an API-made slug node beside the repository's own README.md (#7069). */
+  errorCode?: typeof ENCRYPTED_GIT_SYNC_UNAVAILABLE | typeof GIT_TWO_ROOT_PAGES | typeof GIT_ROOT_README_OWNED_BY_REPOSITORY;
 }
 
 const encryptedRefusal = (memoryId: string): PushResult => {
@@ -217,6 +219,14 @@ async function pushMemoryToGitUnderLock(
     if (legacyRoot && slugNode) {
       return { nodeCount: 0, error: twoRootPagesMessage(legacyRoot.id, slugNode), errorCode: GIT_TWO_ROOT_PAGES };
     }
+    // #7069: the repository's own root page wins the slug over a node made through the API (cor:int:010:01). Same whole-push
+    // refusal, same reason: a push that left the node out would read as a full one.
+    if (slugNode) {
+      const owned = await rootReadmeBelongsToRepository(db, localPath, memoryId, { ...memory, source: memory.source }, slugNode);
+      if (owned) {
+        return { nodeCount: 0, error: rootReadmeOwnedByRepositoryMessage(slugNode.id, owned.path), errorCode: GIT_ROOT_README_OWNED_BY_REPOSITORY };
+      }
+    }
 
     // 5. Write each node as a self-contained frontmatter markdown file. A node
     // — leaf or parent — is `<...loc>.md` (children live in the sibling
@@ -306,13 +316,7 @@ async function pushMemoryToGitUnderLock(
     if (!rootPageTombstoned && rootPageRemovedAt == null) {
       const rootPath = join(localPath, 'README.md');
       if (!existsSync(rootPath)) {
-        const rootFm = stringify({
-          urn: memory.urn,
-          name: memory.name,
-          description: memory.shortDescription ?? memory.description ?? '',
-          tags: memory.tags,
-        }, { lineWidth: 0 }).trim();
-        writeFileSync(rootPath, `---\n${rootFm}\n---\n\n# ${memory.name}\n\n${memory.description ?? ''}\n`, 'utf-8');
+        writeFileSync(rootPath, renderRootManifest(memory), 'utf-8');
       }
     }
 

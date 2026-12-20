@@ -56,6 +56,16 @@ export function signInCapabilities(): string[] {
 export const SIGN_IN_PROVIDER_LABELS: Record<SignInProvider, string> = { google: 'Google', apple: 'Apple', github: 'GitHub' };
 
 /**
+ * #7201 — the label of `id` for a "Continue with …" button. Throws for anything that is not a provider with a label
+ * (a login provider added without one, `email`, a prototype key), so a page never renders "Continue with undefined";
+ * this replaces an unchecked cast at the OAuth sign-in prompt (`oauth.ts`).
+ */
+export function signInProviderLabel(id: string): string {
+  if (!Object.hasOwn(SIGN_IN_PROVIDER_LABELS, id)) throw new Error(`sign-in provider "${id}" has no label`);
+  return SIGN_IN_PROVIDER_LABELS[id as SignInProvider];
+}
+
+/**
  * #7191 — the order in which a sign-in that names no provider picks one. GitHub first keeps the default every
  * deployment with GitHub had before (Logan's ruling on #7191).
  */
