@@ -15,8 +15,7 @@ import { safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { frameUntrustedMemoryContent } from './untrustedContent.js';
 import { truncateCodePoints } from './runner/tools/memorySearchTools.js';
 import { MAX_QUERY_CHARS } from '../../core/lib/retrieval/tsquery.js';
-import { SessionExpiredError } from '../../core/lib/nodeCrypto.js';
-import { isCiphertext } from '../../../shared/lib/crypto.js';
+import { hasSealedFields, SessionExpiredError } from '../../core/lib/nodeCrypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
 import { translateSessionExpired } from './channels.js';
 
@@ -181,8 +180,9 @@ export async function retrieveForTurn(
  * same state (`translateSessionExpired`), before anything of the turn is written.
  *
  * Blind N1 on #7373: the cache is read here after the search, so a key cached between the two would pass the check above
- * while the hit is still the stored envelope. A hit whose own fields are still ciphertext is refused the same way, whatever
- * the cache holds now: the retry finds the key and the search decrypts it.
+ * while the hit is still the stored envelope. A hit whose own fields are still the envelope under that key (the tag
+ * authenticates, so a plaintext lookalike is not one) is refused the same way: the retry finds the key and the search
+ * decrypts it.
  */
 async function refuseLockedEncryptedHits(db: Context['db'], nodes: HitNode[]): Promise<void> {
   if (nodes.length === 0) return;
@@ -191,18 +191,9 @@ async function refuseLockedEncryptedHits(db: Context['db'], nodes: HitNode[]): P
   );
   for (const node of nodes) {
     if (!encrypted.has(node.memoryId)) continue;
-    // Only an encrypted memory's hit is judged by its fields: a plaintext node may hold any text, a marker lookalike too.
-    if (!sessionKeyCache.getByMemoryId(node.memoryId) || stillEncrypted(node)) {
+    const key = sessionKeyCache.getByMemoryId(node.memoryId);
+    if (!key || hasSealedFields(node, key)) {
       translateSessionExpired(node.memoryId, () => { throw new SessionExpiredError(node.memoryId); });
     }
   }
-}
-
-/** A node still in the stored envelope: its content or abstract is a ciphertext marker, or its data is the `__enc` wrapper. */
-function stillEncrypted(node: HitNode): boolean {
-  if (isCiphertext(node.content) || isCiphertext(node.abstract)) return true;
-  const data = node.data;
-  if (data == null || typeof data !== 'object' || Array.isArray(data)) return false;
-  const keys = Object.keys(data);
-  return keys.length === 1 && keys[0] === '__enc' && typeof (data as { __enc?: unknown }).__enc === 'string';
 }
