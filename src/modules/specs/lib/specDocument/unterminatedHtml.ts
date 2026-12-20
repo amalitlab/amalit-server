@@ -2056,11 +2056,11 @@ function type7OpenerAbove(lines: string[], starts: number[], states: ReadonlyMap
 }
 
 /** #6585 — the lines of the one shape {@link htmlBlockBeforeFence} recognises. */
-const SHAPE_HEADING_OR_BREAK = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$)/;
-const SHAPE_FENCE = /^(`{3,}|~{3,})[ \t]*$/;
-const SHAPE_BLOCK6 = new RegExp(`^ {0,3}<\\/?(?:${BLOCK6})(?:[ \\t]|>|\\/>|$)`, 'i');
-const SHAPE_MARKER = /^(?:[-*+]|\d{1,9}[.)])[ \t]+[\p{L}\p{N}][^`~<]*$/u;
-const SHAPE_TEXT = /^[\p{L}\p{N}][^`~<]*$/u;
+const SHAPE_FINISHED_HEADING_OR_BREAK = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$)/;
+const SHAPE_BARE_FENCE = /^(`{3,}|~{3,})[ \t]*$/;
+const SHAPE_TYPE6_OPENER = new RegExp(`^ {0,3}<\\/?(?:${BLOCK6})(?:[ \\t]|>|\\/>|$)`, 'i');
+const SHAPE_BLOCK_MARKER_LINE = /^(?:[-*+]|\d{1,9}[.)])[ \t]+[\p{L}\p{N}][^`~<]*$/u;
+const SHAPE_BLOCK_TEXT_LINE = /^[\p{L}\p{N}][^`~<]*$/u;
 
 /**
  * #6585 (cor:spc:030:02 (b)) — whether lines `0..i-1` are exactly: completed blocks (blank lines, headings, thematic breaks, closed bare
@@ -2068,29 +2068,37 @@ const SHAPE_TEXT = /^[\p{L}\p{N}][^`~<]*$/u;
  * then a blank line. The markers are lines of the block, not list items, so the fence after the blank is at the top
  * level. Deliberately narrow: #6427's backward walk judges every other text as before (a paragraph, a quote, an indented or fenced line keeps
  * the old answer, since a reader may hold a list item there). Returns the block's type, or 0.
+ *
+ * #6940 — what is intentionally NOT handled here keeps `main`'s earlier handling (this shape does not look at the anchor, so the comment does
+ * not say those bodies keep it): a block line that is `<p>`, a quote (`> x`), emphasis (`*em*`) or an entity (`&amp;`), since marker and text
+ * lines hold letters and digits only (no backtick, tilde or `<`); an opener indented four or more spaces (an indented code block); a block
+ * after a list item or a quote; and a fence with an info string BEFORE the block, because only a bare fence counts as a completed block (the
+ * old walk then decides, and three readers lose the anchor after it today: a known limit, pinned in htmlBlockShapes6585.test.ts). Inside the
+ * shape: several blank lines, a tab or an info string on the LAST fence, and CRLF line ends. Two guards have their own pins: no blank line
+ * before the fence (`k >= i`: the fence is then inside the block) and a type 7 indent of at most three spaces.
  */
 function htmlBlockBeforeFence(lines: string[], i: number): 0 | 6 | 7 {
   const at = (k: number): string => lines[k]!.replace(/\r$/, '');
   let k = 0;
   for (; k < i; k += 1) {
     const l = at(k);
-    if (l.trim() === '' || SHAPE_HEADING_OR_BREAK.test(l)) continue;
-    const open = SHAPE_FENCE.exec(l);
+    if (l.trim() === '' || SHAPE_FINISHED_HEADING_OR_BREAK.test(l)) continue;
+    const open = SHAPE_BARE_FENCE.exec(l);
     if (!open) break;
     let c = k + 1;
     const run = open[1]!;
-    while (c < i && !(SHAPE_FENCE.exec(at(c))?.[1]?.startsWith(run))) c += 1;
+    while (c < i && !(SHAPE_BARE_FENCE.exec(at(c))?.[1]?.startsWith(run))) c += 1;
     if (c >= i) return 0;
     k = c;
   }
   if (k >= i) return 0;
   const opener = at(k);
-  const type = SHAPE_BLOCK6.test(opener) ? 6 : /^ {0,3}</.test(opener) && isType7Line(opener.replace(/^ {1,3}/, '')) ? 7 : 0;
+  const type = SHAPE_TYPE6_OPENER.test(opener) ? 6 : /^ {0,3}</.test(opener) && isType7Line(opener.replace(/^ {1,3}/, '')) ? 7 : 0;
   if (type === 0) return 0;
   for (k += 1; k < i && at(k).trim() !== ''; k += 1) {
-    if (!SHAPE_MARKER.test(at(k)) && !SHAPE_TEXT.test(at(k))) return 0;
+    if (!SHAPE_BLOCK_MARKER_LINE.test(at(k)) && !SHAPE_BLOCK_TEXT_LINE.test(at(k))) return 0;
   }
-  if (k >= i) return 0; // no blank: the fence is inside the block (#6024's pin)
+  if (k >= i) return 0; // no blank: the fence is inside the block (#6024's pin for a heading line, #6940's for plain lines after a closed fence)
   for (; k < i; k += 1) if (at(k).trim() !== '') return 0;
   return type;
 }
