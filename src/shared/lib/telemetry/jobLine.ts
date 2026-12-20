@@ -121,7 +121,8 @@ export function logDetail(): LogDetail {
 
 /**
  * Whether the database client writes a `db.op` line per operation. Never throws: a process that did not boot the server
- * (a script) and carries a malformed value logs no detail rather than failing its statements.
+ * (a script) and carries a malformed value logs no detail rather than failing its statements, and says so in one
+ * `log.detail_invalid` warning, without the value (#7304).
  */
 export function statementLinesOn(): boolean {
   if (detail !== null) return detail === 'statements';
@@ -130,6 +131,11 @@ export function statementLinesOn(): boolean {
     return logDetail() === 'statements';
   } catch {
     detailUnreadable = true;
+    try {
+      log.warn({ event: 'log.detail_invalid' }, 'HADRON_LOG_DETAIL must be unset, "off" or "statements"; writing no db.op lines');
+    } catch {
+      // A failing logger loses the warning only.
+    }
     return false;
   }
 }
