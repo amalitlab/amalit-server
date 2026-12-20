@@ -1,0 +1,89 @@
+/**
+ * #7474 (follow-up of #7289): the raw-text starts behind a bare `<!` and a blank line that #7467 left: a type 6 name right before the start
+ * (`<div<style>`), a CRLF blank line, and an unterminated type 1 start at the line head (`<style x<title>`). The start is escaped at the body's
+ * end (cor:spc:030:02 (b)) and the other bodies stay byte for byte: a fence opener and a link reference definition are left as written, and a
+ * body stored with CRLF line ends keeps them everywhere but at the escape.
+ */
+import { describe, expect, it } from 'vitest';
+import { neutraliseBodyEnd } from './unterminatedHtml.js';
+import { losers } from '../../test/specDocumentDifferential.js';
+
+const ALL = ['commonmark.js', 'markdown-it', 'marked'];
+
+describe('#7474 the filed shapes: every reader loses the anchor on main and keeps it now', () => {
+  it.each([
+    // 1. A type 6 name right before the start: the line is a paragraph, `<style>` is inline.
+    ['<!\n\n<div<style>', '<!\n\n<div&lt;style>'],
+    ['<!\n\n<p<style>', '<!\n\n<p&lt;style>'],
+    ['<!\n\n<pre<style>', '<!\n\n<pre&lt;style>'],
+    // 2. A CRLF blank line.
+    ['<!\r\n\r\n#<a<style>', '<!\r\n\r\n#<a&lt;style>'],
+    ['<!\r\n \r\n#<a<style>', '<!\r\n \r\n#<a&lt;style>'],
+    // 3. An unterminated type 1 start at the line head, with a `<` in its attributes: no inline tag, but a block.
+    ['<!\n\n<style x<title>', '<!\n\n&lt;style x&lt;title>'],
+    ['<!\n\n<style x<style>', '<!\n\n&lt;style x&lt;style>'],
+    ['<!\n\n   <style x<a>', '<!\n\n   &lt;style x<a>'],
+  ])('%j', (body, written) => {
+    expect(losers(body)).toEqual(ALL);
+    const out = neutraliseBodyEnd(body);
+    expect(out).toBe(written);
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out)).toBe(out);
+  });
+});
+
+describe('#7474 a body with CRLF line ends keeps them: only the start is escaped', () => {
+  it('the escape is the only change, and the CRLF body reads as its LF form does', () => {
+    const body = 'one\r\n\r\ntwo\r\n\r\n<!\r\n\r\n#<a<style>';
+    const out = neutraliseBodyEnd(body);
+    expect(out).toBe('one\r\n\r\ntwo\r\n\r\n<!\r\n\r\n#<a&lt;style>');
+    expect(out.replace('&lt;', '<')).toBe(body);
+    expect(losers(out)).toEqual([]);
+  });
+
+  it('a bare CR still leaves the start unescaped, as on main (#6022)', () => {
+    const body = '<!\r\r#<a<style>';
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+});
+
+describe('#7474 where the anchor already holds, or an escape would move nothing: the body stays as written', () => {
+  it.each([
+    // A link reference definition (CommonMark 4.7): the start is the destination, or part of it. Every reader keeps the anchor.
+    '<!\n\n[a]: <style>',
+    '<!\n\n[a]:<style>',
+    '<!\n\n [a]: <style>',
+    '<!\n\n[a]: x<style>',
+    '<!\n\n[a]: <style x>',
+    '<!\n\n[a]: <style> "t"',
+    // A fence opener: the start is in the info string and so no markup. The readers lose the anchor to the fence itself, which is #5288's.
+    '<!\n\n```<a<style>',
+    '<!\n\n~~~<a<style>',
+    '<!\n\n   ``` x<a<style>',
+  ])('stays as written: %j', (body) => {
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+
+  it('a line that is no definition keeps its escape: the start is live in every reader', () => {
+    for (const [body, written] of [
+      ['<!\n\n[a]: <style>x', '<!\n\n[a]: &lt;style>x'],
+      ['<!\n\n[a]: /u <style>', '<!\n\n[a]: /u &lt;style>'],
+    ] as const) {
+      expect(losers(body)).toEqual(ALL);
+      expect(neutraliseBodyEnd(body)).toBe(written);
+      expect(losers(written)).toEqual([]);
+    }
+  });
+});
+
+describe('#7474 a type 6 name followed by `/>` opens a block: the start is raw in it', () => {
+  // `opensHtmlBlock` takes `<div/>` for a type 6 opener (CommonMark 4.6); a block head behind a list marker or an indent counts too (#7467 BLIND delta, P3).
+  it.each([
+    ['<!\n\n<div/><style>', '<!\n\n<div/>&lt;style>'],
+    ['<!\n\n * <div/><style>', '<!\n\n * <div/>&lt;style>'],
+    ['<!\n\n  <p/><style>', '<!\n\n  <p/>&lt;style>'],
+  ])('%j', (body, written) => {
+    expect(neutraliseBodyEnd(body)).toBe(written);
+    expect(losers(written)).toEqual([]);
+  });
+});
