@@ -1096,7 +1096,19 @@ export const hostOperationFieldResolvers = {
 export async function appKeyHostUses(key: { id: string; appId: string }, a: { first?: number | null }, ctx: Context) {
   const scope = await hostUsesScope(key, ctx);
   const first = Math.min(Math.max(a.first ?? 20, 1), PAGE_MAX);
-  return ctx.db.hostKeyUse.findMany({ ...scope, take: first });
+  return (await ctx.db.hostKeyUse.findMany({ ...scope, take: first })).map(withActions);
+}
+
+/**
+ * #6234: a row with no lists (written before #6234, or outside a GraphQL request) reads as its one action and its one
+ * operation, so `HostKeyUse.actions` is never empty and `operationIds` holds `operationId` when there is one.
+ */
+function withActions<R extends { action: string; actions: string[] | null; operationId: string | null; operationIds: string[] | null }>(row: R): R & { actions: string[]; operationIds: string[] } {
+  return {
+    ...row,
+    actions: row.actions && row.actions.length > 0 ? row.actions : [row.action],
+    operationIds: row.operationIds && row.operationIds.length > 0 ? row.operationIds : row.operationId ? [row.operationId] : [],
+  };
 }
 
 /**
@@ -1130,5 +1142,5 @@ export async function appKeyHostUsesPage(key: { id: string; appId: string }, arg
     ctx.db.hostKeyUse.count({ where: scope.where }),
     ctx.db.hostKeyUse.findMany({ ...scope, take, skip }),
   ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
-  return pageEnvelope(items, total, skip);
+  return pageEnvelope(items.map(withActions), total, skip);
 }
