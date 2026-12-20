@@ -20,8 +20,8 @@ if [ -z "$id" ]; then
   exit 0
 fi
 
-# Each call: TERM at its deadline, KILL a few seconds later. Worst case 15+5 + 30+5 + 30+5 + 15+5 = 110 s, under the
-# step's 3 min. The overrides exist for serviceTeardown7462.test.mjs only.
+# Each call: TERM at its deadline, KILL a few seconds later. Worst case 15+5 + 30+5 + 30+5 + 15+5 + 15+5 = 130 s,
+# under the step's 3 min. The overrides exist for serviceTeardown7462.test.mjs only.
 stop_s="${STOP_SERVICE_STOP_DEADLINE_S:-30}"
 call_s="${STOP_SERVICE_CALL_DEADLINE_S:-15}"
 print_s="${STOP_SERVICE_PRINT_DEADLINE_S:-30}"
@@ -32,21 +32,31 @@ bounded() { timeout -k "$kill_s" "$@"; }
 # driver's; another driver gives none, and the runner then prints whatever that driver keeps.
 log=$(bounded "$call_s" docker inspect --format '{{.LogPath}}' "$id" 2>/dev/null) || log=""
 
-# Emptying the log removes the runner's full copy. A green job needs none. Any other job (failed, cancelled, timed
-# out, where the #6792 evidence step may not have run) keeps a bounded copy here first: the last 2000 lines, each cut
-# at 4 kB, so it cannot stall the way the runner's print did.
-if [ "$status" != success ]; then
-  echo "::group::Service container log, last 2000 lines, each cut at 4 kB (job status: $status)"
-  bounded "$print_s" bash -c 'docker logs --timestamps "$1" 2>&1 | cut -c1-4096 | tail -n 2000' _ "$id"
-  echo "::endgroup::"
-fi
-
 # The postgres image's stop signal is SIGINT (fast shutdown: open sessions are disconnected, not waited for).
 # After the 5 s grace docker sends SIGKILL; the cluster is throwaway, so nothing is lost.
 if bounded "$stop_s" docker stop --time 5 "$id" >/dev/null; then
   echo "stop-service-container: stopped $id"
 else
   echo "::warning::stop-service-container: docker stop did not finish (exit $?); continuing"
+fi
+
+# Emptying the log removes the runner's full copy. A green job needs none. Any other job (failed, cancelled, timed
+# out, where the #6792 evidence step may not have run) keeps a bounded copy here first, taken after the stop so the
+# shutdown's own lines are in it: the last 2000 lines, each cut at 4 kB, streamed as docker reads them. If docker
+# cannot give it in time, the last 4 MB of the log file itself, read without the daemon.
+if [ "$status" != success ]; then
+  echo "::group::Service container log, last 2000 lines, each cut at 4 kB (job status: $status)"
+  bounded "$print_s" bash -c 'set -o pipefail; docker logs --timestamps --tail 2000 "$1" 2>&1 | cut -c1-4096' _ "$id"
+  copied=$?
+  echo "::endgroup::"
+  if [ "$copied" -ne 0 ]; then
+    echo "::warning::stop-service-container: docker logs did not give the copy (exit $copied); reading the log file"
+    echo "::group::Service container log file, last 4 MB, each line cut at 4 kB"
+    if [ -z "$log" ] || ! bounded "$call_s" bash -c 'set -o pipefail; sudo -n tail -c 4194304 "$1" | cut -c1-4096' _ "$log"; then
+      echo "::warning::stop-service-container: no copy of the service log could be kept (path '${log}')"
+    fi
+    echo "::endgroup::"
+  fi
 fi
 
 if [ -n "$log" ] && bounded "$call_s" sudo -n truncate -s 0 "$log"; then

@@ -13,7 +13,8 @@
 //      continue-on-error, with a cap well under the 10 min of acceptance (a); it comes after the suite and the
 //      #6792/#4377 evidence steps, whose conditions are unchanged (acceptance (b));
 //   4. the script reads the log path first, stops the container with a short grace, empties its json-file log and
-//      exits 0; on a job that is not green it first prints a bounded copy of the log, which would otherwise be lost;
+//      exits 0; on a job that is not green, after the stop and before the empty, it prints a bounded copy of the log,
+//      which would otherwise be lost, from the daemon or, if that fails, from the log file;
 //   5. the script ends within its own deadlines when docker hangs, and still exits 0, so it never fails the job; a
 //      failed stop still empties the log, and a failed empty is a warning, never a failure;
 //   6. the check names are unchanged (acceptance (c)): the job ids and the `test` aggregator's inputs.
@@ -106,7 +107,7 @@ const sh = (sb, args, env) => run(sb, args, env);
 const quick = { STOP_SERVICE_STOP_DEADLINE_S: '1', STOP_SERVICE_CALL_DEADLINE_S: '1', STOP_SERVICE_PRINT_DEADLINE_S: '1', STOP_SERVICE_KILL_AFTER_S: '1' };
 const INSPECT = 'docker inspect --format {{.LogPath}} abc123';
 const STOP = 'docker stop --time 5 abc123';
-const LOGS = 'docker logs --timestamps abc123';
+const LOGS = 'docker logs --timestamps --tail 2000 abc123';
 
 test('4. a green job: the script reads the log path, stops the container with a 5 s grace, empties its log, exits 0', () => {
   const sb = sandbox('case "$1" in inspect) echo "$LOG" ;; logs) echo should-not-print ;; *) : ;; esac');
@@ -124,21 +125,43 @@ test('4. a green job: the script reads the log path, stops the container with a 
   }
 });
 
-test.each(['failure', 'cancelled', ''])('4b. job status %j: a bounded copy of the log is printed before it is emptied', (status) => {
-  // 2500 lines, one of them 10 kB: the copy keeps the last 2000, each cut at 4096 bytes.
+test.each(['failure', 'cancelled', ''])('4b. job status %j: a bounded copy of the log is printed after the stop, before the empty', (status) => {
+  // The daemon gives the last 2000 lines (--tail 2000); one of them is 10 kB and comes out cut at 4096 bytes.
   const sb = sandbox(`case "$1" in
     inspect) echo "$LOG" ;;
-    logs) for i in $(seq 1 2499); do echo "line-$i"; done; printf 'z%.0s' $(seq 1 10240); echo ;;
+    logs) for i in $(seq 1 1999); do echo "line-$i"; done; printf 'z%.0s' $(seq 1 10240); echo ;;
     *) : ;;
   esac`);
   try {
     const r = sh(sb, ['abc123', status]);
     expect(r.status, r.stderr).toBe(0);
-    expect(r.calls).toEqual([INSPECT, LOGS, STOP, `sudo -n truncate -s 0 ${sb.log}`]);
+    expect(r.calls).toEqual([INSPECT, STOP, LOGS, `sudo -n truncate -s 0 ${sb.log}`]);
     const body = r.stdout.split('::group::')[1].split('::endgroup::')[0].split('\n').slice(1, -1);
     expect(body).toHaveLength(2000);
-    expect(body[0]).toBe('line-501');
+    expect(body[0]).toBe('line-1');
     expect(body[1999]).toBe('z'.repeat(4096));
+    expect(r.stdout).not.toContain('::warning::');
+    expect(readFileSync(sb.log, 'utf8')).toBe('');
+  } finally {
+    rmSync(sb.dir, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  ['hangs', 'exec sleep 600'],
+  ['fails', 'echo daemon-error; exit 1'],
+])('4c. docker logs %s: a warning, then the last 4 MB of the log file is the copy, then the empty', (_what, logsBody) => {
+  const sb = sandbox(`case "$1" in inspect) echo "$LOG" ;; logs) ${logsBody} ;; *) : ;; esac`);
+  try {
+    const r = sh(sb, ['abc123', 'failure'], quick);
+    expect(r.error, 'the script did not finish in time').toBeUndefined();
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.calls).toEqual([INSPECT, STOP, LOGS, `sudo -n tail -c 4194304 ${sb.log}`, `sudo -n truncate -s 0 ${sb.log}`]);
+    expect(r.stdout).toContain('::warning::stop-service-container: docker logs did not give the copy');
+    // The file holds one 64 kB line: the copy is that line cut at 4096 bytes.
+    const fileCopy = r.stdout.split('::group::Service container log file')[1].split('::endgroup::')[0].split('\n').slice(1, -1);
+    expect(fileCopy).toEqual(['x'.repeat(4096)]);
+    expect(r.stdout).not.toContain('no copy of the service log could be kept');
     expect(readFileSync(sb.log, 'utf8')).toBe('');
   } finally {
     rmSync(sb.dir, { recursive: true, force: true });
@@ -152,9 +175,11 @@ test('5. a hung docker cannot hold the step: each call ends at its deadline and 
     const r = sh(sb, ['abc123', 'cancelled'], quick);
     expect(r.error, 'the script did not finish in time').toBeUndefined();
     expect(r.status, r.stderr).toBe(0);
-    // Three bounded docker calls (inspect, logs, stop), about 1 s each; the log path is then unknown, so no truncate.
+    // Three bounded docker calls (inspect, stop, logs), about 1 s each; the log path is then unknown, so there is
+    // no file copy and no truncate, and both are warnings.
     expect(r.ms).toBeLessThan(12_000);
-    expect(r.calls).toEqual([INSPECT, LOGS, STOP]);
+    expect(r.calls).toEqual([INSPECT, STOP, LOGS]);
+    expect(r.stdout).toContain("::warning::stop-service-container: no copy of the service log could be kept (path '')");
     expect(r.stdout).toContain('::warning::stop-service-container: docker stop did not finish');
     expect(r.stdout).toContain("::warning::stop-service-container: did not empty its log (path '')");
     expect(readFileSync(sb.log, 'utf8')).toHaveLength(64 * 1024);

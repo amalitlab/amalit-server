@@ -323,9 +323,9 @@ jobs:
       # #7462: the bound on the runner's own teardown. Its "Stop containers" post step prints the service container's
       # whole log, then removes the container, with no time limit; a hung print or stop held the required check for
       # 40+ minutes, and the job's timeout-minutes did not end it. This step is LAST, so the suite, the #6792 evidence
-      # and the #4377 log above have all read the cluster first. On any job that is not green (failed, cancelled, timed
-      # out) it first prints a bounded copy of the log, which would otherwise be lost. It stops the cluster (5 s grace,
-      # then SIGKILL) and empties the container's log, so the runner's print and remove have nothing left to wait on.
+      # and the #4377 log above have all read the cluster first. It stops the cluster (5 s grace, then SIGKILL); on any
+      # job that is not green (failed, cancelled, timed out) it then prints a bounded copy of the log, which would
+      # otherwise be lost; and it empties the container's log, so the runner's print and remove have nothing to wait on.
       # It only cleans up: continue-on-error and its own caps keep the job's result the suite's, and a failure here
       # leaves the runner's teardown as it was before #7462.
       - name: Stop the test cluster before the runner's teardown (#7462)
@@ -548,9 +548,9 @@ jobs:
       # #7462: the bound on the runner's own teardown. Its "Stop containers" post step prints the service container's
       # whole log, then removes the container, with no time limit; a hung print or stop held the required check for
       # 40+ minutes, and the job's timeout-minutes did not end it. This step is LAST, so the suite, the #6792 evidence
-      # and the #4377 log above have all read the cluster first. On any job that is not green (failed, cancelled, timed
-      # out) it first prints a bounded copy of the log, which would otherwise be lost. It stops the cluster (5 s grace,
-      # then SIGKILL) and empties the container's log, so the runner's print and remove have nothing left to wait on.
+      # and the #4377 log above have all read the cluster first. It stops the cluster (5 s grace, then SIGKILL); on any
+      # job that is not green (failed, cancelled, timed out) it then prints a bounded copy of the log, which would
+      # otherwise be lost; and it empties the container's log, so the runner's print and remove have nothing to wait on.
       # It only cleans up: continue-on-error and its own caps keep the job's result the suite's, and a failure here
       # leaves the runner's teardown as it was before #7462.
       - name: Stop the test cluster before the runner's teardown (#7462)
