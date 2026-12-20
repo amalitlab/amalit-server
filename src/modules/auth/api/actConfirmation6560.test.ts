@@ -526,7 +526,7 @@ describe('#7240 (UX AT0.14313.1.12 F7, F8) what the page is told before the appr
     const id = await staged(orgMutations.addOrgMember(undefined, { orgRef: orgId, userRef: ben, role: 'OWNER' }, me()));
     const { OWNER_NOTE } = await ceremony();
     expect((await proved(id)).summary).toMatchObject({ note: OWNER_NOTE });
-    expect(OWNER_NOTE).toBe('An OWNER can make others owners and can demote or remove any owner. Only owners and platform admins can do that; an organization admin cannot.');
+    expect(OWNER_NOTE).toBe('An OWNER can give the owner role, and demote or remove an owner, as long as one owner remains. Only owners and platform admins can do that; an organization admin cannot.');
     const invite = await staged(orgMutations.createUserInvitation(undefined, { orgRef: orgId, memberRole: 'OWNER', email: 'x@q6560.test' }, me()));
     expect((await proved(invite)).summary).toMatchObject({ note: OWNER_NOTE });
   });
@@ -537,7 +537,8 @@ describe('#7240 (UX AT0.14313.1.12 F7, F8) what the page is told before the appr
     const p = await proved(id);
     expect(p.summary).toMatchObject({ note: 'You will be signed out everywhere, and your API keys will stop working.' });
     expect(p.summary.done).toMatch(/^Your account \(@holger-.*\) was deleted\. You are signed out everywhere\.$/);
-    expect(JSON.stringify(p.summary)).not.toMatch(/eras|data/i);
+    // the page's own lines only: the random handle in `done` can spell "data" or "eras" by chance
+    expect([p.summary.change, p.summary.done, p.summary.note].join('\n')).not.toMatch(/eras|data/i);
   });
 
   it('an API key mint carries no note', async () => {
