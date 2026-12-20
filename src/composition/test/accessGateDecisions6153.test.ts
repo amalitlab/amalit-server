@@ -91,7 +91,7 @@ import {
   buildTable, byCode, callers, cellKey, COLUMNS, diff, gctx, ids, memories, parse, render, seedWorld, users, type Column, type Row,
   type Table,
 } from './accessGateWorld6153.js';
-import { accessibleMemoryIdsAmong, memoryAccessFilter } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { accessibleMemoryIdsAmong, getAccessibleMemoryIds, memoryAccessFilter } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { coreNeeds } from '../../modules/core/needs.js';
 
 const GOLDEN_PATH = fileURLToPath(new URL('./accessGateDecisions6153.golden.txt', import.meta.url));
@@ -316,6 +316,16 @@ describe('#6153 the memory access gate, every decision pinned', () => {
       expect(await accessibleMemoryIdsAmong(gctx(auth), []), name).toEqual(new Set());
     }
   }, 120_000);
+
+  // Without this, a fold left unnarrowed would hand a point read the caller's whole App reach, and every cell stays green.
+  it('#7109: the point form answers the asked id or nothing', async () => {
+    for (const [name, auth] of Object.entries(callers)) {
+      for (const { id } of Object.values(memories)) {
+        const got = await getAccessibleMemoryIds(gctx(auth), id);
+        expect(got.filter((other) => other !== id), name).toEqual([]);
+      }
+    }
+  }, 600_000);
 
   it('#7109: a rule narrowed to some ids answers its full answer restricted to them', async () => {
     const rules = coreNeeds.use('memoryAccessRules')();
