@@ -618,3 +618,34 @@ describe('#3951 blind P2 7: a revived item starts unmarked unless the attach mar
     expect(await markOf(kb.id)).toBe(true);
   });
 });
+
+describe('#3951 blind P3 10: the query is bounded as node search bounds it, in UTF-16 units', () => {
+  it('a long message of astral characters is cut to what node search accepts and the turn applies', async () => {
+    fakeTurn();
+    const chatId = await startChat(alice.id);
+    const out = await turn(alice.id, chatId, '🦘'.repeat(600), 'k-a0');
+    expect(out.state).toBe('APPLIED');
+    expect(searchCount).toBe(1);
+    expect(lastSearchArgs.query.length).toBeLessThanOrEqual(512);
+    expect(lastSearchArgs.query).toBe('🦘'.repeat(256));
+  });
+
+  it('a cut never splits a surrogate pair', async () => {
+    fakeTurn();
+    const chatId = await startChat(alice.id);
+    await turn(alice.id, chatId, `a${'🦘'.repeat(600)}`, 'k-a1');
+    expect(lastSearchArgs.query).toBe(`a${'🦘'.repeat(255)}`);
+  });
+
+  it('an explicit retrievalQuery over 512 UTF-16 units is refused before anything is written, as node search would refuse it', async () => {
+    fakeTurn();
+    const chatId = await startChat(alice.id);
+    const before = await db.node.count({ where: { deletedAt: null } });
+    const r = await refusal(() => turn(alice.id, chatId, 'hi', 'k-a2', '🦘'.repeat(300)));
+    expect(r?.code).toBe('BAD_USER_INPUT');
+    expect(await db.node.count({ where: { deletedAt: null } })).toBe(before);
+    expect(turnCalls).toHaveLength(0);
+    // 256 astral characters are exactly 512 units: accepted.
+    expect((await turn(alice.id, chatId, 'hi', 'k-a3', '🦘'.repeat(256))).state).toBe('APPLIED');
+  });
+});
