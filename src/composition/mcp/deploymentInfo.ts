@@ -147,7 +147,7 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // `teamAttentionSwitchoverPreview` and the `confirmTeamAttentionSwitchover`
 // mutation are gone, and with them the `hadron_team_attention*` MCP tools
 // (already wire-disabled by #3082). A router still polling must move to the
-// wake path (`dueWakes` / the CLI's `hadron team wakes`); the explicit
+// wake path (`dueWakes` / the CLI's `amalit team wakes`); the explicit
 // `markOwnTeamChatRead` mark and every wake/mark/resume rule it shared a module
 // with are unchanged.
 //
@@ -644,6 +644,10 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // an ask for instructions (`isRunnable: true`, or a role in an instruction family: every type but chat-message), the memory-class SYSTEM default, access, deleted rows and
 // comments. `findObjects` applies no node-type default (it is scoped by `objectType`), so it now also returns `system` and `chat-message` objects. The task matcher names no
 // node type. No migration.
+// 0.109.0 — BEHAVIOR CHANGE (GraphQL) (#7258, cor:dmo:060:08): `updateMemoryShareRole` takes `role` optionally. Left out (or null), the stored
+// role is kept, as a left-out `endsAt` keeps the end time, so an end-time-only change cannot overwrite a role another write set in between. A call
+// with neither `role` nor `endsAt` is refused BAD_USER_INPUT and nothing is written (`endsAt: null` counts as given). Authorization and the
+// not-found answer are unchanged. Required to optional argument, so not a breaking SDL change. No migration.
 // 0.111.0 — ADDITIVE (GraphQL) (#7322, cor:api:120:02): `sessionsPage` and `usageEventsPage` take `sort`, with the enums, rules and
 // field sets of `sessions` and `usageEvents` (#603). Left out, null or empty keeps newest first; `total`, `hasMore`, the filters and
 // the read gates are unchanged. No migration, no MCP change.

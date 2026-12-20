@@ -303,7 +303,7 @@ describe('#6360 TASK_USED_ENFORCEMENT for a worker session naming nothing', () =
     expect(r.extensions.warnings).toEqual([{
       path: 'createNode',
       code: MISSING,
-      text: 'This write names no role task. Pass the task you followed, or none with a reason; find one with `hadron agent tasks list <agent> --phrase "<what you see>"`',
+      text: 'This write names no role task. Pass the task you followed, or none with a reason; find one with `amalit agent tasks list <agent> --phrase "<what you see>"`',
       register: { state: 'unmapped' },
     }]);
   });

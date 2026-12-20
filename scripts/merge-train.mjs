@@ -16,7 +16,7 @@
  * A live `build` reads each PR's readiness again (`list` for that PR) and drops a PR that is not ELIGIBLE as NOT_READY,
  * naming every HELD code and its detail (#6651). A PR whose only code is MERGEABILITY_UNKNOWN is read again first, at
  * most `MERGEABILITY_REREADS` (3) times, `MERGEABILITY_REREAD_WAIT_MS` (5 s) apart; every other code drops at once. A
- * head that moved during that wait drops the PR as HEAD_MOVED.
+ * head that moved, on the first read or during that wait, drops the PR as HEAD_MOVED (#7215).
  *
  * The test default is 12 workers for the merge-train operator's explicitly authorized train only. Other full suites
  * on orca1 use `--workers 4 --test-slot`; the operator must confirm its current host-load grant before running 12.
@@ -1172,10 +1172,13 @@ export function build(run, { repo = DEFAULT_REPO, repoDir = process.cwd(), tmpdi
         rereads += 1;
         r = read();
       }
-      const after = rereads ? ` (after ${rereads} re-read${rereads === 1 ? '' : 's'} of mergeability, ${MERGEABILITY_REREAD_WAIT_MS / 1000} s apart)` : '';
+      // #7215: a re-read happens only when the first read was a sole MERGEABILITY_UNKNOWN, so the suffix says that, not
+      // that the last hold was about mergeability.
+      const after = rereads ? ` (after ${rereads} re-read${rereads === 1 ? '' : 's'}, first read ${HELD.MERGEABILITY_UNKNOWN}, ${MERGEABILITY_REREAD_WAIT_MS / 1000} s apart)` : '';
       if (r.error) { drop(n, DROP.NOT_READY, `readiness unavailable: ${r.error.message}${after}`); continue; }
       const ready = r.row;
-      if (rereads && ready?.head !== fetched) { drop(n, DROP.HEAD_MOVED, `GitHub reports head ${short(ready?.head)} after the wait, pull/${n}/head fetched ${short(fetched)}${after}`); continue; }
+      // #7215: the head is compared before the hold is judged, on the first read too: a PR whose head moved is HEAD_MOVED.
+      if (ready?.head ? ready.head !== fetched : rereads > 0) { drop(n, DROP.HEAD_MOVED, `GitHub reports head ${short(ready?.head)}${rereads ? ' after the wait' : ''}, pull/${n}/head fetched ${short(fetched)}${after}`); continue; }
       if (ready?.status !== 'ELIGIBLE') { drop(n, DROP.NOT_READY, `${describeHolds(ready)}${after}`); continue; }
       if (ready.head !== fetched) { drop(n, DROP.HEAD_MOVED, 'readiness was checked at a different head'); continue; }
     }

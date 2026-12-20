@@ -5,7 +5,7 @@ describe('extractMentions — Markdown code (#1423)', () => {
   it.each([
     ['single-backtick code span', 'field stays `@deprecated` in SDL, cc @ada', ['ada']],
     ['longer delimiter with an inner backtick', 'use ``@Injectable(`x`)`` decorator, @ella', ['ella']],
-    ['quoted command', 'the CLI example `hadron team chat post "@chip ping"` is wrong; @gil please fix', ['gil']],
+    ['quoted command', 'the CLI example `amalit team chat post "@chip ping"` is wrong; @gil please fix', ['gil']],
     ['unclosed backtick remains ordinary text', 'an unmatched ` then @ada', ['ada']],
     ['escaped backtick remains ordinary text', 'literal \\` then @ada', ['ada']],
     ['escaped opener before a real span', '\\` @iris `@chip`', ['iris']],

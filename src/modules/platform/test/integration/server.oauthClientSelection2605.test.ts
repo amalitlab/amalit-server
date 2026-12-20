@@ -212,7 +212,7 @@ describe('#2605 — the per-user fallback, OAuth callers only', () => {
   });
 
   it('a key MINTED BY an OAuth-issued key carries no OAuth client: not persisted, and neither reads nor feeds the per-user record', async () => {
-    // `hadron auth token create` from an OAuth login: the minted key inherits issuedVia, but it goes into some other
+    // `amalit auth token create` from an OAuth login: the minted key inherits issuedVia, but it goes into some other
     // client's config (an agent's), and agents on API keys must not follow one record (ruling 7).
     const login = await mintUserApiKey(db, { userId: userA.id, label: 'login', createdBy: userA.id, issuedVia: 'oauth:dcr_cli' });
     const derived = (await mintUserApiKey(db, {
