@@ -15,6 +15,9 @@ import { safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { frameUntrustedMemoryContent } from './untrustedContent.js';
 import { truncateCodePoints } from './runner/tools/memorySearchTools.js';
 import { MAX_QUERY_CHARS } from '../../core/lib/retrieval/tsquery.js';
+import { SessionExpiredError } from '../../core/lib/nodeCrypto.js';
+import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
+import { translateSessionExpired } from './channels.js';
 
 /**
  * The retrieval limits (Tunable server limits, cor:cht:020:01 "Limits cut, never refuse"). Results past a limit are
@@ -82,6 +85,7 @@ function truncateUtf16(text: string, max: number): string {
 }
 
 interface HitNode {
+  memoryId: string;
   loc: string;
   name: string;
   content: string | null;
@@ -121,9 +125,12 @@ export async function retrieveForTurn(
     declareUnindexedScope: true,
   }, ctx);
 
+  const hits = found.hits.slice(0, CHAT_RETRIEVAL_LIMITS.hits) as unknown as Array<{ node: HitNode }>;
+  await refuseLockedEncryptedHits(ctx.db, hits.map((h) => h.node.memoryId));
+
   const frames: string[] = [];
   let left: number = CHAT_RETRIEVAL_LIMITS.totalChars;
-  for (const { node } of found.hits.slice(0, CHAT_RETRIEVAL_LIMITS.hits) as unknown as Array<{ node: HitNode }>) {
+  for (const { node } of hits) {
     if (left <= 0) break;
     const text = truncateCodePoints(truncateCodePoints(hitText(node), CHAT_RETRIEVAL_LIMITS.hitChars), left);
     left -= [...text].length;
@@ -145,4 +152,18 @@ export async function retrieveForTurn(
     ].join('\n\n'),
     summary,
   };
+}
+
+/**
+ * Blind delta F4 on #7373: node search decrypts a hit only when its memory's key is in the session key cache, and
+ * otherwise hands it back as stored (`decryptNodesBatch`). Ciphertext must never reach the provider, so a hit from an
+ * encrypted memory with no cached key fails the turn with the `SESSION_EXPIRED` the turn's history path raises for the
+ * same state (`translateSessionExpired`), before anything of the turn is written.
+ */
+async function refuseLockedEncryptedHits(db: Context['db'], memoryIds: string[]): Promise<void> {
+  if (memoryIds.length === 0) return;
+  const encrypted = await db.memory.findMany({ where: { id: { in: [...new Set(memoryIds)] }, isEncrypted: true }, select: { id: true } });
+  for (const { id } of encrypted) {
+    if (!sessionKeyCache.getByMemoryId(id)) translateSessionExpired(id, () => { throw new SessionExpiredError(id); });
+  }
 }
