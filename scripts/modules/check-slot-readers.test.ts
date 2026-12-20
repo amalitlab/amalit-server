@@ -3,7 +3,7 @@
  * a static import. Fixture trees pin what counts as reaching a reader and what counts as loading the composition.
  *
  * NO TEST HERE READS THE REAL TREE'S OUTCOME, for the reason `check-boundaries.test.ts` gives: this suite runs in the
- * required `test` job and the check itself is a workflow step that is not a required check. The one exception reads
+ * required `test` job and the check itself is a step of its own required check, `module-boundaries` (#6868). The one exception reads
  * only the launch surfaces, to pin that the server's own entry is among the launched files (see 'the real tree').
  */
 import { afterAll, describe, expect, it } from 'vitest';

@@ -210,12 +210,14 @@ describe('merge queue workflow contract (#4819)', () => {
 
   // The two prose lists of the required checks (AGENTS.md, which CLAUDE.md imports, and the merge-queue guide) are
   // read by every agent before a merge; they drifted from this table once already (#6868 found both still at five).
+  // The span from the opening words to the ruleset phrase is read; every backticked word in it counts as a check name,
+  // so put no other backticked text (a file name, a command) inside that span.
   it.each([
     ['AGENTS.md', /Required checks: ([\s\S]*?)the live ruleset/],
     ['docs/engineering/merge-queue.md', /\*\*Required checks:\*\* ([\s\S]*?)read the live ruleset/],
   ])('%s lists exactly the required checks of REQUIRED', (doc, re) => {
     const m = readFileSync(join(process.cwd(), doc), 'utf8').match(re);
-    expect(m, `${doc}: the required-checks sentence is gone`).not.toBeNull();
+    expect(m, `${doc}: no match for ${re}: the required-checks sentence, its opening words or its ruleset phrase changed`).not.toBeNull();
     const listed = [...(m as RegExpMatchArray)[1].matchAll(/`([^`]+)`/g)].map((x) => x[1]).sort();
     expect(listed, `${doc}: mirror REQUIRED`).toEqual(Object.values(REQUIRED).sort());
   });
