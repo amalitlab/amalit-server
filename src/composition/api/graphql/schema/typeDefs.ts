@@ -17790,7 +17790,13 @@ const restTypeDefs = `#graphql
     Authorization: ADMIN/OWNER of the parent Agent's owning org. The
     parent's owning org MUST hold an active AgentOrgGrant for the
     imported Agent — bundling requires the same kind of license that
-    installation does.
+    installation does. For an Agent of the parent's own org with no grant
+    yet, publishing provisions that grant (#6970,
+    hrn:node:hadronmemory.com:specs:cor:dmo:050:07); an inactive grant
+    (revoked, expired or never activated) is never reactivated and
+    refuses. Another org's Agent needs an active subscription. Every
+    licence refusal is MissingGrantError, and only a PUBLIC Agent of
+    another org with no grant is answered with "Subscribe to it first".
 
     Accepts the entity's ID or URN for both Agent ids.
     """
