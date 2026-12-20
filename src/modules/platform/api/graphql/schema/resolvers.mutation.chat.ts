@@ -312,6 +312,10 @@ async function identifyChatApp(ctx: Context, appRef: string | null, chatScope: '
   }
 }
 
+/** hadron-internal#102: the start found no chat home. Both throw sites use this, so they answer alike. */
+const noChatHomeError = () =>
+  new GraphQLError('No target memory available for this chat', { extensions: { code: 'BAD_USER_INPUT' } });
+
 export const chatMutations = {
     startChat: async (
       _: unknown,
@@ -719,7 +723,7 @@ export const chatMutations = {
       if (target.targetMemoryId && await ctx.db.agent.findFirst({ where: { systemMemoryId: target.targetMemoryId }, select: { id: true } })) {
         target.targetMemoryId = null;
       }
-      if (!target.targetMemoryId && !target.ensureTarget) throw new Error('No target memory available for this chat');
+      if (!target.targetMemoryId && !target.ensureTarget) throw noChatHomeError();
       if (target.appId) {
         if (!await chatHomeAgentIfReachable(ctx.db, { appId: target.appId }, agent)) {
           throw new AgentNotFoundError(agentRef);
@@ -983,7 +987,7 @@ export const chatMutations = {
             }
 
             if (!targetMemoryId) {
-              throw new Error('No target memory available for this chat');
+              throw noChatHomeError();
             }
 
             // Compile the prompt with Mustache against the target memory's data.
