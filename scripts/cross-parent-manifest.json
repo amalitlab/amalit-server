@@ -18,6 +18,7 @@
     "NodeHit": "value",
     "FindNodesResult": "envelope",
     "SearchScopeInfo": "value",
+    "ChatTurnRetrieval": "value",
     "GraphNodesPage": "envelope",
     "GraphEdgesPage": "envelope",
     "MemoriesPage": "envelope",

@@ -57,6 +57,8 @@ function filterClause(f: NodeSqlFilter | undefined, bind: (v: unknown) => string
   // #3113 — an explicit list is also explicit: it narrows to the named types and replaces the default.
   if (flt.nodeTypes) parts.push(`node_type = ANY(${bind(flt.nodeTypes)}::text[])`);
   else if (flt.nodeType) parts.push(`node_type = ${bind(flt.nodeType)}`);
+  // #3951 — an internal exclusion list replaces the default (the server-owned chat turn's search, cor:cht:020:01).
+  else if (flt.excludeNodeTypes?.length) parts.push(`node_type <> ALL(${bind([...flt.excludeNodeTypes])}::text[])`);
   // #5637 — allNodeTypes lifts exactly this default and nothing else. #5485 — asking for instructions keeps every type but chat-message.
   else if (!flt.allNodeTypes) {
     const dflt = defaultNodeTypeClause(flt);
@@ -93,6 +95,10 @@ function filterClause(f: NodeSqlFilter | undefined, bind: (v: unknown) => string
   if (threads) parts.push(threads);
   const scope = contentScopeSql(effectiveContentScope(flt));
   if (scope) parts.push(scope);
+  // #3951 — starts_with is literal (no LIKE), so `_` and `%` in a loc never widen the exclusion.
+  for (const t of flt.excludeSubtrees ?? []) {
+    parts.push(`NOT (memory_id = ${bind(t.memoryId)} AND starts_with(loc, ${bind(`${t.loc}:`)}))`);
+  }
   return parts.length ? ' AND ' + parts.join(' AND ') : '';
 }
 
