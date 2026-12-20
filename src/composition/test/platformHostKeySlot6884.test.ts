@@ -234,7 +234,7 @@ describe('where host keys are asked about, and with what', () => {
   const text = (name: string) => readFileSync(join(src, ...name.split('/')), 'utf8');
   const count = (source: string, call: string) => source.split(call).length - 1;
 
-  it("the slot is read in platform's calls file and nowhere else; two files import the calls", () => {
+  it("the slot is read in platform's calls file and nowhere else; three files import the calls", () => {
     const readers: string[] = [];
     const importers: string[] = [];
     for (const file of sourceFiles(src)) {
@@ -244,7 +244,8 @@ describe('where host keys are asked about, and with what', () => {
       if (/from ['"][^'"]*\/hostKeyNeeds\.js['"]|import\(['"][^'"]*\/hostKeyNeeds\.js['"]\)/.test(body)) importers.push(name);
     }
     expect(readers).toEqual([CALLS]);
-    expect(importers.sort()).toEqual([APP, OWNERSHIP].sort());
+    // hadron-server#6888 (slice 24): `proj`'s alarm doors record the App's own key's `teamHealth` read through the calls.
+    expect(importers.sort()).toEqual([APP, OWNERSHIP, 'modules/proj/api/graphql/schema/resolvers.agentTaskAlarms.ts'].sort());
   });
 
   it('rule 2 of the session write gate stays where it is, and the three calls keep their arguments', () => {

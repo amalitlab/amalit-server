@@ -38,6 +38,7 @@ import { RELAUNCH_STUCK_EVENT_TYPE } from '../../../platform/lib/agentTasks/even
 import { darkAlarmChain } from '../../../proj/lib/agentTasks/alarmChain.js';
 import { EXEMPT_PENDING, partyJson } from './darkWorker.js';
 import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serializationFailure.js';
+import { RELAUNCH_ALARM_DEFAULT_MINUTES, RELAUNCH_ALARM_MAX_MINUTES, RELAUNCH_ALARM_MIN_MINUTES } from '../../../proj/lib/agentTasks/alarmWords.js';
 
 /** SQLSTATEs of a failure that is not about the episode row: a serialization conflict, a deadlock, a lock or statement timeout. */
 const TRANSIENT_SQLSTATES: ReadonlySet<string> = new Set(['40001', '40P01', '55P03', '57014']);
@@ -64,10 +65,11 @@ type Db = PrismaClient | Prisma.TransactionClient;
 
 export { RELAUNCH_STUCK_EVENT_TYPE };
 
-/** The App's limit in minutes (`AgentTaskStallSchedule.relaunchAlarmMinutes`): 1 to 10080, null is the default. */
-export const RELAUNCH_ALARM_DEFAULT_MINUTES = 60;
-export const RELAUNCH_ALARM_MIN_MINUTES = 1;
-export const RELAUNCH_ALARM_MAX_MINUTES = 10_080;
+/**
+ * The App's limit in minutes (`AgentTaskStallSchedule.relaunchAlarmMinutes`): 1 to 10080, null is the default.
+ * #6888: the three bounds are `proj`'s words (the schedule is its table); handed out here under the same names.
+ */
+export { RELAUNCH_ALARM_DEFAULT_MINUTES, RELAUNCH_ALARM_MAX_MINUTES, RELAUNCH_ALARM_MIN_MINUTES };
 
 /** The repair outcomes that say the host cannot bring the worker back. */
 export const STAY_DOWN_REPAIRS: ReadonlySet<string> = new Set(['RELAUNCH_REFUSED', 'RELAUNCH_FAILED', 'CAP_REACHED', 'NO_SNAPSHOT']);

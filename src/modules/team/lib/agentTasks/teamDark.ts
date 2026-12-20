@@ -49,8 +49,10 @@ import { activeInsideWindow, anyOpenSession, EXEMPT_PENDING, unackedWakeAges } f
 import { loadLastGapEnd } from '../../../proj/lib/agentTasks/stallGap.js';
 import { computeLeadIds } from '../../../proj/lib/agentTasks/leads.js';
 import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serializationFailure.js';
+import { TEAM_DARK_EVENT_TYPE } from '../../../proj/lib/agentTasks/alarmWords.js';
 
-export const TEAM_DARK_EVENT_TYPE = 'team.dark';
+/** #6888: the type word is `proj`'s (its acknowledge door refuses this alarm); handed out here under the same name. */
+export { TEAM_DARK_EVENT_TYPE };
 export const TEAM_RECOVERED_EVENT_TYPE = 'team.recovered';
 
 /**

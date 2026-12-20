@@ -22,9 +22,8 @@ import	src/modules/platform/lib/global-search/entities.ts	1
 import	src/modules/platform/lib/runner/runAiConfig.ts	1
 import	src/modules/platform/lib/taskMatch/instructions.ts	1
 import	src/modules/proj/api/graphql/schema/resolvers.agentTask.ts	10
-import	src/modules/proj/api/graphql/schema/resolvers.agentTaskAlarms.ts	8
 import	src/modules/proj/api/graphql/schema/resolvers.agentTaskMatching.ts	2
-import	src/modules/proj/api/graphql/schema/resolvers.prProtocol.ts	5
+import	src/modules/proj/api/graphql/schema/resolvers.prProtocol.ts	4
 import	src/modules/proj/api/graphql/schema/resolvers.taskWarnings.ts	2
 import	src/modules/proj/lib/agentTasks/matcher.ts	1
 import	src/modules/proj/lib/agentTasks/runSettings.ts	1
