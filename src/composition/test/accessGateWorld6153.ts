@@ -24,6 +24,7 @@ import {
 } from '../../modules/core/mcp/access-control.js';
 import {
   canReadMemoryRecord, filterReadableMemoryRecords, getAccessibleMemoryIds as gqlAccessibleMemoryIds, memoryAccessFilter,
+  accessibleMemoryIdsAmong,
   requireMemoryManageAccess, requireMemoryWriteAccess, MEMORY_RECORD_GATE_SELECT, type Context,
 } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { resolvers } from '../api/graphql/schema/resolvers.js';
@@ -32,7 +33,7 @@ import { branchAdmitsLoc } from '../../modules/core/lib/auth/locPrefix.js';
 import { mcpBranchPrefixesFor } from '../../modules/core/mcp/branchRead.js';
 
 export const COLUMNS = [
-  'mR', 'mRx', 'mW', 'mF', 'mL', 'gN', 'gL', 'gRec', 'gW', 'gWp', 'gM', 'eA', 'mWd', 'mWo', 'gWd', 'mB', 'gB', 'gML', 'gRecL',
+  'mR', 'mRx', 'mW', 'mF', 'mL', 'gN', 'gL', 'gRec', 'gW', 'gWp', 'gM', 'eA', 'mWd', 'mWo', 'gWd', 'mB', 'gB', 'gML', 'gRecL', 'gS',
 ] as const;
 export type Column = (typeof COLUMNS)[number];
 export type Row = Record<Column, string>;
@@ -356,6 +357,8 @@ export function code(err: unknown): string {
   return `ERR:${(err as Error)?.name ?? 'unknown'}`;
 }
 const yn = (v: boolean): string => (v ? 'Y' : '-');
+/** The set form asked with every memory of the world, and with one id: `?` when the two disagree. */
+const setCell = (amongAll: boolean, alone: boolean): string => (amongAll === alone ? yn(amongAll) : '?');
 async function attempt(ok: string, run: () => Promise<unknown>): Promise<string> {
   try {
     await run();
@@ -395,7 +398,7 @@ export async function recordListIds(auth: AuthContext): Promise<Set<string>> {
 
 export async function decide(
   auth: AuthContext, memoryName: string, batch: Set<string>, mcpList: string[], gqlList: Set<string>, listed: Set<string> | string,
-  recordList: Set<string>,
+  recordList: Set<string>, setAll: Set<string>,
 ): Promise<Row> {
   const { id, urn } = memories[memoryName]!;
   const row = await db.memory.findUniqueOrThrow({ where: { id }, select: MEMORY_RECORD_GATE_SELECT });
@@ -429,6 +432,7 @@ export async function decide(
     gB: branchCell((await nodeBranchScopes(gctx(auth))).get(id)),
     gML: typeof listed === 'string' ? listed : yn(listed.has(id)),
     gRecL: yn(recordList.has(id)),
+    gS: setCell(setAll.has(id), (await accessibleMemoryIdsAmong(gctx(auth), [id])).has(id)),
   };
 }
 
@@ -447,8 +451,9 @@ export async function buildTable(): Promise<Table> {
     const gqlList = new Set(filter.memoryId.in);
     const listed = await listedMemoryIds(auth);
     const recordList = await recordListIds(auth);
+    const setAll = await accessibleMemoryIdsAmong(gctx(auth), allIds);
     for (const memoryName of Object.keys(memories).sort(byCode)) {
-      table.set(cellKey(callerName, memoryName), await decide(auth, memoryName, batch, mcpList, gqlList, listed, recordList));
+      table.set(cellKey(callerName, memoryName), await decide(auth, memoryName, batch, mcpList, gqlList, listed, recordList, setAll));
     }
   }
   return table;
