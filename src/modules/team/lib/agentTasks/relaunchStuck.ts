@@ -35,7 +35,7 @@ import { loadLastEventBySession, sessionActivityAt, toNaiveUtc } from '../../../
 import { loadPendingReasons } from '../tickers/checkPending.js';
 import { AGENT_PRESENT_STATUSES } from '../workerTerminal.js';
 import { RELAUNCH_STUCK_EVENT_TYPE } from '../../../platform/lib/agentTasks/events.js';
-import { darkAlarmChain } from '../../../proj/lib/agentTasks/alarmChain.js';
+import { darkAlarmChain } from '../../../platform/lib/agentTasks/alarmChain.js';
 import { EXEMPT_PENDING, partyJson } from './darkWorker.js';
 import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serializationFailure.js';
 

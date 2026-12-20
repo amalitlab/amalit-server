@@ -61,7 +61,7 @@ import { loadLastGapEnd } from './stallGap.js';
 import { ASSIGNED_EVENT_TYPES, ASSIGNEE_CLEARED_EVENT_TYPES, LEAD_CADENCE_EVENT_TYPES, PASSIVE_EVENT_TYPES, HOST_LAPSED_EVENT_TYPE, RELAUNCH_STUCK_EVENT_TYPE, appendAlarmEvent, type AlarmChain, type AlarmEventType, type TaskParty } from '../../../platform/lib/agentTasks/events.js';
 import { heldWorkerSql } from '../../../team/lib/agentTasks/hostDelivery.js';
 import { markStalled } from './availability.js';
-import { ACTIVITY_ENDED_ALARM_TYPES } from './activityMarks.js';
+import { ACTIVITY_ENDED_ALARM_TYPES } from '../../../platform/lib/agentTasks/activityMarks.js';
 import { SATURATION_EVENT_TYPE } from './saturation.js';
 import { appManagerUserIds } from '../../../platform/lib/auth/appManagement.js';
 import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serializationFailure.js';

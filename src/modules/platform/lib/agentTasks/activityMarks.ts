@@ -13,8 +13,8 @@
  * The CALLER has established that this delivery counts as driving the session. Bookkeeping, never a failure.
  */
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
-import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
-import type { AlarmEventType } from '../../../platform/lib/agentTasks/events.js';
+import { toNaiveUtc } from '../sessionActivity.js';
+import type { AlarmEventType } from './events.js';
 
 /**
  * #5757: the alarm types whose episode ends on the holder's FIRST activity (cor:agt:050:13, :20). ONE list: the mark

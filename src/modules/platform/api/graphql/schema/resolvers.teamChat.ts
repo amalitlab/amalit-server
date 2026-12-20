@@ -43,8 +43,8 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import type { InputJsonValue } from '../../../../../generated/prisma/runtime/library.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { appendChatMessage } from '../../../lib/chatRoot.js';
-import { raisePostLimitAlarm } from '../../../../proj/lib/agentTasks/postLimit.js';
-import { markFirstActivityAfterAlarm } from '../../../../proj/lib/agentTasks/activityMarks.js';
+import { raisePostLimitAlarm } from '../../../lib/agentTasks/postLimit.js';
+import { markFirstActivityAfterAlarm } from '../../../lib/agentTasks/activityMarks.js';
 import { admissionTime, findBrokenPostLimit, findEarlierDuplicate, lockWorkerPostAdmission } from '../../../lib/teamChatAdmission.js';
 // `team`'s post stamps, asked through `platform`'s slot `postStamps` (`platform/needs.ts`).
 import { lockStampAuthority, wakeStampsFor } from '../../../lib/needsCalls.js';

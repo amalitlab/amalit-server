@@ -74,6 +74,7 @@
  * | `stopSignals`, `workerResets`, `launchGrants`, `generatedTickers`, `roleRepoAffinity`, `workerTerminal`, all required | `team` (its own functions, for a session start and a worker write) |
  * | `teamHosts`, `hostKeyUseReads`, `postStamps`, `actionAnswers`, `pendingChecks`, all required | `team` (its own functions, for App key scopes, a team-chat post, the task-match instruction and the worker check status) |
  * | `hostKeys`, required | `team` (which App keys are host keys, and the record of a host key's use; for the session write gate and `updateApp`) |
+ * | `projectZero`, `modelGroups`, both required | `proj` (its own functions: the App's reserved project `AT0` made in `createApp`'s transaction, and the model groups a worker shows) |
  *
  * | Slot of `proj` (`needs.ts`) | Filled by |
  * |---|---|
@@ -107,7 +108,7 @@ import { dbClientNeeds } from '../shared/integrations/db/needs.js';
 import {
   platformNeeds, type GeneratedTickersNeed, type LaunchGrantsNeed, type RoleRepoAffinityNeed, type StopSignalsNeed,
   type UsageActivityRead, type WorkerResetsNeed, type WorkerTerminalNeed,
-  type ActionAnswersNeed, type HostKeyUseReadsNeed, type HostKeysNeed, type PendingChecksNeed, type PostStampsNeed, type TeamHostsNeed,
+  type ActionAnswersNeed, type HostKeyUseReadsNeed, type HostKeysNeed, type ModelGroupsNeed, type PendingChecksNeed, type PostStampsNeed, type ProjectZeroNeed, type TeamHostsNeed,
 } from '../modules/platform/needs.js';
 import { appStopSignalLive, lockStopFence } from '../modules/team/lib/stopSignals/state.js';
 import { reconcileStopCoverage } from '../modules/team/lib/stopSignals/lifecycle.js';
@@ -121,6 +122,8 @@ import { alarmReasonsOf, enumReasons, lockAppTickers } from '../modules/team/api
 import { loadAppRepoAffinity } from '../modules/team/api/graphql/schema/resolvers.teamRole.js';
 import { workerTerminalView, type StoredWorkerTerminal } from '../modules/team/lib/workerTerminal.js';
 import { isLiveTeamHost } from '../modules/team/lib/hostOperations/teamHosts.js';
+import { ensureProjectZero } from '../modules/proj/lib/agentTasks/projectZero.js';
+import { effectiveModelGroups, matchingModelGroupNames } from '../modules/proj/lib/agentTasks/modelGroups.js';
 import { appKeyHostUses, appKeyHostUsesPage } from '../modules/team/api/graphql/schema/resolvers.hostOperation.js';
 import { lockStampAuthority, wakeStampsFor } from '../modules/team/lib/tickers/postStamp.js';
 import { askingAgentId } from '../modules/team/api/graphql/schema/resolvers.actionRegisterIndex.js';
@@ -298,6 +301,8 @@ const teamHostKeyUseReads: HostKeyUseReadsNeed = Object.freeze({ appKeyHostUses,
 const teamPostStamps: PostStampsNeed = Object.freeze({ lockStampAuthority, wakeStampsFor });
 const teamActionAnswers: ActionAnswersNeed = Object.freeze({ askingAgentId, resolveActionAnswer });
 const teamPendingChecks: PendingChecksNeed = Object.freeze({ loadPendingReasons });
+const projProjectZero: ProjectZeroNeed = Object.freeze({ ensureProjectZero });
+const projModelGroups: ModelGroupsNeed = Object.freeze({ effectiveModelGroups, matchingModelGroupNames });
 const teamHostKeys: HostKeysNeed = Object.freeze({ keyEverHeldHostOperate, recordHostKeyUseApart, recordedKeyCall });
 /** `workers.terminal` is JSON that only `team` writes; the filler names its type and does nothing else. */
 const teamWorkerTerminal: WorkerTerminalNeed = Object.freeze<WorkerTerminalNeed>({
@@ -333,6 +338,9 @@ export function providePlatformNeeds(): void {
   // Host keys (`platform/needs.ts`, "`hostKeys`"): `team`'s three functions as they are. `recordedKeyCall` is the
   // one `core`'s slot `recordedCall` is filled with above, so one call is one use row whichever module's door ran it.
   platformNeeds.provide('hostKeys', 'team', async () => teamHostKeys);
+  // `proj`'s two slots (`platform/needs.ts`, "Two slots of `proj`"): its own functions as they are, on the client the caller hands them.
+  platformNeeds.provide('projectZero', 'proj', async () => projProjectZero);
+  platformNeeds.provide('modelGroups', 'proj', async () => projModelGroups);
 }
 
 providePlatformNeeds();
