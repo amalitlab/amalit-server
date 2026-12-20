@@ -586,7 +586,7 @@ describe('#6866 the check counts table access across modules', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  });
+  }, SPAWNS_TIMEOUT_MS);
 
   it('holds with the stored numbers, fails when a file adds one upward read or one write, and names the model and its owner', () => {
     const root = fixture(TABLE_TREE);
@@ -637,7 +637,7 @@ describe('#6866 the check counts table access across modules', () => {
     } finally {
       for (const root of [noRow, noFolder, noList]) rmSync(root, { recursive: true, force: true });
     }
-  });
+  }, SPAWNS_TIMEOUT_MS);
 
   it('a tree with no Prisma schema has no table to count, and the import kinds are unchanged', () => {
     const root = fixture(TREE);
@@ -653,7 +653,7 @@ describe('#6866 the check counts table access across modules', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  });
+  }, SPAWNS_TIMEOUT_MS);
 });
 
 // ── #6867: the tests of auth and core that load the whole server ─────────────────────────────────────────────────────
