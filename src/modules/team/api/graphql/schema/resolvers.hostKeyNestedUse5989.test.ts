@@ -133,10 +133,11 @@ describe('#5989 a nested clonedFrom is part of the operation that selected it', 
     expect(await rows()).toEqual([['read', null, 'APP_NOT_FOUND']]);
   });
 
-  it('5: order: two doors in one operation leave one row each and the nested fields add none, whichever resolves first', async () => {
+  it('5: order: two doors in one operation leave ONE row for the request (#6234) and the nested fields add none, whichever resolves first', async () => {
     const body = await run('query($a:ID!,$t:ID!){first:agentTask(ref:$t){id clonedFrom{id}} list:agentTasks(appRef:$a){id clonedFrom{id}}}', { a: w.appId, t: clones[1] });
     expect(body.errors).toBeUndefined();
-    expect((await rows()).map((r) => r[0])).toEqual(['read', 'read']); // one per root door (several root doors is #6234), none for the 1 + 3 clonedFrom reads
+    // #6234 (QEG-QEH A): one request is one use, its count the sum of the doors' own (1 + 4); none for the 1 + 3 clonedFrom reads.
+    expect(await rows()).toEqual([['read', 5, null]]);
   });
 
   it('6: control: a key that never held host:operate records nothing', async () => {
