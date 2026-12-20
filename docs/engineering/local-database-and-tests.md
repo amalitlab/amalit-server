@@ -206,7 +206,7 @@ PROD_DATABASE_URL='postgresql://…prod…' pnpm db:dev-from-prod
 # (it may write credit grants and adjustments and nothing else), refuses a
 # taken handle (a user's or an organization's name), and mints its key
 # (label `billing-service` unless --label). Runs against DATABASE_URL; raw key
-# printed once. After this, `hadron auth token create` (hadron-cli#68) covers
+# printed once. After this, `amalit auth token create` (hadron-cli#68) covers
 # the rest. Core logic: src/modules/auth/admin/mint-bootstrap-token.ts.
 pnpm admin:mint-token --email you@example.com
 

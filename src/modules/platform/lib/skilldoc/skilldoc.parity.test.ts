@@ -484,7 +484,7 @@ describe('#1177 — parseFile agrees with Go', () => {
 
 describe('#1177 §6 — lint agrees with Go, rule for rule and word for word', () => {
   // The MESSAGE is compared, not only the rule name. Two clients of one corpus
-  // — `hadron skill lint` and this surface — must tell an author the same
+  // — `amalit skill lint` and this surface — must tell an author the same
   // thing about the same node; a reworded rule is a divergence a rule-name
   // comparison cannot see.
   it.each(F.lint.map((c) => [c.name, c] as const))('lint: %s', (_n, c) => {
