@@ -180,6 +180,16 @@ describe('#7312 item 2: a deleted App lists no reviewer and no memory-link row',
     expect(await rows()).toEqual([]);
   });
 
+  it.each([
+    ['uninstalled', async (appId: string) => { await db.app.update({ where: { id: appId }, data: { uninstalledAt: new Date() } }); }],
+    ['in a deleted organization', async () => { await db.organization.update({ where: { id: org.id }, data: { deletedAt: new Date() } }); }],
+  ] as const)('drops the app-security-reviewer row once the App is %s (Riana, #7384)', async (_label, retire) => {
+    const app = await reviewedApp();
+    expect((await rows()).some(r => r.kind === 'app-security-reviewer')).toBe(true);
+    await retire(app.id);
+    expect((await rows()).some(r => r.kind === 'app-security-reviewer')).toBe(false);
+  });
+
   it('drops the app-memory-link row once the App is deleted', async () => {
     const app = await orgApp('linked');
     const memory = await knowledge('linked-k');
