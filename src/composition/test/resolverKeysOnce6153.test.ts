@@ -5,10 +5,10 @@
  * maps of many modules into one object. A key that two of those maps define is not an error there: the later spread
  * silently wins, and the earlier resolver is never served. This test reads the composed map's source with the
  * TypeScript parser, takes every spread and every key written directly inside `Query: { … }` and `Mutation: { … }`,
- * loads each spread object the way the composed map does (an imported name from its module, `auth` through its
- * manifest), and fails naming the key and every object that defines it.
+ * loads each spread object the way the composed map does (an imported name from its module, `auth` and `specs` through
+ * their manifests, #6896), and fails naming the key and every object that defines it.
  *
- * A spread the test cannot resolve (another expression form, a name that is neither imported nor `auth`) fails the
+ * A spread the test cannot resolve (another expression form, a name that is neither imported nor a manifest) fails the
  * test, so a new form of spread is never skipped.
  */
 import { describe, expect, it } from 'vitest';
@@ -74,6 +74,9 @@ async function definersOf(root: 'Query' | 'Mutation'): Promise<Definer[]> {
       if (ts.isPropertyAccessExpression(p.expression) && ts.isIdentifier(p.expression.expression) && p.expression.expression.text === 'auth') {
         // `const auth = moduleManifests.auth.graphql.resolvers` in the composed map.
         obj = (moduleManifests.auth.graphql.resolvers as Record<string, unknown>)[p.expression.name.text];
+      } else if (ts.isPropertyAccessExpression(p.expression) && ts.isIdentifier(p.expression.expression) && p.expression.expression.text === 'specs') {
+        // #6896: `const specs = moduleManifests.specs.schema` in the composed map.
+        obj = (moduleManifests.specs.schema as Record<string, unknown>)[p.expression.name.text];
       } else if (ts.isIdentifier(p.expression) && imports.has(p.expression.text)) {
         const spec = imports.get(p.expression.text)!;
         const mod = await import(pathToFileURL(resolve(dirname(RESOLVERS_FILE), spec.replace(/\.js$/, '.ts'))).href);
