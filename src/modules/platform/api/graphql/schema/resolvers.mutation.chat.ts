@@ -170,22 +170,27 @@ class ChatAuthorityScopeChanged extends Error {}
 async function chatWriteTx(
   ctx: Context,
   memoryId: string,
-  /** #7051: the chat of a turn taken with an App key; the transaction asks the key's admission again instead of the memory write check. */
-  keyChat?: { id: string; memoryId: string; forUserId: string },
+  /**
+   * #7051: a turn taken with an App key. The chat and the mark the turn was admitted with (`sentByApp`, the one value that
+   * says both that this is a key turn and for whom); the transaction asks the key's admission again instead of the memory
+   * write check, and refuses when it now names another person.
+   */
+  keyTurn?: { chat: { id: string; memoryId: string }; sentByApp: SentByApp },
 ): Promise<ChatTxRunner> {
+  const authorityChanged = () => new GraphQLError('Chat authority changed; retry with fresh context.', { extensions: { code: 'CHAT_AUTHORITY_SCOPE_CHANGED' } });
   const memory = await ctx.db.memory.findUnique({ where: { id: memoryId }, select: { appId: true, isEncrypted: true } });
   const anchors = memory?.appId ? [{ kind: 'app' as const, id: memory.appId }] : [];
   return (fn) => withAuthorizedMemoryTx(
     ctx, memoryId, anchors,
     async (txCtx) => {
       // #6383: the door's own wrapper, on the transaction. #7051: for the key, its admission on the transaction.
-      if (keyChat) {
+      if (keyTurn) {
         // The messages carry the person admitted before the transaction, so the recheck must admit that same person.
-        const { forUserId } = await admitAppKeyChatTurn(txCtx, keyChat);
-        if (forUserId !== keyChat.forUserId) throw new GraphQLError('Chat authority changed; retry with fresh context.', { extensions: { code: 'CHAT_AUTHORITY_SCOPE_CHANGED' } });
+        const { forUserId } = await admitAppKeyChatTurn(txCtx, keyTurn.chat);
+        if (forUserId !== keyTurn.sentByApp.forUserId) throw authorityChanged();
       } else await requireChatHostWrite(txCtx, memoryId);
       const fresh = await txCtx.db.memory.findUnique({ where: { id: memoryId }, select: { isEncrypted: true } });
-      if (!fresh || fresh.isEncrypted !== memory?.isEncrypted) throw new GraphQLError('Chat authority changed; retry with fresh context.', { extensions: { code: 'CHAT_AUTHORITY_SCOPE_CHANGED' } });
+      if (!fresh || fresh.isEncrypted !== memory?.isEncrypted) throw authorityChanged();
     },
     (tx) => fn(tx),
   ).catch(async (err: unknown) => {
@@ -1221,18 +1226,19 @@ export const chatMutations = {
       if (!chatNode) throw chatNotFoundError();
       // #7051: the key's admission (the person it may act for, judged now) stands where the memory write check stands; a
       // refusal is the one CHAT_NOT_FOUND. The mark rides on every message this turn writes.
+      // From here on `sentByApp` is the one answer to "is this a key turn" (it is set exactly when `keyTurn` was).
       const sentByApp: SentByApp | null = keyTurn ? await admitAppKeyChatTurn(ctx, chatNode) : null;
       // #7051: the chat's AI config choice is a person's (cor:dmo:050:10); a key may not set it. Refused before anything is
       // written; the chat's stored choice still applies.
-      if (keyTurn && aiConfigChoice != null) {
+      if (sentByApp && aiConfigChoice != null) {
         throw new GraphQLError('An App key cannot set a chat\'s AI config choice; the chat\'s stored choice applies.', { extensions: { code: 'BAD_USER_INPUT', field: 'aiConfigChoice' } });
       }
       // #1717: a chat has no ACL of its own (cor:acl:030:01) — writing it is
       // writing its host memory, so it takes CURRENT write access there. The
       // lookup's author and memory-creator arms only narrow candidates; they
       // outlive membership, so they must never be the grant.
-      if (!keyTurn) await requireChatHostWrite(ctx, chatNode.memoryId);
-      const inTx = fencedChatTx(await chatWriteTx(ctx, chatNode.memoryId, sentByApp ? { id: chatNode.id, memoryId: chatNode.memoryId, forUserId: sentByApp.forUserId } : undefined), turnFence);
+      if (!sentByApp) await requireChatHostWrite(ctx, chatNode.memoryId);
+      const inTx = fencedChatTx(await chatWriteTx(ctx, chatNode.memoryId, sentByApp ? { chat: { id: chatNode.id, memoryId: chatNode.memoryId }, sentByApp } : undefined), turnFence);
 
       // Decrypt the chat node's metadata (`data`; the engine names live in the state row, #3557) if the memory is encrypted.
       const memEncInfo = await getMemoryEncryptionInfo(ctx.db, chatNode.memoryId);
@@ -1770,13 +1776,14 @@ export const chatMutations = {
       if (!chatNode) throw chatNotFoundError();
       // #7051: the key's admission (the person it may act for, judged now) stands where the memory write check stands; a
       // refusal is the one CHAT_NOT_FOUND. The mark rides on every message this turn writes.
+      // From here on `sentByApp` is the one answer to "is this a key turn" (it is set exactly when `keyTurn` was).
       const sentByApp: SentByApp | null = keyTurn ? await admitAppKeyChatTurn(ctx, chatNode) : null;
       // #1717: a chat has no ACL of its own (cor:acl:030:01) — writing it is
       // writing its host memory, so it takes CURRENT write access there. The
       // lookup's author and memory-creator arms only narrow candidates; they
       // outlive membership, so they must never be the grant.
-      if (!keyTurn) await requireChatHostWrite(ctx, chatNode.memoryId);
-      const inTx = fencedChatTx(await chatWriteTx(ctx, chatNode.memoryId, sentByApp ? { id: chatNode.id, memoryId: chatNode.memoryId, forUserId: sentByApp.forUserId } : undefined), turnFence);
+      if (!sentByApp) await requireChatHostWrite(ctx, chatNode.memoryId);
+      const inTx = fencedChatTx(await chatWriteTx(ctx, chatNode.memoryId, sentByApp ? { chat: { id: chatNode.id, memoryId: chatNode.memoryId }, sentByApp } : undefined), turnFence);
 
       const memEncInfo = await getMemoryEncryptionInfo(ctx.db, chatNode.memoryId);
       if (memEncInfo.isEncrypted) translateSessionExpired(memEncInfo.id, () => decryptNodeFields(chatNode, memEncInfo));
