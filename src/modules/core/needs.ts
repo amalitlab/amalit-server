@@ -1123,8 +1123,8 @@ export interface MemoryAccessRules {
      * see "Client" above for the locks, `installWritePreflight` and `installWritePreview`).
      */
     fencedAudience(ask: { ctx: Context; row: InstalledRow }): Promise<InstalledRowAudience>;
-    /** Read set: the installed rows this caller reads the content of. */
-    readable(ask: AccessAsk & { caller: InstalledRowCaller }): Promise<readonly string[]>;
+    /** Read set: the installed rows this caller reads the content of (those in `onlyIds`, when given). */
+    readable(ask: AccessAsk & { caller: InstalledRowCaller; onlyIds?: readonly string[] }): Promise<readonly string[]>;
     /** List set: the installed rows whose record a listing shows this caller. */
     listable(ask: AccessAsk & { caller: InstalledRowCaller }): Promise<readonly string[]>;
   };
@@ -1150,7 +1150,8 @@ export interface MemoryAccessRules {
    * and written at the place it is asked; a miss lets the gate's next check run.
    */
   workingMemoryReach: AccessRuleKey<'app-row', readonly ['read', 'write', 'list', 'record'], 'widens'> & {
-    reach(ask: AccessAsk & { caller: WorkingMemoryCaller }): Promise<readonly string[]>;
+    /** The caller's working memories (those in `onlyIds`, when given). */
+    reach(ask: AccessAsk & { caller: WorkingMemoryCaller; onlyIds?: readonly string[] }): Promise<readonly string[]>;
   };
   /**
    * Whether the caller is a member of the person-owned App whose team space an `app` row is (not its owner). WIDENS: a
@@ -1221,8 +1222,8 @@ export interface MemoryAccessRules {
    * place it is asked; a miss lets the gate's next check run.
    */
   personalKeyReach: AccessRuleKey<'strict-owner-row', readonly ['read', 'list', 'record'], 'widens'> & {
-    /** The memories (`onlyId` alone, when given). */
-    reach(ask: AccessAsk & { caller: AuthContext; onlyId?: string }): Promise<readonly string[]>;
+    /** The memories (`onlyId` alone, one id or a list, when given). */
+    reach(ask: AccessAsk & { caller: AuthContext; onlyId?: OnlyMemoryIds }): Promise<readonly string[]>;
   };
   /**
    * Who opens the record of a `system` row (an installed row included): the Agent's or App's audience, or whoever

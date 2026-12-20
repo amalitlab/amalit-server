@@ -119,9 +119,10 @@ describe('#6153 the gate with the memory-only rules for the rules in the registe
     // full server admit 8 cells of key:app-x x sys:agentZ that these rules still refuse: 882, in 90 rows (measured at the
     // merge of main 8726e832; the partial golden itself did not change). #6961's caller run:app1:o1-admin (an org ADMIN's run) brought it
     // to 967: 85 cells in 1 more row, all narrower, none wider.
+    // #7109 slice 1's column gS (the set-limited question) repeats gL's 78 narrowed cells: 1045.
     // A change of this number is a change of the partial golden, made on purpose with it.
     expect(missing).toEqual([]);
-    expect(changed).toBe(967);
+    expect(changed).toBe(1045);
     expect(wider).toEqual([]);
   });
 });

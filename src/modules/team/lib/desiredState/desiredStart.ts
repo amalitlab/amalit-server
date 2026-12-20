@@ -44,7 +44,7 @@ import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js
 import { afterWaits, anchorNow, lockStopFence } from '../stopSignals/state.js';
 import { darkAlarmChain } from '../agentTasks/darkWorker.js';
 import type { AlarmChain } from '../../../platform/lib/agentTasks/events.js';
-import { isSerializationFailure } from '../../../proj/lib/agentTasks/stall.js';
+import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serializationFailure.js';
 import {
   fenceHostDecision, insertWorkerStart, LaunchRefusal, liveRegistrationsFor, lockStartableWorker, startSettingsFor, type StartHold,
 } from '../hostOperations/launch.js';
