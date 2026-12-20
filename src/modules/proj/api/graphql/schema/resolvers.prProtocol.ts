@@ -14,7 +14,7 @@ import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { workerHasRole } from '../../../../team/lib/agentTasks/workerRole.js';
 import { isLeadWorker } from '../../../lib/agentTasks/leads.js';
-import type { AppRolePurpose } from '../../../../team/lib/agentTasks/appRoleLists.js';
+import type { AppRolePurpose } from '../../../lib/agentTasks/appRoleLists.js';
 import { appendTaskEvent, eventActor } from '../../../../platform/lib/agentTasks/events.js';
 import { PR_EVENT_TYPES, REVIEW_VERDICTS, type ReviewVerdict, type PrProtocolEvent } from '../../../../platform/lib/agentTasks/prProtocol.js';
 import { normalizeTaskReferences, storedTaskReferences, TaskReferenceError } from '../../../../platform/lib/agentTasks/references.js';

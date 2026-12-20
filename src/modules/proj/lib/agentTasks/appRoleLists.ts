@@ -3,8 +3,11 @@
  * compares a team role's name (rulings 0270, 0271). The stored form is the saturation wake list's (cor:agt:060:16,
  * `normalizeWakeRoles`), so the App has ONE role-list format. Slice A stores and serves the lists; slice B makes the
  * three doors read them.
+ *
+ * #6888 (slice 24 of #6864): the lists are columns of `proj`'s `agent_task_stall_schedule` and their doors are `proj`'s
+ * (`resolvers.agentTaskAlarms.ts`), so the words live here; the file moved down from `team/lib/agentTasks/`.
  */
-import { normalizeWakeRoles } from '../../../proj/lib/agentTasks/saturation.js';
+import { normalizeWakeRoles } from './saturation.js';
 
 /** The three purposes, with the `agent_task_stall_schedule` column each list lives in and its SDL field name. */
 export const APP_ROLE_PURPOSES = {

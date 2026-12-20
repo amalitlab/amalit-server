@@ -78,6 +78,8 @@
  * | Slot of `proj` (`needs.ts`) | Filled by |
  * |---|---|
  * | `matcherTickSteps`, `stallTickSteps`, both required | `team` (its steps of the matcher tick and the stall tick, its own functions, each run by `proj` at its place in the pass) |
+ * | `stoppedAndHeld`, required | `team` (which workers are stopped, held or launchable now, and the App's stop fence; its own functions and values) |
+ * | `alarmDoors`, required | `team` (the host-lapse lock, the end of a live context reset with its stop lease, and the team's health, for the alarm and availability doors; its own functions) |
  *
  * Importing this module registers them. `registerOwnerRootHooks` is exported for a test that cleared them.
  */
@@ -116,19 +118,19 @@ import { askingAgentId } from '../modules/team/api/graphql/schema/resolvers.acti
 import { resolveActionAnswer } from '../modules/team/lib/actionRegister/answer.js';
 import { loadPendingReasons } from '../modules/team/lib/tickers/checkPending.js';
 import { analyticsNeeds } from '../modules/analytics/needs.js';
-import { projNeeds, type MatcherTickSteps, type StallTickSteps, type StoppedAndHeld } from '../modules/proj/needs.js';
-import { loadLaunchable, sweepLostHosts } from '../modules/team/lib/agentTasks/hosts.js';
+import { projNeeds, type AlarmDoors, type MatcherTickSteps, type StallTickSteps, type StoppedAndHeld } from '../modules/proj/needs.js';
+import { loadLaunchable, lockAppHostLapse, sweepLostHosts } from '../modules/team/lib/agentTasks/hosts.js';
 import { sweepExpiredStopSignals } from '../modules/team/lib/stopSignals/sweep.js';
 import { contextCapTick } from '../modules/team/lib/contextReset/capSweep.js';
 import { startDesiredWorkers } from '../modules/team/lib/desiredState/desiredStart.js';
 import { evaluateHostDelivery, heldWorkerSql } from '../modules/team/lib/agentTasks/hostDelivery.js';
 import { evaluateDarkWorkers, EXEMPT_PENDING } from '../modules/team/lib/agentTasks/darkWorker.js';
 import { evaluateStaleSweeps } from '../modules/team/lib/agentTasks/sweepRuns.js';
-import { evaluateTeamDark } from '../modules/team/lib/agentTasks/teamDark.js';
+import { evaluateTeamDark, teamHealthView } from '../modules/team/lib/agentTasks/teamDark.js';
 import { evaluateRelaunchStuck } from '../modules/team/lib/agentTasks/relaunchStuck.js';
 import { PENDING_SESSION_END_SQL, sweepSessionEndRequests } from '../modules/team/lib/hostOperations/sessionEnd.js';
 import { sweepUnreportedHostOperations } from '../modules/team/lib/hostOperations/settle.js';
-import { sweepContextResets } from '../modules/team/lib/contextReset/contextReset.js';
+import { cancelLiveReset, holdForStopLease, sweepContextResets } from '../modules/team/lib/contextReset/contextReset.js';
 import { attributedRequestActivity } from '../modules/platform/lib/requestActivity.js';
 import { resolveRunTools } from './lib/runner/tools/index.js';
 import { usageQueries } from '../modules/analytics/api/graphql/schema/resolvers.query.usage.js';
@@ -350,16 +352,20 @@ const teamStoppedAndHeld: StoppedAndHeld = Object.freeze<StoppedAndHeld>({
   lockStopFence, coveringSignals, timeStoppedWorkers, liveSql, pendingSessionEndSql: PENDING_SESSION_END_SQL, heldWorkerSql,
   loadLaunchable, loadPendingReasons, exemptPending: EXEMPT_PENDING,
 });
+/** What the alarm and availability doors ask of `team`, its own functions as they are (`proj/needs.ts`, #6888). */
+const teamAlarmDoors: AlarmDoors = Object.freeze<AlarmDoors>({ lockAppHostLapse, cancelLiveReset, holdForStopLease, teamHealthView });
 
 /**
- * `proj`'s three slots (`proj/needs.ts`), required: the steps of `team` that `proj`'s matcher tick and stall tick run,
- * each at its place in the pass (hadron-server#6887), and `team`'s answers about stopped and held workers
- * (hadron-server#6889). The test setup fills them under the same name (`test/registerHooks.ts`).
+ * `proj`'s four slots (`proj/needs.ts`), required: the steps of `team` that `proj`'s matcher tick and stall tick run,
+ * each at its place in the pass (hadron-server#6887), `team`'s answers about stopped and held workers
+ * (hadron-server#6889), and what the alarm and availability doors ask of `team` (hadron-server#6888). The test setup
+ * fills them under the same name (`test/registerHooks.ts`).
  */
 export function provideProjNeeds(): void {
   projNeeds.provide('matcherTickSteps', 'team', async () => teamMatcherTickSteps);
   projNeeds.provide('stallTickSteps', 'team', async () => teamStallTickSteps);
   projNeeds.provide('stoppedAndHeld', 'team', async () => teamStoppedAndHeld);
+  projNeeds.provide('alarmDoors', 'team', async () => teamAlarmDoors);
 }
 
 provideProjNeeds();

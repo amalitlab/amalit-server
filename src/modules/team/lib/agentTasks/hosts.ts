@@ -31,14 +31,15 @@ import {
   ASSIGNMENT_FAMILY, ASSIGNMENT_IN_EFFECT, ASSIGNMENT_JOIN, assignedWorkerIds, loadHostSetupSource, lockHostSetup,
 } from '../hostOperations/assignments.js';
 
+import { HOST_LAPSE_CHECK_INS_DEFAULT, HOST_LAPSE_CHECK_INS_MAX, HOST_LAPSE_CHECK_INS_MIN } from '../../../proj/lib/agentTasks/alarmWords.js';
+
 /**
  * cor:agt:070:01 (#1763; Holger, team chat #10405) — a registration lapses
  * after its App's number of poll intervals without a refresh: a whole number
  * from MIN to MAX, set on the App's stall schedule, DEFAULT when unset.
+ * #6888: the three bounds are `proj`'s words (the schedule is its table); handed out here under the same names.
  */
-export const HOST_LAPSE_CHECK_INS_DEFAULT = 3;
-export const HOST_LAPSE_CHECK_INS_MIN = 2;
-export const HOST_LAPSE_CHECK_INS_MAX = 10;
+export { HOST_LAPSE_CHECK_INS_DEFAULT, HOST_LAPSE_CHECK_INS_MAX, HOST_LAPSE_CHECK_INS_MIN };
 
 /** The App's lapse count, in SQL: `s` is a LEFT JOIN of agent_task_stall_schedule on the registration's App. */
 const LAPSE_SQL = Prisma.sql`COALESCE(s.host_lapse_check_ins, ${HOST_LAPSE_CHECK_INS_DEFAULT})`;
