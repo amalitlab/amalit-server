@@ -344,7 +344,9 @@ describe('#1540 — authoring through a live session keeps it live', () => {
     vi.setSystemTime(new Date(t0.getTime() + 30 * H));
     const refused = post(session.id, 'too late');
     await expect(refused).rejects.toMatchObject({ extensions: { code: 'SESSION_NOT_LIVE' } });
-    await expect(refused).rejects.toThrow(/amalit team session start --as|hadron_start_session/);
+    // Each hint on its own (#7439): an alternation passes when one is dropped while the other stays.
+    await expect(refused).rejects.toThrow(/amalit team session start --as <worker>/);
+    await expect(refused).rejects.toThrow(/hadron_start_session/);
     // A refused post does not revive it either.
     await expect(post(session.id, 'still too late')).rejects.toMatchObject({ extensions: { code: 'SESSION_NOT_LIVE' } });
   });

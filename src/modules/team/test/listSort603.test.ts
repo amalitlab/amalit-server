@@ -3,7 +3,8 @@
  * assets and memoryAssets (the team work items have their own file, resolvers.teamWorkSort603.test.ts). Per list, red first:
  * one key, both directions, two keys, the id tiebreak, a missing value last in both directions, `sort` absent / null / []
  * keeping today's order, the whole list sorted before it is paged, the same field twice refused, the schema's fixed set, and
- * (agentTasksPage) a cursor refused beside a sort. The expected order is computed here from the fixture, not read back from
+ * (agentTasksPage) a cursor refused beside a sort. #7322 adds sessionsPage and usageEventsPage, which take exactly their
+ * flat list's set. The expected order is computed here from the fixture, not read back from
  * the list under test.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
@@ -94,10 +95,13 @@ readyFor.push(async () => {
 });
 
 // ---- sessions -------------------------------------------------------------------------------------
-suites.push({
-  name: 'sessions', rank: { type: (v: string) => ['DEVELOPER', 'CHATBOT', 'AUTOMATION', 'EDGE'].indexOf(v) }, nullable: ['endedAt', 'turnCount', 'errorCount'], fields: ['startedAt', 'endedAt', 'type', 'turnCount', 'errorCount'],
+for (const field of ['sessions', 'sessionsPage'] as const) suites.push({
+  name: field, rank: { type: (v: string) => ['DEVELOPER', 'CHATBOT', 'AUTOMATION', 'EDGE'].indexOf(v) }, nullable: ['endedAt', 'turnCount', 'errorCount'], fields: ['startedAt', 'endedAt', 'type', 'turnCount', 'errorCount'],
   rows: () => held.sessions,
-  read: async (sort, paging) => (await Q.sessions({}, { limit: 50, ...(paging ?? {}), ...(sort === undefined ? {} : { sort }) }, ctxOf((held as any).sUser))).map((s: { id: string }) => s.id),
+  read: async (sort, paging) => {
+    const r = await Q[field]({}, { limit: 50, ...(paging ?? {}), ...(sort === undefined ? {} : { sort }) }, ctxOf((held as any).sUser));
+    return (field === 'sessions' ? r : r.items).map((s: { id: string }) => s.id);
+  },
   defaultOrder: (rows) => [...rows].sort((a, b) => (b.startedAt as Date).getTime() - (a.startedAt as Date).getTime()).map((r) => r.id),
 });
 readyFor.push(async () => {
@@ -114,10 +118,13 @@ readyFor.push(async () => {
 });
 
 // ---- usageEvents ----------------------------------------------------------------------------------
-suites.push({
-  name: 'usageEvents', nullable: ['model'], fields: ['createdAt', 'type', 'model'],
+for (const field of ['usageEvents', 'usageEventsPage'] as const) suites.push({
+  name: field, nullable: ['model'], fields: ['createdAt', 'type', 'model'],
   rows: () => held.usageEvents,
-  read: async (sort, paging) => (await Q.usageEvents({}, { limit: 50, ...(paging ?? {}), ...(sort === undefined ? {} : { sort }) }, ctxOf((held as any).uUser))).map((e: { id: string }) => e.id),
+  read: async (sort, paging) => {
+    const r = await Q[field]({}, { limit: 50, ...(paging ?? {}), ...(sort === undefined ? {} : { sort }) }, ctxOf((held as any).uUser));
+    return (field === 'usageEvents' ? r : r.items).map((e: { id: string }) => e.id);
+  },
   defaultOrder: (rows) => [...rows].sort((a, b) => (b.createdAt as Date).getTime() - (a.createdAt as Date).getTime() || (a.id < b.id ? 1 : -1)).map((r) => r.id),
 });
 readyFor.push(async () => {
@@ -241,6 +248,44 @@ describe('#603 the schema fixes each list\'s set of fields', () => {
         expect(await run(bad), bad).toBe('GRAPHQL_VALIDATION_FAILED');
       }
     } finally { await api.stop(); }
+  });
+});
+
+describe('#7322 sessionsPage and usageEventsPage: the flat list\'s set, and nothing else changes', () => {
+  const run = async (api: ApolloServer<Context>, query: string, ctx: Context) => {
+    const r = await api.executeOperation({ query }, { contextValue: ctx });
+    if (r.body.kind !== 'single') throw new Error('body');
+    return r.body.singleResult;
+  };
+
+  it('takes the shared enums; a field some callers get as null is not sortable for anyone', async () => {
+    const api = new ApolloServer<Context>({ typeDefs, resolvers });
+    await api.start();
+    try {
+      // An App key is the caller that sees the identity fields as null (cor:acl:090:01).
+      const key = { db, roles: [], appId: (held as any).appId, appKeyId: generateId() } as unknown as Context;
+      for (const caller of [ctxOf((held as any).uUser), key]) {
+        for (const field of ['userId', 'sessionId', 'organizationId', 'appId', 'nodeLoc']) {
+          const r = await run(api, `{usageEventsPage(sort:[{field:${field}}]){total}}`, caller);
+          expect(r.errors?.[0]?.extensions?.code, field).toBe('GRAPHQL_VALIDATION_FAILED');
+        }
+      }
+      expect((await run(api, '{sessionsPage(sort:[{field:summary}]){total}}', ctxOf((held as any).sUser))).errors?.[0]?.extensions?.code).toBe('GRAPHQL_VALIDATION_FAILED');
+      expect((await run(api, '{sessionsPage(sort:[{field:turnCount,direction:desc}]){total}}', ctxOf((held as any).sUser))).errors).toBeUndefined();
+      expect((await run(api, '{usageEventsPage(sort:[{field:model}]){total}}', ctxOf((held as any).uUser))).errors).toBeUndefined();
+    } finally { await api.stop(); }
+  });
+
+  it('sort changes no total, hasMore or gate', async () => {
+    for (const [field, who] of [['sessionsPage', (held as any).sUser], ['usageEventsPage', (held as any).uUser]] as const) {
+      const key = field === 'sessionsPage' ? 'turnCount' : 'model';
+      const plain = await Q[field]({}, { limit: 2 }, ctxOf(who));
+      const sorted = await Q[field]({}, { limit: 2, sort: [{ field: key }] }, ctxOf(who));
+      expect({ total: sorted.total, hasMore: sorted.hasMore }, field).toEqual({ total: plain.total, hasMore: plain.hasMore });
+      expect(plain.total, field).toBe(6);
+      const stranger = await user('x');
+      expect((await Q[field]({}, { sort: [{ field: key }] }, ctxOf(stranger.id))).total, field).toBe(0);
+    }
   });
 });
 

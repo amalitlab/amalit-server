@@ -3,9 +3,10 @@
  * three verdicts (holds, rose, stale), and fixture texts pin what is a tie and what is not.
  *
  * NO TEST HERE READS THE REAL TREE'S COUNTS. The check is not a required check, and this suite runs in the required
- * `test` job, so it must not compare the tree with the stored numbers (that is the workflow step's work) nor with the
- * report's number. The check reads files with the compiler's parser, so there is no reading of its own to hold
- * against one either.
+ * `test` job, so it must not compare the tree with the stored numbers (that is the workflow step's work). The check
+ * reads files with the compiler's parser, so there is no reading of its own to hold against one either. The tests of
+ * `report-boundaries.test.ts` that read the real tree compare the report with the check's parser, never with the
+ * stored numbers.
  */
 import { describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
@@ -799,6 +800,13 @@ describe('#6867 the check holds the tests of auth and core that import the compo
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it('reads vi.mock(import(…)), wrapped or not, as a mock and not an import', () => {
+    expect(tiesOf("vi.mock(import('./a.js'));\nvi.mock(\n  import('./b.js'),\n);\nconst c = await import('./c.js');")).toEqual({ imports: ['./c.js'], mocks: ['./a.js', './b.js'] });
+  });
+
+  it('has these kinds, in this order', () => {
     expect(KINDS).toEqual(['import', 'test-import', 'test-mock', 'table-read-up', 'table-write', 'test-composition']);
   });
 

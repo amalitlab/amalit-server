@@ -114,36 +114,38 @@ it('legacy appNodes omitted/null costs its real 20 default, but stated sizes rem
 it('current Query/AgentTask/AgentTaskResult direct or local-helper pageArgs resolvers are registered', () => {
   const types = ['Query', 'AgentTask', 'AgentTaskResult'].map(name => [name, (schema.getType(name) as GraphQLObjectType).getFields()] as const);
   const discovered = new Set<string>();
-  for (const folder of absDirsOf('api/graphql/schema').map((d) => pathToFileURL(`${d}/`))) for (const file of readdirSync(folder).filter(f => f.startsWith('resolvers.') && f.endsWith('.ts') && !f.endsWith('.test.ts'))) {
-    const source = ts.createSourceFile(file, readFileSync(new URL(file, folder), 'utf8'), ts.ScriptTarget.Latest, true);
-    const functions = new Map<string, ts.Node>();
-    const candidates: Array<[string, ts.Node]> = [];
-    const scan = (n: ts.Node) => {
-      if (ts.isFunctionDeclaration(n) && n.name && n.body) functions.set(n.name.text, n.body);
-      if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) functions.set(n.name.text, n.initializer);
-      if (ts.isPropertyAssignment(n) && (ts.isIdentifier(n.name) || ts.isStringLiteral(n.name))) {
-        const name = n.name.text;
-        for (const [type, fields] of types) if (fields[name]) candidates.push([`${type}.${name}`, n.initializer]);
-      }
-      ts.forEachChild(n, scan);
-    };
-    scan(source);
-    const reachesPageArgs = (n: ts.Node, seen = new Set<string>()): boolean => {
-      let found = false;
-      const visit = (x: ts.Node) => {
-        if (ts.isCallExpression(x)) {
-          const name = ts.isIdentifier(x.expression) ? x.expression.text : ts.isPropertyAccessExpression(x.expression) ? x.expression.name.text : '';
-          if (name === 'pageArgs') found = true;
-          else if (!seen.has(name) && functions.has(name)) {
-            seen.add(name);
-            if (reachesPageArgs(functions.get(name)!, seen)) found = true;
-          }
+  for (const folder of absDirsOf('api/graphql/schema').map((d) => pathToFileURL(`${d}/`))) {
+    for (const file of readdirSync(folder).filter(f => f.startsWith('resolvers.') && f.endsWith('.ts') && !f.endsWith('.test.ts'))) {
+      const source = ts.createSourceFile(file, readFileSync(new URL(file, folder), 'utf8'), ts.ScriptTarget.Latest, true);
+      const functions = new Map<string, ts.Node>();
+      const candidates: Array<[string, ts.Node]> = [];
+      const scan = (n: ts.Node) => {
+        if (ts.isFunctionDeclaration(n) && n.name && n.body) functions.set(n.name.text, n.body);
+        if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) functions.set(n.name.text, n.initializer);
+        if (ts.isPropertyAssignment(n) && (ts.isIdentifier(n.name) || ts.isStringLiteral(n.name))) {
+          const name = n.name.text;
+          for (const [type, fields] of types) if (fields[name]) candidates.push([`${type}.${name}`, n.initializer]);
         }
-        ts.forEachChild(x, visit);
+        ts.forEachChild(n, scan);
       };
-      visit(n); return found;
-    };
-    for (const [name, body] of candidates) if (reachesPageArgs(body)) discovered.add(name);
+      scan(source);
+      const reachesPageArgs = (n: ts.Node, seen = new Set<string>()): boolean => {
+        let found = false;
+        const visit = (x: ts.Node) => {
+          if (ts.isCallExpression(x)) {
+            const name = ts.isIdentifier(x.expression) ? x.expression.text : ts.isPropertyAccessExpression(x.expression) ? x.expression.name.text : '';
+            if (name === 'pageArgs') found = true;
+            else if (!seen.has(name) && functions.has(name)) {
+              seen.add(name);
+              if (reachesPageArgs(functions.get(name)!, seen)) found = true;
+            }
+          }
+          ts.forEachChild(x, visit);
+        };
+        visit(n); return found;
+      };
+      for (const [name, body] of candidates) if (reachesPageArgs(body)) discovered.add(name);
+    }
   }
   expect(discovered.size).toBeGreaterThan(10);
   expect([...discovered].filter(key => !PAGE_ARGS_FIELDS.has(key)).sort()).toEqual([]);
