@@ -203,7 +203,7 @@ describe('#5989 the operation\'s one row when no door recorded', () => {
 
   it('a commit check that REJECTS at the operation\'s end is treated as not recorded: the parked row is still written (blind P2-1)', async () => {
     const ctx = ctxFor();
-    await requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [async () => { throw new Error('count failed'); }], settles: true }, async () => {
+    await requestHostKeyUseStorage.run({ doorRecorded: false, txRows: ['r1'], countCommitted: async () => { throw new Error('count failed'); }, settles: true }, async () => {
       await operationFieldReadCall(ctx, async () => 'a');
       await expect(settleSigningFieldUse(ctx)).resolves.toBeUndefined();
     });
@@ -217,7 +217,7 @@ describe('#5989 the operation\'s one row when no door recorded', () => {
     expect(await rows()).toEqual([['read', 1, null]]);
   });
 
-  it('with no request store the clonedFrom field records for itself: one self-recorded read row (local P3, the fieldReadHasOperation guard)', async () => {
+  it('with no request store the clonedFrom field records for itself: one self-recorded read row (local P3, the has-an-operation guard)', async () => {
     const clone = await db.agentTask.findUniqueOrThrow({ where: { id: clones[0]! } });
     const AT = (resolvers as any).AgentTask;
     const out = await AT.clonedFrom(clone, {}, ctxFor());
