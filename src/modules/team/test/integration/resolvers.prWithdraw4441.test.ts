@@ -7,7 +7,7 @@
  * REVIEW_SEAT_NOT_SUPERSEDABLE guard is unchanged for a negative that was NOT withdrawn, and TASK_ENDED still forbids
  * re-recording a verdict on the finished seat. The verdict event and its withdrawal both stay in the trail.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -15,14 +15,25 @@ import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 import { settledTeamEventQueries, useTeamEventHorizonTimeout } from '../../../../shared/test/teamEventHorizon.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { workerHasRole } from '../../lib/agentTasks/workerRole.js';
 
 useTeamEventHorizonTimeout();
-// #5804: the real role check, wrapped so a pin can see whether, and with which arguments, it ran.
-vi.mock('../../lib/agentTasks/workerRole.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../lib/agentTasks/workerRole.js')>();
-  return { ...actual, workerHasRole: vi.fn(actual.workerHasRole) };
+/**
+ * #5804: the role check's one read (`workerHasRole`: `worker.findFirst` selecting only `role`), seen on the caller's
+ * own client, so a pin can tell whether it ran and for which worker and App. hadron-server#6891: the check is `proj`'s
+ * file now, and this replaces no file: the door runs on `watched`, and its transaction carries the extension.
+ */
+const roleReads: unknown[] = [];
+const watched = db.$extends({
+  query: {
+    worker: {
+      async findFirst({ args, query }) {
+        if (args.select && Object.keys(args.select).join() === 'role') roleReads.push(args.where);
+        return query(args);
+      },
+    },
+  },
 });
+const onWatched = (c: Context): Context => ({ ...c, db: watched as unknown as Context['db'] });
 
 const M = resolvers.Mutation as Record<string, (...args: any[]) => Promise<any>>;
 const Q = settledTeamEventQueries(resolvers.Query, db) as Record<string, (...args: any[]) => Promise<any>>;
@@ -104,16 +115,17 @@ describe('#4441 the withdraw verb: who, on what, and the record', () => {
   it('#5804 an empty list does not read the worker\'s role at all, and refuses all the same', async () => {
     await M.setAppRoleList!({}, { appRef: app.id, purpose: 'REVIEW_WITHDRAW', roles: [] }, ctx(manager.id));
     const { blind } = await negativeBlind();
-    vi.mocked(workerHasRole).mockClear();
-    expect(await code(asWorker(peter, (c) => withdraw(blind, c)))).toBe('REVIEW_WITHDRAW_FORBIDDEN');
-    expect(workerHasRole).not.toHaveBeenCalled();
+    roleReads.length = 0;
+    expect(await code(asWorker(peter, (c) => withdraw(blind, onWatched(c))))).toBe('REVIEW_WITHDRAW_FORBIDDEN');
+    expect(roleReads).toEqual([]);
     expect(await withdrawals(blind)).toHaveLength(0);
   });
-  it('#5804 a listed App reads the role as (db, appId, workerId, roles)', async () => {
+  it('#5804 a listed App reads the role once, of the acting worker in this App', async () => {
     const { blind } = await negativeBlind();
-    vi.mocked(workerHasRole).mockClear();
-    expect(await code(asWorker(peter, (c) => withdraw(blind, c)))).toBe('RESOLVED');
-    expect(workerHasRole).toHaveBeenCalledWith(expect.anything(), app.id, peter.id, ['coordinator']);
+    roleReads.length = 0;
+    expect(await code(asWorker(peter, (c) => withdraw(blind, onWatched(c))))).toBe('RESOLVED');
+    // One read, of this worker in this App, not retired; the listed roles decide on its answer (the refusals above).
+    expect(roleReads).toEqual([{ id: peter.id, appId: app.id, retiredAt: null }]);
   });
   it('#5804 a renamed role: refused while the worker has not taken the listed role, withdrawn once the worker is recast into it', async () => {
     const { blind } = await negativeBlind();

@@ -180,7 +180,8 @@ describe('where the five slots are asked, and with what', () => {
       if (/from ['"][^'"]*\/needsCalls\.js['"]|import\(['"][^'"]*\/needsCalls\.js['"]\)/.test(body)) importers.push(name);
     }
     expect(readers).toEqual({ [CALLS]: SLOTS });
-    expect(importers.sort()).toEqual([CHAT, SCOPE, INSTRUCTIONS, CHECK].sort());
+    // hadron-server#6891 (slice 27): `proj`'s PR protocol asks for an action answer through the calls (`resolveActionAnswer`).
+    expect(importers.sort()).toEqual([CHAT, SCOPE, INSTRUCTIONS, CHECK, 'modules/proj/api/graphql/schema/resolvers.prProtocol.ts'].sort());
   });
 
   it("the four functions that judge or lock for the caller are called with the caller's context and transaction, as before", () => {

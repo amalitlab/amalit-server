@@ -22,7 +22,7 @@ import { testCleanupNeeds } from '../../shared/test/cleanupSteps.js';
 import { dbClientNeeds } from '../../shared/integrations/db/needs.js';
 import { platformNeeds, type UsageActivityRead, type WorkerTerminalNeed } from '../../modules/platform/needs.js';
 import { analyticsNeeds } from '../../modules/analytics/needs.js';
-import { projNeeds, type AlarmDoors, type MatcherTickSteps, type StallTickSteps, type StoppedAndHeld } from '../../modules/proj/needs.js';
+import { projNeeds, type AlarmDoors, type MatcherTickSteps, type RegisterAnswers, type StallTickSteps, type StoppedAndHeld } from '../../modules/proj/needs.js';
 import { isUsageActivityBucketSize } from '../../modules/analytics/lib/usageActivity.js';
 import { authoredNodeFields } from '../../modules/core/lib/nodeTrackedFields.js';
 import { workerReferenceError } from '../../modules/platform/lib/workerReferenceError.js';
@@ -469,6 +469,11 @@ projNeeds.provide('alarmDoors', 'team', async () => {
     lockAppHostLapse: hosts.lockAppHostLapse, cancelLiveReset: contextReset.cancelLiveReset,
     holdForStopLease: contextReset.holdForStopLease, teamHealthView: teamDark.teamHealthView,
   });
+});
+// `proj`'s slot `registerAnswers` (hadron-server#6891), the same way: `team`'s own function, loaded on the call.
+projNeeds.provide('registerAnswers', 'team', async () => {
+  const answerCore = await import('../../modules/team/lib/actionRegister/answerCore.js');
+  return Object.freeze<RegisterAnswers>({ openRegisterAnswers: answerCore.openRegisterAnswers });
 });
 
 // `analytics`' slot `requestCountsAsActivity` (`analytics/needs.ts`), under the composition's name. It loads

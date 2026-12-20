@@ -81,6 +81,7 @@
  * | `matcherTickSteps`, `stallTickSteps`, both required | `team` (its steps of the matcher tick and the stall tick, its own functions, each run by `proj` at its place in the pass) |
  * | `stoppedAndHeld`, required | `team` (which workers are stopped, held or launchable now, and the App's stop fence; its own functions and values) |
  * | `alarmDoors`, required | `team` (the host-lapse lock, the end of a live context reset with its stop lease, and the team's health, for the alarm and availability doors; its own functions) |
+ * | `registerAnswers`, required | `team` (the role task an action code maps to, for a task warning's codes, read as the caller; its own function) |
  *
  * Importing this module registers them. `registerOwnerRootHooks` is exported for a test that cleared them.
  */
@@ -118,9 +119,10 @@ import { appKeyHostUses, appKeyHostUsesPage } from '../modules/team/api/graphql/
 import { lockStampAuthority, wakeStampsFor } from '../modules/team/lib/tickers/postStamp.js';
 import { askingAgentId } from '../modules/team/api/graphql/schema/resolvers.actionRegisterIndex.js';
 import { resolveActionAnswer } from '../modules/team/lib/actionRegister/answer.js';
+import { openRegisterAnswers } from '../modules/team/lib/actionRegister/answerCore.js';
 import { loadPendingReasons } from '../modules/team/lib/tickers/checkPending.js';
 import { analyticsNeeds } from '../modules/analytics/needs.js';
-import { projNeeds, type AlarmDoors, type MatcherTickSteps, type StallTickSteps, type StoppedAndHeld } from '../modules/proj/needs.js';
+import { projNeeds, type AlarmDoors, type MatcherTickSteps, type RegisterAnswers, type StallTickSteps, type StoppedAndHeld } from '../modules/proj/needs.js';
 import { loadLaunchable, lockAppHostLapse, sweepLostHosts } from '../modules/team/lib/agentTasks/hosts.js';
 import { sweepExpiredStopSignals } from '../modules/team/lib/stopSignals/sweep.js';
 import { contextCapTick } from '../modules/team/lib/contextReset/capSweep.js';
@@ -353,17 +355,22 @@ const teamStoppedAndHeld: StoppedAndHeld = Object.freeze<StoppedAndHeld>({
 /** What the alarm and availability doors ask of `team`, its own functions as they are (`proj/needs.ts`, #6888). */
 const teamAlarmDoors: AlarmDoors = Object.freeze<AlarmDoors>({ lockAppHostLapse, cancelLiveReset, holdForStopLease, teamHealthView });
 
+/** `team`'s action register as a task warning asks it, its own function as it is (`proj/needs.ts`, #6891). */
+const teamRegisterAnswers: RegisterAnswers = Object.freeze<RegisterAnswers>({ openRegisterAnswers });
+
 /**
- * `proj`'s four slots (`proj/needs.ts`), required: the steps of `team` that `proj`'s matcher tick and stall tick run,
+ * `proj`'s five slots (`proj/needs.ts`), required: the steps of `team` that `proj`'s matcher tick and stall tick run,
  * each at its place in the pass (hadron-server#6887), `team`'s answers about stopped and held workers
- * (hadron-server#6889), and what the alarm and availability doors ask of `team` (hadron-server#6888). The test setup
- * fills them under the same name (`test/registerHooks.ts`).
+ * (hadron-server#6889), what the alarm and availability doors ask of `team` (hadron-server#6888), and the register
+ * answer of a task warning (hadron-server#6891). The test setup fills them under the same name
+ * (`test/registerHooks.ts`).
  */
 export function provideProjNeeds(): void {
   projNeeds.provide('matcherTickSteps', 'team', async () => teamMatcherTickSteps);
   projNeeds.provide('stallTickSteps', 'team', async () => teamStallTickSteps);
   projNeeds.provide('stoppedAndHeld', 'team', async () => teamStoppedAndHeld);
   projNeeds.provide('alarmDoors', 'team', async () => teamAlarmDoors);
+  projNeeds.provide('registerAnswers', 'team', async () => teamRegisterAnswers);
 }
 
 /** The database client's two required slots (`shared/integrations/db/needs.ts`): what it does for a module on every write. */

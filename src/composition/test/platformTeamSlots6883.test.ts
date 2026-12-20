@@ -247,7 +247,8 @@ describe('where the slots are asked (cor:agt:070:04 for the launch grant)', () =
       // The four refusal classes and the two views of a reasons list, read where they are used.
       [WORKER]: ['generatedTickers'],
     });
-    expect(importers.sort()).toEqual([SESSION, WORKER]);
+    // hadron-server#6891 (slice 27): `proj`'s roster shows a worker's terminal through the calls (`workerTerminalView`).
+    expect(importers.sort()).toEqual([SESSION, WORKER, 'modules/proj/api/graphql/schema/resolvers.agentTaskMatching.ts'].sort());
   });
 
   it('the launch grant is asked in the same three places of a session start, with the same arguments, and failed in one', () => {

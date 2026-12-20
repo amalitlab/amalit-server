@@ -37,7 +37,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { loadWorkerWorkStates } from './matcher.js';
 import { MATCH_OUTCOME_RETENTION_HOURS } from './matchOutcomes.js';
-import { combinationKey, groupWorkerCombinations } from '../../../team/lib/agentTasks/utilization.js';
+import { combinationKey, groupWorkerCombinations } from './workerCombinations.js';
 import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serializationFailure.js';
 import { createAlarmSchedule } from '../../../platform/lib/agentTasks/teamLogStore.js';
 

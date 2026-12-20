@@ -16,7 +16,8 @@ import { type Context, withoutRequestCaches } from '../../../../core/api/graphql
 import { mayReadAppTasks, resolveParticipatedApp, withReadableApp, type TaskApp } from './resolvers.agentTask.js';
 import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
-import { countListOrOne, recordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js';
+import { countListOrOne } from '../../../../core/lib/keyCallUse.js';
+import { recordedKeyCall } from '../../../../platform/lib/hostKeyNeeds.js';
 import { loadRosterTaskSummaries, type RosterTaskSummary } from '../../../lib/agentTasks/rosterSummary.js';
 import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
 import { loadTeamRoster, type RosterEntry } from '../../../lib/agentTasks/roster.js';
@@ -25,7 +26,13 @@ import { WorkerNotFoundError } from '../../../../../shared/lib/entityRef/errors.
 import { resolveWorkerRef } from '../../../../platform/lib/entityRef/workerRef.js';
 import type { WorkerCheckStatus } from '../../../../platform/lib/workerCheckStatus.js';
 import { loadAppModelGroups, loadAppWorkerCheckStatuses, maySeeWorkerInternals } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
-import { workerTerminalView, type StoredWorkerTerminal } from '../../../../team/lib/workerTerminal.js';
+import { workerTerminalView } from '../../../../platform/lib/workerWriteNeeds.js';
+
+/**
+ * A worker's stored terminal report (`workers.terminal`, JSON), carried as it is stored. #6891: its shape is `team`'s;
+ * the roster only hands it to the view, which `team` answers through `platform`'s slot `workerTerminal`.
+ */
+type StoredWorkerTerminal = Prisma.JsonValue;
 import { groupComposition } from '../../../lib/agentTasks/composition.js';
 import { applyTeamReadStatementBudget, TEAM_READ_TX_MAX_WAIT_MS, TEAM_READ_TX_TIMEOUT_MS, TeamReadBusyError, isPrismaBusyExhaustion } from '../../../lib/agentTasks/teamReadBudget.js';
 import { canSeeUserPersonalFieldsMany } from '../../../../auth/lib/auth/userVisibility.js';
@@ -207,7 +214,7 @@ async function loadRosterWorkingState(
     where: { id: { in: workerIds } },
     select: { id: true, heldByUserId: true, heldAt: true, terminal: true },
   });
-  for (const r of rows) if (r.terminal) terminals.set(r.id, r.terminal as unknown as StoredWorkerTerminal);
+  for (const r of rows) if (r.terminal) terminals.set(r.id, r.terminal);
   const holds = rows.filter((r) => r.heldByUserId !== null);
   const holderIds = [...new Set(holds.map((h) => h.heldByUserId!))];
   if (holderIds.length === 0) return { holders, terminals };
