@@ -262,6 +262,18 @@ export function buildTransactionInventory(root) {
 
   // Give each lexical binding its own identity, including shadows of a callback parameter. Build scopes before the
   // dataflow pass so a declaration shadows throughout its block, even when it appears after a reference.
+  //
+  // The scope forms that are modelled: parameters, `var` (the function), `let`/`const`/`using` (the block, a `for`,
+  // `for…in`/`for…of` head or a `switch` case block), `catch` variables, function, class and enum declarations (the
+  // block they sit in) and the names of function and class expressions (their own body). Not modelled, each checked
+  // against a probe (#6582):
+  //   - a namespace body: its `let`/`const` land in the scope of the file, not of the namespace. A name there is never
+  //     the client of a callback, which has its own parameter, so no count changes;
+  //   - an `import` binding: not declared, so a reference to it keeps the name (see `bindingOf`). An import never holds
+  //     the client, so no count changes;
+  //   - a type parameter or a type alias: types are not values, so they shadow nothing, which is right;
+  //   - a default value (`{ a = tx } = x`, `(t = tx) => …`): the default is not followed, so a client reached only
+  //     through a default is missed (an undercount; the script only reports).
   const scopeBindings = new WeakMap();
   const declaredNames = new WeakMap();
   function declare(scope, name) {
@@ -286,7 +298,7 @@ export function buildTransactionInventory(root) {
   for (const info of files.values()) {
     (function indexBindings(node) {
       if (isFn(node)) for (const p of node.parameters) declare(node, p.name);
-      if ((ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) && node.name) declare(node.parent, node.name);
+      if ((ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node) || ts.isEnumDeclaration(node)) && node.name) declare(node.parent, node.name);
       if ((ts.isFunctionExpression(node) || ts.isClassExpression(node)) && node.name) declare(node, node.name);
       if (ts.isVariableDeclaration(node) && !ts.isCatchClause(node.parent)) declare(variableScope(node), node.name);
       if (ts.isCatchClause(node) && node.variableDeclaration) declare(node, node.variableDeclaration.name);
@@ -299,7 +311,9 @@ export function buildTransactionInventory(root) {
       const binding = scopeBindings.get(p)?.get(id.text);
       if (binding) return binding;
     }
-    return id.text; // unresolved globals retain their previous name-based behavior
+    // A name no scope declares (a global, an import) keeps its text as its identity. A resolved binding is its declaring
+    // identifier node, so the two kinds of key never meet in an environment.
+    return id.text;
   }
 
 
@@ -449,10 +463,12 @@ export function buildTransactionInventory(root) {
   }
 
   // ---------- where the client sits
-  // An environment maps a lexical binding to the property paths at which that binding holds the transaction client: '' when the name
-  // IS the client, 'db' when `name.db` is, 'transaction.tx' when `name.transaction.tx` is. A path that ends in '!' marks a
-  // property that is known to be there and NOT to be the client (`pooledDb!` after `{ tx, pooledDb: ctx.db }`), so that
-  // `opts.pooledDb ?? ctx.db` is read as the pooled client and not as the transaction.
+  // An environment maps a lexical binding to the property paths at which that binding holds the transaction client.
+  // The key is what `bindingOf` answers: the declaring identifier node for a resolved binding, the name for an unresolved
+  // one. A path is '' when the name IS the client, 'db' when `name.db` is, 'transaction.tx' when `name.transaction.tx` is.
+  // A path that ends in '!' marks a property that is known to be there and NOT to be the client (`pooledDb!` after
+  // `{ tx, pooledDb: ctx.db }`), so that `opts.pooledDb ?? ctx.db` is read as the pooled client and not as the
+  // transaction.
   const EMPTY = new Set();
   const isReal = (q) => !q.endsWith('!');
   const anyReal = (paths) => [...paths].some(isReal);
