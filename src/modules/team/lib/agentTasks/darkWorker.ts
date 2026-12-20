@@ -36,7 +36,7 @@ import { loadLastEventBySession, recentlyTouchedFilter, sessionActivityAt, toNai
 import { loadWorkerCheckStatuses, type WorkerCheckStatus } from '../../../platform/lib/workerCheckStatus.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { computeDueWakes, type DueWakeOut } from '../tickers/dueWakes.js';
-import { LEAD_CADENCE_EVENT_TYPE, LEGACY_LEAD_CADENCE_EVENT_TYPE, RELAUNCH_STUCK_EVENT_TYPE, type AlarmChain } from '../../../proj/lib/agentTasks/events.js';
+import { LEAD_CADENCE_EVENT_TYPE, LEGACY_LEAD_CADENCE_EVENT_TYPE, RELAUNCH_STUCK_EVENT_TYPE, type AlarmChain } from '../../../platform/lib/agentTasks/events.js';
 import { darkAlarmChain } from '../../../proj/lib/agentTasks/alarmChain.js';
 import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serializationFailure.js';
 import { isWorkerHeld, markHeldDarkEpisodes, releaseHeldDarkEpisodes } from './hostDelivery.js';
@@ -53,6 +53,16 @@ export const EXEMPT_PENDING = new Set(['TEAM_PAUSED', 'PAUSED', 'STOPPED']);
 type DarkWorker = { workerId: string; reason: DarkReason; status: WorkerCheckStatus; oldestWakeAgeSeconds: number | null };
 
 /**
+ * #7092: whether any of these workers has an open session (not ended, not deleted). Where none has, none has a live one,
+ * so the check status of every one of them is NO_SESSION (`loadWorkerCheckStatuses` finds its live sessions among the open
+ * ones), and the twenty-odd statements that would work the statuses out are not needed. Most Apps are in that state at any
+ * moment, and every evaluator pass asks about each of them.
+ */
+export async function anyOpenSession(db: PrismaClient, workerIds: string[]): Promise<boolean> {
+  return (await db.session.findFirst({ where: { workerId: { in: workerIds }, endedAt: null, deletedAt: null }, select: { id: true } })) !== null;
+}
+
+/**
  * The workers of one App that are dark now, with the reason that would open an episode (OVERDUE first), and the
  * evidence: the last check and the age of the oldest wake left unacknowledged past the window.
  */
@@ -64,6 +74,7 @@ async function darkWorkersOf(
   const workers = await db.worker.findMany({ where: { appId: app.id, retiredAt: null }, select: { id: true } });
   const out = new Map<string, DarkWorker>();
   if (workers.length === 0) return out;
+  if (!(await anyOpenSession(db, workers.map((w) => w.id)))) return out; // all NO_SESSION: none is eligible below
   // Dynamic: resolvers.teamChat imports modules that import this one.
   const { locateTeamChatChannel } = await import('../../../platform/api/graphql/schema/resolvers.teamChat.js');
   const channel = await locateTeamChatChannel({ db } as Context, app.id);

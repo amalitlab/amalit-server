@@ -15,8 +15,9 @@ import type { AddressInfo } from 'node:net';
 import { db } from '../../shared/integrations/db/client.js';
 import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../modules/auth/middleware/auth.js';
 import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixture.js';
+import { approvedMergeProof } from '../../modules/auth/test/mergeConsent.js';
+import { mergeUsers } from '../../modules/auth/controller/operations/mergeUsers.js';
 
-vi.mock('../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 let http: Server;
@@ -242,4 +243,22 @@ describe('#6153 an organization with zero Apps uses memory', () => {
     expect(await db.memory.count()).toBe(3);
     expect(await db.node.count({ where: { deletedAt: null } })).toBe(7);
   });
+
+  it('renames both owner roots and merges a memory owner without an App', async () => {
+    await ok(keys.owner, 'mutation { updateMyProfile(handle: "mo-renamed") { id } }');
+    const personal = await db.memory.findFirstOrThrow({ where: { ownerUserId: users.owner, urn: 'mo-renamed:mine' } });
+    expect(await db.urnAlias.count({ where: { entityType: 'MEMORY', entityId: personal.id, urn: 'mo-owner:mine' } })).toBe(1);
+    await ok(keys.owner, 'mutation($o: ID!) { updateOrganization(ref: $o, urn: "renamed.example") { id } }', { o: made.orgId });
+    expect((await db.memory.findUniqueOrThrow({ where: { id: made.docs!.id } })).urn).toBe('renamed.example:docs');
+    expect(await db.urnAlias.count({ where: { entityType: 'MEMORY', entityId: made.docs!.id, urn: 'memonly.example:docs' } })).toBe(1);
+    const target = await db.user.create({ data: { handle: 'mo-target' } });
+    const actor = await db.user.create({ data: { roles: ['ADMIN'] } });
+    const consentProof = await approvedMergeProof(db, users.owner, target.id, actor.id);
+    await mergeUsers(db, { sourceUserId: users.owner, targetUserId: target.id, actorUserId: actor.id, consentProof });
+    const merged = await db.memory.findUniqueOrThrow({ where: { id: personal.id } });
+    expect(merged).toMatchObject({ ownerUserId: target.id, urn: 'mo-target:mine' });
+    expect(await db.urnAlias.count({ where: { entityType: 'MEMORY', entityId: personal.id, urn: 'mo-renamed:mine' } })).toBe(1);
+    expect((await appLayerRows()).nonEmpty).toEqual([]);
+  });
+
 });

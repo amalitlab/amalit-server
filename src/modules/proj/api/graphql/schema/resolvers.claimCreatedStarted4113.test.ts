@@ -3,19 +3,18 @@
  * assignee is the caller is the claim, so the task is born STARTED in the one call: `startedAt` set, the events
  * `startAgentTask` writes, no not-started alarm (050:14), never matched. Every other create keeps today's statuses.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { taskStallTick } from '../../../jobs/taskStallEvaluator.js';
 import { taskMatcherTick } from '../../../jobs/taskMatcher.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as any;
 let org: any, app: any, me: any, other: any;
 const ctx = (userId: string = me.id): Context => ({ db, userId, roles: ['READER'] });
-const X = 'https://github.com/hadron-memory/hadron-server/issues/4113';
+const X = 'https://github.com/amalitlab/hadron-server/issues/4113';
 const create = (input: Record<string, unknown>, userId: string = me.id) =>
   M.createAgentTask({}, { input: { appRef: app.id, title: 'T', ...input } }, ctx(userId));
 const row = (id: string) => db.agentTask.findUniqueOrThrow({ where: { id } });

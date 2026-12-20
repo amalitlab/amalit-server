@@ -23,10 +23,9 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../formatError.js';
 import { newWarningScope, taskVisibilityWarnings, type WarningScope } from './resolvers.memoryConfigWarnings.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 // The bulk apply builds its ONE scope through this export; a test can hand it a smaller budget (the default stays real).
 const scopeBudget = vi.hoisted(() => ({ override: null as number | null }));
 vi.mock('./resolvers.memoryConfigWarnings.js', async (orig) => {

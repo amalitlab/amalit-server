@@ -17,10 +17,6 @@ import {
   resolutionLimitMessage, setResolutionLimits, type ResolutionLimits,
 } from './resolutionBudget.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 let memoryId: string;
 let foreignMemoryId: string;
 let reader: { id: string };

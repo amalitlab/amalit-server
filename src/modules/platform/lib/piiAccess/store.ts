@@ -37,14 +37,25 @@ export async function replaceReviewers(tx: Prisma.TransactionClient, appId: stri
   await tx.piiAccessRecord.create({ data: { appId, kind: 'REVIEWERS_CHANGE', actorUserId, settings: userIds } });
 }
 
-/** Append one entry under its actor. */
+/**
+ * Append one entry under its actor.
+ *
+ * A GAP row's times are the host's (only the host saw the missed accesses). A last time more than
+ * {@link GAP_CLOCK_SKEW_MS} ahead of the database clock is a fast host clock, not a refusal: the row is stored with the time
+ * lowered to the database's, and the first time with it when it would lie after. Nothing missed can be later than the post
+ * that reports it, so the lowered time is a true bound, and no stored row claims a time after it was recorded
+ * (hadron-cli#4001; the draft rule "Gaps are recorded, never silent"). A refused gap row is lost: the host drops it.
+ * The count and the structural checks (`input.ts`) are unchanged.
+ */
 export async function appendEntry(tx: Prisma.TransactionClient, appId: string, entry: PiiAccessEntry, actor: PiiActor) {
   if (entry.kind === 'ACCESS') {
     const { revision } = await readList(tx, appId);
     if (entry.listRevision > revision) throw badInput('listRevision is newer than the list of this App.');
   } else {
     const [{ now }] = await tx.$queryRaw<Array<{ now: Date }>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
-    if (entry.gapLastAt.getTime() > now.getTime() + GAP_CLOCK_SKEW_MS) throw badInput('gapLastAt lies in the future.');
+    if (entry.gapLastAt.getTime() > now.getTime() + GAP_CLOCK_SKEW_MS) {
+      entry = { ...entry, gapLastAt: now, gapFirstAt: entry.gapFirstAt > now ? now : entry.gapFirstAt };
+    }
   }
   return tx.piiAccessRecord.create({ data: { appId, ...entry, ...actor }, select: { id: true, recordedAt: true } });
 }
@@ -60,7 +71,8 @@ export async function readRecords(ctx: Context, appId: string, take: number, aft
 
 /**
  * One page of the deleted Apps whose record this person may still read and that still has a row, the latest deletion first
- * (#6737). `orgIds` are the organizations they administer now. `after` is the `seq` of the last App already seen.
+ * in the order they were stored (#6737): `seq` is given out inside each deletion's transaction and `deleted_at` is a server instance's own clock, so two Apps whose deletions overlapped can come the other way round. `orgIds` are
+ * the organizations they administer now. `after` is the `seq` of the last App already seen.
  */
 export async function readDeletedApps(db: Db, userId: string, orgIds: string[], take: number, after: bigint | null) {
   const found = await db.$queryRaw<Array<{ appId: string; name: string; deletedAt: Date; seq: bigint }>>`

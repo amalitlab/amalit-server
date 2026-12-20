@@ -2,9 +2,9 @@
 
 Holger's hosting choices are settled; the one-hour session is **not booked**.
 This document is preparation, not authorization to change alpha, DNS, routing or
-any device settings. Source: [#2037](https://github.com/hadron-memory/hadron-server/issues/2037),
+any device settings. Source: [#2037](https://github.com/amalitlab/hadron-server/issues/2037),
 Marco's relay of Holger's 2026-10-17 ruling (team chat #20335), and
-[#1865](https://github.com/hadron-memory/hadron-server/pull/1865)'s hosting review
+[#1865](https://github.com/amalitlab/hadron-server/pull/1865)'s hosting review
 (Rook #10476 / Xylon #10479). Eden confirmed the agreed hostname and
 Cloudflare proxy setting after Marco's content check (team chat #20348).
 
@@ -28,7 +28,7 @@ values. If isolation cannot be established, stop rather than falling back to
 
 Holger reports that everything worked but he timed out on every attempt; which
 clock expired is unproved. Five-minute sessions and 60-second pairing
-codes were too short for the workflow; [#1984](https://github.com/hadron-memory/hadron-server/pull/1984)
+codes were too short for the workflow; [#1984](https://github.com/amalitlab/hadron-server/pull/1984)
 made both configurable. Holger also reported device-setting friction and **did
 not use Apple Passwords for the Mac flow**. The Mac leg spent about 30 minutes
 before the provider was chosen. Do not repeat an Apple-first prompt hunt or count the page's provider
@@ -114,7 +114,7 @@ Compose deployment (30 minutes / five minutes; the old defaults are 300/60).
 The spike defaults to **600 seconds (10 minutes) server ceremony expiry** and a
 **300000 ms (five-minute) browser timeout hint**. The browser/provider may clamp
 that hint; it is not a guaranteed prompt duration. These settings follow
-[#2039](https://github.com/hadron-memory/hadron-server/issues/2039); they replace
+[#2039](https://github.com/amalitlab/hadron-server/issues/2039); they replace
 the former fixed 60-second expiry / 20-second hint without claiming which clock
 caused the earlier failures. Request options when the devices are ready.
 

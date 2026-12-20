@@ -10,6 +10,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
+import { pinClockToUtcMidday } from '../../../shared/test/pinUtcMidday.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 
@@ -27,6 +28,9 @@ import {
 import { runContext } from './appRunDeps.js';
 import { hadronSpawn, hadronChildRuns } from '../../../composition/lib/runner/tools/index.js';
 import type { AppRun } from '../../../generated/prisma/index.js';
+
+// #7013: the daily buckets this file asserts on roll at 00:00 UTC; keep the run away from it.
+pinClockToUtcMidday();
 
 let orgId: string;
 let appId: string;

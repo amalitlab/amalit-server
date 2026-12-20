@@ -15,8 +15,6 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 const ROOT = 'rank5169.example';
 let reader: string;
 let outsider: string;
@@ -122,7 +120,7 @@ describe('#5169: the URN half only narrows', () => {
     expect(ids(unreadable)).toEqual([]);
     // The whole envelope, not only the hits: an unreadable memory and a missing one answer identically.
     expect(unreadable).toEqual(missing);
-    expect(missing).toEqual({ hits: [], passages: [], total: 0, reason: null, degraded: null });
+    expect(missing).toEqual({ hits: [], passages: [], total: 0, hasMore: false, reason: null, degraded: null }); // #7093: an empty answer has no more rows
   });
 
   it('the same holds in the default mode and with a memory URN plus a fragment', async () => {

@@ -139,7 +139,7 @@ import { LIVE_ORG_MEMBERSHIP } from '../../../../modules/auth/lib/auth/liveOrgMe
 import { isSessionLive, loadLastEventBySession, sessionLapsesAt, sessionState, DEFAULT_SESSION_DORMANCY_DAYS } from '../../../../modules/platform/lib/sessionActivity.js';
 import type { SessionType } from '../../../../generated/prisma/index.js';
 import { hasBoundAppSession, strictSessionMemoryFilter } from '../../../../modules/platform/lib/auth/sessionPrivacy.js';
-import { projectSessionEventsFor } from '../../../../modules/analytics/api/graphql/schema/resolvers.usageProjection.js';
+import { projectSessionEventsFor } from '../../../../modules/core/api/graphql/schema/resolvers.usageProjection.js';
 import { effectiveMaxRevCount } from '../../../../modules/core/lib/platformRevCap.js';
 import { secretFields } from '../../../../modules/platform/api/graphql/schema/resolvers.secret.js';
 
@@ -454,7 +454,7 @@ async function appMemberOnlyView(ctx: Context, parent: { id?: string } | undefin
  */
 export const MEMBER_WITHHELD_APP_COLUMNS = [
   'agentTools', 'createUserPermission', 'identifyUserMethod', 'expiresAt', 'sessionTimeoutSeconds', 'sessionDormancyDays',
-  'agentSessionsExpire', 'anonymousTtlDays', 'trainingMode', 'surfaces', 'policy', 'sweepMode', 'teamPausedAt',
+  'agentSessionsExpire', 'anonymousTtlDays', 'trainingMode', 'surfaces', 'policy', 'sweepMode', 'teamPausedAt', 'chatTurnLimits',
 ] as const;
 export const memberWithheldAppColumns = Object.fromEntries(
   MEMBER_WITHHELD_APP_COLUMNS.map((field) => [
@@ -1952,7 +1952,7 @@ export const typeResolvers = {
       // answer (condition 2: a state and a role, never maxMembers or a member count, and answering FULL would reveal that the count
       // reached the maximum), so a full App reads OPEN where joinApp refuses it with MaxMembersExceededError.
       if (facts.isMember) return { state: 'MEMBER', role: null };
-      if (app.uninstalledAt) return { state: 'CLOSED', role: null };
+      if (app.uninstalledAt || facts.closedToCaller) return { state: 'CLOSED', role: null };
       try { return { state: 'OPEN', role: await resolveSelfJoinRole(ctx.db, app.id) }; }
       catch (e) { if (e instanceof SelfJoinNotAllowedError) return { state: 'CLOSED', role: null }; throw e; } // any other failure is a real failure, never CLOSED
     },

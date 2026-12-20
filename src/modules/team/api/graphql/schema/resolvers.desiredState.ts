@@ -30,7 +30,7 @@ import { writeInApp } from './resolvers.ticker.js';
 import { maySeeWorkerInternals } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
 import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
-import { appendLeaveAloneChangedEvent, appendSweepModeChangedEvent, eventActor } from '../../../../proj/lib/agentTasks/events.js';
+import { appendLeaveAloneChangedEvent, appendSweepModeChangedEvent, eventActor } from '../../../../platform/lib/agentTasks/events.js';
 import { keyEverHeldHostOperate, keyHostId, recordHostKeyUseApart } from '../../../lib/hostOperations/hostKey.js';
 import { loadHostDesiredState, SWEEP_MODES, type SweepMode } from '../../../lib/desiredState/desiredState.js';
 

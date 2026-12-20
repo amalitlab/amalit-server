@@ -1,12 +1,10 @@
 /** #1886: live installs/imports refuse Agent retirement without changing any row. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { waitForLockWaiters, waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as any;
 let userId: string;
@@ -92,6 +90,12 @@ describe('#1890 P3 fresh-role authorization pins', () => {
     expect(await db.agentOrgGrant.findMany()).toEqual(beforeGrants);
 
     await db.user.update({ where: { id: userId }, data: { roles: ['ADMIN'] } });
+    // #6902 (QPF A): the platform role alone no longer publishes an import, even when not demoted; nothing is written.
+    await expect(M.publishAgentImport(null, input, { ...ctx(), roles: ['ADMIN'] }))
+      .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    expect(await db.agentImport.findMany()).toEqual([]);
+    // The parent organization's ADMIN publishes it.
+    await db.orgMember.create({ data: { organizationId: alpha.id, userId, role: 'ADMIN' } });
     expect(await M.publishAgentImport(null, input, { ...ctx(), roles: ['ADMIN'] }))
       .toMatchObject({ parentAgentId: parent.id, importedAgentId: target.id });
   });

@@ -22,7 +22,7 @@ import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
 import { resolverView } from '../../../shared/mcp/resolverView.js';
 import { type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { questionFieldResolvers, questionMutations, questionQueries, type QuestionView, type QuestionLogView } from '../api/graphql/schema/resolvers.questions.js';
-import { isTrustedRefusal } from '../../../composition/api/graphql/formatError.js';
+import { isTrustedRefusal } from '../../core/api/graphql/formatError.js';
 import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import { AmbiguousLegacyUrnError } from '../../../shared/lib/entityRef/errors.js';
 import { userUrn } from '../../auth/lib/userHandle.js';

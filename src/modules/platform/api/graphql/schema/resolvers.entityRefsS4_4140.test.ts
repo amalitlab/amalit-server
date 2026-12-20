@@ -5,7 +5,7 @@
  * resource's own gate; every not-found a promotion door can produce is one answer naming only the
  * caller's ref; no raw URN or empty value reaches a foreign key.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { buildSchema, type GraphQLObjectType } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -13,9 +13,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { canOpenMemoryRecordById, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const M = resolvers.Mutation as any;
 const ctxOf = (userId: string) => ({ db, userId, roles: ['READER'], clientId: `user:${userId}` }) as unknown as Context;

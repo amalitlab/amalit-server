@@ -34,7 +34,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { loadLastEventBySession, sessionActivityAt, toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { loadPendingReasons } from '../tickers/checkPending.js';
 import { AGENT_PRESENT_STATUSES } from '../workerTerminal.js';
-import { RELAUNCH_STUCK_EVENT_TYPE } from '../../../proj/lib/agentTasks/events.js';
+import { RELAUNCH_STUCK_EVENT_TYPE } from '../../../platform/lib/agentTasks/events.js';
 import { darkAlarmChain } from '../../../proj/lib/agentTasks/alarmChain.js';
 import { EXEMPT_PENDING, partyJson } from './darkWorker.js';
 import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serializationFailure.js';
@@ -83,6 +83,32 @@ export async function relaunchAlarmMinutes(db: Db, appId: string): Promise<numbe
 /** What {@link noteRelaunchReport} needs of a stored report. */
 export type StoredRelaunchReport = { status: string; repair: string | null; repairReason: string | null };
 
+type RelaunchNote = { workerId: string; report: StoredRelaunchReport };
+
+/** (a) and (b): a stored report that ends the worker's episode. */
+const endsEpisode = (r: StoredRelaunchReport): boolean => r.repair === 'RELAUNCHED' || AGENT_PRESENT_STATUSES.has(r.status);
+
+/** A stored report that opens an episode, or updates the open one: a stay-down outcome nobody chose. */
+const staysDown = (r: StoredRelaunchReport): boolean =>
+  !endsEpisode(r) && r.repair !== null && STAY_DOWN_REPAIRS.has(r.repair) && !(r.repairReason && CHOSEN_STATE_REASONS.has(r.repairReason));
+
+/**
+ * #7063 — {@link noteRelaunchReport} for a whole batch, each worker at most once, in a fixed number of statements. If the
+ * batch's write fails for a reason of some row's own, it falls back to one worker at a time, so a bad row still costs only
+ * its own episode.
+ */
+export async function noteRelaunchReports(
+  tx: Prisma.TransactionClient,
+  args: { appId: string; reports: readonly RelaunchNote[]; now: Date },
+): Promise<void> {
+  const { appId, now } = args;
+  const reports = args.reports.filter((r) => endsEpisode(r.report) || staysDown(r.report)); // any other changes nothing
+  if (reports.length === 0) return;
+  const failure = await confined(tx, () => recordRelaunchReports(tx, { appId, reports, now }));
+  if (!failure) return;
+  for (const r of reports) await noteRelaunchReport(tx, { appId, ...r, now });
+}
+
 /**
  * Open, update or end the worker's episode for one report the host's terminal door has just STORED (a stale or refused
  * report never reaches here). Runs in that door's transaction, after the worker's row was locked FOR UPDATE, so two
@@ -92,15 +118,27 @@ export async function noteRelaunchReport(
   tx: Prisma.TransactionClient,
   args: { appId: string; workerId: string; report: StoredRelaunchReport; now: Date },
 ): Promise<void> {
-  // #5867 (cor:agt:070:01, as Proposed): the alarm's bookkeeping is best-effort and never costs the host its report. A
-  // failure in the episode write would otherwise abort the whole terminal-report transaction (every worker of the batch).
-  // A savepoint confines it: the episode write is undone, the report stays stored and answered, and one line says so
-  // (ids only; never the error text, which can carry row values).
+  // #5867 (cor:agt:070:01, as Proposed): the alarm's bookkeeping is best-effort and never costs the host its report. One
+  // line says the episode write was undone (ids only; never the error text, which can carry row values).
+  const { appId, workerId, report, now } = args;
+  const failure = await confined(tx, () => recordRelaunchReports(tx, { appId, reports: [{ workerId, report }], now }));
+  if (!failure) return;
+  const e = failure.error as { name?: unknown; code?: unknown };
+  console.warn(JSON.stringify({ event: 'relaunch_stuck.note_failed', appId, workerId, error: typeof e?.name === 'string' ? e.name : null, code: e?.code ?? null }));
+}
+
+/**
+ * Run an episode write inside a savepoint. A failure would otherwise abort the whole terminal-report transaction (every
+ * worker of the batch): the savepoint undoes the episode write alone and the failure is returned, so the report stays
+ * stored and answered (#5867).
+ */
+async function confined(tx: Prisma.TransactionClient, write: () => Promise<void>): Promise<{ error: unknown } | null> {
   const savepoint = 'relaunch_stuck_note';
   await tx.$executeRawUnsafe(`SAVEPOINT ${savepoint}`);
   try {
-    await recordRelaunchReport(tx, args);
+    await write();
     await tx.$executeRawUnsafe(`RELEASE SAVEPOINT ${savepoint}`);
+    return null;
   } catch (err) {
     // A serialization conflict, a deadlock or a timeout is not the episode row's fault: it propagates, so the door's own
     // retry or abort decides (the whole report is retried by the host), exactly as before the savepoint existed. The
@@ -112,46 +150,61 @@ export async function noteRelaunchReport(
     let rolledBack = true;
     await tx.$executeRawUnsafe(`ROLLBACK TO SAVEPOINT ${savepoint}`).catch(() => { rolledBack = false; });
     if (!rolledBack || isTransientFailure(err)) throw err;
-    const e = err as { name?: unknown; code?: unknown };
-    console.warn(JSON.stringify({ event: 'relaunch_stuck.note_failed', appId: args.appId, workerId: args.workerId, error: typeof e?.name === 'string' ? e.name : null, code: e?.code ?? null }));
+    return { error: err };
   }
 }
 
-async function recordRelaunchReport(
+async function recordRelaunchReports(
   tx: Prisma.TransactionClient,
-  args: { appId: string; workerId: string; report: StoredRelaunchReport; now: Date },
+  args: { appId: string; reports: readonly RelaunchNote[]; now: Date },
 ): Promise<void> {
-  const { appId, workerId, report, now } = args;
+  const { appId, reports, now } = args;
   const at = toNaiveUtc(now);
-  if (report.repair === 'RELAUNCHED' || AGENT_PRESENT_STATUSES.has(report.status)) {
-    // (a) and (b). Never before the open: the row's CHECK needs ended >= opened.
+  const ending = reports.filter((r) => endsEpisode(r.report)).map((r) => r.workerId);
+  if (ending.length > 0) {
+    // Never before the open: the row's CHECK needs ended >= opened.
     await tx.$executeRaw`
       UPDATE relaunch_stuck_episodes SET ended_at = GREATEST(opened_at, ${at}::timestamp)
-      WHERE worker_id = ${workerId} AND ended_at IS NULL`;
-    return;
+      WHERE worker_id = ANY(${ending}::text[]) AND ended_at IS NULL`;
   }
-  if (!report.repair || !STAY_DOWN_REPAIRS.has(report.repair)) return; // a dark report with no outcome changes nothing
-  if (report.repairReason && CHOSEN_STATE_REASONS.has(report.repairReason)) return;
-  const reason = report.repair === 'RELAUNCH_REFUSED' || report.repair === 'RELAUNCH_FAILED' ? report.repairReason : null;
+  const down = reports.filter((r) => staysDown(r.report)).map(({ workerId, report }) => ({
+    id: generateId(),
+    worker_id: workerId,
+    repair: report.repair,
+    repair_reason: report.repair === 'RELAUNCH_REFUSED' || report.repair === 'RELAUNCH_FAILED' ? report.repairReason : null,
+  }));
+  if (down.length === 0) return;
   // A continuing episode takes the latest outcome; its clock never moves.
-  const updated = await tx.$executeRaw`
-    UPDATE relaunch_stuck_episodes SET repair = ${report.repair}, repair_reason = ${reason}
-    WHERE worker_id = ${workerId} AND ended_at IS NULL`;
-  if (updated > 0) return;
-  if (!(await mayOpen(tx, appId, workerId, now))) return;
+  const continuing = await tx.$queryRaw<{ workerId: string }[]>`
+    UPDATE relaunch_stuck_episodes e SET repair = r.repair, repair_reason = r.repair_reason
+    FROM jsonb_to_recordset(${JSON.stringify(down)}::jsonb) AS r(worker_id text, repair text, repair_reason text)
+    WHERE e.worker_id = r.worker_id AND e.ended_at IS NULL
+    RETURNING e.worker_id AS "workerId"`;
+  const updated = new Set(continuing.map((e) => e.workerId));
+  const fresh = down.filter((r) => !updated.has(r.worker_id));
+  const may = await mayOpen(tx, appId, fresh.map((r) => r.worker_id), now);
+  const opening = fresh.filter((r) => may.has(r.worker_id));
+  if (opening.length === 0) return;
   // The worker's row lock makes this the only writer of its open row; ON CONFLICT is the backstop all the same.
   await tx.$executeRaw`
     INSERT INTO relaunch_stuck_episodes (id, app_id, worker_id, repair, repair_reason, opened_at)
-    VALUES (${generateId()}, ${appId}, ${workerId}, ${report.repair}, ${reason}, ${at}::timestamp)
+    SELECT r.id, ${appId}, r.worker_id, r.repair, r.repair_reason, ${at}::timestamp
+    FROM jsonb_to_recordset(${JSON.stringify(opening)}::jsonb) AS r(id text, worker_id text, repair text, repair_reason text)
     ON CONFLICT (worker_id) WHERE ended_at IS NULL DO NOTHING`;
 }
 
-/** An episode opens only for a worker with an open session that is not PENDING for a reason someone chose. */
-async function mayOpen(tx: Prisma.TransactionClient, appId: string, workerId: string, now: Date): Promise<boolean> {
-  const session = await tx.session.findFirst({ where: { workerId, endedAt: null, deletedAt: null }, select: { id: true } });
-  if (!session) return false;
-  const pending = (await loadPendingReasons(tx, appId, [workerId], now)).get(workerId);
-  return !(pending && EXEMPT_PENDING.has(pending));
+/** The workers an episode may open for: those with an open session that are not PENDING for a reason someone chose. */
+async function mayOpen(tx: Prisma.TransactionClient, appId: string, workerIds: string[], now: Date): Promise<Set<string>> {
+  if (workerIds.length === 0) return new Set();
+  const sessions = await tx.session.findMany({
+    where: { workerId: { in: workerIds }, endedAt: null, deletedAt: null }, select: { workerId: true }, distinct: ['workerId'],
+  });
+  const bound = sessions.map((x) => x.workerId).filter((id): id is string => id !== null);
+  const pending = await loadPendingReasons(tx, appId, bound, now);
+  return new Set(bound.filter((id) => {
+    const reason = pending.get(id);
+    return !(reason && EXEMPT_PENDING.has(reason));
+  }));
 }
 
 type OpenEpisode = { id: string; appId: string; workerId: string; openedAt: Date; eventId: string | null };

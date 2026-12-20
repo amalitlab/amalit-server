@@ -14,10 +14,6 @@ import { embedNode } from '../../../jobs/embedNodes.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 const DIM = 768;
 const oneHot = (slot: number): number[] => {
   const v = new Array(DIM).fill(0);

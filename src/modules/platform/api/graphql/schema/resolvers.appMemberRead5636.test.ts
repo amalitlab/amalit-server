@@ -4,7 +4,7 @@
  * the AI configuration and every unruled field answer `null` = withheld (never [] / 0 / false). Every "may this caller read
  * this App" surface agrees. Org Apps are unchanged.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
@@ -12,8 +12,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { appFieldInventory, classifyAppFieldProbe, REQUIRED_ARG_FIXTURES, type ProbeResult } from '../../../test/appFieldInventory.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const Q = resolvers.Query as any;
 const App = (resolvers as any).App;
@@ -31,7 +29,7 @@ beforeEach(async () => {
   await cleanDb(db);
   [owner, cook, boss, stranger, orgOnlyMember] = await Promise.all(['mrowner', 'mrcook', 'mrboss', 'mrstranger', 'mrorg'].map(user));
   app = await db.app.create({
-    data: { id: generateId(), name: 'mrapp', urn: `mrapp-${generateId().slice(-6)}:papp`, ownerUserId: owner.id, description: 'what it is', properties: { theme: 'dark' }, propertiesRevision: 2 },
+    data: { id: generateId(), name: 'mrapp', urn: `mrapp-${generateId().slice(-6)}:papp`, ownerUserId: owner.id, description: 'what it is', properties: { theme: 'dark' }, propertiesRevision: 2, chatTurnLimits: { inputChars: 10 } },
   });
   await createDbAppMember(db, app.id, owner.id, 'owner');
   await createDbAppMember(db, app.id, boss.id, 'owner');
@@ -150,7 +148,7 @@ describe('#5636 every withheld field is populated, so each guard is pinned', () 
     const channel = await db.channel.create({ data: { memoryId: team.id, loc: 'chats:team', name: 'team', chatRootNodeId: root.id } });
     const chat = await db.aiServiceConfig.create({ data: { id: generateId(), name: 'chat', appId: app.id, provider: 'anthropic', model: 'claude-y', apiKeyEncrypted: 'ciphertext-not-a-real-key' } });
     await db.app.update({ where: { id: app.id }, data: {
-      defaultChannelId: channel.id, chatbotAiConfigId: chat.id, policy: { rules: [] }, expiresAt: new Date(Date.now() + 86_400_000), teamPausedAt: new Date(),
+      defaultChannelId: channel.id, chatbotAiConfigId: chat.id, policy: { rules: [] }, expiresAt: new Date(Date.now() + 86_400_000), teamPausedAt: new Date(), chatTurnLimits: { inputChars: 10 },
     } });
     const linked = await db.memory.create({ data: {
       id: generateId(), name: 'Linked', urn: `mrlinked-${generateId().slice(-6)}:linked`, class: 'knowledge', visibility: 'PUBLIC', ownerUserId: owner.id,
@@ -158,8 +156,8 @@ describe('#5636 every withheld field is populated, so each guard is pinned', () 
     await db.appMemoryLink.create({ data: { appId: app.id, memoryId: linked.id, attachedBy: owner.id } });
   });
 
-  const SEL = 'policy expiresAt teamPausedAt chatbotAiConfigId defaultChannel { id } sharedMemory { id } attachedMemories { active }';
-  const FIELDS = ['policy', 'expiresAt', 'teamPausedAt', 'chatbotAiConfigId', 'defaultChannel', 'sharedMemory', 'attachedMemories'];
+  const SEL = 'policy expiresAt teamPausedAt chatbotAiConfigId chatTurnLimits defaultChannel { id } sharedMemory { id } attachedMemories { active }';
+  const FIELDS = ['policy', 'expiresAt', 'teamPausedAt', 'chatbotAiConfigId', 'chatTurnLimits', 'defaultChannel', 'sharedMemory', 'attachedMemories'];
 
   it('the owner reads a real value for each, so the pins below can fail', async () => {
     const r = await run(`query($r: ID!) { app(ref: $r) { ${SEL} } }`, as(owner.id), { r: app.id });

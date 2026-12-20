@@ -1,6 +1,6 @@
 /** #2168 security regressions. Three-org fixture adapted from Riana's private
  * review reproduction; committed assertions and controls are the author's. */
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAgentOrgGrant, createDbAgentSubscription, createDbAgentImport } from '../../../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../../../test/appWithKey.js';
@@ -22,7 +22,6 @@ import { compileBootPrompt } from './compileBootPrompt.js';
 import { mintAppRun } from '../../../jobs/appRuns.js';
 import { assertManualRunAllowed } from './resolvers.appRun.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 const org = (name: string) => db.organization.create({ data: { name, urn: `license-${generateId().toLowerCase()}.example` } });
 const user = () => db.user.create({ data: { handle: `license-${generateId()}`, roles: ['READER'] } });

@@ -41,6 +41,12 @@ beforeEach(async () => {
   await cleanDb(db);
   await db.oAuthClient.create({ data: { clientId, clientName: 'Claude Desktop', redirectUris: [REDIRECT] } });
 });
+// #7191: the GitHub link is the main button only where GitHub sign-in is configured (the default is the first
+// configured provider), so every test here configures GitHub; without it the default moves on (7191's own file).
+beforeEach(() => {
+  vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_ID', 'gh-client-7191');
+  vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_SECRET', 'gh-secret-7191');
+});
 afterEach(() => { vi.unstubAllEnvs(); });
 
 const query = (overrides: Record<string, string | undefined> = {}) => {

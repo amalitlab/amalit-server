@@ -4,7 +4,7 @@
  * stall alarm, which wakes the task's owner and climbs the chain (cor:agt:050:18 to :20), and the clear on the worker's own
  * next Hadron call (cor:agt:060:11).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -14,8 +14,6 @@ import { resolvers, type Context } from '../../../../composition/api/graphql/sch
 import { taskStallTick } from '../../jobs/taskStallEvaluator.js';
 import { pendingTaskWakes } from './taskWakes.js';
 import { umbrellaProjectOf } from '../../../../shared/test/umbrellaProject.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as any;
 const MIN = 60_000;
