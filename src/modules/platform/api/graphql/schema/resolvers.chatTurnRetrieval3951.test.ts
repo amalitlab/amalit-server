@@ -458,3 +458,163 @@ describe('#3951 with #6531: the retrieved block is metered as input and reserved
     expect(await db.node.count({ where: { memoryId: home.memoryId, loc: { startsWith: `${home.rootLoc}:messages:` } } })).toBe(0);
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Blind seat AT0.13238.3.2 on #7373 (Jorge): the P2 pins.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** More own-chat ties than any over-fetch window, so an exclusion applied only after the vector leg's ranking shows. */
+const OWN_TIES = 200;
+const DIM = 768;
+const UNIT = `[${Array.from({ length: DIM }, (_, i) => (i === 0 ? 1 : 0)).join(',')}]`;
+const vecStub: EmbeddingClient = {
+  model: 'stub', dim: DIM,
+  embed: async (texts: string[]) => texts.map(() => Array.from({ length: DIM }, (_, i) => (i === 0 ? 1 : 0))),
+} as unknown as EmbeddingClient;
+
+/** One content-chunk vector per node, all identical, so every node ties on the vector leg and only the filter decides. */
+async function addVector(nodeId: string, memoryId: string, text: string) {
+  for (const kind of ['abstract', 'chunk'] as const) {
+    await db.$executeRawUnsafe(
+      `INSERT INTO node_embeddings (id, node_id, memory_id, kind, provider, model, dim, chunk_index, char_start, char_end, chunk_text, embedding, created_at)
+       VALUES ($1, $2, $3, '${kind}', 'test', 'stub', ${DIM}, ${kind === 'chunk' ? 0 : 'NULL'}, ${kind === 'chunk' ? 0 : 'NULL'}, ${kind === 'chunk' ? text.length : 'NULL'}, $4, '${UNIT}'::vector, now())`,
+      generateId(), nodeId, memoryId, kind === 'chunk' ? text : null,
+    );
+  }
+}
+
+describe('#3951 blind P2 2: the own-chat exclusion holds on the vector leg and the fused search, and is literal', () => {
+  it('vector and hybrid: no node below the own root takes a rank, though many of them tie with the two others', async () => {
+    fakeTurn();
+    process.env.EMBEDDING_API_URL = 'http://stub.local/api/embed';
+    setEmbeddingClientForTests(vecStub);
+    const chatId = await startChat(alice.id);
+    const home = await homeOf(chatId);
+    await db.memory.update({ where: { id: home.memoryId }, data: { vectorIndexEnabled: true, embeddingSource: 'contentChunks' } });
+    for (let i = 0; i < OWN_TIES; i++) {
+      const n = await addNode(home.memoryId, `${home.rootLoc}:messages:${100 + i}-user`, `wombat ${i}`);
+      await addVector(n.id, home.memoryId, `wombat ${i}`);
+    }
+    const a = await addNode(home.memoryId, 'facts:one', 'wombat fact one');
+    const b = await addNode(home.memoryId, 'facts:two', 'wombat fact two');
+    await addVector(a.id, home.memoryId, 'wombat fact one');
+    await addVector(b.id, home.memoryId, 'wombat fact two');
+
+    for (const mode of ['vector', 'hybrid'] as const) {
+      const found = await nodeQueries.findNodes({}, {
+        query: 'wombat', mode, filter: { memoryRefs: [home.memoryId] }, limit: 8, offset: 0, expand: 0,
+        excludeSubtrees: [{ memoryId: home.memoryId, loc: home.rootLoc }],
+      } as Any, ctxFor(alice.id)) as Any;
+      const locs = found.hits.map((h: Any) => h.node.loc);
+      expect(locs.filter((l: string) => l.startsWith(`${home.rootLoc}:`)), mode).toEqual([]);
+      expect(locs, mode).toEqual(expect.arrayContaining(['facts:one', 'facts:two']));
+    }
+
+    const out = await turn(alice.id, chatId, 'wombat', 'k-vec');
+    expect(context()).not.toContain(`${home.rootLoc}:messages`);
+    expect(context()).toContain('wombat fact one');
+    expect(context()).toContain('wombat fact two');
+    expect(out.retrieval.degraded).toBeNull();
+  });
+
+  it('a loc with _ or % excludes exactly its own subtree, on the keyword and the vector leg', async () => {
+    process.env.EMBEDDING_API_URL = 'http://stub.local/api/embed';
+    setEmbeddingClientForTests(vecStub);
+    const kb = await orgKnowledge(org.id, 'escape-kb');
+    await db.memory.update({ where: { id: kb.id }, data: { vectorIndexEnabled: true, embeddingSource: 'contentChunks' } });
+    await db.agentMemoryItem.create({ data: { agentId: agent.id, memoryId: kb.id, role: 'read' } });
+    const nodes = {
+      own: await addNode(kb.id, 'chats:a_b%c:messages:1', 'quokka own'),
+      underscoreTwin: await addNode(kb.id, 'chats:aXbYc:messages:1', 'quokka twin'),
+      percentTwin: await addNode(kb.id, 'chats:a_bZZc:messages:1', 'quokka percent twin'),
+    };
+    for (const n of Object.values(nodes)) await addVector(n.id, kb.id, n.content!);
+    for (const mode of ['keyword', 'vector', 'hybrid'] as const) {
+      const found = await nodeQueries.findNodes({}, {
+        query: 'quokka', mode, filter: { memoryRefs: [kb.id] }, limit: 8, offset: 0, expand: 0,
+        excludeSubtrees: [{ memoryId: kb.id, loc: 'chats:a_b%c' }],
+      } as Any, ctxFor(admin.id)) as Any;
+      const locs = found.hits.map((h: Any) => h.node.loc).sort();
+      expect(locs, mode).toEqual(['chats:aXbYc:messages:1', 'chats:a_bZZc:messages:1']);
+    }
+  });
+});
+
+describe('#3951 blind P2 3: another person\'s private chat never reaches the turn', () => {
+  it('carol\'s private chat, even in a memory the Agent marks, gives alice nothing; carol herself finds it', async () => {
+    fakeTurn();
+    const carolChat = await startChat(carol.id, 'private');
+    const carolHome = await homeOf(carolChat);
+    const carolHomeClass = (await db.memory.findUniqueOrThrow({ where: { id: carolHome.memoryId } })).class;
+    expect(['personal', 'private']).toContain(carolHomeClass);
+    await addNode(carolHome.memoryId, `${carolHome.rootLoc}:messages:100-user`, 'axolotl is my secret');
+    await addNode(carolHome.memoryId, 'notes:diary', 'axolotl diary of carol');
+    // The strongest case: the Agent marks carol's private home for retrieval.
+    await db.agentMemoryItem.create({ data: { agentId: agent.id, memoryId: carolHome.memoryId, role: 'read', retrieval: true } });
+
+    const aliceChat = await startChat(alice.id);
+    const out = await turn(alice.id, aliceChat, 'axolotl', 'k-p0');
+    expect(lastSearchArgs.filter.memoryRefs).toContain(carolHome.memoryId);
+    expect(context()).not.toContain('axolotl');
+    expect(out.retrieval.hits).toBe(0);
+
+    // The same search as carol, from another of her chats, finds both: the gate is the memory's, not the chat's.
+    const carolOther = await startChat(carol.id, 'private');
+    await turn(carol.id, carolOther, 'axolotl', 'k-p1');
+    expect(context()).toContain('axolotl is my secret');
+    expect(context()).toContain('axolotl diary of carol');
+  });
+});
+
+describe('#3951 blind P2 5: a stored URN the strict emitter refuses does not fail the turn', () => {
+  it('a hit at a malformed stored loc is served best-effort and the turn applies', async () => {
+    fakeTurn();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const chatId = await startChat(alice.id);
+    const home = await homeOf(chatId);
+    await addNode(home.memoryId, 'legacy::doubled', 'capybara in a legacy row');
+    const out = await turn(alice.id, chatId, 'capybara', 'k-urn');
+    expect(out.state).toBe('APPLIED');
+    expect(context()).toContain('capybara in a legacy row');
+  });
+});
+
+describe('#3951 blind P2 6: a failed search fails the turn loudly and leaves nothing behind', () => {
+  it('the error surfaces, no message is written, the held tokens settle to 0, and the key runs again', async () => {
+    fakeTurn();
+    await db.quotaCounter.create({ data: { id: generateId(), scopeKind: 'app', scopeId: app.id, action: 'llm.tokens', window: 'day', used: 0, limit: 1_000_000, resetAt: new Date(Date.now() + 3_600_000) } });
+    const chatId = await startChat(alice.id);
+    const home = await homeOf(chatId);
+    const real = nodeQueries.findNodes;
+    nodeQueries.findNodes = (async () => { throw new Error('search outage'); }) as never;
+    const r = await refusal(() => turn(alice.id, chatId, 'hello', 'k-f0'));
+    nodeQueries.findNodes = real;
+    expect(r?.message).toContain('search outage');
+    expect(turnCalls).toHaveLength(0);
+    expect(await db.node.count({ where: { memoryId: home.memoryId, loc: { startsWith: `${home.rootLoc}:messages:` } } })).toBe(0);
+    const counter = await db.quotaCounter.findFirstOrThrow({ where: { scopeKind: 'app', scopeId: app.id, action: 'llm.tokens' } });
+    expect(counter.used).toBe(0);
+    // The claim was given back: the same key runs a real turn now.
+    const again = await turn(alice.id, chatId, 'hello', 'k-f0');
+    expect(again.state).toBe('APPLIED');
+    expect(again.replayed).toBe(false);
+  });
+});
+
+describe('#3951 blind P2 7: a revived item starts unmarked unless the attach marks it', () => {
+  it('re-attaching a soft-deleted marked item without the argument clears the mark; a live item keeps it', async () => {
+    const kb = await orgKnowledge(org.id, 'revive-kb');
+    await M.addMemoryToAgent({}, { agentRef: agent.id, memoryRef: kb.id, role: 'read', retrieval: true }, ctxFor(admin.id));
+    // A live item re-attached without the argument keeps its mark.
+    await M.addMemoryToAgent({}, { agentRef: agent.id, memoryRef: kb.id, role: 'read' }, ctxFor(admin.id));
+    expect(await markOf(kb.id)).toBe(true);
+    // The congruence sweep's detach is a soft delete that leaves the column as it was.
+    await db.agentMemoryItem.update({ where: { agentId_memoryId: { agentId: agent.id, memoryId: kb.id } }, data: { deletedAt: new Date() } });
+    await M.addMemoryToAgent({}, { agentRef: agent.id, memoryRef: kb.id, role: 'read' }, ctxFor(admin.id));
+    expect(await markOf(kb.id)).toBe(false);
+    // Revived with the argument: marked as asked.
+    await db.agentMemoryItem.update({ where: { agentId_memoryId: { agentId: agent.id, memoryId: kb.id } }, data: { deletedAt: new Date(), retrieval: true } });
+    await M.addMemoryToAgent({}, { agentRef: agent.id, memoryRef: kb.id, role: 'read', retrieval: true }, ctxFor(admin.id));
+    expect(await markOf(kb.id)).toBe(true);
+  });
+});
