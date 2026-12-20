@@ -36,7 +36,7 @@ describe('#5508 consent page: guidance before a loopback redirect', () => {
     expect(line).not.toBeNull();
     expect(line!.textContent).toContain('can’t be reached');
     expect(line!.textContent).toContain('paste it into the application');
-    expect(line!.textContent).toContain('hadron auth login --no-browser');
+    expect(line!.textContent).toContain('amalit auth login --no-browser');
     // It sits directly under "Returns to:", the only redirect-target text on the page.
     expect(line!.previousElementSibling?.textContent).toMatch(/^Returns to: /);
   });

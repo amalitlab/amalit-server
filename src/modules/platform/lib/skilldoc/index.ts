@@ -26,7 +26,7 @@ export {
   skillHost,
   type SkillHost,
 } from './hosts.js';
-export { HUMAN_LINE, LEGACY_HUMAN_LINE, render, SkillRenderError } from './render.js';
+export { HADRON_HUMAN_LINE, HUMAN_LINE, LEGACY_HUMAN_LINE, render, SkillRenderError } from './render.js';
 export { isNodeUrn, parseFile, SkillFileParseError, type SkillFile } from './parse.js';
 export {
   classifyDeclaration,

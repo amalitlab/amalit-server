@@ -19,7 +19,7 @@
  *      non-member FALLS THROUGH to the next rung rather than being widened to
  *      the whole org (Copilot on PR #1154);
  *   3. the EXPLICITLY SELECTED organization (`hadron_set_active_org`, the CLI's
- *      `hadron org use`), re-authorized here rather than trusted from storage;
+ *      `amalit org use`), re-authorized here rather than trusted from storage;
  *   4. the caller's SINGLE membership;
  *   5. and the two ends of the membership count. ZERO memberships resolve to
  *      the user-owned view — spec 048 made org-less users ordinary, and their

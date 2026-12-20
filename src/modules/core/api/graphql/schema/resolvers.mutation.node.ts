@@ -469,7 +469,7 @@ async function writeNodeCoreRaw(
      * the kind doors, the two merges), whose refusal can honestly name a
      * node-write route. Every other caller (clone, import, run tools, session
      * handoffs, asset references…) leaves it unset and its refusal offers no
-     * route: "use hadron node create" does not perform a clone or a run step
+     * route: "use amalit node create" does not perform a clone or a run step
      * (@codex, PR #1305).
      */
     governedContext?: GovernedContext;
@@ -3102,7 +3102,7 @@ export const nodeMutations = {
     //
     // PURE ROUTING, deliberately (@Holger): a door validates nothing and knows
     // nothing beyond which kind it is the door for. The authoring RULES stay in
-    // the tool that owns them — `hadron spec` and `hadron coding` are
+    // the tool that owns them — `amalit spec` and `amalit coding` are
     // closed-list exceptions on the audience ground, so porting their logic
     // here is exactly what we are NOT doing.
     //

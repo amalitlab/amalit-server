@@ -2,8 +2,9 @@
  * #1254 part 2 — the hadron-cli#622 cross-host acceptance matrix, both columns.
  *
  * `__fixtures__/crosshost-acceptance.json` is VENDORED, not authored here:
- * copied byte-for-byte from hadron-cli `internal/skilldoc/testdata/
- * crosshost-acceptance.json` at d58c279 (hadron-cli PR #699, #621's
+ * copied byte-for-byte from amalit-cli (renamed from hadron-cli) `internal/skilldoc/testdata/
+ * crosshost-acceptance.json` at 3c2249f (the binary rename, #4130: only the `$comment` text
+ * changed, `amalit skill export` to `amalit skill export`; before that d58c279, hadron-cli PR #699, #621's
  * acceptance: format `version: 2`, the writer cases moved out of `pending`
  * into a `writer` section; the live sections are byte-identical to 36dac1b
  * from #680; before that e67ff80 from #679, 3c30a38 from #678, 0894a9f from
@@ -21,7 +22,7 @@
  * in the same change.
  *
  * Neither `writer` nor `pending` is EXECUTED here. `writer` cases run against
- * the real `hadron skill export` in hadron-cli (each names its `test`), with a
+ * the real `amalit skill export` in hadron-cli (each names its `test`), with a
  * two-way guard there holding the subtests to this list; this runner pins only
  * that the section is present and well-formed, so a re-vendor that dropped it
  * fails here rather than passing as "nothing to check". The planner half of
@@ -49,7 +50,7 @@ import {
 } from './index.js';
 
 const FIXTURE = join(import.meta.dirname, '__fixtures__', 'crosshost-acceptance.json');
-const VENDORED_SHA256 = '6f81e1fdb3c63f047c20e0feaa3398250e97f721f8408faa4de0ba44e9004572';
+const VENDORED_SHA256 = 'd9079a50fbe159becd237f250231777deaf24edf1906e29af33efe15ecaa9add';
 
 const raw = readFileSync(FIXTURE);
 const m = JSON.parse(raw.toString('utf8'));

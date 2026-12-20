@@ -1,7 +1,7 @@
 /**
  * #7191 — `GET /oauth/authorize` without a `login_provider` signs in with the FIRST CONFIGURED provider in the fixed
  * order GitHub, Google, Apple, else with email (Logan's ruling on the issue). Before, the default was GitHub on every
- * deployment, so on a server without GitHub (Google only) `hadron login` and a connector's sign-in went to
+ * deployment, so on a server without GitHub (Google only) `amalit login` and a connector's sign-in went to
  * `/auth/github`, which answers 503 since #7190.
  *
  * "Configured" is #7190's shared `isSignInProviderConfigured`, never a second check. A provider the caller NAMES that

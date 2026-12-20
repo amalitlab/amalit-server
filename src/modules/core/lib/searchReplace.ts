@@ -27,7 +27,7 @@ export const MAX_REGEX_SOURCE = 1000;
 export interface ReplacerOptions {
   caseInsensitive?: boolean;
   regex?: boolean;
-  /** Literal mode only: match at ASCII word boundaries, as `hadron spec replace` does. */
+  /** Literal mode only: match at ASCII word boundaries, as `amalit spec replace` does. */
   wordBoundary?: boolean;
 }
 

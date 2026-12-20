@@ -105,7 +105,7 @@ export async function sharedChatKnowledgeMemoryIds(
  * Both segments carry information when the App and the Agent are named
  * differently ("Eng Team WL — Second Agent — shared chats"). But for a **team**
  * App they are normally identical: the Team Agent and the App it is installed
- * as are one concept to a user, and `hadron team --help`'s getting-started
+ * as are one concept to a user, and `amalit team --help`'s getting-started
  * sequence installs an agent called "MM Eng Team" under the name "MM Eng Team".
  * Composing blindly then stutters — "MM Eng Team — MM Eng Team — shared chats" —
  * which was the DEFAULT outcome for teams, not an edge case.

@@ -24,7 +24,7 @@
 
 import { parse as parseYaml } from 'yaml';
 import { normalizeBody, normalizeDescription } from './normalize.js';
-import { HUMAN_LINE, LEGACY_HUMAN_LINE } from './render.js';
+import { HADRON_HUMAN_LINE, HUMAN_LINE, LEGACY_HUMAN_LINE } from './render.js';
 
 /** `---\n…\n---\n` framing. The header group is optional so an EMPTY block is
  *  still frontmatter — to the host, and therefore to the frontmatter rule. */
@@ -105,7 +105,7 @@ export interface SkillFile {
    * as untouched, so the write side had to wait for the Go reference to take
    * the hash change too.
    *
-   * Still ABSENT from files on disk until `hadron skill export` ships
+   * Still ABSENT from files on disk until `amalit skill export` ships
    * (hadron-cli#621) and an installation re-exports; a header without it stays
    * valid and pairs by URN.
    */
@@ -220,7 +220,7 @@ function splitPreamble(rest: string): { preamble: string; body: string } {
       // framing
     } else if (!sawMachine && (machineHeader(line) !== null || legacyHeader(line) !== null)) {
       sawMachine = true;
-    } else if (sawMachine && !sawHuman && (line === HUMAN_LINE || line === LEGACY_HUMAN_LINE)) {
+    } else if (sawMachine && !sawHuman && (line === HUMAN_LINE || line === HADRON_HUMAN_LINE || line === LEGACY_HUMAN_LINE)) {
       // The human line is renderer preamble only AFTER a provenance line; a
       // foreign body that happens to start with it keeps it.
       sawHuman = true;

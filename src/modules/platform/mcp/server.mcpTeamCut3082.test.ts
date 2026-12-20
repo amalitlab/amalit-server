@@ -228,7 +228,7 @@ describe('#3082 R2: no worker binding on MCP', () => {
         const before = await snapshot();
         const out = await createTestableMcpServer(auth).callToolText('hadron_start_session', { description: 'cut', ...args });
         expect(out).toContain(`[${refusalCode}]`);
-        expect(out).toContain('hadron team session start');
+        expect(out).toContain('amalit team session start');
         expect(await snapshot(), JSON.stringify(args)).toEqual(before);
       }
     }
@@ -283,7 +283,7 @@ describe('#3082 ask 4: whoami no-session guidance points at the CLI, never at an
     const lone = await db.user.create({ data: { id: generateId(), githubId: nextFixtureGithubId(), githubUsername: `lone3082-${sfx}`, roles: ['READER'] } });
     const out = await createTestableMcpServer({ userId: lone.id, roles: ['READER'], clientId: `user:${lone.id}` } as never).callToolText('hadron_whoami', args);
     expect(out).toContain(lead);
-    expect(out).toContain('hadron team session start');
+    expect(out).toContain('amalit team session start');
     expect(out).toContain('hadron_start_session(description: "<task>")');
     expect(out).not.toContain('workerRef');
   });

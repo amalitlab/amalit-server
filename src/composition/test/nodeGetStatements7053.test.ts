@@ -1,5 +1,5 @@
 /**
- * #7053 — how many SQL statements one `hadron node get` runs: its five GraphQL requests, each through the real
+ * #7053 — how many SQL statements one `amalit node get` runs: its five GraphQL requests, each through the real
  * credential path, on two clients so the statements inside interactive transactions are counted apart from the rest.
  * Authentication and the transactions' own re-checks have to stay; what may shrink is everything outside them.
  */

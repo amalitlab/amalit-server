@@ -145,7 +145,7 @@ describe('loadGraphFromFs', () => {
     mkdirSync(rootNode, { recursive: true });
     writeNodeFiles(rootNode, { name: 'a' });
 
-    // .hadron node
+    // .amalit node
     const hadronNode = join(graphRoot, '.hadron', 'org', 'b');
     mkdirSync(hadronNode, { recursive: true });
     writeNodeFiles(hadronNode, { name: 'b' });

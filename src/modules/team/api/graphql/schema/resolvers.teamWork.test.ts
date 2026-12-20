@@ -395,7 +395,7 @@ describe('recordTeamWork — storage, governance, and races', () => {
   it('a CLI-shipped stale declaration makes a supported kind unwritable (the hadron-cli#401 symptom)', async () => {
     await record(ctx(contrib.id));
     const root = await findWorklogRoot();
-    // Exactly what `hadron team init` writes today: the same collection, with
+    // Exactly what `amalit team init` writes today: the same collection, with
     // a `kind` enum that predates the `repo` kind.
     const stale = JSON.parse(JSON.stringify((await db.memory.findUnique({
       where: { id: root!.memoryId }, select: { schema: true },

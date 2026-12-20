@@ -1,7 +1,7 @@
 /**
  * #1329 — authoring-attestation refusals a writer can act on, over the real
  * adapters: /graphql with a non-portal credential, /graphql with a user API key
- * (the CLI's credential, what `hadron api` prints) and /mcp.
+ * (the CLI's credential, what `amalit api` prints) and /mcp.
  *
  * A writer who can read the required task gets its URN, id, current revision and
  * the way to load it. Anyone else gets one projection, whatever they claimed and
@@ -79,7 +79,7 @@ const input = (authoredWith?: { task: string; revision: number }) => ({
 /** The GraphQL surface: a sign-in JWT with a session is not the portal path, so it attests. */
 const viaGraphql = (authoredWith?: { task: string; revision: number }) =>
   post(jwt, CREATE, { input: input(authoredWith) }, { 'x-hadron-session': generateId() });
-/** The CLI wire: a user API key on /graphql, the response `hadron api` prints. */
+/** The CLI wire: a user API key on /graphql, the response `amalit api` prints. */
 const viaCliWire = (authoredWith?: { task: string; revision: number }) => post(apiKey, CREATE, { input: input(authoredWith) });
 const viaMcp = async (authoredWith?: { task: string; revision: number }) => {
   const client = new Client({ name: 'attest-1329', version: '1' });
@@ -138,7 +138,7 @@ const RECOVERY = {
   load: {
     graphql: `node(ref: "${READABLE_URN}")`,
     mcp: `hadron_get_node(urn: "${READABLE_URN}")`,
-    cli: `hadron node get ${READABLE_URN}`,
+    cli: `amalit node get ${READABLE_URN}`,
   },
 };
 const NO_RECOVERY = { taskAccess: 'UNAVAILABLE', task: null, taskId: null, taskRevision: null, load: null };
@@ -166,12 +166,12 @@ describe('#1329 a readable task', () => {
 
   it('names the route the caller has: the CLI on GraphQL, hadron_get_node on MCP', async () => {
     const wire = await viaCliWire();
-    expect(wire.errors?.[0]?.message).toContain(`hadron node get ${READABLE_URN}`);
+    expect(wire.errors?.[0]?.message).toContain(`amalit node get ${READABLE_URN}`);
     expect(wire.errors?.[0]?.message).toContain('revision 3');
     const mcp = await viaMcp();
     expect(mcp.content[0]!.text).toMatch(/^\[authoring_attestation_missing\] /);
     expect(mcp.content[0]!.text).toContain(`hadron_get_node(urn: "${READABLE_URN}")`);
-    expect(mcp.content[0]!.text).not.toContain('hadron node get');
+    expect(mcp.content[0]!.text).not.toContain('amalit node get');
   });
 
   it('a plain member recovers without the manager-only config read', async () => {
