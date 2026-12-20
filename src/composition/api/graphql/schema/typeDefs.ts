@@ -10412,8 +10412,8 @@ const restTypeDefs = `#graphql
     (ids are unique), and the name form is at most one because a worker's name is unique per App,
     case-insensitively (workers_app_name_uniq, a functional unique on (app_id, lower(name)) that Prisma's schema
     cannot express — prisma/post-push.sql and migration 20260814130000); the name match itself is exact-case, so
-    a differently-cased selector selects nothing. Worker names are stored trimmed (the cast path trims a name
-    before storing it; there is no rename) and a non-empty selector is trimmed the same way, so an exact name
+    a differently-cased selector selects nothing. Worker names are stored trimmed (a cast and a rename both trim a name
+    before storing it) and a non-empty selector is trimmed the same way, so an exact name
     comparison always reaches a stored name. A null, empty or whitespace-only worker is treated as omitted — the
     full host list returns. An exact id match takes precedence over a name match, so a worker whose name equals
     another listed worker's id selects the id's row alone. A worker this host does not run — another host's, a
@@ -11752,8 +11752,9 @@ const restTypeDefs = `#graphql
     piiAccessRecords(appRef: ID!, limit: Int, after: String): PiiAccessRecordsPage!
 
     """
-    The caller's deleted Apps that still have a personal-data access record, the latest deletion first: those of the
-    organizations they are an ADMIN or OWNER of now, and those they owned themselves. Read each record with piiAccessRecords
+    The caller's deleted Apps that still have a personal-data access record: those of the organizations they are an ADMIN or
+    OWNER of now, and those they owned themselves. The latest deletion comes first, in the order the server stored them, so
+    the deletedAt of two Apps whose deletions overlapped can be the other way round. Read each record with piiAccessRecords
     and the appId. An App leaves the list when the last row of its record is deleted, 13 months after it was written. For a
     person; a worker session, an App key, a run and an impersonated session get APP_NOT_FOUND. Anyone else gets an empty page.
     Default 20, at most 200; pass endCursor as after for the next page.
@@ -14328,7 +14329,8 @@ const restTypeDefs = `#graphql
     visible to the caller is UNAVAILABLE (one answer). No authoredWith claim: a node whose role rule names an author task
     is SKIPPED, and a changed ungoverned node's authorship stamp reads unknown, as on a single MCP update (a seq-only change keeps the
     stamp: seq is ordering, not authored content). A server fault on one node fails the call with an error rather than
-    reporting that node as SKIPPED.
+    reporting that node as SKIPPED; the nodes handled before the fault stay written (each node is its own transaction)
+    and the error does not list them, so run with dryRun: true first (#6972).
     """
     updateNodes(input: UpdateNodesInput!): UpdateNodesResult!
 
@@ -16146,6 +16148,7 @@ const restTypeDefs = `#graphql
     # subscription is provisioned in the transaction that creates the chat.
     # A user-owned App has no anonymous chats: a start there with no userId,
     # session user or signed-in user is refused BAD_USER_INPUT and writes nothing.
+    # A start that finds no memory to keep the chat in is refused BAD_USER_INPUT.
     startChat(agentRef: ID!, userId: String, conversationName: String, "Omitted: memoryRef decides when given, else the Agent's defaultChatHome, else private (#5027). With memoryRef it must be omitted or equal the label the named memory's class derives, else BAD_USER_INPUT, judged after the memoryRef gate so it never discloses the class of a memory the caller cannot use, and before anything is written." scope: ChatScope, "#5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01): the memory the chat is saved in, an id or URN. It must be readable and writable by the caller as themselves, of class app, group, personal or private, and of this App's scope; anything else is refused CHAT_HOME_INVALID with one fixed message, before anything is created. An encrypted memory is allowed; with no cached key the start answers MEMORY_ENCRYPTED_NO_KEY." memoryRef: ID, isTestRun: Boolean = false, "#3096 / hrn:node:hadronmemory.com:specs:cor:dmo:150:08: optional client-reported model id, at most 256 UTF-16 code units, no control/format/line-separator characters or unpaired surrogates. Omitted or null fills empty for this call. Used only for prompt text and its immutable record, labelled client-reported; never billing, quotas or authorization. Invalid input refuses BAD_USER_INPUT without echoing it." llmModel: String, "#3957 (hrn:node:hadronmemory.com:specs:cor:dmo:050:10): optional AI config choice for this chat, stored with it: \`default\` or one of the chat App's own config ids from chatAiConfigChoices. Omitted keeps what the chat has. Any other id is refused as a missing config, revealing nothing about it." aiConfigChoice: String, "#5394 (hrn:node:hadronmemory.com:specs:cor:cht:010:02): the App this chat runs under (ID or URN), for a caller whose credential carries no App; the CLI's global --app. Naming another App than the credential's is refused CHAT_APP_NOT_IDENTIFIED." appRef: ID): ChatStartResult!
     """
     Process a user message (saves message, builds context, returns next prompt).
@@ -16202,11 +16205,15 @@ const restTypeDefs = `#graphql
     characters; at most 2,048 output tokens; a 45 s model call inside a 60 s request.
 
     Refusals, judged before the user message is written, so the same key may be sent again:
-    - CHAT_TURN_BUSY with extensions.retryable: true: another turn of this chat is in flight (one at a time per chat).
+    - CHAT_TURN_BUSY with extensions.retryable: true: another turn of this chat is in flight (one at a time per chat), or the
+      chat kept changing (a new message, or a move to another stage) across three attempts to prepare the turn.
     - RATE_LIMITED with extensions.retryAfterSeconds: more than 10 turns in a minute by this user in this App
       (hrn:node:hadronmemory.com:specs:cor:api:260:02).
     - QUOTA_EXCEEDED: the App's or the organization's daily llm.tokens counter has no room for this turn
       (hrn:node:hadronmemory.com:specs:cor:acl:050:04); tokens are reserved before the call and settled to actual use.
+    A turn whose compiled request needs more tokens than the first reservation reserves the rest before any write; if that
+    top-up is refused the turn returns FAILED with errorCode QUOTA_EXCEEDED, no message is written, and the clientKey is spent
+    (the same key replays this outcome).
     After the user message is written, a failure is returned, not thrown: state FAILED (the provider refused, or the reply
     could not be applied; errorCode says which) or UNKNOWN (the call timed out: it may have been answered and is never
     re-sent). Every model attempt records one chat-turn usage event naming the App's organization and the user.

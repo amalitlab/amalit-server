@@ -76,7 +76,7 @@ async function hold(lockSql: string, params: unknown[] = []): Promise<{ released
 /** The step's count without a hold (after a warm-up ask), then with `lockSql` held while it runs: the two must agree. */
 async function countsWithAndWithoutHold(request: string, caller: Caller, step: string, lockSql: string, params: () => Promise<unknown[]>, beforeAsk: () => Promise<void> = async () => undefined) {
   const s = await stepOf(request, caller, step);
-  const go = async () => { await beforeAsk(); return (await ask(world.keys[caller], s.query, s.variables)).ops; };
+  const go = async () => { await beforeAsk(); return (await ask(world.keys[caller], s.query, s.variables, world.sessions[caller])).ops; };
   await go();
   const free = await go();
   const { released } = await hold(lockSql, await params());

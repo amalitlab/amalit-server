@@ -1,10 +1,12 @@
 /**
  * hadron-server#7098 — the `job.pass` line and its steps, `jobStep` as a pass-through outside a pass, the
- * `HADRON_LOG_DETAIL` switch, and the `process.minute` line.
+ * `HADRON_LOG_DETAIL` switch, and the `process.minute` line. #7184: the pins the #7098 seats asked for.
  */
-import { afterEach, describe, expect, it } from 'vitest';
-import { redirectLogOutput } from '../log/index.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { performance } from 'node:perf_hooks';
+import { log, redirectLogOutput } from '../log/index.js';
 import { jobPassLineFields, jobStep, readLogDetail, runJobPass, setLogDetailForTest, statementLinesOn, writeDbOpLine } from './jobLine.js';
+import * as processLine from './processLine.js';
 import { processMinuteFields, startProcessMinuteLine } from './processLine.js';
 import { currentWorkScope, newWorkScope, runInWorkScope } from './workScope.js';
 
@@ -16,6 +18,22 @@ const capture = () => {
   return lines;
 };
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+/** #7184: a sink that throws on every line, and counts the lines it was handed, so a test can see it really threw. */
+const throwingSink = () => {
+  const sink = { calls: 0, threw: 0 };
+  undo.push(redirectLogOutput(() => { sink.calls++; sink.threw++; throw new Error('stdout gone'); }, 'info'));
+  return sink;
+};
+/** #7184: burn at least `cpuMs` of this process's CPU, measured, not waited for, so no timer resolution is involved. */
+const burnCpu = (cpuMs: number) => {
+  const base = process.cpuUsage();
+  let spin = 0;
+  for (;;) {
+    for (let i = 0; i < 1e5; i++) spin += i;
+    const used = process.cpuUsage(base);
+    if ((used.user + used.system) / 1000 >= cpuMs) return spin;
+  }
+};
 
 describe('#7098 jobStep outside a pass is a pass-through', () => {
   it('returns the same value and throws the same error, with no scope, in a request scope, and inside a step', async () => {
@@ -52,12 +70,6 @@ describe('#7098 the job.pass line', () => {
       return a;
     });
     expect(result).toBe('a');
-    const boom = new Error('x');
-    await runJobPass('j', async () => {
-      await expect(jobStep('rethrows', async () => { throw boom; })).rejects.toBe(boom);
-      expect(await jobStep('returns', () => null)).toBeNull();
-    });
-    lines.splice(1);
     expect(lines).toHaveLength(1);
     const line = lines[0];
     expect(line).toMatchObject({ level: 'info', event: 'job.pass', job: 'task-stall', outcome: 'ok', db_ops: 0, db_ms: 0, db_rows: 0 });
@@ -69,6 +81,17 @@ describe('#7098 the job.pass line', () => {
     expect(JSON.stringify(lines)).not.toContain('secret text');
   });
 
+  it('a step inside a pass passes its result and its error through unchanged (#7184, Blind F1)', async () => {
+    const lines = capture();
+    const boom = new Error('x');
+    await runJobPass('j', async () => {
+      await expect(jobStep('rethrows', async () => { throw boom; })).rejects.toBe(boom);
+      expect(await jobStep('returns', () => null)).toBeNull();
+    });
+    expect(lines).toHaveLength(1);
+    expect((lines[0].steps as Array<Record<string, unknown>>).map((s) => [s.step, s.outcome])).toEqual([['rethrows', 'error'], ['returns', 'ok']]);
+  });
+
   it('is written when the pass throws, with the error passed through and its code as the outcome', async () => {
     const lines = capture();
     const boom = Object.assign(new Error('secret text'), { code: 'P1001' });
@@ -78,9 +101,14 @@ describe('#7098 the job.pass line', () => {
     expect(JSON.stringify(lines)).not.toContain('secret text');
   });
 
-  it('a logger that throws loses the line only', async () => {
-    undo.push(redirectLogOutput(() => { throw new Error('stdout gone'); }, 'info'));
+  it('a logger that throws loses the line only (#7184, Blind F3: the sink was handed the line and threw)', async () => {
+    const sink = throwingSink();
     expect(await runJobPass('job', () => jobStep('s', () => 7))).toBe(7);
+    expect(sink.calls).toBe(1);
+    expect(sink.threw).toBe(1);
+    // The logger does not swallow the sink's error: it reaches the caller, so runJobPass's own catch is what held.
+    expect(() => log.info({ event: 'probe' })).toThrow('stdout gone');
+    expect(sink.calls).toBe(2);
   });
 
   it('sums the database work of the scope and of each step from the counters', () => {
@@ -103,9 +131,42 @@ describe('#7098 HADRON_LOG_DETAIL', () => {
     expect(() => readLogDetail({ HADRON_LOG_DETAIL: 'detail99x' })).toThrow(expect.objectContaining({ message: expect.not.stringContaining('detail99x') }));
   });
 
-  it('is off by default under the test environment', () => {
+  it('is off when HADRON_LOG_DETAIL is unset (#7184, Blind F2)', () => {
+    vi.stubEnv('HADRON_LOG_DETAIL', undefined);
+    undo.push(() => vi.unstubAllEnvs());
     undo.push(setLogDetailForTest(null));
-    expect(statementLinesOn()).toBe(process.env.HADRON_LOG_DETAIL?.trim().toLowerCase() === 'statements');
+    expect(statementLinesOn()).toBe(false);
+  });
+
+  it('a process that never booted reads a malformed value once, then logs no detail without reading it again (#7184, Local F2)', () => {
+    vi.stubEnv('HADRON_LOG_DETAIL', 'detail99x');
+    undo.push(() => vi.unstubAllEnvs());
+    undo.push(setLogDetailForTest(null));
+    expect(statementLinesOn()).toBe(false);
+    // Had the failure not been kept, this read would parse the environment again and turn the lines on.
+    vi.stubEnv('HADRON_LOG_DETAIL', 'statements');
+    expect(statementLinesOn()).toBe(false);
+    // The boot read still refuses: keeping the failure for the client does not turn a malformed value into "off".
+    vi.stubEnv('HADRON_LOG_DETAIL', 'detail99x');
+    expect(() => readLogDetail()).toThrow(/HADRON_LOG_DETAIL/);
+  });
+
+  it('writing a db.op line never throws, whatever the logger does (#7184, security P3-1, mutant J4)', () => {
+    const sink = throwingSink();
+    expect(() => writeDbOpLine('Worker', 'findMany', 1, 2, false)).not.toThrow();
+    expect(sink.threw).toBe(1);
+  });
+
+  it('a db.op line inside a request carries no job or step, even when the request is named (#7184, security N1, mutant J5)', async () => {
+    const lines = capture();
+    const request = newWorkScope('graphql');
+    request.name = 'listNodes';
+    await runInWorkScope(request, async () => { writeDbOpLine('Node', 'findMany', 1, 3, false); });
+    const ops = lines.filter((l) => l.event === 'db.op');
+    expect(ops).toHaveLength(1);
+    expect(ops[0]).toMatchObject({ model: 'Node', operation: 'findMany' });
+    expect(ops[0]).not.toHaveProperty('job');
+    expect(ops[0]).not.toHaveProperty('step');
   });
 
   it('a db.op line names the job and step inside a pass, nothing of the kind outside one', async () => {
@@ -139,22 +200,63 @@ describe('#7098 the process.minute line', () => {
       .toMatchObject({ cpu_pct: 0, el_delay_p50_ms: 0, el_delay_p99_ms: 0 });
   });
 
-  it('writes one line per flush, from the running process', async () => {
+  it('writes one line per flush, from the running process (#7184, Blind F10: measured, not timed)', () => {
     const lines = capture();
+    const before = performance.now();
     const line = startProcessMinuteLine({ intervalMs: 3_600_000 });
     undo.push(() => line.stop());
-    let spin = 0;
-    for (let i = 0; i < 2e6; i++) spin += i;
-    expect(spin).toBeGreaterThan(0);
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(burnCpu(5)).toBeGreaterThan(0);
     line.flush();
+    const elapsed = performance.now() - before;
     expect(lines).toHaveLength(1);
     const l = lines[0];
     expect(l.event).toBe('process.minute');
-    expect(l.interval_ms).toBeGreaterThanOrEqual(50);
-    expect((l.cpu_user_ms as number) + (l.cpu_system_ms as number)).toBeGreaterThan(0);
+    expect(l.interval_ms).toBeGreaterThanOrEqual(0);
+    expect(l.interval_ms as number).toBeLessThanOrEqual(Math.ceil(elapsed));
+    // At least 5 ms of CPU was spent inside the interval; the line rounds each half to whole milliseconds.
+    expect((l.cpu_user_ms as number) + (l.cpu_system_ms as number)).toBeGreaterThanOrEqual(4);
     expect(l.rss_mib).toBeGreaterThan(0);
     expect(l.heap_used_mib).toBeGreaterThan(0);
     for (const key of ['el_delay_p50_ms', 'el_delay_p99_ms', 'el_delay_max_ms', 'elu']) expect(typeof l[key], key).toBe('number');
+  });
+
+  it('a logger that throws in a flush loses the line only (#7184, security P3-2)', () => {
+    const line = startProcessMinuteLine({ intervalMs: 3_600_000 });
+    undo.push(() => line.stop());
+    const sink = throwingSink();
+    expect(() => line.flush()).not.toThrow();
+    expect(sink.threw).toBe(1);
+  });
+
+  it('the next line starts where the last flush ended, even when that flush lost its line (#7184, Blind F7)', () => {
+    const line = startProcessMinuteLine({ intervalMs: 3_600_000 });
+    undo.push(() => line.stop());
+    burnCpu(40);
+    const sink = throwingSink();
+    line.flush();
+    expect(sink.threw).toBe(1);
+    const failedAt = performance.now();
+    undo.pop()!();
+    const lines = capture();
+    line.flush();
+    const sinceFailed = performance.now() - failedAt;
+    expect(lines).toHaveLength(1);
+    // The lost line's interval (40 ms of CPU and more) is not carried into this one.
+    expect(lines[0].interval_ms as number).toBeLessThanOrEqual(Math.ceil(sinceFailed));
+    expect((lines[0].cpu_user_ms as number) + (lines[0].cpu_system_ms as number)).toBeLessThan(40);
+  });
+
+  it('starts once: a second start hands back the running line, and a stop lets the next start begin anew (#7184, Blind F8)', () => {
+    const first = startProcessMinuteLine({ intervalMs: 3_600_000 });
+    undo.push(() => first.stop());
+    expect(startProcessMinuteLine({ intervalMs: 3_600_000 })).toBe(first);
+    processLine.stopProcessMinuteLine();
+    const second = startProcessMinuteLine({ intervalMs: 3_600_000 });
+    undo.push(() => second.stop());
+    expect(second).not.toBe(first);
+    second.stop();
+    expect(startProcessMinuteLine({ intervalMs: 3_600_000 })).not.toBe(second);
+    processLine.stopProcessMinuteLine();
+    expect(() => processLine.stopProcessMinuteLine()).not.toThrow();
   });
 });
