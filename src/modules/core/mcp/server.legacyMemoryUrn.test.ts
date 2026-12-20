@@ -15,19 +15,12 @@
  * the promise #697 makes to every legacy reference ("accept forever", #239).
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { generateId } from '../../../shared/lib/id.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 /** The pre-migration (v1, compound) urn a stored reference would carry. */
 const LEGACY_URN = 'legacy-org.com:eng-team:eng-team:shared';
@@ -74,7 +67,7 @@ beforeEach(async () => {
       memoryId: memory.id,
       loc: 'chats:team',
       name: 'Team chat',
-      nodeType: 'chat',
+      nodeType: 'info',
     },
   });
 });

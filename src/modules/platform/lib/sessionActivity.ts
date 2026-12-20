@@ -213,6 +213,26 @@ export function isSessionLive(
 }
 
 /**
+ * hadron-server#7318: {@link isSessionLive} with the session's last usage event read only when the row alone does not
+ * already prove the session live. The verdict is the same one, exactly, not an approximation: the event enters it only
+ * through {@link sessionActivityAt}, as one more term of a `max`, so a later event can only move the idle deadline later;
+ * the end cap, the ended refusal and the promised hard expiry do not depend on it. A session the row proves live is
+ * therefore live whatever its last event says, and one the row does not prove live is judged with the event, as before.
+ *
+ * Every heartbeat (`touchLiveSession`) writes `updatedAt`, so a worker that drives its session is proven live by the row
+ * and its read skips the event probe (two operations: the planner setting and the probe). A caller that needs the last
+ * event for anything other than this verdict still reads it with {@link loadLastEventBySession}.
+ */
+export async function isSessionLiveNow(
+  db: LastEventDb,
+  session: { id: string } & Parameters<typeof isSessionLive>[0],
+  now: Date,
+): Promise<boolean> {
+  if (isSessionLive(session, null, now)) return true;
+  return isSessionLive(session, (await loadLastEventBySession(db, [session.id])).get(session.id), now);
+}
+
+/**
  * The earlier of the idle deadline and a promised hard expiry (#1036,
  * cor:agt:020:03). The idle deadline is inclusive; a hard expiry is exclusive
  * (R5: now >= expiresAt is expired), even when both deadlines coincide.
@@ -442,8 +462,7 @@ export async function usageEventCountsAsActivity(
     // App driving such a session keeps it live. Only DY-1's RESUME narrows to
     // person-less worker sessions; counting a drive does not.
     if (!ownsSession(principal, s)) return false;
-    const lastEvent = (await loadLastEventBySession(db, [sessionId])).get(sessionId);
-    return isSessionLive(s, lastEvent, now);
+    return await isSessionLiveNow(db, { ...s, id: sessionId }, now);
   } catch {
     return false;
   }

@@ -10,6 +10,7 @@ import { applyHttpTimeouts } from '../shared/lib/httpTimeouts.js';
 import { clearPortFile, portFilePath, writePortFile } from '../shared/lib/portFile.js';
 import { closeHttpListenerOutcome } from './lib/httpShutdown.js';
 import { errorToken, logFailedShutdownSteps, type EmbeddingStopOutcomes, type StepOutcome } from '../shared/lib/shutdownSteps.js';
+import { stopProcessMinuteLine } from '../shared/lib/telemetry/processLine.js';
 
 const port = Number(process.env.PORT ?? 4000);
 
@@ -49,6 +50,8 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) process.once(signal, () => 
   shuttingDown = true;
   // #2998: probes still served while draining answer /ready 503 stopping.
   readiness.markStopping();
+  // #7304: writes the last partial process.minute line, then stops it (#7184).
+  stopProcessMinuteLine();
   // #3021: keep accepting connections for a bounded window so a proxy polling
   // /ready sees 503 stopping before the listener closes. The hard deadline is
   // the window plus the original 10 s, so a long window never eats the drain.

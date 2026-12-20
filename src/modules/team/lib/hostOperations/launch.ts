@@ -31,8 +31,8 @@
  * carries, stores or returns one: an operation names a worktree and a family.
  */
 
-import { normalizeFamily } from '../../../proj/lib/agentTasks/family.js';
-import { loadWorkerRunRecord, resolveStartSettings, runFamilyOf, taskRunSettingsOf, type StartSettings, type TaskRunSettings } from '../../../proj/lib/agentTasks/runSettings.js';
+import { normalizeFamily } from '../../../platform/lib/family.js';
+import { loadWorkerRunRecord, resolveStartSettings, runFamilyOf, taskRunSettingsOf, type StartSettings, type TaskRunSettings } from '../../../platform/lib/agentTasks/runSettings.js';
 import { afterWaits, anchorNow, coveringSignals, lockStopFence } from '../stopSignals/state.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
@@ -41,7 +41,6 @@ import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { HOST_LAPSE_CHECK_INS_DEFAULT, lockAppHostLapse } from '../agentTasks/hosts.js';
 import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js';
 import { ASSIGNMENT_FAMILY, ASSIGNMENT_IN_EFFECT, ASSIGNMENT_JOIN, ASSIGNMENT_PROFILE, ASSIGNMENT_WORKTREES, lockHostSetup } from './assignments.js';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 
 /** A grant lives this long after it is minted (Proposed: long enough to start an agent, short enough to be useless later). */
 export const LAUNCH_GRANT_TTL_MS = 10 * 60_000;
@@ -149,8 +148,8 @@ export async function launchTaskSettings(tx: Prisma.TransactionClient, workerId:
  * open (not ended) session however quiet, the same fact the matcher's `needsHostStart` reads.
  */
 async function sessionStateOf(db: Db, workerId: string, now: Date): Promise<{ live: boolean; open: boolean }> {
-  const { loadWorkersActivity } = await import('../../../platform/api/graphql/schema/resolvers.worker.js');
-  const a = (await loadWorkersActivity({ db } as unknown as Context, [workerId], now)).get(workerId);
+  const { loadWorkersActivity } = await import('../../../platform/lib/workerActivity.js');
+  const a = (await loadWorkersActivity(db, [workerId], now)).get(workerId);
   return { live: a?.hasLiveSession ?? false, open: a?.bound ?? false };
 }
 
@@ -472,7 +471,7 @@ export async function failOperation(tx: Prisma.TransactionClient, operationId: s
   });
   if (n.count === 0) return false;
   const op = await tx.hostOperation.findUniqueOrThrow({ where: { id: operationId }, select: { appId: true, hostId: true, type: true, workerId: true } });
-  const { appendHostOperationEvent } = await import('../../../proj/lib/agentTasks/events.js');
+  const { appendHostOperationEvent } = await import('../../../platform/lib/agentTasks/events.js');
   await appendHostOperationEvent(tx, {
     appId: op.appId, type: 'host.operation.failed', operationId, hostId: op.hostId, operationType: op.type, workerId: op.workerId, createdAt: now,
   });

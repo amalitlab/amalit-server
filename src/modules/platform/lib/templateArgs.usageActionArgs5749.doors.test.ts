@@ -11,11 +11,9 @@ import { resolvers, type Context } from '../../../composition/api/graphql/schema
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { drainNodeUsage } from '../../analytics/lib/usageRecorder.js';
+import { drainNodeUsage } from '../../../shared/lib/pendingUsageWrites.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 let orgId: string;
 let ownerId: string;
@@ -81,6 +79,38 @@ describe('#6258 both recorders cut a long text argument, and the run still gets 
     expect(await createTestableMcpServer(auth()).callToolText(tool, { urn: nodeUrn('tasks:long'), args: { s: long } })).toContain(`[${long}]`);
     await vi.waitFor(async () => {
       expect((await db.usageEvent.findFirstOrThrow({ where: { type: 'action-run' } })).actionArgs).toEqual(cut);
+    });
+  });
+});
+
+/**
+ * #6533 (cor:dmo:080:02; cor:api:060:05): an unpaired surrogate or a NUL in an argument value or name used to lose the
+ * whole `action-run` event (Postgres refuses either in jsonb and the recorder swallows that). Both recorders now write the event
+ * with U+FFFD in its place, and the run still receives the original value, lone surrogate included.
+ */
+describe('#6533 both recorders keep the event when an argument holds an unpaired surrogate', () => {
+  // BLIND P2 at 9be543a7: a NUL (U+0000), which Postgres also refuses in jsonb, rides along in a value and a name.
+  const ARGS = { s: '\ud800x', 'n\udc00': 'v', o: { a: '\ud800' }, z: 'a\u0000b', 'm\u0000': 'w' };
+  const STORED = { s: '\ufffdx', 'n\ufffd': 'v', o: '{"a":"\\ud800"}', z: 'a\ufffdb', 'm\ufffd': 'w' };
+
+  beforeEach(async () => {
+    await db.node.create({ data: { id: generateId(), memoryId: memId, loc: 'tasks:lone', name: 'S', nodeType: 'task', isRunnable: true, content: '[{{s}}|{{z}}]', tags: [] } });
+  });
+
+  it('GraphQL runTask', async () => {
+    const result = await resolvers.Mutation.runTask({}, { nodeRef: nodeUrn('tasks:lone'), args: ARGS }, ctx());
+    expect(result, 'the run did not receive the original value').toContain('[\ud800x|a\u0000b]');
+    await drainNodeUsage(db);
+    await vi.waitFor(async () => {
+      expect((await db.usageEvent.findFirstOrThrow({ where: { type: 'action-run' } })).actionArgs).toEqual(STORED);
+    });
+  });
+
+  it.each(['hadron_run_action', 'hadron_run_task'] as const)('MCP %s', async (tool) => {
+    expect(await createTestableMcpServer(auth()).callToolText(tool, { urn: nodeUrn('tasks:lone'), args: ARGS }), 'the run did not receive the original value')
+      .toContain('[\ud800x|a\u0000b]');
+    await vi.waitFor(async () => {
+      expect((await db.usageEvent.findFirstOrThrow({ where: { type: 'action-run' } })).actionArgs).toEqual(STORED);
     });
   });
 });

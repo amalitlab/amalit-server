@@ -157,7 +157,7 @@ export type HostDesiredState = {
  * (app_id, lower(name)) that Prisma's schema cannot express; prisma/post-push.sql and migration 20260814130000),
  * and the name match itself is exact-case, so a differently-cased selector selects nothing. An exact id match
  * wins over a name match, so a worker whose name equals another listed worker's id yields the id's row alone.
- * Names are stored trimmed (the cast path trims a name before storing it, and there is no rename), and a
+ * Names are stored trimmed (a cast and a rename both trim a name before storing it), and a
  * non-empty selector is trimmed the same way, so an exact name comparison always reaches a stored name. A worker
  * the host does not run (another host's, a retired worker not on this host, an unknown id or name) answers the
  * same empty `workers` list as an unknown worker (hrn:node:hadronmemory.com:specs:cor:agt:020:08: denial and
@@ -252,8 +252,7 @@ export async function loadHostDesiredState(
 /** Each worker's last activity (the roster's own aggregate). */
 async function lastActivityOf(db: Db, workerIds: string[], now: Date): Promise<Map<string, Date | null>> {
   if (workerIds.length === 0) return new Map();
-  const { loadWorkersActivity } = await import('../../../platform/api/graphql/schema/resolvers.worker.js');
-  type Ctx = Parameters<typeof loadWorkersActivity>[0];
-  const activity = await loadWorkersActivity({ db } as unknown as Ctx, workerIds, now);
+  const { loadWorkersActivity } = await import('../../../platform/lib/workerActivity.js');
+  const activity = await loadWorkersActivity(db, workerIds, now);
   return new Map(workerIds.map((id) => [id, activity.get(id)?.lastActiveAt ?? null]));
 }

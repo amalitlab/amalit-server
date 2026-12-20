@@ -38,7 +38,7 @@ import { discoverableOrgWhere } from '../../../auth/lib/orgDiscoverability.js';
 import { aiConfigReadScope } from '../aiConfigReadScope.js';
 import { aiConfigOwnerKey, loadAiConfigOwners, type AiConfigOwnerRef } from '../aiConfigOwner.js';
 import { composeAiConfigUrn } from '../entityRef/aiConfigRef.js';
-import { AGENT_TASK_URN_PREFIX, servedAgentTaskUrn } from '../../../proj/lib/agentTasks/handle.js';
+import { AGENT_TASK_URN_PREFIX, servedAgentTaskUrn } from '../agentTasks/taskUrn.js';
 
 type AnyWhere = Record<string, unknown>;
 
@@ -74,7 +74,8 @@ function memoryScopeWhere(p: SearchPrincipal): AnyWhere {
       : {
           NOT: foreignIdentityScopedMemoryFilter(p.viewerUserId),
         };
-  return p.orgScopeId ? { AND: [base, { organizationId: p.orgScopeId }] } : base;
+  const scoped = p.leaveOutWhere ? { AND: [base, { NOT: p.leaveOutWhere }] } : base;
+  return p.orgScopeId ? { AND: [scoped, { organizationId: p.orgScopeId }] } : scoped;
 }
 
 /** Memory scope projected onto a Node `where`. */
@@ -87,7 +88,8 @@ function nodeScopeWhere(p: SearchPrincipal): AnyWhere {
             NOT: foreignIdentityScopedMemoryFilter(p.viewerUserId),
           },
         };
-  return p.orgScopeId ? { AND: [base, { memory: { organizationId: p.orgScopeId } }] } : base;
+  const scoped = p.leaveOutWhere ? { AND: [base, { memory: { NOT: p.leaveOutWhere } }] } : base;
+  return p.orgScopeId ? { AND: [scoped, { memory: { organizationId: p.orgScopeId } }] } : scoped;
 }
 
 // ── Predicate builders ──────────────────────────────────────────────────────

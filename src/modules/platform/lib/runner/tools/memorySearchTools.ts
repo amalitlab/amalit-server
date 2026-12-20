@@ -3,7 +3,7 @@
  * The adapter narrows the principal's canonical readable set to the run's org and cleartext memories.
  * Snippets remain untrusted data; the existing tools-hop framing owns their presentation to the model.
  */
-import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { nodeQueries } from '../../../../core/api/graphql/schema/resolvers.query.node.js';
 import { getAccessibleMemoryIds, withoutRequestCaches } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { normalizeFindNodesPaging } from '../../../../core/lib/findNodesPaging.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
@@ -94,10 +94,10 @@ export const hadronFindNodes: RunToolDef = {
     memoryUrn: { type: 'string', minLength: 1, description: 'Optional memory URN within this run’s organization.' },
     limit: { type: 'integer', minimum: 1, maximum: MAX_LIMIT, default: DEFAULT_LIMIT },
     // #5485: the node-type vocabulary of the MCP tool, so a run can ask for instructions (nodes of type system).
-    nodeType: { type: 'string', minLength: 1, description: 'Only nodes of exactly this type. Names the type, so it decides alone. Not comment or chat-message.' },
-    nodeTypes: { type: 'array', items: { type: 'string', minLength: 1 }, minItems: 1, maxItems: 20, description: 'Only nodes whose type is one of these. Not together with nodeType. Not comment or chat-message.' },
-    isRunnable: { type: 'boolean', description: 'true returns only runnable nodes (tasks) and is an explicit ask for instructions: it lifts the default that leaves system nodes out.' },
-    role: { type: 'string', minLength: 1, description: 'Only nodes with this role or a dotted descendant. A role in an instruction family (task, process, prompt, chatbot) lifts the default that leaves system nodes out.' },
+    nodeType: { type: 'string', minLength: 1, description: 'Only nodes of exactly this type. Names the type, so it decides alone. Without nodeType or nodeTypes only info nodes are searched. Not comment or chat-message.' },
+    nodeTypes: { type: 'array', items: { type: 'string', minLength: 1 }, minItems: 1, maxItems: 20, description: 'Only nodes whose type is one of these, for example ["record"] for run outputs. Not together with nodeType. Not comment or chat-message. Without nodeType or nodeTypes only info nodes are searched.' },
+    isRunnable: { type: 'boolean', description: 'true returns only runnable nodes (tasks) and is an explicit ask for instructions: it keeps every type but chat-message instead of info only.' },
+    role: { type: 'string', minLength: 1, description: 'Only nodes with this role or a dotted descendant. A role in an instruction family (task, process, prompt, chatbot) keeps every type but chat-message instead of info only.' },
   } },
   execute: async (ctx, args) => {
     if (Object.keys(args).some(key => !['query', 'memoryUrn', 'limit', 'nodeType', 'nodeTypes', 'isRunnable', 'role'].includes(key))) throw invalidArguments();
@@ -170,10 +170,10 @@ export const hadronFindNodes: RunToolDef = {
     let pages = 0;
     while (hits.length < limit && pages < MAX_SEARCH_PAGES) {
       pages++;
-      let found: Awaited<ReturnType<typeof resolvers.Query.findNodes>>;
+      let found: Awaited<ReturnType<typeof nodeQueries.findNodes>>;
       let byId: Map<string, { id: string; memoryId: string; loc: string; memory: { urn: string } }>;
       try {
-        found = await resolvers.Query.findNodes({}, {
+        found = await nodeQueries.findNodes({}, {
           query: args.query.trim(), mode: 'keyword', filter: { memoryRefs: ids, ...narrowing }, limit: pageSize,
           offset, expand: 0, includeTotal: false,
         }, principal);

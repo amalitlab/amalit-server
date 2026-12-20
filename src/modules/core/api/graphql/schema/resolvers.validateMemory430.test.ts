@@ -5,16 +5,12 @@
  * existing node-content gate: a reader of one memory sees that memory's rows, a caller who cannot read it gets the
  * not-found answer, and an encrypted memory (never mirrored) shows none.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { formatFindingLine } from '../../../lib/memoryValidation.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const Q = resolvers.Query as any;
 const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });

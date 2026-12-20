@@ -20,52 +20,25 @@
  *     when the worker came back.
  *
  * A worker's model family is its live session's, or one a live host can launch
- * it as (#1707, src/lib/agentTasks/family.ts); callers pass the family or
+ * it as (#1707, src/modules/platform/lib/family.ts); callers pass the family or
  * families they know.
  */
 
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
-import { type Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { loadWorkersActivity } from '../../../platform/api/graphql/schema/resolvers.worker.js';
+import { loadWorkersActivity } from '../../../platform/lib/workerActivity.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
-import { appendAvailabilityEvent, PLATFORM_ACTOR, type AvailabilityReason } from './events.js';
-import { familySpellings, normalizeFamily } from './family.js';
+import { appendAvailabilityEvent, PLATFORM_ACTOR, type AvailabilityReason } from '../../../platform/lib/agentTasks/events.js';
+import { familySpellings, normalizeFamily } from '../../../platform/lib/family.js';
+import { updateWorkerAvailabilities, updateWorkerAvailability } from '../../../platform/lib/agentTasks/teamLogStore.js';
 
 export const AVAILABILITY_REASONS: readonly AvailabilityReason[] = ['stalled', 'out-of-tokens', 'host-down', 'other'];
 
 /** A model family is a lowercase token (cor:agt:060:04), as chk_model_family_availability_shape pins it. */
-export { FAMILY_PATTERN } from './family.js';
+export { FAMILY_PATTERN } from '../../../platform/lib/family.js';
 
-/** The fields of an availability record the predicate reads. */
-export type AvailabilityRecord = {
-  state: string;
-  reason: string | null;
-  until: Date | null;
-  setAt: Date;
-  /** #3865: the full stored row carries who set it; the predicate does not read it. */
-  setBy?: string;
-  /** #2162: a `resetting` mark's stop instant; activity after it ends the mark. Absent reads as null. */
-  clearsOnActivityAfter?: Date | null;
-} | null;
-
-/**
- * Does this record make its subject unavailable for work right now? No record,
- * an `available` record, a lapsed `until`, and a `stalled` mark the worker has
- * since acted past all read as no.
- */
-export function recordInEffect(record: AvailabilityRecord, now: Date, lastActivityAt: Date | null = null): boolean {
-  if (!record || record.state !== 'unavailable') return false;
-  // cor:agt:060:02: a passed `until` reads as available, before the sweep records the lapse (#1766).
-  if (record.until && record.until.getTime() <= now.getTime()) return false;
-  // cor:agt:060:07 (Proposed): the worker's next activity ends a stall mark.
-  if (record.reason === 'stalled' && lastActivityAt && lastActivityAt.getTime() > record.setAt.getTime()) return false;
-  // #2162 (cor:agt:050:27): the relaunched agent's first activity ends a `resetting` mark. Only activity AFTER the host
-  // reported the old agent stopped counts, never after the mark was set: the old agent's own last calls, between the
-  // claim and the stop, must not lift it.
-  if (record.reason === 'resetting' && record.clearsOnActivityAfter && lastActivityAt
-      && lastActivityAt.getTime() > record.clearsOnActivityAfter.getTime()) return false;
-  return true;
-}
+// The predicate and its record type are `platform`'s (hadron-server#6882); re-exported for `proj` and `team`.
+export { recordInEffect, type AvailabilityRecord } from '../../../platform/lib/agentTasks/availabilityRecord.js';
+import { recordInEffect, type AvailabilityRecord } from '../../../platform/lib/agentTasks/availabilityRecord.js';
 
 /**
  * cor:agt:060:01 — available for work: neither the worker's own record nor its
@@ -123,7 +96,7 @@ export async function loadAvailabilityByFamily(
   const pairs = workers.flatMap((w) => w.families.flatMap((family) => familySpellings(family).map((f) => ({ appId: w.appId, family: f }))));
   const [own, activity, families] = await Promise.all([
     db.workerAvailability.findMany({ where: { workerId: { in: ids } } }),
-    loadWorkersActivity({ db } as unknown as Context, ids, now),
+    loadWorkersActivity(db, ids, now),
     pairs.length ? db.modelFamilyAvailability.findMany({ where: { OR: pairs } }) : Promise.resolve([]),
   ]);
   const ownBy = new Map(own.map((r) => [r.workerId, r]));
@@ -184,7 +157,7 @@ export async function markStalled(
       WHERE worker_id = ${args.workerId} FOR UPDATE`;
     const stalled = cur.state === 'unavailable' && cur.reason === 'stalled';
     if (!stalled && recordInEffect(cur, args.now)) return false;
-    await tx.workerAvailability.update({
+    await updateWorkerAvailability(tx, {
       where: { workerId: args.workerId },
       data: {
         state: 'unavailable', reason: 'stalled', until: null, setAt: args.now, setBy: 'stall-rule',
@@ -232,12 +205,12 @@ export async function clearStalledMarks(db: PrismaClient, now: Date): Promise<nu
     });
     if (stalled.length === 0) break;
     after = stalled[stalled.length - 1].workerId;
-    const activity = await loadWorkersActivity({ db } as unknown as Context, stalled.map((r) => r.workerId), now);
+    const activity = await loadWorkersActivity(db, stalled.map((r) => r.workerId), now);
     for (const r of stalled) {
       const at = activity.get(r.workerId)?.lastActiveAt;
       if (!at || at.getTime() <= r.setAt.getTime()) continue;
       const done = await db.$transaction(async (tx) => {
-        const n = await tx.workerAvailability.updateMany({
+        const n = await updateWorkerAvailabilities(tx, {
           where: { workerId: r.workerId, state: 'unavailable', reason: 'stalled', setAt: r.setAt },
           data: {
             state: 'available', reason: null, until: null, setAt: now, setBy: 'stall-rule',
@@ -316,7 +289,7 @@ async function readLapsed(db: PrismaClient, now: Date, after: string | null): Pr
  */
 async function recordLapse(db: PrismaClient, r: LapsedRecord, now: Date): Promise<boolean> {
   return db.$transaction(async (tx) => {
-    const n = await tx.workerAvailability.updateMany({
+    const n = await updateWorkerAvailabilities(tx, {
       where: { workerId: r.workerId, state: 'unavailable', until: r.until, setAt: r.setAt },
       data: {
         state: 'available', reason: null, until: null, setAt: r.until, setBy: 'lapse',

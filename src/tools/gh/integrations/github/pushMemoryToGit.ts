@@ -3,7 +3,6 @@ import { refuseStagedCheckoutLinks } from './stagedCheckoutLinks.js';
 import { UnsafeCheckoutPathError, confinedCheckoutPath, checkoutPathExists, ensureCheckoutDirectory, writeCheckoutFile, removeCheckoutPath, removeCheckoutFile } from '../localFs/confinedCheckoutPath.js';
 import { createDecipheriv } from 'crypto';
 import { join, dirname } from 'path';
-import { stringify } from 'yaml';
 import { GRAPHS_PATH } from '../../../../shared/config.js';
 import { pathUnderGraphsRoot, ProjectionPathError } from '../localFs/pathUnderGraphsRoot.js';
 import { db } from '../../../../shared/integrations/db/client.js';
@@ -15,10 +14,14 @@ import { deserializeTags } from '../../../../shared/integrations/db/provider.js'
 import {
   buildNodeFrontmatter,
   preserveUnmanagedFrontmatter,
+  gitNodeFrontmatterYaml,
   nodeFilePath,
   orphanedLegacyPaths,
 } from './nodeFrontmatter.js';
-import { InvalidRootMemoryError, rootLocForMemory } from '../localFs/loadNodeFromFs.js';
+import {
+  GIT_ROOT_README_OWNED_BY_REPOSITORY, GIT_TWO_ROOT_PAGES, renderRootManifest, rootReadmeBelongsToRepository,
+  rootReadmeOwnedByRepositoryMessage, slugRootLoc, twoRootPagesMessage,
+} from './rootPages.js';
 import { removeLegacySidecar } from './legacySidecar.js';
 import { validateGitBranch } from '../../lib/gitRef.js';
 import { hasIncompleteMirrorMutation } from './mirrorFileMutation.js';
@@ -36,8 +39,8 @@ function memoryLocalPath(orgUrn: string, memoryUrn: string): string {
 export interface PushResult {
   nodeCount: number;
   error?: string;
-  /** R206: set when an encrypted memory refused the push, whatever key the caller holds. */
-  errorCode?: typeof ENCRYPTED_GIT_SYNC_UNAVAILABLE;
+  /** Set for a typed refusal: an encrypted memory, whatever key the caller holds (R206), two live root pages (#7067), or an API-made slug node beside the repository's own README.md (#7069). */
+  errorCode?: typeof ENCRYPTED_GIT_SYNC_UNAVAILABLE | typeof GIT_TWO_ROOT_PAGES | typeof GIT_ROOT_README_OWNED_BY_REPOSITORY;
 }
 
 const encryptedRefusal = (memoryId: string): PushResult => {
@@ -225,6 +228,25 @@ async function pushMemoryToGitUnderLock(
     // Refuse the complete target/delete set before the first byte is changed.
     for (const node of nodes) preflightNodeFile(localPath, node.loc, memory.urn);
     confinedCheckoutPath(localPath, join(localPath, 'README.md'));
+
+    // #7067: a live legacy root and a live node at the slug loc share README.md. Refuse the WHOLE push, judged on the
+    // snapshot the files are rendered from and before any of them is written: the mutation answers only a Boolean, so a
+    // push that left one of the two out would read as a full one.
+    const rootLoc = slugRootLoc(memory.urn);
+    const legacyRoot = nodes.find(node => node.loc === '');
+    const slugNode = nodes.find(node => node.loc === rootLoc);
+    if (legacyRoot && slugNode) {
+      return { nodeCount: 0, error: twoRootPagesMessage(legacyRoot.id, slugNode), errorCode: GIT_TWO_ROOT_PAGES };
+    }
+    // #7069: the repository's own root page wins the slug over a node made through the API (cor:int:010:01). Same whole-push
+    // refusal, same reason: a push that left the node out would read as a full one.
+    if (slugNode) {
+      const owned = await rootReadmeBelongsToRepository(db, localPath, memoryId, { ...memory, source: memory.source }, slugNode);
+      if (owned) {
+        return { nodeCount: 0, error: rootReadmeOwnedByRepositoryMessage(slugNode.id, owned.path), errorCode: GIT_ROOT_README_OWNED_BY_REPOSITORY };
+      }
+    }
+
     // 5. Write each node as a self-contained frontmatter markdown file. A node
     // — leaf or parent — is `<...loc>.md` (children live in the sibling
     // `<seg>/` folder); edges are inline in `nodes:`, no sidecar.
@@ -259,7 +281,7 @@ async function pushMemoryToGitUnderLock(
       }, node.outgoingEdges);
       preserveUnmanagedFrontmatter(frontmatter, mdPath, localPath);
 
-      const fmYaml = stringify(frontmatter, { lineWidth: 0 }).trim();
+      const fmYaml = gitNodeFrontmatterYaml(frontmatter, node.loc);
       const body = node.content ?? '';
       writeCheckoutFile(localPath, mdPath, `---\n${fmYaml}\n---\n\n${body}\n`);
 
@@ -281,11 +303,7 @@ async function pushMemoryToGitUnderLock(
     // or not, is not a root page; without one the manifest carries the memory's
     // identity. A compound slug has no slug loc (its root is an open spec
     // question), so only the empty-loc root can stand in for it.
-    let rootLoc: string | undefined;
-    try { rootLoc = rootLocForMemory(memory.urn); } catch (err) {
-      if (!(err instanceof InvalidRootMemoryError)) throw err;
-    }
-    const hasRootNode = nodes.some((n) => n.loc === '' || n.loc === rootLoc);
+    const hasRootNode = legacyRoot !== undefined || slugNode !== undefined;
     // #5204 / cor:int:010:01 (Decided, answer A): a deleted root page's README.md is removed
     // like any other deleted node's file, and the repository has no front page until a new one
     // is written. While the root page survives only as a soft-deleted tombstone, step 6 writes
@@ -316,13 +334,7 @@ async function pushMemoryToGitUnderLock(
     if (!rootPageTombstoned && rootPageRemovedAt == null) {
       const rootPath = join(localPath, 'README.md');
       if (!checkoutPathExists(localPath, rootPath)) {
-        const rootFm = stringify({
-          urn: memory.urn,
-          name: memory.name,
-          description: memory.shortDescription ?? memory.description ?? '',
-          tags: memory.tags,
-        }, { lineWidth: 0 }).trim();
-        writeCheckoutFile(localPath, rootPath, `---\n${rootFm}\n---\n\n# ${memory.name}\n\n${memory.description ?? ''}\n`);
+        writeCheckoutFile(localPath, rootPath, renderRootManifest(memory));
       }
     }
 

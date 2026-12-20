@@ -18,7 +18,7 @@ import { escapePrismaLikePattern } from '../../../../core/lib/literalLocPrefix.j
 import { approvalStatePrismaWhere, type NodeApprovalState } from '../../../../core/lib/nodeApproval.js';
 import { COMMENT_NODE_TYPE } from '../../../../core/lib/comments/index.js';
 import { contentScopeWhere, effectiveContentScope } from '../../../../core/lib/comments/scope.js';
-import { edgeDisplayOrder } from '../../../../core/lib/edgeOrder.js';
+import { edgeDisplayOrder, outgoingEdgeRows } from '../../../../core/lib/edgeOrder.js';
 import { decryptNodesBatch } from '../../../../core/lib/nodeCrypto.js';
 import { nodesUsed, toNodeRefs } from '../../../../core/lib/nodeUse.js';
 import { markInherited, retainEffective } from '../../../lib/effectiveSystemMemory.js';
@@ -153,12 +153,16 @@ async function appNodesRead(ctx: Context, appRef: string, filter: AppNodesFilter
   return { where, inheritance, admitted };
 }
 
-/** The scope sources that admit a memory itself; an inherited base is in scope through its child only. */
+/**
+ * The scope sources that admit a memory itself; an inherited base is in scope through its child only. ATTACHED is left out
+ * on purpose (#6563): the caller reads an attached memory in their own right, so the node-edge listing needs no widening
+ * for it, and a scope source gives no access (cor:dmo:060:22).
+ */
 const ADMITTING_SOURCES: ReadonlySet<string> = new Set<AppMemorySourceKind>(['AGENT_SYSTEM', 'AGENT_LINK', 'TEAM_SPACE', 'APP_MEMORY']);
 
 /** Everything a returned `appNodes` / `appNodesPage` row carries. */
 const APP_NODES_INCLUDE = {
-  outgoingEdges: { include: { target: true }, orderBy: edgeDisplayOrder() },
+  outgoingEdges: outgoingEdgeRows(),
   incomingEdges: { include: { source: true }, orderBy: edgeDisplayOrder() },
   memory: { select: { id: true, urn: true, name: true, organizationId: true } },
 } satisfies Prisma.NodeInclude;

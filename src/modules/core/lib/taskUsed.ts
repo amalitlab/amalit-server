@@ -64,11 +64,22 @@ interface TaskUsedState extends TaskUsedScope {
   claim: AuthoredWithInput | null;
   /** A worker session named nothing under `warn`: warned once the write has committed. */
   missing: boolean;
+  /** #6652 — the database ids of the transactions that left something to warn about. */
+  missingTxIds: string[];
   /** The transaction the claim was last judged in: a retry opens a new one and is judged again (#6360, blind P2). */
   judgedIn: object | null;
 }
 
 const badInput = (message: string) => new GraphQLError(message, { extensions: { code: 'BAD_USER_INPUT' } });
+
+/**
+ * #7267 — a NUL byte cannot be stored in Postgres text: it is the caller's malformed text, so it is refused as a shape
+ * fault, before any read, not left to reach a lookup or a write (a masked INTERNAL_SERVER_ERROR). Exported for the run
+ * tools (#7338), which refuse this fault and apply no other claim rule.
+ */
+export function refuseNulInClaimTask(task: unknown): void {
+  if (typeof task === 'string' && task.includes('\u0000')) throw badInput('authoredWith.task holds no NUL byte.');
+}
 
 /** The input's shape, refused before any read. */
 function parseClaim(input: AuthoredWithInput | null | undefined): AuthoredWithInput | null {
@@ -76,6 +87,9 @@ function parseClaim(input: AuthoredWithInput | null | undefined): AuthoredWithIn
   if (input.reason != null && input.reason.length > TASK_USED_REASON_MAX_LEN) {
     throw badInput(`authoredWith.reason is at most ${TASK_USED_REASON_MAX_LEN} characters.`);
   }
+  // #7267 — see refuseNulInClaimTask.
+  if (input.reason != null && input.reason.includes('\u0000')) throw badInput('authoredWith.reason holds no NUL byte.');
+  refuseNulInClaimTask(input.task);
   if (input.task === NO_TASK) {
     if (input.revision != null) throw badInput('authoredWith.revision is omitted when task is "none".');
   } else if (!Number.isInteger(input.revision) || (input.revision as number) < 1) {
@@ -90,8 +104,8 @@ export function attestedClaim(input: AuthoredWithInput | null | undefined): { ta
 }
 
 export interface NodeWriteWarning {
-  /** The GraphQL response key of the mutation; `mcp` for a tool call. */
-  path: string;
+  /** The GraphQL response key of the mutation; null for a write with no GraphQL operation (a tool call): never a key, so no key can be mistaken for it (#7403). */
+  path: string | null;
   /** Who wrote, as the request's binding said at the write: the carrier answers the register for them. */
   workerId: string;
   agentId: string | null;
@@ -126,16 +140,34 @@ export async function withTaskUsed<T>(
   info: { path?: { key: string | number } } | null | undefined,
   write: () => Promise<T>,
 ): Promise<T> {
-  const state: TaskUsedState = { ctx, claim: parseClaim(input), record: null, missing: false, judgedIn: null };
+  const state: TaskUsedState = { ctx, claim: parseClaim(input), record: null, missing: false, missingTxIds: [], judgedIn: null };
   const result = await taskUsedStorage.run(state, write);
-  if (state.missing) {
+  if (await missingWasCommitted(state)) {
     const key = info?.path?.key;
     const actor = currentActor();
     const filed = callWarnings.getStore() ?? warnings.get(ctx) ?? [];
-    filed.push({ path: typeof key === 'string' ? key : 'mcp', workerId: actor.workerId!, agentId: actor.agentId });
+    filed.push({ path: typeof key === 'string' ? key : null, workerId: actor.workerId!, agentId: actor.agentId });
     if (!callWarnings.getStore()) warnings.set(ctx, filed);
   }
   return result;
+}
+
+/**
+ * #6652 — whether a write that named nothing committed. The write having resolved does not say so: a door may carry on
+ * past a transaction that rolled back, and with several transactions the last one says nothing about the others. So the
+ * database is asked which of them committed. A warning never changes what a call does (cor:agt:110:02): a failed
+ * question is logged, and the last judgement stands. A write that rejects warns nothing, whatever committed before it.
+ */
+async function missingWasCommitted(state: TaskUsedState): Promise<boolean> {
+  if (state.missingTxIds.length === 0) return state.missing;
+  try {
+    const [row] = await state.ctx.db.$queryRaw<Array<{ committed: boolean | null }>>`
+      SELECT bool_or(pg_xact_status(id::xid8) = 'committed') AS committed FROM unnest(${state.missingTxIds}::text[]) AS id`;
+    return row?.committed === true;
+  } catch (error) {
+    console.warn('[task-used] could not tell which transactions committed', error);
+    return state.missing;
+  }
 }
 
 /**
@@ -168,6 +200,50 @@ async function runnableTask(tx: Prisma.TransactionClient, ref: string): Promise<
 
 const currentState = (): TaskUsedState | undefined => taskUsedStorage.getStore() as TaskUsedState | undefined;
 
+/** What a judged claim leaves: the record a write stamps, or that the writer named nothing and `warn` applies. */
+interface ClaimVerdict {
+  record: TaskUsedState['record'];
+  missing: boolean;
+}
+
+/**
+ * The judgement itself, on whatever client it is handed. Throws the refusal. No claim: refused under `refuse` for a
+ * worker session, else `missing` under `warn`. A claim naming a task the writer may not record is refused under every
+ * setting.
+ */
+async function judgeClaim(tx: Prisma.TransactionClient, state: TaskUsedState): Promise<ClaimVerdict> {
+  const { ctx, claim } = state;
+  const actor = currentActor();
+  const worker = actor.workerId != null;
+  if (!claim) {
+    const mode = worker ? taskUsedEnforcement() : 'accept';
+    if (mode === 'refuse') throw new TaskUsedError('TASK_USED_REQUIRED');
+    return { record: null, missing: mode === 'warn' };
+  }
+  if (claim.task === NO_TASK) {
+    if (!claim.reason?.trim()) throw new TaskUsedError('TASK_USED_NONE_NEEDS_REASON');
+    return { record: { updatedUsing: null, updatedUsingRevision: null, updatedUsingReason: claim.reason }, missing: false };
+  }
+  const task = await runnableTask(tx, claim.task);
+  const allowed = !!task && (worker
+    ? !!actor.agentId && await coreNeeds.use('agentListsTask')(tx, ctx, actor.agentId, task.id)
+    : await (ctx.readsAuthorTask ? ctx.readsAuthorTask(tx, task.memoryId, task.loc) : isMemoryReadableFresh(ctx, task.memoryId, tx)));
+  if (!allowed) throw new TaskUsedError('TASK_USED_NOT_IN_LIST');
+  return { record: { updatedUsing: task!.id, updatedUsingRevision: claim.revision!, updatedUsingReason: claim.reason?.trim() ? claim.reason : null }, missing: false };
+}
+
+/**
+ * #7040 — judge the door's claim once, up front, before any node is read or written, for a door whose writes are each
+ * their own transaction (`updateNodes`). It refuses the whole call with the door's existing code and changes no state: it
+ * records nothing to stamp and files no warning (the per-node writes do both, in their own transactions). Outside a door
+ * it does nothing. Read-only, on the pooled client; a dry run goes through it too.
+ */
+export async function judgeTaskUsedAtDoor(ctx: Context): Promise<void> {
+  const state = currentState();
+  if (!state) return;
+  await judgeClaim(ctx.db as unknown as Prisma.TransactionClient, state);
+}
+
 /**
  * Judge the door's claim, once per door, in the write's transaction. Throws the refusal; on a pass, sets the record
  * that the database client and the revision snapshot read. Outside a door it does nothing.
@@ -176,28 +252,16 @@ export async function assertTaskUsed(tx: Prisma.TransactionClient, opts?: { chan
   const state = currentState();
   if (!state || state.judgedIn === tx) return;
   // A new transaction (a deadlock retry, or the next row of a bulk door) is judged afresh: what the last one found may no
-  // longer hold, and what it set is not this one's.
+  // longer hold, and what it set is not this one's. What the last one left to warn about stays in `missingTxIds` (#6652).
   state.judgedIn = null;
   state.record = null;
   state.missing = false;
-  const { ctx, claim } = state;
-  const actor = currentActor();
-  const worker = actor.workerId != null;
-  if (!claim) {
-    const mode = worker ? taskUsedEnforcement() : 'accept';
-    if (mode === 'refuse') throw new TaskUsedError('TASK_USED_REQUIRED');
-    // A write that changes no row commits nothing to warn about (#6360, George F2); a refusal still applies.
-    state.missing = mode === 'warn' && !opts?.changesNothing;
-  } else if (claim.task === NO_TASK) {
-    if (!claim.reason?.trim()) throw new TaskUsedError('TASK_USED_NONE_NEEDS_REASON');
-    state.record = { updatedUsing: null, updatedUsingRevision: null, updatedUsingReason: claim.reason };
-  } else {
-    const task = await runnableTask(tx, claim.task);
-    const allowed = !!task && (worker
-      ? !!actor.agentId && await coreNeeds.use('agentListsTask')(tx, ctx, actor.agentId, task.id)
-      : await (ctx.readsAuthorTask ? ctx.readsAuthorTask(tx, task.memoryId, task.loc) : isMemoryReadableFresh(ctx, task.memoryId, tx)));
-    if (!allowed) throw new TaskUsedError('TASK_USED_NOT_IN_LIST');
-    state.record = { updatedUsing: task!.id, updatedUsingRevision: claim.revision!, updatedUsingReason: claim.reason?.trim() ? claim.reason : null };
+  const verdict = await judgeClaim(tx, state);
+  state.record = verdict.record;
+  state.missing = verdict.missing && !opts?.changesNothing;
+  if (state.missing) {
+    const [{ id }] = await tx.$queryRaw<[{ id: string }]>`SELECT pg_current_xact_id()::text AS id`;
+    state.missingTxIds.push(id);
   }
   state.judgedIn = tx;
 }

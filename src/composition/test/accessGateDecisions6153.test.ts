@@ -16,7 +16,7 @@
  *   mRx   MCP   canReadMemory(db, auth, id, EXPLICIT_REF)           Y / -
  *   mW    MCP   canWriteToMemory(db, auth, id, EXPLICIT_REF)        Y / -
  *   mF    MCP   filterReadableMemoryIds(db, auth, every id) has id  Y / -   (the batch form of the row gate)
- *   mL    MCP   getAccessibleMemoryIds(db, auth) has id             Y / - / * (null: "all", the admin marker)
+ *   mL    MCP   getAccessibleMemoryIds(db, auth) has id             Y / -  (a list for every caller since #6715)
  *   gN    GQL   getAccessibleMemoryIds(ctx, id) has id              Y / -   (the node-content gate, point form)
  *   gL    GQL   memoryAccessFilter(ctx).memoryId.in has id          Y / -   (the list filter every node list uses)
  *   gRec  GQL   canReadMemoryRecord(ctx, row)                       Y / -   (the record gate, wider by design)
@@ -41,23 +41,23 @@
  *               list: one per-list batch, built from one context, shared by every row, the system record's memo included)
  *
  * KNOWN, NOT JUDGED HERE. Cells recorded in the golden exactly as the code answers today that look like defects or where
- * GraphQL and MCP disagree. This file pins them; it does not decide them (cross-check exceptions KNOWN-1..6 below;
+ * GraphQL and MCP disagree. This file pins them; it does not decide them (cross-check exceptions KNOWN-2..4 and 6 below; KNOWN-1 was
+ * closed by #6352 and KNOWN-5 by #6354;
  * KNOWN-7 is a manage cell, which no cross-check covers):
- *   KNOWN-1  o1-reader × p:in-app1 (a `writer` MemoryShare): GraphQL reads and writes (gN, gRec, gW via granteeShareAccess
- *            in getAccessibleMemoryIds / canReadMemoryRecord / requireMemoryWriteAccess); MCP refuses both
- *            (canReadMemoryRow and canWriteToMemory have no share arm). The same for o1-reader × p:free:o1:reader-share
- *            (a `reader` MemoryShare), except that GraphQL reads and refuses the write (granteeShareAccess' `requireWrite`).
+ *   KNOWN-1  CLOSED by hadron-server#6352 (cor:acl:010:01: a share applies on every transport). o1-reader × p:in-app1 (a
+ *            `writer` MemoryShare) and × p:free:o1:reader-share (a `reader` one) were read and written by GraphQL and
+ *            refused by MCP; MCP's row and write gates now ask the same predicate (granteeShareAccess) for a person acting
+ *            as themselves, so the cells mR, mRx, mF, mL (both) and mW, mWd, mWo (the writer share) changed to Y on
+ *            purpose, and the reader share still never writes. Its three cross-check exceptions are gone.
  *   KNOWN-2  o1-contrib and o1-contrib+worker-session × k:o1:holding: GraphQL writes the creator's no-App chat holding
  *            (requireMemoryWriteAccess, "createdBy === ctx.userId"); MCP canWriteToMemory refuses the creator.
  *   KNOWN-3  o1-contrib+worker-session × k:o1:holding: GraphQL reads it (the node gate's createdBy clause excludes only run
  *            principals); MCP readsOwnNoAppHolding refuses any bound session (cor:agt:050:08: a worker never silently
  *            becomes its human creator).
- *   KNOWN-4  imp:padmin>o1-reader × g:o1 and × p:in-app1: requireMemoryWriteAccess answers W (no impersonation check on the
- *            group writer arm or the share arm; on p:in-app1 every read column refuses, a write beyond read). Not reachable
- *            today: the read-only impersonation plugin refuses every mutation and /mcp refuses impersonation.
- *   KNOWN-5  o1-admin / o1-owner × k:o1:in-app1, k:o1:in-app-gone: effectiveAccess answers rwmd (memoryGrants' ORG_ROLE arm,
- *            "ADMIN/OWNER keep access, they bypass those gates on the enforced side too"), but only a PLATFORM role bypasses
- *            them: gN, mR and gW refuse (#653). The audit over-reports (the #362 drift tell).
+ *   KNOWN-4  imp:padmin>o1-reader × g:o1: requireMemoryWriteAccess answers W (no impersonation check on the group writer
+ *            arm). Not reachable today: the read-only impersonation plugin refuses every mutation and /mcp refuses
+ *            impersonation. Its p:in-app1 half (the share arm) was closed by hadron-internal#149: the write door asks the
+ *            share arm's refusal (shareArmRefusedTo), so gW, gWp and gWd there changed to FORBIDDEN on purpose.
  *   KNOWN-6  run:app1:o1-contrib × p:in-app-gone, p:in-app1:no-sub: GraphQL's node gate reads, for a run, the owner's
  *            personal memory of ANOTHER App and of an Agent with no subscription (the user branch admits every userId match
  *            and filters only private rows through MCP for runs); MCP refuses both (App isolation, subscription).
@@ -69,12 +69,8 @@
  * reader of the golden does not take them for unnoticed:
  *   - o1-contrib+worker-session × pv:free:o1 and × pv:in-app1: a worker-bound session of the owner reads, writes and
  *     manages the owner's private memories (gM=M, eA=rwmd), as the owner does.
- *   - padmin × sys:agentSolo: writes (mW=Y, gW=W) a person-owned Agent's definition it may not read (mR, gN refuse; the
- *     audit reports r---).
  *   - padmin × install:app1: the pre-flight write (gWp=W), manage (gM=M) and delete (eA=-w-d) of an install memory whose
  *     content it may not read (mR, gN refuse), and its record (gRec=Y).
- *   - padmin × every memory: the MCP list answers `*` ("all", the admin marker), while the row gate refuses some of them
- *     (another user's owner-owned memories, a holding, the install memory's content); see the cross-check exception.
  *
  * Regenerate the golden (only after a decision change was judged intended, never to make a red run green):
  *   ACCESS_GATE_GOLDEN_WRITE=1 pnpm test src/composition/test/accessGateDecisions6153.test.ts
@@ -149,53 +145,30 @@ except('KNOWN-6: the GraphQL node gate\'s user branch admits every personal/priv
 except(PERSONAL_FREE_MAP, 'mcp-list=point', ['solo'], ['p:free:solo']);
 // #6153 S5: po-owner's personal memories (the personal App key's world) are po-owner's own strict memories, as p:free:solo is solo's.
 except(PERSONAL_FREE_MAP, 'mcp-list=point', ['po-owner'], ['p:po:agent-z', 'p:po:free', 'p:po:in-po-app']);
-except('MCP getAccessibleMemoryIds answers null ("all", the admin marker) for a platform ADMIN/OWNER; the marker is not a ' +
-  'list, and the row gate still refuses another person\'s personal, private and user-owned memories (spec 047, #676), a ' +
-  'no-App holding, and an install memory\'s content (#2044)', 'mcp-list=point', ['padmin'], [
-  'app:team:solo-app', 'install:app1', 'k:o1:holding', 'p:free:o1', 'p:free:o1:reader-share', 'p:free:solo', 'p:in-app-gone',
-  'p:in-app1', 'p:in-app1:no-sub', 'pv:free:o1', 'pv:in-app1', 'sys:agentSolo', 'uo:k:solo',
-  // #6153 S5: po-owner's personal memories, another person's as p:free:solo is.
-  'p:po:agent-z', 'p:po:free', 'p:po:in-po-app',
-]);
 except(PERSONAL_FREE_MAP, 'mcp-list=point', ['o1-contrib', 'o1-contrib+app1'], ['k:o1:holding']);
 except(
   'MCP never runs its gate for an anonymous caller (/mcp answers 401, server.401.test.ts), so its row gate has no ' +
   'anonymous arm; GraphQL\'s last branch of getAccessibleMemoryIds serves PUBLIC, App-less, ownerless memories to anyone',
   'gql-read=mcp-read', ['anon'], PUBLIC_KNOWLEDGE,
 );
-except(
-  'MCP\'s row gate loads the row by id and never reads deletedAt (the platform-admin shortcut admits it); MCP doors ' +
-  'resolve a ref to a LIVE memory before they ask. The GraphQL node gate filters deletedAt: null itself',
-  'gql-read=mcp-read', ['padmin'], ['k:o1:deleted'],
-);
 // KNOWN, NOT JUDGED HERE (see the block at the top of this file): GraphQL and MCP disagree.
-except('KNOWN-1: a #778 MemoryShare is honoured by GraphQL (granteeShareAccess) and has no arm in MCP\'s gates',
-  'gql-read=mcp-read', ['o1-reader'], ['p:in-app1']);
-except('KNOWN-1: a #778 MemoryShare is honoured by GraphQL (granteeShareAccess) and has no arm in MCP\'s gates',
-  'gql-write=mcp-write', ['o1-reader'], ['p:in-app1']);
-except('KNOWN-1: a #778 MemoryShare is honoured by GraphQL (granteeShareAccess) and has no arm in MCP\'s gates; this one is a ' +
-  '`reader` share, so GraphQL reads and does not write', 'gql-read=mcp-read', ['o1-reader'], ['p:free:o1:reader-share']);
 except('a #778 MemoryShare admits its grantee to a free-standing personal memory (granteeShareAccess: "the share alone ' +
-  'admits" once the grantee is a live member of the owning organization); a `reader` share reads, never writes (KNOWN-1 for ' +
-  'MCP)', 'free-strict-owner-only', ['o1-reader'], ['p:free:o1:reader-share']);
+  'admits" once the grantee is a live member of the owning organization), on GraphQL and, since #6352, on MCP; a `reader` ' +
+  'share reads, never writes', 'free-strict-owner-only', ['o1-reader'], ['p:free:o1:reader-share']);
 except('KNOWN-2: a chat holding\'s creator writes it through GraphQL (requireMemoryWriteAccess "creator-scoped" arm); ' +
   'MCP canWriteToMemory has no creator arm (the access map never holds a holding)', 'gql-write=mcp-write', ['o1-contrib', 'o1-contrib+worker-session'], ['k:o1:holding']);
 except('KNOWN-3: a worker-bound session of the holding\'s creator reads it through GraphQL (the user branch\'s createdBy clause ' +
   'excludes only run principals); MCP readsOwnNoAppHolding refuses any bound session (cor:agt:050:08)',
   'gql-read=mcp-read', ['o1-contrib+worker-session'], ['k:o1:holding']);
 except('KNOWN-4: an impersonation reaches requireMemoryWriteAccess\'s user path, which checks no impersonation for a group ' +
-  '(getOrgWritableMemoryIds) or a share (granteeShareAccess); the read-only impersonation plugin refuses every mutation ' +
-  'before a door runs, and MCP refuses impersonation at init', 'gql-write=mcp-write', ['imp:padmin>o1-reader'], ['g:o1', 'p:in-app1']);
-except('KNOWN-5: effectiveAccess grants an org ADMIN/OWNER FULL on App-scoped knowledge ("they bypass those gates on the ' +
-  'enforced side too"), but only a PLATFORM role bypasses them: the node gate and requireMemoryWriteAccess (#653 branch) refuse',
-  'audit-read=gql-read', ['o1-admin', 'o1-owner'], ['k:o1:in-app1', 'k:o1:in-app-gone']);
+  '(getOrgWritableMemoryIds); the read-only impersonation plugin refuses every mutation before a door runs, and MCP refuses ' +
+  'impersonation at init', 'gql-write=mcp-write', ['imp:padmin>o1-reader'], ['g:o1']);
 except('effectiveAccess does not model the creator-scoped holding read and under-reports it on purpose ("under-reporting ' +
   'a holding owner is the safe direction", memoryGrants)', 'audit-read=gql-read', ['o1-contrib'], ['k:o1:holding']);
-except('effectiveAccess reports the #1787 record read of a user-owned Agent\'s definition to a platform admin; the content ' +
-  'gate refuses it until #1734 (isWriteBeyondRead: a write beyond read, #2206)', 'audit-read=gql-read', ['padmin'], ['sys:agentSolo']);
 except('#6153 S6: the record of a soft-deleted Agent\'s own system memory is opened by nobody (systemMemoryReadGrants finds no ' +
   'live Agent, and nothing after that answer runs: no platform-administrator shortcut), so the audit, which asks the same ' +
-  'judge, finds no record (NOT_FOUND); the platform administrator\'s node-content set holds every memory (gN)',
+  'judge, finds no record (NOT_FOUND); the platform administrator still reads its nodes (gN): #6715 refuses the platform role ' +
+  'only an Agent\'s instructions, a system row a live Agent points at, and this row is nobody\'s',
   'audit-read=gql-read', ['padmin'], ['sys:agentDel']);
 except('an explicit MemoryMember reader grant (cor:acl:010:01): membership in the group, not in the organization',
   'outsider-no-read', ['app-member'], ['g:o1:in-app1']);
@@ -234,9 +207,8 @@ function checks(table: Table): Check[] {
   return [
     // The MCP batch form is the row gate over many ids: it must answer exactly as the point gate.
     { name: 'mcp-batch=point', holds: (_c, _m, r) => r.mF === r.mR },
-    // A memory readable singly is in the MCP list and the reverse. '*' is the admin "all" marker: it is read as Y, so a
-    // row the marker covers and the point gate refuses is a named exception, not a silent pass.
-    { name: 'mcp-list=point', holds: (_c, _m, r) => (r.mL === '*' ? 'Y' : r.mL) === r.mR },
+    // A memory readable singly is in the MCP list and the reverse (#6715: the list is a list for every caller).
+    { name: 'mcp-list=point', holds: (_c, _m, r) => r.mL === r.mR },
     // The GraphQL node gate, point form and list filter, answer the same predicate.
     { name: 'gql-list=point', holds: (_c, _m, r) => r.gL === r.gN },
     // The record gate asked through a list (one batch for the list) answers exactly as asked for one record.

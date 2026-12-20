@@ -15,7 +15,7 @@
  * Approval is unchanged and pinned here as unchanged: a worker session approves nothing in the family without a
  * batch grant, and what is served is the last APPROVED revision until a person approves the new one.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent } from '../../../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../../../test/appWithKey.js';
@@ -28,11 +28,10 @@ import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { withCompileWrite } from '../../../lib/bootPrompt.js';
 import { resolveServedBootPrompt } from '../../../lib/bootPrompt/serve.js';
+import { newestApprovedRevisionOf } from '../../../../core/lib/nodeApproval.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { compileBootPrompt } from './compileBootPrompt.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const COMPILED = 'prompt.boot.compiled';
 const SOURCE = 'prompt.boot.source';
@@ -232,6 +231,34 @@ describe('#5453 Ask 5: what is served is the text of the CURRENT approval, for a
     await asWorker(() => compileAgent(ctxOf(manager.id)));
     await M.approveNode(null, { nodeRef: first.node.id }, ctxOf(manager.id));
     expect(await served()).toBe('text one');
+  });
+});
+
+describe('#5909 QBX: the current approved revision is removed from history', () => {
+  it('refuses an older approval until the current compiled revision is approved', async () => {
+    const ctx = ctxOf(manager.id);
+    const s = await source(agentMemId, 'boot:source', 'text A');
+    const first = await compileAgent(ctx);
+    const id = first.node.id as string;
+    expect(first.revNo).toBe(1);
+    await M.approveNode(null, { nodeRef: id }, ctx);
+
+    await M.updateNode(null, { input: { ref: s.id, content: 'text B' } }, ctx);
+    expect((await compileAgent(ctx)).revNo).toBe(2);
+    await M.approveNode(null, { nodeRef: id }, ctx);
+
+    await M.updateNode(null, { input: { ref: s.id, content: 'text C' } }, ctx);
+    expect((await compileAgent(ctx)).revNo).toBe(3);
+    const serve = () => resolveServedBootPrompt(db, { surface: 'chat', appId, agent: { id: agentId, name: agentName } });
+    expect(await serve()).toMatchObject({ content: 'text B', servedRevSeq: 2 });
+
+    const revision = await db.nodeRevision.findFirstOrThrow({ where: { nodeId: id, revNo: 2 } });
+    expect(await M.deleteNodeRevision(null, { nodeRevRef: revision.id }, ctx)).toBe(true);
+    expect((await newestApprovedRevisionOf(db, id)).found).toMatchObject({ revNo: 1 });
+    await expect(serve()).rejects.toMatchObject({ extensions: { code: 'BOOT_PROMPT_NOT_APPROVED' } });
+
+    await M.approveNode(null, { nodeRef: id }, ctx);
+    expect(await serve()).toMatchObject({ content: 'text C', servedRevSeq: 3 });
   });
 });
 

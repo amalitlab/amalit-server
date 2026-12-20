@@ -1,3 +1,4 @@
+import { DEFAULT_EDGE_TYPE } from './edgeType.js';
 import { mirroredAuthoredWith } from './authoringAttestation.js';
 
 /**
@@ -73,6 +74,9 @@ export interface EdgeForGit {
   /** Resolution-order hook (lower fires first), DB default 0. Emitted only
    *  when non-zero (omit-on-default), matching the importer's read-back. */
   priority?: number | null;
+  /** #721: the edge's type. Emitted (as `type:` right after `rel:`) only when it is not the default `relation`, so an
+   *  existing edge's bytes do not change; absent reads back as `relation`. */
+  type?: string | null;
 }
 
 /**
@@ -163,7 +167,7 @@ export function buildNodeFrontmatter(
  * Build the inline `nodes:` edge array for a node's frontmatter.
  *
  * Field order and keys match the CLI's `nodedoc` edgeEntry (the codec behind
- * `hadron node export` / `hadron node import`) so an exported file is
+ * `amalit node export` / `amalit node import`) so an exported file is
  * byte-identical to the CLI and the two never drift:
  *
  *   `id, loc, rel, edgeLoc, description, data, runnable, condition, priority`
@@ -193,6 +197,7 @@ export function buildEdgeFrontmatter(outgoingEdges: EdgeForGit[]): Array<Record<
       const entry: Record<string, unknown> = { id: e.target.id };
       if (e.target.loc) entry.loc = e.target.loc;
       entry.rel = e.name ?? '';
+      if (e.type != null && e.type !== DEFAULT_EDGE_TYPE) entry.type = e.type;
       if (e.loc) entry.edgeLoc = e.loc;
       if (e.description != null) entry.description = e.description;
       if (e.data != null) entry.data = e.data;
@@ -201,7 +206,7 @@ export function buildEdgeFrontmatter(outgoingEdges: EdgeForGit[]): Array<Record<
       // Node.isRunnable filtering treats false specially), and the CLI's edge
       // model has no null. So an explicit-false edge collapsing to null on a sync
       // round-trip is inert; emitting `runnable: false` would instead break the
-      // byte-for-byte parity with `hadron node export` that this builder exists for.
+      // byte-for-byte parity with `amalit node export` that this builder exists for.
       if (e.isRunnable) entry.runnable = true;
       if (e.condition != null) entry.condition = e.condition;
       if (typeof e.priority === 'number' && e.priority !== 0) entry.priority = e.priority;

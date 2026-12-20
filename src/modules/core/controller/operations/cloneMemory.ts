@@ -1,5 +1,5 @@
 import { lockMemoryStructures } from '../../lib/memoryStructureLock.js';
-import { isAgentOwnMemory, isSpecNode, specNotAllowedInAgentMemoryError } from '../../lib/specPlacement.js';
+import { assertCopiesNoSpec } from '../../lib/specPlacement.js';
 import { notKeptRecordWhere, notOwnerWrittenWhere } from '../../lib/ownedNodeFamilies.js';
 import { assertCopiedIncludesWritable, resyncDerivedIncludesForNodes, type ReadableMemoryIds } from '../../lib/includes/writeIncludes.js';
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
@@ -260,8 +260,9 @@ export async function cloneMemoryGraphInTx(
   const refreshed = await reconcileStampedNodes(tx, source.id, selectedNodes);
   const nodes = selectedNodes.map((n) => refreshed.get(n.id) ?? n);
   // #6228 — the copy of a system memory is the new Agent's own (`cloneAgent`, its one caller for that class), and the
-  // copied nodes are arrivals in it: a source that still holds a spec is refused before the first insert.
-  if (isAgentOwnMemory({ class: source.class, isInstallMemory: false }) && nodes.some(isSpecNode)) throw specNotAllowedInAgentMemoryError();
+  // copied nodes are arrivals in it: a source that still holds a spec is refused before the first insert. #6248: so is a
+  // copy of a personal or private memory. The copy never keeps the source's App (it is created below without one).
+  assertCopiesNoSpec({ class: source.class, isInstallMemory: false, appId: null }, nodes);
 
   // #5015/#5016: ONE multi-key call, so the owner-limit locks are taken together in resolved order: the new memory when its class counts
   // (a clone's `system` memory is free), every copied node, and the caller's own keys. It is the clone's last lock (gate ruling 5) and comes
@@ -551,6 +552,7 @@ export async function cloneMemoryGraphInTx(
       loc: e.loc,
       locAuthored: e.locAuthored, // #2947: the copy keeps the source edge's provenance
       name: e.name,
+      type: e.type, // #721: the copy keeps the edge's type
       description: e.description,
       isRunnable: e.isRunnable,
       condition: jsonOrDbNull(e.condition),
@@ -612,6 +614,7 @@ export async function cloneMemoryGraphInTx(
       targetId,
       loc: p.loc,
       name: p.name,
+      type: p.type, // #721
       description: p.description,
       data: jsonOrDbNull(p.data),
       createdBy: args.actorId,

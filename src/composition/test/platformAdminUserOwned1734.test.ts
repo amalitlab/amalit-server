@@ -209,17 +209,14 @@ describe('1b. What a change between the first check and the locks, and each door
     expect((await Q.chatServedPrompts({}, { chatId: nodeK.id }, as(lee))).total).toBe(1);
   });
 
-  it('neither uninstalls, reinstalls nor deletes the App, and effectiveAccess says so', async () => {
+  it('uninstalls, reinstalls and deletes the App, and effectiveAccess says so (#6717)', async () => {
     const stamps = () => db.app.findUniqueOrThrow({ where: { id: app.id }, select: { deletedAt: true, uninstalledAt: true } });
-    expect(await Q.effectiveAccess({}, { user: pat.id, resource: 'hrn:app:lee1734:l' }, as(lee))).toMatchObject({ canRead: false, canWrite: false, canManage: true, canDelete: false });
-    expect(await refusal(M.uninstallApp({}, { ref: app.id }, asPat()))).toBe('FORBIDDEN');
-    expect(await refusal(M.deleteApp({}, { ref: app.id }, asPat()))).toBe('FORBIDDEN');
+    expect(await Q.effectiveAccess({}, { user: pat.id, resource: 'hrn:app:lee1734:l' }, as(lee))).toMatchObject({ canRead: false, canWrite: false, canManage: true, canDelete: true });
+    await M.uninstallApp({}, { ref: app.id }, asPat());
+    expect(await stamps()).toEqual({ deletedAt: null, uninstalledAt: expect.any(Date) });
+    await M.reinstallApp({}, { ref: app.id }, asPat());
     expect(await stamps()).toEqual({ deletedAt: null, uninstalledAt: null });
-    await M.uninstallApp({}, { ref: app.id }, as(lee));
-    const uninstalled = await stamps();
-    expect(await refusal(M.reinstallApp({}, { ref: app.id }, asPat()))).toBe('FORBIDDEN');
-    expect(await stamps()).toEqual(uninstalled);
-    await M.deleteApp({}, { ref: app.id }, as(lee));
+    await M.deleteApp({}, { ref: app.id }, asPat());
     expect((await stamps()).deletedAt).not.toBeNull();
   });
 });
@@ -455,8 +452,8 @@ describe('10. Never under impersonation, never as an App key', () => {
 });
 
 describe('the table of acts: what the platform role gives on a person\'s App', () => {
-  const ADMITTED = ['manage', 'host-remove'];
-  const REFUSED = ['key-issue', 'host-command', 'reporting-line', 'run-read', 'run-launch', 'content', 'hold-worker', 'grant-give', 'secret'];
+  const ADMITTED = ['manage', 'host-remove', 'app-lifecycle'];
+  const REFUSED = ['key-issue', 'host-command', 'reporting-line', 'run-read', 'run-launch', 'content', 'self-admission', 'hold-worker', 'grant-give', 'secret'];
   const asks = async (c: Context, act?: string) => {
     const row = await db.app.findUniqueOrThrow({ where: { id: app.id } });
     const one = await managesApp(c, row, act as AppManagerAct | undefined);
@@ -464,7 +461,7 @@ describe('the table of acts: what the platform role gives on a person\'s App', (
     return one;
   };
 
-  it('admits the two acts that hand out nothing, and refuses the rest and an act left unnamed', async () => {
+  it('admits the three acts that hand out nothing, and refuses the rest and an act left unnamed', async () => {
     for (const act of ADMITTED) expect([act, await asks(asPat(), act)]).toEqual([act, true]);
     for (const act of [...REFUSED, undefined]) expect([act, await asks(asPat(), act)]).toEqual([act, false]);
     expect(await asks(as(pat, ['OWNER']), 'manage')).toBe(true);
@@ -478,9 +475,11 @@ describe('the table of acts: what the platform role gives on a person\'s App', (
     for (const c of [as(lee), as(kim)]) for (const act of [...ADMITTED, ...REFUSED, undefined]) expect(await asks(c, act)).toBe(true);
   });
 
-  it('an org-owned App is unchanged: the platform role has every act, named or not', async () => {
+  it('an org-owned App: the platform role has every act, named or not, but the two that let its holder in (#7044)', async () => {
     const orgApp = await db.app.create({ data: { organizationId: org.id, name: 'O', urn: `${org.urn}:o` } });
-    for (const act of [...ADMITTED, ...REFUSED, undefined]) expect(await managesApp(asPat(), orgApp, act as AppManagerAct | undefined)).toBe(true);
+    for (const act of [...ADMITTED, ...REFUSED, undefined]) {
+      expect([act, await managesApp(asPat(), orgApp, act as AppManagerAct | undefined)]).toEqual([act, act !== 'key-issue' && act !== 'self-admission']);
+    }
   });
 });
 

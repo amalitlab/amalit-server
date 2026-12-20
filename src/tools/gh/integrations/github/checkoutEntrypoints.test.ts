@@ -498,8 +498,8 @@ it.each(['git','provider'] as const)('sync preserves the ordinary %s failure con
  const error=kind==='git'?new gitCommands.GitCommandError('synthetic Git refusal'):Object.assign(new Error('synthetic provider unavailable'),{code:'ECONNRESET'});
  vi.mocked(gitCommands.execGit).mockRejectedValueOnce(error);
  const result=await syncGraphFromGithub(await memory());
- expect(result.error).toBe(error.message);
- expect(await memory()).toMatchObject({syncStatus:'ERROR',syncError:error.message});
+ expect(result.error).toBe(kind==='git'?error.message:'sync failed (internal)');
+ expect(await memory()).toMatchObject({syncStatus:'ERROR',syncError:result.error});
  expect(result).not.toHaveProperty('nodeCount');
 });
 

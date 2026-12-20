@@ -1,5 +1,5 @@
 /** #1162: deployment parity and the closed, typed writer-fence inventory. */
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { Prisma } from '../../../generated/prisma/index.js';
 import { workerReferenceError } from './workerReferenceError.js';
@@ -7,9 +7,26 @@ import { workerReferenceError } from './workerReferenceError.js';
 const source = readFileSync(new URL('../../../../prisma/worker-reference-invariants.sql', import.meta.url), 'utf8');
 // A table created AFTER the closed #1162 migration cannot be added to it (the migration replays in order, so a trigger on
 // a later table would fail a fresh deploy). Such a table puts its fence trigger in its own invariants file; the inventory
-// is the union.
-const laterFences = ['served-prompt-invariants.sql', 'dark-alarm-invariants.sql', 'lead-cadence-invariants.sql', 'post-limit-invariants.sql', 'secret-versions-invariants.sql', 'host-assignment-invariants.sql', 'desired-start-invariants.sql', 'grant-selection-signing-invariants.sql', 'session-activity-mark-invariants.sql', 'relaunch-stuck-invariants.sql', 'worker-ticker-exclusion-invariants.sql', 'agent-task-carried-finish-invariants.sql', 'worker-session-credential-invariants.sql', 'pii-access-invariants.sql'].map((f) => readFileSync(new URL(`../../../../prisma/${f}`, import.meta.url), 'utf8'));
+// is the union. The later files are read from the directory (#6734), so a new one needs no edit here; post-push.sql
+// must apply every one of them (checked below), so a file that is not applied cannot make a fence look present.
+const prismaDir = new URL('../../../../prisma/', import.meta.url);
+const invariantFiles = readdirSync(prismaDir).filter((f) => f.endsWith('-invariants.sql')).sort();
+// The inventory order matters: the checks below read the LAST trigger on a table, and a later file may re-create one
+// (agent-task-carried-finish re-creates agent_tasks with the carrier added), so the #1162 file comes first.
+const laterFences = invariantFiles.filter((f) => f !== 'worker-reference-invariants.sql').map((f) => readFileSync(new URL(f, prismaDir), 'utf8'));
 const inventory = [source, ...laterFences].join('\n');
+/** The files a psql script includes with a real `\\ir <file>` line: an include commented out on a line or inside a (multi-line) block comment, or a longer name, does not count. */
+// psql nests block comments, so a closing delimiter ends only the innermost one.
+const stripBlockComments = (sql: string) => {
+  let depth = 0;
+  let out = '';
+  for (let i = 0; i < sql.length; i++) {
+    if (sql.startsWith('/*', i)) { depth++; i++; } else if (depth > 0 && sql.startsWith('*/', i)) { depth--; i++; } else if (depth === 0) out += sql[i];
+  }
+  return out;
+};
+const appliedBy = (sql: string) =>
+  new Set([...stripBlockComments(sql).matchAll(/^[ \t]*\\ir[ \t]+(\S+)[ \t]*(?:--.*)?$/gm)].map((m) => m[1]));
 describe('#1162 reference fence deployment', () => {
   it('ships byte-identical migration and post-push guards', () => {
     // The guard file is its migrations, in order: the #1162 fence, then each later table that joined the inventory.
@@ -17,6 +34,18 @@ describe('#1162 reference fence deployment', () => {
       .map((m) => readFileSync(new URL(`../../../../prisma/migrations/${m}/migration.sql`, import.meta.url), 'utf8'));
     expect(migrations.join('')).toBe(source);
     expect(readFileSync(new URL('../../../../prisma/post-push.sql', import.meta.url), 'utf8')).toContain('\\ir worker-reference-invariants.sql');
+  });
+
+  it('applies every invariants file the inventory reads (#6734)', () => {
+    const applied = appliedBy(readFileSync(new URL('post-push.sql', prismaDir), 'utf8'));
+    const notApplied = invariantFiles.filter((f) => !applied.has(f));
+    expect(notApplied, 'an invariants file post-push.sql does not apply').toEqual([]);
+  });
+
+  it('counts only an executable psql include as applying a file (#6734)', () => {
+    const sql = ['\\ir a-invariants.sql', '-- \\ir b-invariants.sql', '  \\ir c-invariants.sql -- trailing note', '\\ir d-invariants.sql.bak', '/* \\ir e-invariants.sql */', '/* a note', '\\ir g-invariants.sql', 'end of note */', '/* outer /* inner */', '\\ir h-invariants.sql', '*/', '\\ir f-invariants.sql'].join('\n');
+    const applied = appliedBy(sql);
+    expect(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].filter((x) => applied.has(`${x}-invariants.sql`))).toEqual(['a', 'c', 'f']);
   });
 
   it('enumerates every typed scalar Worker/session column in the current schema', () => {

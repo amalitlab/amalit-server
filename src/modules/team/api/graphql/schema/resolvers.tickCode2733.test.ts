@@ -13,8 +13,6 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { taskWarningsPlugin } from '../../../../proj/api/graphql/taskWarningsPlugin.js';
 import { tickFixture2733, tickTaskLoc2733 } from '../../../test/tickRegister2733.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 const M = resolvers.Mutation as any;
 const server = new ApolloServer<Context>({ typeDefs, resolvers, plugins: [taskWarningsPlugin] });
 beforeAll(() => server.start());
@@ -163,7 +161,7 @@ it('App-key routers see only readable guidance through the real schema', async (
   const readable = await wire(query, { app: f.app.id }, c);
   expect(readable.errors).toBeUndefined();
   const readableWakes = (readable.data?.dueWakes as any).wakes;
-  expect(readableWakes.find((x: any) => x.worker.id === w.id).reasons[0].action.state).toBe('WITHHELD');
+  expect(readableWakes.find((x: any) => x.worker.id === w.id).reasons[0].action.state).toBe('MAPPED'); // #6690: the key reads every installed licensed Agent's system memory
   expect(readableWakes.find((x: any) => x.worker.id === teamWorker.id).reasons[0].action.state).toBe('MAPPED');
   await db.appAgent.delete({ where: { appId_agentId: { appId: f.app.id, agentId: f.team.id } } });
   const denied = await wire(query, { app: f.app.id }, { ...c });

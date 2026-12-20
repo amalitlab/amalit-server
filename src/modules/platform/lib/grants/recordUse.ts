@@ -51,7 +51,7 @@ const MESSAGES: Record<GrantUseCode, string> = {
   GRANT_HOLDER_GONE: 'The grant ended because its holder is gone.',
   GRANT_NOT_STARTED: 'The grant is signed but its start time has not come.',
   GRANT_NOT_COVERING: 'The grant does not cover that act.',
-  BAD_USER_INPUT: 'The values must name exactly the parameters of the grant\'s action, each as one string, and the detail must be 1 to 500 characters with no control character.',
+  BAD_USER_INPUT: 'The values must name exactly the parameters of the grant\'s action, each as one string, and the detail must be 1 to 500 characters with no control, invisible or direction-changing character, except tab, line breaks, the zero-width joiner and non-joiner, and the text and emoji variation selectors.',
 };
 
 /** A refusal of the door. The text is fixed per code: it never carries an id, a value or the grant's terms. */
@@ -62,12 +62,22 @@ export class GrantUseRefusal extends Error {
   }
 }
 
-/** The caller's `detail` as the door accepts it: 1 to 500 characters, no control, invisible or direction-changing characters (a NUL cannot be stored) and no lone surrogate. */
+/**
+ * What a `detail` may not hold, since a signer reads it (cor:acl:140:03, Proposed; #6471 security F4, #6484, Vera's ruling V104): the
+ * controls but tab, LF and CR (a NUL cannot be stored), the line and paragraph separators, the interlinear annotation marks, and every
+ * character Unicode calls default-ignorable: those render as nothing or change direction, and some can carry hidden text. Four of
+ * them are admitted, {@link ADMITTED_INVISIBLE}, in any number: a note can so hide about 120 bytes from its reader, a risk V104 accepts.
+ * A note of only U+2800 (blank braille) is accepted too (V104).
+ */
+// eslint-disable-next-line no-control-regex
+const REFUSED_IN_DETAIL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029\ufff9-\ufffb]|(?![\u200c\u200d\ufe0e\ufe0f])\p{Default_Ignorable_Code_Point}/u;
+/** The zero-width non-joiner and joiner (Persian and Indic words, joined emoji) and the text and emoji variation selectors. Alone they show nothing. */
+const ADMITTED_INVISIBLE = /\u200c|\u200d|\ufe0e|\ufe0f/g;
+
+/** The caller's `detail` as the door accepts it: 1 to 500 characters (code points), not blank, nothing {@link REFUSED_IN_DETAIL} names, no lone surrogate. */
 export function isValidUseDetail(detail: unknown): detail is string {
-  if (typeof detail !== 'string' || detail.trim() === '' || [...detail].length > GRANT_USE_DETAIL_MAX) return false;
-  // eslint-disable-next-line no-control-regex
-  // #6471 security F4: also the C1 controls and the invisible or direction-changing characters, since a signer view will show this text.
-  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/.test(detail)) return false;
+  if (typeof detail !== 'string' || detail.replace(ADMITTED_INVISIBLE, '').trim() === '' || [...detail].length > GRANT_USE_DETAIL_MAX) return false;
+  if (REFUSED_IN_DETAIL.test(detail)) return false;
   return !/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(detail);
 }
 
@@ -96,6 +106,8 @@ export interface RecordUseArgs {
   detail: string;
   /** The caller's open session, named in the USE event. */
   sessionId: string | null;
+  /** Runs after the row lock and every judgement, immediately before the spend: a decision that depends on time (the session's hard expiry) is re-made here, since the grant row lock can wait past it (#6484). Throws to refuse. */
+  beforeSpend?: (tx: Prisma.TransactionClient) => Promise<void>;
 }
 
 const STATE_CODE: Partial<Record<GrantState, GrantUseCode>> = {
@@ -106,7 +118,8 @@ const STATE_CODE: Partial<Record<GrantState, GrantUseCode>> = {
 export async function recordGrantUse(tx: Prisma.TransactionClient, a: RecordUseArgs): Promise<RecordedGrantUse> {
   if (!isValidUseDetail(a.detail) || !isValidUseValues(a.values)) throw new GrantUseRefusal('BAD_USER_INPUT');
   // Lock, THEN judge (readGrantForUpdate): the verdict below is on the locked row and the database clock.
-  const locked = await readGrantForUpdate(tx, a.grantId);
+  // The lock names the caller's App, so another App's grant is never locked, or waited for, by this caller (#6484).
+  const locked = await readGrantForUpdate(tx, a.grantId, a.reader.appId);
   if (!locked || locked.row.appDeletedAt !== null || locked.row.appId !== a.reader.appId) throw new GrantUseRefusal('GRANT_NOT_FOUND');
   const [row] = await tx.$queryRaw<Array<{
     action: string; action_values: unknown; worker_id: string | null; agent_id: string | null; max_uses: number | null; expires_at: Date | null; state: GrantState;
@@ -133,6 +146,7 @@ export async function recordGrantUse(tx: Prisma.TransactionClient, a: RecordUseA
   if (given.length !== names.length || !names.every((n) => Object.prototype.hasOwnProperty.call(a.values, n))) throw new GrantUseRefusal('BAD_USER_INPUT');
   const stored = (row.action_values ?? {}) as Record<string, unknown>;
   if (!names.every((n) => valueCovers(action, n, stored[n], a.values[n]))) throw new GrantUseRefusal('GRANT_NOT_COVERING');
+  await a.beforeSpend?.(tx);
   await spendGrant(tx, a.grantId, { appId: a.reader.appId, workerId: a.reader.workerId, sessionId: a.sessionId, detail: a.detail }, () => new GrantUseRefusal('GRANT_EXPIRED'));
   const [after] = await tx.$queryRaw<Array<{ use_count: number }>>`SELECT use_count FROM grants WHERE id = ${a.grantId}`;
   const uses = after?.use_count ?? 0;

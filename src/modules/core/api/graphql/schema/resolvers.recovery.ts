@@ -2,7 +2,7 @@
 import { GraphQLError } from 'graphql';
 import { Prisma, type Node } from '../../../../../generated/prisma/index.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
-import { edgeDisplayOrder } from '../../../lib/edgeOrder.js';
+import { outgoingEdgeRows } from '../../../lib/edgeOrder.js';
 import { NodeNotFoundError, EdgeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { resolveEdgeRef } from '../../../lib/entityRef/edgeRef.js';
@@ -369,7 +369,7 @@ export const recoveryMutations = {
         ORDER BY node_id FOR UPDATE`;
       const lockedNodeIds = new Set(locked.map((node) => node.id));
       if (lockedMeta.some((member) => !lockedNodeIds.has(member.node_id))) throw changed();
-      const current = await tx.node.findUnique({ where: { id: candidate.id }, include: { outgoingEdges: { include: { target: true }, orderBy: edgeDisplayOrder() } } });
+      const current = await tx.node.findUnique({ where: { id: candidate.id }, include: { outgoingEdges: outgoingEdgeRows() } });
       if (!current) throw nodeNotFoundError(args.nodeRef);
       if (current.memoryId !== memory.id || current.loc !== candidate.loc) throw changed();
       // The mutation returns content. Validate key custody before any visible state change, not after commit.
@@ -388,7 +388,7 @@ export const recoveryMutations = {
       // The final rulebook fence must follow every row and address lock.
       await assertRoleWritersForNodes(tx, txCtx, [current], { from: memory.id });
       if (!current.deletedAt) return { node: current, changed: false };
-      // #6228 — an Agent's own system memory takes no spec: a tagged row deleted before the memory became one stays deleted.
+      // #6228, #6248 — a memory that takes no spec does not get a deleted one back.
       await assertSpecPlacement(tx, { prior: current, next: current });
       // #5015 (cor:acl:150:04): bringing a deleted node back adds a live node to the owner, judged after every lock above
       // (the owner-limit key is the last lock). The TARGET threads restored with it are counted, never refused.
@@ -399,7 +399,7 @@ export const recoveryMutations = {
       // Only threads deleted by this target's deletion return; independently
       // deleted ADMIN/AUTHOR/MANAGER threads retain their own deletion cause.
       await restoreThreadsOfTargets(tx, [current.id]);
-      const node = await tx.node.findUniqueOrThrow({ where: { id: current.id }, include: { outgoingEdges: { include: { target: true }, orderBy: edgeDisplayOrder() } } });
+      const node = await tx.node.findUniqueOrThrow({ where: { id: current.id }, include: { outgoingEdges: outgoingEdgeRows() } });
       return { node, changed: true };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted }).catch((error: unknown) => {
       if (isDeadlockVictim(error)) throw changed();

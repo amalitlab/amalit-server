@@ -184,6 +184,13 @@ describe('createGrant admits prod.read terms by the closed sets (#6405)', () => 
     expect(s[0].summary_template).toBe('Read {target} of production, only: {query-shape}');
     expect(row.action_values).toEqual({ target: 'host', 'query-shape': 'host-metrics' });
   });
+
+  it('C4 (#6484 item 13a): a person or the App itself as holder is refused, since prod.read reaches only a worker or its role agent', async () => {
+    for (const over of [{ holderKind: 'USER', holderRef: memberId }, { holderKind: 'USER', holderRef: managerId }, { holderKind: 'APP', holderRef: w.appId }]) {
+      expect(code(await create(TERMS, over)), JSON.stringify(over)).toBe('GRANT_HOLDER_NOT_ALLOWED');
+    }
+    expect(await grantRows()).toEqual([]);
+  });
 });
 
 describe('who may sign a prod.read grant (#6405, QFS B)', () => {

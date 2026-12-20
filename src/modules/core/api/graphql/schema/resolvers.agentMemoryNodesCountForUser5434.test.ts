@@ -20,11 +20,10 @@ import { countOwnerNodesOnDemand, OWNER_LIMIT_KEYS } from '../../../../auth/lib/
 import { memoryOwnerInTx, sameMemoryOwner } from '../../../../auth/lib/ownerLimits/nodes.js';
 import { countsForOwnerOf, isPerUserAgentMemory } from '../../../../auth/lib/ownerLimits/countsFor.js';
 import type { OwnerRef } from '../../../../auth/lib/owner.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../formatError.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 

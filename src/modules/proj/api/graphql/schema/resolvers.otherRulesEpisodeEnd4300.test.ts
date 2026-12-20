@@ -23,7 +23,7 @@ import { umbrellaProjectOf } from '../../../../../shared/test/umbrellaProject.js
 import { taskStallTick } from '../../../jobs/taskStallEvaluator.js';
 import { recordEndedEscalations } from '../../../lib/agentTasks/stall.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
-import { appendTaskEvent, type TaskEventPayload } from '../../../lib/agentTasks/events.js';
+import { appendTaskEvent, type TaskEventPayload } from '../../../../platform/lib/agentTasks/events.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { settledTeamEventQueries, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';

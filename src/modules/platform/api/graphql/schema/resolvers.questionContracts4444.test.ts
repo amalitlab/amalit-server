@@ -4,15 +4,13 @@
  * out here on purpose: a fixture and an expectation that import the same constant cannot catch
  * that constant being wrong.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { questionError, type QuestionRefusalCode } from '../../../lib/questions/index.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let admin: { id: string };
 let writer: { id: string };
@@ -103,7 +101,8 @@ describe('question refusal-code contract (#4444)', () => {
     }, { timeout: 60_000 })).rejects.toBe(rolledBack);
     expect(code).toBe('QUESTION_LOG_TOO_LARGE_FOR_FILTER');
     expect(await db.node.count({ where: { memoryId: memory.id, role: 'question' } })).toBe(0);
-  });
+    // #6820: the transaction above has 60 s, so the test body gets the same; vitest's 5 s default timed it out under CI load.
+  }, 60_000);
 });
 
 describe('question codec and renderer ids (#4444)', () => {

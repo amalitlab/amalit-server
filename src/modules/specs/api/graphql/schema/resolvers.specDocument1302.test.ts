@@ -13,10 +13,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { specDocumentClock } from './resolvers.specDocument.js';
 import { SPEC_DOCUMENT_MAX_NODES, SPEC_DOCUMENT_MAX_BYTES, SPEC_DOCUMENT_MAX_LINK_TARGETS } from '../../../lib/specDocument/limits.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 let admin: { id: string };
 let outsider: { id: string };
 let org: { id: string; urn: string };

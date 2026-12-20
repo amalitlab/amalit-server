@@ -4,7 +4,7 @@
  * the AI configuration and every unruled field answer `null` = withheld (never [] / 0 / false). Every "may this caller read
  * this App" surface agrees. Org Apps are unchanged.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
@@ -12,8 +12,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { appFieldInventory, classifyAppFieldProbe, REQUIRED_ARG_FIXTURES, type ProbeResult } from '../../../test/appFieldInventory.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const Q = resolvers.Query as any;
 const App = (resolvers as any).App;
@@ -31,7 +29,7 @@ beforeEach(async () => {
   await cleanDb(db);
   [owner, cook, boss, stranger, orgOnlyMember] = await Promise.all(['mrowner', 'mrcook', 'mrboss', 'mrstranger', 'mrorg'].map(user));
   app = await db.app.create({
-    data: { id: generateId(), name: 'mrapp', urn: `mrapp-${generateId().slice(-6)}:papp`, ownerUserId: owner.id, description: 'what it is', properties: { theme: 'dark' }, propertiesRevision: 2 },
+    data: { id: generateId(), name: 'mrapp', urn: `mrapp-${generateId().slice(-6)}:papp`, ownerUserId: owner.id, description: 'what it is', properties: { theme: 'dark' }, propertiesRevision: 2, chatTurnLimits: { inputChars: 10 } },
   });
   await createDbAppMember(db, app.id, owner.id, 'owner');
   await createDbAppMember(db, app.id, boss.id, 'owner');
@@ -150,7 +148,7 @@ describe('#5636 every withheld field is populated, so each guard is pinned', () 
     const channel = await db.channel.create({ data: { memoryId: team.id, loc: 'chats:team', name: 'team', chatRootNodeId: root.id } });
     const chat = await db.aiServiceConfig.create({ data: { id: generateId(), name: 'chat', appId: app.id, provider: 'anthropic', model: 'claude-y', apiKeyEncrypted: 'ciphertext-not-a-real-key' } });
     await db.app.update({ where: { id: app.id }, data: {
-      defaultChannelId: channel.id, chatbotAiConfigId: chat.id, policy: { rules: [] }, expiresAt: new Date(Date.now() + 86_400_000), teamPausedAt: new Date(),
+      defaultChannelId: channel.id, chatbotAiConfigId: chat.id, policy: { rules: [] }, expiresAt: new Date(Date.now() + 86_400_000), teamPausedAt: new Date(), chatTurnLimits: { inputChars: 10 },
     } });
     const linked = await db.memory.create({ data: {
       id: generateId(), name: 'Linked', urn: `mrlinked-${generateId().slice(-6)}:linked`, class: 'knowledge', visibility: 'PUBLIC', ownerUserId: owner.id,
@@ -158,8 +156,8 @@ describe('#5636 every withheld field is populated, so each guard is pinned', () 
     await db.appMemoryLink.create({ data: { appId: app.id, memoryId: linked.id, attachedBy: owner.id } });
   });
 
-  const SEL = 'policy expiresAt teamPausedAt chatbotAiConfigId defaultChannel { id } sharedMemory { id } attachedMemories { active }';
-  const FIELDS = ['policy', 'expiresAt', 'teamPausedAt', 'chatbotAiConfigId', 'defaultChannel', 'sharedMemory', 'attachedMemories'];
+  const SEL = 'policy expiresAt teamPausedAt chatbotAiConfigId chatTurnLimits defaultChannel { id } sharedMemory { id } attachedMemories { active }';
+  const FIELDS = ['policy', 'expiresAt', 'teamPausedAt', 'chatbotAiConfigId', 'chatTurnLimits', 'defaultChannel', 'sharedMemory', 'attachedMemories'];
 
   it('the owner reads a real value for each, so the pins below can fail', async () => {
     const r = await run(`query($r: ID!) { app(ref: $r) { ${SEL} } }`, as(owner.id), { r: app.id });
@@ -195,6 +193,7 @@ describe('#5636 the inverse install lists withhold the App from a plain member (
 describe('#5636 exhaustive: every App field is in the pinned projection or withheld from a plain member', () => {
   const PROJECTION = new Set([
     'id', 'name', 'urn', 'description', 'appType', 'portalUrl', 'createdAt', 'updatedAt', 'organizationId', 'organization',
+    'ownerUserId', // #956 (QJJ = B): a plain member can read the App, so it gains the owner's user id (an opaque id, behind the App's own read gate)
     'properties', 'propertiesRevision', 'selfJoin', 'viewerManages', 'viewerAppUserMemoryClasses',
     'role', // deprecated constant READER for every caller (#4464): it reveals nothing
   ]);
@@ -287,17 +286,20 @@ describe('#5636 call-site inventory of requireAppRead / canReadApp / loadReadabl
     const got = out.trim().split('\n').map((l) => l.trim().replace(/\s+/g, ' ')).sort();
     expect(got).toEqual([
       // admission points: the App record the member may read (identity + properties only; children are guarded per field)
+      '1 src/modules/platform/api/graphql/schema/appInstallState.ts requireAppRead(', // #5547 reinstallAppWithGrantReport: the returned App goes only to a caller the read gate admits (null otherwise), with the admission recorded as app(ref:) does
       '1 src/modules/platform/api/graphql/schema/resolvers.appProperties.ts requireAppRead(', // properties: R2, a member reads them
       '1 src/modules/core/api/graphql/schema/resolvers.helpers.ts requireAppRead(', // the definition
       '1 src/modules/core/api/graphql/schema/resolvers.helpers.ts canReadApp(', // the definition
       '1 src/modules/platform/api/graphql/schema/resolvers.query.app.ts requireAppRead(', // app(ref:)
       '1 src/modules/platform/api/graphql/schema/resolvers.urnKinds.ts canReadApp(', // resolveUrn's app kind
+      '1 src/modules/platform/api/graphql/schema/resolvers.memoryAppLinks.ts canReadApp(', // #5276 MemoryAppLink.app: names the App only to a viewer the read gate admits (null otherwise); its own fields are then projected per field
       '1 src/modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.ts requireAppRead(', // resolveUrn (the same gate)
       '1 src/modules/platform/api/graphql/schema/resolvers.questions.ts canReadApp(', // #5280 questions(askedByAppRef:): only narrows the list (each question keeps its own memory read gate), and names an App the member may already read
       '1 src/modules/platform/api/graphql/schema/resolvers.worker.ts requireAppRead(', // Worker.app: a nested App, projection applies
+      '1 src/modules/platform/lib/userMergeCollisions.ts canReadApp(', // #838 mergeUsersPreview: names an App collision only when the caller reads its roster (appViewIsMemberOnly excluded)
       // nested App objects: each returns the App, whose own fields are then projected per field
       '2 src/composition/api/graphql/schema/resolvers.types.ts canReadApp(', // App.selfJoin and App.canDelete independently recheck App read access
-      '7 src/composition/api/graphql/schema/resolvers.types.ts loadReadableNestedApp(', // the definition + AppGrant.app, App.attachedMemories (then withheld from a member), App.members and memberCount (roster guard decides first), AppMember.app, one more nested app
+      '8 src/composition/api/graphql/schema/resolvers.types.ts loadReadableNestedApp(', // the definition + App.ownerUserId (#956: the App's own read gate), AppGrant.app, App.attachedMemories (then withheld from a member), App.members and memberCount (roster guard decides first), AppMember.app, one more nested app
       '2 src/composition/api/graphql/schema/resolvers.types.ts requireAppRead(', // the nested loader + the run's app
     ].sort());
   });

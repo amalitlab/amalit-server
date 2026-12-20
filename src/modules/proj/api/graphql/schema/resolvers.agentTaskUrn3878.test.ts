@@ -14,12 +14,8 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { renderTask } from '../../../mcp/agentTaskTools.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { grantTeamSnapshot, revokeTeamSnapshot, seedScheduledRun } from '../../../../platform/test/teamReadRun.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
-// The run arm's team-read decision (cor:agt:050:23), made switchable so the pin compares the arm with Query.agentTask.
-const runGrant = vi.hoisted(() => ({ value: false }));
-vi.mock('../../../lib/auth/runTeamRead.js', () => ({ runMayReadTeam: vi.fn(async () => runGrant.value) }));
 // A fault inside the urn field's compose step (#2975: only a compose refusal may read as null), switchable per test.
 // #3950: injected at the URN composer the served-URN helper reaches across a module boundary (servedAgentTaskUrn ->
 // agentTaskUrn -> composeAgentTaskUrnV2), so the real field path is what is faulted.
@@ -35,7 +31,7 @@ vi.mock('../../../../../shared/lib/urn.js', async (importOriginal) => {
   };
 });
 
-afterEach(() => { vi.restoreAllMocks(); runGrant.value = false; });
+afterEach(() => { vi.restoreAllMocks(); });
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -147,17 +143,34 @@ describe('#3878 resolveUrn agenttask arm', () => {
 
   it('a headless run in the App answers exactly as Query.agentTask does, granted or not', async () => {
     const { nested, onY } = await seed();
-    const runCtx: Context = { db, appId: appX.id, organizationId: org.id, clientId: 'run:r1', roles: [] };
+    // The run arm's team-read decision (cor:agt:050:23) is the real gate's: a RUNNING scheduled run of the App, whose
+    // automation holds the team snapshot grant or has had it revoked. The pin compares the arm with Query.agentTask.
+    const run = await seedScheduledRun(db, { id: appX.id, organizationId: org.id });
+    const runCtx: Context = { db, appId: appX.id, organizationId: org.id, clientId: `run:${run.runId}`, roles: [] };
     for (const granted of [true, false]) {
-      runGrant.value = granted;
+      await (granted ? grantTeamSnapshot : revokeTeamSnapshot)(db, run, alice.id);
       const direct = await Q.agentTask({}, { ref: nested.id }, runCtx);
       const byUrn = await resolve(`hrn:agenttask:${org.urn}:x:at1.1`, runCtx);
       expect(direct?.id ?? null).toBe(granted ? nested.id : null);
       expect(byUrn?.id ?? null).toBe(granted ? nested.id : null);
       expect(await resolve(`hrn:agenttask:${org.urn}:y:at0.1`, runCtx), 'another App').toBeNull();
     }
-    runGrant.value = false;
     expect(onY.appId).toBe(appY.id);
+
+    // cor:agt:050:23 S6: the run's own automation holds no grant (revoked here); ANOTHER automation of the same
+    // App does. The grant is per automation, so this run is still refused, directly and by URN.
+    await revokeTeamSnapshot(db, run, alice.id);
+    const other = await seedScheduledRun(db, { id: appX.id, organizationId: org.id });
+    await grantTeamSnapshot(db, other, alice.id);
+    const otherCtx: Context = { db, appId: appX.id, organizationId: org.id, clientId: `run:${other.runId}`, roles: [] };
+    expect((await Q.agentTask({}, { ref: nested.id }, runCtx))?.id ?? null, "S6: another automation's grant, direct").toBeNull();
+    expect((await resolve(`hrn:agenttask:${org.urn}:x:at1.1`, runCtx))?.id ?? null, "S6: another automation's grant, by URN").toBeNull();
+    // The other automation's grant is live: its own run reads the App's task (S5), so the refusals above are the gate's.
+    expect((await Q.agentTask({}, { ref: nested.id }, otherCtx))?.id ?? null, 'S5: the granted automation reads').toBe(nested.id);
+    // cor:agt:050:23 S7: the granted run reads no task of ANOTHER App, directly or by URN. App scoping refuses this as
+    // well as the gate, so it does not isolate the gate (platform's runTeamRead.test.ts does).
+    expect((await Q.agentTask({}, { ref: onY.id }, otherCtx))?.id ?? null, 'S7: another App, direct').toBeNull();
+    expect(await resolve(`hrn:agenttask:${org.urn}:y:at0.1`, otherCtx), 'S7: another App, by URN').toBeNull();
   });
 
   it('a URN through the App\'s rename alias resolves to the same task', async () => {

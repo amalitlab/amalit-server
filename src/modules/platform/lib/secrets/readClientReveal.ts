@@ -14,7 +14,7 @@ import { parseRunPolicySnapshot } from '../runner/runPolicy.js';
 import { deleteLockedAppSecret, secretArmedForAutoDelete } from './autoDelete.js';
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../generated/prisma/index.js';
-import type { Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { withAuthorizedTx } from '../../../auth/api/graphql/schema/authorizedTx.js';
 import { boundWorkerId } from '../../../../shared/lib/boundWorker.js';
 import { readGrantForUpdate } from '../grants/live.js';

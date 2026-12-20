@@ -1,6 +1,6 @@
 import { GraphQLError } from 'graphql';
 import { pointer, validateTeamSpec, type TeamSpecForm } from './schema.js';
-import { canonicalizeTeamJson } from './canonicalize.js';
+import { canonicalizeTeamJson } from '../../../../shared/lib/canonicalizeTeamJson.js';
 
 /** JSON.parse discards duplicate keys. Scan syntax first, before it can do so. */
 export function parseTeamSpec(text: string, form: TeamSpecForm = 'SERVER') {

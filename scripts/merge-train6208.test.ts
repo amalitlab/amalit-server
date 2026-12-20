@@ -17,7 +17,7 @@ import * as train from './merge-train.mjs';
 // @ts-expect-error plain .mjs module
 import { pushTrain } from './merge-train-push.mjs';
 
-const REPO = 'hadron-memory/hadron-server';
+const REPO = 'amalitlab/hadron-server';
 const GIT_ENV: Record<string, string> = {
   GIT_AUTHOR_NAME: 'Merge Train Test', GIT_AUTHOR_EMAIL: 'train@example.invalid',
   GIT_COMMITTER_NAME: 'Merge Train Test', GIT_COMMITTER_EMAIL: 'train@example.invalid',
@@ -86,13 +86,13 @@ const buildOpts = (fx: ReturnType<typeof fixture>, extra: object = {}) => ({
 
 describe('#6208 build: origin must name the batch repository', () => {
   it.each([
-    ['https', 'https://github.com/hadron-memory/hadron-server'],
-    ['https with .git', 'https://github.com/hadron-memory/hadron-server.git'],
-    ['https with trailing slash', 'https://github.com/hadron-memory/hadron-server/'],
-    ['https with userinfo', 'https://x-access-token:s3cret@github.com/hadron-memory/hadron-server.git'],
-    ['scp-style ssh', 'git@github.com:hadron-memory/hadron-server.git'],
-    ['ssh URL', 'ssh://git@github.com/hadron-memory/hadron-server.git'],
-    ['other letter case', 'https://GitHub.com/Hadron-Memory/Hadron-Server.git'],
+    ['https', 'https://github.com/amalitlab/hadron-server'],
+    ['https with .git', 'https://github.com/amalitlab/hadron-server.git'],
+    ['https with trailing slash', 'https://github.com/amalitlab/hadron-server/'],
+    ['https with userinfo', 'https://x-access-token:s3cret@github.com/amalitlab/hadron-server.git'],
+    ['scp-style ssh', 'git@github.com:amalitlab/hadron-server.git'],
+    ['ssh URL', 'ssh://git@github.com/amalitlab/hadron-server.git'],
+    ['other letter case', 'https://GitHub.com/AmalitLab/Hadron-Server.git'],
   ])('proceeds when every URL is the repository: %s', (_n, url) => {
     const fx = fixture();
     const r = runner(fx, { fetch: [url], push: [url] });
@@ -104,16 +104,16 @@ describe('#6208 build: origin must name the batch repository', () => {
 
   const REFUSED: [string, string, string?][] = [
     ['a fork with another owner', 'https://github.com/someone/hadron-server.git'],
-    ['another repository name', 'https://github.com/hadron-memory/hadron-server-fork.git'],
-    ['another host', 'https://gitlab.com/hadron-memory/hadron-server.git'],
-    ['a look-alike host', 'https://github.com.evil.example/hadron-memory/hadron-server.git'],
-    ['a longer path', 'https://github.com/hadron-memory/hadron-server/extra.git'],
+    ['another repository name', 'https://github.com/amalitlab/hadron-server-fork.git'],
+    ['another host', 'https://gitlab.com/amalitlab/hadron-server.git'],
+    ['a look-alike host', 'https://github.com.evil.example/amalitlab/hadron-server.git'],
+    ['a longer path', 'https://github.com/amalitlab/hadron-server/extra.git'],
     ['a local path', '/srv/mirror/hadron-server.git'],
     ['a file URL', 'file:///srv/mirror/hadron-server.git'],
     ['an unparsable URL', 'not a url'],
-    ['a remote helper wrapping an https URL', 'foo::https://github.com/hadron-memory/hadron-server.git'],
-    ['a remote helper wrapping an scp URL', 'foo::git@github.com:hadron-memory/hadron-server.git'],
-    ['a remote helper wrapping an ssh URL', 'foo::ssh://git@github.com/hadron-memory/hadron-server.git'],
+    ['a remote helper wrapping an https URL', 'foo::https://github.com/amalitlab/hadron-server.git'],
+    ['a remote helper wrapping an scp URL', 'foo::git@github.com:amalitlab/hadron-server.git'],
+    ['a remote helper wrapping an ssh URL', 'foo::ssh://git@github.com/amalitlab/hadron-server.git'],
   ];
   it.each(REFUSED)('refuses before any fetch or worktree: origin is %s', (_n, url) => {
     const fx = fixture();
@@ -134,7 +134,7 @@ describe('#6208 build: origin must name the batch repository', () => {
 
   it('refuses when only the push URL names another repository', () => {
     const fx = fixture();
-    git(fx.clone, 'remote', 'set-url', 'origin', 'https://github.com/hadron-memory/hadron-server.git');
+    git(fx.clone, 'remote', 'set-url', 'origin', 'https://github.com/amalitlab/hadron-server.git');
     git(fx.clone, 'remote', 'set-url', '--push', 'origin', 'https://github.com/someone/hadron-server.git');
     const r = runner(fx);
     expect(() => train.build(r.run, buildOpts(fx))).toThrow(/origin push URL .*does not name/i);
@@ -143,7 +143,7 @@ describe('#6208 build: origin must name the batch repository', () => {
 
   it('refuses when a second push URL names another repository', () => {
     const fx = fixture();
-    const good = 'https://github.com/hadron-memory/hadron-server.git';
+    const good = 'https://github.com/amalitlab/hadron-server.git';
     git(fx.clone, 'remote', 'set-url', 'origin', good);
     git(fx.clone, 'remote', 'set-url', '--push', 'origin', good);
     git(fx.clone, 'remote', 'set-url', '--add', '--push', 'origin', 'https://github.com/someone/hadron-server.git');
@@ -176,8 +176,8 @@ describe('#6208 build: origin must name the batch repository', () => {
   });
 
   it.each([
-    ['no scheme', 'x-access-token:hunter2@github.com/hadron-memory/hadron-server.git'],
-    ['one slash after the scheme', 'https:/bob:hunter2@github.com/hadron-memory/hadron-server.git'],
+    ['no scheme', 'x-access-token:hunter2@github.com/amalitlab/hadron-server.git'],
+    ['one slash after the scheme', 'https:/bob:hunter2@github.com/amalitlab/hadron-server.git'],
     ['a slash in the password', 'https://bob:hun/hunter2@github.com/someone/hadron-server.git'],
     ['scp-style user', 'hunter2@github.com:someone/hadron-server.git'],
     ['a token in the query', 'https://github.com/someone/hadron-server.git?token=hunter2'],
@@ -206,37 +206,37 @@ describe('#6208 build: origin must name the batch repository', () => {
 
   it('applies insteadOf and pushInsteadOf rewrites: the rewritten URL is judged', () => {
     const fx = fixture();
-    git(fx.clone, 'remote', 'set-url', 'origin', 'gh:hadron-memory/hadron-server.git');
+    git(fx.clone, 'remote', 'set-url', 'origin', 'gh:amalitlab/hadron-server.git');
     git(fx.clone, 'config', 'url.https://github.com/.insteadOf', 'gh:');
-    git(fx.clone, 'config', 'url.https://github.com/someone/.pushInsteadOf', 'gh:hadron-memory/');
+    git(fx.clone, 'config', 'url.https://github.com/someone/.pushInsteadOf', 'gh:amalitlab/');
     expect(() => train.assertOriginIsRepo(train.spawnRunner, fx.clone, REPO)).toThrow(/origin push URL .*does not name/i);
     git(fx.clone, 'config', '--unset', 'url.https://github.com/someone/.pushInsteadOf');
     expect(() => train.assertOriginIsRepo(train.spawnRunner, fx.clone, REPO)).not.toThrow();
   });
 
   it('refuses a URL with trailing whitespace instead of trimming it', () => {
-    const run = () => ({ code: 0, stdout: 'https://github.com/hadron-memory/hadron-server.git \n', stderr: '' });
+    const run = () => ({ code: 0, stdout: 'https://github.com/amalitlab/hadron-server.git \n', stderr: '' });
     expect(() => train.assertOriginIsRepo(run, '.', REPO)).toThrow(/does not name/);
   });
 
   it('answers a missing repository with a DataError, not a TypeError', () => {
-    const run = () => ({ code: 0, stdout: 'https://github.com/hadron-memory/hadron-server.git\n', stderr: '' });
+    const run = () => ({ code: 0, stdout: 'https://github.com/amalitlab/hadron-server.git\n', stderr: '' });
     expect(() => train.assertOriginIsRepo(run, '.', undefined)).toThrow(/does not name|repository/);
     expect(() => train.assertOriginIsRepo(run, '.', undefined)).not.toThrow(TypeError);
   });
 
   it('says which forms are accepted', () => {
-    const run = () => ({ code: 0, stdout: 'https://gitlab.com/hadron-memory/hadron-server.git\n', stderr: '' });
+    const run = () => ({ code: 0, stdout: 'https://gitlab.com/amalitlab/hadron-server.git\n', stderr: '' });
     expect(() => train.assertOriginIsRepo(run, '.', REPO)).toThrow(/https:\/\/github\.com.*git@github\.com.*ssh:\/\/git@github\.com/s);
   });
 
   it('compares --repo without case too', () => {
-    const run = () => ({ code: 0, stdout: 'https://github.com/hadron-memory/hadron-server.git\n', stderr: '' });
-    expect(() => train.assertOriginIsRepo(run, '.', 'Hadron-Memory/Hadron-Server')).not.toThrow();
+    const run = () => ({ code: 0, stdout: 'https://github.com/amalitlab/hadron-server.git\n', stderr: '' });
+    expect(() => train.assertOriginIsRepo(run, '.', 'AmalitLab/Hadron-Server')).not.toThrow();
   });
 
   it('refuses a failed get-url even when it printed the right URL', () => {
-    const run = () => ({ code: 128, stdout: 'https://github.com/hadron-memory/hadron-server.git\n', stderr: 'fatal' });
+    const run = () => ({ code: 128, stdout: 'https://github.com/amalitlab/hadron-server.git\n', stderr: 'fatal' });
     expect(() => train.assertOriginIsRepo(run, '.', REPO)).toThrow(/could not be read .*exited 128/);
   });
 
@@ -253,7 +253,7 @@ describe('#6208 build: origin must name the batch repository', () => {
 
 describe('#6208 push: origin must name the batch repository before the push', () => {
   const base = 'a'.repeat(40), head = 'b'.repeat(40), prHead = 'c'.repeat(40);
-  const good = 'https://github.com/hadron-memory/hadron-server.git';
+  const good = 'https://github.com/amalitlab/hadron-server.git';
   function pushFixture(urls: { fetch: string[]; push: string[] }) {
     const dir = mkdtempSync(join(root, 'p-'));
     const state = { repo: REPO, base, head, worktree: dir, historical: false, diagnostic: false, merged: [{ number: 42, head: prHead, ref: 'worker/feature', commit: head }], dropped: [] };

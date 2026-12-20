@@ -8,8 +8,10 @@ import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { publishNodeWritten } from '../../../core/lib/events/nodeWritten.js';
-import { recordNodeWrite } from '../../../analytics/lib/usageRecorder.js';
-vi.mock('../../../analytics/lib/usageRecorder.js',async original=>({...await original<typeof import('../../../analytics/lib/usageRecorder.js')>(),recordNodeWrite:vi.fn()}));
+import { nodesUsed } from '../../../core/lib/nodeUse.js';
+vi.mock('../../../core/lib/nodeUse.js',async original=>({...await original<typeof import('../../../core/lib/nodeUse.js')>(),nodesUsed:vi.fn()}));
+/** The checkpoint's own usage record: the one write it announces through core's `nodesUsed` slot (#6153). */
+const writesAnnounced=()=>vi.mocked(nodesUsed).mock.calls.filter(c=>c[1]==='write');
 import { enqueueNodeEmbedding } from '../../../core/services/embedding/enqueue.js';
 vi.mock('../../../core/lib/events/nodeWritten.js',async original=>({...await original<typeof import('../../../core/lib/events/nodeWritten.js')>(),publishNodeWritten:vi.fn(async()=>{})}));
 vi.mock('../../../core/services/embedding/enqueue.js',async original=>({...await original<typeof import('../../../core/services/embedding/enqueue.js')>(),enqueueNodeEmbedding:vi.fn(async()=>{})}));
@@ -17,10 +19,9 @@ import { sweepUnreportedHostOperations } from '../hostOperations/settle.js';
 import { CLAIM_LEASE_MS } from './types.js';
 import { sweepContextResets, registerContextResetRecovery } from './contextReset.js';
 import { joinHostForKey } from '../../test/agentTeamHost.js';
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js',()=>({writeNodeToGit:vi.fn().mockResolvedValue(undefined)}));
 vi.mock('../../../../shared/lib/bus/index.js',()=>({getBusClient:vi.fn(async()=>null)}));
 let f:ResetFixture;
-beforeEach(async()=>{f=await setUpResetFixture();vi.mocked(publishNodeWritten).mockClear();vi.mocked(enqueueNodeEmbedding).mockClear();vi.mocked(recordNodeWrite).mockClear();});
+beforeEach(async()=>{f=await setUpResetFixture();vi.mocked(publishNodeWritten).mockClear();vi.mocked(enqueueNodeEmbedding).mockClear();vi.mocked(nodesUsed).mockClear();});
 const nodeCount=()=>db.node.count();
 async function claimed(){const s=await f.collectedReset();await f.step('claimContextReset',{resetId:s.resetId,epoch:0,process:PROC});return s;}
 function input(s:{resetId:string;taskId:string},extra={}){return {resetId:s.resetId,epoch:1,sessionId:f.session.id,taskId:s.taskId,checkpoint:{title:'Recovery',content:'private checkpoint'},...extra};}
@@ -155,7 +156,7 @@ it.each([
 ] as const)('checkpoint bounds %s',async(_name,content,title,ok)=>{
  const s=await claimed(),n=await nodeCount();const p=call(s,{checkpoint:{title,content}});
  if(ok){expect(await p).toMatchObject({reset:{phase:'checkpointed'}});expect(await nodeCount()).toBe(n+1);}
- else {expect(await code(p)).toBe('RECOVERY_REF_INVALID');expect(publishNodeWritten).not.toHaveBeenCalled();expect(enqueueNodeEmbedding).not.toHaveBeenCalled();expect(recordNodeWrite).not.toHaveBeenCalled();expect(await nodeCount()).toBe(n);expect((await db.contextReset.findUniqueOrThrow({where:{id:s.resetId}})).phase).toBe('claimed');}
+ else {expect(await code(p)).toBe('RECOVERY_REF_INVALID');expect(publishNodeWritten).not.toHaveBeenCalled();expect(enqueueNodeEmbedding).not.toHaveBeenCalled();expect(writesAnnounced()).toHaveLength(0);expect(await nodeCount()).toBe(n);expect((await db.contextReset.findUniqueOrThrow({where:{id:s.resetId}})).phase).toBe('claimed');}
 });
 
 it('GraphQL admits only the narrow input and conceals all unknown targets identically',async()=>{
@@ -306,10 +307,10 @@ it('publishes checkpoint effects once after commit, never on replay or refusal',
   })();return committed;
  });
  const out=await call(s);const id=out.reset.recoveryRef.checkpointNodeId;await committed;
- expect(recordNodeWrite).toHaveBeenCalledOnce();
+ expect(writesAnnounced()).toHaveLength(1);
  expect(publishNodeWritten).toHaveBeenCalledExactlyOnceWith({nodeId:id,memoryId:f.kitMemory.id,clientId:f.keyCtx().clientId});
  expect(enqueueNodeEmbedding).toHaveBeenCalledOnce();
  expect(vi.mocked(enqueueNodeEmbedding).mock.calls[0]?.[1]).toMatchObject({nodeId:id,memoryId:f.kitMemory.id,plaintext:{content:'private checkpoint',abstract:null}});
  await call(s);await code(call(s,{epoch:0}));
- expect(publishNodeWritten).toHaveBeenCalledTimes(1);expect(enqueueNodeEmbedding).toHaveBeenCalledTimes(1);expect(recordNodeWrite).toHaveBeenCalledTimes(1);
+ expect(publishNodeWritten).toHaveBeenCalledTimes(1);expect(enqueueNodeEmbedding).toHaveBeenCalledTimes(1);expect(writesAnnounced()).toHaveLength(1);
 });

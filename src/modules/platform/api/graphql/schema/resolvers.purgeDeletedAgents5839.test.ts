@@ -552,6 +552,29 @@ describe('#5839 the local seat on #6449: F2, every row that cascades with the me
     expect(kinds(audit.removed[0].removed)).toMatchObject({ NODE_EMBEDDING: 1, MEMORY_NODE_TOTAL: 1, MEMORY_CONFIG_DEFAULT_SKIP: 1 });
     expect(await db.nodeEmbedding.count({ where: { memoryId: t.systemMemoryId } })).toBe(0);
   });
+
+  // #6592: the purge deletes the markers of the removed nodes itself (`node_edge_marks` has no foreign key, #6483); the marker of a source outside the purged memory stays.
+  it('the edge markers of the removed nodes are in the dry run, the apply report and the audit', async () => {
+    const t = await tombstone();
+    const other = await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:other`, name: 'other', class: 'knowledge' } });
+    const outside = await db.node.create({ data: { id: generateId(), memoryId: other.id, loc: 'src', name: 'src' } });
+    const peer = await db.node.create({ data: { id: generateId(), memoryId: other.id, loc: 'peer', name: 'peer' } });
+    await db.edge.create({ data: { id: generateId(), memoryId: other.id, loc: 'src:to-peer', sourceId: outside.id, targetId: peer.id, name: 'depends_on' } });
+    const target = await db.node.create({ data: { id: generateId(), memoryId: t.systemMemoryId, loc: 'tgt', name: 'tgt' } });
+    const inner = await db.node.create({ data: { id: generateId(), memoryId: t.systemMemoryId, loc: 'inner', name: 'inner' } });
+    await db.edge.create({ data: { id: generateId(), memoryId: other.id, loc: 'src:to-tgt', sourceId: outside.id, targetId: target.id, name: 'depends_on' } });
+    await db.edge.create({ data: { id: generateId(), memoryId: t.systemMemoryId, loc: 'inner:to-tgt', sourceId: inner.id, targetId: target.id, name: 'depends_on' } });
+    expect(await db.nodeEdgeMark.count({ where: { nodeId: { in: [outside.id, inner.id] } } })).toBe(2);
+
+    const dry = await purge([t.urn]);
+    expect(kinds(dry.targets[0].removes)).toMatchObject({ NODE_EDGE_MARK: 1 });
+    const report = await purge([t.urn], true);
+    expect(kinds(report.targets[0].removes)).toMatchObject({ NODE_EDGE_MARK: 1 });
+    const [audit] = await db.$queryRaw<Array<{ removed: any }>>`SELECT removed FROM agent_purge_audits WHERE id = ${report.auditId}`;
+    expect(kinds(audit.removed[0].removed)).toMatchObject({ NODE_EDGE_MARK: 1 });
+    expect(await db.nodeEdgeMark.count({ where: { nodeId: inner.id } })).toBe(0);
+    expect(await db.nodeEdgeMark.count({ where: { nodeId: outside.id } })).toBe(1);
+  });
 });
 
 describe('#5839 the blind delta on #6449', () => {

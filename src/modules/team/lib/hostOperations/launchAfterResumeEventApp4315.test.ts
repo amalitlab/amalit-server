@@ -14,7 +14,6 @@ import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers
 import { setUpResetFixture, type ResetFixture } from '../../test/contextResetFixture.js';
 import { generateId } from '../../../../shared/lib/id.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;

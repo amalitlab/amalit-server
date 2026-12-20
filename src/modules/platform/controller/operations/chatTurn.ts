@@ -1,3 +1,5 @@
+import { callSettingsFor } from '../../lib/llm/callSettings.js';
+import { CHAT_LIMIT_MAXIMUMS, effectiveChatLimits, type ChatLimits } from '../../lib/chatTurnLimits.js';
 /**
  * hadron-server#1418 — the server-owned chat turn (`runChatTurn`) and judge (`judgeChatReply`): the model call runs on
  * the server, and the config's key never leaves it.
@@ -17,8 +19,11 @@
  *     the call and settled to actual use; one UsageEvent per attempt (`chat-turn` / `chat-judge`).
  *
  * The turn reuses the bring-your-own-LLM path unchanged: `sendChatMessage` compiles the input (and writes the user
- * message), `processChatResponse` applies the reply (hrn:node:hadronmemory.com:specs:cor:cht:020:01). Retrieval (#3951)
- * is not run yet.
+ * message), `processChatResponse` applies the reply (hrn:node:hadronmemory.com:specs:cor:cht:020:01).
+ *
+ * #3951: before anything of the turn is written, one node search over the chat's home memory and the Agent's marked
+ * memories (`retrieveForTurn`, ../../lib/chatRetrieval.ts); its framed hits reach the model as a text part of the
+ * current user message of their own, apart from the system prompt, and are never stored.
  */
 import { GraphQLError } from 'graphql';
 import { requireMemoryWriteAccess, type Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
@@ -29,9 +34,9 @@ import { resolveChatHomeAgent } from '../../lib/chatHomeAgent.js';
 import { translateSessionExpired } from '../../lib/channels.js';
 import { decryptNodeFields, encryptNodeFields, getMemoryEncryptionInfo, type MemoryEncryptionInfo } from '../../../core/lib/nodeCrypto.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
-import { canManageAgentSystemMemory } from '../../lib/auth/managedSystemMemory.js';
+import { canJudgeAgentChat } from '../../lib/auth/managedSystemMemory.js';
 import { DEFAULT_AI_CONFIG_NAME, NoAiConfigAvailableError, resolveAiConfigWithFallback, type ResolvedAiConfig } from '../../lib/aiConfig.js';
-import { normalizeChatAiConfigChoice, pinnedConfigFor } from '../../../chatbot/lib/chatbotAiConfig.js';
+import { normalizeChatAiConfigChoice, pinnedConfigFor } from '../../lib/chatAiConfig.js';
 import { rethrowAiConfigTyped } from '../../api/graphql/schema/resolvers.helpers.aiConfig.js';
 import { chatToolChoiceFor, RESPOND_ONCE_INSTRUCTION, sdkToolChoiceFor } from '../../lib/llm/chatToolChoice.js';
 import {
@@ -53,17 +58,12 @@ import { decryptToken } from '../../../../shared/lib/tokenCrypto.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { secretsOf } from './testAiServiceConfig.js';
 import { chatHasLiveMessage } from '../../lib/chatRoot.js';
+import { CHAT_RETRIEVAL_LIMITS, retrievalQueryOf, retrieveForTurn, type ChatRetrieval, type ChatRetrievalSummary } from '../../lib/chatRetrieval.js';
 import type { ChatTurn, ChatTurnKind, Prisma } from '../../../../generated/prisma/index.js';
 
 /** Holger's ruling 4 (2026-11-11): platform maximums, fixed in v1 (the "set lower" setting is #6103). */
 export const CHAT_TURN_LIMITS = {
-  inputChars: 8_000,
-  historyMessages: 50,
-  historyChars: 32_000,
-  outputTokens: 2_048,
-  judgeOutputTokens: 256,
-  modelCallMs: 45_000,
-  requestMs: 60_000,
+  ...CHAT_LIMIT_MAXIMUMS,
   criterionChars: 2_000,
   judgedReplyChars: 8_000,
   /** A row still in flight this long after its last change can no longer be running (request deadline + margin): UNKNOWN. */
@@ -111,6 +111,8 @@ export interface ChatTurnOutcome {
   response: Record<string, unknown> | null;
   assistantMessageId: string | null;
   errorCode: string | null;
+  /** #3951: what the turn's one search found, as counts and codes (zero hits when the query was empty). Null on a replay. */
+  retrieval: ChatRetrievalSummary | null;
 }
 
 export interface ChatJudgeOutcome {
@@ -326,6 +328,11 @@ async function renewClaim(db: Context['db'], id: string): Promise<boolean> {
   return (await db.$executeRaw`UPDATE chat_turns SET updated_at = now() AT TIME ZONE 'UTC' WHERE id = ${id} AND state IN ('PENDING', 'RUNNING')`) === 1;
 }
 
+/** The compiled request needs more tokens than the counters have left. Thrown before the send writes anything. */
+class TopUpRefused extends Error {
+  constructor() { super('chat turn top-up refused'); }
+}
+
 /** A write of a turn that no longer holds its claim (it expired). Thrown inside the write's transaction, which rolls back. */
 class TurnClaimLostError extends Error {
   constructor() { super('chat turn claim lost'); }
@@ -448,11 +455,20 @@ async function settleTokens(db: Context['db'], held: Holding[], spent: number): 
 const estimateTokens = (chars: number) => Math.ceil(chars / 4);
 
 /** Ruling 4: the newest messages that fit 50 and 32,000 characters, oldest dropped first; this turn's message always stays. */
-export function trimHistory(history: ChatTurnMessage[]): ChatTurnMessage[] {
-  const out = history.slice(-CHAT_TURN_LIMITS.historyMessages);
+export function trimHistory(history: ChatTurnMessage[], limits: ChatLimits = CHAT_LIMIT_MAXIMUMS): ChatTurnMessage[] {
+  const out = history.slice(-limits.historyMessages);
   let chars = out.reduce((n, m) => n + m.content.length, 0);
-  while (out.length > 1 && chars > CHAT_TURN_LIMITS.historyChars) chars -= out.shift()!.content.length;
+  while (out.length > 1 && chars > limits.historyChars) chars -= out.shift()!.content.length;
   return out;
+}
+
+/** #6103: settings are live, not part of the chat's pinned script. */
+async function liveLimits(ctx: Context, chat: LocatedChat): Promise<ChatLimits> {
+  const [agent, app] = await Promise.all([
+    chat.agent ? ctx.db.agent.findUnique({ where: { id: chat.agent.id }, select: { chatTurnLimits: true } }) : null,
+    chat.app ? ctx.db.app.findUnique({ where: { id: chat.app.id }, select: { chatTurnLimits: true } }) : null,
+  ]);
+  return effectiveChatLimits(agent?.chatTurnLimits, app?.chatTurnLimits);
 }
 
 function turnOutcome(row: ChatTurn, enc: MemoryEncryptionInfo, replayed: boolean): ChatTurnOutcome {
@@ -463,6 +479,7 @@ function turnOutcome(row: ChatTurn, enc: MemoryEncryptionInfo, replayed: boolean
     response: row.state === 'APPLIED' ? openResult(row.result, enc) : null,
     assistantMessageId: row.messageId,
     errorCode: row.errorCode,
+    retrieval: null,
   };
 }
 
@@ -484,13 +501,16 @@ function respondInput(out: ChatProbeResult, toolsOffered: boolean): Record<strin
 
 /**
  * `runChatTurn` (A1-A7, A9, A10; #6226). Order: who may spend; the key; the chat and its gate; a replay; the input;
- * the claim (busy); the welcome empty-chat check; the config and its preflight; the rate; the token reservation;
- * the user message or welcome preparation under the fence; the one call; usage; settlement; `processChatResponse`; APPLIED.
- * A refusal before the user message gives the claim back; FAILED and UNKNOWN are returned with the turn id, never thrown.
+ * the claim (busy); the welcome empty-chat check; the config and its preflight; the rate; the token reservation
+ * (topped up to the compiled request); the user message or welcome preparation under the fence; the one call; usage; settlement; `processChatResponse`; APPLIED.
+ * A thrown refusal before the user message gives the claim back; FAILED and UNKNOWN are returned with the turn id, never
+ * thrown. A refused top-up (#6531) is one of those: it writes no message, is stored FAILED and keeps the key spent.
  */
 export async function runChatTurn(
   ctx: Context,
-  { chatId, userMessage, clientKey, aiConfigChoice }: { chatId: string; userMessage?: string | null; clientKey: string; aiConfigChoice?: string | null },
+  { chatId, userMessage, clientKey, aiConfigChoice, retrievalQuery }: {
+    chatId: string; userMessage?: string | null; clientKey: string; aiConfigChoice?: string | null; retrievalQuery?: string | null;
+  },
 ): Promise<ChatTurnOutcome> {
   const started = chatTurnDeps.now();
   const userId = requireSpendingPerson(ctx);
@@ -500,9 +520,15 @@ export async function runChatTurn(
   const prior = await findByKey(ctx.db, chat.root.id, userId, 'TURN', clientKey);
   if (prior) return replayTurn(ctx, prior, chat.enc);
 
-  if (userMessage != null && (typeof userMessage !== 'string' || userMessage.length === 0 || userMessage.length > CHAT_TURN_LIMITS.inputChars)) {
-    throw badInput(`userMessage must be nonempty and at most ${CHAT_TURN_LIMITS.inputChars} characters, or null for a welcome.`, 'userMessage');
+  const limits = await liveLimits(ctx, chat);
+  if (userMessage != null && (typeof userMessage !== 'string' || userMessage.length === 0 || userMessage.length > limits.inputChars)) {
+    throw badInput(`userMessage must be nonempty and at most ${limits.inputChars} characters, or null for a welcome.`, 'userMessage');
   }
+  // #3951: an explicit retrieval query is node search's query, bounded as node search bounds it (UTF-16 units).
+  if (retrievalQuery != null && (typeof retrievalQuery !== 'string' || retrievalQuery.trim().length > CHAT_RETRIEVAL_LIMITS.queryChars)) {
+    throw badInput(`retrievalQuery must be at most ${CHAT_RETRIEVAL_LIMITS.queryChars} characters.`, 'retrievalQuery');
+  }
+  const query = retrievalQueryOf(userMessage ?? null, retrievalQuery);
   const { row, claimed } = await claim(ctx.db, chat.root.id, userId, 'TURN', clientKey);
   if (!claimed) return replayTurn(ctx, row, chat.enc);
 
@@ -522,30 +548,75 @@ export async function runChatTurn(
       await releaseClaim(ctx.db, row.id);
       throw e;
     }
-    return serveTurn(ctx, { chatId, userMessage, aiConfigChoice: choice }, { chat, resolved, userId, appId: chat.app!.id, orgId: chat.app!.organizationId!, row, started });
+    return serveTurn(ctx, { chatId, userMessage, aiConfigChoice: choice, query }, { chat, resolved, userId, appId: chat.app!.id, orgId: chat.app!.organizationId!, row, started, limits });
   });
 }
+
+type CompiledRequest = { systemMessage: string; tools: unknown; messageHistory: ChatTurnMessage[] };
+
+/** What the one model call is given. */
+function modelRequest(compiled: CompiledRequest, resolved: ResolvedAiConfig, userMessage: string | null | undefined, limits: ChatLimits) {
+  const toolsOffered = !!compiled.tools && providerSupportsTools(resolved.config);
+  const tools = toolsOffered ? (compiled.tools as ChatTurnRequest['tools']) : null;
+  const auto = resolved.toolChoice === 'AUTO';
+  const system = toolsOffered && auto ? `${compiled.systemMessage}\n\n${RESPOND_ONCE_INSTRUCTION}` : compiled.systemMessage;
+  // The AI SDK refuses an empty messages array. Match the former portal welcome path: this input is sent only to the
+  // model and is never written to the chat's transcript (#6226).
+  const messages: ChatTurnMessage[] = userMessage == null && compiled.messageHistory.length === 0
+    ? [{ role: 'user', content: 'Please begin the conversation.' }]
+    : trimHistory(compiled.messageHistory, limits);
+  return { system, messages, tools, toolsOffered };
+}
+/** The model request, with the turn's framed retrieval block (#3951), which is sent but never stored. */
+type ModelRequest = ReturnType<typeof modelRequest> & { retrievedContext: string | null };
+
+const estimateRequest = ({ system, messages, tools, retrievedContext }: ModelRequest, outputTokens: number) => outputTokens + estimateTokens(
+  system.length + messages.reduce((n, m) => n + m.content.length, 0) + (tools ? JSON.stringify(tools).length : 0) + (retrievedContext?.length ?? 0),
+);
 
 /** The claimed turn, from the rate check to the stored outcome. */
 async function serveTurn(
   ctx: Context,
-  { chatId, userMessage, aiConfigChoice }: { chatId: string; userMessage?: string | null; aiConfigChoice: string | null },
-  { chat, resolved, userId, appId, orgId, row, started }: {
-    chat: LocatedChat; resolved: Awaited<ReturnType<typeof resolveTurnConfig>>; userId: string; appId: string; orgId: string; row: ChatTurn; started: number;
+  { chatId, userMessage, aiConfigChoice, query }: { chatId: string; userMessage?: string | null; aiConfigChoice: string | null; query: string },
+  { chat, resolved, userId, appId, orgId, row, started, limits }: {
+    chat: LocatedChat; resolved: Awaited<ReturnType<typeof resolveTurnConfig>>; userId: string; appId: string; orgId: string; row: ChatTurn; started: number; limits: ChatLimits;
   },
 ): Promise<ChatTurnOutcome> {
+  const outputTokens = callSettingsFor(resolved.config, limits.outputTokens).settings.maxOutputTokens ?? limits.outputTokens;
   const fence = turnFence(row.id);
-  // Before the user message: a refusal here gives the key back and writes nothing.
+  // Before the user message: a refusal here writes nothing.
   let held: Holding[] | null = null;
-  const reserved = CHAT_TURN_LIMITS.outputTokens + estimateTokens((userMessage?.length ?? 0) + CHAT_TURN_LIMITS.historyChars);
-  let compiled: { systemMessage: string; tools: ChatTurnRequest['tools']; messageHistory: ChatTurnMessage[] };
+  // #3951: the retrieved block is not in this first estimate; `admit` tops up to the request with the block in it, before any write.
+  const reserved = outputTokens + estimateTokens((userMessage?.length ?? 0) + limits.historyChars);
+  let request: ModelRequest | null = null;
+  let retrieval: ChatRetrieval = { block: null, summary: { hits: 0, degraded: null, reason: null } };
+  // #6531: the request's size is known only once it is compiled (the system prompt is unbounded), so `sendChatMessage`
+  // hands it over before it writes, and the rest of its tokens are reserved here.
+  // It may be called again with a rebuilt request, so only what is not yet held is reserved.
+  let covered = reserved;
+  const admit = async (compiled: CompiledRequest) => {
+    request = { ...modelRequest(compiled, resolved, userMessage, limits), retrievedContext: retrieval.block };
+    const estimate = estimateRequest(request, outputTokens);
+    if (estimate <= covered) return;
+    const more = await reserveTokens(ctx.db, appId, orgId, estimate - covered);
+    if (!more) throw new TopUpRefused();
+    held!.push(...more);
+    covered = estimate;
+  };
   try {
     await admitChatTurnRate(ctx.db, CHAT_TURN_CLASS, { userId, appId });
     held = await reserveTokens(ctx.db, appId, orgId, reserved);
     if (!held) throw quotaExceeded();
-    compiled = await chatMutations.sendChatMessage({}, { chatId, userMessage: userMessage ?? '', aiConfigChoice, welcome: userMessage == null, turnFence: fence }, ctx) as typeof compiled;
+    // #3951: the turn's one search, before its first write: a failed search gives the key back like any refusal here.
+    retrieval = await retrieveForTurn(ctx, { homeMemoryId: chat.root.memoryId, chatRootLoc: chat.root.loc, agentId: chat.agent?.id ?? null, query });
+    await chatMutations.sendChatMessage({}, { chatId, userMessage: userMessage ?? '', aiConfigChoice, welcome: userMessage == null, turnFence: fence, admit }, ctx);
   } catch (e) {
     if (held) await settleTokens(ctx.db, held, 0);
+    // The compiled request did not fit: the turn's stored outcome, so the same key replays it. Nothing was written.
+    if (e instanceof TopUpRefused) {
+      const stored = await storeOutcome(ctx.db, chat.root.memoryId, row.id, { state: 'FAILED', errorCode: 'QUOTA_EXCEEDED', messageId: null, result: null });
+      return turnOutcome(stored, chat.enc, false);
+    }
     // The row is PENDING exactly while no write of this send has committed (the fence), whatever this process was told
     // about the commit. Released then; otherwise the key is spent, and the same send never writes its message again.
     if (!(await releaseClaim(ctx.db, row.id))) {
@@ -562,40 +633,21 @@ async function serveTurn(
     const stored = await storeOutcome(ctx.db, chat.root.memoryId, row.id, { state, errorCode: data.errorCode ?? null, messageId: data.messageId ?? null, result });
     // The caller who ran the turn gets its answer even when none could be kept.
     const response = state === 'APPLIED' && stored.state === 'APPLIED' ? result : null;
-    return { turnId: stored.id, state: stored.state, replayed: false, response, assistantMessageId: stored.messageId, errorCode: stored.errorCode };
+    return {
+      turnId: stored.id, state: stored.state, replayed: false, response, assistantMessageId: stored.messageId, errorCode: stored.errorCode,
+      retrieval: retrieval.summary,
+    };
   };
 
-  const toolsOffered = !!compiled.tools && providerSupportsTools(resolved.config);
-  const tools = toolsOffered ? compiled.tools : null;
-  const auto = resolved.toolChoice === 'AUTO';
-  const system = toolsOffered && auto ? `${compiled.systemMessage}\n\n${RESPOND_ONCE_INSTRUCTION}` : compiled.systemMessage;
-  // The AI SDK refuses an empty messages array. Match the former portal welcome path: this input is sent only to the
-  // model and is never written to the chat's transcript (#6226).
-  const messages: ChatTurnMessage[] = userMessage == null && compiled.messageHistory.length === 0
-    ? [{ role: 'user', content: 'Please begin the conversation.' }]
-    : trimHistory(compiled.messageHistory);
-
-  // The compiled request may be larger than the pre-write estimate (the system prompt is unbounded): top it up, or stop.
-  const estimate = CHAT_TURN_LIMITS.outputTokens +
-    estimateTokens(system.length + messages.reduce((n, m) => n + m.content.length, 0) + (tools ? JSON.stringify(tools).length : 0));
-  if (estimate > reserved) {
-    let extra: Holding[] | null;
-    try {
-      extra = await reserveTokens(ctx.db, appId, orgId, estimate - reserved);
-    } catch (e) {
-      // The user message is written: the turn ends here rather than staying in flight with tokens held.
-      await settleTokens(ctx.db, holdings, 0);
-      await finish('FAILED', { errorCode: 'INTERNAL_ERROR' });
-      throw e;
-    }
-    if (!extra) {
-      await settleTokens(ctx.db, holdings, 0);
-      return finish('FAILED', { errorCode: 'QUOTA_EXCEEDED' });
-    }
-    holdings.push(...extra);
+  // `sendChatMessage` admits before every write it makes; a send that did not would have reserved nothing for its request.
+  if (!request) {
+    await settleTokens(ctx.db, holdings, 0);
+    await finish('FAILED', { errorCode: 'INTERNAL_ERROR' });
+    throw new Error('chat turn request was never admitted');
   }
+  const { system, messages, tools, toolsOffered, retrievedContext } = request as ModelRequest;
 
-  const timeoutMs = Math.min(CHAT_TURN_LIMITS.modelCallMs, CHAT_TURN_LIMITS.requestMs - (chatTurnDeps.now() - started));
+  const timeoutMs = Math.min(limits.modelCallMs, limits.requestMs - (chatTurnDeps.now() - started));
   if (timeoutMs <= 0) {
     await settleTokens(ctx.db, holdings, 0);
     return finish('FAILED', { errorCode: 'DEADLINE_EXCEEDED' });
@@ -612,10 +664,11 @@ async function serveTurn(
     out = await chatTurnDeps.generateTurn(resolved, {
       system,
       messages,
-      maxTokens: CHAT_TURN_LIMITS.outputTokens,
+      maxTokens: outputTokens,
       timeoutMs,
       tools,
       toolChoice: tools ? sdkToolChoiceFor(resolved.toolChoice) : null,
+      retrievedContext,
     });
   } catch (e) {
     if (e instanceof LlmOutcomeUnknownError) failure = { state: 'UNKNOWN', code: 'LLM_OUTCOME_UNKNOWN' };
@@ -771,13 +824,16 @@ export async function judgeChatReply(
     throw badInput(`criterion must be at most ${CHAT_TURN_LIMITS.criterionChars} characters.`, 'criterion');
   }
   const chat = await locateChat(ctx, chatId);
-  if (!chat.agent?.systemMemoryId || !(await canManageAgentSystemMemory(ctx.db, ctx, chat.agent.systemMemoryId))) throw chatNotFoundError();
+  // #6715: the judge's prompt holds the reply and the criterion, not the Agent's instructions, so it keeps its answer for a
+  // platform admin, on live roles (canJudgeAgentChat), not the instructions' write predicate.
+  if (!chat.agent?.systemMemoryId || !(await canJudgeAgentChat(ctx.db, ctx, chat.agent.systemMemoryId))) throw chatNotFoundError();
 
   const prior = await findByKey(ctx.db, chat.root.id, userId, 'JUDGE', clientKey);
   if (prior) {
     await expireStale(ctx.db, { rootId: chat.root.id, id: prior.id });
     return judgeOutcome(await ctx.db.chatTurn.findUniqueOrThrow({ where: { id: prior.id } }), chat.enc, true);
   }
+  const limits = await liveLimits(ctx, chat);
   const reply = await loadAssistantReply(ctx, chat, messageId);
   if (reply.length > CHAT_TURN_LIMITS.judgedReplyChars) {
     throw badInput(`The judged reply is longer than ${CHAT_TURN_LIMITS.judgedReplyChars} characters.`, 'messageId');
@@ -791,7 +847,8 @@ export async function judgeChatReply(
   if (!claimed) return judgeOutcome(row, chat.enc, true);
 
   const prompt = judgeUserMessage(reply, criterion);
-  const reserved = CHAT_TURN_LIMITS.judgeOutputTokens + estimateTokens(JUDGE_SYSTEM.length + prompt.length);
+  const judgeOutputTokens = callSettingsFor(resolved.config, limits.judgeOutputTokens).settings.maxOutputTokens ?? limits.judgeOutputTokens;
+  const reserved = judgeOutputTokens + estimateTokens(JUDGE_SYSTEM.length + prompt.length);
   let held: Holding[] | null = null;
   try {
     await admitChatTurnRate(ctx.db, CHAT_JUDGE_CLASS, { userId, appId });
@@ -809,7 +866,7 @@ export async function judgeChatReply(
     return verdictOutcome(stored, state === 'APPLIED' && stored.state === 'APPLIED' ? result : null, false);
   };
 
-  const timeoutMs = Math.min(CHAT_TURN_LIMITS.modelCallMs, CHAT_TURN_LIMITS.requestMs - (chatTurnDeps.now() - started));
+  const timeoutMs = Math.min(limits.modelCallMs, limits.requestMs - (chatTurnDeps.now() - started));
   if (timeoutMs <= 0) {
     await settleTokens(ctx.db, holdings, 0);
     return finish('FAILED', { errorCode: 'DEADLINE_EXCEEDED' });
@@ -822,7 +879,7 @@ export async function judgeChatReply(
   let out: LlmResult | null = null;
   let failure: { state: State; code: string } | null = null;
   try {
-    out = await chatTurnDeps.generateJudge(resolved, { system: JUDGE_SYSTEM, prompt, maxTokens: CHAT_TURN_LIMITS.judgeOutputTokens, timeoutMs });
+    out = await chatTurnDeps.generateJudge(resolved, { system: JUDGE_SYSTEM, prompt, maxTokens: judgeOutputTokens, timeoutMs });
   } catch (e) {
     if (e instanceof LlmOutcomeUnknownError) failure = { state: 'UNKNOWN', code: 'LLM_OUTCOME_UNKNOWN' };
     else if (e instanceof LlmInvocationError) failure = { state: 'FAILED', code: 'LLM_CALL_FAILED' };

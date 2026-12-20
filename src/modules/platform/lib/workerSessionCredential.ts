@@ -10,9 +10,16 @@
  *
  * ACCEPTED NOWHERE YET. Nothing authenticates with it (the credential step is S3), so it changes no caller's rights.
  * {@link checkWorkerSessionCredential} is the liveness check S3 will run on every presentation.
+ *
+ * Losing access to the App ends it for good, even when nobody used it in between and access came back (S2b; Holger,
+ * hrn:node:hadronmemory.com:hadron-dev-team-shared:questions:QNB, answer B). A check cannot see a loss that was undone
+ * before it ran, so every door that takes access away ends the credential in its own transaction:
+ * {@link endCredentialsHolderMayNotHold} and {@link endCredentialsOfApp}.
  */
 import { createHash, randomBytes } from 'crypto';
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
+import { AuthoritySnapshotStale } from '../../auth/lib/auth/authorityAnchors.js';
+import { withoutPlatformRole } from '../../auth/lib/auth/platformRole.js';
 import { isRunPrincipal } from '../../auth/lib/auth/runPrincipal.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from './auth/appParticipantRead.js';
@@ -96,6 +103,119 @@ export async function mayHoldWorkerOfApp(
 ): Promise<boolean> {
   if (!(await isAppParticipant(ctx, app))) return false;
   return app.ownerUserId === null || ctx.userId === app.ownerUserId || (await managesApp(ctx, app, 'hold-worker'));
+}
+
+/** Why a free worker name may not be taken: see {@link whyNotTakeWorkerOfApp}. */
+export type TakeWorkerRefusal = 'not-participant' | 'not-manager';
+
+/**
+ * Why this person may not TAKE a free worker name of this App, or null when they may (#7242: the one decision
+ * {@link mayTakeWorkerOfApp} and `startSession` both ask, so the two cannot drift; `startSession` keeps a message of its own
+ * for each reason). The platform role alone is no way in (#7044, QLY = A, hrn:node:hadronmemory.com:specs:cor:acl:010:01):
+ * a name opens the worker's working memory, so the caller must take part in the App without that role.
+ *   - `'not-participant'`: not the App's participant without the platform role.
+ *   - `'not-manager'`: a participant of a USER-owned App who is neither its owner nor whoever manages it (#1764,
+ *     hrn:node:hadronmemory.com:specs:cor:agt:020:09).
+ * `ctx` is the holder's, `db` the transaction's where there is one.
+ */
+export async function whyNotTakeWorkerOfApp(
+  ctx: Context,
+  app: Parameters<typeof mayHoldWorkerOfApp>[1],
+): Promise<TakeWorkerRefusal | null> {
+  const asParticipant = withoutPlatformRole(ctx);
+  if (!(await isAppParticipant(asParticipant, app))) return 'not-participant';
+  if (app.ownerUserId !== null && ctx.userId !== app.ownerUserId && !(await managesApp(asParticipant, app, 'hold-worker'))) return 'not-manager';
+  return null;
+}
+
+/**
+ * May this person TAKE a free worker name of this App? As {@link mayHoldWorkerOfApp}, but the platform role alone is no
+ * way in ({@link whyNotTakeWorkerOfApp}). Asked when a name is taken only: one already held stays held, and its credential
+ * good, which is why {@link mayHoldWorkerOfApp} keeps the role.
+ */
+export async function mayTakeWorkerOfApp(ctx: Context, app: Parameters<typeof mayHoldWorkerOfApp>[1]): Promise<boolean> {
+  return (await whyNotTakeWorkerOfApp(ctx, app)) === null;
+}
+
+/**
+ * A person's access was just reduced in this transaction: end each live credential of a worker they may no longer hold
+ * (#1880 S2b). One they may still hold, by whatever standing is left, stays live. `scope` narrows it to the Apps the
+ * change can have reached. Returns how many it ended.
+ *
+ * Call it AFTER the write, so the judgment reads it, and as late as the door allows: the credential rows are locked here,
+ * in id order. The caller must exclude two others until it commits: a bind that is issuing a credential for this person,
+ * and another door that reduces their access (two doors that each still see the other's standing would both keep the
+ * credential). The transaction must be READ COMMITTED, set explicitly because a deployment may default to another level, or
+ * compare its snapshot first ({@link personAccessReduced}). The exclusive authority anchors of the person and of the App's owner do both; a door that holds them
+ * shared must hold the row it changes, which such a bind holds FOR SHARE.
+ */
+export async function endCredentialsHolderMayNotHold(
+  tx: Prisma.TransactionClient,
+  holderUserId: string,
+  scope: { appId?: string; organizationId?: string } = {},
+): Promise<number> {
+  const live = await tx.workerSessionCredential.findMany({
+    where: { holderUserId, revokedAt: null, ...(scope.appId ? { appId: scope.appId } : {}) },
+    select: { id: true, appId: true },
+  });
+  if (live.length === 0) return 0;
+  const apps = await tx.app.findMany({
+    where: { id: { in: live.map((c) => c.appId) }, ...(scope.organizationId ? { organizationId: scope.organizationId } : {}) },
+    select: { id: true, organizationId: true, ownerUserId: true },
+  });
+  const holder = await tx.user.findUnique({ where: { id: holderUserId }, select: { roles: true } });
+  const lost = new Set<string>();
+  for (const app of apps) {
+    const holderCtx = { db: tx, userId: holderUserId, roles: holder?.roles ?? [] } as unknown as Context;
+    if (!(await mayHoldWorkerOfApp(holderCtx, app))) lost.add(app.id);
+  }
+  return stampMayNotHold(tx, live.filter((c) => lost.has(c.appId)).map((c) => c.id));
+}
+
+/**
+ * `auth`'s slot `personAccessReduced` (`auth/needs.ts`, #1880 S2b): an organization role or a platform role of this
+ * person was just lowered or removed in the caller's transaction. `organizationId` null means a platform role. `db` is
+ * null when the transaction is READ COMMITTED: it keeps no snapshot that could be stale, so nothing is compared.
+ */
+export async function personAccessReduced(
+  tx: Prisma.TransactionClient, db: PrismaClient | null, userId: string, organizationId: string | null,
+): Promise<void> {
+  if (db) await assertHolderSnapshotFresh(tx, db, userId);
+  await endCredentialsHolderMayNotHold(tx, userId, organizationId === null ? {} : { organizationId });
+}
+
+/**
+ * A SERIALIZABLE door keeps the snapshot it took before it waited for the person's anchor. A credential issued, or an App
+ * membership removed or lowered, while it waited is committed but invisible to it, and it would keep a credential it must
+ * end. Compared with a read outside the transaction, under the exclusive anchor, so neither can change any more. A
+ * credential that ended meanwhile is no reason to retry: its first end stands.
+ */
+async function assertHolderSnapshotFresh(tx: Prisma.TransactionClient, db: PrismaClient, userId: string): Promise<void> {
+  const read = async (client: Db) => ({
+    live: (await client.workerSessionCredential.findMany({ where: { holderUserId: userId, revokedAt: null }, select: { id: true } })).map((c) => c.id),
+    memberships: (await client.appMember.findMany({ where: { userId }, select: { appId: true, role: true } })).map((m) => `${m.appId}:${m.role}`).sort().join(),
+  });
+  const seen = await read(tx);
+  const fresh = await read(db);
+  if (fresh.live.some((id) => !seen.live.includes(id)) || fresh.memberships !== seen.memberships) throw new AuthoritySnapshotStale();
+}
+
+/** The App was just uninstalled in this transaction: nobody may hold its workers, so every live credential ends (#1880 S2b). */
+export async function endCredentialsOfApp(tx: Prisma.TransactionClient, appId: string): Promise<number> {
+  const live = await tx.workerSessionCredential.findMany({ where: { appId, revokedAt: null }, select: { id: true } });
+  return stampMayNotHold(tx, live.map((c) => c.id));
+}
+
+/** Locked in id order, so two doors cannot deadlock on them. The first end stands: a row already ended is left as it is. */
+async function stampMayNotHold(tx: Prisma.TransactionClient, ids: string[]): Promise<number> {
+  if (ids.length === 0) return 0;
+  await tx.$queryRaw`SELECT id FROM worker_session_credentials WHERE id = ANY(${ids}) ORDER BY id FOR UPDATE`;
+  const reason: WorkerSessionCredentialEnd = 'holder-may-not-hold';
+  const { count } = await tx.workerSessionCredential.updateMany({
+    where: { id: { in: ids }, revokedAt: null },
+    data: { revokedAt: new Date(), revokedReason: reason },
+  });
+  return count;
 }
 
 /**

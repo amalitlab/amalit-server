@@ -136,21 +136,53 @@ describe('#6207 the no-progress rule skips a task waiting on a gate', () => {
     expect((await noProgress()).map((e) => e.episodeStart)).toEqual([at('11:00')]);
   });
 
-  it('(3, #6346 BLIND F2) a clear through the mutation of a mark whose end already passed restarts the clock from the clear', async () => {
-    const t = await startedByAnne('09:30', { waitingReason: 'merge queue held', waitingUntil: at('12:00') });
-    // The door reads the real clock; fake only Date, so the clear happens at 13:15 on the scenario clock.
-    vi.useFakeTimers({ toFake: ['Date'], now: at('13:15') });
+  /** Clears through the mutation at `t` on the scenario clock: the door reads the real clock, so only Date is faked. */
+  async function clearAt(t: string, taskRef: string, by: { id: string }) {
+    vi.useFakeTimers({ toFake: ['Date'], now: at(t) });
     try {
-      await asWorker(anne, () => M.clearAgentTaskWaiting({}, { taskRef: t.id }, ctx(mia.id)));
+      await asWorker(by, () => M.clearAgentTaskWaiting({}, { taskRef }, ctx(mia.id)));
     } finally {
       vi.useRealTimers();
     }
-    expect((await db.agentTask.findUniqueOrThrow({ where: { id: t.id }, select: { waitingEndedAt: true } })).waitingEndedAt).toEqual(at('13:15'));
-    // Counted from the passed end (12:00) it would be due at 13:00; counted from the clear, at 14:15.
-    await tick('14:14');
+  }
+  const endedAt = async (id: string) =>
+    (await db.agentTask.findUniqueOrThrow({ where: { id }, select: { waitingEndedAt: true } })).waitingEndedAt;
+
+  it("(#6590) someone else's clear after the mark's end does not restart the clock: it still counts from that end", async () => {
+    const t = await startedByAnne('09:30', { waitingReason: 'merge queue held', waitingUntil: at('12:00') });
+    // Ada owns the task, so she may clear the mark; her call is no activity of the assignee, Anne.
+    await clearAt('13:15', t.id, ada);
+    expect(await endedAt(t.id)).toEqual(at('12:00'));
+    // Counted from the mark's end it is due at 13:00; counted from the clear it would be 14:15.
+    await tick('12:59');
     expect(await noProgress()).toEqual([]);
+    await tick('13:16');
+    expect((await noProgress()).map((e) => e.episodeStart)).toEqual([at('12:00')]);
+  });
+
+  it('(#6590, S8) an alarm raised before the late clear stands, and the clear starts no second episode', async () => {
+    const t = await startedByAnne('09:30', { waitingReason: 'merge queue held', waitingUntil: at('12:00') });
+    await tick('13:00');
+    const [raised] = await noProgress();
+    expect(raised?.episodeStart).toEqual(at('12:00'));
+    await clearAt('13:15', t.id, ada);
+    await tick('13:16');
     await tick('14:15');
-    expect((await noProgress()).map((e) => e.episodeStart)).toEqual([at('13:15')]);
+    const all = await noProgress();
+    // Exactly the alarm raised before the clear: one more, on any task, fails here (#6998). The database's unique index
+    // already refuses a second one for this task, type and episode start.
+    expect(all.map((e) => e.id)).toEqual([raised!.id]);
+    expect(await availability()).toMatchObject({ state: 'unavailable', reason: 'stalled' });
+  });
+
+  it("(#6590, control) a clear before the mark's end restarts the clock from the clear", async () => {
+    const t = await startedByAnne('09:30', { waitingReason: 'merge queue held', waitingUntil: at('12:00') });
+    await clearAt('11:30', t.id, ada);
+    expect(await endedAt(t.id)).toEqual(at('11:30'));
+    await tick('12:29');
+    expect(await noProgress()).toEqual([]);
+    await tick('12:30');
+    expect((await noProgress()).map((e) => e.episodeStart)).toEqual([at('11:30')]);
   });
 
   it('(1, #6346 BLIND F5/F8) in one tick the marked builder stays matchable while an idle builder with no mark is marked stalled', async () => {
@@ -303,6 +335,28 @@ describe('#6207 setAgentTaskWaiting / clearAgentTaskWaiting', () => {
       const cleared = (await waitEvents(t.id)).filter((e) => e.type === 'task.waiting.cleared');
       const [cause, workerId, userId] = expected[name]!;
       expect(cleared.map((e) => [name, e.payload, e.actorWorkerId, e.actorUserId])).toEqual([[name, { cause }, workerId, userId]]);
+    }
+  });
+
+  it("(#6590) a lifecycle write after the mark's end stores that end, not its own instant", async () => {
+    const ends: [string, (id: string) => Promise<unknown>][] = [
+      ['finish', (id) => asWorker(anne, () => M.finishAgentTask({}, { taskRef: id, result: { outcome: 'succeeded' } }, ctx(mia.id)))],
+      ['cancel', (id) => M.cancelAgentTask({}, { taskRef: id }, ctx(admin.id))],
+      ['reassign', (id) => M.reassignAgentTask({}, { taskRef: id, assignee: { worker: rook.id } }, ctx(admin.id))],
+      ['hand back', (id) => asWorker(anne, () => M.handBackAgentTask({}, { taskRef: id, reason: { code: 'CANNOT_DO' } }, ctx(mia.id)))],
+      ['reject', (id) => asWorker(anne, () => M.rejectAgentTask({}, { taskRef: id, reason: { code: 'CANNOT_DO' } }, ctx(mia.id)))],
+      // #5910: the platform finishes the marked parent when its only child finishes.
+      ['finish-with-child', async (id) => {
+        await db.agentTask.update({ where: { id }, data: { finishWithChild: true } });
+        const child = await task({ parentTaskId: id, ownerWorkerId: anne.id, assigneeWorkerId: rook.id, assignedAt: at('09:30'), status: 'started', startedAt: at('09:30') });
+        await asWorker(rook, () => M.finishAgentTask({}, { taskRef: child.id, result: { outcome: 'succeeded' } }, ctx(mia.id)));
+      }],
+    ];
+    for (const [name, end] of ends) {
+      const passed = new Date(Date.now() - 30 * MINUTE);
+      const t = await liveStarted({ waitingReason: 'freeze', waitingUntil: passed });
+      await end(t.id);
+      expect({ name, ...(await row(t.id)) }).toMatchObject({ name, waitingReason: null, waitingUntil: null, waitingEndedAt: passed });
     }
   });
 

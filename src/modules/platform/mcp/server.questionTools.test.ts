@@ -6,7 +6,7 @@
  * binding (a worker asks as that worker; an agent never answers), the answer surface is recorded as MCP without being an
  * argument, the asker's pull works, the generic node door names the question tool, and MCP offers no approval.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { db } from '../../../shared/integrations/db/client.js';
@@ -22,8 +22,6 @@ import { questionDataSchema } from '../lib/questions/codec.js';
 import { mintUserApiKey, type AuthContext } from '../../auth/middleware/auth.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const WORKER = 'worker-q4430';
 let org: { id: string };

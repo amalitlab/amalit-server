@@ -3,14 +3,14 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 /**
  * #964 — castWorkerPreview: the dry-run for the one IRREVERSIBLE act in the
- * team feature (a cast name is permanent, cor:agt:020:02).
+ * team feature (a cast name is never freed, cor:agt:020:02).
  *
  * Shape (decided): a separate QUERY sharing castWorker's resolution half
  * (`resolveCastTarget`) — same arguments, same typed refusals, same MINT
  * gate — that returns an unsaved projection (no fake Worker id). The
  * contract line under test throughout: THE PREVIEW RESERVES NOTHING.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -18,13 +18,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { workerSlugBase } from '../../../lib/workerSlug.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;

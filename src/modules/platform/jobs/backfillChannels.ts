@@ -42,7 +42,7 @@ import { resolveAppTeamSpaceMemoryIds } from '../api/graphql/schema/resolvers.he
 import { locateTeamAgent } from '../api/graphql/schema/resolvers.worker.js';
 import { DEFAULT_CHANNEL_NAME, ensureChannelRow, ensureChannelWithRoot } from '../lib/channels.js';
 import { lockMemoryStructure } from '../../core/lib/memoryStructureLock.js';
-import { ensureInstallRegisterRows } from '../../team/lib/registerInstall.js';
+import { ensureInstallRegisterRows } from '../lib/registerInstall.js';
 import { TEAM_CHAT_LOC } from '../lib/teamChatLoc.js';
 import { escapePrismaLikePattern, maxMessageSeqAtLiteralLocPrefix } from '../../core/lib/literalLocPrefix.js';
 import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';

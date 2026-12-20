@@ -19,7 +19,12 @@ import { join } from 'node:path';
 // @ts-expect-error — plain .mjs script, no type declarations by design
 import * as train from './merge-train.mjs';
 
-const REPO = 'hadron-memory/hadron-server';
+const REPO = 'amalitlab/hadron-server';
+
+// Every case builds a fixture (a bare origin, a seed, PR branches, a clone) through dozens of `git` subprocesses, so its
+// cost is process latency, not the behaviour under test. The 5 s default failed on a slow runner (#6514); a 150 ms delay
+// per `git` call passes under this limit. Cases that need more still pass their own.
+vi.setConfig({ testTimeout: 120_000 });
 
 const GIT_ENV: Record<string, string> = {
   GIT_AUTHOR_NAME: 'Merge Train Test', GIT_AUTHOR_EMAIL: 'train@example.invalid',
@@ -371,7 +376,7 @@ describe('#5904 default readiness path', () => {
       if (cmd === 'hadron' && args[1] === 'task' && args[2] === 'list') {
         const tasks = args.includes('--parent')
           ? [{ id: 'c', handle: 'C', parentTaskId: 'b', status: 'STARTED', assignee: {id:'owner'}, properties:{} }]
-          : [{ id:'b', handle:'B', parentTaskId:'root', properties:{} }, { id:'m', handle:'M', parentTaskId:'c', status:'PENDING', createdBy:{id:'owner'}, assignee:{name:'test'}, properties:{} }];
+          : [{ id:'b', handle:'B', parentTaskId:'root', status:'STARTED', properties:{} }, { id:'m', handle:'M', parentTaskId:'c', status:'PENDING', createdBy:{id:'owner'}, assignee:{name:'test'}, properties:{} }];
         return ok({ tasks, hasMore:false });
       }
       if (cmd === 'hadron' && args[1] === 'events') {

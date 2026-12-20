@@ -310,7 +310,9 @@ describe('usageActivity — multi-memory union (#805)', () => {
     // union is the sum — the property the `IN` predicate has to preserve.
     expect(union).toEqual({ reads: a.reads + a2.reads, writes: a.writes + a2.writes });
     expect(union).toEqual({ reads: 5, writes: 1 });
-  });
+    // Four seed batches and three resolver queries: on a loaded CI shard that exceeded the
+    // default 5000 ms (#6761, flaky run 49654258399), so give the test a budget that fits.
+  }, 30_000);
 
   it('merges the two memories into ONE series per bucket, not two rows per day', async () => {
     const at = new Date('2026-07-15T12:00:00.000Z');

@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Prisma } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
-import { workerActivitySql, loadAppWorkerActivity } from '../../api/graphql/schema/resolvers.worker.js';
+import { loadAppWorkerActivity } from '../../api/graphql/schema/resolvers.worker.js';
+import { workerActivitySql } from '../../lib/workerActivity.js';
 import type { Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../lib/workerSignature.js';
 import { everyRowProbe, swapProbeFragments, rolledBack as rolledBackIn, type RolledBackOptions } from '../sessionActivityProbe.js';

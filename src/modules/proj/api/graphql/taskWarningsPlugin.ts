@@ -5,6 +5,8 @@
  * #2063 plain-pin advice joins the same response-level carrier after committed node writes.
  * See src/modules/proj/api/graphql/schema/resolvers.taskWarnings.ts and src/modules/core/lib/includes/plainPinWarnings.ts.
  */
+
+import { resetNewLinkWarnings, responseNewLinkWarnings, takeReverseEdgeWarnings, type ReverseEdgeAdvice } from '../../../core/lib/reverseEdgeWarning.js';
 import { beginIncludeWarningPath, responseIncludePinWarnings, resetIncludePinWarnings } from '../../../core/lib/includes/plainPinWarnings.js';
 import type { ApolloServerPlugin } from '@apollo/server';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
@@ -12,13 +14,24 @@ import { emitNodeWriteWarnings, flushTaskWarningHistory, MAX_WARNINGS_PER_RESPON
 
 export const taskWarningsPlugin: ApolloServerPlugin<Context> = {
   async requestDidStart(requestContext) {
-    if (requestContext.contextValue) resetIncludePinWarnings(requestContext.contextValue);
+    if (requestContext.contextValue) {
+      resetIncludePinWarnings(requestContext.contextValue);
+      resetNewLinkWarnings(requestContext.contextValue);
+    }
+    const edgeWarnings: Array<{ path: string } & ReverseEdgeAdvice> = [];
     return {
       async executionDidStart() {
         return {
           willResolveField({ contextValue, info }) {
             if (!contextValue || info.parentType.name !== 'Mutation') return;
-            return beginIncludeWarningPath(contextValue, String(info.path.key));
+            const path = String(info.path.key);
+            const finish = beginIncludeWarningPath(contextValue, path);
+            return (_error: Error | null, result: unknown) => {
+              finish();
+              if (result && typeof result === 'object') {
+                for (const warning of takeReverseEdgeWarnings(result)) edgeWarnings.push({ path, ...warning });
+              }
+            };
           },
         };
       },
@@ -40,7 +53,8 @@ export const taskWarningsPlugin: ApolloServerPlugin<Context> = {
         // (hadron-internal#40), must not drop the warning that explains it.
         const data = body.singleResult.data as Record<string, unknown> | null | undefined;
         const failedWrites = new Set([...errored].filter((head) => data?.[head] == null));
-        const warnings = [...shapeResponseWarnings(collected ?? [], errored), ...await responseIncludePinWarnings(ctx, failedWrites)].slice(0, MAX_WARNINGS_PER_RESPONSE);
+        // The shared response cap applies in carrier order; edge advice can be truncated.
+        const warnings = [...shapeResponseWarnings(collected ?? [], errored), ...await responseIncludePinWarnings(ctx, failedWrites), ...edgeWarnings.filter(warning => !failedWrites.has(warning.path)), ...await responseNewLinkWarnings(ctx, failedWrites)].slice(0, MAX_WARNINGS_PER_RESPONSE);
         if (warnings.length === 0) return;
         body.singleResult.extensions = { ...body.singleResult.extensions, warnings };
       },

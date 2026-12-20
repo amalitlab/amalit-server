@@ -1,5 +1,5 @@
 /** #4112 / cor:acl:010:01 system row: an App-less chat admits only an Agent manager, including on retained homes. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, chatNodeByLocOrThrow } from '../../../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
@@ -8,8 +8,6 @@ import { chatHomeAgentIfReachable, refuseUnreachableChatHomeAgent } from '../../
 import { observeClient } from '../../../test/chatReadObserver.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 const M = resolvers.Mutation as any;
 let managerId: string, consumerId: string, agentOrgId: string, agentId: string, systemId: string, appId: string;
 const context = (userId: string, client: typeof db = db): Context => ({ db: client, userId, roles: ['READER'] });
@@ -157,15 +155,16 @@ describe('#4112 retained App-less turns require Agent management', () => {
 describe('#4120 admission pins', () => {
   const adminCtx = (userId: string): Context => ({ db, userId, roles: ['ADMIN'] });
 
-  it('an Agent with no system memory: the response helper returns none and the send helper refuses as an unknown Agent, even for a platform ADMIN (as-built defensive behaviour, not a ruled refusal)', async () => {
+  it('an Agent with no system memory: the response helper returns none and the send helper refuses as an unknown Agent, for a platform ADMIN as for anyone (as-built defensive behaviour, not a ruled refusal)', async () => {
     const admin = await db.user.create({ data: { handle: 'managers4120-admin', roles: ['ADMIN'] } });
     const ctx = adminCtx(admin.id);
     const home = { appId: null };
-    // The equivalent Agent WITH a matching live system memory: the same platform ADMIN manages it, so it is admitted.
+    // #6715 (QMX A, cor:dmo:050:13): the equivalent Agent WITH a matching live system memory refuses the platform ADMIN
+    // too: a chat with no App runs on the Agent's instructions, which the platform role neither reads nor writes.
     const withDefinition = await db.agent.findUniqueOrThrow({ where: { id: agentId } });
     expect(withDefinition.systemMemoryId).toBe(systemId);
-    expect((await chatHomeAgentIfReachable(db, home, withDefinition, ctx))?.id).toBe(agentId);
-    await expect(refuseUnreachableChatHomeAgent(db, home, withDefinition, ctx)).resolves.toBeUndefined();
+    expect(await chatHomeAgentIfReachable(db, home, withDefinition, ctx)).toBeNull();
+    await expect(refuseUnreachableChatHomeAgent(db, home, withDefinition, ctx)).rejects.toBeInstanceOf(AgentNotFoundError);
     // A live Agent whose systemMemoryId is null has no definition to admit anyone to.
     const bare = await db.agent.create({ data: { name: 'No definition', urn: 'managers4120.bare', organizationId: agentOrgId, systemMemoryId: null } });
     expect(bare.deletedAt).toBeNull();
@@ -220,6 +219,11 @@ describe('#4120 admission pins', () => {
 
       const strangerHome = await ownedHome(strangerId);
       expect(await chatHomeAgentIfReachable(db, { appId: null }, agentRow, context(strangerId))).toBeNull();
+      // #6715 (QMT A): a platform ADMIN with no other standing is refused as the stranger is.
+      const padmin = await db.user.create({ data: { handle: 'managers4120-owned-padmin', roles: ['ADMIN'] } });
+      expect(await chatHomeAgentIfReachable(db, { appId: null }, agentRow, { db, userId: padmin.id, roles: ['ADMIN'] } as Context)).toBeNull();
+      await expect(refuseUnreachableChatHomeAgent(db, { appId: null }, agentRow, { db, userId: padmin.id, roles: ['ADMIN'] } as Context))
+        .rejects.toBeInstanceOf(AgentNotFoundError);
       const before = await messages(strangerHome);
       const refused = await observe(strangerId, ctx => errorOf(() => send(ctx, strangerHome)), userSystemId);
       expect(refused.value).toMatchObject({ code: 'AGENT_NOT_FOUND' });

@@ -111,9 +111,9 @@ function readableRecovery(task: { id: string; loc: string; revSeq: number; memor
     taskRevision: task.revSeq,
     load: {
       graphql: `node(ref: "${urn ?? task.id}")`,
-      // hadron_get_node and `hadron node get` address a node by URN only.
+      // hadron_get_node and `amalit node get` address a node by URN only.
       mcp: urn ? `hadron_get_node(urn: "${urn}")` : null,
-      cli: urn ? `hadron node get ${urn}` : null,
+      cli: urn ? `amalit node get ${urn}` : null,
     },
   };
 }

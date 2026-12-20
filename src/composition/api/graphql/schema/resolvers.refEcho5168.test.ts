@@ -20,7 +20,7 @@
  * #5404 retired the six per-automation read and App memory-write grant doors (`setAutomationReadGrant`, `revokeAutomationReadGrant`,
  * `automationReadGrants`, `setAppMemoryWriteGrant`, `revokeAppMemoryWriteGrant`, `appMemoryWriteGrants`): their 45 rows moved to
  * `DOOR_RETIRED`, the gated answer of a retired door, before any ref is read. No other row moved. #5446 removed those six doors and
- * their 45 rows from the golden.
+ * their 45 rows from the golden. #6153 removed `beginAssetUpload` (the agent-addressed v1 begin) and its 6 rows from the golden.
  */
 import { writeFileSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -33,11 +33,10 @@ import {
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { formatGraphQLError } from '../formatError.js';
+import { formatGraphQLError } from '../../../../modules/core/api/graphql/formatError.js';
 import { typeDefs } from './typeDefs.js';
 import { resolvers, type Context } from './resolvers.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const CANARY_CORE = 'CANARY_5168';

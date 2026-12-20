@@ -18,9 +18,9 @@
  * marked proper ancestor ({@link nearestProjectSql}), or in the visible "No project" bucket (AT0) when it has none.
  */
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
-import { ASSIGNMENT_EVENT_TYPES, PASSIVE_EVENT_TYPES, TASK_EVENT_TYPES } from '../../../proj/lib/agentTasks/events.js';
+import { ASSIGNMENT_EVENT_TYPES, PASSIVE_EVENT_TYPES, TASK_EVENT_TYPES } from '../../../platform/lib/agentTasks/events.js';
 import { loadTeamRoster } from '../../../proj/lib/agentTasks/roster.js';
-import { alarmEpisodeKey, endedAlarmEpisodes } from '../../../proj/lib/agentTasks/stall.js';
+import { ALARM_HAS_RECORDED_END_SQL, alarmEpisodeKey, endedAlarmEpisodes } from '../../../proj/lib/agentTasks/stall.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -298,6 +298,9 @@ async function overdueWorkerIds(db: Db, appId: string, now: Date): Promise<Set<s
     FROM agent_team_events e JOIN agent_tasks t ON t.id = e.task_id AND t.app_id = e.app_id
     WHERE e.app_id = ${appId} AND e.severity = 'alarm' AND e.acknowledged_at IS NULL
       AND e.type = ANY(${OVERDUE_ALARM_TYPES}::text[])
+      -- #7108: a recorded escalation end takes the alarm out of effect for good; the live classification below catches
+      -- an end no pass has recorded yet.
+      AND NOT ${ALARM_HAS_RECORDED_END_SQL}
       AND t.status IN ('pending', 'started') AND t.assignee_worker_id IS NOT NULL`);
   // The roster's own classification of an ended episode: one loader, so the two cannot disagree.
   const ended = await endedAlarmEpisodes(db, rows, now);

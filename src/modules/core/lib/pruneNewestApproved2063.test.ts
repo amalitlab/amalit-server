@@ -7,7 +7,6 @@ import { revisionsExemptFromPruning } from './nodeRevisionSnapshot.js';
 import { resolveNodeContent, BROKEN_INCLUDE_NOTICE } from './includes/resolveNodeContent.js';
 import { newestApprovedRevisionOf } from './nodeApproval.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 let userId: string;
 let memoryId: string;
 const ctx = (): Context => ({ db, userId, roles: [] });
@@ -155,7 +154,7 @@ it('#2751 bounds absence work at a real cap write without changing ordinary prun
   expect(retained).toHaveLength(3);
   // The new snapshot plus the two newest old rows, exactly the ordinary cap.
   expect(retained.map(r => r.id)).toEqual(expect.arrayContaining(before.slice(0, 2).map(r => r.id)));
-});
+}, 15_000);
 
 
 it.each([

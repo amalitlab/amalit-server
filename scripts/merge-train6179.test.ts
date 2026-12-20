@@ -4,6 +4,10 @@ import { tmpdir } from 'node:os';
 // @ts-expect-error plain .mjs module
 import * as train from './merge-train.mjs';
 
+/** #6180: record takes a per-batch host lock; these pins keep theirs in a private directory, never in /run/lock. */
+const LOCKS = mkdtempSync(join(tmpdir(), 'mt6179-locks-'));
+afterAll(() => rmSync(LOCKS, { recursive: true, force: true }));
+
 const urn = 'hrn:worker:acme.com:team:maren';
 const sig = `— [Maren, Operator](https://hadronmemory.com/app/u/${urn}) · Model`;
 const head = 'a'.repeat(40), prHead = 'c'.repeat(40), task = '1'.repeat(32);
@@ -11,7 +15,7 @@ const head = 'a'.repeat(40), prHead = 'c'.repeat(40), task = '1'.repeat(32);
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), 'record6179-'));
   const path = join(dir, 'result.json');
-  const result = { version: 1, repo: 'hadron-memory/hadron-server', batchHead: head, baseMain: 'd'.repeat(40), suite: 'PASS', wallSeconds: 1, historical: false, diagnostic: false, prs: [{ number: 42, head: prHead }], dropped: [] };
+  const result = { version: 1, repo: 'amalitlab/hadron-server', batchHead: head, baseMain: 'd'.repeat(40), suite: 'PASS', wallSeconds: 1, historical: false, diagnostic: false, prs: [{ number: 42, head: prHead }], dropped: [] };
   writeFileSync(path, JSON.stringify(result));
   writeFileSync(join(dir, 'merge-train-push.json'), JSON.stringify({ version: 1, verified: true, repo: result.repo, batchHead: head, baseMain: result.baseMain, pushedAt: '2026-01-01T00:00:00Z', prs: result.prs }));
   const writes: string[] = [];
@@ -25,7 +29,7 @@ function fixture() {
     calls.push([cmd, ...a]);
     if (cmd === 'hadron' && a[1] === 'session') return ok(session);
     if (cmd === 'hadron' && a[1] === 'worker') return workerResponse ?? ok(worker);
-    if (cmd === 'hadron' && a[1] === 'events') return ok({ events: [{ payload: { head: prHead, pullRequest: 'https://github.com/hadron-memory/hadron-server/pull/42' } }] });
+    if (cmd === 'hadron' && a[1] === 'events') return ok({ events: [{ payload: { head: prHead, pullRequest: 'https://github.com/amalitlab/hadron-server/pull/42' } }] });
     if (cmd === 'hadron' && a[1] === 'task') {
       const build = { id: 'build', handle: 'AT0.42', parentTaskId: 'external', status: 'STARTED' };
       const completion = { id: 'completion', handle: 'AT0.42.1', parentTaskId: 'build', status: 'STARTED', assignee: { id: 'manager' }, properties: {} };
@@ -42,7 +46,7 @@ function fixture() {
     if (cmd === 'hadron' && a[1] === 'chat' && a[2] === 'post') { writes.push('chat'); return ok({}); }
     throw new Error(`unexpected ${cmd} ${a.join(' ')}`);
   };
-  const execute = (signature: string, extra: string[] = []) => { const errors: string[] = []; const code = train.main(['record', '--result', path, '--signature', signature, ...extra], { run, out: () => {}, err: (s: string) => errors.push(s) }); return { code, errors }; };
+  const execute = (signature: string, extra: string[] = []) => { const errors: string[] = []; const code = train.main(['record', '--result', path, '--signature', signature, ...extra], { run, out: () => {}, err: (s: string) => errors.push(s), recordLockRoot: LOCKS }); return { code, errors }; };
   return { execute, writes, calls, setSession: (value: Partial<typeof session>) => { session = { ...session, ...value }; }, setWorkerResponse: (value: typeof workerResponse) => { workerResponse = value; }, setPrevious: (body: string, assoc: string) => { previous = [{ body, assoc }]; }, setWorker: (value: typeof worker) => { worker = value; }, close: () => rmSync(dir, { recursive: true, force: true }) };
 }
 

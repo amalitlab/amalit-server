@@ -52,7 +52,7 @@ import { lockMemoryStructure } from '../../core/lib/memoryStructureLock.js';
 import { getMemoryEncryptionInfo, decryptNodeFields, encryptNodeFields, type MemoryEncryptionInfo } from '../../core/lib/nodeCrypto.js';
 import { locsOverlap } from '../../core/lib/protectedLoc.js';
 import { assertSpecPlacement } from '../../core/lib/specPlacement.js';
-import { ensureInstallRegisterRows } from '../../team/lib/registerInstall.js';
+import { ensureInstallRegisterRows } from './registerInstall.js';
 import { resolveAppTeamSpaceMemoryIds } from '../api/graphql/schema/resolvers.helpers.app.js';
 import { pendingAtForRevival } from '../../core/services/embedding/enqueue.js';
 import { archivedTombstoneLoc } from '../../core/lib/tombstoneArchive.js';
@@ -484,7 +484,7 @@ export async function ensureChannelWithRoot(
             }, args.createdBy);
             return (await create()).id;
           }
-          // #6228 — the revived root keeps its role and tags: a deleted spec does not come back in an Agent's own system memory.
+          // #6228, #6248 — the revived root keeps its role and tags: a deleted spec does not come back in a memory that takes none.
           await assertSpecPlacement(tx, { prior: null, next: { role: existing.role, tags: existing.tags, memoryId: args.memoryId } });
           // Channel creation may also revive tombstoned ancestor and
           // :messages nodes; their vectors belong to the old incarnation.

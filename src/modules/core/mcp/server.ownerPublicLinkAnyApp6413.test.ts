@@ -1,6 +1,6 @@
 /**
  * hadron-server#6413 (cor:dmo:060:15, cor:acl:010:02, cor:acl:020:01; settled reading
- * https://github.com/hadron-memory/hadron-server/issues/6413#issuecomment-7685837766):
+ * https://github.com/amalitlab/hadron-server/issues/6413#issuecomment-7685837766):
  * the owner calling as themselves (a sign-in or a user key; no bound session, impersonation, run or App key)
  * switches the public link of an asset in their own `personal` or `private` memory made in App A ON and OFF
  * while App B is selected, over MCP `hadron_set_asset_public_link` and GraphQL `setAssetPublicLink` alike.
@@ -137,4 +137,19 @@ describe.each(['personal', 'private'] as const)('#6413: the owner\'s %s asset in
       expect(await auditCount(id)).toBe(2);
     }
   });
+});
+
+// #6661: as built, not ruled (cor:dmo:060:15). Its Proposed clause says the switch may be set in an encrypted memory
+// and has no effect there; the server refuses it instead. If that clause is confirmed, this pin has to change.
+// An encrypted memory gets no admission, so the code rests on the owner's explicit-reference read alone.
+it('#6661: the owner\'s asset in an encrypted private memory is PERMISSION_DENIED with another App selected too', async () => {
+  const id = await ownedAsset('private', false);
+  const { memoryId } = await db.asset.findUniqueOrThrow({ where: { id } });
+  await db.memory.update({ where: { id: memoryId! }, data: { isEncrypted: true } });
+  for (const appId of [appA.id, appB.id]) {
+    await expect(viaGraphql({ ...OWNER_CREDENTIALS['sign-in'](), appId }, id, true))
+      .rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+  }
+  expect(await flagOf(id)).toBe(false);
+  expect(await auditCount(id)).toBe(0);
 });

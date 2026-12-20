@@ -1,11 +1,13 @@
 /**
- * #6321: who may use an App's personal-data access record. Three standings, each decided from the credential alone:
+ * #6321: who may use an App's personal-data access record. Four standings, each decided from the credential alone:
  *
  * - {@link requireSettingsManager}: whoever manages the App, as a person (writes the list, names the reviewers);
- * - {@link requireLogReader}: that manager, or a reviewer the managers named who is STILL eligible (reads the log);
+ * - {@link requireLogReader}: that manager, or a reviewer the managers named who is STILL eligible (reads a live App's log);
+ * - {@link requireRecordReader}: that reader while the App is live; once it is deleted or uninstalled, its organization's
+ *   admins or the person who owns it, and nobody else (#6737);
  * - {@link requireRecorder}: a worker session of the App, or a participant acting as themself (appends, reads the list).
  *
- * A worker session never holds the first two, not even its manager's: the workers are what the record watches, and one that
+ * A worker session never holds the first three, not even its manager's: the workers are what the record watches, and one that
  * could shorten the list or read the log could hide from it. Every refusal is the one "App not found." a missing App gets.
  */
 import { GraphQLError } from 'graphql';
@@ -14,6 +16,7 @@ import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js
 import { requirePersonAsThemselves } from '../../../auth/lib/auth/personAsThemselves.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { isAppRefResolutionFailure } from '../../../../shared/lib/entityRef/appRefResolutionFailure.js';
+import { isId } from '../../../../shared/lib/entityRef/shape.js';
 import { resolveAppRef } from '../entityRef/appRef.js';
 import { isAppParticipant } from '../auth/appParticipantRead.js';
 import { appManager, loadLiveApp } from '../secrets/access.js';
@@ -43,11 +46,17 @@ export async function requireSettingsManager(ctx: Context, appId: string): Promi
   return { app, userId };
 }
 
-/** The given people who may review this App now: live members of its live organization, or a person-owned App's owner. */
+/**
+ * The given people who may review this App now: live members of its live organization, or, for an App a person owns, its
+ * owner and the App's own members (#6737). An organization's App never takes someone for being a member of the App alone.
+ */
 export async function eligibleReviewers(db: Pick<Context['db'], 'orgMember' | 'user'>, app: PiiApp, userIds: readonly string[]): Promise<Set<string>> {
   if (app.organizationId === null) {
-    const owner = userIds.filter((id) => id === app.ownerUserId);
-    return new Set((await db.user.findMany({ where: { id: { in: owner }, deletedAt: null }, select: { id: true } })).map((u) => u.id));
+    const people = await db.user.findMany({
+      where: { id: { in: [...userIds] }, deletedAt: null, OR: [{ id: app.ownerUserId ?? '' }, { appMemberships: { some: { appId: app.id } } }] },
+      select: { id: true },
+    });
+    return new Set(people.map((u) => u.id));
   }
   const members = await db.orgMember.findMany({
     where: { organizationId: app.organizationId, userId: { in: [...userIds] }, user: { deletedAt: null }, ...LIVE_ORG_MEMBERSHIP },
@@ -66,6 +75,46 @@ export async function requireLogReader(ctx: Context, appId: string): Promise<Pii
   // Being named is not enough: the row outlives a membership, and a revoked membership must not authorize.
   if (!named || !(await eligibleReviewers(ctx.db, app, [userId])).has(userId)) throw appNotFound();
   return app;
+}
+
+/** The organizations among `organizationId` (or all) this person administers now. The platform role counts for nothing here. */
+export async function administeredOrgIds(db: Pick<Context['db'], 'orgMember'>, userId: string, organizationId?: string): Promise<string[]> {
+  const rows = await db.orgMember.findMany({
+    where: { userId, ...(organizationId === undefined ? {} : { organizationId }), role: { in: ['ADMIN', 'OWNER'] }, ...LIVE_ORG_MEMBERSHIP },
+    select: { organizationId: true },
+  });
+  return rows.map((r) => r.organizationId);
+}
+
+/**
+ * Who owned an App that is no longer live: as stored at its deletion (the App's own row may be gone), or, while it is only
+ * uninstalled, its current owner. Null for a live or unknown App, and for one deleted before owners were stored.
+ */
+async function endedAppOwner(db: Context['db'], appId: string): Promise<{ organizationId: string | null; ownerUserId: string | null } | null> {
+  const select = { organizationId: true, ownerUserId: true };
+  return await db.piiAccessAppOwner.findUnique({ where: { appId }, select })
+    ?? db.app.findFirst({ where: { id: appId, deletedAt: null, uninstalledAt: { not: null } }, select });
+}
+
+/**
+ * The id of the App whose record the caller may read (#6737). A live App keeps {@link requireLogReader}. A deleted or
+ * uninstalled one is reached by its id only: `resolveAppRef` finds neither by URN, whose handle may name another App by now.
+ * Two may read it: a live ADMIN or OWNER of its organization, at this moment, or the person who owns it. A platform admin, a
+ * former manager and a named reviewer are refused, so `requireOrgRole` and `managesApp`, which admit a platform admin, are
+ * not the gate here.
+ */
+export async function requireRecordReader(ctx: Context, ref: string): Promise<string> {
+  const userId = await requirePersonAsThemselves(ctx, appNotFound);
+  const appId = isId(ref) ? ref : await piiAppId(ctx, ref);
+  if (await loadLiveApp(ctx, appId)) return (await requireLogReader(ctx, appId)).id;
+  // Asked again here: an App named by its URN can end between that lookup and the live check.
+  const owner = ctx.appKeyId || !isId(ref) ? null : await endedAppOwner(ctx.db, appId);
+  if (!owner) throw appNotFound();
+  const reads = owner.organizationId === null
+    ? owner.ownerUserId === userId
+    : (await administeredOrgIds(ctx.db, userId, owner.organizationId)).length > 0;
+  if (!reads) throw appNotFound();
+  return appId;
 }
 
 /**
