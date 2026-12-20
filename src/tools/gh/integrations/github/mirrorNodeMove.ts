@@ -38,7 +38,7 @@ import { deserializeTags } from '../../../../shared/integrations/db/provider.js'
 import { withMirrorCheckout } from './gitMirrorCheckout.js';
 import { logEncryptedGitSyncRefusal } from './encryptedGitSync.js';
 import type { MirrorObligationRef } from './mirrorObligations.js';
-import { removeNodeFile, restoreLegacyRootFile, writeNodeFile, nodePayloadHasCiphertext, type NodeForGit } from './writeNodeToGit.js';
+import { preflightNodeFile, removeNodeFile, restoreLegacyRootFile, writeNodeFile, nodePayloadHasCiphertext, type NodeForGit } from './writeNodeToGit.js';
 import { loadLegacyRootAheadOf } from './nodeWrittenSubscriber.js';
 import { LegacyRootOwnsReadmeError, RepositoryOwnsReadmeError, legacyRootAheadOf, repositoryReadmeAheadOf } from './rootPages.js';
 
@@ -189,6 +189,8 @@ async function mirrorMove(
         // another moved node's old loc (moving `a:b` up to `a` puts grandchild
         // `a:b:b` on the vacated `a:b`), and removing after writing would delete
         // the file just written.
+        for (const row of live) preflightNodeFile(localPath, row.loc, memoryUrn);
+        if (!crossMemory) for (const m of moved) preflightNodeFile(localPath, m.previousLoc, memoryUrn);
         if (!crossMemory) {
           for (const m of moved) await vacate(db, srcMemoryId, localPath, memoryUrn, m);
         }
@@ -208,6 +210,7 @@ async function mirrorMove(
         obligations: removals(moved),
       },
       async ({ localPath, memoryUrn }) => {
+        for (const m of moved) preflightNodeFile(localPath, m.previousLoc, memoryUrn);
         for (const m of moved) await vacate(db, srcMemoryId, localPath, memoryUrn, m);
       },
     );
