@@ -16,7 +16,6 @@ vi.mock('@sentry/node', async (original) => ({
   ...await original<typeof import('@sentry/node')>(),
   captureException: vi.fn(),
 }));
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let server: Server;
 let base: string;

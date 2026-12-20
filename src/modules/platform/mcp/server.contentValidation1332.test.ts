@@ -22,8 +22,6 @@ import type { RunToolContext } from '../lib/runner/tools/types.js';
 import type { AppRun } from '../../../generated/prisma/index.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 type Fn = (p: unknown, a: unknown, c: Context) => Promise<Record<string, unknown>>;
 const M = resolvers.Mutation as unknown as Record<string, Fn>;
 

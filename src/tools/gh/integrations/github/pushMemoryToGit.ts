@@ -17,7 +17,7 @@ import {
   nodeFilePath,
   orphanedLegacyPaths,
 } from './nodeFrontmatter.js';
-import { InvalidRootMemoryError, rootLocForMemory } from '../localFs/loadNodeFromFs.js';
+import { GIT_TWO_ROOT_PAGES, slugRootLoc, twoRootPagesMessage } from './rootPages.js';
 import { removeLegacySidecar } from './legacySidecar.js';
 import { validateGitBranch } from '../../lib/gitRef.js';
 import { hasIncompleteMirrorMutation } from './mirrorFileMutation.js';
@@ -34,8 +34,8 @@ function memoryLocalPath(orgUrn: string, memoryUrn: string): string {
 export interface PushResult {
   nodeCount: number;
   error?: string;
-  /** R206: set when an encrypted memory refused the push, whatever key the caller holds. */
-  errorCode?: typeof ENCRYPTED_GIT_SYNC_UNAVAILABLE;
+  /** Set for a typed refusal: an encrypted memory, whatever key the caller holds (R206), or two live root pages (#7067). */
+  errorCode?: typeof ENCRYPTED_GIT_SYNC_UNAVAILABLE | typeof GIT_TWO_ROOT_PAGES;
 }
 
 const encryptedRefusal = (memoryId: string): PushResult => {
@@ -208,6 +208,16 @@ async function pushMemoryToGitUnderLock(
     const nodes = snapshot;
     const liveLocs = new Set(nodes.map(node => node.loc));
 
+    // #7067: a live legacy root and a live node at the slug loc share README.md. Refuse the WHOLE push, judged on the
+    // snapshot the files are rendered from and before any of them is written: the mutation answers only a Boolean, so a
+    // push that left one of the two out would read as a full one.
+    const rootLoc = slugRootLoc(memory.urn);
+    const legacyRoot = nodes.find(node => node.loc === '');
+    const slugNode = nodes.find(node => node.loc === rootLoc);
+    if (legacyRoot && slugNode) {
+      return { nodeCount: 0, error: twoRootPagesMessage(legacyRoot.id, slugNode), errorCode: GIT_TWO_ROOT_PAGES };
+    }
+
     // 5. Write each node as a self-contained frontmatter markdown file. A node
     // — leaf or parent — is `<...loc>.md` (children live in the sibling
     // `<seg>/` folder); edges are inline in `nodes:`, no sidecar.
@@ -265,11 +275,7 @@ async function pushMemoryToGitUnderLock(
     // or not, is not a root page; without one the manifest carries the memory's
     // identity. A compound slug has no slug loc (its root is an open spec
     // question), so only the empty-loc root can stand in for it.
-    let rootLoc: string | undefined;
-    try { rootLoc = rootLocForMemory(memory.urn); } catch (err) {
-      if (!(err instanceof InvalidRootMemoryError)) throw err;
-    }
-    const hasRootNode = nodes.some((n) => n.loc === '' || n.loc === rootLoc);
+    const hasRootNode = legacyRoot !== undefined || slugNode !== undefined;
     // #5204 / cor:int:010:01 (Decided, answer A): a deleted root page's README.md is removed
     // like any other deleted node's file, and the repository has no front page until a new one
     // is written. While the root page survives only as a soft-deleted tombstone, step 6 writes

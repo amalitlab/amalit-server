@@ -74,6 +74,7 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { SUBSCRIPTION_WRITE_CLASSES } from '../../../lib/auth/memorySubscriptionAccess.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
+import { granteeShareAccess, refusedShareArm } from '../../../lib/auth/granteeShareAccess.js';
 import type { SystemRecordMemo } from '../../../needs.js';
 import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
 import { findLiveMemoryShare, keepLiveShared } from '../../../lib/memoryShareEnd.js';
@@ -111,6 +112,14 @@ export const recordedKeyRead = <P, A, R>(door: (p: P, a: A, ctx: Context) => Pro
  * takes the small type, and any holder of this one can pass it.
  */
 export interface Context extends AuthRequest {
+  /**
+   * #6352 (Rook's SECURITY P3-B on #6774): set only by {@link userPrincipalOnly}, when the wider context it narrows was
+   * refused the share arm ({@link refusedShareArm}: a bound or refused session, an App key, a run, an impersonation). The
+   * narrowed context drops the session binding (#1349), so without this marker a worker's own-right reads
+   * (`memoryIdsHeldIndependently`, `holdsContentReadIndependently`) would take its holder's shares back. Only the share
+   * fold reads it; it never stands for a session anywhere else.
+   */
+  shareArmRefused?: true;
   /**
    * #2044: set ONLY by a door that re-runs its write gate on a transaction client holding the
    * install memory's authority fence (writeNodeCore and the #2734 node-write doors). On the pooled client an install memory's
@@ -166,6 +175,12 @@ export interface Context extends AuthRequest {
   // #2193 — Node.memory's record read, memoized per memory: a node list loads
   // and gates each distinct memory once (see loadReadableMemoryRecord).
   memoryRecordCache?: Map<string, Promise<unknown | null>>;
+  /**
+   * #7093 — the one batch a QUERY's nested memory records share ({@link loadReadableMemoryRecord}), so a page of nodes
+   * from many memories asks the record gate's lookups once, as the memories list does. Set by the request plugin for a
+   * query only, with the context object it was made for; a mutation has none and reads each record afresh.
+   */
+  memoryRecordBatchCache?: { owner: object; batch: MemoryRecordReadBatch };
   // Request-scoped per-parent reconciliation. Node.revision,
   // Node.contentValidation and Node.authorship can all resolve on one GraphQL
   // Node object; share its locked read without mixing distinct parent states.
@@ -532,6 +547,8 @@ export function userPrincipalOnly(ctx: Context): Context {
     signInId: ctx.signInId,
     oauthScopes: ctx.oauthScopes,
     impersonation: ctx.impersonation,
+    // #6352: the binding is dropped, its share refusal is not (Rook's P3-B on #6774).
+    ...(ctx.shareArmRefused || refusedShareArm(ctx) ? { shareArmRefused: true as const } : {}),
   };
 }
 
@@ -907,6 +924,30 @@ export async function canReadMemoryRecord(
 }
 
 /**
+ * #7093 — the batch a nested memory record is gated with, or none (the point gate, as before).
+ *
+ * `Node.memory` on a page of nodes asked the record gate once per distinct memory with no batch, and for a `system` row
+ * that is the caller's whole App fold each time: 1,629 of the 1,669 statements of the portal's Task Nodes page. The gate
+ * already takes a per-list batch (`MemoryRecordReadBatch`, what `Query.memories` hands it); a query's nested records now
+ * share one. No rule is added: the batch only keeps the gate's own lookups for the length of the request.
+ *
+ * Three limits, each of which falls back to the point gate:
+ * - **A query only.** The request plugin makes the batch for a query; a mutation has none, so a write to a memory, a grant
+ *   or a membership is never followed by an answer taken before it.
+ * - **A caller with a user only.** For a pure App key or a userless run the point gate also admits a PUBLIC memory that is
+ *   NAMED (ruling 0114 B, #3306), which the list form of the gate does not enumerate. Their answers differ, so that
+ *   caller keeps the point gate.
+ * - **The context it was made for only.** A copy of the context (a transaction's, an uncached one) is another object:
+ *   the batch's lookups were built from the first, and the gate must not answer one context from another's.
+ *
+ * A lookup that rejects (a database error) stays in the batch for the rest of the request, as the memories list keeps it.
+ */
+function nestedRecordBatch(ctx: Context): MemoryRecordReadBatch | undefined {
+  const held = ctx.memoryRecordBatchCache;
+  return held && held.owner === ctx && ctx.userId ? held.batch : undefined;
+}
+
+/**
  * #2193 — a memory's RECORD as `Query.memory` would answer it to this caller:
  * the same full-row load, the same deleted check and the same
  * {@link canReadMemoryRecord}, so impersonation, App-key, run and session
@@ -917,7 +958,8 @@ export async function canReadMemoryRecord(
  * that admitted the node authorized the NODE, by its own rule, and never the
  * memory record. Memoized per memory under a `*Cache` key, so a node list
  * loads and gates each distinct memory once and `withoutRequestCaches` strips
- * the memo like the others.
+ * the memo like the others. #7093: in a query the gate's lookups are shared by the
+ * request's memories as well ({@link nestedRecordBatch}).
  */
 export function loadReadableMemoryRecord(ctx: Context, memoryId: string): Promise<unknown | null> {
   const cache = (ctx.memoryRecordCache ??= new Map<string, Promise<unknown | null>>());
@@ -926,7 +968,7 @@ export function loadReadableMemoryRecord(ctx: Context, memoryId: string): Promis
     pending = (async () => {
       const memory = await ctx.db.memory.findUnique({ where: { id: memoryId }, include: MEMORY_INCLUDE });
       if (!memory || memory.deletedAt) return null;
-      return (await canReadMemoryRecord(ctx, memory)) ? memory : null;
+      return (await canReadMemoryRecord(ctx, memory, nestedRecordBatch(ctx))) ? memory : null;
     })();
     cache.set(memoryId, pending);
   }
@@ -1375,53 +1417,9 @@ export { resolveOrgScope } from '../../../../auth/lib/auth/orgScope.js';
 
 // ── Memory access control ──────────────────────────────────────────────
 
-/**
- * Does `userId` reach a PERSONAL memory through a MemoryShare grant (#778)?
- *
- * The single-memory counterpart of the grantee clause in
- * `getAccessibleMemoryIds` — used by `Query.memory` (read) and
- * `requireMemoryWriteAccess` (writer shares). Mirrors the share rule in
- * `createMemoryShare`: an org-owned personal memory is shareable only within its
- * org, so a grantee must ALSO be a current member of that org. This keeps the
- * read/write gate in lockstep with the create rule and means a legacy or
- * revoked-membership cross-org share can't admit a non-member (which would also
- * expose the org's nested app/key/member objects via `Memory.organization`).
- *
- * Only `personal` is shareable (`private` never is). #5389: a personal memory
- * made in an App (`userMemoryOfAgentId` set, which `chk_memory_personal_agent_id`
- * requires whenever `app_id` is) is shared exactly like a free-standing one: the
- * share alone admits, at its role, with no AgentSubscription licence
- * (cor:dmo:060:20 and its S6, "unless the therapist shares it"; cor:acl:010:01;
- * the specs engineer's read on #5389). Before #5389 such a share was accepted and
- * listed to its grantor but granted nothing here.
- *
- * @param opts.requireWrite when true, only a `writer` share qualifies.
- */
-export async function granteeShareAccess(
-  db: Context['db'],
-  userId: string,
-  memory: {
-    id: string;
-    class: string;
-    organizationId: string | null;
-    userMemoryOfAgentId: string | null;
-  },
-  opts?: { requireWrite?: boolean },
-): Promise<boolean> {
-  if (memory.class !== 'personal') return false;
-  // #6561: a share past its end time admits nobody (one statement, the database clock).
-  const share = await findLiveMemoryShare(db, memory.id, userId);
-  if (!share) return false;
-  if (opts?.requireWrite && share.role !== 'writer') return false;
-  // Free-standing (org-less) personal memory — the share alone admits.
-  if (memory.organizationId === null) return true;
-  // Org-owned — the grantee must still be a current member of the org.
-  const member = await db.orgMember.findFirst({
-    where: { organizationId: memory.organizationId, userId, ...LIVE_ORG_MEMBERSHIP },
-    select: { userId: true },
-  });
-  return !!member;
-}
+// #6352: `granteeShareAccess` is core's lib (`lib/auth/granteeShareAccess.ts`), so the MCP gates ask the same predicate;
+// re-exported here so its GraphQL callers keep this import path.
+export { granteeShareAccess };
 
 /**
  * The caller's APP-DERIVED memory ids for the node-content gate (#1092), memoized
@@ -1479,6 +1477,34 @@ async function appDerivedMemoryIds(ctx: Context, onlyMemoryId?: string): Promise
   memo.catch(() => { if (ctx.appDerivedMemoryIdCache === memo) delete ctx.appDerivedMemoryIdCache; });
   const all = await memo;
   return onlyMemoryId ? all.filter((id) => id === onlyMemoryId) : all;
+}
+
+/**
+ * #778 — personal memories shared WITH the caller (they are a grantee). Only `personal` is shareable, App personal memories
+ * included (#5389, see granteeShareAccess). Org-owned shares are additionally membership-gated so a legacy/revoked cross-org
+ * share can't admit a non-member — mirrors the create rule and keeps this node-read gate in lockstep with Query.memory.
+ * #6561: only a share that has not ended. This path runs once per grant giver in a batch, so it reads the share's end time
+ * with the row and asks the database clock only when one is set (keepLiveShared), never a round trip per call.
+ * #6352: one fold for both of getAccessibleMemoryIds' user branches, the platform admin's and every other user's, and
+ * the refusal half of MCP's principal rule in it (`refusedShareArm`, Rook's SECURITY P2): an impersonation, an App key, a
+ * run, or a bound or refused session (a worker's call through its holder's key) gets no share, without a query. The
+ * credential half stays MCP's: here a context the server builds for a person ({ db, userId, roles }) means that person.
+ */
+async function liveSharesWithCaller(ctx: Context, scope: { id?: string }): Promise<Array<{ id: string }>> {
+  if (!ctx.userId || ctx.shareArmRefused || refusedShareArm(ctx)) return [];
+  const userId = ctx.userId!;
+  const memberOrgIds = await getMemberOrgIds(ctx.db, userId, undefined, ctx.membershipReadsCache);
+  const sharedCandidates = await ctx.db.memory.findMany({
+    where: {
+      ...scope,
+      deletedAt: null,
+      class: 'personal',
+      shares: { some: { granteeId: userId } },
+      OR: [{ organizationId: null }, { organizationId: { in: memberOrgIds } }],
+    },
+    select: { id: true, shares: { where: { granteeId: userId }, select: { endsAt: true } } },
+  });
+  return keepLiveShared(ctx.db, sharedCandidates);
 }
 
 /**
@@ -1560,7 +1586,16 @@ export async function getAccessibleMemoryIds(
       .filter((id) => !onlyMemoryId || id === onlyMemoryId);
     const candidates = [...new Set([...all.map((memory) => memory.id), ...workerIds])];
     const readable = await filterReadableMemoryIds(ctx.db, ctx, candidates);
-    return candidates.filter((id) => readable.has(id));
+    // #6352 (Colin's QA F1 on #6774): the filter above leaves out other people's personal memories, so a share with this
+    // caller comes in here exactly as in the branch for every other user (`liveSharesWithCaller`); without it an admin
+    // grantee's findNodes, and the MCP find and search tools that delegate to it, left out a share they may read.
+    // Who gets a share is the helper's (`refusedShareArm`): an impersonation, a run, a bound or refused session gets none.
+    // The fold only adds, so a point read that already admits its one memory skips it (#6715's cost pin: a manager's
+    // point read stays well under one access map).
+    const kept = candidates.filter((id) => readable.has(id));
+    if (onlyMemoryId && kept.includes(onlyMemoryId)) return kept;
+    const shared = (await liveSharesWithCaller(ctx, scope)).map((m) => m.id);
+    return [...new Set([...kept, ...shared])];
   }
 
   // App Key without an active session — the App's installed-agent reach:
@@ -1683,25 +1718,7 @@ export async function getAccessibleMemoryIds(
       },
       select: { id: true },
     });
-    // #778 — personal memories shared WITH the caller (they are a grantee).
-    // Only `personal` is shareable, App personal memories included (#5389, see
-    // granteeShareAccess). Org-owned shares are additionally membership-gated so
-    // a legacy/revoked cross-org share can't admit a non-member — mirrors the
-    // create rule and keeps this node-read gate in lockstep with Query.memory.
-    const memberOrgIds = await getMemberOrgIds(ctx.db, ctx.userId, undefined, ctx.membershipReadsCache);
-    // #6561: only a share that has not ended. This path runs once per grant giver in a batch, so it reads the share's end time
-    // with the row and asks the database clock only when one is set (keepLiveShared), never a round trip per call.
-    const sharedCandidates = await ctx.db.memory.findMany({
-      where: {
-        ...scope,
-        deletedAt: null,
-        class: 'personal',
-        shares: { some: { granteeId: ctx.userId } },
-        OR: [{ organizationId: null }, { organizationId: { in: memberOrgIds } }],
-      },
-      select: { id: true, shares: { where: { granteeId: ctx.userId }, select: { endsAt: true } } },
-    });
-    const sharedWithMe = await keepLiveShared(ctx.db, sharedCandidates);
+    const sharedWithMe = await liveSharesWithCaller(ctx, scope);
     const accessibleIds = new Set(orgPublicIds);
     for (const g of ownAndHoldings as { id: string }[]) accessibleIds.add(g.id);
     for (const g of sharedWithMe as { id: string }[]) accessibleIds.add(g.id);
@@ -2528,6 +2545,8 @@ export interface NodeEdgeInput {
   loc?: string | null;
   description?: string | null;
   isRunnable?: boolean | null;
+  /** #721: the edge's type; omitted/null = `relation`. */
+  type?: string | null;
 }
 
 /**

@@ -9,7 +9,7 @@ import { observeTransactionBackend, waitForAdvisoryWaiter } from '../../../../..
  * binding the auth middleware publishes (#1610), as in the task tests.
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -17,11 +17,8 @@ import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { reportsToChain, writeReportsTo } from '../../../lib/workerReportsTo.js';
+import { ensureWorkerMemoryForBind } from './resolvers.worker.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -375,6 +372,12 @@ describe('#1737 review — anchored authority and one lock protocol (Rook P2-1, 
     expect(await codeOf(set(ctx(appOwnerMember.id), dan.id, null))).toBe('WORKER_REPORTS_TO_FORBIDDEN');
   });
 
+  // The three lock-order tests below wait for the other transaction to block on the graph lock, for up to LOCK_WAIT_MS.
+  // Each needs a test timeout longer than its own wait: with the default of 5 s a slow runner failed the test while the
+  // wait was still inside its limit (hosted CI, twice on 2026-12-17, on pull requests that do not reach this path).
+  const LOCK_WAIT_MS = 10_000;
+  const LOCK_ORDER_TEST_MS = LOCK_WAIT_MS + 10_000;
+
   it('retirement takes the graph lock before the worker row (no setter/retire deadlock)', async () => {
     const graph = holdGraph(app.id);
     await graph.isReady;
@@ -384,7 +387,7 @@ describe('#1737 review — anchored authority and one lock protocol (Rook P2-1, 
     let freeWhileWaiting = false;
     try {
       const pid = await observed.backendFor(retiring);
-      await waitForAdvisoryWaiter(db, { pid, key: { form: 'hashed-bigint', value: 'worker-reports-to:' + app.id } }, 10_000);
+      await waitForAdvisoryWaiter(db, { pid, key: { form: 'hashed-bigint', value: 'worker-reports-to:' + app.id } }, LOCK_WAIT_MS);
       freeWhileWaiting = await rowFree(ada.id);
     } finally {
       await graph.release();
@@ -392,18 +395,24 @@ describe('#1737 review — anchored authority and one lock protocol (Rook P2-1, 
     }
     expect(freeWhileWaiting).toBe(true);
     await retiring;
-  });
+  }, LOCK_ORDER_TEST_MS);
 
   it('a bind that sets reportsTo takes the graph lock before the worker row (no setter/bind deadlock)', async () => {
+    // #2727: observeTransactionBackend reports the FIRST interactive transaction of the call. A bind of a worker with no
+    // working memory first creates it in a transaction of its own (ensureWorkerMemoryForBind), so the waiter would watch
+    // that backend, which commits and never waits on the graph lock: the test then passed only when the pool handed the
+    // bind the same connection back. Dan gets his memory first, so the bind's own transaction is the first one.
+    await ensureWorkerMemoryForBind(ctx(member.id), dan.id);
+    expect((await db.worker.findUniqueOrThrow({ where: { id: dan.id }, select: { memoryId: true } })).memoryId).not.toBeNull();
     const graph = holdGraph(app.id);
     await graph.isReady;
     const observed = observeTransactionBackend(db);
-    const binding = M.startSession({}, { input: { id: generateId(), workerRef: dan.id, reportsTo: ada.id } }, ctx(member.id, { db: observed.db }));
+    const binding =M.startSession({}, { input: { id: generateId(), workerRef: dan.id, reportsTo: ada.id } }, ctx(member.id, { db: observed.db }));
     void binding.catch(() => {});
     let freeWhileWaiting = false;
     try {
       const pid = await observed.backendFor(binding);
-      await waitForAdvisoryWaiter(db, { pid, key: { form: 'hashed-bigint', value: 'worker-reports-to:' + app.id } }, 10_000);
+      await waitForAdvisoryWaiter(db, { pid, key: { form: 'hashed-bigint', value: 'worker-reports-to:' + app.id } }, LOCK_WAIT_MS);
       freeWhileWaiting = await rowFree(dan.id);
     } finally {
       await graph.release();
@@ -412,7 +421,7 @@ describe('#1737 review — anchored authority and one lock protocol (Rook P2-1, 
     expect(freeWhileWaiting).toBe(true);
     await binding;
     expect(await reportsToOf(dan)).toBe(ada.id);
-  });
+  }, LOCK_ORDER_TEST_MS);
 
   it("a coordinating task write waits on the graph before any worker row, and sees a chain cleared meanwhile", async () => {
     await set(ctx(admin.id), dan.id, ada.id);
@@ -427,7 +436,7 @@ describe('#1737 review — anchored authority and one lock protocol (Rook P2-1, 
     let adaFree = false;
     try {
       const pid = await observed.backendFor(reassigning);
-      await waitForAdvisoryWaiter(db, { pid, key: { form: 'hashed-bigint', value: 'worker-reports-to:' + app.id } }, 10_000);
+      await waitForAdvisoryWaiter(db, { pid, key: { form: 'hashed-bigint', value: 'worker-reports-to:' + app.id } }, LOCK_WAIT_MS);
       adaFree = await rowFree(ada.id);
     } finally {
       await graph.release();
@@ -436,7 +445,7 @@ describe('#1737 review — anchored authority and one lock protocol (Rook P2-1, 
     expect(adaFree).toBe(true);
     expect(await reassigning).toBe('TASK_NOT_OWNER');
     expect((await db.agentTask.findUniqueOrThrow({ where: { id: t.id } })).assigneeWorkerId).toBe(liam.id);
-  });
+  }, LOCK_ORDER_TEST_MS);
 });
 
 describe("#1737 QA (Chip's P2) — no cross-tenant existence oracle", () => {

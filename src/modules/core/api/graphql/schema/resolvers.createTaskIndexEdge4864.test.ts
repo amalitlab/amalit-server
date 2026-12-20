@@ -22,10 +22,6 @@ import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
 import { attestedAuthoring } from '../../../lib/authoringAttestation.js';
 import { writeNodeCore } from './resolvers.mutation.node.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 const M = resolvers.Mutation as unknown as Record<string, (...a: unknown[]) => Promise<any>>;
 const Q = resolvers.Query as unknown as Record<string, (...a: unknown[]) => Promise<any>>;
 

@@ -1,7 +1,7 @@
 /**
  * #2808 R1 residual (cor:api:260:01): a plain `Error` raised mid-sync is a fault, so `Memory.syncError` stores fixed text
  * and the server log keeps the detail. A typed sync refusal keeps its own text (coordinator ruling on #2808, 2026-12-15:
- * https://github.com/hadron-memory/hadron-server/issues/2808#issuecomment-7753777606).
+ * https://github.com/amalitlab/hadron-server/issues/2808#issuecomment-7753777606).
  *
  * Every read is `Memory.syncError` over real HTTP, by a READER of the memory's organization.
  * Controls (green on main by design): the git failure's fixed text, a Prisma-coded fault's fixed text (#4731), a typed

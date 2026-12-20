@@ -1,5 +1,5 @@
 /** #3308 / cor:dmo:050:12: staff/member acts need an instruction or the acting worker's own grant. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { buildSchema } from 'graphql';
 import { Client } from 'pg';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -10,7 +10,6 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 let f: any;

@@ -41,6 +41,7 @@ import { isInstallMemoryRow } from '../lib/auth/installMemoryRow.js';
 import { memoryAccessRules } from '../lib/auth/memoryAccessRules.js';
 import type { StrictOwnerHoldBatch } from '../needs.js';
 import { isAppTenantRow } from '../lib/auth/appIdTenant.js';
+import { actsAsThemselves, granteeShareAccess } from '../lib/auth/granteeShareAccess.js';
 import { foreignIdentityScopedMemoryFilter } from '../lib/auth/memoryOwnership.js';
 import { agentDefinitionIds, isAgentDefinitionRow } from '../lib/auth/agentDefinitionRow.js';
 import { memoizedMemoryAccess } from '../lib/auth/memoryAccessMemo.js';
@@ -182,6 +183,11 @@ export interface MemoryGateOptions {
    * fails closed.
    */
   destination?: WriteDestination;
+  /**
+   * #6352: leave the MemoryShare arm out. A share admits reading the owner's memory in place and, for a `writer`,
+   * writing its nodes there; a door that copies content into another memory asks without it (`cloneNode`, `mergeNodes`).
+   */
+  withoutShare?: boolean;
 }
 
 /** {@link MemoryGateOptions} for a gate on a caller-supplied memory or node reference. */
@@ -242,14 +248,72 @@ function unboundCall(auth: AuthContext): boolean {
  *
  * A recognized unbound owner credential includes a scoped `hdr_user` key held by an agent client: the key
  * resolves to the owner, and its holder is not a separate authorization input (Victor's R1 reading,
- * https://github.com/hadron-memory/hadron-server/pull/5773#issuecomment-7314169394). App keys, bound or
+ * https://github.com/amalitlab/hadron-server/pull/5773#issuecomment-7314169394). App keys, bound or
  * refused sessions, impersonations and run principals never become direct owners.
  */
 function directMemoryOwner(auth: AuthContext, userId: string | null): boolean {
-  const binding = mcpRequestSessionContext(auth);
-  return !!userId && auth.userId === userId && (auth.signInCredential === true || !!auth.apiKeyId || auth.portalHumanUserId === userId) &&
-    !auth.appKeyId && !auth.impersonation && !isRunPrincipal(auth) &&
-    !binding.sessionId && binding.sessionBindingRefused !== true;
+  return !!userId && auth.userId === userId && actsAsThemselves(auth);
+}
+
+/** Options the #6352 share arm reads: the gate's own, plus a batch's share rows. */
+interface ShareArmOptions extends MemoryGateOptions {
+  /**
+   * #6352: the ids among a batch's candidates that carry a MemoryShare row for this caller, read once for the batch. A
+   * prefilter only: a row outside it has no share to judge, and a row inside it is still judged by `granteeShareAccess`.
+   * Unset (a point read), every personal row is judged.
+   */
+  shareRowIds?: ReadonlySet<string>;
+}
+
+/**
+ * #6352 (cor:acl:010:01 personal row: "Owner only, or a MemoryShare `writer` grant", no transport named; cor:acl:010:02;
+ * cor:dmo:060:08): does a MemoryShare admit this caller to another person's personal memory? The answer is the one
+ * share predicate, `granteeShareAccess` (personal only, its reader/writer split, the live membership of an org-owned
+ * memory's organization), asked exactly as GraphQL asks it; this arm only decides WHO may ask:
+ *
+ * - a person acting as themselves ({@link actsAsThemselves}): yes;
+ * - an impersonation (cor:acl:100:03), any App key (an organization App's key acts for no person; a user-owned App's
+ *   key keeps its own read-only reach, `personalKeyReach`, #6055), a run (userless, cor:agt:010:01; a run for the
+ *   grantee is not built, so it stays refused) and a worker-bound session of the grantee (as the owner's own arm left
+ *   bound sessions on the App and subscription checks, #5773; cor:agt:050:08): no.
+ *
+ * App scope follows the owner's discovery: with an App selected, a share is in view when it was made in that App or
+ * is free-standing (app_id NULL); another App's share is reached only by naming it (`opts.explicitRef`). No
+ * AgentSubscription is asked: the share alone admits (#5389). Widening a selected App's view further is QAO, not this.
+ */
+async function shareAdmits(
+  db: PrismaClient,
+  auth: AuthContext,
+  memory: { id: string; class: string; userId: string | null; appId: string | null; organizationId: string | null; userMemoryOfAgentId: string | null },
+  opts: ShareArmOptions,
+  requireWrite: boolean,
+): Promise<boolean> {
+  if (opts.withoutShare) return false;
+  if (memory.class !== 'personal' || !auth.userId || memory.userId === auth.userId) return false;
+  if (!actsAsThemselves(auth)) return false;
+  if (!opts.explicitRef && auth.appId && memory.appId !== null && memory.appId !== auth.appId) return false;
+  if (opts.shareRowIds && !opts.shareRowIds.has(memory.id)) return false;
+  return granteeShareAccess(db, auth.userId, memory, { requireWrite });
+}
+
+/**
+ * #6352: the personal memories shared with the caller that the canonical row gate admits, for enumeration
+ * (`getAccessibleMemoryIds`, `hadron_list_memories`). Empty for every caller the share arm refuses, without a query.
+ * Candidates are the caller's share rows on live personal memories; the decision is {@link filterReadableMemoryIds}',
+ * so a listing never shows a share the point gate would refuse (App scope included).
+ */
+export async function readableSharedMemoryIds(
+  db: PrismaClient,
+  auth: AuthContext,
+  opts: { access?: Map<string, string> } = {},
+): Promise<string[]> {
+  if (!actsAsThemselves(auth)) return [];
+  const rows = await db.memoryShare.findMany({
+    where: { granteeId: auth.userId!, memory: { class: 'personal', deletedAt: null } },
+    select: { memoryId: true },
+  });
+  if (rows.length === 0) return [];
+  return [...await filterReadableMemoryIds(db, auth, rows.map((r) => r.memoryId), opts)];
 }
 
 /**
@@ -285,6 +349,8 @@ const MEMORY_WRITE_ROW_SELECT = {
   id: true, class: true, userId: true, userMemoryOfAgentId: true, appId: true,
   ownerUserId: true, organizationId: true, installOfAgentId: true, isInstallMemory: true,
   createdBy: true,
+  // #6778: the tombstone, judged before any arm of the gate.
+  deletedAt: true,
   workerOf: { select: { id: true } },
   // hadron-internal#94: the App's organization rides on the same read, for the tenant bound on the app-class arms.
   app: { select: { organizationId: true } },
@@ -309,6 +375,10 @@ async function canWriteToMemoryRow(
   opts: MemoryWriteRowOptions = {},
 ): Promise<boolean> {
   const memoryId = memory.id;
+  // #6778 (cor:dmo:010:04, ruling 0195): a soft-deleted memory takes no writes, whoever the caller is and whatever access they
+  // still hold, so this is judged before every arm below (a platform role, the owner, an org role, an App key, a run's signed
+  // grant). The GraphQL half is `requireMemoryWriteAccess` (#6383).
+  if (memory.deletedAt) return false;
   // #2044: an install memory has its own audience (installMemory.ts) and no
   // role shortcut below reaches it: not a platform role, not the owner arm.
   // Writes to it go through the GraphQL door (`install: { app, agent }`), which holds the
@@ -324,6 +394,8 @@ async function canWriteToMemoryRow(
   if (opts.destination && await memoryAccessRules().runWriteGrant.admits({ db, caller: auth, memoryId, destination: opts.destination })) return true;
 
   if (memory.class === 'personal' || memory.class === 'private') {
+    // #6352: a `writer` MemoryShare grantee acting as themselves (shareAdmits decides who may ask; granteeShareAccess answers).
+    if (await shareAdmits(db, auth, { ...memory, id: memoryId }, opts, true)) return true;
     if (auth.userId !== memory.userId || auth.impersonation) return false;
     // #1719 R5a: private is categorically unavailable to every AppRun,
     // including detached/free-standing holdings. No input or grant overrides it.
@@ -501,7 +573,7 @@ type MemoryReadRow = Pick<
   'id' | 'class' | 'userId' | 'userMemoryOfAgentId' | 'appId' | 'ownerUserId' | 'organizationId' | 'installOfAgentId' | 'isInstallMemory' | 'createdBy'
 >;
 
-interface MemoryReadRowOptions extends MemoryGateOptions {
+interface MemoryReadRowOptions extends ShareArmOptions {
   access?: Map<string, string>;
   /**
    * #6715 fix forward: the install memories the caller reads (`installedRow.readable`), loaded once for a batch. The set
@@ -583,6 +655,8 @@ async function canReadMemoryRow(
     }
     if (memory.class === 'personal' &&
       (opts.personalAppKeyIds ?? new Set(await memoryAccessRules().personalKeyReach.reach({ db, caller: auth, onlyId: memory.id }))).has(memory.id)) return true;
+    // #6352: a MemoryShare grantee acting as themselves, at either role (see shareAdmits).
+    if (await shareAdmits(db, auth, memory, opts, false)) return true;
     if (auth.userId !== memory.userId || auth.impersonation) return false;
 
     if (opts.explicitRef && directMemoryOwner(auth, memory.userId)) return true;
@@ -802,6 +876,13 @@ export async function filterReadableMemoryIds(
   const strictOwnerHold = auth.appId && auth.userId
     ? await memoryAccessRules().strictOwnerHold.batch({ db, appId: auth.appId, userId: auth.userId, rows: memories })
     : undefined;
+  // #6352: the caller's share rows among the batch's other people's personal memories, read once (a prefilter only).
+  const shareCandidates = auth.userId ? memories.filter((m) => m.class === 'personal' && m.userId !== auth.userId) : [];
+  const shareRowIds = shareCandidates.length > 0 && actsAsThemselves(auth)
+    ? new Set((await db.memoryShare.findMany({
+      where: { granteeId: auth.userId!, memoryId: { in: shareCandidates.map((m) => m.id) } }, select: { memoryId: true },
+    })).map((r) => r.memoryId))
+    : undefined;
 
   const readable = new Set<string>();
   for (const memory of memories) {
@@ -814,6 +895,7 @@ export async function filterReadableMemoryIds(
         grantReachIds,
         ownAppMemoryIds: ownAppIds,
         personalAppKeyIds,
+        shareRowIds,
         definitionIds,
         installedReadIds,
         managedDefinitionIds,
@@ -844,9 +926,12 @@ export async function getAccessibleMemoryIds(
       select: { id: true },
     });
     const workerIds = await memoryAccessRules().workingMemoryReach.reach({ db, caller: auth });
+    // #6352: the filter above leaves out other people's personal memories, so a share with this caller comes in here, as
+    // it does for every other caller below (readableSharedMemoryIds is already decided by the row gate).
+    const sharedIds = await readableSharedMemoryIds(db, auth);
     const candidates = [...new Set([...all.map((memory) => memory.id), ...workerIds])];
     const readable = await filterReadableMemoryIds(db, auth, candidates);
-    return candidates.filter((id) => readable.has(id));
+    return [...new Set([...candidates.filter((id) => readable.has(id)), ...sharedIds])];
   }
 
   // Per D-2026-05-21-003 advisory branch: when no active App is selected
@@ -854,7 +939,13 @@ export async function getAccessibleMemoryIds(
   // all the user's accessible Apps. Returns [] for unauthenticated callers
   // and for users with no App memberships.
   const access = await getMemoryAccess(db, auth);
-  return [...new Set([...access.keys(), ...await memoryAccessRules().personalKeyReach.reach({ db, caller: auth })])];
+  // #6352: and the personal memories shared with a person acting as themselves that the row gate admits (App scope
+  // included), so a share is findable wherever it is readable, as GraphQL's node gate already lists it.
+  return [...new Set([
+    ...access.keys(),
+    ...await memoryAccessRules().personalKeyReach.reach({ db, caller: auth }),
+    ...await readableSharedMemoryIds(db, auth, { access }),
+  ])];
 }
 
 /**

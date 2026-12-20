@@ -1,4 +1,5 @@
 import { assertGenericNodeWriteAllowed, assertNotOwnedFamilyAtInternalCreate } from '../../lib/ownedNodeFamilies.js';
+import { outgoingEdgeRows } from '../../lib/edgeOrder.js';
 import { assertIncludesWritable, syncDerivedIncludesEdges } from '../../lib/includes/writeIncludes.js';
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import type { Node } from '../../index.d.js';
@@ -120,7 +121,7 @@ const createNodeAsSystem = async (
         revisionContentHash: revisionStateHashRefreshMarker(),
       },
       include: {
-        outgoingEdges: { include: { target: true } },
+        outgoingEdges: outgoingEdgeRows(),
         incomingEdges: { include: { source: true } },
       },
     });

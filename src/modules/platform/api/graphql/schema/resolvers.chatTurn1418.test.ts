@@ -19,6 +19,7 @@ import { generateDataKey } from '../../../../../shared/lib/crypto.js';
 import { encryptNodeFieldsWithKey } from '../../../../core/lib/nodeCrypto.js';
 import { encryptWithSecret } from '../../../test/encryptMemoryWithSecret.js';
 import { withTestOperationKey } from '../../../../../shared/test/operationKey.js';
+import { setResolutionLimits } from '../../../../core/lib/includes/resolutionBudget.js';
 
 /** Set by a pin to make the Nth organization quota reservation of a request throw (0: never). */
 const orgReserve = vi.hoisted(() => ({ throwOnCall: 0, calls: 0 }));
@@ -81,8 +82,6 @@ vi.mock('../../../../core/api/graphql/schema/resolvers.helpers.js', async (impor
     },
   };
 });
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const KEY = 'sk-1418-SECRET-never-leaves';
 
@@ -936,6 +935,77 @@ describe('#6531 — a turn refused for quota leaves no new message', () => {
     expect(await messages(chatId)).toBe(before + others);
     expect(await used()).toBe(0);
     expect(await db.chatTurn.count({ where: { clientKey: 'cc-4' } })).toBe(0);
+  });
+
+  /** #7020 — the stage a turn is judged at moves (same conversation) between the first build and the write. */
+  const moveStage = (chatId: string, stageName: string) => async () => {
+    const chat = await chatNodeByLocOrThrow(db, chatId);
+    const row = await db.chatRootEngineState.findUniqueOrThrow({ where: { chatRootNodeId: chat.id } });
+    await db.chatRootEngineState.update({ where: { chatRootNodeId: chat.id }, data: { state: { ...(row.state as object), stageName } } });
+  };
+  const sysNode = (loc: string, data: unknown, content?: string) =>
+    db.node.upsert({
+      where: { loc_memoryId: { loc, memoryId: agent.systemMemoryId } },
+      update: { data: (data ?? undefined) as never, content: content ?? undefined },
+      create: { id: generateId(), memoryId: agent.systemMemoryId, loc, name: loc.split(':').pop()!, nodeType: 'system', data: (data ?? null) as never, content: content ?? null },
+    });
+
+  it('a fallback conversation whose re-route target is chosen keeps that target when the stage then moves: the model is given the target\'s prompt (#7020 mutant 1)', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    await sysNode('conversations:intake', { stageOrder: ['scope', 'wrap'], isSetup: false, isFallback: true });
+    await sysNode('conversations:billing', { stageOrder: ['open'], isSetup: false, goalSignals: ['invoice'] });
+    await sysNode('conversations:billing:open', { promptRef: 'prompts:billing:open' });
+    await sysNode('prompts:billing', null);
+    await sysNode('prompts:billing:open', null, 'Handle the invoice question.');
+    chatRootFault.beforeAppend = moveStage(chatId, 'wrap');
+    expect((await turn(ctxFor(alice.id), chatId, 'my invoice is wrong', 'rr-1')).state).toBe('APPLIED');
+    expect(turnCalls).toHaveLength(1);
+    expect(turnCalls[0].system).toContain('Handle the invoice question.');
+    expect(turnCalls[0].system).not.toContain('Ask about the scope.');
+  });
+
+  it('the model is given the request that was reserved, not one rebuilt after the write: a message that lands after the write is not in it (#7020 mutant 2)', async () => {
+    let held = 0;
+    await fakeTurn(async () => {
+      held = (await db.quotaCounter.findFirstOrThrow({ where: { scopeKind: 'app', scopeId: app.id, action: 'llm.tokens' } })).used;
+      return respondCall('ok');
+    });
+    const chatId = await startChat(alice.id);
+    // A prompt over the pre-write estimate, so the reserved amount is the size of the admitted request.
+    await bigPrompt();
+    // A turn that carries a config choice writes the chat root right after the user message (#3965): carol's send lands in between.
+    chatRootFault.beforeRootUpdate = async () => { await M.sendChatMessage({}, { chatId, userMessage: 'from carol, after the write' }, ctxFor(carol.id)); };
+    expect((await M.runChatTurn({}, { chatId, userMessage: 'from alice', clientKey: 'ad-1', aiConfigChoice: config.id }, ctxFor(alice.id))).state).toBe('APPLIED');
+    const req = turnCalls[0];
+    expect(req.messages.at(-1)).toEqual({ role: 'user', content: 'from alice' });
+    expect(req.messages.some((m) => m.content === 'from carol, after the write')).toBe(false);
+    const chars = req.system.length + req.messages.reduce((n, m) => n + m.content.length, 0) + (req.tools ? JSON.stringify(req.tools).length : 0);
+    expect(held).toBe(2048 + Math.ceil(chars / 4));
+    // Alice's message, the reply and carol's are all kept.
+    expect(await messages(chatId)).toBe(3);
+  });
+
+  it('a template prompt that a rebuild compiles to the same text is charged to the request once (#7020 mutant 3)', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    const text = 'T'.repeat(3000);
+    await sysNode('prompts:intake:scope', null, `{{#x}}{{/x}}${text}`);
+    // Room for one compile of the prompt (about 3 kB), not for two.
+    setResolutionLimits({ requestMaxBytes: 5000 });
+    try {
+      chatRootFault.beforeAppend = moveStage(chatId, 'wrap');
+      expect((await turn(ctxFor(alice.id), chatId, 'Hi', 'dd-1')).state).toBe('APPLIED');
+      expect(turnCalls[0].system).toContain(text);
+    } finally {
+      setResolutionLimits(null);
+    }
+  });
+
+  it('the runChatTurn description names the three-attempt CHAT_TURN_BUSY and the spent key of a refused top-up (#7020)', () => {
+    const field = buildSchema(typeDefs, { assumeValidSDL: true }).getMutationType()!.getFields().runChatTurn;
+    expect(field.description).toMatch(/CHAT_TURN_BUSY[\s\S]*three attempts/);
+    expect(field.description).toMatch(/top-up is refused[\s\S]*FAILED[\s\S]*QUOTA_EXCEEDED[\s\S]*no message is written[\s\S]*clientKey is spent/);
   });
 
   it('a history read that fails, now before the write, writes nothing and gives the key back', async () => {

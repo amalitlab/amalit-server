@@ -17,7 +17,7 @@
  * arguments' shape.
  */
 import { z } from 'zod';
-import { toolErrorResult } from '../../../composition/mcp/toolError.js';
+import { toolErrorResult } from '../../core/mcp/toolError.js';
 import { GraphQLError } from 'graphql';
 import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
 import { mcpDelegatedPrincipal } from '../../auth/mcp/requestSession.js';
@@ -28,7 +28,7 @@ import { type Context } from '../../core/api/graphql/schema/resolvers.helpers.js
 import { agentQueries } from '../api/graphql/schema/resolvers.query.agent.js';
 import { agentMutations } from '../api/graphql/schema/resolvers.mutation.agent.js';
 import { agentServedBootPromptQueries } from '../api/graphql/schema/resolvers.bootPromptPointer.js';
-import { formatGraphQLError } from '../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../core/api/graphql/formatError.js';
 import { canReadMemory, EXPLICIT_REF } from '../../core/mcp/access-control.js';
 import { resolveAgentRef } from '../lib/entityRef/agentRef.js';
 import { assertAgentTaskSearch, listAgentProcesses, listAgentTasks, type ListedNode } from '../lib/agentDefinitionLists.js';

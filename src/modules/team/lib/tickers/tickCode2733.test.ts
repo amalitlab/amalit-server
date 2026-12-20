@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { tickerSlugBase } from './tickerSlug.js';
 import { TASK_WARNING_CODES } from '../../../proj/api/graphql/schema/resolvers.taskWarnings.js';
-import * as teamEvents from '../../../proj/lib/agentTasks/events.js';
+import * as teamEvents from '../../../platform/lib/agentTasks/events.js';
 
 const migration = readFileSync(new URL('../../../../../prisma/migrations/20261030021000_ticker_tick_code/migration.sql', import.meta.url), 'utf8');
 const statements = migration.replace(/--[^\n]*/g, '').split(';').map(s => s.trim()).filter(Boolean);

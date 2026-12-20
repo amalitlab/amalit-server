@@ -84,7 +84,8 @@ import {
 import { chatLocFilter, pickChatNode } from '../../../lib/chatLoc.js';
 import { decideChatRouting, applyChatRoutingDecision, getGoalStack } from '../../../lib/chatRouting.js';
 import { reportPartialTurn, routingRefusedReport } from '../../../lib/chatPartialTurn.js';
-import { recordNodeUsage, recordNodeWrite, type UsageNodeRef } from '../../../../analytics/lib/usageRecorder.js';
+import { nodesUsed } from '../../../../core/lib/nodeUse.js';
+import type { NodeRef } from '../../../../core/needs.js';
 import {
   type Context,
   requireRole,
@@ -97,7 +98,7 @@ import {
 import { buildRespondToolSchema } from './resolvers.helpers.chat.js';
 import { appendRouteEntry } from '../../../lib/chatRouting.js';
 import { rethrowAiConfigTyped } from './resolvers.helpers.aiConfig.js';
-import { normalizeChatAiConfigChoice } from '../../../../chatbot/lib/chatbotAiConfig.js';
+import { normalizeChatAiConfigChoice } from '../../../lib/chatbotAiConfig.js';
 import { escapePrismaLikePattern } from '../../../../core/lib/literalLocPrefix.js';
 import { refuseQuestionFamily } from '../../../lib/questions/index.js';
 import { assertBatchMutable } from '../../../../core/lib/bulkMutationGate.js';
@@ -307,6 +308,10 @@ async function identifyChatApp(ctx: Context, appRef: string | null, chatScope: '
   }
 }
 
+/** hadron-internal#102: the start found no chat home. Both throw sites use this, so they answer alike. */
+const noChatHomeError = () =>
+  new GraphQLError('No target memory available for this chat', { extensions: { code: 'BAD_USER_INPUT' } });
+
 export const chatMutations = {
     startChat: async (
       _: unknown,
@@ -422,6 +427,17 @@ export const chatMutations = {
         }
       }
       const effectiveUserId = actingUserId ?? ctx.userId ?? 'anonymous';
+
+      // hadron-internal#101 (hrn:node:hadronmemory.com:specs:cor:acl:010:01): a user-owned App has no anonymous visitors.
+      // A start with no acting user is refused before anything is written.
+      if (effectiveUserId === 'anonymous') {
+        const app = await ctx.db.app.findUnique({ where: { id: chatAppId }, select: { organizationId: true } });
+        if (app?.organizationId === null) {
+          throw new GraphQLError('A user-owned App has no anonymous chats; pass userId for a user of this App.', {
+            extensions: { code: 'BAD_USER_INPUT' },
+          });
+        }
+      }
 
       // Load agent with system memory
       const agent = await ctx.db.agent.findUniqueOrThrow({
@@ -703,7 +719,7 @@ export const chatMutations = {
       if (target.targetMemoryId && await ctx.db.agent.findFirst({ where: { systemMemoryId: target.targetMemoryId }, select: { id: true } })) {
         target.targetMemoryId = null;
       }
-      if (!target.targetMemoryId && !target.ensureTarget) throw new Error('No target memory available for this chat');
+      if (!target.targetMemoryId && !target.ensureTarget) throw noChatHomeError();
       if (target.appId) {
         if (!await chatHomeAgentIfReachable(ctx.db, { appId: target.appId }, agent)) {
           throw new AgentNotFoundError(agentRef);
@@ -967,7 +983,7 @@ export const chatMutations = {
             }
 
             if (!targetMemoryId) {
-              throw new Error('No target memory available for this chat');
+              throw noChatHomeError();
             }
 
             // Compile the prompt with Mustache against the target memory's data.
@@ -1157,7 +1173,7 @@ export const chatMutations = {
 
       // #1061 — starting a chat creates two real nodes (the chat record and its
       // messages parent), so it is two writes.
-      recordNodeUsage(ctx.db, 'write', startedNodes, ctx);
+      nodesUsed(ctx.db, 'write', startedNodes, ctx);
 
       return startedResult;
     },
@@ -1596,7 +1612,7 @@ export const chatMutations = {
         { inTx },
       )).chatData);
       // A chat turn IS a node write on the chat's memory.
-      recordNodeUsage(ctx.db, 'write', userMsgRef ? [userMsgRef] : [], ctx);
+      nodesUsed(ctx.db, 'write', userMsgRef ? [userMsgRef] : [], ctx);
       // Everything downstream reads the copy the allocation committed, not the
       // pre-lock one — a turn that raced us has already been folded in.
       chatData = allocatedChatData;
@@ -1842,7 +1858,7 @@ export const chatMutations = {
       // PLATFORM authored the words (cor:dmo:010:01): the usage event still
       // attributes to `ctx`, because usage answers "whose activity caused this
       // row to exist", not "who wrote the prose". The caller's turn caused it.
-      recordNodeUsage(ctx.db, 'write', assistantMsgRef ? [assistantMsgRef] : [], ctx);
+      nodesUsed(ctx.db, 'write', assistantMsgRef ? [assistantMsgRef] : [], ctx);
       if (assistantMsgRef) onAssistantMessage?.((assistantMsgRef as { id: string }).id);
       chatData = allocatedChatData;
 
@@ -1867,7 +1883,7 @@ export const chatMutations = {
           ? mergeTurnExtraction(stored, extracted, declaredMemoryWide, ctx.userId ?? null)
           : { ...(stored ?? {}), ...extracted };
       let extractionPersisted = false;
-      // #4102 F3 — the extraction transaction's report contract: it resolves to a UsageNodeRef only
+      // #4102 F3 — the extraction transaction's report contract: it resolves to a NodeRef only
       // after its write committed in this transaction (the update path or the create path below), or
       // to null exactly when the fold changed nothing authored — nothing is written then, so an
       // encrypted row is not re-encrypted and a stamp is not cleared. A refusal never resolves to
@@ -1875,7 +1891,7 @@ export const chatMutations = {
       // so `extractionPersisted` (ref !== null) means "a write committed", never "refused" — the
       // distinction routingRefusedReport reports on a later refused leg, whose wire shape rides the
       // Proposed partial-turn rule in cor:cht:020:01 (R1 on #4036) and is unchanged here.
-      if (data && hasExtraction) recordNodeWrite(ctx.db, await inTx(async (tx): Promise<UsageNodeRef | null> => {
+      if (data && hasExtraction) nodesUsed(ctx.db, 'write', await inTx(async (tx): Promise<NodeRef | null> => {
         // #910: two members extract into the same memory from different chats,
         // under different chat locks. Serialize the read-modify-write on the
         // `data` loc so neither turn loses the other's bucket.
@@ -2090,7 +2106,7 @@ export const chatMutations = {
         return { value: undefined };
       }, { inTx });
       // A summary is not a message, but it IS a node — so it is a write.
-      recordNodeUsage(ctx.db, 'write', summaryRef ? [summaryRef] : [], ctx);
+      nodesUsed(ctx.db, 'write', summaryRef ? [summaryRef] : [], ctx);
 
       return true;
     },

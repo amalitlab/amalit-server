@@ -12,8 +12,6 @@ import { generateDataKey } from '../../../../../shared/lib/crypto.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
-
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 const KEY = 'fixture-provider-key-3957';

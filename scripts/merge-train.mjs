@@ -13,6 +13,11 @@
  *   TMPDIR=<short on-disk dir> node scripts/merge-train.mjs build <n>... --historical --base <commit> --no-push [--json]
  *   TMPDIR=<short on-disk dir> node scripts/merge-train.mjs test --worktree <absolute path> --operator <worker> [--workers <n>] [--test-slot]
  *
+ * A live `build` reads each PR's readiness again (`list` for that PR) and drops a PR that is not ELIGIBLE as NOT_READY,
+ * naming every HELD code and its detail (#6651). A PR whose only code is MERGEABILITY_UNKNOWN is read again first, at
+ * most `MERGEABILITY_REREADS` (3) times, `MERGEABILITY_REREAD_WAIT_MS` (5 s) apart; every other code drops at once. A
+ * head that moved during that wait drops the PR as HEAD_MOVED.
+ *
  * The test default is 12 workers for the merge-train operator's explicitly authorized train only. Other full suites
  * on orca1 use `--workers 4 --test-slot`; the operator must confirm its current host-load grant before running 12.
  *
@@ -108,7 +113,9 @@ import { hostname } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const DEFAULT_REPO = 'hadron-memory/hadron-server';
+import { DEFAULT_REPO, pullRequestUrls } from './merge-train-repo.mjs';
+
+export { DEFAULT_REPO };
 
 /** Every HELD reason `list` can give. Each one has a test that turns red when its check is removed. */
 export const HELD = Object.freeze({
@@ -291,7 +298,10 @@ export function classify(facts) {
   const head = pr?.head;
 
   const builds = facts.buildTasks ?? [];
-  if (builds.length === 0) held(HELD.NO_BUILD_TASK, 'no task carrying this PR has a pr.frozen event for it (a CANCELLED or superseded one is left out, #7048)');
+  if (builds.length === 0) {
+    const left = facts.excludedBuilds ?? [];
+    held(HELD.NO_BUILD_TASK, `no task carrying this PR has a pr.frozen event for it (a CANCELLED or superseded one is left out, #7048)${left.length ? `; left out: ${left.join(', ')}` : ''}`);
+  }
   else if (builds.length > 1) held(HELD.BUILD_TASK_AMBIGUOUS, `${builds.length} tasks froze this PR: ${builds.map((b) => b.handle).join(', ')}`);
   const build = builds.length === 1 ? builds[0] : null;
 
@@ -432,27 +442,32 @@ export function buildTaskCandidacy(task) {
 
 /** Find the one open merge task using the same build/completion/creator invariant as list. */
 export function resolveRecordTask(run, repo, number, expectedHead, operator) {
-  const url = `https://github.com/${repo}/pull/${number}`;
+  const urls = pullRequestUrls(repo, number);
   const page = (args) => {
     const v = runJson(run, 'hadron', ['team', 'task', 'list', ...args, '--limit', '200', '--json']).value;
     if (!Array.isArray(v?.tasks) || v.hasMore !== false) throw new DataError(`task list for #${number} incomplete`);
     return v.tasks;
   };
   const byId = new Map();
-  for (const t of [...page(['--ref', url, '--ref-kind', 'pull-request']), ...page(['--source', url])]) {
+  for (const t of urls.flatMap((url) => [...page(['--ref', url, '--ref-kind', 'pull-request']), ...page(['--source', url])])) {
     if (typeof t?.id !== 'string' || !t.id) throw new DataError(`task identity for #${number} unavailable`);
     byId.set(t.id, t);
   }
   const builds = [];
+  const excluded = [];
   for (const t of [...byId.values()].filter((x) => !byId.has(x.parentTaskId))) {
     const ev = runJson(run, 'hadron', ['team', 'events', '--task', t.id, '--type', 'pr.frozen', '--newest', '--limit', '1', '--json']).value;
     if (!Array.isArray(ev?.events)) throw new DataError(`frozen event for #${number} unavailable`);
     const payload = ev.events[0]?.payload;
-    if (payload?.pullRequest !== url) continue;
+    if (!urls.includes(payload?.pullRequest)) continue;
     const candidacy = buildTaskCandidacy(t);
     if (candidacy.unreadable) throw new DataError(`build task for #${number}: ${candidacy.unreadable}`);
-    if (!candidacy.excluded) builds.push({ id: t.id, handle: t.handle, frozenHead: payload.head });
+    if (candidacy.excluded) excluded.push(t.handle ?? t.id);
+    else builds.push({ id: t.id, handle: t.handle, frozenHead: payload.head });
   }
+  // #7064: no candidate at all is not ambiguity; say which roots were left out.
+  if (builds.length === 0)
+    throw new DataError(`no build task for #${number}${excluded.length ? ` (left out as superseded or cancelled: ${excluded.join(', ')})` : ''}`);
   if (builds.length !== 1 || builds[0].frozenHead !== expectedHead)
     throw new DataError(`build task or frozen head for #${number} is ambiguous`);
   const children = page(['--parent', builds[0].id]);
@@ -807,17 +822,20 @@ export function collect(run, repo, number, operator, now = Date.now()) {
   collectMigrations(run, repo, facts, entries ?? [], step);
 
   const byId = new Map();
-  for (const t of [...page('tasks by reference', ['--ref', url, '--ref-kind', 'pull-request']), ...page('tasks by source', ['--source', url])]) byId.set(t.id, t);
+  const urls = pullRequestUrls(repo, number);
+  for (const u of urls) for (const t of [...page('tasks by reference', ['--ref', u, '--ref-kind', 'pull-request']), ...page('tasks by source', ['--source', u])]) byId.set(t.id, t);
   facts.tasks = [...byId.values()];
 
   facts.buildTasks = [];
+  facts.excludedBuilds = [];
   for (const t of facts.tasks.filter((x) => !byId.has(x.parentTaskId))) {
     const ev = step(`pr.frozen of ${t.handle}`, () => runJson(run, 'hadron', ['team', 'events', '--task', t.id, '--type', 'pr.frozen', '--newest', '--limit', '1', '--json']).value);
     const last = ev?.events?.[0];
-    if (!last || last.payload?.pullRequest !== url) continue;
+    if (!last || !urls.includes(last.payload?.pullRequest)) continue;
     const candidacy = buildTaskCandidacy(t);
     if (candidacy.unreadable) facts.errors.push(`build task: ${candidacy.unreadable}`);
-    if (!candidacy.excluded) facts.buildTasks.push({ id: t.id, handle: t.handle, frozenHead: last.payload.head });
+    if (candidacy.excluded) facts.excludedBuilds.push(t.handle ?? t.id);
+    else facts.buildTasks.push({ id: t.id, handle: t.handle, frozenHead: last.payload.head });
   }
 
   if (facts.buildTasks.length === 1) {
@@ -937,7 +955,9 @@ export const DROP = Object.freeze({
   CONFLICT: 'CONFLICT',
   /**
    * A live build only: `list`'s verdict for the PR, read again at build time, was not ELIGIBLE, or could not be read
-   * (the detail then says `readiness unavailable: ...`). A historical build skips this check.
+   * (the detail then says `readiness unavailable: ...`). The detail names every HELD code with its detail, as `list`
+   * prints them (#6651). A PR whose only code is MERGEABILITY_UNKNOWN is read again first, at most
+   * {@link MERGEABILITY_REREADS} times. A historical build skips this check.
    */
   NOT_READY: 'NOT_READY',
   /** The fetched PR head is already an ancestor of the batch so far: merging it would add no commit. */
@@ -949,6 +969,30 @@ export const DROP = Object.freeze({
   /** The fetched head is not the head the operator pinned (`<n>@<sha>`), or not the head GitHub reports for the PR. */
   HEAD_MOVED: 'HEAD_MOVED',
 });
+
+/**
+ * #6651: how many more times `build` reads a PR's readiness when its only HELD code is MERGEABILITY_UNKNOWN (GitHub is
+ * still computing `mergeable_state`), before it drops the PR. No other code is read again: DATA_UNAVAILABLE's failed
+ * reads were already retried inside `list` ({@link retryingReads}), and it also covers holds a new read does not clear
+ * (the file cap).
+ */
+export const MERGEABILITY_REREADS = 3;
+/** #6651: the fixed wait before each of those re-reads. */
+export const MERGEABILITY_REREAD_WAIT_MS = 5000;
+
+/** #6651: a HELD row whose every reason is MERGEABILITY_UNKNOWN (and that has at least one). */
+function onlyMergeabilityUnknown(row) {
+  const reasons = row?.reasons;
+  return row?.status !== 'ELIGIBLE' && Array.isArray(reasons) && reasons.length > 0 && reasons.every((x) => x?.code === HELD.MERGEABILITY_UNKNOWN);
+}
+
+/** #6651: the NOT_READY drop detail: every HELD code and its detail, in `list`'s order. */
+function describeHolds(row) {
+  if (!row) return 'readiness unavailable: the check returned no row for the PR';
+  const reasons = Array.isArray(row.reasons) ? row.reasons : [];
+  if (reasons.length === 0) return `not eligible at build time (status ${row.status ?? 'missing'}, no reason given)`;
+  return `not eligible at build time: ${reasons.map((x) => `${x?.code ?? '?'}: ${x?.detail ?? '(no detail)'}`).join('; ')}`;
+}
 
 /**
  * The longest Unix socket path Postgres accepts: `sun_path` is 108 bytes with its NUL (UNIXSOCK_PATH_BUFLEN).
@@ -1119,10 +1163,20 @@ export function build(run, { repo = DEFAULT_REPO, repoDir = process.cwd(), tmpdi
     if (info.head !== fetched) { drop(n, DROP.HEAD_MOVED, `GitHub reports head ${short(info.head)}, pull/${n}/head fetched ${short(fetched)}`); continue; }
 
     if (!historical) {
-      let ready;
-      try { ready = checkReady(run, repo, n, operator); }
-      catch (e) { drop(n, DROP.NOT_READY, `readiness unavailable: ${e.message}`); continue; }
-      if (ready?.status !== 'ELIGIBLE') { drop(n, DROP.NOT_READY, 'PR is not eligible at build time'); continue; }
+      const read = () => { try { return { row: checkReady(run, repo, n, operator) }; } catch (e) { return { error: e }; } };
+      // #6651: only a sole MERGEABILITY_UNKNOWN, at the fetched head, is read again; a moved head stops the wait.
+      let r = read();
+      let rereads = 0;
+      while (!r.error && onlyMergeabilityUnknown(r.row) && r.row.head === fetched && rereads < MERGEABILITY_REREADS) {
+        wait(MERGEABILITY_REREAD_WAIT_MS);
+        rereads += 1;
+        r = read();
+      }
+      const after = rereads ? ` (after ${rereads} re-read${rereads === 1 ? '' : 's'} of mergeability, ${MERGEABILITY_REREAD_WAIT_MS / 1000} s apart)` : '';
+      if (r.error) { drop(n, DROP.NOT_READY, `readiness unavailable: ${r.error.message}${after}`); continue; }
+      const ready = r.row;
+      if (rereads && ready?.head !== fetched) { drop(n, DROP.HEAD_MOVED, `GitHub reports head ${short(ready?.head)} after the wait, pull/${n}/head fetched ${short(fetched)}${after}`); continue; }
+      if (ready?.status !== 'ELIGIBLE') { drop(n, DROP.NOT_READY, `${describeHolds(ready)}${after}`); continue; }
       if (ready.head !== fetched) { drop(n, DROP.HEAD_MOVED, 'readiness was checked at a different head'); continue; }
     }
 

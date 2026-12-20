@@ -70,7 +70,7 @@ import {
   type AvailabilityReason,
   type AvailabilitySetter,
   WAKE_BUDGET_EVENT_TYPE,
-} from '../../../lib/agentTasks/events.js';
+} from '../../../../platform/lib/agentTasks/events.js';
 import { recordInEffect } from '../../../lib/agentTasks/availability.js';
 import { cancelLiveReset, holdForStopLease } from '../../../../team/lib/contextReset/contextReset.js';
 import { effectiveWindows, STALL_WINDOW_DEFAULTS, type StallWindows } from '../../../lib/agentTasks/stall.js';
@@ -95,6 +95,7 @@ import {
   SESSION_END_GRACE_MAX_MINUTES,
   SESSION_END_GRACE_MIN_MINUTES,
 } from '../../../../team/lib/hostOperations/sessionEnd.js';
+import { updateTeamEvent, upsertWorkerAvailability } from '../../../../platform/lib/agentTasks/teamLogStore.js';
 
 // ── Errors and parsing ────────────────────────────────────────────────────
 
@@ -267,7 +268,7 @@ export const agentTaskAlarmMutations = {
       const { freezeEndedEscalation } = await import('../../../lib/agentTasks/stall.js');
       await freezeEndedEscalation(tx, { id, appId: row.appId, taskId: row.taskId, type: row.type, episodeStart: row.episodeStart, raisedAt: row.createdAt }, new Date());
       // The server's clock, never a client value (Rook P3-2).
-      await tx.agentTeamEvent.update({
+      await updateTeamEvent(tx, {
         where: { id },
         data: {
           acknowledgedAt: new Date(),
@@ -362,7 +363,7 @@ export const agentTaskAlarmMutations = {
       const data = {
         ...value, until, setAt: now, setBy, ...setByColumns(ctx), setByHostId: null, clearsOnActivityAfter: null, contextResetId: null,
       };
-      await tx.workerAvailability.upsert({
+      await upsertWorkerAvailability(tx, {
         where: { workerId },
         create: { workerId, ...data },
         update: data,

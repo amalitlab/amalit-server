@@ -26,6 +26,7 @@ import type { AddressInfo } from 'node:net';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
+import { configureGitHubSignInEnv } from '../../../../composition/test/githubSignInEnv.js';
 import {
   claimPendingLoginState,
   LOGIN_STATE_TTL_MS,
@@ -42,7 +43,12 @@ const APPLE_ENV_VARS = [
 ] as const;
 const savedEnv: Partial<Record<(typeof APPLE_ENV_VARS)[number], string | undefined>> = {};
 
+// #7190: /auth/github answers 503 unless GitHub sign-in is configured (client id AND secret), so this file's GitHub
+// logins configure it. The helper restores it in afterAll.
+let restoreGitHubEnv: () => void;
+
 beforeAll(async () => {
+  restoreGitHubEnv = configureGitHubSignInEnv();
   // Apple flow needs the four env vars to answer at all. The private key is a
   // deliberate non-PEM placeholder: the callback's code exchange then fails
   // INSIDE mintAppleClientSecret (importPKCS8), before any network I/O — so a
@@ -60,6 +66,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  restoreGitHubEnv();
   for (const v of APPLE_ENV_VARS) {
     if (savedEnv[v] === undefined) delete process.env[v];
     else process.env[v] = savedEnv[v];

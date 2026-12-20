@@ -58,7 +58,7 @@ import { assertGenericNodeWriteAllowed, assertNoKeptRecords, assertNotPlacedAtRe
 import { resyncDerivedIncludesForNodes } from './includes/writeIncludes.js';
 import { assertRoleWritersForNodes, type RoleWriterPrincipal } from './nodeRoleWriters.js';
 import { assertInstructionPlacement } from './instructionRoles.js';
-import { assertSpecPlacement } from './specPlacement.js';
+import { assertSpecsMayEnter } from './specPlacement.js';
 import { COMMENT_NODE_TYPE, COMMENTABLE_CLASSES, commentError, commentGovernedError } from './comments/index.js';
 import { deriveEdgeLoc } from './edgeLoc.js';
 import { acquireLockSet, ancestorLocs, lockAncestorsForCreate, lockNodeForDelete } from './nodeSubtreeLock.js';
@@ -535,9 +535,9 @@ export async function moveNodeSubtree(
       });
     }
     // #6228, #6248 — and no spec enters a memory that takes none, wherever it sits in the subtree.
-    for (const n of subtree) {
-      await assertSpecPlacement(tx, { prior: null, next: { role: n.role, tags: n.tags as string[], memoryId: destMemoryId } });
-    }
+    // #6701 — every node is an arrival, so the destination is judged once for the whole subtree (one read, and only when
+    // the subtree holds a spec), not once per spec.
+    await assertSpecsMayEnter(tx, destMemoryId, subtree.map((n) => ({ role: n.role, tags: n.tags as string[] })));
     // Git-backed memories are NO LONGER refused (#1095). The move-aware mirror
     // this guard was waiting on now exists: `mirrorNodeMoveToGit` removes the
     // moved nodes' files from the source repo and writes them to the
@@ -937,7 +937,7 @@ async function rebaseMovedEdges(
     if (!a.movedIds.has(e.sourceId) && e.memoryId !== a.destMemoryId) continue;
     const src = locOf(e.sourceId); const tgt = locOf(e.targetId);
     if (src == null || tgt == null) continue; // an endpoint vanished: leave the edge as it is
-    const base = deriveEdgeLoc(src, e.name, tgt);
+    const base = deriveEdgeLoc(src, e.name, tgt, e.type); // #721: a label-less typed edge's loc follows its type
     if (base === e.loc && memoryId === e.memoryId) continue; // nothing about its address changed
     plans.push({ id: e.id, name: e.name, oldMemoryId: e.memoryId, oldLoc: e.loc, memoryId, base, authored: false });
   }

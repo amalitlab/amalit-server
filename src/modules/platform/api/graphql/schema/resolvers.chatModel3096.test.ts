@@ -1,5 +1,5 @@
 /** #3096 / cor:dmo:150:08: caller-reported chat model is prompt/record text only. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { chatNodeByLocOrThrow, cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -10,9 +10,6 @@ import { buildSchema } from 'graphql';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { recordChatServedIfChanged, serveChatPrompt } from './resolvers.mutation.chat.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const M = resolvers.Mutation as any;
 let org: any, user: any, agent: any, app: any, systemMemoryId: string;

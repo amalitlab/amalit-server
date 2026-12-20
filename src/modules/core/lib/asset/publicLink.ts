@@ -118,7 +118,7 @@ async function canManageNonAppMemory(ctx: Context, memory: PublicLinkMemory): Pr
       // cor:acl:010:02 — strictly the owner; a platform admin never gets it. The owner must also pass
       // the memory read gate (008 isolation, #1719 R5a), judged as an explicit reference: the decision is
       // always about one asset the call names (cor:acl:020:01). #6413 (cor:dmo:060:15; settled reading
-      // https://github.com/hadron-memory/hadron-server/issues/6413#issuecomment-7685837766): so the owner
+      // https://github.com/amalitlab/hadron-server/issues/6413#issuecomment-7685837766): so the owner
       // calling as themselves (`directMemoryOwner`: a sign-in or user key, no bound or refused session, no
       // impersonation, run or App key) switches it whichever App is selected, as D-2026-12-01-R1 reaches every
       // memory they own. Every other principal keeps the selected App's fold (Rico's P1 on #2287).

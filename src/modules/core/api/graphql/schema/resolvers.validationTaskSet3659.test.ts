@@ -5,7 +5,7 @@
  * real recorder too: the read lists exactly what the recorder accepts.
  */
 import { GraphQLError } from 'graphql';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { PrismaClient } from '../../../../../generated/prisma/index.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -14,8 +14,6 @@ import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
 import { INSTALL_CONCEALED } from './installConcealment.js';
 import { getAccessibleMemoryIds } from './resolvers.helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 type Fn = (p: unknown, a: unknown, c: Context) => Promise<any>;
 const M = resolvers.Mutation as unknown as Record<string, Fn>;

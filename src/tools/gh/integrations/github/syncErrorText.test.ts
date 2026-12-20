@@ -1,6 +1,6 @@
 /**
  * #4731: a sync's stored and returned failure text names no host; an operator-facing refusal keeps its words.
- * #2808 (cor:api:260:01; coordinator ruling https://github.com/hadron-memory/hadron-server/issues/2808#issuecomment-7753777606):
+ * #2808 (cor:api:260:01; coordinator ruling https://github.com/amalitlab/hadron-server/issues/2808#issuecomment-7753777606):
  * only a TYPED sync refusal keeps its words. A plain Error, any class not on the list and a thrown non-Error are faults.
  */
 import { describe, expect, it } from 'vitest';

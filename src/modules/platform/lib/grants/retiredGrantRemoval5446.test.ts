@@ -22,7 +22,7 @@ import { describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { formatGraphQLError } from '../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../core/api/graphql/formatError.js';
 import { createMcpServerInstance } from '../../../../composition/mcp/server.js';
 
 const QUERY_DOORS = ['automationReadGrants', 'appMemoryWriteGrants'];

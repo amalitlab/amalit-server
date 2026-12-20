@@ -19,10 +19,6 @@ vi.mock('../nodeApproval.js', async (importOriginal) => {
   return { ...orig, newestApprovedRevisionOf: vi.fn(orig.newestApprovedRevisionOf) };
 });
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 let memoryId: string;
 let reader: { id: string };
 const ctx = (): Context => ({ db, userId: reader.id, roles: [] });

@@ -994,6 +994,12 @@ CREATE INDEX IF NOT EXISTS agent_team_events_person_activity_idx
 CREATE INDEX IF NOT EXISTS agent_team_events_unacked_alarm_type_idx
   ON agent_team_events (type) WHERE severity = 'alarm' AND acknowledged_at IS NULL;
 
+-- #7161: the lead-cadence clock's read of each lead's newest counted assignment (`lastCountedAssignments`), by actor,
+-- App and time. Partial, so Prisma's schema language can't model it. Same definition as migration
+-- 20261218060000_agent_team_events_counted_assignment_idx, which builds it CONCURRENTLY for production.
+CREATE INDEX IF NOT EXISTS agent_team_events_counted_assignment_idx
+  ON agent_team_events (actor_worker_id, app_id, created_at) WHERE type IN ('task.assigned', 'task.reassigned');
+
 -- #5011 (Billing A4): expiring grants by organization, for the settlement probe and the hourly expiry job. Partial, so
 -- Prisma's schema language can't model it. Same definition as migration
 -- 20261125140000_credit_ledger_expiring_grants_idx, which builds it CONCURRENTLY for production.
@@ -1259,6 +1265,9 @@ COMMIT;
 -- After worker-reference-invariants.sql, whose fence function its trigger uses.
 \ir relaunch-stuck-invariants.sql
 
+-- #6366: the host-lapsed episodes. One source, shared verbatim with migration 20261219000000_host_lapsed_alarm.
+\ir host-lapsed-invariants.sql
+
 -- #3672: the carried finish of a person's task (its CHECK, immutability trigger and the carrier's place in agent_tasks'
 -- #1162 fence). One source, shared verbatim with migration 20261215050000_agent_task_carried_finish. After
 -- worker-reference-invariants.sql, whose agent_tasks fence trigger it re-creates with the carrier added.
@@ -1284,6 +1293,27 @@ COMMIT;
 -- #6737: the owner of a deleted App that has such a record. One source, shared verbatim with migration
 -- 20261216010000_pii_access_app_owners.
 \ir pii-access-app-owner-invariants.sql
+
+-- #7169: the mention keys of every live team-chat message: the triggers, then a refill no node write can fall into.
+-- One DO block, so one transaction, with no COMMIT of its own (the #5078 test reads its fill up to the file's last COMMIT).
+\ir chat-message-mention-key-invariants.sql
+DO $mention_key_refill$
+BEGIN
+  LOCK TABLE nodes IN SHARE ROW EXCLUSIVE MODE;
+  DELETE FROM chat_message_mention_keys;
+  INSERT INTO chat_message_mention_keys (channel_id, key, seq, node_id)
+    SELECT n.message_channel_id, k, n.seq, n.id FROM nodes n CROSS JOIN LATERAL hadron_chat_message_mention_keys_of(n.data) k
+    WHERE n.node_type = 'chat-message' AND n.message_channel_id IS NOT NULL AND n.seq IS NOT NULL AND n.deleted_at IS NULL;
+END $mention_key_refill$;
+
+-- #6560 (cor:aut:040, cor:sec:070:02): the shape of a staged passkey-confirmed act; the same CHECK as migration
+-- 20261219030000_act_confirmation_requests.
+ALTER TABLE "act_confirmation_requests" DROP CONSTRAINT IF EXISTS "chk_act_confirmation_request_shape";
+ALTER TABLE "act_confirmation_requests" ADD CONSTRAINT "chk_act_confirmation_request_shape" CHECK (
+  "act" IN ('API_KEY_MINT', 'ACCOUNT_DELETE', 'OWNER_GRANT')
+  AND "state" IN ('open', 'completed')
+  AND (("state" = 'open') = ("ended_at" IS NULL))
+);
 
 -- #5096: pin every guard function's search path; LAST, after every file above that (re)creates a function.
 \ir guard-search-path-invariants.sql
