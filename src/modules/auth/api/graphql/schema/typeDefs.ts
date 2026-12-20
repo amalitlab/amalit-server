@@ -127,7 +127,7 @@ export const authTypeDefs = `#graphql
     organizationMemberships: [UserOrganizationMembership!]!
     """
     True when \`organizationMemberships\` was withheld from the caller, so an empty list there means "hidden", not "no
-    organizations" (#7504, cor:dmo:040:03). True for an App key, an App run, a worker session, an admin acting as the
+    organizations" (#7504, hrn:node:hadronmemory.com:specs:cor:dmo:040:03). True for an App key, an App run, a worker session, an admin acting as the
     person, and another person's profile read by anyone who is not a platform admin. False for the person reading their
     own record and for a platform admin, also when the list is empty. It says only that the WHOLE list was withheld:
     an organization that was deleted or a membership that has ended is left out of a list that was shown, and this
