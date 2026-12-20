@@ -195,7 +195,17 @@ describe('#7099 nothing global, and a failing exporter changes nothing', () => {
     const provider = trace.getTracerProvider();
     const active = context.active();
     const fields = propagation.fields();
+    // Xenophon's condition (2) on #7099: no global registration of any kind, pinned at the API's own setters.
+    const setters = [
+      vi.spyOn(trace, 'setGlobalTracerProvider'),
+      vi.spyOn(context, 'setGlobalContextManager'),
+      vi.spyOn(propagation, 'setGlobalPropagator'),
+    ];
     const { provider: ours } = startTelemetry({ ratio: 1, exporter: new InMemorySpanExporter(), processor: 'simple' });
+    for (const setter of setters) {
+      expect(setter).not.toHaveBeenCalled();
+      setter.mockRestore();
+    }
     expect(spanSinkActive()).toBe(true);
     expect(trace.getTracerProvider()).toBe(provider);
     expect(trace.getTracerProvider()).not.toBe(ours);
