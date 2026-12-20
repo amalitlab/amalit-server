@@ -58,6 +58,10 @@ describe('#7099 settings', () => {
     ['OTEL_EXPORTER_OTLP_HEADERS', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_HEADERS: 'mk7099marker' }],
     ['OTEL_EXPORTER_OTLP_HEADERS', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_HEADERS: 'x-key=' }],
     ['OTEL_TRACES_SAMPLER', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_TRACES_SAMPLER: 'always_on' }],
+    // #7442 SECURITY P3-a: an exporter variable this server does not check refuses boot (a per-signal endpoint would win).
+    ['OTEL_EXPORTER_OTLP_TRACES_ENDPOINT', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: 'https://mk7099marker.example' }],
+    ['OTEL_EXPORTER_OTLP_TRACES_HEADERS', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_TRACES_HEADERS: 'x-key=mk7099marker' }],
+    ['OTEL_EXPORTER_OTLP_CERTIFICATE', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_CERTIFICATE: '/mk7099marker.pem' }],
     ['OTEL_TRACES_SAMPLER', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_TRACES_SAMPLER: 'mk7099marker' }],
     ['OTEL_TRACES_SAMPLER_ARG', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_TRACES_SAMPLER_ARG: 'mk7099marker' }],
     ['OTEL_TRACES_SAMPLER_ARG', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_TRACES_SAMPLER_ARG: '1.5' }],
@@ -195,7 +199,7 @@ describe('#7099 nothing global, and a failing exporter changes nothing', () => {
     const provider = trace.getTracerProvider();
     const active = context.active();
     const fields = propagation.fields();
-    // Xenophon's condition (2) on #7099: no global registration of any kind, pinned at the API's own setters.
+    // #7099 gate condition 2 (issuecomment on the accepted design delta): no global registration of any kind, pinned at the API's own setters.
     const setters = [
       vi.spyOn(trace, 'setGlobalTracerProvider'),
       vi.spyOn(context, 'setGlobalContextManager'),
@@ -244,5 +248,24 @@ describe('#7099 nothing global, and a failing exporter changes nothing', () => {
     await expect(runJobPass('j', async () => { throw err; })).rejects.toBe(err);
     await expect(shutdownSpanSink()).resolves.toBeUndefined();
     expect(spanSinkActive()).toBe(false);
+  });
+});
+
+describe('#7442 BLIND P2-2: the shutdown flush is bounded', () => {
+  it('a sink whose shutdown never settles holds shutdown only up to the limit, and the sink is gone', async () => {
+    setSpanSink({ requestLines: () => undefined, jobPass: () => undefined, shutdown: () => new Promise<void>(() => undefined) });
+    const started = Date.now();
+    await shutdownSpanSink(100);
+    const waited = Date.now() - started;
+    expect(waited).toBeGreaterThanOrEqual(90);
+    expect(waited).toBeLessThan(1500);
+    expect(spanSinkActive()).toBe(false);
+  });
+
+  it('a sink whose shutdown throws or rejects does not throw', async () => {
+    setSpanSink({ requestLines: () => undefined, jobPass: () => undefined, shutdown: () => { throw new Error('down'); } });
+    await expect(shutdownSpanSink(100)).resolves.toBeUndefined();
+    setSpanSink({ requestLines: () => undefined, jobPass: () => undefined, shutdown: () => Promise.reject(new Error('down')) });
+    await expect(shutdownSpanSink(100)).resolves.toBeUndefined();
   });
 });

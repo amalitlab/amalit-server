@@ -61,14 +61,26 @@ export function emitJobSpans(scope: WorkScope, fields: Record<string, unknown>, 
   }
 }
 
-/** Flush and stop the sink, if any, and remove it. Never throws. */
-export async function shutdownSpanSink(): Promise<void> {
+/** How long the server's shutdown waits for buffered spans to leave (#7442 BLIND P2-2). */
+export const SPAN_FLUSH_LIMIT_MS = 2000;
+
+/**
+ * Flush and stop the sink, if any, and remove it. Never throws, and never waits longer than `limitMs`: an unreachable
+ * collector (the exporter's own timeout is about 10 s) must not eat the shutdown deadline that Prisma's disconnect and
+ * the drain's exit code rely on (index.ts). Spans not out by then are lost.
+ */
+export async function shutdownSpanSink(limitMs = SPAN_FLUSH_LIMIT_MS): Promise<void> {
   const current = sink;
   sink = null;
   if (current === null) return;
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, limitMs);
+    timer.unref();
+  });
   try {
-    await current.shutdown();
-  } catch {
-    // Spans still buffered are lost; shutdown goes on.
+    await Promise.race([Promise.resolve().then(() => current.shutdown()).catch(() => undefined), limit]);
+  } finally {
+    clearTimeout(timer);
   }
 }
