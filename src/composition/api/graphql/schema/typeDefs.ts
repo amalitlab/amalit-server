@@ -7134,7 +7134,7 @@ const restTypeDefs = `#graphql
     userId: ID!
     "Null when the person has no name or the caller may not see it."
     name: String
-    "hrn:user:<handle> (#6849). Null when the person has no handle, or one that cannot form a URN. A person's URN is visible to any signed-in viewer (cor:acl:070:01), so it is never null because of who reads."
+    "hrn:user:<handle> (#6849). Null when the person has no handle, or one that cannot form a URN. A person's URN is visible to any signed-in viewer (hrn:node:hadronmemory.com:specs:cor:acl:070:01), so it is never null because of who reads."
     urn: String
   }
 
@@ -7200,7 +7200,7 @@ const restTypeDefs = `#graphql
   "A person named in a past set of security reviewers (#6849). An account that is gone keeps its id and shows no name or URN."
   type PiiAccessReviewer {
     id: ID!
-    "The person's name where the reader may see it (cor:acl:070:01); otherwise the handle. Null when erased, or when the person has neither."
+    "The person's name where the reader may see it (hrn:node:hadronmemory.com:specs:cor:acl:070:01); otherwise the handle. Null when erased, or when the person has neither."
     name: String
     "hrn:user:<handle>. Null when erased, or when the handle cannot form a URN."
     urn: String
