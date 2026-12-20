@@ -17711,9 +17711,16 @@ const restTypeDefs = `#graphql
     ): DeleteMemorySharePayload!
 
     """
-    023-app-shape US3 — change the role on an existing MemoryShare.
-    Throws MemoryShareNotFoundError if the (memory, grantee) row
-    doesn't exist — use createMemoryShare to upsert.
+    023-app-shape US3 — change the role and/or the end time of an existing
+    MemoryShare. Throws MemoryShareNotFoundError if the (memory, grantee)
+    row doesn't exist — use createMemoryShare to upsert.
+
+    #7258: role may be left out (or null), which keeps the stored role, as a
+    left-out endsAt keeps the end time; an end-time change then cannot
+    overwrite a role another write set in between. A call that gives neither
+    a role nor an endsAt (null counts as given) is refused BAD_USER_INPUT and
+    nothing is written. Authorization and the not-found answer do not depend
+    on role. See hrn:node:hadronmemory.com:specs:cor:dmo:060:08.
 
     Caller-authority rule matches createMemoryShare.
     """
@@ -17722,7 +17729,8 @@ const restTypeDefs = `#graphql
       memoryRef: ID!
       "#769 — the grantee as a server-resolved reference (id / email / handle / hrn:user URN). #4137: the deprecated granteeId is gone."
       granteeRef: ID!
-      role: MemoryShareRole!
+      "#7258: omitted (or null) keeps the stored role. At least one of role and endsAt is required."
+      role: MemoryShareRole
       """
       #6561: omitted leaves the end time as it is; a future time sets it, which renews a share that has ended; null clears it. A
       time at or before now is refused with BAD_USER_INPUT and nothing is written.

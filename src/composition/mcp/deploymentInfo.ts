@@ -644,7 +644,11 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // an ask for instructions (`isRunnable: true`, or a role in an instruction family: every type but chat-message), the memory-class SYSTEM default, access, deleted rows and
 // comments. `findObjects` applies no node-type default (it is scoped by `objectType`), so it now also returns `system` and `chat-message` objects. The task matcher names no
 // node type. No migration.
-export const HADRON_SERVER_VERSION = '0.108.0';
+// 0.109.0 — BEHAVIOR CHANGE (GraphQL) (#7258, cor:dmo:060:08): `updateMemoryShareRole` takes `role` optionally. Left out (or null), the stored
+// role is kept, as a left-out `endsAt` keeps the end time, so an end-time-only change cannot overwrite a role another write set in between. A call
+// with neither `role` nor `endsAt` is refused BAD_USER_INPUT and nothing is written (`endsAt: null` counts as given). Authorization and the
+// not-found answer are unchanged. Required to optional argument, so not a breaking SDL change. No migration.
+export const HADRON_SERVER_VERSION = '0.109.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
