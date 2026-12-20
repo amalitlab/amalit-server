@@ -15,6 +15,7 @@
 import { performance } from 'node:perf_hooks';
 import { log } from '../log/index.js';
 import { stableCode } from './requestLine.js';
+import { emitJobSpans } from './spans.js';
 import { currentWorkScope, nameWork, newWorkScope, runInChildWorkScope, runInWorkScope, setWorkOutcome, type WorkScope } from './workScope.js';
 
 const round = (ms: number) => Math.round(ms * 10) / 10;
@@ -53,7 +54,7 @@ export function jobPassLineFields(scope: WorkScope, now = performance.now()): Re
 
 /**
  * Run one pass of the job `job` (a constant of the job's code) and write its `job.pass` line when it ends, whether it
- * returned or threw. The pass's result or error is returned or thrown unchanged.
+ * returned or threw, and hand it to telemetry (#7099). The pass's result or error is returned or thrown unchanged.
  */
 export async function runJobPass<T>(job: string, fn: () => T | PromiseLike<T>): Promise<T> {
   const scope = newWorkScope('job');
@@ -64,11 +65,16 @@ export async function runJobPass<T>(job: string, fn: () => T | PromiseLike<T>): 
     scope.outcome = errorOutcome(err);
     throw err;
   } finally {
+    const endedAt = performance.now();
+    let fields: Record<string, unknown> | null = null;
     try {
-      log.info(jobPassLineFields(scope));
+      fields = jobPassLineFields(scope, endedAt);
+      log.info(fields);
     } catch {
       // The line observes a pass that has already run; a failing logger loses the line only.
     }
+    // #7099: the pass's spans, when telemetry is on (a single null check when it is off; a failing sink is dropped).
+    if (fields !== null) emitJobSpans(scope, fields, endedAt);
   }
 }
 
