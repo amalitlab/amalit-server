@@ -19,10 +19,15 @@ import { isPureAppKeyShape } from '../../../../auth/lib/auth/pureAppKeyShape.js'
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { keyMayReadAllInstalledDefinitions } from '../../../lib/auth/appIdFold.js';
+import { teamSpaceAudienceFilter } from '../../../lib/auth/teamSpace.js';
 import { chatNotFoundError } from '../../../lib/chatNotFound.js';
 import { appKeyMayActFor } from './agentChatAccess.js';
 
-/** What a turn taken with the key records on each message it writes (`data.sentByApp`, stored by the server only). */
+/**
+ * What a turn taken with the key records on each message it writes (`data.sentByApp`). Provenance for readers, written by the
+ * server on a turn, and of the same trust as the message's `authorUserId`: a participant who may write nodes of the shared
+ * memory can write it too, so nothing may authorize on it.
+ */
 export type SentByApp = { appId: string; forUserId: string };
 
 /**
@@ -58,16 +63,16 @@ export async function admitAppKeyChatTurn(ctx: Context, chat: { id: string; memo
   const tenant = await appKeyTenant(ctx);
   const row = await ctx.db.node.findFirst({
     where: { id: chat.id, memoryId: chat.memoryId, deletedAt: null },
-    select: { data: true, memory: { select: { isEncrypted: true, deletedAt: true } } },
+    select: { data: true, memory: { select: { isEncrypted: true } } },
   });
-  const homeOk = await ctx.db.memory.count({
+  const sharedHomeCount = await ctx.db.memory.count({
     where: {
-      id: chat.memoryId, appId: tenant.id, deletedAt: null, ownerUserId: null, organizationId: tenant.organizationId,
-      class: 'app', workerOf: { none: {} }, userMemoryOfAgentId: null,
+      id: chat.memoryId, appId: tenant.id, ownerUserId: null, organizationId: tenant.organizationId,
+      ...teamSpaceAudienceFilter,
     },
   });
   const forUserId = (row?.data as { userId?: unknown } | null)?.userId;
-  if (!row || row.memory.isEncrypted || homeOk !== 1 || typeof forUserId !== 'string') throw chatNotFoundError();
+  if (!row || row.memory.isEncrypted || sharedHomeCount !== 1 || typeof forUserId !== 'string') throw chatNotFoundError();
   if (!(await appKeyMayActFor(ctx, forUserId))) throw chatNotFoundError();
   return { appId: tenant.id, forUserId };
 }

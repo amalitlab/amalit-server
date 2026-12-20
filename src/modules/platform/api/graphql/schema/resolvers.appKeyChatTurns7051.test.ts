@@ -15,7 +15,9 @@
  *   - the key still cannot create a node in the shared memory, nor rename, summarize, delete or read a chat;
  *   - a person removed from the App is refused on the next turn; a personal App's key is as before.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { createServer as createHttpServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -26,6 +28,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { workerSlugBase } from '../../../lib/workerSlug.js';
 import { appKeyChatLocFilter } from '../../../lib/chatLoc.js';
 import { admitAppKeyChatTurn } from './appKeyChatTurn.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
 
 const M = resolvers.Mutation as any;
@@ -35,6 +38,7 @@ let ann: string, adminId: string;
 let agent: { id: string; systemMemoryId: string };
 let app: { id: string; urn: string };
 let keyId: string;
+let rawKey: string;
 let key: Context;
 let sharedChat: string;
 let sharedHome: string;
@@ -51,7 +55,12 @@ const send = (c: Context, chatId: string, extra: Record<string, unknown> = {}) =
   M.sendChatMessage({}, { chatId, userMessage: 'hi', ...extra }, c);
 const respond = (c: Context, chatId: string, toolResponse: Record<string, unknown> = { message: 'ok', onTrack: true }) =>
   M.processChatResponse({}, { chatId, toolResponse }, c);
-const writes = async () => ({ nodes: await db.node.count(), revisions: await db.nodeRevision.count() });
+/** Every row a turn could touch, compared whole: a count alone passes an update to an existing row (#7051 blind review). */
+const writes = async () => ({
+  nodes: await db.node.count(),
+  revisions: await db.nodeRevision.count(),
+  rows: JSON.stringify(await db.node.findMany({ where: { memoryId: sharedHome }, orderBy: { id: 'asc' } })),
+});
 const messagesOf = (chatId: string) =>
   db.node.findMany({ where: { loc: { startsWith: `${chatId}:messages:` }, memoryId: sharedHome }, orderBy: { seq: 'asc' } }); // loc-scope-ok: scoped to the shared home just above
 
@@ -91,7 +100,7 @@ beforeEach(async () => {
   agent = created;
   await seedFlow(created.systemMemoryId);
   const made = await createDbAppWithKey(db, 'team7051', org.id);
-  app = made.app; keyId = made.appKey.id;
+  app = made.app; keyId = made.appKey.id; rawKey = made.rawKey;
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
   await db.appMember.create({ data: { appId: app.id, userId: ann, role: 'member' } });
   await serveEveryAgent(db);
@@ -132,7 +141,7 @@ describe('#7051 the key takes turns in a shared chat of its own App, started for
     await send(key, sharedChat);
     const history = await Q.chatHistory({}, { chatId: sharedChat }, asUser(ann));
     expect(history[0].sentByApp).toEqual({ appId: app.id, forUserId: ann });
-    await refusal(Q.chatHistory({}, { chatId: sharedChat }, key)); // the key is not admitted to a transcript read (UNAUTHENTICATED today)
+    expect(['FORBIDDEN', 'UNAUTHENTICATED', 'CHAT_NOT_FOUND']).toContain((await refusal(Q.chatHistory({}, { chatId: sharedChat }, key))).code); // the key is not admitted to a transcript read
   });
 });
 
@@ -237,10 +246,14 @@ describe('#7051 what a turn may carry and write', () => {
   it('the key still cannot create a node in the shared memory, nor rename, summarize or delete the chat', async () => {
     const home = sharedHome;
     const before = await writes();
-    await refusal(M.createNode({}, { input: { memoryRef: home, loc: 'note', name: 'Note', content: 'x' } }, key));
-    await refusal(M.updateChatTitle({}, { chatId: sharedChat, title: 'renamed' }, key));
-    await refusal(M.saveChatSummary({}, { chatId: sharedChat, summary: 'sum' }, key));
-    await refusal(M.deleteChat({}, { chatId: sharedChat }, key));
+    const codes = {
+      createNode: (await refusal(M.createNode({}, { input: { memoryRef: home, loc: 'note', name: 'Note', content: 'x' } }, key))).code,
+      updateChatTitle: (await refusal(M.updateChatTitle({}, { chatId: sharedChat, title: 'renamed' }, key))).code,
+      saveChatSummary: (await refusal(M.saveChatSummary({}, { chatId: sharedChat, summary: 'sum' }, key))).code,
+      deleteChat: (await refusal(M.deleteChat({}, { chatId: sharedChat }, key))).code,
+    };
+    // Not just "some throw": each is the door's own refusal, never a TypeError from a mis-shaped call.
+    for (const [name, code] of Object.entries(codes)) expect({ name, ok: ['FORBIDDEN', 'UNAUTHENTICATED', 'CHAT_NOT_FOUND'].includes(code) }).toEqual({ name, ok: true });
     expect(await writes()).toEqual(before);
     expect((await db.node.findFirstOrThrow({ where: { loc: sharedChat, memoryId: sharedHome } })).deletedAt).toBeNull();
   });
@@ -279,5 +292,98 @@ describe('#7051 each layer of the admission holds on its own', () => {
     }
     const hers = await db.node.findFirstOrThrow({ where: { loc: sharedChat, memoryId: sharedHome } });
     await expect(admitAppKeyChatTurn(key, hers)).resolves.toEqual({ appId: app.id, forUserId: ann });
+  });
+});
+
+
+describe('#7051 pins the blind review asked for', () => {
+  const mkMemory = (data: Record<string, unknown>) => db.memory.create({ data: { id: generateId(), name: `m-${generateId().slice(-6)}`, urn: `org-7051:m-${generateId().slice(-8)}`, organizationId: org.id, ...data } as never });
+
+  it('a chat under a Channel\'s address in the shared memory is CHAT_NOT_FOUND on both turns (the key\'s memory clause keeps the Channel exclusion)', async () => {
+    const loc = await plantChat(sharedHome, 'chan');
+    // The Channel sits on an ANCESTOR of the chat: `channel: null` on the chat row does not see it, only the memory clause does.
+    const channelRoot = await db.node.findFirstOrThrow({ where: { memoryId: sharedHome, loc: 'chats' } });
+    await db.channel.create({ data: { id: generateId(), memoryId: sharedHome, loc: 'chats', name: 'ch', chatRootNodeId: channelRoot.id } });
+    expect(await db.node.count({ where: appKeyChatLocFilter(loc, { id: app.id, organizationId: org.id }) })).toBe(0);
+    for (const call of [() => send(key, loc), () => respond(key, loc)]) expect((await refusal(call())).code).toBe('CHAT_NOT_FOUND');
+  });
+
+  it('a chat with no recorded person, an encrypted shared memory and a soft-deleted chat are CHAT_NOT_FOUND', async () => {
+    const noPerson = await plantChat(sharedHome, 'np');
+    await db.node.updateMany({ where: { loc: noPerson, memoryId: sharedHome }, data: { data: { scope: 'shared', conversationName: 'flow', stageName: 'step' } as never } });
+    const gone = await plantChat(sharedHome, 'del');
+    await db.node.updateMany({ where: { loc: gone, memoryId: sharedHome }, data: { deletedAt: new Date() } });
+    for (const [name, chatId] of [['noPerson', noPerson], ['deleted', gone]] as const) {
+      for (const call of [() => send(key, chatId), () => respond(key, chatId)]) expect({ name, code: (await refusal(call())).code }).toEqual({ name, code: 'CHAT_NOT_FOUND' });
+    }
+    const hers = await db.node.findFirstOrThrow({ where: { loc: sharedChat, memoryId: sharedHome } });
+    await db.memory.update({ where: { id: sharedHome }, data: { isEncrypted: true } });
+    expect((await refusal(admitAppKeyChatTurn(key, hers))).code).toBe('CHAT_NOT_FOUND');
+    await db.memory.update({ where: { id: sharedHome }, data: { isEncrypted: false, deletedAt: new Date() } });
+    expect((await refusal(admitAppKeyChatTurn(key, hers))).code).toBe('CHAT_NOT_FOUND');
+  });
+
+  it('a person the App created (no AppMember row) is admitted; one it did not create and who is no member is not', async () => {
+    const minted = await db.user.create({ data: { githubId: 70513, githubUsername: 'minted-7051', roles: ['READER'], externalAppId: app.id } as never });
+    const stranger = await db.user.create({ data: { githubId: 70514, githubUsername: 'stranger-7051', roles: ['READER'] } });
+    const forMinted = await plantChat(sharedHome, 'mint');
+    await db.node.updateMany({ where: { loc: forMinted, memoryId: sharedHome }, data: { data: { scope: 'shared', userId: minted.id, conversationName: 'flow', stageName: 'step' } as never } });
+    const forStranger = await plantChat(sharedHome, 'str');
+    await db.node.updateMany({ where: { loc: forStranger, memoryId: sharedHome }, data: { data: { scope: 'shared', userId: stranger.id, conversationName: 'flow', stageName: 'step' } as never } });
+    const m = await db.node.findFirstOrThrow({ where: { loc: forMinted, memoryId: sharedHome } });
+    await expect(admitAppKeyChatTurn(key, m)).resolves.toEqual({ appId: app.id, forUserId: minted.id });
+    const st = await db.node.findFirstOrThrow({ where: { loc: forStranger, memoryId: sharedHome } });
+    expect((await refusal(admitAppKeyChatTurn(key, st))).code).toBe('CHAT_NOT_FOUND');
+  });
+
+  it('the turn\'s prompt and extraction hold no value kept private for the person', async () => {
+    const personal = await mkMemory({ class: 'personal', userId: ann, appId: app.id, userMemoryOfAgentId: agent.id, createdBy: ann });
+    await db.node.create({ data: { id: generateId(), memoryId: personal.id, loc: 'data', name: 'data', nodeType: 'data', data: { industry: 'PRIVATE-FARMING-7051' } as never, content: 'PRIVATE-FARMING-7051' } });
+    const sent = await send(key, sharedChat);
+    expect(JSON.stringify(sent)).not.toContain('PRIVATE-FARMING-7051');
+    await respond(key, sharedChat, { message: 'ok', data: { industry: 'x', region: 'north' }, onTrack: true });
+    const personalData = await db.node.findFirstOrThrow({ where: { memoryId: personal.id, loc: 'data' } });
+    expect((personalData.data as any).industry).toBe('PRIVATE-FARMING-7051'); // extraction left the person's own data untouched
+  });
+
+  it('runChatTurn stays out of the key\'s reach', async () => {
+    const before = await writes();
+    const { code } = await refusal(M.runChatTurn({}, { chatId: sharedChat, userMessage: 'hi', clientKey: 'key-turn-7051' }, key));
+    expect(['FORBIDDEN', 'UNAUTHENTICATED', 'CHAT_NOT_FOUND']).toContain(code);
+    expect(await writes()).toEqual(before);
+  });
+});
+
+describe('#7051 through the real request path (the key is resolved by the server, never hand-built)', () => {
+  let server: Server;
+  let base: string;
+  beforeAll(async () => {
+    server = createHttpServer(await createServerOnCleanDb());
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  afterAll(async () => { await closeServerIfStarted(server); });
+
+  const ask = async (query: string, bearer: string) => {
+    const response = await fetch(`${base}/graphql`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${bearer}` }, body: JSON.stringify({ query }) });
+    return response.json() as Promise<{ data?: any; errors?: Array<{ message: string; extensions?: { code?: string } }> }>;
+  };
+
+  it('the organization App\'s raw key takes a turn; an unknown chat is CHAT_NOT_FOUND', async () => {
+    const ok = await ask(`mutation { sendChatMessage(chatId: "${sharedChat}", userMessage: "hi") { systemMessage } }`, rawKey);
+    expect(ok.errors).toBeUndefined();
+    expect(ok.data.sendChatMessage.systemMessage).toContain('KEY TURN STAGE');
+    const no = await ask(`mutation { sendChatMessage(chatId: "chats:20261217000000-nope-flow", userMessage: "hi") { systemMessage } }`, rawKey);
+    expect(no.errors?.[0]?.extensions?.code).toBe('CHAT_NOT_FOUND');
+  });
+
+  it('a personal App\'s raw key is refused as a key and keeps its owner\'s rights path', async () => {
+    const owner = await db.user.create({ data: { githubId: 70515, githubUsername: 'owner2-7051', roles: ['READER'] } });
+    const solo = await createDbAppWithKey(db, 'solo2', org.id);
+    await db.app.update({ where: { id: solo.app.id }, data: { organizationId: null, ownerUserId: owner.id } as never });
+    const r = await ask(`mutation { sendChatMessage(chatId: "${sharedChat}", userMessage: "hi") { systemMessage } }`, solo.rawKey);
+    expect(r.errors?.[0]?.extensions?.code).not.toBe(undefined);
+    expect(JSON.stringify(r)).not.toContain('KEY TURN STAGE');
+    expect(await db.node.count({ where: { memoryId: sharedHome, loc: { startsWith: `${sharedChat}:messages:` } } })).toBe(0); // loc-scope-ok: scoped to the shared home
   });
 });

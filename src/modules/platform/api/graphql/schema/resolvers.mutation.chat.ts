@@ -179,7 +179,7 @@ async function chatWriteTx(
     ctx, memoryId, anchors,
     async (txCtx) => {
       // #6383: the door's own wrapper, on the transaction. #7051: for the key, its admission on the transaction.
-      if (keyChat) await admitAppKeyChatTurn(txCtx, keyChat);
+      if (keyChat) await admitAppKeyChatTurn(txCtx, keyChat);  // refusal throws; the mark is the pre-tx admission's, same chat and person by this recheck
       else await requireChatHostWrite(txCtx, memoryId);
       const fresh = await txCtx.db.memory.findUnique({ where: { id: memoryId }, select: { isEncrypted: true } });
       if (!fresh || fresh.isEncrypted !== memory?.isEncrypted) throw new GraphQLError('Chat authority changed; retry with fresh context.', { extensions: { code: 'CHAT_AUTHORITY_SCOPE_CHANGED' } });

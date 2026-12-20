@@ -327,14 +327,18 @@ export function appKeyChatLocFilter(
 ): Prisma.NodeWhereInput {
   const rooted = chatRootBase(chatId, {});
   if ('refused' in rooted) return rooted.refused;
+  // Every memory condition is a member of one AND, never a key of a spread object, so no later condition can overwrite the
+  // Channel exclusion `chatRootBase` put on `base.memory`, whatever keys either side grows (#7051).
   return {
     ...rooted.base,
     memory: {
-      ...rooted.base.memory as Prisma.MemoryWhereInput,
-      appId: app.id,
-      ...appsTenantRowFilter([app]),
-      ...teamSpaceAudienceFilter,
-      ownerUserId: null,
+      AND: [
+        rooted.base.memory as Prisma.MemoryWhereInput,
+        { appId: app.id },
+        appsTenantRowFilter([app]),
+        teamSpaceAudienceFilter,
+        { ownerUserId: null },
+      ],
     },
   };
 }
