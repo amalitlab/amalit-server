@@ -473,9 +473,12 @@ export const agentMemoryMutations = {
 
     updateAgentMemoryRole: async (
       _: unknown,
-      { agentRef, memoryRef, role, retrieval }: { agentRef: string; memoryRef: string; role: string; retrieval?: boolean | null },
+      { agentRef, memoryRef, role, retrieval }: { agentRef: string; memoryRef: string; role?: string | null; retrieval?: boolean | null },
       ctx: Context,
     ) => {
+      // #3951 (cor:dmo:050:09): with no role the item keeps its role and the caller is judged at `read`, the level the
+      // retrieval mark needs; a role, when sent, is judged as before.
+      const keepRole = role == null;
       // #1944: an Agent the caller can't read answers as absent.
       const agent = await resolveReadableAgentRef(ctx, agentRef);
       const resolvedAgentId = agent.id;
@@ -504,7 +507,11 @@ export const agentMemoryMutations = {
             throw new Error('Agent ownership changed; retry the operation');
           }
           await requireAgentAccess(txCtx, lockedPair.agent, 'ADMIN');
-          grantedRole = await requireAgentMemoryGrant(txCtx, lockedPair.agent, lockedPair.memory, role, memoryRef);
+          grantedRole = await requireAgentMemoryGrant(txCtx, lockedPair.agent, lockedPair.memory, keepRole ? 'read' : role, memoryRef);
+          // After the gate and its concealment, so the refusal says nothing about a memory the caller cannot read.
+          if (keepRole && retrieval == null) {
+            throw new GraphQLError('Send role, retrieval or both.', { extensions: { code: 'BAD_USER_INPUT' } });
+          }
         },
         async (tx) => {
       // #501: only a LIVE grant is updatable — updateMany + deletedAt:null
@@ -520,7 +527,7 @@ export const agentMemoryMutations = {
         // re-role — which is what made a delegator-attribution containment
         // strategy unworkable.
         // #3951: the retrieval mark, under the same gate as the role (omitted: unchanged).
-        data: { role: grantedRole, ...(retrieval != null ? { retrieval } : {}), updatedBy: ctx.userId ?? ctx.clientId ?? null },
+        data: { ...(keepRole ? {} : { role: grantedRole }), ...(retrieval != null ? { retrieval } : {}), updatedBy: ctx.userId ?? ctx.clientId ?? null },
           });
         },
         { lockMode: 'exclusive', afterLock: async (tx) => {
