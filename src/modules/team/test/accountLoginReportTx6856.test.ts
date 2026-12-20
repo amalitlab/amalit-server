@@ -150,6 +150,22 @@ describe('#6856: the report judges access inside the storing transaction', () =>
     expect(await rows()).toBe(0);
   });
 
+  // The anchors are taken for the App's owner as read before the wait. An App moved to another organization meanwhile is
+  // refused as a stranger's, though the caller keeps write access to its team space through the organization it left
+  // (and belongs to the new one, so no other gate refuses): only the fresh owner comparison stops the report.
+  it('the App moves to another organization while the report waits: APP_NOT_FOUND and no row', async () => {
+    const other = await db.organization.create({ data: { id: generateId(), name: 'al-org-2', urn: `al6856-moved-${generateId()}.example` }, select: { id: true } });
+    await db.orgMember.create({ data: { id: generateId(), organizationId: other.id, userId: manager.id, role: 'ADMIN' } });
+    const out = await reportWhileRevoking(ctx(manager.id), async (tx) => {
+      await tx.app.update({ where: { id: app.id }, data: { organizationId: other.id } });
+      // The team space follows its App (the shared filter keys it by the App's tenant), so the gate alone would admit the
+      // caller, an administrator of both organizations; only the owner comparison refuses.
+      await tx.memory.updateMany({ where: { appId: app.id, class: 'app' }, data: { organizationId: other.id } });
+    }, ['app']);
+    expect(out).toEqual({ ok: false, code: 'APP_NOT_FOUND' });
+    expect(await rows()).toBe(0);
+  });
+
   it('the organization is deleted while the report waits: the anchor denial is a stranger\'s APP_NOT_FOUND, no row', async () => {
     const out = await reportWhileRevoking(ctx(manager.id), async (tx) => {
       await tx.organization.update({ where: { id: org.id }, data: { deletedAt: new Date() } });
