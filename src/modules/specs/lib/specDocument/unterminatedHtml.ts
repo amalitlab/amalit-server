@@ -134,8 +134,11 @@ function balancedPlainInlineTail(text: string, from: number): boolean {
  * on the comment's line or the next (as #5332 had it), or it opens a line (up to three spaces in; a tab is four columns, so code) behind a blank-line run, which ends the bogus
  * comment's paragraph so that every reader starts a type 1 block there. What lies before the blank run is not limited, except that a bare CR anywhere in it leaves the start unescaped, as on main: the other tests of
  * {@link bogusHiddenTag} judge it, and the #5369 differential found no regression or over-escape without a bound.
+ * #7289 — for a bare `<!` (`bareBang`), the start also counts when it sits further into the first line behind the blank run (`#<a<style>`): the
+ * blank line has ended the `<!`'s paragraph, so Markdown reads that line afresh and the start is inline HTML there, live in every reader, while a
+ * browser reading the raw string has it inside the bogus comment. The line opens with up to three spaces (no tab), so it is no indented code.
  */
-function beforeReachesStart(before: string): boolean {
+function beforeReachesStart(before: string, bareBang = false): boolean {
   if (before.split('\n').length <= 2) return true;
   // Linear: only the last two lines are looked at. The start sits at a line head (up to three spaces in; a tab is four columns, so code), and the line above it is blank
   // (a CR before its line feed is the CRLF form of the same blank line; a bare CR is not one).
@@ -143,9 +146,24 @@ function beforeReachesStart(before: string): boolean {
   if (/\r(?!\n)/.test(before)) return false;
   const last = before.lastIndexOf('\n');
   const above = before.lastIndexOf('\n', last - 1);
-  const startsLine = /^ {0,3}$/.test(before.slice(last + 1));
+  const head = before.slice(last + 1);
+  const startsLine = /^ {0,3}$/.test(head) || (bareBang && /^ {0,3}[^ \t]/.test(head) && !opensHtmlBlock(head));
   const lineAboveIsBlank = /^[ \t]*\r?$/.test(before.slice(above + 1, last));
   return startsLine && lineAboveIsBlank;
+}
+
+/**
+ * #7289 — whether `head` (a line up to a raw-text start) opens an HTML block of types 1 to 6 after up to three spaces and any list item markers
+ * (`<?x`, ` <!--x`, `- <div`): the start is then raw in that block, not inline, and every reader keeps it as the bogus comment does.
+ */
+function opensHtmlBlock(head: string): boolean {
+  const lead = /^ {0,3}(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*/.exec(head) as RegExpExecArray;
+  const rest = head.slice(lead[0].length);
+  if (/^<(?:!--|\?|![A-Za-z]|!\[CDATA\[)/.test(rest)) return true;
+  const tag = /^<(\/?)([A-Za-z][A-Za-z0-9-]*)(?=[ \t>]|\/>|$)/.exec(rest);
+  if (tag === null) return false;
+  const name = tag[2].toLowerCase();
+  return (tag[1] === '' && TYPE1_NAMES.has(name)) || BLOCK6_NAMES.has(name);
 }
 
 /**
@@ -176,7 +194,7 @@ function bogusHiddenTag(text: string, at: number, close: number, ctx: () => Hidd
   const rawTag = body.slice(raw.index);
   // A continuation quote marker can end or change the surrounding block, so leave this case to the older rules. This check is LF-based;
   // the walk does not treat bare CR as a line break (#5336), even though Markdown readers do.
-  if (ruledOut || !beforeReachesStart(before) || !CM_OPEN_TAG.test(rawTag) || /\n[ \t]*>/.test(rawTag)) return -1;
+  if (ruledOut || !beforeReachesStart(before, text.startsWith('<!', at)) || !CM_OPEN_TAG.test(rawTag) || /\n[ \t]*>/.test(rawTag)) return -1;
   // #6148 / #6412: the blank line ends a bare <! paragraph before a textarea or script block. The new tail case
   // admits single-line closed div/p elements and a letter-led text line; it cannot start another Markdown block.
   const rawName = raw[1].toLowerCase();

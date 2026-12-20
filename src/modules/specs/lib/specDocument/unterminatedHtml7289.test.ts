@@ -35,11 +35,15 @@ describe('#7289 only the start is escaped: the rest of the body stays byte for b
 
 describe('#7289 where the anchor already holds: nothing moves', () => {
   it.each([
-    // No blank line: the `<!` paragraph goes on, and a browser's bogus comment and Markdown agree on the start.
+    // A declaration (`<!x`), a closed element, indented code and a code span: every reader keeps the anchor on main already.
     '<!x\n\n#<a<style>',
     '<!\n\n#<a<style>x</style>',
     '<!\n\n    #<a<style>',
     '<!\n\n`#<a<style>`',
+    // The line opens an HTML block (a processing instruction, type 3) after up to three spaces or in a list item: the start is raw in it.
+    '<!\n\n <?x<style>',
+    '<!\n\n- <?x<style>',
+    '<!\n\n1. <?x<title>',
   ])('stays as written: %j', (body) => {
     expect(neutraliseBodyEnd(body)).toBe(body);
     expect(losers(body)).toEqual([]);
