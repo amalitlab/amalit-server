@@ -11,6 +11,7 @@ import { RUN_CLIENT_PREFIX } from '../../modules/auth/lib/auth/runPrincipal.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;
@@ -74,7 +75,19 @@ describe("#7378 a platform admin and the scopes of a key on a person's App", () 
     const impersonation = { orgId: 'o', actorUserId: kim.id, sessionId: 's' } as never;
     expect(await refusal(revoke(asPat({ impersonation })))).toBe('APP_KEY_NOT_FOUND');
     expect(await refusal(revoke(asPat({ appKeyId: key.id, appId: app.id })))).toBe('APP_KEY_NOT_FOUND');
+    // Before any input is judged, so an App key learns nothing from it either.
+    expect(await refusal(revoke(asPat({ appKeyId: key.id, appId: app.id }), key.id, 'no:such'))).toBe('APP_KEY_NOT_FOUND');
     expect(await refusal(revoke(asPat({ clientId: `${RUN_CLIENT_PREFIX}${generateId()}` })))).toBe('APP_KEY_NOT_FOUND');
+    expect(await live()).toBe(1);
+  });
+
+  it("a worker's session of theirs is refused as before", async () => {
+    const other = await db.app.create({ data: { ownerUserId: pat.id, name: 'P', urn: 'pat7378:p' }, select: { id: true } });
+    const agent = await db.agent.create({ data: { name: 'a', urn: 'pat7378:a', ownerUserId: pat.id }, select: { id: true } });
+    await db.appAgent.create({ data: { appId: other.id, agentId: agent.id } });
+    const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: other.id, agentId: agent.id, name: 'W', slug: 'w', heldByUserId: pat.id } });
+    const session = await db.session.create({ data: { id: generateId(), appId: other.id, agentId: agent.id, workerId: worker.id, userId: pat.id, tool: 'vitest' } });
+    expect(await refusal(revoke(asPat({ sessionId: session.id })))).toBe('FORBIDDEN');
     expect(await live()).toBe(1);
   });
 
