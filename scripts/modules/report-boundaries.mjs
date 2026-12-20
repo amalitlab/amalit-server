@@ -10,7 +10,7 @@
 //   4. table access: which folder's source reads and writes the tables another folder owns, by
 //      `scripts/modules/table-owners.tsv` (one PROPOSED owner per Prisma model until each row is ruled);
 //   5. per folder, the test files that import a source file of `src/composition`, themselves or through a test helper
-//      (#6867): the tests that cannot run without the whole server. The check holds it for `auth` and `core` only.
+//      (#6867): the tests that import the composition (a type-only import counts). The check holds it for `auth` and `core` only.
 //
 // A file's folder is taken from its path, and from nothing else (#6914).
 //
@@ -95,6 +95,7 @@ const STATEMENT_RE = /^[ \t]*(?:import|export)\s+(type\s+(?=[\w{*]))?(?:[\w*{}\s
 // `import('…')` and `require('…')` anywhere in a line. Followed by `.Name` it is a type (`import('./a.js').Row`), as it
 // is after `typeof`; anything else loads the module.
 const CALL_RE = /\b(?:import|require)\s*\(\s*(['"])(\.{1,2}\/[^'"\n]+)\1\s*\)(\s*\.\s*[A-Z_$])?/g;
+const MOCK_ARGUMENT_RE = /\bvi\s*\.\s*(?:mock|doMock)\s*\(\s*$/;
 const IN_COMMENT_RE = /^\s*(?:\/\/|\/?\*)|(?:^|[^:'"`])\/\/|\/\*(?:(?!\*\/).)*$/;
 
 /** The relative specifiers a source text imports: `[{ spec, typeOnly }]`, one entry per statement, in source order. */
@@ -105,6 +106,8 @@ export function importsOf(text) {
     const lineStart = text.lastIndexOf('\n', m.index) + 1;
     const before = text.slice(lineStart, m.index);
     if (IN_COMMENT_RE.test(before)) continue;
+    // `vi.mock(import('…'))` and `vi.doMock(import('…'))` name a module to replace: a mock, as for the check, not an import.
+    if (MOCK_ARGUMENT_RE.test(before)) continue;
     found.push({ at: m.index, spec: m[2], typeOnly: m[3] !== undefined || /\btypeof\s*$/.test(before) });
   }
   return found.sort((x, y) => x.at - y.at).map(({ spec, typeOnly }) => ({ spec, typeOnly }));
@@ -370,7 +373,7 @@ export function buildReport(root) {
     }
     return scanned.get(path);
   };
-  const testComposition = { total: 0, held: TEST_COMPOSITION_HELD, perFolder: Object.fromEntries(FOLDERS.filter((f) => f !== 'composition').map((f) => [f, 0])) };
+  const testComposition = { total: 0, heldFolders: TEST_COMPOSITION_HELD, perFolder: Object.fromEntries(FOLDERS.filter((f) => f !== 'composition').map((f) => [f, 0])) };
   for (const path of all) {
     const folder = folderOf(path);
     if (!isTest(path) || testComposition.perFolder[folder] === undefined) continue;
@@ -436,12 +439,12 @@ function renderTestComposition(r) {
   const out = [
     '### Tests that import the composition',
     '',
-    `**${n(r.testComposition.total)} of the ${n(tests)} test files outside \`src/composition\` import a source file of it**, themselves or through a test helper: these tests cannot run without the whole server (#6867). Counted from text; a type-only import counts. The boundary check holds the number of ${r.testComposition.held.map(code).join(' and ')} per file, read with the parser, as \`test-composition\` (decision D9: it may only fall). A test of another folder may import the composition; its number is reported here and held nowhere.`,
+    `**${n(r.testComposition.total)} of the ${n(tests)} test files outside \`src/composition\` import a source file of it**, themselves or through a test helper: tests that import the composition (a type-only import counts) (#6867). Counted from text. The boundary check holds the number of ${r.testComposition.heldFolders.map(code).join(' and ')} per file, read with the parser, as \`test-composition\` (decision D9: it may only fall). A test of another folder may import the composition; its number is reported here and held nowhere.`,
     '',
     '| Folder | Test files | Import the composition | Held by the check |',
     '|---|---|---|---|',
   ];
-  for (const f of folders) out.push(`| ${code(f)} | ${r.perFolder[f].tests} | ${r.testComposition.perFolder[f]} | ${r.testComposition.held.includes(f) ? 'yes' : 'no'} |`);
+  for (const f of folders) out.push(`| ${code(f)} | ${r.perFolder[f].tests} | ${r.testComposition.perFolder[f]} | ${r.testComposition.heldFolders.includes(f) ? 'yes' : 'no'} |`);
   out.push(`| **Total** | ${tests} | ${r.testComposition.total} | |`, '');
   return out;
 }
