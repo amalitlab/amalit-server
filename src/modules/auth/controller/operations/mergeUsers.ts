@@ -4,7 +4,7 @@ import { GraphQLError } from 'graphql';
 import { assertOwnerLimitSnapshotFresh, deleteOwnerLimits, logOwnerLimitChanges, type OwnerLimitChange } from '../../lib/ownerLimits/changes.js';
 import { AuthoritySnapshotStale, lockAuthorityAnchors } from '../../lib/auth/authorityAnchors.js';
 import { consumeUserMergeConsent, mergeConsentAlreadyApplied } from '../../lib/userMergeConsent.js';
-import { droppedCodesWhere, liveApiKeysWhere, livePasskeysWhere, openAlarmChainCount, openSignInsWhere } from '../../lib/userMergeEffects.js';
+import { droppedCodesWhere, liveApiKeysWhere, livePasskeysFilter, openAlarmChainCount, openSignInsWhere } from '../../lib/userMergeEffects.js';
 import { Prisma, type PrismaClient, type User } from '../../../../generated/prisma/index.js';
 import { runUsersMerged } from '../../lib/hooks/ownerRoot.js';
 import { releasePrincipal } from '../../lib/principal/mintPrincipal.js';
@@ -520,7 +520,7 @@ async function runMergeTxn(
       throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
     // A passkey's owner never changes (cor:aut:040:05), so a merge can't carry one. While the source holds a live
     // (unrevoked) passkey the merge is refused; the user revokes them first (Holger, 2026-10-21, team chat #29507).
-    const livePasskeys = await tx.passkeyCredential.count({ where: livePasskeysWhere(sourceUserId) });
+    const livePasskeys = await tx.passkeyCredential.count({ where: livePasskeysFilter(sourceUserId) });
     if (livePasskeys > 0) {
       throw new GraphQLError('The source account still holds a passkey. Revoke its passkeys before merging.',
         { extensions: { code: 'MERGE_SOURCE_HAS_PASSKEYS', passkeyCount: livePasskeys } });

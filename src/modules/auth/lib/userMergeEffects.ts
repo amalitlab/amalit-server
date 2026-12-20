@@ -4,8 +4,8 @@
  * A preview that restated them could drift from the merge and promise a merge that does something else.
  *
  * The `…Where` helpers are SQL fragments for a `WHERE` clause: each binds the user id as a parameter, and table and column
- * names are literals of this file. {@link livePasskeysWhere} is the one exception: a Prisma `where` object, because both
- * readers count passkeys through the Prisma client, not in SQL.
+ * names are literals of this file. {@link livePasskeysFilter} is the one exception: a Prisma `where` object, because both
+ * readers count passkeys through the Prisma client, not in SQL; its name says so (#7423 F9).
  */
 import { Prisma } from '../../../generated/prisma/index.js';
 
@@ -22,7 +22,7 @@ export const liveApiKeysWhere = (userId: string) => Prisma.sql`user_id = ${userI
 export const droppedCodesWhere = (userId: string) => Prisma.sql`user_id = ${userId} AND (sign_in_id IS NOT NULL OR redeemed_at IS NULL)`;
 
 /** The source's passkeys that refuse the merge (cor:aut:040:05): every unrevoked one. A Prisma `where`, not a SQL fragment. */
-export const livePasskeysWhere = (userId: string) => ({ ownerId: userId, revokedAt: null });
+export const livePasskeysFilter = (userId: string) => ({ ownerId: userId, revokedAt: null });
 
 /**
  * The unacknowledged agent-task alarms whose owner chain names either account (#1706), which refuse the merge. A count only:
