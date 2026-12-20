@@ -556,6 +556,8 @@ export const authTypeDefs = `#graphql
     resourceId: String!
     "Names the merge rule; does not predict its winner."
     rule: String!
+    "The App, for a collision keyed on an App and another resource together: on kind app-memory-link, resourceId is the memory. Null on every other kind."
+    appId: String
   }
   type MergePreviewBlocker { code: String!, count: Int! }
   "Counts of source sign-ins ended, keys revoked, and authorization/handoff codes deleted."

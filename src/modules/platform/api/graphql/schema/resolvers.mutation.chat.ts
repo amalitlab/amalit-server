@@ -308,6 +308,10 @@ async function identifyChatApp(ctx: Context, appRef: string | null, chatScope: '
   }
 }
 
+/** hadron-internal#102: the start found no chat home. Both throw sites use this, so they answer alike. */
+const noChatHomeError = () =>
+  new GraphQLError('No target memory available for this chat', { extensions: { code: 'BAD_USER_INPUT' } });
+
 export const chatMutations = {
     startChat: async (
       _: unknown,
@@ -423,6 +427,17 @@ export const chatMutations = {
         }
       }
       const effectiveUserId = actingUserId ?? ctx.userId ?? 'anonymous';
+
+      // hadron-internal#101 (hrn:node:hadronmemory.com:specs:cor:acl:010:01): a user-owned App has no anonymous visitors.
+      // A start with no acting user is refused before anything is written.
+      if (effectiveUserId === 'anonymous') {
+        const app = await ctx.db.app.findUnique({ where: { id: chatAppId }, select: { organizationId: true } });
+        if (app?.organizationId === null) {
+          throw new GraphQLError('A user-owned App has no anonymous chats; pass userId for a user of this App.', {
+            extensions: { code: 'BAD_USER_INPUT' },
+          });
+        }
+      }
 
       // Load agent with system memory
       const agent = await ctx.db.agent.findUniqueOrThrow({
@@ -704,7 +719,7 @@ export const chatMutations = {
       if (target.targetMemoryId && await ctx.db.agent.findFirst({ where: { systemMemoryId: target.targetMemoryId }, select: { id: true } })) {
         target.targetMemoryId = null;
       }
-      if (!target.targetMemoryId && !target.ensureTarget) throw new Error('No target memory available for this chat');
+      if (!target.targetMemoryId && !target.ensureTarget) throw noChatHomeError();
       if (target.appId) {
         if (!await chatHomeAgentIfReachable(ctx.db, { appId: target.appId }, agent)) {
           throw new AgentNotFoundError(agentRef);
@@ -968,7 +983,7 @@ export const chatMutations = {
             }
 
             if (!targetMemoryId) {
-              throw new Error('No target memory available for this chat');
+              throw noChatHomeError();
             }
 
             // Compile the prompt with Mustache against the target memory's data.

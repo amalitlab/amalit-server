@@ -203,6 +203,11 @@ export async function mergePlatformOwnerUrns(
  * Re-own and re-root the source user's owner-namespaced App / Agent / Memory
  * rows onto the target's handle, re-minting any slug that would collide with a
  * live target resource, and rewrite durable node-URN references accordingly.
+ *
+ * **Test seam (#7237).** No production code calls this. The owner-root hooks run `core`'s `mergeMemoryOwnerUrns` and
+ * `platform`'s `mergePlatformOwnerUrns` as two handlers (`ownerRootHandlers.ts`, registered in
+ * `src/composition/hooks.ts`); this runs both in one transaction for the tests that want the whole cascade. A test of
+ * the platform half alone calls the handler (`platformOwnerRootHandlers6161.test.ts`).
  */
 export async function mergeOwnerNamespacedUrns(
   tx: Prisma.TransactionClient,

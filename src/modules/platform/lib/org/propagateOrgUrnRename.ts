@@ -88,6 +88,11 @@ export async function renameOrganizationPlatformUrns(
  * transaction, so the org rename and the child rewrite commit (or roll back)
  * together; a rewritten URN colliding with a `@unique` row aborts the whole
  * rename.
+ *
+ * **Test seam (#7237).** No production code calls this. The owner-root hooks run `core`'s `renameOrganizationMemories`
+ * and `platform`'s `renameOrganizationPlatformUrns` as two handlers (`ownerRootHandlers.ts`, registered in
+ * `src/composition/hooks.ts`); this runs both in one transaction for the tests that want the whole cascade. A test of
+ * the platform half alone calls the handler (`platformOwnerRootHandlers6161.test.ts`).
  */
 export async function propagateOrgUrnRename(
   tx: Prisma.TransactionClient,
