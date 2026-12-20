@@ -86,16 +86,31 @@ export async function lockAgentImportGraph(tx: Pick<Prisma.TransactionClient, '$
  * subscribing, an organization cannot subscribe to its own Agent, and a non-PUBLIC foreign Agent cannot be subscribed.
  */
 export class MissingGrantError extends Error {
-  constructor(orgId: string, agentId: string, license?: OrgAgentLicense) {
+  /** `license` is required, and judged by an exhaustive switch: a new `OrgAgentLicense` variant fails tsc here (#7464). */
+  constructor(orgId: string, agentId: string, license: OrgAgentLicense) {
     const base = `You don't have an active license to bundle Agent ${agentId} from Org ${orgId}.`;
-    super(
-      license === 'SUBSCRIBABLE'
-        ? `${base} Subscribe to it first.`
-        : license === 'SAME_ORG_INACTIVE' || license === 'FOREIGN_INACTIVE'
-          ? `${base} The organization's grant to it is inactive and is not reactivated.`
-          : base,
-    );
+    super(missingGrantText(base, license));
     this.name = 'MissingGrantError';
+  }
+}
+
+function missingGrantText(base: string, license: OrgAgentLicense): string {
+  switch (license) {
+    case 'SUBSCRIBABLE':
+      return `${base} Subscribe to it first.`;
+    case 'SAME_ORG_INACTIVE':
+    case 'FOREIGN_INACTIVE':
+      return `${base} The organization's grant to it is inactive and is not reactivated.`;
+    // No advice is true for these: the Agent is not to be subscribed to, is gone, or the publish was not refused for a licence.
+    case 'CONCEALED':
+    case 'GONE':
+    case 'LICENSED':
+    case 'SAME_ORG_PROVISIONABLE':
+      return base;
+    default: {
+      const unhandled: never = license;
+      throw new Error(`Unhandled licence answer: ${String(unhandled)}`);
+    }
   }
 }
 
