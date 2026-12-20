@@ -231,10 +231,12 @@ describe('where host keys are asked about, and with what', () => {
   const OWNERSHIP = 'modules/platform/lib/sessionOwnership.ts';
   const APP = 'modules/platform/api/graphql/schema/resolvers.mutation.app.ts';
   const CALLS = 'modules/platform/lib/hostKeyNeeds.ts';
+  /** hadron-server#6890: `proj`'s task doors record a host key's read and task write through this slot too. */
+  const TASK_DOORS = 'modules/proj/api/graphql/schema/resolvers.agentTask.ts';
   const text = (name: string) => readFileSync(join(src, ...name.split('/')), 'utf8');
   const count = (source: string, call: string) => source.split(call).length - 1;
 
-  it("the slot is read in platform's calls file and nowhere else; two files import the calls", () => {
+  it("the slot is read in platform's calls file and nowhere else; three files import the calls", () => {
     const readers: string[] = [];
     const importers: string[] = [];
     for (const file of sourceFiles(src)) {
@@ -244,7 +246,7 @@ describe('where host keys are asked about, and with what', () => {
       if (/from ['"][^'"]*\/hostKeyNeeds\.js['"]|import\(['"][^'"]*\/hostKeyNeeds\.js['"]\)/.test(body)) importers.push(name);
     }
     expect(readers).toEqual([CALLS]);
-    expect(importers.sort()).toEqual([APP, OWNERSHIP].sort());
+    expect(importers.sort()).toEqual([APP, OWNERSHIP, TASK_DOORS].sort());
   });
 
   it('rule 2 of the session write gate stays where it is, and the three calls keep their arguments', () => {

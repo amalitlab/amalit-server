@@ -166,10 +166,12 @@ describe('where the five slots are asked, and with what', () => {
   const INSTRUCTIONS = 'modules/platform/lib/taskMatch/instructions.ts';
   const CHECK = 'modules/platform/lib/workerCheckStatus.ts';
   const CALLS = 'modules/platform/lib/needsCalls.ts';
+  /** hadron-server#6890: `proj`'s task doors ask `resolveActionAnswer` through `actionAnswers` too, as the caller. */
+  const TASK_DOORS = 'modules/proj/api/graphql/schema/resolvers.agentTask.ts';
   const text = (name: string) => readFileSync(join(src, ...name.split('/')), 'utf8');
   const count = (source: string, call: string) => source.split(call).length - 1;
 
-  it("the slots are read in platform's calls file and nowhere else; four files import the calls", () => {
+  it("the slots are read in platform's calls file and nowhere else; five files import the calls", () => {
     const readers: Record<string, string[]> = {};
     const importers: string[] = [];
     for (const file of sourceFiles(src)) {
@@ -180,7 +182,7 @@ describe('where the five slots are asked, and with what', () => {
       if (/from ['"][^'"]*\/needsCalls\.js['"]|import\(['"][^'"]*\/needsCalls\.js['"]\)/.test(body)) importers.push(name);
     }
     expect(readers).toEqual({ [CALLS]: SLOTS });
-    expect(importers.sort()).toEqual([CHAT, SCOPE, INSTRUCTIONS, CHECK].sort());
+    expect(importers.sort()).toEqual([CHAT, SCOPE, INSTRUCTIONS, CHECK, TASK_DOORS].sort());
   });
 
   it("the four functions that judge or lock for the caller are called with the caller's context and transaction, as before", () => {

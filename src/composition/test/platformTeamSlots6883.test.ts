@@ -228,6 +228,8 @@ describe('where the slots are asked (cor:agt:070:04 for the launch grant)', () =
   const SESSION = 'modules/platform/api/graphql/schema/resolvers.mutation.session.ts';
   const WORKER = 'modules/platform/api/graphql/schema/resolvers.worker.ts';
   const CALLS = 'modules/platform/lib/workerWriteNeeds.ts';
+  /** hadron-server#6890: `proj`'s task doors ask `isWorkerResetting` through `workerResets` too. */
+  const TASK_DOORS = 'modules/proj/api/graphql/schema/resolvers.agentTask.ts';
   const text = (name: string) => readFileSync(join(src, ...name.split('/')), 'utf8');
 
   it("the six slots are read in platform's calls file and, for the members with no call, in the worker resolver; nowhere else", () => {
@@ -247,7 +249,7 @@ describe('where the slots are asked (cor:agt:070:04 for the launch grant)', () =
       // The four refusal classes and the two views of a reasons list, read where they are used.
       [WORKER]: ['generatedTickers'],
     });
-    expect(importers.sort()).toEqual([SESSION, WORKER]);
+    expect(importers.sort()).toEqual([SESSION, WORKER, TASK_DOORS].sort());
   });
 
   it('the launch grant is asked in the same three places of a session start, with the same arguments, and failed in one', () => {
