@@ -48,6 +48,8 @@ const DECORATIONS = /(?<=^|[\s[{,])(?:![^\s,\]}]*|&[^\s,\]}]+)[ \t]+/g;
 const atNodeStart = out => NODE_START.test(out.replace(new RegExp(`(?:${DECORATIONS.source})+$`), ''));
 // A key with a plain value (`key: text`): its deeper-indented lines continue that scalar, so a quote there is text.
 const PLAIN_VALUE = /^([ \t]*(?:[-?][ \t]+)*)[^\s:#\[{"'|>&!*-][^:]*:[ \t]+[^\s\[{"'|>&!*#]/;
+// The open flow collections in the structure read so far (strings and comments are already blanked). Never negative.
+const flowDepth = out => Math.max(0, (out.match(/[[{]/g) ?? []).length - (out.match(/[\]}]/g) ?? []).length);
 const lineIndent = line => line.match(/^[ \t]*/)[0].length;
 // `where` and the line of the opening quote are named in the refusal; none of the YAML text is.
 function structure(mapping, where = 'the mapping') {
@@ -59,7 +61,9 @@ function structure(mapping, where = 'the mapping') {
     if (c === '\n') {
       const line = startOfLine();
       const value = PLAIN_VALUE.exec(line);
-      if (value) plain = value[1].length;
+      // Inside a flow collection (`{`/`[` still open) a line is no plain `key: value` of the block structure.
+      if (flowDepth(out) > 0) plain = null;
+      else if (value) plain = value[1].length;
       else if (line.trim() && !(plain !== null && lineIndent(line) > plain)) plain = null;
       out += c;
     } else if (c === '#' && (i === 0 || /\s/.test(mapping[i - 1]))) {
@@ -67,7 +71,7 @@ function structure(mapping, where = 'the mapping') {
       i--; // the newline itself is handled by the first branch, so the line state sees this line
     } else if ((c === '|' || c === '>') && atNodeStart(out) && /^[+\-1-9]{0,2}[ \t]*(#[^\n]*)?(\r?\n|$)/.test(mapping.slice(i + 1))) {
       // A block scalar: its body (the lines indented deeper than the key) is text, not structure. Newlines are kept.
-      const key = lineIndent(startOfLine().replace(/^([ \t]*(?:[-?][ \t]+)*).*$/, '$1'));
+      const key = startOfLine().replace(/^([ \t]*(?:[-?][ \t]+)*).*$/, '$1').length; // the key's column, past any `- `
       out += c;
       i = mapping.indexOf('\n', i);
       if (i === -1) break;
