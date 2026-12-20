@@ -48,12 +48,11 @@ const DECORATIONS = /(?<=^|[\s[{,])(?:![^\s,\]}]*|&[^\s,\]}]+)[ \t]+/g;
 const atNodeStart = out => NODE_START.test(out.replace(new RegExp(`(?:${DECORATIONS.source})+$`), ''));
 // A key with a plain value (`key: text`): its deeper-indented lines continue that scalar, so a quote there is text.
 const PLAIN_VALUE = /^([ \t]*(?:[-?][ \t]+)*)[^\s:#\[{"'|>&!*-][^:]*:[ \t]+[^\s\[{"'|>&!*#]/;
-// The open flow collections in the structure read so far (strings and comments are already blanked). Never negative.
-const flowDepth = out => Math.max(0, (out.match(/[[{]/g) ?? []).length - (out.match(/[\]}]/g) ?? []).length);
 const lineIndent = line => line.match(/^[ \t]*/)[0].length;
 // `where` and the line of the opening quote are named in the refusal; none of the YAML text is.
 function structure(mapping, where = 'the mapping') {
   let out = '';
+  let depth = 0; // flow collections opened where a node starts (a bracket in plain text is not one)
   let plain = null; // the key column of the plain scalar the lines below continue, or null
   const startOfLine = () => out.slice(out.lastIndexOf('\n') + 1);
   for (let i = 0; i < mapping.length; i++) {
@@ -62,16 +61,25 @@ function structure(mapping, where = 'the mapping') {
       const line = startOfLine();
       const value = PLAIN_VALUE.exec(line);
       // Inside a flow collection (`{`/`[` still open) a line is no plain `key: value` of the block structure.
-      if (flowDepth(out) > 0) plain = null;
+      if (depth > 0) plain = null;
       else if (value) plain = value[1].length;
       else if (line.trim() && !(plain !== null && lineIndent(line) > plain)) plain = null;
       out += c;
     } else if (c === '#' && (i === 0 || /\s/.test(mapping[i - 1]))) {
       while (i < mapping.length && mapping[i] !== '\n') i++;
       i--; // the newline itself is handled by the first branch, so the line state sees this line
+    } else if ((c === '[' || c === '{') && atNodeStart(out)) {
+      depth++;
+      out += c;
+    } else if ((c === ']' || c === '}') && depth > 0) {
+      depth--;
+      out += c;
     } else if ((c === '|' || c === '>') && atNodeStart(out) && /^[+\-1-9]{0,2}[ \t]*(#[^\n]*)?(\r?\n|$)/.test(mapping.slice(i + 1))) {
       // A block scalar: its body (the lines indented deeper than the key) is text, not structure. Newlines are kept.
-      const key = startOfLine().replace(/^([ \t]*(?:[-?][ \t]+)*).*$/, '$1').length; // the key's column, past any `- `
+      // The parent's column: the key's for `- k: |`, the dash's for a bare `- |` (a body there is indented past the dash).
+      const line = startOfLine();
+      const prefix = line.replace(/^([ \t]*(?:[-?][ \t]+)*).*$/, '$1');
+      const key = /:/.test(line.slice(prefix.length)) ? prefix.length : prefix.search(/[-?][ \t]+$/) >= 0 ? prefix.search(/[-?][ \t]+$/) : lineIndent(line);
       out += c;
       i = mapping.indexOf('\n', i);
       if (i === -1) break;
