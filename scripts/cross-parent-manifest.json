@@ -206,6 +206,7 @@
     "ConnectionGrantsPage": "envelope",
     "PrincipalGrantsPage": "envelope",
     "GrantsPage": "envelope",
+    "AppGrantsPage": "envelope",
     "GrantActionsPage": "envelope",
     "GrantAction": "value",
     "GrantActionParameter": "value",
@@ -734,6 +735,12 @@
       "audience": "only returned to an App manager who is an App participant; participants read that App's Worker",
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.worker.ts::requireWorkerProfileAccess",
       "target": "Worker"
+    },
+    "AppGrantsPage.items": {
+      "class": "parent-implies-child",
+      "audience": "only a person acting as themselves who manages the App (#7219, the appGrants reach); any other caller, an unknown App and a deleted App get an empty page",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.grantManage.ts::resolveGrantManager",
+      "target": "AppGrant"
     },
     "AppKey.hostUses": {
       "class": "self-gated",

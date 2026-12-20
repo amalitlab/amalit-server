@@ -78,6 +78,7 @@ PasskeyCancelToken	passkey_cancel_tokens	auth	listed
 FreshSignIn	fresh_sign_ins	auth	listed	
 PendingEmailSignIn	pending_email_sign_ins	auth	listed	
 PasskeyCredential	passkey_credentials	auth	listed	
+ActConfirmationRequest	act_confirmation_requests	auth	follows	#6560: staged by the auth-module doors and completed on the auth ceremony page
 UserApiKeyDeletion	user_api_key_deletions	auth	listed	
 SignIn	sign_ins	auth	listed	
 SigningRequest	signing_requests	core	ruled	a request to sign one node, deleted with the node; core code writes it
@@ -124,8 +125,8 @@ AutomationVersion	automation_versions	platform	listed
 AgentTask	agent_tasks	proj	listed	
 AgentTaskBlocker	agent_task_blockers	proj	listed	
 AgentTaskCounter	agent_task_counters	proj	listed	
-AgentTeamEvent	agent_team_events	proj	ruled	the event log of task work, alarms included. proj and team both write it, and proj may not import team, so it sits in proj or lower
-AgentTeamAlarmSchedule	agent_team_alarm_schedule	proj	ruled	when each owner of an alarm is woken; rows belong to an AgentTeamEvent. proj and team both write it
+AgentTeamEvent	agent_team_events	platform	ruled	the event log of task work, alarms included. platform, proj and team all write it (#6880, QOQ)
+AgentTeamAlarmSchedule	agent_team_alarm_schedule	platform	ruled	when each owner of an alarm is woken; rows belong to an AgentTeamEvent (#6880, QOQ)
 StallEvaluatorState	stall_evaluator_state	proj	listed	
 AlarmEscalationEnd	alarm_escalation_ends	proj	listed	
 DarkWorkerEpisode	dark_worker_episodes	team	follows	
@@ -141,7 +142,7 @@ TeamDarkEpisode	team_dark_episodes	team	follows
 HostDeliveryEpisode	host_delivery_episodes	team	listed	
 WakeCeilingEpisode	wake_ceiling_episodes	team	follows	
 HostDeliveryAck	host_delivery_acks	team	listed	
-WorkerAvailability	worker_availability	proj	ruled	whether a worker may be given a task; the matcher reads it. proj and team both write it
+WorkerAvailability	worker_availability	platform	ruled	whether a worker may be given a task; the matcher reads it. Moved with the event log (#6880, QOQ)
 ModelGroup	model_groups	proj	follows	
 ModelFamilyAvailability	model_family_availability	proj	follows	
 AgentTaskStallSchedule	agent_task_stall_schedule	proj	listed	
@@ -208,3 +209,4 @@ Action	actions	platform	listed
 SecretChangeRequest	secret_change_requests	platform	listed	
 ChatTurn	chat_turns	platform	listed	
 AccountLogin	account_logins	team	listed	
+HostLapsedEpisode	host_lapsed_episodes	platform	ruled	the host-lapsed alarm's episode, opened by the event log's writer in platform (#6366); moves with it (#6880)

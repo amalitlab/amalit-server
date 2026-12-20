@@ -211,7 +211,7 @@ describe('#7092 — readers far behind do not hide the others\' mentions', () =>
         expect(await read()).toEqual(each);
       }
     }
-  });
+  }, 30_000); // #7235: about 300 sequential writes and 24 preview reads ran 5079 ms under train 141's load (the 5 s default)
 
   it('a read for a few workers and a read for many both search the mention keys, in one statement', async () => {
     const { app, ids, channel } = await chat(8);

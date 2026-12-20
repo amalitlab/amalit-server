@@ -396,6 +396,7 @@ enum AssetScanStatus {
 /// Entity spec: hrn:node:hadronmemory.com:specs:cor:dmo:040:01.
 model User {
   secretChangeRequests SecretChangeRequest[]
+  actConfirmationRequests ActConfirmationRequest[]
   chatTurns ChatTurn[]
   id               String            @id @default(cuid())
   /// Unique username, e.g. "holger"; displayed as `@holger` in UI and node
@@ -1651,8 +1652,6 @@ model Node {
   includeSourceCoverage    IncludeSourceCoverage?
   outgoingEdges            Edge[]                        @relation("SourceNode")
   incomingEdges            Edge[]                        @relation("TargetNode")
-  /// #6049: the freshness marker of this node's outgoing edges (NodeEdgeMark); no row means no edge write recorded.
-  edgeMark                 NodeEdgeMark?
   pendingEdges             PendingEdge[]
   usageEvents              UsageEvent[]
   revisions                NodeRevision[]
@@ -1811,6 +1810,11 @@ model Edge {
   /// Free-form relationship name (e.g. imports, depends_on, abstract-of).
   /// Optional since spec-037 — `loc` is now the identity. (Was `label`.)
   name               String?
+  /// #721 slice 1 (`hrn:node:hadronmemory.com:specs:cor:dmo:060:03`): the machine-facing discriminator, mirroring
+  /// `Node.nodeType`. A FREE string (not an enum), trimmed and never empty; `relation` is the default and `next` is the
+  /// reserved flow-routing value. Nothing reads it for routing yet (the runner still routes on the name), so this slice is
+  /// additive: a writer that omits it gets `relation`.
+  type               String            @default("relation")
   /// Human-readable description of the edge (parity with `Node.description`).
   description        String?
   /// If true, this edge can be executed/run (task automation, conversation
@@ -1990,6 +1994,8 @@ model PendingEdge {
   loc         String?
   /// Free-form relationship name (was `label`).
   name        String?
+  /// #721 slice 1: the edge's `type`, carried until promotion (mirrors `Edge.type`; a writer that omits it gets `relation`).
+  type        String    @default("relation")
   /// Preserved until the unresolved edge is promoted; empty differs from null.
   description String?
   /// Structured edge payload carried through deferred Git sync and cloning.
@@ -2517,6 +2523,7 @@ model UsageReadFoldState {
 ///
 /// Entity spec: hrn:node:hadronmemory.com:specs:cor:dmo:050:01.
 model Agent {
+  chatTurnLimits Json? @map("chat_turn_limits")
   id                    String          @id @default(cuid())
   /// #2138 §3.5 — false: every worker cast from this Agent counts as HAVING a task (coordinators, the
   /// lifecycle agent), so it is expected to check every period (`App.deliveryCheckPeriodSeconds`).
@@ -4184,6 +4191,7 @@ model WaitingListItem {
 /// hrn:node:hadronmemory.com:specs:cor:dmo:050:21. Background (history, not law): the Spec Kit specs
 /// 008-agent-installation, 021 and 023-app-shape.
 model App {
+  chatTurnLimits Json? @map("chat_turn_limits")
   secretChangeRequests SecretChangeRequest[]
   id                                String               @id @default(cuid())
   secretAppKeys                     SecretAppKey[]
@@ -4379,6 +4387,7 @@ model App {
   saturationEpisodes      SaturationEpisode[]
   teamDarkEpisodes        TeamDarkEpisode[]
   hostDeliveryEpisodes    HostDeliveryEpisode[]
+  hostLapsedEpisodes      HostLapsedEpisode[]
   hostDeliveryAcks        HostDeliveryAck[]
   automationAdoptionEvents AutomationAdoptionEvent[]
   automationTeamSnapshotGrants AppAutomationTeamSnapshotGrant[]
@@ -6954,12 +6963,13 @@ model MemoryNodePending {
 ///   (hrn:node:hadronmemory.com:specs:cor:api:140:03).
 /// - Forward only: one step per committed transaction that wrote the node's outgoing edges. It is not a revision (an
 ///   edge-only write appends none, hrn:node:hadronmemory.com:specs:cor:dmo:060:04), and a revision restore never moves it back.
-/// - No row reads as 0. A hard-deleted node takes its row with it.
+/// - No row reads as 0.
+/// - No foreign key (#6483): the row outlives a hard delete of its node, so a node re-created under the same id continues
+///   the count and never restarts at 0. The hard delete itself advances an existing row by one.
+///   Only the purge of a deleted Agent removes rows, those of the memory it purges.
 model NodeEdgeMark {
   nodeId String @id @map("node_id")
   seq    Int
-
-  node Node @relation(fields: [nodeId], references: [id], onDelete: Cascade)
 
   @@map("node_edge_marks")
 }
@@ -8062,9 +8072,10 @@ model AgentTask {
   /// waitingReason is not null, only on a started task, always with its end time (chk_agent_tasks_waiting_mark). The reason
   /// (<= 2,000 characters; never put into an event) and the end are set, renewed and cleared by the assignee or whoever may
   /// assign the task. waitingEndedAt is when the latest wait ended: a clear, or the task leaving `started` or losing its
-  /// assignee, and never later than the end time (#6590). Only the fallback trigger for a writer that does not know these
-  /// columns (trg_agent_tasks_waiting_mark_end) stores its own instant, even after the end time. While set and not past its
-  /// end, stall.no-progress skips the task; afterwards its window counts from waitingEndedAt or the passed end time.
+  /// assignee. A write made since #6979 (#6590) stores no time later than the end time; a row cleared late before it, or by
+  /// the previous image during a deploy, can hold a later one. Only the fallback trigger for a writer that does not know
+  /// these columns (trg_agent_tasks_waiting_mark_end) stores its own instant, even after the end time. While set and not
+  /// past its end, stall.no-progress skips the task; afterwards its window counts from waitingEndedAt or the passed end time.
   waitingReason        String?   @map("waiting_reason")
   waitingUntil         DateTime? @map("waiting_until")
   waitingEndedAt       DateTime? @map("waiting_ended_at")
@@ -8131,6 +8142,8 @@ model AgentTask {
   assigneeUser   User?               @relation("AgentTaskAssigneeUser", fields: [assigneeUserId], references: [id], onDelete: NoAction)
   /// #2022 — times stop signals kept this task from being assigned.
   stopHolds      AgentTaskStopHold[]
+  /// #6366: the periods this task was held because its worker's host lapsed.
+  hostLapsedEpisodes HostLapsedEpisode[]
 
   @@index([appId, status, priority, createdAt, id])
   @@unique([appId, handle])
@@ -8225,7 +8238,7 @@ model AgentTaskCounter {
 ///   what makes it one alarm per episode across concurrent evaluator passes. The index cannot do that for an
 ///   alarm with no task, which is why those have episode tables.
 /// - `txId` is the id of the writing transaction, set by the database, so a reader can page in commit order.
-/// - Most events are written by src/lib/agentTasks/events.ts. The modules that raise an alarm about no task
+/// - Most events are written by src/modules/platform/lib/agentTasks/events.ts. The modules that raise an alarm about no task
 ///   insert their own alarm rows (darkWorker.ts, hostDelivery.ts, leadCadence.ts, postLimit.ts and sweepRuns.ts in
 ///   src/lib/agentTasks, and src/lib/desiredState/desiredStart.ts), and src/lib/stopSignals/notices.ts,
 ///   src/lib/hostOperations/sessionEnd.ts and src/lib/contextReset/contextReset.ts write events of their own.
@@ -8289,6 +8302,7 @@ model AgentTeamEvent {
   startFailingEpisode StartFailingEpisode?
   relaunchStuckEpisode RelaunchStuckEpisode?
   hostSweepEpisode HostSweepEpisode?
+  hostLapsedEpisode HostLapsedEpisode?
   saturationEpisode SaturationEpisode?
   teamDarkEpisode TeamDarkEpisode? @relation("TeamDarkRaised")
   teamDarkRecovered TeamDarkEpisode? @relation("TeamDarkRecovered")
@@ -8839,6 +8853,37 @@ model HostDeliveryEpisode {
 
   @@index([appId, endedAt])
   @@map("host_delivery_episodes")
+}
+
+/// #6366 (Holger QGD A) — one period during which a task's assignee worker could not be reached because the host it
+/// was on lapsed or was removed: the task is held (never reassigned), its owner chain is alarmed ONCE naming the host
+/// (`alarm.host-lapsed`), and, when the host registers again, the platform starts the worker again. Written by the host
+/// lapse sweep (src/modules/team/lib/agentTasks/hostLapsed.ts); `eventId` is the alarm, raised in the opening transaction.
+///
+/// Relationships: belongs to an App and to the Task, and is deleted with either. `hostId` is a plain value, as on
+/// HostRegistration.
+///
+/// Behaviour: at most one OPEN row per (task, host) (partial unique index, prisma/host-lapsed-invariants.sql). Ends
+/// (`endedAt`, with `endedReason`) when the task ends, is reassigned, its worker binds a session or becomes launchable
+/// through another live host, the host registers again (a removed host never ends this way), or its App is gone. The end
+/// takes the alarm out of effect (alarm wakes and the escalation read it).
+model HostLapsedEpisode {
+  id          String    @id @default(cuid())
+  appId       String    @map("app_id")
+  taskId      String    @map("task_id")
+  hostId      String    @map("host_id")
+  eventId     String    @unique @map("event_id")
+  openedAt    DateTime  @map("opened_at")
+  endedAt     DateTime? @map("ended_at")
+  endedReason String?   @map("ended_reason")
+
+  app   App            @relation(fields: [appId], references: [id], onDelete: Cascade)
+  task  AgentTask      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  event AgentTeamEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([appId, endedAt])
+  @@index([taskId])
+  @@map("host_lapsed_episodes")
 }
 
 /// #5735 — when a host last acknowledged a delivery, and since when the platform has watched it
@@ -9594,7 +9639,7 @@ model TaskSessionEndRequest {
   requestedAt         DateTime  @map("requested_at")
   dueAt               DateTime  @map("due_at")
   resolvedAt          DateTime? @map("resolved_at")
-  /// `ended` | `end-issued` | `no-live-host`; null while open.
+  /// `ended` | `end-issued` | `no-live-host` | `withdrawn` (#7057); null while open.
   resolution          String?
   operationId         String?   @map("operation_id")
 
@@ -11590,6 +11635,33 @@ model Action {
   grants Grant[]
 
   @@map("actions")
+}
+
+/// #6560 (hrn:node:hadronmemory.com:specs:cor:aut:040, hrn:node:hadronmemory.com:specs:cor:sec:070:02): a person's staged
+/// request to do one passkey-confirmed act: mint an API key (`API_KEY_MINT`), delete an account (`ACCOUNT_DELETE`) or give
+/// someone an organization's OWNER role (`OWNER_GRANT`). The door stages it and answers PASSKEY_CONFIRMATION_REQUIRED with
+/// its id and ceremony link; the act happens only when the requester completes the server-hosted page with their own passkey.
+///
+/// Behaviour:
+/// - `terms` are the act's arguments as the door judged them, immutable; completion runs the door again on them, re-judging
+///   every gate, and refuses unless the door computes the same terms.
+/// - `state` moves `open` -> `completed` once, under the row lock; an open row past `expiresAt` reads as expired.
+/// - Nothing secret is stored: a minted key's raw value and an invitation's slug exist only in the completion answer.
+model ActConfirmationRequest {
+  id          String    @id
+  /// API_KEY_MINT | ACCOUNT_DELETE | OWNER_GRANT (CHECK in the migration).
+  act         String
+  requesterId String    @map("requester_id")
+  terms       Json
+  /// open | completed (CHECK in the migration).
+  state       String    @default("open")
+  createdAt   DateTime  @default(dbgenerated("(clock_timestamp() AT TIME ZONE 'UTC'::text)")) @map("created_at") @db.Timestamp(3)
+  expiresAt   DateTime  @map("expires_at") @db.Timestamp(3)
+  endedAt     DateTime? @map("ended_at") @db.Timestamp(3)
+  requester   User      @relation(fields: [requesterId], references: [id], onDelete: Cascade)
+
+  @@index([requesterId, state], map: "act_confirmation_requests_requester_state")
+  @@map("act_confirmation_requests")
 }
 
 /// #3999: a person's immutable proposed change. Ciphertext is never a read-surface field.

@@ -37,7 +37,7 @@
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { loadWorkersActivity } from '../../../platform/lib/workerActivity.js';
 import { isWorkerDormant, toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
-import { ASSIGNED_EVENT_TYPES, LEAD_CADENCE_EVENT_TYPES, PASSIVE_EVENT_TYPES, RELAUNCH_STUCK_EVENT_TYPE, WAKE_BUDGET_EVENT_TYPE, WAKE_CEILING_EVENT_TYPE } from './events.js';
+import { ASSIGNED_EVENT_TYPES, LEAD_CADENCE_EVENT_TYPES, PASSIVE_EVENT_TYPES, RELAUNCH_STUCK_EVENT_TYPE, WAKE_BUDGET_EVENT_TYPE, WAKE_CEILING_EVENT_TYPE } from '../../../platform/lib/agentTasks/events.js';
 import { alarmEpisodeKey, currentAlarmEpisodes } from './stall.js';
 import { SATURATION_EVENT_TYPE } from './saturation.js';
 import { SUBSCRIBABLE_ALARM_TYPES } from '../../../team/lib/tickers/alarmReasons.js';
@@ -490,7 +490,7 @@ export type EventSubscription = { types: readonly string[]; since: Date; tag: st
  * union of the spec's types (a filter at the scan). Without them `w.since` is only a join filter and the types a semi join, so
  * every poll read the App's whole event history (920 ms on a production-shaped copy). One scan for all subscribers, not one
  * per subscriber: a LATERAL per spec row lost to this from about ten subscribers on (figures in
- * https://github.com/hadron-memory/hadron-server/issues/7160#issuecomment-7827086600). The kept `w.since` and `w.types`
+ * https://github.com/amalitlab/hadron-server/issues/7160#issuecomment-7827086600). The kept `w.since` and `w.types`
  * predicates decide the answer; the constants only narrow the scan, and a cursor `at` rounded down could only lower its bound.
  * Still read on each poll: delivered events of a subscribed type since the earliest `since`, which grows with a subscription's
  * age (bounding by the delivered set is #7160's step 4, not built).

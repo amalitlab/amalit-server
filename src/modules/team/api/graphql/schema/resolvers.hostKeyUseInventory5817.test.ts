@@ -29,7 +29,7 @@ import { requireInstructedAct } from '../../../../platform/lib/auth/instructedAc
 import { AppNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { recordedKeyCall } from '../../../lib/hostOperations/hostKey.js';
 import { GraphQLError } from 'graphql';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));

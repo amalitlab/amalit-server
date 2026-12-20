@@ -15,6 +15,11 @@ node get (small)	member	LiveRevisions (urn)	48	-
 node get (small)	member	GetNode	28	-
 node get (small)	member	LiveRevisions (id)	45	-
 node get (small)	member	CommentSummaries	29	-
+node get (small)	member-session	ResolveUrn	13	-
+node get (small)	member-session	LiveRevisions (urn)	49	-
+node get (small)	member-session	GetNode	31	-
+node get (small)	member-session	LiveRevisions (id)	46	-
+node get (small)	member-session	CommentSummaries	32	-
 node get (large)	platform-admin	ResolveUrn	10	-
 node get (large)	platform-admin	LiveRevisions (urn)	39	-
 node get (large)	platform-admin	GetNode	24	-
@@ -25,16 +30,29 @@ node get (large)	member	LiveRevisions (urn)	48	-
 node get (large)	member	GetNode	29	-
 node get (large)	member	LiveRevisions (id)	45	-
 node get (large)	member	CommentSummaries	29	-
+node get (large)	member-session	ResolveUrn	13	-
+node get (large)	member-session	LiveRevisions (urn)	49	-
+node get (large)	member-session	GetNode	32	-
+node get (large)	member-session	LiveRevisions (id)	46	-
+node get (large)	member-session	CommentSummaries	32	-
 task list	platform-admin	AgentTaskList	16	-
 task list	member	AgentTaskList	16	-
+task list	member-session	AgentTaskList	19	-
 chat read	platform-admin	TeamChatReadHead	20	-
 chat read	platform-admin	TeamChatReadPage	21	-
 chat read	member	TeamChatReadHead	35	-
 chat read	member	TeamChatReadPage	35	-
+chat read	member-session	TeamChatReadHead	51	-
+chat read	member-session	TeamChatReadPage	121	-
 event read	platform-admin	AgentTeamEventsPage	10	-
 event read	member	AgentTeamEventsPage	10	-
-team roster	platform-admin	TeamRoster	58	-
-team roster	member	TeamRoster	60	-
-wake poll	host-key	DueWakes	238	3.8
-delivery-batch read	host-key	DeliveryBatches	111	-
+event read	member-session	AgentTeamEventsPage	13	-
+team roster	platform-admin	TeamRoster	60	-
+team roster	member	TeamRoster	62	-
+team roster	member-session	TeamRoster	65	-
+wake poll	host-key	DueWakes	248	3.8
+wake poll	member-session	DueWakes	160	2
+delivery-batch read	host-key	DeliveryBatches	113	-
+delivery-batch read	member-session	DeliveryBatches	112	-
 acknowledgement	host-key	AcknowledgeDeliveryBatches	46	-
+acknowledgement	member-session	AcknowledgeDeliveryBatches	103	-

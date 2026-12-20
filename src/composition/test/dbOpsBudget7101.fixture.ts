@@ -14,7 +14,9 @@
  *   threads, DEEP_LEVELS levels below it).
  *
  * THE CALLERS: a platform ADMIN who is a member of the App and holds workers, and a plain member of the organization and
- * the App who holds one worker, each through a user API key; and the host's App key (scopes attention:deliver and
+ * the App who holds one worker, each through a user API key; the same member as a WORKER SESSION (#7188: that key plus
+ * the `X-Hadron-Session` header naming an open session bound to the member's worker, the way an agent's CLI sends every
+ * request, so the session binding of `bindPresentedSession` is counted); and the host's App key (scopes attention:deliver and
  * host:operate), the only caller of the host poller's reads in production. Every request goes through the real
  * credential path and the production schema, resolvers and request-cache plugin, inside a work scope; the count is that
  * scope's `dbOps` (#7097: Prisma operations, not SQL statements), the number each request line logs.
@@ -23,8 +25,9 @@ import { createHash, randomBytes } from 'node:crypto';
 import { ApolloServer } from '@apollo/server';
 import type { Request } from 'express';
 import { db } from '../../shared/integrations/db/client.js';
+import { drainNodeUsage } from '../../shared/lib/pendingUsageWrites.js';
 import { newWorkScope, runInWorkScope } from '../../shared/lib/telemetry/workScope.js';
-import { APP_KEY_PREFIX, hashAppKey, resolveCredentialContextWithStatus } from '../../modules/auth/middleware/auth.js';
+import { APP_KEY_PREFIX, hashAppKey } from '../../modules/auth/middleware/auth.js';
 import { ensureChannelWithRoot } from '../../modules/platform/lib/channels.js';
 import { appendChatMessage } from '../../modules/platform/lib/chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../modules/core/lib/nodeCrypto.js';
@@ -32,6 +35,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSign
 import { joinHostForKey } from '../../modules/team/test/agentTeamHost.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
+import { resolveAuthContextWithStatus } from '../../modules/platform/lib/requestSessionBinding.js';
 import { requestReadCachesPlugin } from '../api/graphql/requestReadCachesPlugin.js';
 import { COMMENT_SUMMARIES, GET_NODE, LIVE_REVISIONS, RESOLVE_URN } from './nodeGetStatements7053.fixture.js';
 import {
@@ -47,8 +51,6 @@ export const LARGE_COMMENTS = 20;
 export const DEEP_LEVELS = 6;
 /** The host poller's page sizes (hadron-cli internal/cmd/team/host_wakes.go and host_delivery.go). */
 const POLLER_PAGE = 200;
-/** How long a request's count must stay still before it is read. */
-const SETTLE_MS = 150;
 const WAKE_ACCEPTS = ['MENTION', 'TICK', 'TASK', 'STOP'];
 
 const M = resolvers.Mutation as any;
@@ -57,14 +59,18 @@ const ORG = 'org7101';
 const SMALL_URN = `hrn:node:${ORG}:notes:docs:small`;
 const LARGE_URN = `hrn:node:${ORG}:notes:docs:large`;
 
-export type Caller = 'platform-admin' | 'member' | 'host-key';
+export type Caller = 'platform-admin' | 'member' | 'member-session' | 'host-key';
 
 export interface World {
   appId: string;
   keys: Record<Caller, string>;
+  /** The session a caller names in `X-Hadron-Session`, for the callers that are worker sessions (#7188). */
+  sessions: Partial<Record<Caller, string>>;
   /** The worker whose mentions the caller reads (`team chat read --mentions-me`). */
-  ownWorker: Record<'platform-admin' | 'member', string>;
+  ownWorker: Record<'platform-admin' | 'member' | 'member-session', string>;
   workers: number;
+  /** Messages the session acknowledgement has added to the channel (each needs an id of its own). */
+  mentionsMade: number;
 }
 
 const userKey = (who: string) => `hdr_user_${createHash('sha256').update(`7101:key:${who}`).digest('hex')}`;
@@ -93,6 +99,8 @@ async function say(ch: Channel, n: number, mentions: string[]): Promise<void> {
     } }), { asChannel: true });
 }
 
+/** The seeded worker the plain member holds, and whose session the `member-session` caller sends. */
+const MEMBER_WORKER = 2;
 const workerName = (i: number) => `W${String(i).padStart(2, '0')}`;
 const tokenOf = (i: number) => workerName(i).toLowerCase();
 
@@ -139,14 +147,21 @@ export async function seedWorld(): Promise<World> {
 
   const world: World = {
     appId: app,
-    keys: { 'platform-admin': admin.key, member: member.key, 'host-key': hostKey },
-    ownWorker: { 'platform-admin': id(`worker:${workerName(0)}`), member: id(`worker:${workerName(2)}`) },
+    keys: { 'platform-admin': admin.key, member: member.key, 'member-session': member.key, 'host-key': hostKey },
+    sessions: {},
+    ownWorker: {
+      'platform-admin': id(`worker:${workerName(0)}`), member: id(`worker:${workerName(MEMBER_WORKER)}`), 'member-session': id(`worker:${workerName(MEMBER_WORKER)}`),
+    },
     workers: 0,
+    mentionsMade: 0,
   };
-  const holderOf = (i: number) => (i === 0 || i === 1 ? admin.userId : i === 2 ? member.userId : null);
+  const holderOf = (i: number) => (i === 0 || i === 1 ? admin.userId : i === MEMBER_WORKER ? member.userId : null);
   await addWorkers(world, WORKERS, holderOf);
+  // #7188: the member's worker session, open and bound to the member's own worker (the session binding reads this row).
+  world.sessions['member-session'] = id('session:member');
+  await db.session.create({ data: { id: id('session:member'), appId: app, userId: member.userId, workerId: world.ownWorker.member, agentId: id('agent:first') } });
 
-  for (let n = 0; n < CHAT_MESSAGES; n++) await say(channel, n, [n % 5 === 0 ? tokenOf(2) : tokenOf(n % WORKERS)]);
+  for (let n = 0; n < CHAT_MESSAGES; n++) await say(channel, n, [n % 5 === 0 ? tokenOf(MEMBER_WORKER) : tokenOf(n % WORKERS)]);
 
   const asAdmin = { db, userId: admin.userId, roles: ['ADMIN'] } as Context;
   for (let t = 0; t < TASKS; t++) {
@@ -178,6 +193,9 @@ export async function seedWorld(): Promise<World> {
   return world;
 }
 
+const teamChannel = async (): Promise<Channel> =>
+  await db.channel.findFirstOrThrow({ where: { memoryId: id('memory:team-shared') }, select: { id: true, memoryId: true, loc: true, chatRootNodeId: true } }) as unknown as Channel;
+
 /** Adds `count` workers (held as `holderOf` says), registers all of them on the host, and mentions each new one 5 times. */
 export async function addWorkers(world: World, count: number, holderOf: (i: number) => string | null = () => null): Promise<void> {
   const from = world.workers;
@@ -196,32 +214,39 @@ export async function addWorkers(world: World, count: number, holderOf: (i: numb
     workers: Array.from({ length: world.workers }, (_, i) => ({ worker: id(`worker:${workerName(i)}`), family: 'claude', worktrees: [] })),
   } }, keyCtx);
   if (from > 0) {
-    const ch = await db.channel.findFirstOrThrow({ where: { memoryId: id('memory:team-shared') }, select: { id: true, memoryId: true, loc: true, chatRootNodeId: true } });
-    const channel = ch as unknown as Channel;
+    const channel = await teamChannel();
     for (let i = from; i < from + count; i++) for (let k = 0; k < 5; k++) await say(channel, 100_000 + i * 10 + k, [tokenOf(i)]);
   }
 }
 
-async function contextOf(key: string): Promise<Context> {
-  const { auth } = await resolveCredentialContextWithStatus({ headers: { authorization: `Bearer ${key}` } } as Request, db as never);
+async function contextOf(key: string, sessionId?: string): Promise<Context> {
+  const req = { headers: { authorization: `Bearer ${key}`, ...(sessionId ? { 'x-hadron-session': sessionId } : {}) } } as unknown as Request;
+  // The production steps as one call (credential, then the `X-Hadron-Session` binding), so their order and arguments cannot drift from the real transports.
+  const { auth } = await resolveAuthContextWithStatus(req, db as never);
+  // A session that did not bind would silently measure the plain-key path: refuse, loudly.
+  if (sessionId && (auth.sessionBindingRefused || auth.sessionId !== sessionId)) throw new Error(`the session ${sessionId} did not bind to its caller`);
   return { ...auth, db } as Context;
 }
 
 export const server = new ApolloServer<Context>({ typeDefs, resolvers, plugins: [requestReadCachesPlugin] });
 
-/** One request: its credential resolution and its execution, in one work scope. Returns the scope's dbOps and the data. */
-export async function ask(key: string, query: string, variables: Record<string, unknown>): Promise<{ ops: number; data: Record<string, any> }> {
+/**
+ * One request: its credential resolution (and, for a worker session, the binding of its session) and its execution, in one
+ * work scope. Returns the scope's dbOps and the data.
+ */
+export async function ask(key: string, query: string, variables: Record<string, unknown>, sessionId?: string): Promise<{ ops: number; data: Record<string, any> }> {
   const scope = newWorkScope('graphql');
   const data = await runInWorkScope(scope, async () => {
-    const response = await server.executeOperation({ query, variables }, { contextValue: await contextOf(key) });
+    const response = await server.executeOperation({ query, variables }, { contextValue: await contextOf(key, sessionId) });
     if (response.body.kind !== 'single') throw new Error('incremental response');
     const { errors, data } = response.body.singleResult;
     if (errors?.length) throw new Error(`GraphQL errors: ${JSON.stringify(errors)}`);
     return data as Record<string, any>;
   });
-  // Work the request started and did not await (a key's last-use stamp, the usage recorder) still counts in its scope:
-  // wait until the count stops moving, so it is counted every time rather than only when it happens to be quick.
-  for (let seen = -1; seen !== scope.dbOps;) { seen = scope.dbOps; await new Promise((r) => setTimeout(r, SETTLE_MS)); }
+  // Work the request started and did not await still counts in its scope, when it finishes: the key's last-use stamp, the
+  // usage insert of a node read, DueWakes' alarm work. Each is registered with the usage-write tracker (#7223), so wait for
+  // exactly that work, not for the count to stand still: a commit slower than any quiet window was missed (#7216).
+  await drainNodeUsage(db);
   return { ops: scope.dbOps, data };
 }
 
@@ -244,31 +269,35 @@ const nodeGet = (urn: string, nodeId: string) => async () => [
 ];
 
 const USERS: Caller[] = ['platform-admin', 'member'];
+/** The callers of a request an agent sends: the two people, and the member as a worker session (#7188). */
+const AGENTS: Caller[] = [...USERS, 'member-session'];
 
-/** The batches the host has due now, as the poller reads them. */
-async function dueBatches(world: World): Promise<string[]> {
-  const { data } = await ask(world.keys['host-key'], DELIVERY_BATCHES, { appRef: world.appId, first: POLLER_PAGE });
+/** The batches due now for `caller`, as the poller reads them: a batch is issued to whoever reads it, and only that caller may acknowledge it. */
+async function dueBatches(world: World, caller: Caller): Promise<string[]> {
+  const { data } = await ask(world.keys[caller], DELIVERY_BATCHES, { appRef: world.appId, first: POLLER_PAGE }, world.sessions[caller]);
   return (data.deliveryBatches.batches as Array<{ id: string }>).map((b) => b.id);
 }
 
 export const REQUESTS: Request7101[] = [
-  { name: 'node get (small)', callers: USERS, perWorker: false, steps: nodeGet(SMALL_URN, id('node:small')) },
-  { name: 'node get (large)', callers: USERS, perWorker: false, steps: nodeGet(LARGE_URN, id('node:large')) },
-  { name: 'task list', callers: USERS, perWorker: false, steps: async (w) => [{ name: 'AgentTaskList', query: TASK_LIST, variables: { appRef: w.appId, limit: 20 } }] },
+  { name: 'node get (small)', callers: AGENTS, perWorker: false, steps: nodeGet(SMALL_URN, id('node:small')) },
+  { name: 'node get (large)', callers: AGENTS, perWorker: false, steps: nodeGet(LARGE_URN, id('node:large')) },
+  { name: 'task list', callers: AGENTS, perWorker: false, steps: async (w) => [{ name: 'AgentTaskList', query: TASK_LIST, variables: { appRef: w.appId, limit: 20 } }] },
   {
-    name: 'chat read', callers: USERS, perWorker: false, steps: async (w, caller) => [
+    name: 'chat read', callers: AGENTS, perWorker: false, steps: async (w, caller) => [
       { name: 'TeamChatReadHead', query: CHAT_READ_HEAD, variables: { appRef: w.appId } },
-      { name: 'TeamChatReadPage', query: CHAT_READ_PAGE, variables: { appRef: w.appId, sinceSeq: 0, mentionsRef: w.ownWorker[caller as 'member'], limit: 20 } },
+      { name: 'TeamChatReadPage', query: CHAT_READ_PAGE, variables: { appRef: w.appId, sinceSeq: 0, mentionsRef: w.ownWorker[caller as 'member' | 'member-session'], limit: 20 } },
     ],
   },
-  { name: 'event read', callers: USERS, perWorker: false, steps: async (w) => [{ name: 'AgentTeamEventsPage', query: EVENTS_PAGE, variables: { appRef: w.appId, limit: 20 } }] },
-  { name: 'team roster', callers: USERS, perWorker: true, steps: async (w) => [{ name: 'TeamRoster', query: TEAM_ROSTER, variables: { appRef: w.appId } }] },
-  { name: 'wake poll', callers: ['host-key'], perWorker: true, steps: async (w) => [{ name: 'DueWakes', query: DUE_WAKES, variables: { appRef: w.appId, first: POLLER_PAGE, accepts: WAKE_ACCEPTS } }] },
-  { name: 'delivery-batch read', callers: ['host-key'], perWorker: true, steps: async (w) => [{ name: 'DeliveryBatches', query: DELIVERY_BATCHES, variables: { appRef: w.appId, first: POLLER_PAGE } }] },
+  { name: 'event read', callers: AGENTS, perWorker: false, steps: async (w) => [{ name: 'AgentTeamEventsPage', query: EVENTS_PAGE, variables: { appRef: w.appId, limit: 20 } }] },
+  { name: 'team roster', callers: AGENTS, perWorker: true, steps: async (w) => [{ name: 'TeamRoster', query: TEAM_ROSTER, variables: { appRef: w.appId } }] },
+  { name: 'wake poll', callers: ['host-key', 'member-session'], perWorker: true, steps: async (w) => [{ name: 'DueWakes', query: DUE_WAKES, variables: { appRef: w.appId, first: POLLER_PAGE, accepts: WAKE_ACCEPTS } }] },
+  { name: 'delivery-batch read', callers: ['host-key', 'member-session'], perWorker: true, steps: async (w) => [{ name: 'DeliveryBatches', query: DELIVERY_BATCHES, variables: { appRef: w.appId, first: POLLER_PAGE } }] },
   {
     // One batch per acknowledgement, as the poller sends it; each ask acknowledges a batch no ask before it touched.
-    name: 'acknowledgement', callers: ['host-key'], perWorker: true, steps: async (w) => {
-      const [batch] = await dueBatches(w);
+    name: 'acknowledgement', callers: ['host-key', 'member-session'], perWorker: true, steps: async (w, caller) => {
+      // A worker session is given its own worker's batch only, and one acknowledgement uses it up: mention that worker again.
+      if (w.sessions[caller]) await say(await teamChannel(), 200_000 + w.mentionsMade++, [tokenOf(MEMBER_WORKER)]);
+      const [batch] = await dueBatches(w, caller);
       if (!batch) throw new Error('no delivery batch is due: the seed must leave one for every acknowledgement');
       return [{ name: 'AcknowledgeDeliveryBatches', query: ACK_DELIVERY_BATCHES, variables: { batchIds: [batch] } }];
     },

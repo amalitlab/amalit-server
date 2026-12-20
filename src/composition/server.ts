@@ -5,6 +5,7 @@ import { assertRateReadiness, checkRateConfiguration, cleanupRateBuckets } from 
 import { assertEventKeysLocal } from '../modules/proj/lib/agentTasks/eventKeyRebase.js';
 import { deliveryPendingPlugin } from '../modules/team/api/graphql/deliveryPendingPlugin.js';
 import { requestReadCachesPlugin } from './api/graphql/requestReadCachesPlugin.js';
+import { requestHostKeyUseStorage } from '../shared/lib/requestHostKeyUse.js';
 import { signingFieldUsePlugin } from '../modules/core/api/graphql/signingFieldUsePlugin.js';
 import { verifiedLoginEvidence } from '../modules/auth/auth/loginEvidence.js';
 import crypto from 'crypto';
@@ -58,6 +59,7 @@ import { mintProviderNonce, nonceExpectation, refuseUnboundNonce } from '../modu
 import { failLoginCallback, type LoginFailureReason } from '../modules/auth/auth/login-error.template.js';
 import { mountDevLoginRoutes } from '../modules/auth/auth/devLogin.js';
 import { mountPasskeyCeremonyRoutes } from '../modules/auth/api/passkeyCeremonyRoutes.js';
+import { mountActConfirmationRoutes } from '../modules/auth/api/actConfirmationRoutes.js';
 import { mountSigningCeremonyRoutes } from '../modules/core/api/signingCeremonyRoutes.js';
 import { mountSecretChangeCeremonyRoutes } from '../modules/platform/api/secretChangeCeremonyRoutes.js';
 import { mountGrantSigningCeremonyRoutes } from '../modules/platform/api/grantSigningCeremonyRoutes.js';
@@ -101,13 +103,14 @@ import { moduleGraphqlPaths } from '../shared/lib/moduleManifest.js';
 import {
   formatGraphQLError,
   isExpectedClientError,
-} from './api/graphql/formatError.js';
+} from '../modules/core/api/graphql/formatError.js';
 import { safeEqual } from '../shared/lib/constantTime.js';
 import { sourceNamesRepo } from '../tools/gh/lib/gitSource.js';
 import { provisionEmailUser, provisionGithubUser } from '../modules/auth/auth/userProvision.js';
 import { controller } from './controller/controller.js';
 import { syncGraphFromGithub } from '../tools/gh/integrations/github/syncGraphFromGithub.js';
 import { assignRequestId, bindRequestId, REQUEST_ID_HEADER } from '../shared/lib/requestContext.js';
+import { graphqlMountMatcher } from './requestMounts.js';
 import { enterRequestWork, openRequestWork, slowRequestMs, stableCode } from '../shared/lib/telemetry/requestLine.js';
 import { logDetail } from '../shared/lib/telemetry/jobLine.js';
 import { startProcessMinuteLine } from '../shared/lib/telemetry/processLine.js';
@@ -355,16 +358,16 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // #7097: a GraphQL request, and an MCP POST or DELETE, opens its work scope here, before any body parser, so a request
   // the parser or the source cap refuses still writes its line (the routes re-enter the scope with enterRequestWork).
   // Each is matched as Express matches it, case-insensitive: Apollo is mounted with app.use, which also serves every
-  // subpath (/graphql/x), and /mcp is a route, which allows one trailing slash and no subpath (#7151 LOCAL F5).
+  // subpath (/graphql/x), and /mcp is a route, which allows one trailing slash and no subpath. The GraphQL mounts are
+  // normalised once (#7162): a trailing slash is dropped, a mount at the root refuses server creation, and the same
+  // matcher decides the large-body limit below.
   // GET /mcp opens the long-lived SSE stream, which is no request to time, and writes none; neither does a CORS preflight.
   const openGraphqlWork = openRequestWork('graphql');
   const openMcpWork = openRequestWork('mcp', finishMcpRequestWork);
-  const lowerGraphqlPaths = graphqlPaths.map((path) => path.toLowerCase());
+  const isGraphqlMount = graphqlMountMatcher(graphqlPaths);
   app.use((req, res, next) => {
-    const lowerPath = req.path.toLowerCase();
-    const underGraphqlMount = lowerGraphqlPaths.some((mount) => lowerPath === mount || lowerPath.startsWith(`${mount}/`));
-    if (req.method !== 'OPTIONS' && underGraphqlMount) return openGraphqlWork(req, res, next);
-    const path = lowerPath.replace(/\/$/, '') || '/';
+    if (req.method !== 'OPTIONS' && isGraphqlMount(req.path)) return openGraphqlWork(req, res, next);
+    const path = req.path.toLowerCase().replace(/\/$/, '') || '/';
     if (path === '/mcp' && (req.method === 'POST' || req.method === 'DELETE')) return openMcpWork(req, res, next);
     next();
   });
@@ -401,7 +404,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     }),
   );
   app.use((req, res, next) => {
-    if (graphqlPaths.some((path) => req.path === path || req.path.startsWith(`${path}/`))) {
+    if (isGraphqlMount(req.path)) {
       jsonParserLarge(req, res, next);
     } else {
       jsonParser(req, res, next);
@@ -1210,6 +1213,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   mountGrantSigningCeremonyRoutes(app);
   mountGrantSelectionSigningCeremonyRoutes(app);
   mountSecretChangeCeremonyRoutes(app);
+  // #6560: the passkey confirmation page for API-key minting, account deletion and OWNER grants.
+  mountActConfirmationRoutes(app);
   mountSecretRevealRoutes(app);
   mountPasskeySignInRoutes(app);
   mountFreshSignInRoutes(app, { emailSendPerIpRateLimit, emailRecipientRateLimit });
@@ -1421,6 +1426,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       (_req, _res, next) => requestKeyStorage.run(new Map(), next),
       (_req, _res, next) => requestFirstEncryptionStorage.run(new Map(), next),
       (_req, _res, next) => requestOperationKeyStorage.run({}, next),
+      // #5989: whether a door of this request recorded a host key's use, which the nested field reads consult.
+      (_req, _res, next) => requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [] }, next),
       // #1610: the Worker / Agent behind this request's writes, filled by
       // resolveAuthContext from the validated session binding.
       (_req, _res, next) => requestActorStorage.run(emptyActor(), next),

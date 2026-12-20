@@ -9,7 +9,7 @@ import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors
 import { requireInstructedAct, sameActPrincipal, type StaffActAdmission } from '../../../lib/auth/instructedAct.js';
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { readActInstruction, admitAppManagement, lockInstructedActRows } from './resolvers.instruction.js';
-import { appendWorkerSignatureInstructionEvent, appendStaffingInstructionClaim, staffingActActor, staffingInstruction } from '../../../../proj/lib/agentTasks/events.js';
+import { appendWorkerSignatureInstructionEvent, appendStaffingInstructionClaim, staffingActActor, staffingInstruction } from '../../../lib/agentTasks/events.js';
 import { reservedTeamPrefix } from '../../../lib/teamTagSnapshot.js';
 // Workers — #974 (re-cut): the named casting of an installed Agent into an
 // App (cor:dmo:050:11, cor:agt:020:01/:02). A persona is universal DRESSING on
@@ -97,7 +97,7 @@ import { recordInEffect } from '../../../../proj/lib/agentTasks/availability.js'
 import { resolveTaskActor, type TaskApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { tickBatch } from '../../../../core/api/graphql/schema/tickBatch.js';
 import type { AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
-import { appendWorkerCastEvent, appendWorkerCastingEvent, appendWorkerDeletedEvent, appendWorkerRenamedEvent, appendWorkerRetiredEvent, eventActor } from '../../../../proj/lib/agentTasks/events.js';
+import { appendWorkerCastEvent, appendWorkerCastingEvent, appendWorkerDeletedEvent, appendWorkerRenamedEvent, appendWorkerRetiredEvent, eventActor } from '../../../lib/agentTasks/events.js';
 import { assertCastable, provisionCastGrants, requireWorkerAgentRole, workerAgentNotInstalled } from '../../../lib/workerCasting.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
 import {
@@ -112,6 +112,7 @@ import {
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { isNonReaderAppMember } from './resolvers.helpers.app.js';
 import { withoutPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
+import { mayTakeWorkerOfApp } from '../../../lib/workerSessionCredential.js';
 import { withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
 
 /**
@@ -547,8 +548,8 @@ export async function resolveWorkerBindCandidatesByName(ctx: Context, name: stri
     // #1764 restricts taking an unheld name, not rebinding one already held
     // by this caller. Holds survive role changes: omitting that identity could
     // silently choose and claim a different same-name worker (#1597 P2-1).
-    if (app.ownerUserId !== null && app.ownerUserId !== ctx.userId &&
-        row.heldBy?.id !== ctx.userId && !(await managesApp(ctx, app, 'hold-worker'))) continue;
+    // #7044: the same for an organization's App that only the platform role reaches.
+    if ((app.ownerUserId !== null || isPlatformAdmin(ctx)) && row.heldBy?.id !== ctx.userId && !(await mayTakeWorkerOfApp(ctx, app))) continue;
     let urn: string | null = null;
     try { urn = composeWorkerUrn(normalizeUrnForLookup(app.urn), row.slug); } catch { /* legacy unaddressable App: use worker id */ }
     candidates.push({ id: row.id, name: row.name, urn, role: row.role,

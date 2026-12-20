@@ -34,7 +34,7 @@ const EXPECTED: Record<string, string[]> = {
   'src/modules/core/lib/memoryRemoval.ts': ['the deleted corpus address is reclaimed'],
   'src/modules/platform/api/graphql/schema/resolvers.mutation.agent.ts': ['the agent and its system memory are deleted'],
   'src/modules/platform/api/graphql/schema/resolvers.mutation.app.ts': ['the App URN is reclaimed', 'the App URN is reclaimed'],
-  'src/modules/platform/lib/ownerUrnRename.ts': ['a deleted corpus is reclaimed during handle renaming'],
+  'src/modules/core/lib/ownerRootRename.ts': ['a deleted corpus is reclaimed during handle renaming'],
   'src/modules/platform/lib/agentPurge/purge.ts': ['the deleted agent is purged'],
 };
 const CLAUSES = [...new Set(Object.values(EXPECTED).flat())];

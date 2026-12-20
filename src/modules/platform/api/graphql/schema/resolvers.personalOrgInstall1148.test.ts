@@ -301,7 +301,7 @@ it('a refused bind conceals the current name of an unreadable retained Agent',as
 for(const clientId of ['app-key','run:synthetic1148']) it(`userless ${clientId} gains no personal org chat text`,async()=>{
  await seedChatConversation();
  await expect(mutation.startChat({}, {agentRef: agentId,scope:'private'},{db,appId,clientId,roles:[]}))
-  .rejects.toThrow('No target memory available for this chat');
+  .rejects.toThrow('A user-owned App has no anonymous chats');
  await db.orgMember.update({where:{organizationId_userId:{organizationId:orgId,userId:ownerId}},data:{deletedAt:new Date()}});
  await expect(mutation.startChat({}, {agentRef: agentId,scope:'private'},{db,appId,clientId,roles:[]}))
   .rejects.toMatchObject({code:'AGENT_NOT_FOUND'});

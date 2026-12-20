@@ -1,7 +1,7 @@
-import { InvalidRootMemoryError, rootLocForMemory } from '../localFs/loadNodeFromFs.js';
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { parse, stringify } from 'yaml';
+import { slugRootLoc } from './rootPages.js';
 
 // #6153: the frontmatter builders moved to `modules/core/lib/nodeFrontmatterBuilders.ts` (core's node export renders the
 // same frontmatter). `buildNodeFrontmatter` is re-exported because pushMemoryToGit takes it from here, and
@@ -60,13 +60,7 @@ function locToSegments(loc: string): string[] {
 export function nodeFilePath(localPath: string, loc: string, memoryUrn?: string): string {
   // Compound legacy memories can still export ordinary non-root nodes;
   // only a valid single slug identifies a root README (#1228).
-  let rootLoc: string | undefined;
-  if (memoryUrn) {
-    try { rootLoc = rootLocForMemory(memoryUrn); } catch (err) {
-      if (!(err instanceof InvalidRootMemoryError)) throw err;
-    }
-  }
-  if (loc === '' || loc === rootLoc) {
+  if (loc === '' || loc === slugRootLoc(memoryUrn)) {
     const hadronRoot = join(localPath, '.hadron', 'README.md');
     return existsSync(hadronRoot) ? hadronRoot : join(localPath, 'README.md');
   }

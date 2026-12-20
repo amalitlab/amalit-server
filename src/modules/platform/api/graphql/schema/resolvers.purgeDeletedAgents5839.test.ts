@@ -553,7 +553,7 @@ describe('#5839 the local seat on #6449: F2, every row that cascades with the me
     expect(await db.nodeEmbedding.count({ where: { memoryId: t.systemMemoryId } })).toBe(0);
   });
 
-  // #6592: `node_edge_marks` cascades from `nodes`; the marker of a source outside the purged memory stays.
+  // #6592: the purge deletes the markers of the removed nodes itself (`node_edge_marks` has no foreign key, #6483); the marker of a source outside the purged memory stays.
   it('the edge markers of the removed nodes are in the dry run, the apply report and the audit', async () => {
     const t = await tombstone();
     const other = await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:other`, name: 'other', class: 'knowledge' } });

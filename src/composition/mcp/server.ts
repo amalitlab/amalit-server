@@ -87,7 +87,7 @@ import {
 } from '../../shared/lib/urn.js';
 import { composeWorkerUrn } from '../../shared/lib/entityRef/workerUrn.js';
 import { nameWork, runInChildWorkScope, setWorkOutcome } from '../../shared/lib/telemetry/workScope.js';
-import { jsonRpcErrorOutcome, noteJsonRpcSent, noteToolCallReached, toolResultOutcome } from './requestWorkName.js';
+import { jsonRpcErrorOutcome, noteJsonRpcSent, noteToolCallReached, observeTransportSends, toolResultOutcome } from './requestWorkName.js';
 import { currentActorAmbiguity, publishActor, publishUser, runInChildActorScope } from '../../shared/lib/requestActor.js';
 import { runInFlightCall } from './sessionlessInFlight.js';
 import {
@@ -173,7 +173,8 @@ import {
   type AppSelectionErrorEnvelope,
 } from '../../modules/platform/mcp/app-selection-errors.js';
 import { mcpLog } from './mcp-log.js';
-import { unstorableTextRefusal, reservedJsonKeyRefusal, refusalResult, toolErrorResult, withToolErrorBoundary, urnRefusalResult } from './toolError.js';
+import { unstorableTextRefusal, reservedJsonKeyRefusal, refusalResult, toolErrorResult, withToolErrorBoundary } from '../../modules/core/mcp/toolError.js';
+import { urnRefusalResult } from './toolRefusals.js';
 import { federationRefusalOf, isFederationRefusal } from '../../modules/fed/lib/federationRefusal.js';
 import { edgeTextFields, unstorableTextText } from '../../shared/lib/unstorableTextInput.js';
 import { refNamesNothing } from '../../shared/lib/entityRef/refNamesNothing.js';
@@ -260,6 +261,7 @@ import {
   explainWriteRefusal,
   filterReadableMemoryIds,
   getAccessibleMemoryIds,
+  readableSharedMemoryIds,
   getMemoryAccess,
   isWriteBeyondRead,
 } from '../../modules/core/mcp/access-control.js';
@@ -323,9 +325,10 @@ import {
   endSessionFirstWins,
   resolveStartSessionAppRef,
 } from '../../modules/platform/api/graphql/schema/resolvers.mutation.session.js';
-import { HADRON_SERVER_VERSION, MCP_SURFACE_CAPABILITIES, getDeploymentInfo } from './deploymentInfo.js';
+import { HADRON_SERVER_VERSION, MCP_SURFACE_CAPABILITIES, buildCommit, getDeploymentInfo, mayReadBuildCommit } from './deploymentInfo.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import { deleteEdgeInDoorTx, nodeDoorTxContext } from '../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
+import { normalizeFindNodesPaging } from '../../modules/core/lib/findNodesPaging.js';
+import { deleteEdgeInDoorTx, isShareMoveOut, nodeDoorTxContext, SHARE_MOVE_OUT_REFUSAL } from '../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
 import { lockInstallAuthoritiesFirst } from '../../modules/platform/api/graphql/schema/installMemory.js';
 import { validationTaskSetsForNodes } from '../../modules/core/api/graphql/schema/resolvers.validationTaskSet.js';
 import { locateTeamChatChannel } from '../../modules/platform/api/graphql/schema/resolvers.teamChat.js';
@@ -462,6 +465,9 @@ export {
   handleMcpDelete,
 } from './transportRegistry.js';
 export type { McpSessionReservation } from './transportRegistry.js';
+
+/** #7217: the largest offset hadron_find_nodes takes, GraphQL's Int maximum (cor:api:090:04, one rule on every transport). */
+const MAX_FIND_NODES_OFFSET = 2147483647;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -1305,11 +1311,7 @@ export function createMcpServerInstance(
     if (typeof protocol.connect !== 'function') throw new Error('#7097: the MCP SDK no longer exposes connect; the request line cannot see refused calls');
     const connectProtocol = protocol.connect.bind(protocol);
     protocol.connect = async (transport) => {
-      const send = transport.send.bind(transport);
-      transport.send = async (message, options) => {
-        try { noteJsonRpcSent(message); } catch { /* the line only: the answer goes out whatever happens here */ }
-        return send(message, options);
-      };
+      observeTransportSends(transport, noteJsonRpcSent);
       return connectProtocol(transport);
     };
     mcp.server.removeRequestHandler('tools/list');
@@ -1942,7 +1944,8 @@ export function createMcpServerInstance(
         orgIds: scopeRes?.kind === 'global' && scopeRes.orgScopeId ? [scopeRes.orgScopeId] : orgIds,
         viewerOrgIds: memberOrgIds,
         orgScopeId: scopeRes?.kind === 'global' ? scopeRes.orgScopeId : null,
-        // #470: the same leave-out as the GraphQL surface; this path's admin holds `null`, so the engine applies it.
+        // #470: the same leave-out as the GraphQL surface; with no scope the set above is the whole accessible list (an admin's
+        // too, since #6715 it is never `null`), so the engine applies it.
         leaveOutWhere: scopeRes?.memoryIds ? null : await unrelatedPublicWhere(db, auth),
         // Same bound as the GraphQL surface: an impersonated session reads only its one org.
         impersonationOrgId: auth.impersonation?.orgId ?? null,
@@ -2023,6 +2026,15 @@ export function createMcpServerInstance(
           }),
         );
       }
+      // #6352: the personal memories shared with a person acting as themselves, listed as the owner's own are: the
+      // row gate already decided each (App scope included), and the write gate gives the level a writer share earns.
+      const sharedIds = new Set(await readableSharedMemoryIds(db, auth));
+      await Promise.all(
+        [...sharedIds].map(async (id) => {
+          if (levels.has(id)) return;
+          levels.set(id, (await canWriteToMemory(db, auth, id)) ? 'READ_WRITE' : 'READ_ONLY');
+        }),
+      );
 
       // Surface the active scope so a narrow list isn't silently mistaken for
       // "no access" (#282; also the #187/#190 dual-namespace confusion) — an
@@ -2032,10 +2044,10 @@ export function createMcpServerInstance(
         const app = await db.app.findUnique({ where: { id: auth.appId }, select: { urn: true } });
         const who = app ? safeEmitEntityUrnV2('app', app.urn) : auth.appId;
         scope = auth.userId
-          ? `Scope: user · active App ${who} — this App's agent memories + org-readable memories + your personal memories scoped to this App.`
+          ? `Scope: user · active App ${who} — this App's agent memories + org-readable memories + your personal memories and those shared with you, scoped to this App.`
           : `Scope: App key · ${who} (App-scoped) — this App's accessible memories; a user-owned App key also reads its owner's personal memories and personal shares in this App or free-standing. Private and organization-owned memory access remains restricted.`;
       } else if (auth.userId) {
-        scope = `Scope: user · no active App — the union across your Apps + org-readable memories + all your personal memories. Select one with hadron_set_active_app to narrow the view.`;
+        scope = `Scope: user · no active App — the union across your Apps + org-readable memories + all your personal memories and those shared with you. Select one with hadron_set_active_app to narrow the view.`;
       } else {
         scope = `Scope: ${auth.clientId ?? 'authenticated caller'}.`;
       }
@@ -2091,7 +2103,7 @@ export function createMcpServerInstance(
         // Tag personal/private rows so it's clear *why* an otherwise-private
         // memory shows up (it's the caller's own); knowledge/app/group rows
         // keep the bare `(level)` form they've always had.
-        const cls = isPersonal ? `${m.class}, ` : '';
+        const cls = isPersonal ? `${m.class}, ${sharedIds.has(m.id) ? 'shared with you, ' : ''}` : '';
         const head = `- **${safeEmitEntityUrnV2('memory', m.urn)}** — ${m.name} (${cls}${level})`;
         // Free-form metadata bag (no server-side semantics). Surfaced
         // read-only on its own indented line, only when non-null so the
@@ -2322,13 +2334,15 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_server_info',
-    'Returns the identity of the hadron-server this MCP session is bound to: deployment URL, server version, the CAPABILITY tokens this build supports, and whether this connection was re-established. Useful when a caller has two MCP namespaces wired up and needs to know which one a tool call landed on (#190), and to check a feature is actually present BEFORE relying on it — a deployment behind the docs silently ignores arguments it does not know (#1006). Test for a capability token, not a version number; if the capabilities line is missing entirely the server predates this field and should not be trusted to bind workers. No arguments. Returns plain key:value lines — plus, for an authenticated caller whose active organization is unresolved (several memberships, none selected), a `Your memberships:` block listing the selectable organizations as `- <org URN> (<display name>)` per line: the happy-path discovery surface feeding hadron_set_active_org (#1372). Does NOT require an active App or any memory access.',
+    'Returns the identity of the hadron-server this MCP session is bound to: deployment URL, server version, the commit the server was built from (`commit:`, a full SHA, or `none` when the build recorded none; it identifies a build, never a feature), the CAPABILITY tokens this build supports, and whether this connection was re-established. Useful when a caller has two MCP namespaces wired up and needs to know which one a tool call landed on (#190), and to check a feature is actually present BEFORE relying on it — a deployment behind the docs silently ignores arguments it does not know (#1006). Test for a capability token, not a version number; if the capabilities line is missing entirely the server predates this field and should not be trusted to bind workers. No arguments. Returns plain key:value lines — plus, for an authenticated caller whose active organization is unresolved (several memberships, none selected), a `Your memberships:` block listing the selectable organizations as `- <org URN> (<display name>)` per line: the happy-path discovery surface feeding hadron_set_active_org (#1372). Does NOT require an active App or any memory access.',
     {},
     async () => {
       const dep = getDeploymentInfo();
       const lines = [
         `server: ${dep.baseUrl}`,
         `version: ${dep.version}`,
+        // #5961: the build commit, for an authenticated principal only, as GraphQL's ServerInfo.commit; `none` otherwise.
+        `commit: ${(mayReadBuildCommit(auth) ? buildCommit() : null) ?? 'none'}`,
         `capabilities: ${[
           ...MCP_SURFACE_CAPABILITIES,
           // #1925: the same function GET /capabilities answers from, so the two cannot disagree.
@@ -2995,9 +3009,9 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_find_nodes',
-    'Relevance-ranked full-text search across nodes. Keyword mode (default) runs Postgres full-text search: terms are STEMMED (so "running" matches "run"), results are RANKED by field-weighted relevance (name/alias > loc/tags > description/abstract > body/data), and BODY + abstract ARE indexed. Boolean operators are supported — `(banana OR apple) AND shake`, quoted phrases, and `-term` / `NOT term` — operator words are UPPERCASE-ONLY (lowercase and/or/not are plain terms, so natural phrases search literally), and malformed boolean syntax degrades to a literal phrase search instead of erroring. A query is at most 512 characters (longer is refused, never truncated) and at most 64 terms, nested 8 deep (beyond that it runs as a literal phrase); a query that only excludes terms (`-foo`, `a OR -b`) is refused, so put at least one required term in every OR branch (`foo -bar`). A plain multi-word query ANDs its terms; if that matches nothing, the search auto-relaxes to OR (any term) and flags [degraded:and_relaxed_to_or] — so a single off-corpus word doesn\'t dead-end the query. Pass `query: "*"` (or `""`) to list every node (survey mode) — useful as a first pass before adding to a memory. mode:vector / mode:hybrid run semantic search over the memory\'s vector index; mode:regex matches a POSIX regular expression against node text. To browse the tree structure, use `hadron_list_nodes` instead. Scope with `parentRel` (a subtree), `memoryUrn` (one memory), or `memoryUrns` (a set); pass `allMemories: true` to search every memory you can read that you have a tie to (public memories your organization neither owns nor subscribes to, and no App of yours reaches, stay out unless you name them with `memoryUrn` / `memoryUrns`) — the stemmed, ranked org-wide "does anyone know about X?" probe (this is the right tool for cross-memory concept/content questions; hadron_search matches literal substrings only). Each scored hit shows its score as a percentage of the top hit; when many hits sit in a narrow band the result carries a [weak_results] note, meaning the ranking found nothing clearly relevant — treat that as "the answer is probably not here" rather than reading the whole list. Use `minScore` to drop weak hits and `limit` to widen the default 10-hit page. Soft-deleted nodes are excluded. Each hit in the default view carries a `URL:` line — the node\'s portal link; copy it verbatim when citing a source to a human rather than building a link from the URN (`brief: true` omits it, as it omits the abstract).',
+    'Relevance-ranked full-text search across nodes. Keyword mode (default) runs Postgres full-text search: terms are STEMMED (so "running" matches "run"), results are RANKED by field-weighted relevance (name/alias > loc/tags > description/abstract > body/data), and BODY + abstract ARE indexed. Boolean operators are supported — `(banana OR apple) AND shake`, quoted phrases, and `-term` / `NOT term` — operator words are UPPERCASE-ONLY (lowercase and/or/not are plain terms, so natural phrases search literally), and malformed boolean syntax degrades to a literal phrase search instead of erroring. A query is at most 512 characters (longer is refused, never truncated) and at most 64 terms, nested 8 deep (beyond that it runs as a literal phrase); a query that only excludes terms (`-foo`, `a OR -b`) is refused, so put at least one required term in every OR branch (`foo -bar`). A plain multi-word query ANDs its terms; if that matches nothing, the search auto-relaxes to OR (any term) and flags [degraded:and_relaxed_to_or] — so a single off-corpus word doesn\'t dead-end the query. Pass `query: "*"` (or `""`) to list every node (survey mode) — useful as a first pass before adding to a memory. mode:vector / mode:hybrid run semantic search over the memory\'s vector index; mode:regex matches a POSIX regular expression against node text. To browse the tree structure, use `hadron_list_nodes` instead. Scope with `parentRel` (a subtree), `memoryUrn` (one memory), or `memoryUrns` (a set); pass `allMemories: true` to search every memory you can read that you have a tie to (public memories your organization neither owns nor subscribes to, and no App of yours reaches, stay out unless you name them with `memoryUrn` / `memoryUrns`) — the stemmed, ranked org-wide "does anyone know about X?" probe (this is the right tool for cross-memory concept/content questions; hadron_search matches literal substrings only). Each scored hit shows its score as a percentage of the top hit; when many hits sit in a narrow band the result carries a [weak_results] note, meaning the ranking found nothing clearly relevant — treat that as "the answer is probably not here" rather than reading the whole list. Use `minScore` to drop weak hits and `limit` to widen the default 10-hit page. Every page says whether more results follow (#7217, cor:api:120:04): a `[has_more]` note means more results follow and names the `offset` to send for the next page; a `[has_more_unknown]` note means this search does not say (vector, hybrid, any `minScore`, passages), with the next `offset` if you want to look; no paging note means this is the last page. Pass `offset` (default 0) to read a later page. Soft-deleted nodes are excluded. Each hit in the default view carries a `URL:` line — the node\'s portal link; copy it verbatim when citing a source to a human rather than building a link from the URN (`brief: true` omits it, as it omits the abstract).',
     SHAPE_HADRON_FIND_NODES,
-    async ({ query, mode, parentRel, memoryUrn, memoryUrns, allMemories, isRunnable, hasOpenThreads, role, objectType, nodeType, nodeTypes, nodeKind, childrenOf, locs, brief, limit, minScore, expand, granularity, where, scope }) => {
+    async ({ query, mode, parentRel, memoryUrn, memoryUrns, allMemories, isRunnable, hasOpenThreads, role, objectType, nodeType, nodeTypes, nodeKind, childrenOf, locs, brief, limit, offset, minScore, expand, granularity, where, scope }) => {
       // #3113 — the shape of `nodeTypes` is judged first, before any scope work or
       // early return below, with the one validator the resolver also runs.
       try {
@@ -3225,6 +3239,37 @@ export function createMcpServerInstance(
       // list — starts with the disclosure (Codex + Copilot on PR #1161).
       const scopePrefix = scopeRes ? `${scopeNoteLine(scopeRes)}\n\n` : '';
 
+      // #7217 (cor:api:090:04): one paging rule on every transport. The page is normalized here with the resolver's own
+      // normalizer, so the next offset a note names is the offset sent plus the page size actually used after the
+      // clamp (#497: 10 for a query, 20 for survey mode), never plus the hits shown: hydration can show fewer.
+      // #7217: GraphQL's Int type bounds offset at 2147483647; past the database's bigint an OFFSET is an
+      // internal error, so MCP holds the same bound and refuses a larger one loudly. The shape says it too; this line
+      // also covers callers that bypass the schema.
+      if (typeof offset === 'number' && offset > MAX_FIND_NODES_OFFSET) {
+        return refusalResult(`offset must be at most ${MAX_FIND_NODES_OFFSET} (the GraphQL Int bound, one paging rule on every transport).`);
+      }
+      const paging = normalizeFindNodesPaging(limit ?? (isSurvey ? 20 : 10), offset);
+      const nextOffset = paging.offset + paging.limit;
+      // #7217: never name an offset the bound above refuses; past it, say so instead.
+      const nextStep = (purpose: string): string =>
+        nextOffset <= MAX_FIND_NODES_OFFSET
+          ? `send offset: ${nextOffset} ${purpose}.`
+          : `the next page starts past the largest offset this tool takes (${MAX_FIND_NODES_OFFSET}); narrow the search to reach it.`;
+      /**
+       * #7217 (cor:api:120:04): the paging note a page from the search ends with. true: more results follow. false: none,
+       * so no note. null (vector, hybrid, any minScore, passages): the search does not say, which must never read like
+       * false (cor:api:120:04 records null as "this read does not say", never "no more"; the null stays under #2212).
+       */
+      const pagingNote = (hasMore: boolean | null | undefined): string | null =>
+        hasMore === false
+          ? null
+          : hasMore === true
+            ? `Note: more results follow this page; ${nextStep('for the next page')} [has_more]`
+            : `Note: this search does not say whether more results follow; ${nextStep('to look at the next page')} [has_more_unknown]`;
+      const withPagingNote = (text: string, hasMore: boolean | null | undefined): string => {
+        const line = pagingNote(hasMore);
+        return line ? `${text}\n\n${line}` : text;
+      };
       let result: Awaited<ReturnType<typeof resolvers.Query.findNodes>>;
       try {
         result = await resolvers.Query.findNodes(
@@ -3258,7 +3303,8 @@ export function createMcpServerInstance(
             // search shouldn't pay 20 full abstracts of context per call. Survey
             // mode ("*"/"") is a deliberate full listing, so it gets a wider page (20). The
             // minScore floor never applies to survey (those hits are unscored).
-            limit: limit ?? (isSurvey ? 20 : 10),
+            limit: paging.limit,
+            offset: paging.offset, // #7217: the same normalized page the next offset is counted from
             minScore: isSurvey ? undefined : minScore,
           },
           ctx,
@@ -3281,7 +3327,12 @@ export function createMcpServerInstance(
       // name is shown, matching the pre-delegation output.
       if (granularity === 'chunk') {
         const passages = result.passages ?? [];
-        if (passages.length === 0) return textResult(`${scopePrefix}Found 0 passage(s).`);
+        // #7217: a passage search that ended for a stated reason (no_vector_index, stopped_early,
+        // embedding_unavailable) ran no page to continue from, so it keeps its output with no paging note (issue item 4).
+        if (passages.length === 0) {
+          const empty = `${scopePrefix}Found 0 passage(s).`;
+          return textResult(result.reason ? empty : withPagingNote(empty, result.hasMore));
+        }
         const parentIds = [...new Set(passages.map((p) => p.parentNodeId))];
         const parentNodes = await db.node.findMany({
           where: { id: { in: parentIds } },
@@ -3308,7 +3359,7 @@ export function createMcpServerInstance(
             : [];
           lines.push([header, ...label, ...bodyLines].join('\n'));
         }
-        return textResult(`${scopePrefix}Found ${lines.length} passage(s):\n\n${lines.join('\n')}`);
+        return textResult(withPagingNote(`${scopePrefix}Found ${lines.length} passage(s):\n\n${lines.join('\n')}`, result.hasMore));
       }
 
       // ── Diagnostic states → text notes (FR-021) ────────────────────────────
@@ -3503,7 +3554,8 @@ export function createMcpServerInstance(
         // Preserve the byte-identical "no match" output for the lexical path —
         // when hybrid degraded to keyword AND found nothing, prepend the note.
         const baseMsg = `No nodes found matching "${safeQuery}".`;
-        return textResult(note ? `${note}\n\n${baseMsg}` : baseMsg);
+        // #7217: a page from the search can be empty with more behind it (rows changed between reads, or past the end).
+        return textResult(withPagingNote(note ? `${note}\n\n${baseMsg}` : baseMsg, result.hasMore));
       }
 
       // #497 — "weak results" heuristic. When several scored hits all sit in a
@@ -3529,7 +3581,7 @@ export function createMcpServerInstance(
 
       const body = `Found ${lines.length} node(s):\n\n${lines.join('\n')}`;
       const notes = [note, weakNote].filter(Boolean).join('\n\n');
-      return textResult(notes ? `${notes}\n\n${body}` : body);
+      return textResult(withPagingNote(notes ? `${notes}\n\n${body}` : body, result.hasMore));
     },
   );
 
@@ -5206,6 +5258,7 @@ export function createMcpServerInstance(
             loc: e.loc ?? null,
             description: e.description ?? null,
             isRunnable: e.isRunnable ?? null,
+            type: e.type ?? null,
           })),
           memoryId,
           auth,
@@ -5857,6 +5910,7 @@ export function createMcpServerInstance(
             loc: e.loc ?? null,
             description: e.description ?? null,
             isRunnable: e.isRunnable ?? null,
+            type: e.type ?? null,
           })),
           existing.memoryId,
           auth,
@@ -5884,6 +5938,7 @@ export function createMcpServerInstance(
             loc: e.loc ?? null,
             description: e.description ?? null,
             isRunnable: e.isRunnable ?? null,
+            type: e.type ?? null,
           })),
           existing.memoryId,
           auth,
@@ -6732,9 +6787,9 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_update_nodes',
-    "Apply ONE shared classification change to an explicit list of nodes in one call: set nodeType, REPLACE the tag set, set or clear objectType, set or clear seq (at least one), with one shared `reason` recorded as every changed node's revision label. Content, name, role and every other field are NOT accepted (an argument this tool does not declare is refused, never ignored): use hadron_update_node for those. At most 50 nodes; an empty list or the same reference twice is refused before anything is read. Every gate of hadron_update_node applies to each node; a node a gate refuses is reported SKIPPED with that gate's code and never fails the batch, and a node that is missing, deleted or not visible to you is UNAVAILABLE (one answer, no reason). NOT all-or-nothing: each node is its own transaction, so earlier nodes stay written if a later one is skipped, and the result says so, one line per node in request order. Run with dryRun:true first to see every outcome without writing anything. No authoredWith claim is taken: a node whose role rule names an author task is SKIPPED, and a changed node no rule governs has its authorship stamp cleared to unknown (a seq-only change keeps it: seq is ordering, not authored content). A server fault on one node fails the call with an error instead of being reported as SKIPPED.",
+    "Apply ONE shared classification change to an explicit list of nodes in one call: set nodeType, REPLACE the tag set, set or clear objectType, set or clear seq (at least one), with one shared `reason` recorded as every changed node's revision label. Content, name, role and every other field are NOT accepted (an argument this tool does not declare is refused, never ignored): use hadron_update_node for those. At most 50 nodes; an empty list or the same reference twice is refused before anything is read. Every gate of hadron_update_node applies to each node; a node a gate refuses is reported SKIPPED with that gate's code and never fails the batch, and a node that is missing, deleted or not visible to you is UNAVAILABLE (one answer, no reason). NOT all-or-nothing: each node is its own transaction, so earlier nodes stay written if a later one is skipped, and the result says so, one line per node in request order. Run with dryRun:true first to see every outcome without writing anything. Takes ONE authoredWith claim for the whole batch (the task you followed, or \"none\" with a reason), judged once before any node is read: a claim naming a task you do not list refuses the whole call, and so does a call with no claim where the deployment refuses unclaimed writes. A node whose role rule names an author task passes only when it names the claimed task, otherwise it is SKIPPED; a changed node no rule governs has its authorship stamp cleared to unknown (a seq-only change keeps it: seq is ordering, not authored content). A server fault on one node fails the call with an error instead of being reported as SKIPPED; the nodes handled before the fault stay written and the error does not list them, so run with dryRun:true first.",
     SHAPE_HADRON_UPDATE_NODES,
-    async ({ urns, nodeType, tags, objectType, seq, reason, dryRun }) => {
+    async ({ urns, nodeType, tags, objectType, seq, reason, dryRun, authoredWith }) => {
       const ctx: Context = {
         db,
         readsAuthorTask: mcpReadsTask(auth),
@@ -6750,7 +6805,7 @@ export function createMcpServerInstance(
       try {
         const result = await resolvers.Mutation.updateNodes(
           {},
-          { input: { nodes: urns, patch: { nodeType, tags, objectType, seq }, reason, dryRun: dryRun ?? false } } as never,
+          { input: { nodes: urns, patch: { nodeType, tags, objectType, seq }, reason, dryRun: dryRun ?? false, authoredWith } } as never,
           ctx,
         ) as { dryRun: boolean; results: Array<{ ref: string; status: string; reason?: string; revision?: number }> };
         const count = (status: string) => result.results.filter((r) => r.status === status).length;
@@ -7146,6 +7201,11 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       }
       if (toMemory.id !== fromMemory.id && !(await canWriteToMemory(db, auth, toMemory.id, EXPLICIT_REF))) {
         return refusalResult(`Write access denied for target memory.${await explainWriteRefusal(db, auth, toMemory.id)}`);
+      }
+      // #6352: a share admits writing the owner's personal memory in place; moving its content into another memory over
+      // MCP is not yet open to a grantee (as before MCP honoured shares).
+      if (toMemory.id !== fromMemory.id && await isShareMoveOut(db, auth.userId, fromMemory.id)) {
+        return refusalResult(`${SHARE_MOVE_OUT_REFUSAL}.`);
       }
 
       const isSameSlot = toLoc === fromLoc && toMemory.id === fromMemory.id;

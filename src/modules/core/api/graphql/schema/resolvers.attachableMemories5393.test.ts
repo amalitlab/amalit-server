@@ -188,8 +188,8 @@ describe('#5393 pin 3: class filter (no system, no app — R3)', () => {
     const classes = new Set(offered.items.map((x) => x.class));
     expect(classes.has('system')).toBe(false);
     expect(classes.has('app')).toBe(false);
-    // the admin reads them: attach accepts the app-class one today (the mutation's own R3 tightening is out of scope)
-    expect(await attach(asUser(admin, { roles: ['ADMIN'] }), m.viaOtherAppOnly.id, orgApp.id)).toBe(true);
+    // the admin reads them, and the mutation refuses the app-class one too (#6562, R3)
+    expect(await attach(asUser(admin, { roles: ['ADMIN'] }), m.viaOtherAppOnly.id, orgApp.id)).toBe(false);
     expect(offered.items.some((x) => x.id === m.knowledge.id)).toBe(true);
   });
 });
