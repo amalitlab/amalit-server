@@ -4,11 +4,11 @@
  * (CONFLICT, Proposed: no spec names the code). The second discloses nothing about the node holding the id.
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbOrgAndGraph, createDbNode } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb, createDbOrgAndGraph, createDbNode } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { createTestableMcpServer } from '../mcp/server.js';
 
 const M = resolvers.Mutation as any;
 let userId: string;
