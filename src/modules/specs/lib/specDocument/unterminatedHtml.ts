@@ -2069,15 +2069,16 @@ const SHAPE_BLOCK_TEXT_LINE = /^[\p{L}\p{N}][^`~<]*$/u;
  * level. Deliberately narrow: #6427's backward walk judges every other text as before (a paragraph, a quote, an indented or fenced line keeps
  * the old answer, since a reader may hold a list item there). Returns the block's type, or 0.
  *
- * #6940 — what is intentionally NOT handled here keeps `main`'s earlier handling (this shape does not look at the anchor, so the comment does
- * not say those bodies keep it): a block line that is `<p>`, a quote (`> x`), emphasis (`*em*`) or an entity (`&amp;`), since marker and text
- * lines hold letters and digits only (no backtick, tilde or `<`); an opener indented four or more spaces (an indented code block); a block
- * after a list item or a quote; and a fence with an info string BEFORE the block, because only a bare fence counts as a completed block (the
- * old walk then decides, and three readers lose the anchor after it today: a known limit, pinned in htmlBlockShapes6585.test.ts). Inside the
- * shape: several blank lines, a tab or an info string on the LAST fence, and CRLF line ends. Two guards have their own pins: no blank line
- * before the fence (`k >= i`: the fence is then inside the block) and a type 7 indent of at most three spaces.
+ * #6940 — what the shape answers 0 for, so that #6427's walk decides as it did on `main` (the shape does not look at the anchor, so nothing
+ * here says those bodies keep it): a block line whose text after the marker does not start with a letter or digit (`- *a*`, `> x`, `- <b>`)
+ * or holds a backtick, a tilde or `<`; an opener indented four or more spaces (an indented code block); a block after a list item or a
+ * quote; a second item after a blank; a blank-free run (the fence is then inside the block: `k >= i`); and a completed block before the
+ * HTML block that is not a bare fence, such as a fence with an info string or a tab-indented one (a known limit: three readers lose the anchor
+ * there, hadron-server#7376). What it DOES take, since only the marker and text lines' first character is constrained: `<p>` (type 6), an
+ * entity such as `&amp;` in a block line, several blank lines, CRLF line ends. The fence line itself is never read, so an info string or a tab
+ * on it changes nothing here. htmlBlockShapes6585.test.ts pins the answer row by row.
  */
-function htmlBlockBeforeFence(lines: string[], i: number): 0 | 6 | 7 {
+export function htmlBlockBeforeFence(lines: string[], i: number): 0 | 6 | 7 {
   const at = (k: number): string => lines[k]!.replace(/\r$/, '');
   let k = 0;
   for (; k < i; k += 1) {
@@ -2098,7 +2099,7 @@ function htmlBlockBeforeFence(lines: string[], i: number): 0 | 6 | 7 {
   for (k += 1; k < i && at(k).trim() !== ''; k += 1) {
     if (!SHAPE_BLOCK_MARKER_LINE.test(at(k)) && !SHAPE_BLOCK_TEXT_LINE.test(at(k))) return 0;
   }
-  if (k >= i) return 0; // no blank: the fence is inside the block (#6024's pin for a heading line, #6940's for plain lines after a closed fence)
+  if (k >= i) return 0; // no blank: the fence is inside the block (#6024's pin for a heading line, #6940's rows for plain lines after a closed fence)
   for (; k < i; k += 1) if (at(k).trim() !== '') return 0;
   return type;
 }

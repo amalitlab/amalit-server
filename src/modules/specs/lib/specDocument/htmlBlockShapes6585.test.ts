@@ -4,7 +4,7 @@ import MarkdownIt from 'markdown-it';
 import { marked } from 'marked';
 import { parseHTML } from 'linkedom';
 import { describe, expect, it } from 'vitest';
-import { neutraliseBodyEnd } from './unterminatedHtml.js';
+import { htmlBlockBeforeFence, neutraliseBodyEnd } from './unterminatedHtml.js';
 
 const parser = new commonmark.Parser();
 const html = new commonmark.HtmlRenderer();
@@ -53,47 +53,47 @@ describe('#6585 three HTML-block shapes', () => {
   });
 });
 
-// #6940: shapes next to the recognised one. Each row records what the three readers do with the raw body (`lost`), what they do after
-// neutraliseBodyEnd (`lostAfter`), and whether the body is rewritten. A row with a non-empty `lostAfter` is a KNOWN LIMIT: the anchor is lost
-// today, the row pins today's output, and the fix is its own issue (cor:spc:030:02 (b) says the server escapes or closes only to keep the
-// anchor, so a lost anchor is a finding, never a correct result).
+// #6940: shapes next to the recognised one. Each row gives the body; the readers that lose the anchor on the raw body (`lost`); what
+// htmlBlockBeforeFence answers for the last line, the fence (0: not the shape, so #6427's walk decides; 6 or 7: the shape, with the block's
+// type; the rows pin the shape's own answer, so a widened indent or a dropped guard is red on the row, not only on a rewritten output); the
+// readers that still lose it after neutraliseBodyEnd (`lostAfter`); and the exact output, null when the body is returned unchanged.
+// A row with a non-empty `lostAfter` is a KNOWN LIMIT: the anchor is lost today, the row pins today's output, and the fix is its own issue
+// (cor:spc:030:02 (b): the server escapes or closes only to keep the anchor, so a lost anchor is a finding, never a correct result).
+// `</x>` and `<x>` open a type 7 block, `</div>` and `<p>` a type 6 one; `</textarea>` is type 7 too, and marked reads it as text.
 describe('#6940 shapes next to the #6585 shape', () => {
   const textarea = ['commonmark', 'markdownIt'];
-  it.each<[string, string, string[], string[], boolean]>([
-    // [name, body, lost raw, lost after, rewritten]
-    ['opener after a list item', '- item\n</x>\n- a\n\n  ~~~', [], [], false],
-    ['opener after a quote', '> q\n</x>\n- a\n\n  ~~~', [], [], false],
-    ['second item after a blank', '</x>\n- a\n\n- b\n\n  ~~~', [], [], false],
-    ['second item after a blank, type 7', '</textarea>\n- a\n\n- b\n\n  ~~~', [], [], false],
-    ['several blank lines', '</x>\n- a\n\n\n\n  ~~~', all, [], true],
-    ['several blank lines, type 7', '</textarea>\n- a\n\n\n\n  ~~~', textarea, [], true],
-    ['tab-indented last fence', '</x>\n- a\n\n\t~~~', [], [], false],
-    ['info string on the last fence', '</x>\n- a\n\n  ~~~js', all, [], true],
-    ['info string on a backtick last fence, type 7', '</textarea>\n- a\n\n  ```js', textarea, [], true],
-    ['CRLF line ends', '</x>\r\n- a\r\n\r\n  ~~~', all, [], true],
-    ['CRLF line ends after a closed fence, type 7', '```\r\ncode\r\n```\r\n</textarea>\r\n- a\r\n\r\n  ~~~', textarea, [], true],
-    ['closed fence closed by a tab-indented closer', '```\ncode\n\t```\n</x>\n- a\n\n  ~~~', all, [], true],
-    // The `k >= i` guard: no blank line before the fence puts the fence inside the block. Without the guard a closed fence before a
-    // type 7 opener gets a closer appended; #6024's heading pin fails earlier, on the `#` line, and never reached it.
-    ['no blank before the fence, after a closed fence', '```\ncode\n```\n</textarea>\n- a\n   ```', [], [], false],
-    ['no blank before the fence, after a closed fence, type 6', '```\ncode\n```\n</x>\n- a\n   ```', [], [], false],
-    // The type 7 indent: four spaces is an indented code block, three is still a block opener.
-    ['type 7 opener indented four spaces', '    </x>\n- a\n\n  ~~~', [], [], false],
-    ['type 7 opener indented four spaces, a plain tag', '    <x>\n- a\n\n  ~~~', [], [], false],
-    ['type 7 opener indented three spaces', '   </x>\n- a\n\n  ~~~', all, [], true],
-    // Intentionally unhandled by the shape (the doc comment on htmlBlockBeforeFence): main's earlier handling decides.
-    ['a <p> opener', '<p>\n- a\n\n  ~~~', all, [], true],
-    ['emphasis in a block line', '</x>\n- *a*\n\n  ~~~', all, [], true],
-    ['a quote line in the block', '</x>\n> x\n\n  ~~~', all, [], true],
-    ['an entity in a block line', '</x>\n- a &amp; b\n\n  ~~~', all, [], true],
-    // KNOWN LIMITS: the anchor is still lost after neutraliseBodyEnd. Pinned as today's output, not as correct behaviour.
-    ['KNOWN LIMIT: closed fence with an info string before the block', '```js\ncode\n```\n</x>\n- a\n\n  ~~~', all, all, false],
-    ['KNOWN LIMIT: closed fence with an info string before a type 7 block', '```js\ncode\n```\n</textarea>\n- a\n\n  ~~~', textarea, textarea, false],
-    ['KNOWN LIMIT: tab-indented opening fence before the block', '\t```\ncode\n```\n</x>\n- a\n\n  ~~~', all, all, false],
-  ])('%s', (_name, body, lost, lostAfter, rewritten) => {
+  it.each<[string, string, string[], 0 | 6 | 7, string[], string | null]>([
+    // [name, body, lost on the raw body, shape answer, lost after, output]
+    ['opener after a list item', '- item\n</x>\n- a\n\n  ~~~', [], 0, [], null],
+    ['opener after a quote', '> q\n</x>\n- a\n\n  ~~~', [], 0, [], null],
+    ['a second item after a blank', '</x>\n- a\n\n- b\n\n  ~~~', [], 0, [], null],
+    ['a second item after a blank, type 7 opener', '</textarea>\n- a\n\n- b\n\n  ~~~', [], 0, [], null],
+    ['several blank lines', '</x>\n- a\n\n\n\n  ~~~', all, 7, [], '</x>\n- a\n\n\n\n  ~~~\n~~~x\n~~~'],
+    ['several blank lines, textarea', '</textarea>\n- a\n\n\n\n  ~~~', textarea, 7, [], '</textarea>\n- a\n\n\n\n  ~~~\n~~~x\n~~~'],
+    ['a tab-indented last fence', '</x>\n- a\n\n\t~~~', [], 7, [], null],
+    ['an info string on the last fence', '</x>\n- a\n\n  ~~~js', all, 7, [], '</x>\n- a\n\n  ~~~js\n~~~x\n~~~'],
+    ['an info string on a backtick last fence, textarea', '</textarea>\n- a\n\n  ```js', textarea, 7, [], '</textarea>\n- a\n\n  ```js\n```x\n```'],
+    ['CRLF line ends', '</x>\r\n- a\r\n\r\n  ~~~', all, 7, [], '</x>\r\n- a\r\n\r\n  ~~~\n~~~x\n~~~'],
+    ['CRLF line ends after a closed fence, textarea', '```\r\ncode\r\n```\r\n</textarea>\r\n- a\r\n\r\n  ~~~', textarea, 7, [], '```\r\ncode\r\n```\r\n</textarea>\r\n- a\r\n\r\n  ~~~\n~~~x\n~~~'],
+    ['a closed fence closed by a tab-indented closer', '```\ncode\n\t```\n</x>\n- a\n\n  ~~~', all, 0, [], '```\ncode\n\t```\n</x>\n- a\n\n  ~~~\n```'],
+    ['no blank before the fence, after a closed fence, textarea', '```\ncode\n```\n</textarea>\n- a\n   ```', [], 0, [], null],
+    ['no blank before the fence, after a closed fence', '```\ncode\n```\n</x>\n- a\n   ```', [], 0, [], null],
+    ['a type 7 opener indented four spaces', '    </x>\n- a\n\n  ~~~', [], 0, [], null],
+    ['a type 7 opener indented four spaces, a plain tag', '    <x>\n- a\n\n  ~~~', [], 0, [], null],
+    ['a type 7 opener indented three spaces', '   </x>\n- a\n\n  ~~~', all, 7, [], '   </x>\n- a\n\n  ~~~\n~~~x\n~~~'],
+    ['a type 6 opener (<p>)', '<p>\n- a\n\n  ~~~', all, 6, [], '<p>\n- a\n\n  ~~~\n~~~'],
+    ['an entity in a block line', '</x>\n- a &amp; b\n\n  ~~~', all, 7, [], '</x>\n- a &amp; b\n\n  ~~~\n~~~x\n~~~'],
+    ['emphasis starts a block line', '</x>\n- *a*\n\n  ~~~', all, 0, [], '</x>\n- *a*\n\n  ~~~\n~~~x\n~~~'],
+    ['a quote line in the block', '</x>\n> x\n\n  ~~~', all, 0, [], '</x>\n> x\n\n  ~~~\n~~~'],
+    ['KNOWN LIMIT (#7376): a closed fence with an info string before the block', '```js\ncode\n```\n</x>\n- a\n\n  ~~~', all, 0, all, null],
+    ['KNOWN LIMIT (#7376): the same before a textarea block', '```js\ncode\n```\n</textarea>\n- a\n\n  ~~~', textarea, 0, textarea, null],
+    ['KNOWN LIMIT (#7376): a tab-indented opening fence before the block', '\t```\ncode\n```\n</x>\n- a\n\n  ~~~', all, 0, all, null],
+  ])('%s', (_name, body, lost, shape, lostAfter, output) => {
     expect(losers(body)).toEqual(lost);
+    const lines = body.split('\n');
+    expect(htmlBlockBeforeFence(lines, lines.length - 1)).toBe(shape);
     const out = neutraliseBodyEnd(body);
+    expect(out).toBe(output ?? body);
     expect(losers(out)).toEqual(lostAfter);
-    expect(out !== body).toBe(rewritten);
   });
 });
