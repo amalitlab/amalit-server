@@ -79,6 +79,7 @@ describe('where the two slots are asked', () => {
     expect(readers).toEqual([CALLS]);
     expect(importers.sort()).toEqual([
       SELF,
+      'composition/test/platformTaskRefsSlot7497.test.ts',
       'modules/platform/api/graphql/schema/resolvers.instruction.ts',
       'modules/platform/api/graphql/schema/resolvers.mutation.app.ts',
       'modules/platform/api/graphql/schema/resolvers.questions.ts',
