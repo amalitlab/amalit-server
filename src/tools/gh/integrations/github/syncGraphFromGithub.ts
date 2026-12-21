@@ -1,4 +1,4 @@
-import { readRenamedEnv } from '../../../../shared/lib/renamedEnv.js';
+import { decryptToken } from '../../../../shared/lib/tokenCrypto.js';
 import { confinedCheckoutPath, checkoutPathExists, ensureCheckoutDirectory } from '../localFs/confinedCheckoutPath.js';
 import type { SyncNotAttemptedReason } from './syncNotAttempted.js';
 import { acquireSyncRunLock } from './syncRunLock.js';
@@ -15,7 +15,6 @@ import { BOOT_PROMPT_NODE_TYPE, NOT_COMPILED_BOOT_PROMPT_WHERE, RETIRED_COMPILED
 import { currentActor } from '../../../../shared/lib/requestActor.js';
 import { assertIncludesWritable, prospectiveNodeId, includeRefusalCode, storedIncludeTags, syncDerivedIncludesEdges } from '../../../../modules/core/lib/includes/writeIncludes.js';
 import { runAsSystem } from '../../../../shared/lib/requestActor.js';
-import { createDecipheriv } from 'crypto';
 import { COMMENT_NODE_TYPE } from '../../../../modules/core/lib/comments/index.js';
 import { isQuestionFamilyRole } from '../../../../modules/platform/lib/questions/index.js';
 import { hardDeleteThreadsOfTargets } from '../../../../modules/core/lib/comments/lifecycle.js';
@@ -71,19 +70,6 @@ import {
   ensureCurrentNodeRevisionInTransaction,
   revisionStateHashRefreshMarker,
 } from '../../../../modules/core/lib/nodeRevisionSnapshot.js';
-
-function decryptToken(ciphertext: string): string {
-  const key = readRenamedEnv('ENCRYPTION_KEY');
-  if (!key) throw new Error('AMALIT_ENCRYPTION_KEY env var is required');
-  const keyBuf = Buffer.from(key, 'hex');
-  const buf = Buffer.from(ciphertext, 'base64');
-  const iv = buf.subarray(0, 12);
-  const tag = buf.subarray(12, 28);
-  const data = buf.subarray(28);
-  const decipher = createDecipheriv('aes-256-gcm', keyBuf, iv);
-  decipher.setAuthTag(tag);
-  return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
-}
 
 // spec 047: `organization` is nullable (a user-owned memory has no org). Git
 // sync is org-scoped, so the sync fn returns early when it's null.
