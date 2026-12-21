@@ -360,6 +360,14 @@ describe('keep-organizations: the guards', () => {
     expect(await column('SELECT id AS v FROM node_content_validation_reports')).toEqual(['rep-key-client']);
     expect(await column('SELECT id AS v FROM served_prompts')).toEqual(['sp-n-k-client']);
   });
+  it('drops every open confirmation, also of a person who stays, and keeps the mention keys of a message that stays', async () => {
+    await sql(url, `INSERT INTO act_confirmation_requests (id, act, requester_id, terms, expires_at) VALUES ('acr', 'ACCOUNT_DELETE', 'cara', '{}', now() + interval '1 hour');
+      INSERT INTO channels (id, memory_id, loc, name, chat_root_node_id) VALUES ('c1', 'k-client', 'c1', 'C', 'n-k-client'), ('c2', 'k-gone', 'c2', 'C', 'n-k-gone');
+      INSERT INTO chat_message_mention_keys (channel_id, key, seq, node_id) VALUES ('c1', 't:w', 1, 'n-k-client'), ('c1', 't:w', 2, 'n-k-gone'), ('c2', 't:w', 1, 'n-k-gone')`);
+    await cutDown();
+    expect(await column('SELECT id AS v FROM act_confirmation_requests')).toEqual([]);
+    expect(await column(`SELECT channel_id || ' ' || node_id AS v FROM chat_message_mention_keys`)).toEqual(['c1 n-k-client']);
+  });
   it('drops a snapshot grant to a webhook, because every webhook goes', async () => {
     await sql(url, `INSERT INTO app_automation_team_snapshot_grants (id, app_id, trigger_kind, trigger_id, granted_by) VALUES ('g-sch', 'a-client', 'SCHEDULE', 'sch', 'cara'), ('g-hook', 'a-client', 'WEBHOOK', 'wh', 'cara')`);
     await cutDown();
