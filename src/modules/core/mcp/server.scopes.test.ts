@@ -13,7 +13,7 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
-import { registerScopeTools } from '../../../composition/mcp/scopeTools.js';
+import { registerScopeTools } from './scopeTools.js';
 
 let org: { id: string; urn: string };
 let admin: { id: string };
@@ -78,6 +78,20 @@ describe('scope tools', () => {
     expect(explained).toContain(`1. hrn:mem:${mem1.urn}`);
     expect(explained).toContain('(1 memory dropped — not readable by you)');
     expect(explained).not.toContain(personal.urn);
+  });
+
+  // #7499: the App's and the Agent's URN come through the owner kinds platform registers, no longer by a read of their tables.
+  it('names each owner by kind and URN: an App, an Agent, an organization, and two scopes of one owner', async () => {
+    const asAdmin = server(admin.id);
+    const agent = await db.agent.findFirstOrThrow({ where: { organizationId: org.id } });
+    for (const [name, owner] of [['by-app', {}], ['by-app-2', {}], ['by-agent', { agentRef: agent.id }], ['by-org', { organizationRef: org.id }]] as const) {
+      const created = await asAdmin.callToolText('hadron_create_scope', { name, memoryUrns: [mem1.id], ...owner });
+      const label = name === 'by-agent' ? `agent-owned by hrn:agent:${agent.urn}` : name === 'by-org' ? `organization-owned by hrn:org:${org.urn}` : `app-owned by hrn:app:${app.urn}`;
+      expect(created).toContain(`**${name}** — ${label} · id `);
+    }
+    const page = await asAdmin.callToolText('hadron_list_scopes', {});
+    expect(page.match(/app-owned by hrn:app:\S+/g)).toEqual([`app-owned by hrn:app:${app.urn}`, `app-owned by hrn:app:${app.urn}`]);
+    expect(page).toContain(`**by-org** — organization-owned by hrn:org:${org.urn} · id `);
   });
 
   it('returns success with only scope identity if rendering a committed create fails', async () => {

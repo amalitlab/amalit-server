@@ -14,7 +14,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { requestActorStorage } from '../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 import { wakeStampsFor } from '../../lib/tickers/postStamp.js';
-import { SHAPE_HADRON_SET_ASSET_PUBLIC_LINK } from '../../../../composition/mcp/assetTools.js';
+import { SHAPE_HADRON_SET_ASSET_PUBLIC_LINK } from '../../../core/mcp/assetTools.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;

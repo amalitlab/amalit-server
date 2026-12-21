@@ -13,7 +13,7 @@ import { attestedAuthoring, judgeAuthoring } from '../../core/lib/authoringAttes
 import type { Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { canReadMemory, EXPLICIT_REF } from '../../core/mcp/access-control.js';
-import { mcpReadsTask } from './taskReadGate.js';
+import { mcpReadsTask } from '../../core/mcp/taskReadGate.js';
 
 let n = 900;
 const mem = (urn: string, d: Record<string, unknown>) => db.memory.create({ data: { id: generateId(), urn, name: urn, ...d } as never });

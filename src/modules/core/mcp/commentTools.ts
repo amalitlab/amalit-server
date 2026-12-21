@@ -25,29 +25,29 @@
  */
 import { z } from 'zod';
 import { GraphQLError } from 'graphql';
-import { publicErrorExtensions } from '../../shared/lib/errorDiagnostics.js';
-import type { AmalitMcpServer as McpServer } from '../../shared/mcp/amalitMcpServer.js';
-import { mcpDelegatedPrincipal } from '../../modules/auth/mcp/requestSession.js';
-import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import { commentFieldResolvers, type CommentView } from '../../modules/core/api/graphql/schema/resolvers.comments.js';
-import { userUrn } from '../../modules/auth/lib/userHandle.js';
-import { UrnNotQualifiedError } from '../../shared/lib/urn.js';
-import { AmbiguousLegacyUrnError } from '../../shared/lib/entityRef/errors.js';
-import type { AuthContext } from '../../modules/auth/middleware/auth.js';
-import type { PrismaClient } from '../../generated/prisma/index.js';
-import { isTrustedRefusal } from '../../modules/core/api/graphql/formatError.js';
-import { refusalText } from '../../shared/lib/refEcho.js';
+import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
+import type { AmalitMcpServer as McpServer } from '../../../shared/mcp/amalitMcpServer.js';
+import { mcpDelegatedPrincipal } from '../../auth/mcp/requestSession.js';
+import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
+import { commentFieldResolvers, commentMutations, commentQueries, type CommentView } from '../api/graphql/schema/resolvers.comments.js';
+import { userUrn } from '../../auth/lib/userHandle.js';
+import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
+import { AmbiguousLegacyUrnError } from '../../../shared/lib/entityRef/errors.js';
+import type { AuthContext } from '../../auth/middleware/auth.js';
+import type { PrismaClient } from '../../../generated/prisma/index.js';
+import { isTrustedRefusal } from '../api/graphql/formatError.js';
+import { refusalText } from '../../../shared/lib/refEcho.js';
 
 type ActorRef = { id: string; name: string | null; handle: string | null; urn: string | null };
 type Author = { kind: 'WORKER' | 'USER' | 'USER_AGENT' | 'APP'; worker: ActorRef | null; user: ActorRef | null; agent: ActorRef | null; app: ActorRef | null };
 type ThreadPage = { items: Array<{ root: CommentView; replies: CommentView[]; replyCount: number }>; total: number };
 
 type Resolver<A, R> = (parent: unknown, args: A, ctx: Context) => Promise<R>;
-const Q = resolvers.Query as unknown as {
+const Q = commentQueries as unknown as {
   commentThreads: Resolver<{ targetRef: string; state?: Array<'OPEN' | 'RESOLVED'>; limit?: number; offset?: number }, ThreadPage>;
   comment: Resolver<{ ref: string }, CommentView | null>;
 };
-const M = resolvers.Mutation as unknown as {
+const M = commentMutations as unknown as {
   createComment: Resolver<{ targetRef: string; body: string; quote?: string | null; anchorRevision?: number | null }, CommentView>;
   replyToComment: Resolver<{ commentRef: string; body: string }, CommentView>;
   editComment: Resolver<{ commentRef: string; body?: string | null; quote?: string | null; expectedRevision: number }, CommentView>;

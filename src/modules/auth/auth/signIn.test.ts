@@ -230,7 +230,7 @@ describe('MCP delegation keeps the sign-in root (Rodolfo, #2116)', () => {
       if (keys > 0) bridges.push(f);
       expect({ f, roots }).toEqual({ f, roots: keys });
     }
-    expect(bridges).toEqual(expect.arrayContaining(['composition/mcp/server.ts', 'composition/mcp/commentTools.ts', 'modules/proj/mcp/agentTaskTools.ts']));
+    expect(bridges).toEqual(expect.arrayContaining(['composition/mcp/server.ts', 'modules/core/mcp/commentTools.ts', 'modules/proj/mcp/agentTaskTools.ts']));
   });
   it('a captured sign-in JWT request is refused at an MCP delegated write once the sign-in ends', async () => {
     const { resolvers } = await import('../../../composition/api/graphql/schema/resolvers.js');

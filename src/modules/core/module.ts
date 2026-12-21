@@ -4,7 +4,8 @@
  * (src/composition/modules.ts); `src/composition/test/coreThroughManifest6896.test.ts` holds that it reaches core's
  * jobs, routes and fills only through here.
  *
- * core has no endpoint of its own, so it carries no `graphql` part. Its MCP tools are slice 36 (#7499).
+ * core has no endpoint of its own, so it carries no `graphql` part. Its MCP tools move here with slice 36 (#7499): the
+ * groups below are the ones moved so far; its node and memory tools are still in `src/composition/mcp/server.ts`.
  */
 import type { Express } from 'express';
 import { defineModule } from '../../shared/lib/moduleManifest.js';
@@ -13,6 +14,7 @@ import { mountPublicAssetRoutes } from './api/assetPublic.js';
 import { mountSigningCeremonyRoutes } from './api/signingCeremonyRoutes.js';
 import { fillCore } from './fill.js';
 import { coreJobs } from './jobs/coreJobs.js';
+import { coreMcpTools } from './mcp/coreTools.js';
 
 export { fillCore } from './fill.js';
 
@@ -26,5 +28,6 @@ export const coreModule = defineModule({
     // header of `api/assetPublic.ts` before touching or extending it.
     publicAssets: (app: Express) => mountPublicAssetRoutes(app, db),
   },
+  mcpTools: coreMcpTools,
   fill: fillCore,
 });

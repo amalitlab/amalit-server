@@ -9,12 +9,12 @@
  *     syntax tree (a comment or a string is not a call), and each moved tool is registered exactly once across all of
  *     them, in its own family module, by its recorded mechanism (`server.tool` for an enabled tool, `off` for a tool
  *     disabled in the MCP team cut, #3082: switching one on or off is a change to this table).
- * (3) Each family's registration function is called exactly once in server.ts.
+ * (3) Each family's registration function is called exactly once, in server.ts or in core's list of groups (#7499).
  * Behaviour is pinned by the tool-surface golden (__golden__/toolSurface2260.json), the #3082 disabled-tool pins and the
  * existing MCP suites, which these moves leave unchanged.
  */
 import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
@@ -28,7 +28,7 @@ type Family = { register: string; tools: Record<string, Via> };
 
 /** Each family module (relative to src/composition/mcp): its registration function and its tools by mechanism. */
 const FAMILIES: Record<string, Family> = {
-  'scopeTools.ts': {
+  '../../modules/core/mcp/scopeTools.ts': {
     register: 'registerScopeTools',
     tools: {
       hadron_list_scopes: 'server.tool',
@@ -38,7 +38,7 @@ const FAMILIES: Record<string, Family> = {
       hadron_scope_explain: 'server.tool',
     },
   },
-  'recoveryTools.ts': {
+  '../../modules/core/mcp/recoveryTools.ts': {
     register: 'registerRecoveryTools',
     tools: {
       hadron_list_recovery_nodes: 'server.tool',
@@ -55,7 +55,7 @@ const FAMILIES: Record<string, Family> = {
     register: 'registerChatRegisterTools',
     tools: { hadron_register_list: 'off', hadron_register_add: 'off', hadron_register_remove: 'off' },
   },
-  'objectTools.ts': {
+  '../../modules/core/mcp/objectTools.ts': {
     register: 'registerObjectTools',
     tools: {
       hadron_create_object: 'server.tool',
@@ -69,15 +69,26 @@ const FAMILIES: Record<string, Family> = {
     register: 'registerRunTools',
     tools: { hadron_run_action: 'server.tool', hadron_get_run: 'server.tool', hadron_run_task: 'server.tool' },
   },
-  'validateTools.ts': {
+  '../../modules/core/mcp/validateTools.ts': {
     register: 'registerValidateTools',
-    tools: { hadron_validate: 'server.tool', hadron_check_node_schema: 'server.tool', hadron_sync_graph: 'server.tool' },
+    tools: { hadron_validate: 'server.tool', hadron_check_node_schema: 'server.tool' },
   },
-  'edgeTools.ts': {
+  'syncGraphTool.ts': {
+    register: 'registerSyncGraphTool',
+    tools: { hadron_sync_graph: 'server.tool' },
+  },
+  '../../modules/core/mcp/edgeTools.ts': {
     register: 'registerEdgeTools',
     tools: { hadron_create_edge: 'server.tool', hadron_update_edge: 'server.tool', hadron_delete_edge: 'server.tool' },
   },
 };
+
+/**
+ * #7499: core's families register through its manifest: `coreTools.ts` calls each registration function, and `server.ts`
+ * calls the named group (`coreThroughManifest6896.test.ts` holds that it calls every group once).
+ */
+const CORE_TOOLS = '../../modules/core/mcp/coreTools.ts';
+const registrarOf = (family: string): string => (family.startsWith('../../modules/core/') ? CORE_TOOLS : 'server.ts');
 
 type Registration = { name: string; via: Via };
 
@@ -108,7 +119,7 @@ function registrationsInSource(name: string, text: string): Registration[] {
 }
 
 /**
- * Every module server.ts imports a `register...Tools` function from, as a path relative to src/composition/mcp, by the
+ * Every module a file imports a `register...Tools` function from, as a path relative to src/composition/mcp, by the
  * syntax tree (so a family outside the seam B table, such as the grant or secret tools, is scanned too).
  */
 function registerModulesOf(file: string): string[] {
@@ -118,8 +129,9 @@ function registerModulesOf(file: string): string[] {
     if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier) || !st.moduleSpecifier.text.startsWith('.')) continue;
     const named = st.importClause?.namedBindings;
     if (!named || !ts.isNamedImports(named)) continue;
-    if (named.elements.some((e) => /^register[A-Za-z0-9]*Tools$/.test(e.name.text))) {
-      found.push(st.moduleSpecifier.text.replace(/\.js$/, '.ts'));
+    if (named.elements.some((e) => /^register[A-Za-z0-9]*Tools?$/.test(e.name.text))) {
+      const path = relative(HERE, resolve(HERE, dirname(file), st.moduleSpecifier.text.replace(/\.js$/, '.ts')));
+      found.push(path);
     }
   }
   return found;
@@ -157,9 +169,9 @@ describe('hadron-server#46 seam B', () => {
   });
 
   it('no tool is registered twice across server.ts and every register function module it imports', () => {
-    const modules = registerModulesOf('server.ts');
+    const modules = [...registerModulesOf('server.ts'), ...registerModulesOf(CORE_TOOLS)];
     // Not vacuous: the seam B families and a module outside the table are all found.
-    expect(modules).toEqual(expect.arrayContaining(['./scopeTools.ts', './runTools.ts', '../../modules/platform/mcp/secretTools.ts']));
+    expect(modules).toEqual(expect.arrayContaining(['../../modules/core/mcp/scopeTools.ts', '../../modules/core/mcp/commentTools.ts', 'syncGraphTool.ts', 'runTools.ts', '../../modules/platform/mcp/secretTools.ts']));
     const files = [...new Set(['server.ts', ...modules])];
     const seen = new Map<string, string[]>();
     for (const file of files) for (const r of registrationsOf(file)) seen.set(r.name, [...(seen.get(r.name) ?? []), file]);
@@ -175,14 +187,16 @@ describe('hadron-server#46 seam B', () => {
     expect(double).toEqual(single);
     expect(tmpl).toEqual([{ name: 'hadron_get_object', via: 'off' }]);
     // The real check, applied to the fixture: the family's own registration plus a double-quoted copy is two, not one.
-    const real = registrationsOf('objectTools.ts').filter((r) => r.name === 'hadron_get_object');
+    const real = registrationsOf('../../modules/core/mcp/objectTools.ts').filter((r) => r.name === 'hadron_get_object');
     expect(real).toHaveLength(1);
     expect([...real, ...double].filter((r) => r.name === 'hadron_get_object')).toHaveLength(2);
   });
 
-  it('each family registration function is called exactly once in server.ts', () => {
-    for (const { register } of Object.values(FAMILIES)) {
-      expect(callsOf('server.ts', register), `${register} calls in server.ts`).toBe(1);
+  it('each family registration function is called exactly once: in server.ts, or in core\'s list of groups', () => {
+    for (const [file, { register }] of Object.entries(FAMILIES)) {
+      const [registrar, other] = registrarOf(file) === CORE_TOOLS ? [CORE_TOOLS, 'server.ts'] : ['server.ts', CORE_TOOLS];
+      expect(callsOf(registrar, register), `${register} calls in ${registrar}`).toBe(1);
+      expect(callsOf(other, register), `${register} calls in ${other}`).toBe(0);
     }
   });
 });

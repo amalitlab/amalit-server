@@ -2,19 +2,20 @@
  * #589 — `hadron_match_paths`: thin over `Query.matchPaths`, which owns the gate, the dialect and the limits
  * (hrn:node:hadronmemory.com:specs:cor:api:020:01).
  */
-import type { AmalitMcpServer as McpServer } from '../../shared/mcp/amalitMcpServer.js';
-import type { PrismaClient } from '../../generated/prisma/index.js';
+import type { AmalitMcpServer as McpServer } from '../../../shared/mcp/amalitMcpServer.js';
+import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { GraphQLError } from 'graphql';
-import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import type { AuthContext } from '../../modules/auth/middleware/auth.js';
-import { canReadMemory, EXPLICIT_REF } from '../../modules/core/mcp/access-control.js';
-import { resolveReadableMemoryByUrn } from '../../modules/core/mcp/urnResolution.js';
-import { MemoryNotFoundError } from '../../modules/core/lib/asset/gate.js';
-import { SHAPE_HADRON_MATCH_PATHS } from '../../modules/core/mcp/coreToolShapes.js';
-import { assertFullyQualifiedUrn, UrnNotQualifiedError } from '../../shared/lib/urn.js';
-import { refusalText } from '../../shared/lib/refEcho.js';
-import { textResult } from '../../shared/mcp/textResult.js';
-import { refusalResult, toolErrorResult } from '../../modules/core/mcp/toolError.js';
+import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
+import { matchPathsQueries } from '../api/graphql/schema/resolvers.query.matchPaths.js';
+import type { AuthContext } from '../../auth/middleware/auth.js';
+import { canReadMemory, EXPLICIT_REF } from './access-control.js';
+import { resolveReadableMemoryByUrn } from './urnResolution.js';
+import { MemoryNotFoundError } from '../lib/asset/gate.js';
+import { SHAPE_HADRON_MATCH_PATHS } from './coreToolShapes.js';
+import { assertFullyQualifiedUrn, UrnNotQualifiedError } from '../../../shared/lib/urn.js';
+import { refusalText } from '../../../shared/lib/refEcho.js';
+import { textResult } from '../../../shared/mcp/textResult.js';
+import { refusalResult, toolErrorResult } from './toolError.js';
 
 const UNREADABLE = 'Memory not found or invalid. Use hadron_list_memories to see what is available.';
 
@@ -38,7 +39,7 @@ export function registerMatchPathsTools(
         const memory = await resolveReadableMemoryByUrn(memoryUrn, reads);
         if (!memory || !(await reads(memory.id))) return refusalResult(UNREADABLE);
 
-        const { matches, skipped } = await resolvers.Query.matchPaths(
+        const { matches, skipped } = await matchPathsQueries.matchPaths(
           {}, { memoryRef: memory.id, paths, parentRel }, matchPathsCtx(),
         );
         const blocks = matches.map((m) => [
