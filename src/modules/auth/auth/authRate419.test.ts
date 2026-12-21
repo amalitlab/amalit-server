@@ -15,6 +15,7 @@ const routes: Array<[string, string, RefusalStyle]> = [
   ['GET', '/auth/apple', 'rest'], ['POST', '/auth/apple/callback', 'rest'],
   ['GET', '/auth/email/verify', 'rest'], ['POST', '/auth/session', 'rest'], ['GET', '/auth/me', 'rest'],
   ['GET', '/oauth/authorize', 'oauth'], ['POST', '/oauth/authorize', 'oauth'], ['POST', '/oauth/token', 'oauth'],
+  ['POST', '/oauth/authorize/switch', 'oauth'], // #6772
   ...['microsoft', 'gmail', 'google-cal', 'google-drive'].flatMap(p => [
     ['POST', `/auth/${p}/start`, 'rest'], ['GET', `/auth/${p}`, 'rest'],
     ['POST', `/auth/${p}`, 'rest'], ['GET', `/auth/${p}/callback`, 'rest'],

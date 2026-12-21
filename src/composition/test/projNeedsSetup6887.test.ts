@@ -2,7 +2,7 @@
  * hadron-server#6887 (slice 23 of #6864): the test setup and the composition fill `proj`'s slots `matcherTickSteps`
  * and `stallTickSteps` under `team`'s name, each with `team`'s own functions as they are (`test/registerHooks.ts`,
  * `../hooks.ts`). hadron-server#6889 (slice 25) added the third slot, `stoppedAndHeld`, and hadron-server#6888 (slice
- * 24) the fourth, `alarmDoors`, both held here the same way.
+ * 24) the fourth, `alarmDoors`, and hadron-server#6891 (slice 27) the fifth, `registerAnswers`, all held here the same way.
  *
  * The first test loads nothing of the composition's hooks, so what it reads is what the setup provided. The second
  * loads the composition's hooks file in a fresh module graph and reads what it provided.
@@ -26,7 +26,9 @@ async function teamFunctions() {
   const contextReset = await import('../../modules/team/lib/contextReset/contextReset.js');
   const state = await import('../../modules/team/lib/stopSignals/state.js');
   const checkPending = await import('../../modules/team/lib/tickers/checkPending.js');
+  const answerCore = await import('../../modules/team/lib/actionRegister/answerCore.js');
   return {
+    registerAnswers: { openRegisterAnswers: answerCore.openRegisterAnswers },
     alarmDoors: {
       lockAppHostLapse: hosts.lockAppHostLapse, cancelLiveReset: contextReset.cancelLiveReset,
       holdForStopLease: contextReset.holdForStopLease, teamHealthView: teamDark.teamHealthView,
@@ -58,7 +60,7 @@ function expectSameMembers(record: object, teamOwn: Record<string, unknown>) {
 describe("proj's slots are filled by team, with team's own functions", () => {
   it('in the test setup', async () => {
     expect(projNeeds.providers()).toEqual({
-      matcherTickSteps: ['team'], stallTickSteps: ['team'], stoppedAndHeld: ['team'], alarmDoors: ['team'],
+      matcherTickSteps: ['team'], stallTickSteps: ['team'], stoppedAndHeld: ['team'], alarmDoors: ['team'], registerAnswers: ['team'],
       // hadron-server#6890: the task doors' slots; their members are held in `projTaskWriteSlots6890.test.ts`.
       assigneeStops: ['team'], wakeBudget: ['team'], assignmentLaunch: ['team'], sessionEnds: ['team'], contextResets: ['team'],
       hostKeyDoors: ['team'], eventPayloads: ['team'],
@@ -69,6 +71,7 @@ describe("proj's slots are filled by team, with team's own functions", () => {
     expectSameMembers(await projNeeds.use('stallTickSteps')(), teamFns.stall);
     expectSameMembers(await projNeeds.use('stoppedAndHeld')(), teamFns.stoppedAndHeld);
     expectSameMembers(await projNeeds.use('alarmDoors')(), teamFns.alarmDoors);
+    expectSameMembers(await projNeeds.use('registerAnswers')(), teamFns.registerAnswers);
   });
 
   it('in the composition', async () => {
@@ -77,7 +80,7 @@ describe("proj's slots are filled by team, with team's own functions", () => {
       await import('../hooks.js');
       const { projNeeds: composed } = await import('../../modules/proj/needs.js');
       expect(composed.providers()).toEqual({
-        matcherTickSteps: ['team'], stallTickSteps: ['team'], stoppedAndHeld: ['team'], alarmDoors: ['team'],
+        matcherTickSteps: ['team'], stallTickSteps: ['team'], stoppedAndHeld: ['team'], alarmDoors: ['team'], registerAnswers: ['team'],
         // hadron-server#6890: the task doors' slots; their members are held in `projTaskWriteSlots6890.test.ts`.
         assigneeStops: ['team'], wakeBudget: ['team'], assignmentLaunch: ['team'], sessionEnds: ['team'], contextResets: ['team'],
         hostKeyDoors: ['team'], eventPayloads: ['team'],
@@ -87,6 +90,7 @@ describe("proj's slots are filled by team, with team's own functions", () => {
       expectSameMembers(await composed.use('stallTickSteps')(), teamFns.stall);
       expectSameMembers(await composed.use('stoppedAndHeld')(), teamFns.stoppedAndHeld);
       expectSameMembers(await composed.use('alarmDoors')(), teamFns.alarmDoors);
+      expectSameMembers(await composed.use('registerAnswers')(), teamFns.registerAnswers);
     } finally {
       vi.resetModules();
     }

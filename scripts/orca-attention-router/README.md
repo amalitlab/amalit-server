@@ -2,7 +2,7 @@
 
 **The polling router is retired (#2030, C6).** It read the paged team attention API and typed a nudge line into
 an Orca-hosted worker's terminal. It had been stopped on orca1 since 2026-10-16; the live deliverer is
-**ticker-wake** (`scripts/ticker-wake/`, #2138), which delivers through `hadron team chat post` receipts and the
+**ticker-wake** (`scripts/ticker-wake/`, #2138), which delivers through `amalit team chat post` receipts and the
 server's ticker. The attention poll, the nudge ledger, the state lock, the loop entrypoint (`poll`, `loop`,
 `status`) and the tests that drove them were removed with it. Nothing under `scripts/` calls the team attention
 API any more (`noAttentionPoll.test.ts` pins that), which is what lets the server retire it (#2027, S11).
@@ -20,12 +20,12 @@ API any more (`noAttentionPoll.test.ts` pins that), which is what lets the serve
   cases recorded from the retired loop's tests, including real captures) and by the cli#907 captures in
   `router.test.ts`.
 
-Nothing here reads chat or sends input by itself; the helpers shell out to the `orca` and `hadron` CLIs through `runCommand` when a caller asks.
+Nothing here reads chat or sends input by itself; the helpers shell out to the `orca` and `amalit` CLIs through `runCommand` when a caller asks.
 
 ## The config and state directory stay
 
 `~/.config/hadron-orca-attention-router/config.json` (see `config.example.json`) is still read by ticker-wake and by
-`hadron team worker onboard --config <router.json>` (hadron-cli v0.43.0, "kept from the retired team router"), and
+`amalit team worker onboard --config <router.json>` (hadron-cli v0.43.0, "kept from the retired team router"), and
 the onboard command writes roster entries into the file's `stateDir`. Keep both until a CLI release moves
 onboard off them.
 
@@ -39,7 +39,7 @@ decided by the screen shape alone. Measured 2026-09-30, finding
 
 ## Config flags that are now inert
 
-`coordinatorWatchMinutes` and the roster flags `coordinator` and `lifecycle` belonged to the retired liveness rule; `loadConfig` still validates them so existing files keep loading. The state directory's old files (`ledger.json`, `liveness*.json`, `loop.log`, `adopted.token`) are retired with the loop and can be deleted; `hadron team worker onboard` writes roster entries there.
+`coordinatorWatchMinutes` and the roster flags `coordinator` and `lifecycle` belonged to the retired liveness rule; `loadConfig` still validates them so existing files keep loading. The state directory's old files (`ledger.json`, `liveness*.json`, `loop.log`, `adopted.token`) are retired with the loop and can be deleted; `amalit team worker onboard` writes roster entries there.
 
 ## History
 

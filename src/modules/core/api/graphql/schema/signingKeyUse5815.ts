@@ -57,10 +57,14 @@ export function signingReadCall<T>(ctx: Context, fn: () => Promise<T>): Promise<
  * per operation, and written at the operation's end with a null count ({@link settleSigningFieldUse}); never written when a
  * door of the operation recorded, before or after this field ran. A door is a signing door ({@link doorInOperation}) or
  * ANY writer of a host-key use row of the request (`requestHostKeyUse.ts`), so a task door drops a signing field's row and
- * the other way round. It parks even with no GraphQL request around it; a caller that may run outside one checks
- * {@link fieldReadHasOperation} first and records for itself when there is none.
+ * the other way round.
+ *
+ * With no GraphQL operation to settle it ({@link inHostKeyUseOperation}), nothing is parked (#7045) and `outside` runs
+ * instead of `fn`. A signing field passes none: it writes no row of its own, never one per parent. `AgentTask.clonedFrom`
+ * passes its unsuppressed read, which records for itself as any call does.
  */
-export async function signingFieldReadCall<T>(ctx: Context, fn: () => Promise<T>): Promise<T> {
+export async function signingFieldReadCall<T>(ctx: Context, fn: () => Promise<T>, { outside = fn }: { outside?: () => Promise<T> } = {}): Promise<T> {
+  if (!inHostKeyUseOperation()) return outside();
   const key = appKeyCaller(ctx);
   if (!key || doorInOperation.has(ctx) || parkedFieldUse.has(ctx)) return fn();
   const parked: ParkedFieldUse = { key, db: ctx.db as PrismaClient, failure: NO_FAILURE, settled: false };
@@ -75,9 +79,6 @@ export async function signingFieldReadCall<T>(ctx: Context, fn: () => Promise<T>
 
 /** The same call under the name the task family uses: a nested field read is part of the operation that selected it (#5989). */
 export const operationFieldReadCall = signingFieldReadCall;
-
-/** Is the field running inside a GraphQL request that will settle its parked use at the end? Else the field's caller records for itself. */
-export const fieldReadHasOperation = inHostKeyUseOperation;
 
 /**
  * The end of an operation: write the one row its signing fields parked, unless a signing door of the operation recorded.

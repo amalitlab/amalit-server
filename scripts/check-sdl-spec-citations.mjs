@@ -52,7 +52,7 @@
  *    drift window equal to the snapshot's age: a citation to a rule written
  *    after the last refresh fails until an author refreshes it
  *    (`node scripts/refresh-sdl-spec-citation-snapshot.mjs`, which needs the
- *    `hadron` CLI and a token; CI only reads the file). A missing, empty or
+ *    `amalit` CLI and a token; CI only reads the file). A missing, empty or
  *    malformed snapshot FAILS. Qualified citations into any other memory are
  *    not judged here: this snapshot says nothing about them.
  *
@@ -410,7 +410,7 @@ function main() {
       `::error file=${m.file},line=${m.line}::` +
         escapeAnnotationData(
           `spec citation ${m.citation} names no written spec in ${SNAPSHOT_PATH}. ` +
-            'Check the citation against the corpus (`hadron spec get <citation> -m hadronmemory.com:specs`). If the rule was written after the ' +
+            'Check the citation against the corpus (`amalit spec get <citation> -m hadronmemory.com:specs`). If the rule was written after the ' +
             'snapshot, refresh it: node scripts/refresh-sdl-spec-citation-snapshot.mjs. A placeholder does not count as written.',
         ),
     );

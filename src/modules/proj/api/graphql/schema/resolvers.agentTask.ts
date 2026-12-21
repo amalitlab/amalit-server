@@ -143,7 +143,7 @@ import { appKeyCaller, refuseSessionBound } from '../../../../platform/lib/appKe
 import { countListOrOne } from '../../../../core/lib/keyCallUse.js';
 import { recordedKeyCall } from '../../../../platform/lib/hostKeyNeeds.js';
 import { isWorkerResetting } from '../../../../platform/lib/workerWriteNeeds.js';
-import { fieldReadHasOperation, operationFieldReadCall } from '../../../../core/api/graphql/schema/signingKeyUse5815.js';
+import { operationFieldReadCall } from '../../../../core/api/graphql/schema/signingKeyUse5815.js';
 import {
   eventPayloadFor, keyHostId, launchForAssignment, lockStopFence, lockWakeBudget, refuseStoppedAssignee, requestContextResetSafely,
   requestSessionEnd, runAsSelfRecordedKeyCall, withdrawSessionEndRequests,
@@ -1165,8 +1165,8 @@ export async function inTaskWriteTx<T>(
     lockWorkerPool?: Set<string>;
     /**
      * #4167: the App anchor and the in-transaction re-check admit an UNINSTALLED (not deleted) App — only
-     * `revokeGrant`, whose manager arm the ruling widens. A deleted App still refuses everywhere, and every
-     * other task write keeps the liveness check.
+     * `revokeGrant`, whose manager arm the ruling widens, and `blankGrantUseNote` (#6518, manager-only, the same widening:
+     * Wolfgang on PR #7536). A deleted App still refuses everywhere, and every other task write keeps the liveness check.
      */
     allowUninstalledApp?: boolean;
     /** #5899: take the App's wake-budget lock before the worker rows (wake issuance's order: budget, then worker). */
@@ -4528,7 +4528,7 @@ export const agentTaskFieldResolvers = {
       // it, not a call of its own: it joins the operation's per-request settlement (a door of the operation records its row;
       // else the operation's one null-count row is written at its end), whichever of the two resolves first. Outside a GraphQL
       // request there is no operation to join, so the read records for itself as any call does.
-      return fieldReadHasOperation() ? operationFieldReadCall(ctx, () => runAsSelfRecordedKeyCall(source)) : source();
+      return operationFieldReadCall(ctx, () => runAsSelfRecordedKeyCall(source), { outside: source });
     },
     /** #2553: the per-App handle. Never null in the database; the column is optional only in the client type. */
     handle: (t: TaskRow) => t.handle!,

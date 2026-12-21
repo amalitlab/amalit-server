@@ -100,6 +100,7 @@ import {
   optionKey as optionKeySchema,
   optionsOf,
   parseOrRefuse,
+  refuseMalformedCitations,
   type AnswerEntry,
   type QuestionActor,
   type QuestionData,
@@ -1084,6 +1085,7 @@ export const questionMutations = {
     refuseImpersonation(ctx);
     // #4431: `taskRef` is an input of the door, not of the stored payload (which holds the resolved `taskId`).
     const { taskRef, ...rawInput } = (args.input ?? {}) as Record<string, unknown>;
+    refuseMalformedCitations(rawInput); // #7478: before any read
     const input = parseOrRefuse(askInputSchema, lowerEnums(rawInput));
     const log = await resolveGovernedNode(ctx, args.logRef, QUESTION_LOG_ROLE, logMissing);
     await requireQuestionWrite(ctx, log.memoryId);
@@ -1197,6 +1199,7 @@ export const questionMutations = {
     requireCallerIdentity(ctx);
     refuseImpersonation(ctx);
     const reason = validateReason(args.reason);
+    refuseMalformedCitations(args.input); // #7478: before any read
     const patch = parseOrRefuse(amendInputSchema, lowerEnums(args.input));
     const target = await resolveGovernedNode(ctx, args.ref, QUESTION_ROLE, questionMissing);
     await requireQuestionWrite(ctx, target.memoryId);

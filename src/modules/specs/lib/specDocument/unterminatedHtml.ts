@@ -138,7 +138,7 @@ function balancedPlainInlineTail(text: string, from: number): boolean {
  * blank line has ended the `<!`'s paragraph, so Markdown reads that line afresh and the start is inline HTML there, live in every reader, while a
  * browser reading the raw string has it inside the bogus comment. The line opens with up to three spaces (no tab), so it is no indented code.
  */
-function beforeReachesStart(before: string, bareBang = false): boolean {
+function beforeReachesStart(before: string, bareBang: boolean, lineRest: string | null): boolean {
   if (before.split('\n').length <= 2) return true;
   // Linear: only the last two lines are looked at. The start sits at a line head (up to three spaces in; a tab is four columns, so code), and the line above it is blank
   // (a CR before its line feed is the CRLF form of the same blank line; a bare CR is not one).
@@ -147,9 +147,62 @@ function beforeReachesStart(before: string, bareBang = false): boolean {
   const last = before.lastIndexOf('\n');
   const above = before.lastIndexOf('\n', last - 1);
   const head = before.slice(last + 1);
-  const startsLine = /^ {0,3}$/.test(head) || (bareBang && /^ {0,3}[^ \t]/.test(head) && !opensHtmlBlock(head));
   const lineAboveIsBlank = /^[ \t]*\r?$/.test(before.slice(above + 1, last));
-  return startsLine && lineAboveIsBlank;
+  if (!lineAboveIsBlank) return false;
+  // #7474: two readings, each its own name. The start opens the line (up to three spaces in), or, behind a bare `<!`, it sits further into the line.
+  const opensTheLine = /^ {0,3}$/.test(head);
+  const sitsInsideTheLine = bareBang && /^ {0,3}[^ \t]/.test(head) && !holdsTheStartAsText(head, lineRest);
+  return opensTheLine || sitsInsideTheLine;
+}
+
+/**
+ * #7474 — the rest of the line from a raw-text start, or `null` when it is longer than `LINE_REST_MAX` characters: the line's end is all the definition and fence
+ * tests need, and a bound keeps the cost of a hidden tag independent of the text's length (#5369: the work grows with the text, not with its power). A line past the
+ * bound is read as no definition and no fence, so the start keeps its escape: the safe side.
+ */
+const LINE_REST_MAX = 4096;
+function startLineRest(text: string, from: number): string | null {
+  const rest = text.slice(from, from + LINE_REST_MAX + 1).split(/[\r\n]/, 1)[0];
+  return rest.length > LINE_REST_MAX ? null : rest;
+}
+
+/**
+ * #7289, #7474 — whether the line behind a blank line (`head` up to the raw-text start, `lineRest` from it to the line's end, `null` past the read bound) reads the start as
+ * something other than live inline HTML, so that an escape would only change the body: an HTML block of types 1 to 6, the opener of a code fence (the start is in its
+ * info string and is no markup; the readers lose the anchor to the fence itself, which is #5288's), or a link reference definition (`[a]: <style>`, `[a]: x<style>`:
+ * the start is the destination, a title, or part of one, and every reader keeps the anchor).
+ */
+function holdsTheStartAsText(head: string, lineRest: string | null): boolean {
+  return opensHtmlBlock(head) || (lineRest !== null && (opensFence(head, lineRest) || isLinkReferenceDefinition(head + lineRest)));
+}
+
+/** #7474 — a fence opener: three or more backticks (no backtick in the rest of the line, its info string) or tildes, up to three spaces in. */
+function opensFence(head: string, lineRest: string): boolean {
+  const run = /^ {0,3}(`{3,}|~{3,})/.exec(head);
+  if (run === null) return false;
+  return run[1][0] === '~' || !(head.slice(run[0].length) + lineRest).includes('`');
+}
+
+/**
+ * #7474 — a whole line that is a link reference definition (CommonMark 4.7, one line): a label, `:`, a destination (in `<…>`, or a run with no blank) and
+ * at most a title in quotes or parentheses. The line is read whole: `[a]: <style>x` and `[a]: /u <style>` are no definition, and the start there is live.
+ */
+const LINK_REFERENCE_DEFINITION = /^ {0,3}\[((?:[^\\\[\]]|\\.){1,999})\][ \t]*:[ \t]*(?:<(?:[^<>\n\\]|\\.)*>|(?!<)(\S+))(?:[ \t]+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?[ \t]*$/;
+function isLinkReferenceDefinition(line: string): boolean {
+  const m = LINK_REFERENCE_DEFINITION.exec(line);
+  // The label needs a non-blank character (`[ ]: <style>` is a paragraph); a bare destination has no control character and balanced parentheses.
+  return m !== null && /\S/.test(m[1]) && (m[2] === undefined || bareDestinationHolds(m[2]));
+}
+function bareDestinationHolds(dest: string): boolean {
+  let depth = 0;
+  for (let i = 0; i < dest.length; i += 1) {
+    const c = dest[i];
+    if (c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f) return false;
+    if (c === '\\') i += 1;
+    else if (c === '(') depth += 1;
+    else if (c === ')' && (depth -= 1) < 0) return false;
+  }
+  return depth === 0;
 }
 
 /**
@@ -194,11 +247,13 @@ function bogusHiddenTag(text: string, at: number, close: number, ctx: () => Hidd
   // the stricter test stands there too.
   const strict = /[<`\\]/.test(before);
   // #5401 item 3 — use the precise test when no earlier raw-text start can mask this comment.
-  const ruledOut = before.includes('\r') ? strict : at < ctx().escapedFrom && ctx().firstRawStart < at ? strict : maskedRuledOut(text, ctx(), at, close, before);
+  const ruledOut = /\r(?!\n)/.test(before) ? strict : at < ctx().escapedFrom && ctx().firstRawStart < at ? strict : maskedRuledOut(text, ctx(), at, close, before);
   const rawTag = body.slice(raw.index);
   // A continuation quote marker can end or change the surrounding block, so leave this case to the older rules. This check is LF-based;
   // the walk does not treat bare CR as a line break (#5336), even though Markdown readers do.
-  if (ruledOut || !beforeReachesStart(before, text.startsWith('<!', at)) || !CM_OPEN_TAG.test(rawTag) || /\n[ \t]*>/.test(rawTag)) return -1;
+  // #7474: at a line head, `<style x<title>` is no valid inline tag but still opens a type 1 block (a name and then a blank, tab or `>`), unterminated to the body's end.
+  const type1Head = TYPE1_NAMES.has(raw[1].toLowerCase()) && /\n {0,3}$/.test(before) && /^<[A-Za-z]+[ \t>]/.test(rawTag);
+  if (ruledOut || !beforeReachesStart(before, text.startsWith('<!', at), startLineRest(text, at + 2 + raw.index)) || !(CM_OPEN_TAG.test(rawTag) || type1Head) || /\n[ \t]*>/.test(rawTag)) return -1;
   // #6148 / #6412: the blank line ends a bare <! paragraph before a textarea or script block. The new tail case
   // admits single-line closed div/p elements and a letter-led text line; it cannot start another Markdown block.
   const rawName = raw[1].toLowerCase();
@@ -550,12 +605,14 @@ function walkBlocks(text: string, s0: number, state: BlockState, at: number, ste
     step(s, { fence, opened, afterText });
     const { end: e, next } = lineEndFrom(text, s);
     const line = text.slice(s, Math.min(e, at));
+    // #7474: a line cut at `at` is a line head, not a whole line: `<div` right before a raw-text start is no type 6 opener (`<div<style>`).
+    const cut = e > at;
     const before = afterText;
     afterText = false;
     if (fence !== null) { if (fence.test(line)) fence = null; s = next; continue; }
     if (line.trim() === '') { opened = false; s = next; continue; }
     if (opened) { s = next; continue; }
-    if (BLOCK6_LINE.test(line) && (!before || /^<\/?[A-Za-z0-9]+ *\/?>$/.test(line))) { opened = true; s = next; continue; }
+    if ((cut ? BLOCK6_LINE_CUT : BLOCK6_LINE).test(line) && (!before || /^<\/?[A-Za-z0-9]+ *\/?>$/.test(line))) { opened = true; s = next; continue; }
     const f = /^ {0,3}(`{3,}|~{3,})/.exec(line);
     if (f) { fence = new RegExp(`^ {0,3}${f[1][0] === '`' ? '`' : '~'}{${f[1].length},}[ \\t]*$`); s = next; continue; }
     const t = TYPE15.find((x) => x.open.test(text.slice(s, e)));
@@ -643,6 +700,8 @@ const matchesAt = (re: RegExp, text: string, at: number): boolean => {
 };
 /** #5369 — a line that opens an HTML block of type 6 at column 0 in every reader (marked needs a space, not a tab, after the name). */
 const BLOCK6_LINE = new RegExp(`^<\\/?(?:${BLOCK6})(?: |>|\\/>|$)`, 'i');
+/** #7474 — the same for a line cut short at a raw-text start: the line's end is not there, so a name right before the start (`<div<style>`) opens no block. */
+const BLOCK6_LINE_CUT = new RegExp(`^<\\/?(?:${BLOCK6})(?: |>)`, 'i');
 /** HTML block type 1: the elements whose block runs to a literal end tag. */
 const TYPE1_NAMES: ReadonlySet<string> = new Set(['script', 'style', 'textarea', 'pre']);
 const BLOCK_START = new RegExp(

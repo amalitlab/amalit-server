@@ -67,6 +67,7 @@ import { derivedSlugBase, isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDeri
 import { appTakenAmong } from '../../../lib/derivedSlugProbes.js';
 import { parsePolicyLink } from '@hadron-memory/access-control';
 import { GraphQLError } from 'graphql';
+import { assertUserRefIsNotEmail } from '../../../../auth/lib/entityRef/userRef.js';
 import { uninstallApp, reinstallApp, locateForDelete } from './appInstallState.js';
 import { requireUpdateAppTarget } from './appUpdateAccess.js';
 import { assertTeamDarkWindow } from '../../../lib/appTeamDarkWindow.js';
@@ -288,15 +289,16 @@ async function removeAppMemberWithAdmission(
   ctx: Context,
   expectedAdmission?: StaffActAdmission,
 ): Promise<boolean> {
-  // #764 + #816 review: appRef/userRef accept id / URN / (user) handle /
-  // email. #4142 (S6 chunk F) dropped the deprecated appId/userId aliases:
+  // #764 + #816 review: appRef/userRef accept id / URN / (user) handle; an
+  // email is refused by shape (hadron-internal#117). #4142 (S6 chunk F) dropped the deprecated appId/userId aliases:
   // the refs are required. Evaluate the ROLE gate BEFORE resolving the
   // target user, so an unauthorized caller can't turn user resolution into
   // an existence oracle. A role-authorized caller may remove anyone; everyone else may
   // remove ONLY themselves — and a self-only caller's target resolution
   // maps any miss to the same Forbidden, with the resolved id required to
-  // be the caller, so an unknown handle/email is indistinguishable from a
+  // be the caller, so an unknown handle is indistinguishable from a
   // real user they can't remove.
+  assertUserRefIsNotEmail(userRef);
   const resolvedAppId = await resolveRequiredAppRef(ctx.db, appRef);
   const app = await ctx.db.app.findUniqueOrThrow({ where: { id: resolvedAppId } });
   const forbidRemove = () =>
@@ -1398,8 +1400,10 @@ export const appMutations = {
       },
       ctx: Context,
     ) => {
-      // #764: appRef/userRef accept id / URN / (user) handle / email.
+      // #764: appRef/userRef accept id / URN / (user) handle; an email is refused
+      // by shape (hadron-internal#117).
       // #4142 (S6 chunk F): the deprecated appId/userId aliases dropped.
+      assertUserRefIsNotEmail(userRef);
       const resolvedAppId = await resolveRequiredAppRef(ctx.db, appRef);
       const app = await ctx.db.app.findUniqueOrThrow({ where: { id: resolvedAppId } });
 

@@ -215,6 +215,7 @@ export const resolvers = {
   ActionRegisterIndexEntry: actionRegisterIndexFieldResolvers.ActionRegisterIndexEntry,
   GrantActionParameter: grantActionParameterResolvers,
   GrantSignature: grantFieldResolvers.GrantSignature,
+  GrantUse: grantFieldResolvers.GrantUse,
   Comment: commentFieldResolvers.Comment,
   Question: questionFieldResolvers.Question,
   QuestionLog: questionFieldResolvers.QuestionLog,

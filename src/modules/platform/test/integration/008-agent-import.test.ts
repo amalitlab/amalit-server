@@ -300,7 +300,7 @@ describe('T064: removeAgentImport leaves existing Apps in place; future installs
 // ─────────────────────────────────────────────────────────────────────────
 
 describe('T065: integration — full Suite/Calendar/Notes scenario (SC-006)', () => {
-  it('publishing Suite without a grant for Calendar fails; with the grant, Org X gets cascaded installs', async () => {
+  it('publishing Suite with an inactive own-org grant for Calendar fails; with the grant active, Org X gets cascaded installs', async () => {
     await subscribe(orgX.id, suite.id, calendar.id, notes.id);
     await subscribe(orgY.id, suite.id, calendar.id);
     // SC-006: publish-time grant gate. Revoke the calendar grant first so

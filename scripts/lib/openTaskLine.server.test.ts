@@ -93,10 +93,10 @@ describe('the open-task read the wake scripts send (#2613)', () => {
           .then((res) => res);
       };
       // The script's runner is synchronous; drain the two reads through the real server first.
-      const first = await run(['hadron', 'api', OPEN_TASKS_QUERY, '-F', `a=${appX.id}`, '-F', `w=${anne.id}`, '-F', 'o=0']);
+      const first = await run(['amalit', 'api', OPEN_TASKS_QUERY, '-F', `a=${appX.id}`, '-F', `w=${anne.id}`, '-F', 'o=0']);
       if (first.body.kind !== 'single') throw new Error('unexpected');
       const stdout = JSON.stringify(first.body.singleResult);
-      expect(countOpenTasks(() => ({ code: 0, stdout }), 'hadron', appX.id, anne.id)).toBe(2);
+      expect(countOpenTasks(() => ({ code: 0, stdout }), 'amalit', appX.id, anne.id)).toBe(2);
     }
   });
 
@@ -115,7 +115,7 @@ describe('the open-task read the wake scripts send (#2613)', () => {
     expect(denied.errors?.[0]?.extensions?.code).toBe('APP_NOT_FOUND');
     for (const r of [wrongKey, bound, denied]) {
       const stdout = JSON.stringify(r);
-      expect(countOpenTasks(() => ({ code: 0, stdout }), 'hadron', appX.id, anne.id)).toBeNull();
+      expect(countOpenTasks(() => ({ code: 0, stdout }), 'amalit', appX.id, anne.id)).toBeNull();
     }
   });
 
@@ -169,7 +169,7 @@ describe('the open-task read the wake scripts send (#2613)', () => {
           const hit = served.get(argv.join('\u0000'));
           if (hit === undefined) { missing ??= argv; return { code: 1, stdout: '' }; }
           return { code: 0, stdout: hit };
-        }, 'hadron', appX.id, anne.id);
+        }, 'amalit', appX.id, anne.id);
         if (result === null && missing) {
           const argv: string[] = missing;
           const vars: Record<string, string> = {};

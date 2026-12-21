@@ -7,8 +7,9 @@
  * session end is forced, when an unreported host operation times out, when a stuck relaunch raises its alarm) and
  * imports them from here, downward; each of its files still hands them out under the same name.
  *
- * This file imports nothing, so every module from `proj` up can read it.
+ * This file imports only `platform`'s list of alarm event types, so every module from `proj` up can read it.
  */
+import { ALARM_EVENT_TYPES } from '../../../platform/lib/agentTasks/events.js';
 
 /**
  * cor:agt:070:01 (#1763; Holger, team chat #10405): a registration lapses after its App's number of poll intervals
@@ -38,3 +39,10 @@ export const RELAUNCH_ALARM_MAX_MINUTES = 10_080;
  * door knows the word because it refuses to acknowledge that alarm.
  */
 export const TEAM_DARK_EVENT_TYPE = 'team.dark';
+
+/**
+ * The alarm types a worker may subscribe to (#5794; cor:agt:080:01, :10), in `ALARM_EVENT_TYPES` order: every alarm
+ * type but the dark-team alarm, which wakes nobody (cor:agt:050:34). `proj`'s task wakes filter a subscription by it;
+ * `team`'s ticker reasons are built on it (hadron-server#6891).
+ */
+export const SUBSCRIBABLE_ALARM_TYPES: readonly string[] = ALARM_EVENT_TYPES.filter((t) => t !== TEAM_DARK_EVENT_TYPE);

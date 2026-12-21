@@ -8797,6 +8797,30 @@ const restTypeDefs = `#graphql
     state: GrantState!
     "#3649 slice D (hrn:node:hadronmemory.com:specs:cor:acl:140:07) — its signatures, each re-verified on this read from the stored assertion. Readable by exactly those who may read the grant; it adds no reach."
     signatureStatus: GrantSignatureStatus!
+    "#6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, QHA answer A) — the grant's recorded uses and their notes, newest first, paged (default 20, at most 200). USE events only. Read by exactly whoever may read the grant (hrn:node:hadronmemory.com:specs:cor:acl:140:05): whoever manages the App (appGrants), a holder, its own (grant, grants, myGrants). A note is the App's content (#1734, hrn:node:hadronmemory.com:specs:cor:dmo:050:12): a platform admin who manages a person's App by the platform role alone lists its grants but no uses. Any other surface that hands back the grant, such as revokeGrant to an issuer who does not manage the App, lists no uses."
+    uses(limit: Int, offset: Int): GrantUsesPage!
+  }
+
+  "#6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03) — one recorded use of a grant, scalars only."
+  type GrantUse {
+    "The USE event's id: what blankGrantUseNote takes."
+    id: ID!
+    "When the use was recorded (database clock)."
+    at: DateTime!
+    workerId: ID
+    sessionId: ID
+    runId: ID
+    "The note the worker gave when it recorded the use, never a secret. Null for a use recorded without one, and for a blanked one: detailBlankedAt tells them apart."
+    detail: String
+    "#6518 (QHL answer A): when whoever manages the App blanked the note; null when it never was."
+    detailBlankedAt: DateTime
+    "#6518 (QHL answer A): who blanked the note, as a user id. Only the App's manager reads it; every other reader answers null, and it reads null once that account is erased."
+    detailBlankedByUserId: ID
+  }
+
+  type GrantUsesPage {
+    items: [GrantUse!]!
+    total: Int!
   }
 
   "#3649 slice D (hrn:node:hadronmemory.com:specs:cor:acl:140:07; hrn:node:hadronmemory.com:specs:cor:dmo:130:04 mirrored) — a grant signature's state, derived on every read and never stored. A record that does not verify is never a signature: it is counted in GrantSignatureStatus.integrityProblems instead. This is the signature's state, not the grant's: whether the grant allows anything is Grant.allows."
@@ -12822,8 +12846,8 @@ const restTypeDefs = `#graphql
 
     """
     Workers CURRENTLY held by userRef across Apps the caller may inspect
-    (#1344), oldest casting first. userRef accepts a user id, handle, URN, or
-    email. Missing users, no holds, and holds confined to unreadable Apps all
+    (#1344), oldest casting first. userRef accepts a user id, handle or URN; an
+    email is refused (URN_NOT_QUALIFIED). Missing users, no holds, and holds confined to unreadable Apps all
     return the same empty page; total and pagination are computed only after
     the App authorization filter.
 
@@ -14605,6 +14629,12 @@ const restTypeDefs = `#graphql
     A record is your own account made before you act; it is not proof the act happened and not an execution log. Refusals, in this order, each writing nothing: BAD_USER_INPUT (values or detail malformed in shape); GRANT_NOT_FOUND (unknown, another App's, not held by or not reaching you, a person's, or called by anything but a worker session: one answer for all, so the call is no existence oracle); GRANT_NOT_RECORDABLE (a SERVER- or CREDENTIAL-enforced grant: only its own door spends it); GRANT_PENDING; GRANT_SPENT; GRANT_EXPIRED; GRANT_REVOKED; GRANT_WITHDRAWN; GRANT_HOLDER_GONE; GRANT_NOT_STARTED (signed, start time not yet come); then, for a grant that is live, BAD_USER_INPUT (values that do not name exactly the action's parameters, which the holder signed, so naming them discloses nothing) and GRANT_NOT_COVERING (a value outside the signed terms). The session is judged once more just before the use is spent, so one that ended or expired while the call waited answers GRANT_NOT_FOUND there, after the others.
     """
     recordGrantUse(grantRef: ID!, values: JSON!, detail: String!): GrantUseReceipt!
+    """
+    #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, "The Note On A Recorded Use"; QHB and QHM answer A) — blank the note on one recorded use, for a secret written into it by mistake. Only a person acting as themselves who manages the grant's App and may read its content (a platform admin by the platform role alone may not on a person's App, #1734; not the holder, the requester, the issuer, a worker session, a run, an App key or an impersonated session), for a grant in any state, also while the App is uninstalled (not deleted), as revokeGrant's manager arm. The note becomes null and the same use records when and by whom (Grant.uses: detailBlankedAt, and detailBlankedByUserId for managers); the use, its time and the grant's use count stay as they were, and it still counts against the grant's limit. It is the one change ever made to a grant's use history.
+
+    Blanking does not reach database backups already taken: a secret that was in a note must still be rotated. Returns the grant as its manager reads it. Refusals, writing nothing: GRANT_NOT_MANAGER for every caller who may not blank and for an unknown event, another App's event or an event that is not a use (one answer for all, as revokeGrant gives); then, for the manager only, GRANT_USE_HAS_NO_NOTE (the use was recorded without a note). A use already blanked is returned as it is: the first blanking stands, with no second stamp.
+    """
+    blankGrantUseNote(eventId: ID!): Grant!
     "#3649 slice B (hrn:node:hadronmemory.com:specs:cor:acl:140:07) — withdraw an open grant signing request. Only the requester account, from any of its sessions or workers, and only a caller who may read the grant: a bound worker in its own App, a person who manages the App, or the person who issued the grant as a secret's read client while still a participant of the App. A reader who did not ask (a manager, for one) is refused SIGNING_REQUEST_NOT_REQUESTER. Refusals: FORBIDDEN while impersonating, SIGNING_REQUEST_NOT_FOUND, SIGNING_REQUEST_NOT_REQUESTER, SIGNING_REQUEST_ENDED (extensions.state)."
     withdrawGrantSigningRequest(id: ID!): GrantSigningRequest!
     "Approve eligible live nodes in a memory in one transaction. Comments and questions are excluded; placeholders and other ineligible nodes are skipped and reported."
@@ -17596,7 +17626,7 @@ const restTypeDefs = `#graphql
     ensureAppMember(
       "#764 — the App as an id / URN."
       appRef: ID!
-      "#764 — the user as an id / email / handle / hrn:user:<handle> URN."
+      "The user as an id, handle or hrn:user:<handle> URN. An email is refused (URN_NOT_QUALIFIED)."
       userRef: ID!
       role: String!
           "#3308: worker sessions need a validated instruction or a live signed app.members Grant held by the worker or its role Agent, including self-leave; the holder still needs the original manager/self right. Refusal precedes target-user resolution. Instructed no-ops record a claim only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, hrn:node:hadronmemory.com:specs:cor:agt:080:24)."
@@ -17614,7 +17644,7 @@ const restTypeDefs = `#graphql
     removeAppMember(
       "#764 — the App as an id / URN."
       appRef: ID!
-      "#764 — the user as an id / email / handle / hrn:user:<handle> URN."
+      "The user as an id, handle or hrn:user:<handle> URN. An email is refused (URN_NOT_QUALIFIED)."
       userRef: ID!
           "#3308: worker sessions need a validated instruction or a live signed app.members Grant held by the worker or its role Agent, including self-leave; the holder still needs the original manager/self right. Refusal precedes target-user resolution. Instructed no-ops record a claim only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, hrn:node:hadronmemory.com:specs:cor:agt:080:24)."
       instruction: ActInstructionInput
@@ -18008,10 +18038,11 @@ const restTypeDefs = `#graphql
     org. Side effect: empty personal Memory of (user, agent) is hard-
     deleted; non-empty is retained with userMemoryOfAgentId preserved.
 
-    userRef and agentRef accept what their argument descriptions list (the user as an id, email, handle or URN; the Agent as an id or URN).
+    userRef and agentRef accept what their argument descriptions list (the user as an id, handle or URN; the Agent as an id or URN).
+    A user with no subscription to the Agent answers NOT_FOUND.
     """
     revokeAgentSubscription(
-      "#764 — the user as an id / email / handle / hrn:user:<handle> URN."
+      "The user as an id, handle or hrn:user:<handle> URN. An email is refused (URN_NOT_QUALIFIED)."
       userRef: ID!
       "#764 — the Agent as an id / URN."
       agentRef: ID!
@@ -20827,8 +20858,10 @@ const restTypeDefs = `#graphql
     AVAILABLE
     "Bound, but its session reported no model family, so it can't be matched until one is given (hrn:node:hadronmemory.com:specs:cor:agt:060:04)."
     NO_FAMILY
-    "Unbound, and no live host registration lists it."
+    "Unbound, and no live host registration lists it. Current emitted spelling until clients support UNBOUND."
     NOT_LAUNCHABLE
+    "No live session and no live host registers the worker (hrn:node:hadronmemory.com:specs:cor:agt:050:22). Reserved for a later emission switch; the server currently emits NOT_LAUNCHABLE."
+    UNBOUND
   }
 
   "#2138 §3.4 (experimental) — a worker's check status. Draft spec: hrn:node:hadronmemory.com:hadron-dev-team-vera:work:2138-experiment-spec."

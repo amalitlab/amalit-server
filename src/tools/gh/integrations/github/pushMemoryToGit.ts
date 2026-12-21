@@ -1,5 +1,7 @@
+import { preflightNodeFile } from './writeNodeToGit.js';
+import { refuseStagedCheckoutLinks } from './stagedCheckoutLinks.js';
+import { UnsafeCheckoutPathError, confinedCheckoutPath, checkoutPathExists, ensureCheckoutDirectory, writeCheckoutFile, removeCheckoutPath, removeCheckoutFile } from '../localFs/confinedCheckoutPath.js';
 import { createDecipheriv } from 'crypto';
-import { existsSync, mkdirSync, writeFileSync, rmSync } from 'fs';
 import { join, dirname } from 'path';
 import { GRAPHS_PATH } from '../../../../shared/config.js';
 import { pathUnderGraphsRoot, ProjectionPathError } from '../localFs/pathUnderGraphsRoot.js';
@@ -26,6 +28,7 @@ import { hasIncompleteMirrorMutation } from './mirrorFileMutation.js';
 import { withMirrorCheckoutLock, EncryptedMemoryFenceError } from './mirrorCheckoutLock.js';
 import { RESTORE_DEADLINE_MS } from './originRestoreDeadline.js';
 import { mirrorFailureMetadata } from './mirrorFailureMetadata.js';
+import { checkoutFailureText } from './checkoutFailureText.js';
 import { ENCRYPTED_GIT_SYNC_MESSAGE, ENCRYPTED_GIT_SYNC_UNAVAILABLE, logEncryptedGitSyncRefusal } from './encryptedGitSync.js';
 
 function memoryLocalPath(orgUrn: string, memoryUrn: string): string {
@@ -61,8 +64,12 @@ export async function pushMemoryToGit(
     return await withMirrorCheckoutLock(memoryId, () => pushMemoryToGitUnderLock(memoryId), { fenceEncryption: true });
   } catch (err) {
     if (err instanceof EncryptedMemoryFenceError) return encryptedRefusal(memoryId);
-    console.error('[pushMemoryToGit] Checkout lock failed:', err);
-    return { nodeCount: 0, error: `Git checkout lock failed: ${String(err)}` };
+    if (err instanceof UnsafeCheckoutPathError) {
+      console.error('[pushMemoryToGit] Checkout path refused', mirrorFailureMetadata(err, 'tree', 'TREE_WRITE'));
+      return { nodeCount: 0, error: 'Git checkout path refused' };
+    }
+    console.error('[pushMemoryToGit] Checkout lock failed', mirrorFailureMetadata(err, 'lock', 'LOCK_FAILED'));
+    return { nodeCount: 0, error: checkoutFailureText(err, `Git checkout lock failed: ${String(err)}`) };
   }
 }
 
@@ -127,6 +134,7 @@ async function pushMemoryToGitUnderLock(
   // (#2396). Restoration runs under the checkout lock; it never throws, so it
   // cannot mask the operation's own outcome.
   try {
+    confinedCheckoutPath(localPath, localPath);
     // 3. Clone or pull the repo, then check out the write branch. `prepareWriteBranch`
     // picks checkout/create from the branch's real local+remote existence — see
     // gitBranch.ts for why the old "pull --ff-only; on failure checkout -b" logic
@@ -146,7 +154,7 @@ async function pushMemoryToGitUnderLock(
 
       const cloneUrl = token ? toHttpsUrl(memory.source, token) : memory.source;
 
-      if (existsSync(join(localPath, '.git'))) {
+      if (checkoutPathExists(localPath, join(localPath, '.git'))) {
         if (token) {
           await execGit(['remote', 'set-url', 'origin', cloneUrl], { cwd: localPath });
         }
@@ -156,8 +164,15 @@ async function pushMemoryToGitUnderLock(
         // without a `.git` — `git clone` would then fail forever with
         // "destination path already exists and is not an empty directory".
         // Clearing it first makes the clone self-healing. (force ignores ENOENT.)
-        rmSync(localPath, { recursive: true, force: true });
-        mkdirSync(dirname(localPath), { recursive: true });
+        try {
+          removeCheckoutPath(localPath, localPath);
+        } catch (error) {
+          if (!(error instanceof UnsafeCheckoutPathError)) throw error;
+          // Preserve the entire refused tree. Repair requires a separate
+          // operator ownership/quiescence decision; this is not self-heal.
+          return { nodeCount: 0, error: 'Checkout needs operator repair after refused cleanup' };
+        }
+        ensureCheckoutDirectory(dirname(localPath), dirname(localPath));
         const cloneArgs = ['clone'];
         if (memory.readBranch) cloneArgs.push('--branch', memory.readBranch);
         // `--` ends option parsing (#561) — see the note in syncGraphFromGithub's
@@ -175,7 +190,7 @@ async function pushMemoryToGitUnderLock(
       }
       await prepareWriteBranch(localPath, branch, memory.readBranch ?? undefined);
     } catch (err) {
-      return { nodeCount: 0, error: `Git setup failed: ${(err as Error).message}` };
+      return { nodeCount: 0, error: checkoutFailureText(err, `Git setup failed: ${(err as Error).message}`) };
     }
 
     // 4. Load all LIVE nodes with edges. A soft-deleted node is a tombstone, not
@@ -209,6 +224,10 @@ async function pushMemoryToGitUnderLock(
     }
     const nodes = snapshot;
     const liveLocs = new Set(nodes.map(node => node.loc));
+
+    // Refuse the complete target/delete set before the first byte is changed.
+    for (const node of nodes) preflightNodeFile(localPath, node.loc, memory.urn);
+    confinedCheckoutPath(localPath, join(localPath, 'README.md'));
 
     // #7067: a live legacy root and a live node at the slug loc share README.md. Refuse the WHOLE push, judged on the
     // snapshot the files are rendered from and before any of them is written: the mutation answers only a Boolean, so a
@@ -260,12 +279,11 @@ async function pushMemoryToGitUnderLock(
         authoredByTask: node.authoredByTask,
         authoredByRevision: node.authoredByRevision,
       }, node.outgoingEdges);
-      preserveUnmanagedFrontmatter(frontmatter, mdPath);
+      preserveUnmanagedFrontmatter(frontmatter, mdPath, localPath);
 
       const fmYaml = gitNodeFrontmatterYaml(frontmatter, node.loc);
       const body = node.content ?? '';
-      mkdirSync(dirname(mdPath), { recursive: true });
-      writeFileSync(mdPath, `---\n${fmYaml}\n---\n\n${body}\n`, 'utf-8');
+      writeCheckoutFile(localPath, mdPath, `---\n${fmYaml}\n---\n\n${body}\n`);
 
       // Remove leftover old-format files (parent README + sidecar dir) so a
       // migrating repo reshapes cleanly and no stale sidecar masks the inline
@@ -274,8 +292,8 @@ async function pushMemoryToGitUnderLock(
       if (node.loc !== '' && mdPath === nodeFilePath(localPath, node.loc)) {
         const legacy = orphanedLegacyPaths(localPath, node.loc);
         // The same-memory LIVE snapshot is authoritative; stale/id-less parent READMEs must not roll back rows on sync (#3507).
-        if (!liveLocs.has(node.loc + ':README')) rmSync(legacy.readme, { force: true });
-        removeLegacySidecar(legacy.sidecar);
+        if (!liveLocs.has(node.loc + ':README')) removeCheckoutFile(localPath, legacy.readme);
+        removeLegacySidecar(legacy.sidecar, localPath);
       }
     }
 
@@ -315,14 +333,15 @@ async function pushMemoryToGitUnderLock(
     })) !== null;
     if (!rootPageTombstoned && rootPageRemovedAt == null) {
       const rootPath = join(localPath, 'README.md');
-      if (!existsSync(rootPath)) {
-        writeFileSync(rootPath, renderRootManifest(memory), 'utf-8');
+      if (!checkoutPathExists(localPath, rootPath)) {
+        writeCheckoutFile(localPath, rootPath, renderRootManifest(memory));
       }
     }
 
     // 7. Commit and push
     try {
       await execGit(['add', '-A'], { cwd: localPath });
+      await refuseStagedCheckoutLinks(localPath);
       const { stdout } = await execGit(['status', '--porcelain'], { cwd: localPath });
       if (!stdout.trim()) {
         // #2308: a clean tree is not "nothing to publish" (see withMirrorCheckout):
@@ -366,7 +385,7 @@ async function pushMemoryToGitUnderLock(
 
       return { nodeCount: nodes.length };
     } catch (err) {
-      return { nodeCount: 0, error: `Commit/push failed: ${(err as Error).message}` };
+      return { nodeCount: 0, error: checkoutFailureText(err, `Commit/push failed: ${(err as Error).message}`) };
     }
   } finally {
     await restoreRemote(localPath, memory.source);
@@ -383,7 +402,7 @@ async function pushMemoryToGitUnderLock(
  */
 async function restoreRemote(localPath: string, originalUrl: string): Promise<void> {
   try {
-    if (!existsSync(join(localPath, '.git'))) return;
+    if (!checkoutPathExists(localPath, join(localPath, '.git'))) return;
     await execGit(['remote', 'set-url', 'origin', originalUrl], { cwd: localPath, timeout: RESTORE_DEADLINE_MS });
   } catch (err) {
     console.error(

@@ -6,7 +6,8 @@
  * a call's own transaction stands only if it committed (checked at the operation's end). The operation's settlement
  * reads it, so the outcome does not depend on resolver order (#6147). Batched HTTP requests are not enabled (a test pins the
  * 400), so one request is one operation. Outside a GraphQL request (an MCP tool, a job, a direct resolver call) there is no
- * store: nothing is marked and a field has no operation to join, so it records for itself as before.
+ * store: nothing is marked and a field has no operation to join, so it parks nothing (#7045): `AgentTask.clonedFrom` records for
+ * itself, and a signing field writes no row of its own.
  *
  * `signingFieldUsePlugin` settles what a field parked, at the operation's end, and marks the store as settling when it starts
  * ({@link markHostKeyUseSettles}); a field parks only then ({@link inHostKeyUseOperation}), so a route that opens the store
@@ -15,13 +16,17 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { PrismaClient } from '../../generated/prisma/index.js';
 
+/** How many of these uses committed, asked of the outer client in one query. The writer, in `team`, supplies it. */
+export type CommittedUseCounter = (db: PrismaClient, ids: string[]) => Promise<number>;
 /**
- * `doorRecorded`: a row was written apart (it stands). `txRows`: one check per row written inside a call's own transaction,
- * each answering from the outer client whether that row COMMITTED (the writer, in `team`, owns the table and supplies it).
+ * `doorRecorded`: a use was written or held apart (it stands). `txRows`: one reference per use of a call's own transaction,
+ * a row id, or, in a request that collects its uses (#6234), the transaction id. `countCommitted` says, in one query for all
+ * of them, how many COMMITTED (#7045). One request fills `txRows` with one kind until its settlement has read it.
  */
 export type RequestHostKeyUse = {
   doorRecorded: boolean;
-  txRows: Array<(db: PrismaClient) => Promise<boolean>>;
+  txRows: string[];
+  countCommitted?: CommittedUseCounter;
   settles?: boolean;
   /** #6234: the uses held for the request's one row; present only once the plugin that writes it has started. */
   uses?: ParkedHostKeyUse[];
@@ -40,9 +45,12 @@ export function markHostKeyDoorRecorded(): void {
   if (store) store.doorRecorded = true;
 }
 
-/** A use row was written in a call's own transaction: it stands for the request only if `committed` (run on the outer client at the operation's end) says it is there. */
-export function markHostKeyTxRow(committed: (db: PrismaClient) => Promise<boolean>): void {
-  requestHostKeyUseStorage.getStore()?.txRows.push(committed);
+/** A use row was written in a call's own transaction: it stands for the request only if `countCommitted` (run on the outer client at the operation's end) finds it. */
+export function markHostKeyTxRow(id: string, countCommitted: CommittedUseCounter): void {
+  const store = requestHostKeyUseStorage.getStore();
+  if (!store) return;
+  store.txRows.push(id);
+  store.countCommitted = countCommitted;
 }
 
 /**
@@ -54,7 +62,8 @@ export async function hostKeyDoorRecorded(db: PrismaClient): Promise<boolean> {
   const store = requestHostKeyUseStorage.getStore();
   if (!store) return false;
   if (store.doorRecorded) return true;
-  return (await Promise.all(store.txRows.map((committed) => committed(db)))).some(Boolean);
+  if (!store.countCommitted) return false; // set with the first id, so never an empty list
+  return (await store.countCommitted(db, store.txRows)) > 0;
 }
 
 /** The operation's settling plugin announces itself: from here on a field of this request may park its use, because something will write it. */
@@ -102,16 +111,18 @@ export function markHostKeyUsesCollected(): void {
 /**
  * Hold a use for the request's one row. False when the request does not collect (no store, or no plugin to write it): the
  * caller then writes its own row, as outside a GraphQL request. A use held apart marks the request at once (it stands); one
- * held in a transaction marks it through `committed`, judged at the operation's end, like {@link markHostKeyTxRow}.
+ * held in a transaction marks it through `countCommitted`, judged at the operation's end, like {@link markHostKeyTxRow}.
  */
-export function parkHostKeyUse(use: Omit<ParkedHostKeyUse, 'root' | 'seq'>, committed?: (db: PrismaClient) => Promise<boolean>): boolean {
+export function parkHostKeyUse(use: Omit<ParkedHostKeyUse, 'root' | 'seq'>, countCommitted?: CommittedUseCounter): boolean {
   const store = requestHostKeyUseStorage.getStore();
   // After the row was written (a root field still running when the answer went, which the settlement waits for, so this is
   // the backstop): the caller writes its own row rather than lose the use.
   if (!store?.uses || store.taken) return false;
   store.uses.push({ ...use, root: rootFieldOrdinal.getStore() ?? Number.MAX_SAFE_INTEGER, seq: store.uses.length });
-  if (committed) store.txRows.push(committed);
-  else store.doorRecorded = true;
+  if (countCommitted && use.xid !== null) {
+    store.txRows.push(use.xid);
+    store.countCommitted = countCommitted;
+  } else store.doorRecorded = true;
   return true;
 }
 

@@ -287,8 +287,8 @@ Use a fixture user token from the final output. A one-command environment
 avoids replacing your team's normal CLI login or server configuration:
 
 ```sh
-HADRON_TOKEN="$FIXTURE_USER_TOKEN" hadron --server http://localhost:18400 auth whoami
-HADRON_TOKEN="$FIXTURE_USER_TOKEN" hadron --server http://localhost:18400 memory list
+AMALIT_TOKEN="$FIXTURE_USER_TOKEN" amalit --server http://localhost:18400 auth whoami
+AMALIT_TOKEN="$FIXTURE_USER_TOKEN" amalit --server http://localhost:18400 memory list
 ```
 
 GraphQL is `http://localhost:18400/graphql`; MCP is

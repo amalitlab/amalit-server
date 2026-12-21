@@ -11,6 +11,7 @@ import { clearPortFile, portFilePath, writePortFile } from '../shared/lib/portFi
 import { closeHttpListenerOutcome } from './lib/httpShutdown.js';
 import { errorToken, logFailedShutdownSteps, type EmbeddingStopOutcomes, type StepOutcome } from '../shared/lib/shutdownSteps.js';
 import { stopProcessMinuteLine } from '../shared/lib/telemetry/processLine.js';
+import { shutdownSpanSink } from '../shared/lib/telemetry/spans.js';
 
 const port = Number(process.env.PORT ?? 4000);
 
@@ -74,6 +75,8 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) process.once(signal, () => 
     else if (embedding.status === 'fulfilled') steps.push(['embedding_worker', embedding.value?.worker ?? 'unreported'], ['embedding_publisher', embedding.value?.publisher ?? 'unreported']);
     else steps.push(['embedding_worker', rejected(embedding)]);
     const exitCode = logFailedShutdownSteps(steps) === 0 ? 0 : 1;
+    // #7099: export the spans still buffered (a no-op when telemetry is off; never throws, and the deadline above holds).
+    await shutdownSpanSink();
     try {
       await db.$disconnect();
     } catch {

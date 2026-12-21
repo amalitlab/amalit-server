@@ -11,9 +11,8 @@
  *
  * The commands come from `fixtures/amalitCliCommands.json`, a pinned copy of the CLI's command table (sha256 below; no
  * network read). A line that must keep the old text is listed in KEEPS with the matched text, how many lines carry it, and
- * why: a new line quoting the old binary fails, and so does an entry whose text is gone or whose count moved. The scripts
- * under `scripts/` still run the old binary until the switch to `amalit` (QSG = A, #7469): when that lands, their entries
- * go from this list.
+ * why: a new line quoting the old binary fails, and so does an entry whose text is gone or whose count moved. The host
+ * scripts under `scripts/` run the CLI as `amalit` since #7469 (QSG = A), so none of them is kept here.
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -36,7 +35,6 @@ const SKIP = (path: string) => path.startsWith('src/generated/') || path === 'pn
 /** `text` is what the old binary's name is followed by on the line (up to and including the command), so this file never quotes it. */
 type Keep = { file: string; text: string; lines: number; why: string };
 const LEGACY_SKILL = 'the legacy generated-by line a pre-rename skill file carries, which the parser still reads (#7381)';
-const SCRIPT_WHY = 'the host script still runs or quotes the old binary until it switches to amalit (QSG = A, #7469)';
 const KEEPS: Keep[] = [
   { file: 'docs/engineering/reference-boot-prompt-4228.md', text: ' team', lines: 2, why: 'a historical reference copy of the #4228 boot prompt, quoted as it was written' },
   { file: 'docs/engineering/reference-boot-prompt-4228.md', text: ' agent', lines: 5, why: 'a historical reference copy of the #4228 boot prompt, quoted as it was written' },
@@ -48,27 +46,7 @@ const KEEPS: Keep[] = [
   { file: 'prisma/migrations/20260919170000_backfill_node_role/migration.sql', text: ' node', lines: 1, why: 'a comment in an applied migration, never edited' },
   { file: 'prisma/migrations/20260919170000_backfill_node_role/migration.sql', text: ' spec', lines: 1, why: 'a comment in an applied migration, never edited' },
   { file: 'prisma/migrations/20260920010000_drop_org_skill_prefix/migration.sql', text: ' skill', lines: 1, why: 'a comment in an applied migration, never edited' },
-  { file: 'scripts/check-sdl-spec-citations.mjs', text: ' spec', lines: 1, why: SCRIPT_WHY },
-  { file: 'scripts/e2e/README.md', text: ' --server http://localhost:18400 auth', lines: 1, why: 'the E2E stack README documents a host call; moves with the host scripts (#7469)' },
-  { file: 'scripts/e2e/README.md', text: ' --server http://localhost:18400 memory', lines: 1, why: 'the E2E stack README documents a host call; moves with the host scripts (#7469)' },
-  { file: 'scripts/lib/openTaskLine.test.ts', text: ' team', lines: 2, why: SCRIPT_WHY },
-  { file: 'scripts/lib/openTaskLine.ts', text: ' team', lines: 2, why: SCRIPT_WHY },
-  { file: 'scripts/merge-train-operator-close-out-train6052.test.ts', text: ' team', lines: 10, why: SCRIPT_WHY },
-  { file: 'scripts/merge-train-operator-reject-invalid-tasks6052.test.ts', text: ' team', lines: 3, why: SCRIPT_WHY },
-  { file: 'scripts/merge-train.mjs', text: ' team', lines: 9, why: SCRIPT_WHY },
-  { file: 'scripts/merge-train.mjs', text: ' agentic-usage', lines: 1, why: SCRIPT_WHY },
-  { file: 'scripts/merge-train5907.test.ts', text: ' team', lines: 1, why: SCRIPT_WHY },
-  { file: 'scripts/merge-train6179.test.ts', text: ' team', lines: 2, why: SCRIPT_WHY },
-  { file: 'scripts/merge-train6182.test.ts', text: ' team', lines: 3, why: SCRIPT_WHY },
-  { file: 'scripts/merge-train6651.test.ts', text: ' team', lines: 1, why: SCRIPT_WHY },
-  { file: 'scripts/orca-attention-router/README.md', text: ' team', lines: 3, why: SCRIPT_WHY },
-  { file: 'scripts/orca-attention-router/router.ts', text: ' team', lines: 2, why: SCRIPT_WHY },
-  { file: 'scripts/orca-attention-router/testdata/screen-verdicts.json', text: ' node', lines: 2, why: SCRIPT_WHY },
-  { file: 'scripts/refresh-sdl-spec-citation-snapshot.mjs', text: ' spec', lines: 5, why: SCRIPT_WHY },
-  { file: 'scripts/ticker-wake/README.md', text: ' team', lines: 7, why: SCRIPT_WHY },
-  { file: 'scripts/ticker-wake/ticker-wake.test.ts', text: ' team', lines: 21, why: SCRIPT_WHY },
-  { file: 'scripts/ticker-wake/ticker-wake.ts', text: ' team', lines: 9, why: SCRIPT_WHY },
-  { file: 'scripts/ticker-wake/ticker-wake.ts', text: ' api', lines: 1, why: SCRIPT_WHY },
+  { file: 'scripts/orca-attention-router/testdata/screen-verdicts.json', text: ' node', lines: 2, why: 'a verbatim terminal capture used as a test input, never edited' },
   { file: 'src/modules/platform/lib/runner/tools/searchTools.test.ts', text: ' memory', lines: 3, why: 'a web search query for the product name, not a CLI command' },
   { file: 'src/modules/platform/lib/runner/tools/webPollTools.ts', text: ' secret', lines: 1, why: 'names the product\'s secret store, not a CLI command (#7381 blind P3-4)' },
   { file: 'src/modules/platform/lib/skilldoc/__fixtures__/skilldoc-fixtures.json', text: ' skill', lines: 24, why: LEGACY_SKILL },

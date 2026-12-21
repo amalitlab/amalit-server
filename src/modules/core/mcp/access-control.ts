@@ -26,7 +26,7 @@ import { isPureAppKeyShape } from '../../auth/lib/auth/pureAppKeyShape.js';
  *     installs auto-pass.
  */
 
-import type { Memory, Prisma, PrismaClient } from '../../../generated/prisma/index.js';
+import type { Memory, MemoryShareRole, Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { isAppSelectableBy } from '../../auth/auth/user-app-resolution.js';
 import { getOrgReadableMemoryIds } from '../lib/auth/orgReadableMemory.js';
@@ -41,7 +41,8 @@ import { isInstallMemoryRow } from '../lib/auth/installMemoryRow.js';
 import { memoryAccessRules } from '../lib/auth/memoryAccessRules.js';
 import type { StrictOwnerHoldBatch } from '../needs.js';
 import { isAppTenantRow } from '../lib/auth/appIdTenant.js';
-import { actsAsThemselves, granteeShareAccess } from '../lib/auth/granteeShareAccess.js';
+import { actsAsThemselves, granteeShareAccess, type KnownGranteeShares } from '../lib/auth/granteeShareAccess.js';
+import { findLiveMemoryShares } from '../lib/memoryShareEnd.js';
 import { foreignIdentityScopedMemoryFilter } from '../lib/auth/memoryOwnership.js';
 import { agentDefinitionIds, isAgentDefinitionRow } from '../lib/auth/agentDefinitionRow.js';
 import { memoizedMemoryAccess } from '../lib/auth/memoryAccessMemo.js';
@@ -255,14 +256,15 @@ function directMemoryOwner(auth: AuthContext, userId: string | null): boolean {
   return !!userId && auth.userId === userId && actsAsThemselves(auth);
 }
 
-/** Options the #6352 share arm reads: the gate's own, plus a batch's share rows. */
+/** Options the share arm reads: the gate's own, plus a batch's shares. */
 interface ShareArmOptions extends MemoryGateOptions {
   /**
-   * #6352: the ids among a batch's candidates that carry a MemoryShare row for this caller, read once for the batch. A
-   * prefilter only: a row outside it has no share to judge, and a row inside it is still judged by `granteeShareAccess`.
-   * Unset (a point read), every personal row is judged.
+   * The caller's live shares and memberships, read once for a batch ({@link loadKnownShares}) and handed to
+   * `granteeShareAccess` in place of its own two lookups. Two states only (#6958, P3-7): unset means a point read, where the
+   * share arm looks the share up itself; set means the batch has read them, and a memory with no entry in `roles` has no
+   * live share (an empty map is "no candidates", never "not read").
    */
-  shareRowIds?: ReadonlySet<string>;
+  knownShares?: KnownGranteeShares;
 }
 
 /**
@@ -279,7 +281,9 @@ interface ShareArmOptions extends MemoryGateOptions {
  *
  * App scope follows the owner's discovery: with an App selected, a share is in view when it was made in that App or
  * is free-standing (app_id NULL); another App's share is reached only by naming it (`opts.explicitRef`). No
- * AgentSubscription is asked: the share alone admits (#5389). Widening a selected App's view further is QAO, not this.
+ * AgentSubscription is asked: the share alone admits. Lists and searches stay with the selected App, as for the owner's
+ * own memories: Holger's answer A to question QAO (hrn:node:hadronmemory.com:hadron-dev-team-shared:questions:QAO), so this
+ * arm does not widen a selected App's view.
  */
 async function shareAdmits(
   db: PrismaClient,
@@ -292,28 +296,51 @@ async function shareAdmits(
   if (memory.class !== 'personal' || !auth.userId || memory.userId === auth.userId) return false;
   if (!actsAsThemselves(auth)) return false;
   if (!opts.explicitRef && auth.appId && memory.appId !== null && memory.appId !== auth.appId) return false;
-  if (opts.shareRowIds && !opts.shareRowIds.has(memory.id)) return false;
-  return granteeShareAccess(db, auth.userId, memory, { requireWrite });
+  return granteeShareAccess(db, auth.userId, memory, { requireWrite, known: opts.knownShares });
+}
+
+/**
+ * #6958: the caller's live shares among a batch's rows (other people's personal memories), and the caller's live
+ * memberships among those memories' organizations: two statements for the whole batch, whatever its size, and none when
+ * no row is a candidate. Undefined for a caller the share arm refuses, which asks for neither. `roles`, when given, are
+ * live shares the caller already read: they must hold every live share of the caller among the rows (the caller's whole
+ * set, `findLiveMemoryShares(db, userId)`, does), since a row with no entry is judged to have none. Entries for other
+ * memories are ignored.
+ */
+async function loadKnownShares(
+  db: PrismaClient,
+  auth: AuthContext,
+  rows: ReadonlyArray<{ id: string; class: string; userId: string | null; organizationId: string | null }>,
+  roles?: ReadonlyMap<string, MemoryShareRole>,
+): Promise<KnownGranteeShares | undefined> {
+  if (!actsAsThemselves(auth)) return undefined;
+  const candidates = rows.filter((m) => m.class === 'personal' && m.userId !== auth.userId);
+  const live = roles ?? await findLiveMemoryShares(db, auth.userId, candidates.map((m) => m.id));
+  const orgIds = [...new Set(candidates
+    .filter((m) => m.organizationId !== null && live.has(m.id)).map((m) => m.organizationId as string))];
+  const liveOrgIds = orgIds.length === 0 ? new Set<string>() : new Set((await db.orgMember.findMany({
+    where: { userId: auth.userId, organizationId: { in: orgIds }, ...LIVE_ORG_MEMBERSHIP },
+    select: { organizationId: true },
+  })).map((m) => m.organizationId));
+  return { roles: live, liveOrgIds };
 }
 
 /**
  * #6352: the personal memories shared with the caller that the canonical row gate admits, for enumeration
  * (`getAccessibleMemoryIds`, `hadron_list_memories`). Empty for every caller the share arm refuses, without a query.
- * Candidates are the caller's share rows on live personal memories; the decision is {@link filterReadableMemoryIds}',
- * so a listing never shows a share the point gate would refuse (App scope included).
+ * Candidates are the caller's live shares on live personal memories, read once; the decision is
+ * {@link filterReadableMemoryIds}', handed those shares (#6958), so a listing never shows a share the point gate would
+ * refuse (App scope included). `opts.access` and `opts.personalAppKeyIds` are the caller's own, when it has read them.
  */
 export async function readableSharedMemoryIds(
   db: PrismaClient,
   auth: AuthContext,
-  opts: { access?: Map<string, string> } = {},
+  opts: { access?: Map<string, string>; personalAppKeyIds?: ReadonlySet<string> } = {},
 ): Promise<string[]> {
   if (!actsAsThemselves(auth)) return [];
-  const rows = await db.memoryShare.findMany({
-    where: { granteeId: auth.userId!, memory: { class: 'personal', deletedAt: null } },
-    select: { memoryId: true },
-  });
-  if (rows.length === 0) return [];
-  return [...await filterReadableMemoryIds(db, auth, rows.map((r) => r.memoryId), opts)];
+  const roles = await findLiveMemoryShares(db, auth.userId);
+  if (roles.size === 0) return [];
+  return [...await filterReadableMemoryIds(db, auth, roles.keys(), { ...opts, shareRoles: roles })];
 }
 
 /**
@@ -357,7 +384,7 @@ const MEMORY_WRITE_ROW_SELECT = {
 } as const satisfies Prisma.MemorySelect;
 type MemoryWriteRow = Prisma.MemoryGetPayload<{ select: typeof MEMORY_WRITE_ROW_SELECT }>;
 
-interface MemoryWriteRowOptions extends MemoryGateOptions {
+interface MemoryWriteRowOptions extends ShareArmOptions {
   /** A REQUEST-SCOPED memo of `getMemoryAccess(db, auth)` for this same auth, loaded once for a batch. */
   access?: Map<string, string>;
   /** #6715: the batch's rows that are an Agent's instructions (`agentDefinitionIds`), loaded once for a platform admin. */
@@ -527,8 +554,9 @@ async function canWriteToMemoryRow(
  * {@link filterReadableMemoryIds} is to {@link canReadMemory}. It loads the rows once, which of them are an Agent's
  * instructions once, and the access map at most once, and then asks the row gate itself for each row, so its answer is
  * the gate's for every row (install memories, user-owned rows and an Agent's instructions included). An ordinary
- * org-owned row a platform ADMIN/OWNER writes by the role costs no further query; the arms that ask a rule of their own
- * (an owner's row, an Agent's `system` row, a grant destination) still ask it per row.
+ * org-owned row a platform ADMIN/OWNER writes by the role costs no further query, nor does a row shared with the caller
+ * (its share and the caller's membership are read once for the batch, #6958); the arms that ask a rule of their own (an
+ * owner's row, an Agent's `system` row, a grant destination) still ask it per row.
  */
 export async function filterWritableMemoryIds(
   db: PrismaClient,
@@ -542,9 +570,11 @@ export async function filterWritableMemoryIds(
   const isPlatformAdmin = auth.roles?.includes('ADMIN') || auth.roles?.includes('OWNER');
   const definitionIds = isPlatformAdmin ? await agentDefinitionIds(db, memories) : undefined;
   const access = opts.access ?? await getMemoryAccess(db, auth);
+  // #6958: the caller's shares and memberships among the rows, read once, so a shared row costs no lookup of its own.
+  const knownShares = await loadKnownShares(db, auth, memories);
   const writable = new Set<string>();
   for (const memory of memories) {
-    if (await canWriteToMemoryRow(db, auth, memory, { definitionIds, access })) writable.add(memory.id);
+    if (await canWriteToMemoryRow(db, auth, memory, { definitionIds, access, knownShares })) writable.add(memory.id);
   }
   return writable;
 }
@@ -823,7 +853,13 @@ export async function filterReadableMemoryIds(
   db: PrismaClient,
   auth: AuthContext,
   memoryIds: Iterable<string>,
-  opts: { access?: Map<string, string> } = {},
+  opts: {
+    access?: Map<string, string>;
+    /** #6958: the caller's `personalKeyReach`, when the caller has read it already. */
+    personalAppKeyIds?: ReadonlySet<string>;
+    /** #6958: the caller's live shares, when the caller has read them already (`findLiveMemoryShares`). */
+    shareRoles?: ReadonlyMap<string, MemoryShareRole>;
+  } = {},
 ): Promise<Set<string>> {
   const ids = [...new Set(memoryIds)];
   if (ids.length === 0) return new Set();
@@ -864,8 +900,8 @@ export async function filterReadableMemoryIds(
   // function over the same candidate ids, so a row is admitted exactly when the per-row call would have admitted it.
   const grantReachIds = memories.length > 0 && isPureAppKeyShape(auth)
     ? await memoryAccessRules().readGrantReach.reach({ db, caller: auth, onlyIds: memories.map((memory) => memory.id) }) : undefined;
-  const personalAppKeyIds = memories.some(memory => memory.class === 'personal')
-    ? new Set(await memoryAccessRules().personalKeyReach.reach({ db, caller: auth })) : undefined;
+  const personalAppKeyIds = opts.personalAppKeyIds ?? (memories.some(memory => memory.class === 'personal')
+    ? new Set(await memoryAccessRules().personalKeyReach.reach({ db, caller: auth })) : undefined);
   const ownCandidates = memories.filter((memory) => memoryAccessRules().ownAppIdMemory.mayBe(auth, memory));
   const ownAppIds = ownCandidates.length
     ? await memoryAccessRules().ownAppIdMemory.reach({ db, caller: auth, onlyIds: ownCandidates.map((memory) => memory.id) }) : undefined;
@@ -873,13 +909,9 @@ export async function filterReadableMemoryIds(
   const strictOwnerHold = auth.appId && auth.userId
     ? await memoryAccessRules().strictOwnerHold.batch({ db, appId: auth.appId, userId: auth.userId, rows: memories })
     : undefined;
-  // #6352: the caller's share rows among the batch's other people's personal memories, read once (a prefilter only).
-  const shareCandidates = auth.userId ? memories.filter((m) => m.class === 'personal' && m.userId !== auth.userId) : [];
-  const shareRowIds = shareCandidates.length > 0 && actsAsThemselves(auth)
-    ? new Set((await db.memoryShare.findMany({
-      where: { granteeId: auth.userId!, memoryId: { in: shareCandidates.map((m) => m.id) } }, select: { memoryId: true },
-    })).map((r) => r.memoryId))
-    : undefined;
+  // #6352, #6958: the caller's live shares among the batch's other people's personal memories and the caller's live
+  // memberships, read once for the batch (or handed in), so the share arm makes no lookup per row.
+  const knownShares = await loadKnownShares(db, auth, memories, opts.shareRoles);
 
   const readable = new Set<string>();
   for (const memory of memories) {
@@ -892,7 +924,7 @@ export async function filterReadableMemoryIds(
         grantReachIds,
         ownAppMemoryIds: ownAppIds,
         personalAppKeyIds,
-        shareRowIds,
+        knownShares,
         definitionIds,
         installedReadIds,
         managedDefinitionIds,
@@ -924,11 +956,11 @@ export async function getAccessibleMemoryIds(
     });
     const workerIds = await memoryAccessRules().workingMemoryReach.reach({ db, caller: auth });
     // #6352: the filter above leaves out other people's personal memories, so a share with this caller comes in here, as
-    // it does for every other caller below (readableSharedMemoryIds is already decided by the row gate).
-    const sharedIds = await readableSharedMemoryIds(db, auth);
-    const candidates = [...new Set([...all.map((memory) => memory.id), ...workerIds])];
-    const readable = await filterReadableMemoryIds(db, auth, candidates);
-    return [...new Set([...candidates.filter((id) => readable.has(id)), ...sharedIds])];
+    // it does for every other caller below. #6958: the shares are read once and join the one batch the row gate judges.
+    const shareRoles = actsAsThemselves(auth) ? await findLiveMemoryShares(db, auth.userId) : undefined;
+    const candidates = [...new Set([...all.map((memory) => memory.id), ...workerIds, ...(shareRoles?.keys() ?? [])])];
+    const readable = await filterReadableMemoryIds(db, auth, candidates, { shareRoles });
+    return candidates.filter((id) => readable.has(id));
   }
 
   // Per D-2026-05-21-003 advisory branch: when no active App is selected
@@ -937,11 +969,13 @@ export async function getAccessibleMemoryIds(
   // and for users with no App memberships.
   const access = await getMemoryAccess(db, auth);
   // #6352: and the personal memories shared with a person acting as themselves that the row gate admits (App scope
-  // included), so a share is findable wherever it is readable, as GraphQL's node gate already lists it.
+  // included), so a share is findable wherever it is readable, as GraphQL's node gate already lists it. #6958: the
+  // personal key's reach is read once here and passed on.
+  const personalKeyIds = await memoryAccessRules().personalKeyReach.reach({ db, caller: auth });
   return [...new Set([
     ...access.keys(),
-    ...await memoryAccessRules().personalKeyReach.reach({ db, caller: auth }),
-    ...await readableSharedMemoryIds(db, auth, { access }),
+    ...personalKeyIds,
+    ...await readableSharedMemoryIds(db, auth, { access, personalAppKeyIds: new Set(personalKeyIds) }),
   ])];
 }
 

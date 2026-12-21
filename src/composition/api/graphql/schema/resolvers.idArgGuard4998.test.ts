@@ -131,6 +131,7 @@ export const ALLOWED_ID_ARGS: Record<string, string> = {
   'Mutation.createAppUser.externalId': 'an external-system label, not a Hadron entity',
   'Mutation.startAgentSession.externalUserId': 'an external-system label, not a Hadron entity',
   'Mutation.endAgentSession.sessionId': 'Session: no ref resolver (#775 N/A)',
+  'Mutation.blankGrantUseNote.eventId': 'a grant use event (GrantUse.id): an event has no URN and no ref resolver (#775 N/A); #6518 names the argument',
   'Mutation.linkMemoryToUser.externalUserId': 'an external-system label, not a Hadron entity',
 };
 

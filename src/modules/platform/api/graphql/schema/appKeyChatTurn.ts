@@ -75,7 +75,7 @@ export async function admitAppKeyChatTurn(ctx: Context, chat: { id: string; memo
   // not admitted either: `validateChatScopeInvariants` treats an app-class chat root without `data.scope` as corruption
   // (only personal and knowledge chats from before the stamp may lack one), so the turn would refuse it for every caller;
   // refusing it here makes the key's answer the same CHAT_NOT_FOUND as every other refusal, and not the turn's
-  // CHAT_MEMORY_OUT_OF_SCOPE, which would tell the key that the chat exists. No count of stored chats is needed for that.
+  // CHAT_MEMORY_OUT_OF_SCOPE, which would tell the key that the chat exists.
   const stampAllowed = stored?.scope === 'shared';
   if (!row || row.memory.isEncrypted || sharedHomeCount !== 1 || !stampAllowed || typeof forUserId !== 'string') throw chatNotFoundError();
   if (!(await appKeyMayActFor(ctx, forUserId))) throw chatNotFoundError();

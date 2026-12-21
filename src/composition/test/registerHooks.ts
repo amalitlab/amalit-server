@@ -24,7 +24,7 @@ import { platformNeeds, type UsageActivityRead, type WorkerTerminalNeed } from '
 import { analyticsNeeds } from '../../modules/analytics/needs.js';
 import {
   projNeeds, type AlarmDoors, type AssigneeStops, type AssignmentLaunch, type ContextResets, type EventPayloads, type HostKeyDoors,
-  type MatcherTickSteps, type SessionEnds, type StallTickSteps, type StoppedAndHeld, type WakeBudget,
+  type MatcherTickSteps, type RegisterAnswers, type SessionEnds, type StallTickSteps, type StoppedAndHeld, type WakeBudget,
 } from '../../modules/proj/needs.js';
 import { isUsageActivityBucketSize } from '../../modules/analytics/lib/usageActivity.js';
 import { authoredNodeFields } from '../../modules/core/lib/nodeTrackedFields.js';
@@ -472,6 +472,11 @@ projNeeds.provide('alarmDoors', 'team', async () => {
     lockAppHostLapse: hosts.lockAppHostLapse, cancelLiveReset: contextReset.cancelLiveReset,
     holdForStopLease: contextReset.holdForStopLease, teamHealthView: teamDark.teamHealthView,
   });
+});
+// `proj`'s slot `registerAnswers` (hadron-server#6891), the same way: `team`'s own function, loaded on the call.
+projNeeds.provide('registerAnswers', 'team', async () => {
+  const answerCore = await import('../../modules/team/lib/actionRegister/answerCore.js');
+  return Object.freeze<RegisterAnswers>({ openRegisterAnswers: answerCore.openRegisterAnswers });
 });
 
 // `proj`'s task-door slots (hadron-server#6890), the same way: `team`'s own functions, loaded on the call, so a test

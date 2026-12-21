@@ -82,6 +82,7 @@
  * | `stoppedAndHeld`, required | `team` (which workers are stopped, held or launchable now, and the App's stop fence; its own functions and values) |
  * | `alarmDoors`, required | `team` (the host-lapse lock, the end of a live context reset with its stop lease, and the team's health, for the alarm and availability doors; its own functions) |
  * | `assigneeStops`, `wakeBudget`, `assignmentLaunch`, `sessionEnds`, `contextResets`, `hostKeyDoors`, `eventPayloads`, all required | `team` (its own functions, called by `proj`'s task doors where they called them before, in the write's own transaction; #6890) |
+ * | `registerAnswers`, required | `team` (the role task an action code maps to, for a task warning's codes, read as the caller; its own function) |
  *
  * Importing this module registers them. `registerOwnerRootHooks` is exported for a test that cleared them.
  */
@@ -93,7 +94,6 @@ import { readableUserMergeCollisions } from '../modules/platform/lib/userMergeCo
 import { userMergeOpenAlarmCount } from '../modules/proj/lib/agentTasks/userMergeAlarmCount.js';
 import { markNeedsComposed } from '../shared/lib/needs.js';
 import { refuseReservedTeamHandle } from '../modules/platform/lib/teamTagSnapshot.js';
-import { organizationsOnceNamed } from '../modules/core/lib/urnAlias.js';
 import { coreNeeds } from '../modules/core/needs.js';
 import { dbClientNeeds } from '../shared/integrations/db/needs.js';
 import {
@@ -120,11 +120,12 @@ import { appKeyHostUses, appKeyHostUsesPage } from '../modules/team/api/graphql/
 import { lockStampAuthority, wakeStampsFor } from '../modules/team/lib/tickers/postStamp.js';
 import { askingAgentId } from '../modules/team/api/graphql/schema/resolvers.actionRegisterIndex.js';
 import { resolveActionAnswer } from '../modules/team/lib/actionRegister/answer.js';
+import { openRegisterAnswers } from '../modules/team/lib/actionRegister/answerCore.js';
 import { loadPendingReasons } from '../modules/team/lib/tickers/checkPending.js';
 import { analyticsNeeds } from '../modules/analytics/needs.js';
 import {
   projNeeds, type AlarmDoors, type AssigneeStops, type AssignmentLaunch, type ContextResets, type EventPayloads, type HostKeyDoors,
-  type MatcherTickSteps, type SessionEnds, type StallTickSteps, type StoppedAndHeld, type WakeBudget,
+  type MatcherTickSteps, type RegisterAnswers, type SessionEnds, type StallTickSteps, type StoppedAndHeld, type WakeBudget,
 } from '../modules/proj/needs.js';
 import { refuseStoppedAssignee } from '../modules/team/lib/stopSignals/enforce.js';
 import { lockWakeBudget } from '../modules/team/lib/tickers/dueWakes.js';
@@ -144,7 +145,6 @@ import { attributedRequestActivity } from '../modules/platform/lib/requestActivi
 import { resolveRunTools } from './lib/runner/tools/index.js';
 import { usageQueries } from '../modules/analytics/api/graphql/schema/resolvers.query.usage.js';
 import { isUsageActivityBucketSize } from '../modules/analytics/lib/usageActivity.js';
-import { authoredNodeFields } from '../modules/core/lib/nodeTrackedFields.js';
 import { workerReferenceError } from '../modules/platform/lib/workerReferenceError.js';
 import { questionLogBeforeMemoryReconfigured, questionsBeforeMemoryRemoved } from '../modules/platform/lib/questions/memoryContainment.js';
 import { platformOwnedNodeFamilies } from '../modules/platform/lib/ownedNodeFamilies.js';
@@ -176,7 +176,7 @@ import { holdsContentReadIndependently } from '../modules/core/api/graphql/schem
 import { endDepartedMemberGrants } from '../modules/platform/lib/grants/departure.js';
 import { personAccessReduced } from '../modules/platform/lib/workerSessionCredential.js';
 import { assertLedgerSnapshotFresh, detachOwnerFromLedger } from '../modules/billing/lib/metering/ledgerOwner.js';
-import { assertPersonMemoriesMayBeErased } from '../modules/core/controller/operations/erasePersonMemories.js';
+import { fillCore, fillCoreAuthNeeds, fillCoreDbClientNeeds } from '../modules/core/fill.js';
 import {
   deleteOwnerSecrets, endPersonGrants, erasePersonConnections, erasePersonMemberships, erasePersonOwnedData,
   releasePersonHoldsAndSessions, removeOrganizationChatTools,
@@ -205,12 +205,12 @@ registerLinkReader();
 /** `auth`'s slots: QOJ's merge-preview collision answer is filled by platform and alarm count by proj; absent providers refuse the call. */
 export function provideAuthNeeds(): void {
   authNeeds.provide('refuseReservedHandle', 'platform', refuseReservedTeamHandle);
-  authNeeds.provide('organizationsOnceNamed', 'core', organizationsOnceNamed);
+  // `core`'s two slots here (`organizationsOnceNamed`, `beforePersonMemoriesErased`): `core` fills them itself (#6896).
+  fillCoreAuthNeeds();
   authNeeds.provide('userMergeCollisions', 'platform', readableUserMergeCollisions);
   authNeeds.provide('userMergeOpenAlarmCount', 'proj', userMergeOpenAlarmCount);
   // Deleting an owner (`auth/needs.ts`, "Deleting an owner"): `auth` owns the transaction and asks each module for its part.
   authNeeds.provide('ownerLedgerSnapshotFresh', 'billing', assertLedgerSnapshotFresh);
-  authNeeds.provide('beforePersonMemoriesErased', 'core', assertPersonMemoriesMayBeErased);
   authNeeds.provide('erasePersonOwnedData', 'platform', erasePersonOwnedData);
   authNeeds.provide('releasePersonHoldsAndSessions', 'platform', releasePersonHoldsAndSessions);
   authNeeds.provide('erasePersonConnections', 'platform', erasePersonConnections);
@@ -224,8 +224,6 @@ export function provideAuthNeeds(): void {
   // A person's access is reduced (`auth/needs.ts`, "A person's access is reduced").
   authNeeds.provide('personAccessReduced', 'platform', personAccessReduced);
 }
-
-provideAuthNeeds();
 
 /**
  * `core`'s slots (`core/needs.ts`). Required: the module above that can hold a memory against its removal, the one that
@@ -273,8 +271,6 @@ export function provideCoreNeeds(): void {
   // Where a write that names an App's install memory runs (optional; without it such a write is refused).
   coreNeeds.provide('installTarget', 'platform', () => appInstallTargetWrites);
 }
-
-provideCoreNeeds();
 
 // The records below are frozen: every caller of a slot is handed the same object, and none may change it.
 /** What fills `platform`'s slot `usageActivity`: `analytics`' query and guard, nothing added. */
@@ -340,8 +336,6 @@ export function providePlatformNeeds(): void {
   platformNeeds.provide('modelGroups', 'proj', async () => projModelGroups);
 }
 
-providePlatformNeeds();
-
 /**
  * `analytics`' slot (`analytics/needs.ts`), required: whether a request counts as live activity of the session it is
  * attributed to. Sessions are `platform`'s, so the judgment is.
@@ -349,8 +343,6 @@ providePlatformNeeds();
 export function provideAnalyticsNeeds(): void {
   analyticsNeeds.provide('requestCountsAsActivity', 'platform', attributedRequestActivity);
 }
-
-provideAnalyticsNeeds();
 
 /** `team`'s steps of the matcher tick, its own functions as they are (`proj/needs.ts`). */
 const teamMatcherTickSteps: MatcherTickSteps = Object.freeze<MatcherTickSteps>({
@@ -377,17 +369,22 @@ const teamContextResets: ContextResets = Object.freeze<ContextResets>({ requestC
 const teamHostKeyDoors: HostKeyDoors = Object.freeze<HostKeyDoors>({ keyHostId, runAsSelfRecordedKeyCall });
 const teamEventPayloads: EventPayloads = Object.freeze<EventPayloads>({ eventPayloadFor });
 
+/** `team`'s action register as a task warning asks it, its own function as it is (`proj/needs.ts`, #6891). */
+const teamRegisterAnswers: RegisterAnswers = Object.freeze<RegisterAnswers>({ openRegisterAnswers });
+
 /**
  * `proj`'s slots (`proj/needs.ts`), all required: the steps of `team` that `proj`'s matcher tick and stall tick run,
  * each at its place in the pass (hadron-server#6887), `team`'s answers about stopped and held workers
- * (hadron-server#6889), what the alarm and availability doors ask of `team` (hadron-server#6888), and `team`'s calls of
- * `proj`'s task doors (hadron-server#6890). The test setup fills them under the same name (`test/registerHooks.ts`).
+ * (hadron-server#6889), what the alarm and availability doors ask of `team` (hadron-server#6888), the register answer
+ * of a task warning (hadron-server#6891), and `team`'s calls of `proj`'s task doors (hadron-server#6890). The test
+ * setup fills them under the same name (`test/registerHooks.ts`).
  */
 export function provideProjNeeds(): void {
   projNeeds.provide('matcherTickSteps', 'team', async () => teamMatcherTickSteps);
   projNeeds.provide('stallTickSteps', 'team', async () => teamStallTickSteps);
   projNeeds.provide('stoppedAndHeld', 'team', async () => teamStoppedAndHeld);
   projNeeds.provide('alarmDoors', 'team', async () => teamAlarmDoors);
+  projNeeds.provide('registerAnswers', 'team', async () => teamRegisterAnswers);
   projNeeds.provide('assigneeStops', 'team', async () => teamAssigneeStops);
   projNeeds.provide('wakeBudget', 'team', async () => teamWakeBudget);
   projNeeds.provide('assignmentLaunch', 'team', async () => teamAssignmentLaunch);
@@ -397,15 +394,40 @@ export function provideProjNeeds(): void {
   projNeeds.provide('eventPayloads', 'team', async () => teamEventPayloads);
 }
 
-provideProjNeeds();
-
 /** The database client's two required slots (`shared/integrations/db/needs.ts`): what it does for a module on every write. */
 export function provideDbClientNeeds(): void {
-  dbClientNeeds.provide('authoredNodeFields', 'core', authoredNodeFields);
+  // `authoredNodeFields`: `core` fills it itself (#6896).
+  fillCoreDbClientNeeds();
   dbClientNeeds.provide('refusalOfDatabaseError', 'platform', workerReferenceError);
 }
 
-provideDbClientNeeds();
+/**
+ * The modules that fill their own slots (#6896; D7: the providing module fills them itself), each under its name. A
+ * module's `fill` lives in its `fill.ts`, which its `module.ts` re-exports as the manifest's `fill`: this file imports
+ * the `fill.ts`, not the manifest, because it is the first import of every stand-alone script and the manifest loads
+ * the module's jobs, routes and resolvers. `src/composition/test/moduleFills6896.test.ts` keeps this list and the
+ * manifests' `fill` in step.
+ */
+export const moduleFills: Readonly<Record<string, () => void>> = { core: fillCore };
+
+/**
+ * Fills every register, in this order: the composition's fills of `auth`, `core`, `platform`, `analytics`, `proj` and
+ * the database client, then each module's own fill in list order. `provideAuthNeeds()` and `provideDbClientNeeds()`
+ * also ask `core` for its part, so a test that empties one of those registers and calls the function gets the whole
+ * register back; at start that part is filled twice, and the second fill replaces each function with itself
+ * (`provide` keeps a provider's place). Exported for the pin of the fill order (`moduleFills6896.test.ts`).
+ */
+export function fillRegisters(): void {
+  provideAuthNeeds();
+  provideCoreNeeds();
+  providePlatformNeeds();
+  provideAnalyticsNeeds();
+  provideProjNeeds();
+  provideDbClientNeeds();
+  for (const fill of Object.values(moduleFills)) fill();
+}
+
+fillRegisters();
 
 // Every register is filled: from here on a slot may be read (`shared/lib/needs.ts`). A process that never gets here
 // and reads a slot is refused, so an optional slot's default is never the answer of a script that forgot this file.

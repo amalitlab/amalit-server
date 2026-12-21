@@ -385,8 +385,8 @@ describe('the read path: Worker.terminal and the roster, behind maySeeWorkerInte
     expect(t.checkedAt).toBeInstanceOf(Date);
     const roster = await Q.teamRoster({}, { appRef: app.id }, ctx(manager.id));
     const kitRow = roster.workers.find((r: any) => r.workerId === kit.id);
-    expect(F.TeamRosterEntry.terminal(kitRow)).toMatchObject({ status: 'locked', reason: 'rate_limited' });
-    expect(F.TeamRosterEntry.terminal(roster.workers.find((r: any) => r.workerId === ada.id))).toBeNull();
+    expect(await F.TeamRosterEntry.terminal(kitRow)).toMatchObject({ status: 'locked', reason: 'rate_limited' });
+    expect(await F.TeamRosterEntry.terminal(roster.workers.find((r: any) => r.workerId === ada.id))).toBeNull();
   });
 
   it('a reader failing the gate sees null on the worker and the roster (GraphQL parity)', async () => {
@@ -430,7 +430,7 @@ describe('the read path: Worker.terminal and the roster, behind maySeeWorkerInte
     expect(text).not.toMatch(/\bmenu\b/); // The controlled fixture has no other source of this prompt value.
     expect(await F.Worker.terminal(await db.worker.findUniqueOrThrow({ where: { id: kit.id } }), {}, ctx(manager.id))).toMatchObject(visible);
     const r = await Q.teamRoster({}, { appRef: app.id }, ctx(manager.id));
-    expect(F.TeamRosterEntry.terminal(r.workers.find((w: any) => w.workerId === kit.id))).toMatchObject(visible);
+    expect(await F.TeamRosterEntry.terminal(r.workers.find((w: any) => w.workerId === kit.id))).toMatchObject(visible);
   });
 
   it('#2924 the roster line omits terminal before any report', async () => {

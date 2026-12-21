@@ -15,8 +15,7 @@ import { userUrn } from '../../../lib/userHandle.js';
 import { agentRowToRef, memoryRowToRef, publicOrgAgentScope, publicOrgMemoryScope } from './publicRefs.js';
 import { sharedOrganizations } from './sharedOrganizations.js';
 import { loadUserOrganizationMemberships } from '../../../lib/auth/userOrganizationMemberships.js';
-import { requirePersonAsThemselves } from '../../../lib/auth/personAsThemselves.js';
-import { isPlatformAdmin } from '../../../lib/auth/platformRole.js';
+import { organizationMembershipsWithheld } from '../../../lib/auth/userOrganizationMembershipsGate.js';
 
 export const authTypeResolvers = {
   // #562: the current request's principal. `principalType`/`appId`/`agentId`
@@ -51,18 +50,12 @@ export const authTypeResolvers = {
   },
   User: {
     organizationMemberships: async (u: { id: string }, _: unknown, ctx: AuthRequest) => {
-      if (ctx.appKeyId) return [];
-      const refused = new Error('Unsupported principal');
-      try {
-        await requirePersonAsThemselves(ctx, () => refused);
-      } catch (error) {
-        if (error === refused) return [];
-        throw error;
-      }
-      if (ctx.userId !== u.id && !isPlatformAdmin(ctx)) return [];
+      // #7504: one decision for the list and its flag (`organizationMembershipsWithheld`, below).
+      if (await organizationMembershipsWithheld(ctx, u.id)) return [];
       // #6779: the gate above is per User; the read is shared with the other Users of this request's page.
       return loadUserOrganizationMemberships(ctx, u.id);
     },
+    organizationMembershipsWithheld: (u: { id: string }, _: unknown, ctx: AuthRequest) => organizationMembershipsWithheld(ctx, u.id),
     sharedOrganizations: (u: { id: string }, args: { limit?: number | null; offset?: number | null }, ctx: AuthRequest) =>
       sharedOrganizations(u.id, args, ctx),
     // Canonical hrn:user:<handle> URN (spec cor:urn:010:01) — lowercase, and
