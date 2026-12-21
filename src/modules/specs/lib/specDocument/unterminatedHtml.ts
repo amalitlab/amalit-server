@@ -148,11 +148,35 @@ function beforeReachesStart(before: string, bareBang: boolean, lineRest: string 
   const above = before.lastIndexOf('\n', last - 1);
   const head = before.slice(last + 1);
   const lineAboveIsBlank = /^[ \t]*\r?$/.test(before.slice(above + 1, last));
-  if (!lineAboveIsBlank) return false;
+  if (!lineAboveIsBlank) return bareBang && /^\r?\n/.test(before) && paragraphReachesStart(before, last, head);
   // #7474: two readings, each its own name. The start opens the line (up to three spaces in), or, behind a bare `<!`, it sits further into the line.
   const opensTheLine = /^ {0,3}$/.test(head);
   const sitsInsideTheLine = bareBang && /^ {0,3}[^ \t]/.test(head) && !holdsTheStartAsText(head, lineRest);
   return opensTheLine || sitsInsideTheLine;
+}
+
+/** #7543 — the most lines of a paragraph {@link paragraphReachesStart} reads between the blank run and the start. */
+const PARAGRAPH_LINES_MAX = 4;
+/** #7543 — a line that is plain paragraph text to every reader: it opens with a letter or a character reference (an escaped start) and holds no `<`, `>`, backtick or backslash. */
+const PLAIN_PARAGRAPH_LINE = /^ {0,3}(?:&lt;|\p{L})[^<>`\\\r\n]*\r?$/u;
+/**
+ * #7543 — behind a bare `<!` and a blank run, whether the start sits in the paragraph that the blank run opens: one to {@link PARAGRAPH_LINES_MAX} plain lines
+ * (`before` up to the start's own line, which begins at `last + 1`), then the start's line up to the start (`head`, plain too, or up to three blanks). Every reader
+ * reads that line as the paragraph's continuation, so an inline tag there is live in Markdown while a browser reading the raw string has it inside the bogus comment.
+ * A line that could open another block (a list marker, a heading, a quote, a fence, a tag, a table row) is no plain line: the walk stays as on main for it.
+ */
+function paragraphReachesStart(before: string, last: number, head: string): boolean {
+  if (!/^ {0,3}$/.test(head) && !/^ {0,3}(?:&lt;|\p{L})[^<>`\\\r\n]*$/u.test(head)) return false;
+  let end = last;
+  for (let n = 0; n < PARAGRAPH_LINES_MAX; n += 1) {
+    const start = before.lastIndexOf('\n', end - 1) + 1;
+    const line = before.slice(start, end);
+    if (/^[ \t]*\r?$/.test(line)) return n > 0;
+    if (!PLAIN_PARAGRAPH_LINE.test(line)) return false;
+    if (start === 0) return false;
+    end = start - 1;
+  }
+  return false;
 }
 
 /**
@@ -235,7 +259,7 @@ function opensHtmlBlock(head: string): boolean {
  */
 function bogusHiddenTag(text: string, at: number, close: number, ctx: () => HiddenContext): number {
   const body = text.slice(at + 2, close + 1);
-  const raw = RAW_TEXT_START.exec(body);
+  const raw = firstLiveRawStart(body, text.startsWith('<!', at));
   if (raw === null) return -1;
   const before = body.slice(0, raw.index);
   // Before the first hidden start this pass escaped, the earlier, stricter test stands (#5332): a `<`, a backtick or a backslash before the tag
@@ -252,7 +276,7 @@ function bogusHiddenTag(text: string, at: number, close: number, ctx: () => Hidd
   // A continuation quote marker can end or change the surrounding block, so leave this case to the older rules. This check is LF-based;
   // the walk does not treat bare CR as a line break (#5336), even though Markdown readers do.
   // #7474: at a line head, `<style x<title>` is no valid inline tag but still opens a type 1 block (a name and then a blank, tab or `>`), unterminated to the body's end.
-  const type1Head = TYPE1_NAMES.has(raw[1].toLowerCase()) && /\n {0,3}$/.test(before) && /^<[A-Za-z]+[ \t>]/.test(rawTag);
+  const type1Head = TYPE1_NAMES.has(raw[1].toLowerCase()) && /\n {0,3}$/.test(before) && /^<[A-Za-z]+(?:[ \t>]|\r?\n)/.test(rawTag);
   if (ruledOut || !beforeReachesStart(before, text.startsWith('<!', at), startLineRest(text, at + 2 + raw.index)) || !(CM_OPEN_TAG.test(rawTag) || type1Head) || /\n[ \t]*>/.test(rawTag)) return -1;
   // #6148 / #6412: the blank line ends a bare <! paragraph before a textarea or script block. The new tail case
   // admits single-line closed div/p elements and a letter-led text line; it cannot start another Markdown block.
@@ -289,6 +313,23 @@ function bogusHiddenTag(text: string, at: number, close: number, ctx: () => Hidd
     if (emittedEndTag(text, ctx(), at, close + 1, rawName) !== -1) return -1;
   }
   return at + 2 + raw.index;
+}
+
+/**
+ * #7543 — the raw-text start of a bogus comment's `body` that Markdown can emit: the first one, except behind a bare `<!`, where a type 1 name with a `<` in its
+ * attributes that is no complete tag (`<style x<title>`, inline after `<div`) is text, and the live start is the next one (`<title>`). At a line head such a start is a
+ * block and stays the first. The next start is judged by the caller's tag test as a tag of its own (one that is none leaves the comment unescaped, as the first would);
+ * a body with no later start gives the first, as on main.
+ */
+function firstLiveRawStart(body: string, bareBang: boolean): RegExpExecArray | null {
+  const first = RAW_TEXT_START.exec(body);
+  if (first === null || !bareBang) return first;
+  const tag = body.slice(first.index);
+  if (CM_OPEN_TAG.test(tag) || /\n {0,3}$/.test(body.slice(0, first.index)) || !TYPE1_NAMES.has(first[1].toLowerCase()) || !/^<[A-Za-z]+[ \t][^<>\r\n]*</.test(tag)) return first;
+  const next = new RegExp(RAW_TEXT_START.source, 'gi');
+  next.lastIndex = first.index + first[0].length;
+  const later = next.exec(body);
+  return later ?? first;
 }
 
 /** #5388 (QA) — the test of {@link bogusHiddenTag} behind an escaped hidden start: whether `before` holds what Markdown reads another way. */
