@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { computeRunScope, stampTestRunIdentity, testRunScope, testRunToken, testRunId, runToken, isOwnedRunDead, parseWorkerDbName, workerDbName, runTemplateDbName, isLocalDbHost } from '../../../shared/test/dbWorkers.js';
-const old = { id: process.env.HADRON_TEST_RUN_ID, scope: process.env.HADRON_TEST_RUN_SCOPE };
+const old = { id: process.env.AMALIT_TEST_RUN_ID, scope: process.env.AMALIT_TEST_RUN_SCOPE };
 const bootA = '01234567-89ab-cdef-0123-456789abcdef', bootB = '01234567-89ab-cdef-0123-456789abcdee';
 const scope = 'l'+'a'.repeat(20), foreign = 'l'+'b'.repeat(20);
 afterEach(() => {
   vi.restoreAllMocks();
-  if (old.id === undefined) delete process.env.HADRON_TEST_RUN_ID; else process.env.HADRON_TEST_RUN_ID=old.id;
-  if (old.scope === undefined) delete process.env.HADRON_TEST_RUN_SCOPE; else process.env.HADRON_TEST_RUN_SCOPE=old.scope;
+  if (old.id === undefined) delete process.env.AMALIT_TEST_RUN_ID; else process.env.AMALIT_TEST_RUN_ID=old.id;
+  if (old.scope === undefined) delete process.env.AMALIT_TEST_RUN_SCOPE; else process.env.AMALIT_TEST_RUN_SCOPE=old.scope;
 });
 describe('#1137 verified run scope', () => {
   it('depends on boot and PID namespace dev/inode, not just a pid', () => {
@@ -16,8 +16,8 @@ describe('#1137 verified run scope', () => {
     expect(get()).toBe(get());
   });
   it('refuses unverifiable Linux with the serial remedy, never a pid-only fallback', () => {
-    expect(()=>computeRunScope('linux',()=>{throw new Error('EACCES');})).toThrow(/HADRON_TEST_PARALLEL=0/);
-    expect(()=>computeRunScope('linux',()=>bootA,()=>{throw new Error('EACCES');})).toThrow(/HADRON_TEST_PARALLEL=0/);
+    expect(()=>computeRunScope('linux',()=>{throw new Error('EACCES');})).toThrow(/AMALIT_TEST_PARALLEL=0/);
+    expect(()=>computeRunScope('linux',()=>bootA,()=>{throw new Error('EACCES');})).toThrow(/AMALIT_TEST_PARALLEL=0/);
     expect(()=>computeRunScope('linux',()=>'',()=>({dev:4n,ino:8n}))).toThrow(/refuses/);
   });
   it('keeps native non-Linux support in an explicit machine/platform scope', () => {
@@ -28,35 +28,35 @@ describe('#1137 verified run scope', () => {
     expect(darwin).not.toBe(computeRunScope('darwin',noProc,noProc,()=> 'other-host'));
   });
   it('overwrites both inherited shell variables; pid remains bare and workers compose separately', () => {
-    process.env.HADRON_TEST_RUN_ID='99'; process.env.HADRON_TEST_RUN_SCOPE=foreign;
+    process.env.AMALIT_TEST_RUN_ID='99'; process.env.AMALIT_TEST_RUN_SCOPE=foreign;
     stampTestRunIdentity();
     expect(testRunId()).toBe(String(process.pid));
     expect(testRunScope()).toBe(computeRunScope());
     expect(testRunToken()).toBe(`${testRunScope()}_p${process.pid}`);
   });
   it.each([undefined,'','pid1','l../bad','l'+'a'.repeat(19)])('refuses an unset/malformed worker scope: %s', value=>{
-    if(value===undefined) delete process.env.HADRON_TEST_RUN_SCOPE; else process.env.HADRON_TEST_RUN_SCOPE=value;
-    expect(()=>workerDbName(1,'b','1')).toThrow(/HADRON_TEST_RUN_SCOPE/);
+    if(value===undefined) delete process.env.AMALIT_TEST_RUN_SCOPE; else process.env.AMALIT_TEST_RUN_SCOPE=value;
+    expect(()=>workerDbName(1,'b','1')).toThrow(/AMALIT_TEST_RUN_SCOPE/);
   });
   it('never probes foreign/prior-boot/unknown/legacy PIDs, even if absent locally', () => {
-    process.env.HADRON_TEST_RUN_SCOPE=scope;
+    process.env.AMALIT_TEST_RUN_SCOPE=scope;
     const kill=vi.spyOn(process,'kill').mockImplementation(()=>{throw Object.assign(new Error(),{code:'ESRCH'});});
     for(const s of [foreign,null,'u'+'a'.repeat(20)]) expect(isOwnedRunDead(s,'99')).toBe(false);
     expect(kill).not.toHaveBeenCalled();
     expect(isOwnedRunDead(scope,'99')).toBe(true);
   });
   it.each(['EPERM','EIO',undefined])('preserves same-scope PID reuse or unverifiable liveness (%s)', code=>{
-    process.env.HADRON_TEST_RUN_SCOPE=scope;
+    process.env.AMALIT_TEST_RUN_SCOPE=scope;
     vi.spyOn(process,'kill').mockImplementation(()=>{throw Object.assign(new Error(),{code});});
     expect(isOwnedRunDead(scope,'99')).toBe(false);
   });
   it('preserves a live same-scope run before its first DB connection (PID reuse too)',()=>{
-    process.env.HADRON_TEST_RUN_SCOPE=scope;
+    process.env.AMALIT_TEST_RUN_SCOPE=scope;
     vi.spyOn(process,'kill').mockReturnValue(true);
     expect(isOwnedRunDead(scope,'99')).toBe(false);
   });
   it('parses full tokens exactly and old parsers ignore new names; keeps legacy ownership unknown',()=>{
-    process.env.HADRON_TEST_RUN_SCOPE=scope;
+    process.env.AMALIT_TEST_RUN_SCOPE=scope;
     const name=workerDbName(1,'ha.ron','99');
     expect(parseWorkerDbName(name,'ha.ron')).toEqual({datname:name,runId:'99',scope,runToken:runToken('99'),poolId:'1'});
     expect(/^r([0-9]+)_([0-9]+|tpl)$/.test(name.slice('ha.ron_'.length))).toBe(false);

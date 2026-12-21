@@ -13,7 +13,7 @@ import { toolRegistrationKey } from './toolRegistrationKey.js';
  * dispatches through the same table via `ChatBinding.provider`.
  *
  * Configured by env:
- *   SLACK_TOOL_URL    e.g. http://hadrontool-slack:8080 (required)
+ *   SLACK_TOOL_URL    e.g. http://amatool-slack:8080 (required)
  *   SLACK_TOOL_TOKEN  shared bearer token (optional; sent when set)
  *
  * Error surface: SLACK_TOOL_NOT_CONFIGURED / SLACK_TOOL_UNREACHABLE /

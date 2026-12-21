@@ -9,7 +9,7 @@ import { GraphQLError } from 'graphql';
  * REST API per request (stateless).
  *
  * Configured by env:
- *   HA_TOOL_URL    e.g. http://hadrontool-home-assistant:8080 (required)
+ *   HA_TOOL_URL    e.g. http://amatool-home-assistant:8080 (required)
  *   HA_TOOL_TOKEN  shared bearer token (optional; sent when set)
  *
  * Error surface: HA_TOOL_NOT_CONFIGURED / HA_TOOL_UNREACHABLE /

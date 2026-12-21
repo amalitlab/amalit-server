@@ -55,9 +55,6 @@ export type PropertiesFingerprint = { bytes: number; sha256: string };
 
 const refusal = (code: string, message: string) => new GraphQLError(message, { extensions: { code } });
 
-// #6153: `canonicalJson` lives in `shared/lib/canonicalJson.ts`; it is re-exported for the files that take it from here.
-export { canonicalJson };
-
 export function propertiesFingerprint(value: unknown): PropertiesFingerprint {
   const text = canonicalJson(value);
   return { bytes: Buffer.byteLength(text, 'utf8'), sha256: createHash('sha256').update(text).digest('hex') };

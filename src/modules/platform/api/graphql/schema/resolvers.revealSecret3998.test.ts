@@ -23,7 +23,7 @@ async function activate(id: string) {
 }
 
 beforeEach(async () => {
-  process.env.HADRON_ENCRYPTION_KEY = '11'.repeat(32);
+  process.env.AMALIT_ENCRYPTION_KEY = '11'.repeat(32);
   process.env.SECRET_ROOT_KEY = '22'.repeat(32);
   await cleanDb(db); await upsertPlatformActions(db);
   ownerId = (await db.user.create({ data: { email: `${generateId()}@s3.test` } })).id;

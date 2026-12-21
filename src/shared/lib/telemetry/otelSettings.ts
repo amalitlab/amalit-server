@@ -3,7 +3,7 @@
  *
  * This file imports no OpenTelemetry package: it decides whether telemetry is on before anything of it is loaded.
  * A malformed value throws an error that names the variable and never echoes the value (the pattern of
- * `HADRON_SLOW_REQUEST_MS`, requestLine.ts), so it refuses boot.
+ * `AMALIT_SLOW_REQUEST_MS`, requestLine.ts), so it refuses boot.
  *
  * - `OTEL_SDK_DISABLED`: unset, empty, `false` or `true` (case ignored). `true` turns telemetry off whatever else is set.
  * - `OTEL_EXPORTER_OTLP_ENDPOINT`: unset or empty is off; otherwise an `http:` or `https:` URL.
