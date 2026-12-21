@@ -46,7 +46,7 @@ export function w2Line({ created, observed }) {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const [base] = process.argv.slice(2);
-  const key = process.env.HADRON_DIAG_ADMIN_KEY;
-  if (!key) { console.error('HADRON_DIAG_ADMIN_KEY is required'); process.exit(2); }
+  const key = process.env.AMALIT_DIAG_ADMIN_KEY;
+  if (!key) { console.error('AMALIT_DIAG_ADMIN_KEY is required'); process.exit(2); }
   console.log(JSON.stringify({ kind: 'w2-created', ...(await run({ base, key })) }));
 }

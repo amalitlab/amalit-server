@@ -29,16 +29,17 @@
  *   the route is unauthenticated, so error text (hosts, codes) stays in logs.
  */
 
+import { readRenamedEnv } from '../../shared/lib/renamedEnv.js';
 import type { Express } from 'express';
 import type { PrismaClient } from '../../generated/prisma/index.js';
 
 /**
  * #3770: names of migrations the entrypoint rolled back because their preflight REFUSED on data
- * (scripts/docker-start.sh exports them as HADRON_MIGRATIONS_REFUSED, space separated). Only well-formed
+ * (scripts/docker-start.sh exports them as AMALIT_MIGRATIONS_REFUSED, space separated). Only well-formed
  * migration directory names survive, so nothing else can reach the unauthenticated body.
  */
 export function refusedMigrationsFromEnv(env: NodeJS.ProcessEnv = process.env): string[] {
-  return (env.HADRON_MIGRATIONS_REFUSED ?? '')
+  return (readRenamedEnv('MIGRATIONS_REFUSED', env) ?? '')
     .split(/\s+/)
     .filter((name) => /^[0-9]{14}_[A-Za-z0-9_]+$/.test(name))
     .slice(0, 20);

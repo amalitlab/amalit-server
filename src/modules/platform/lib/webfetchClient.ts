@@ -17,7 +17,7 @@ import { GraphQLError } from 'graphql';
  * but retry policy belongs to the caller, not this client.
  *
  * Configured by env:
- *   WEBFETCH_TOOL_URL    base URL, e.g. http://hadrontool-webfetch:8080 (required)
+ *   WEBFETCH_TOOL_URL    base URL, e.g. http://amatool-webfetch:8080 (required)
  *   WEBFETCH_TOOL_TOKEN  shared bearer token (optional; sent when set)
  *
  * Error surface: WEBFETCH_TOOL_NOT_CONFIGURED / WEBFETCH_TOOL_UNREACHABLE /

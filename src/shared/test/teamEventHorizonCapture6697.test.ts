@@ -50,7 +50,7 @@ describe('#6697 testApplicationName', () => {
 describe('#6697 horizon capture, real database', () => {
   it("this file's backends carry the run, the slot and this file in application_name", async () => {
     const [{ name }] = await db.$queryRaw<Array<{ name: string }>>`SELECT current_setting('application_name') AS name`;
-    expect(name).toMatch(new RegExp(`^t${process.env.HADRON_TEST_RUN_ID} w\\d+ .*teamEventHorizonCapture6697\\.test\\.ts$`));
+    expect(name).toMatch(new RegExp(`^t${process.env.AMALIT_TEST_RUN_ID} w\\d+ .*teamEventHorizonCapture6697\\.test\\.ts$`));
   });
 
   it('names the holder: application_name, backend_start, xact_start, state_change and who blocks it', async () => {
@@ -101,7 +101,7 @@ describe('#6697 horizon capture, real database', () => {
     const failing = JSON.parse(message.split('; failing: ')[1]);
     const [{ database, pid, name }] = await db.$queryRaw<Array<{ database: string; pid: number; name: string }>>`
       SELECT current_database() AS database, pg_backend_pid() AS pid, current_setting('application_name') AS name`;
-    expect(failing.run).toBe(process.env.HADRON_TEST_RUN_ID);
+    expect(failing.run).toBe(process.env.AMALIT_TEST_RUN_ID);
     expect(failing.database).toBe(database);
     expect(failing.application_name).toBe(name);
     expect(typeof failing.pid).toBe('number');

@@ -128,7 +128,7 @@ jobs:
       # The gate runs every test. A plain whole-suite `pnpm test` leaves out the slow tests listed in
       # src/shared/test/slowTestList.ts (a developer-machine default, src/shared/test/slowTests.ts); 1 runs them all.
       # Pinned by src/shared/test/slowTests.test.ts.
-      HADRON_TEST_SLOW: '1'
+      AMALIT_TEST_SLOW: '1'
       # Used by `prisma db push` below. The vitest config reads
       # `TEST_DATABASE_URL` (also set below) for the test runner's
       # own connection.
@@ -255,7 +255,7 @@ jobs:
           # time there (#5594 comment 7262571414), so a PRIVATE run uses 2 forks: one per vCPU. 1 was not chosen: it
           # nearly serialises a shard, and the slowest private shard already takes about 23 min at 3, against the 40 min
           # watchdog. A public run keeps 3. Pinned by privateTestTimeouts5591.test.mjs.
-          HADRON_TEST_MAX_WORKERS: ${{ github.event.repository.private && '2' || '3' }}
+          AMALIT_TEST_MAX_WORKERS: ${{ github.event.repository.private && '2' || '3' }}
           # #5591 (lever 1): on the PRIVATE mirror only, vitest's default per-test and per-hook timeouts (5 s and 10 s)
           # are raised to 30 s and 60 s. Its hosted runners have 2 vCPUs (nproc=2) where the public ones have 4, so three
           # forks plus the service cluster starve tests that pass alone (#5581 comment 7261434863). A public run gets
@@ -288,7 +288,7 @@ jobs:
         id: floor
         if: matrix.pg == 16
         env:
-          HADRON_TEST_MAX_WORKERS: '1'
+          AMALIT_TEST_MAX_WORKERS: '1'
         run: pnpm test src/modules/proj/api/graphql/schema/resolvers.teamReadStatementTimeout4476.test.ts
 
       # #6792: when a test step fails, the evidence for a stall, to match against the suite's [sampler] times: the
@@ -364,7 +364,7 @@ jobs:
       # (an engine without the GUC) fails resolvers.teamReadStatementTimeout4476.test.ts's top-level check instead.
       TEST_EXPECT_TX_TIMEOUT: '1'
       # The gate runs every test of a selected file, the slow ones included (see the full-suite job above).
-      HADRON_TEST_SLOW: '1'
+      AMALIT_TEST_SLOW: '1'
       # Used by `prisma db push` below. The vitest config reads
       # `TEST_DATABASE_URL` (also set below) for the test runner's
       # own connection.
@@ -489,7 +489,7 @@ jobs:
           # time there (#5594 comment 7262571414), so a PRIVATE run uses 2 forks: one per vCPU. 1 was not chosen: it
           # nearly serialises a shard, and the slowest private shard already takes about 23 min at 3, against the 40 min
           # watchdog. A public run keeps 3. Pinned by privateTestTimeouts5591.test.mjs.
-          HADRON_TEST_MAX_WORKERS: ${{ github.event.repository.private && '2' || '3' }}
+          AMALIT_TEST_MAX_WORKERS: ${{ github.event.repository.private && '2' || '3' }}
           # #5591 (lever 1): on the PRIVATE mirror only, vitest's default per-test and per-hook timeouts (5 s and 10 s)
           # are raised to 30 s and 60 s. Its hosted runners have 2 vCPUs (nproc=2) where the public ones have 4, so three
           # forks plus the service cluster starve tests that pass alone (#5581 comment 7261434863). A public run gets
