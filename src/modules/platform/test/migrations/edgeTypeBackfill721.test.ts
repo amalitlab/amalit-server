@@ -30,7 +30,7 @@ beforeEach(async () => {
   memoryId = (await db.memory.create({ data: { name: 'M', urn: 'edgebackfill721.example:m', class: 'knowledge', organizationId: org.id } })).id;
 });
 
-interface Seed { name: string | null; loc?: string; priority?: number; type?: string; authored?: boolean; deleted?: boolean }
+interface Seed { name: string | null; loc?: string; middle?: string; priority?: number; type?: string; authored?: boolean; deleted?: boolean }
 let seq = 0;
 /** One edge from `src` (a fresh node, loc `s<n>`) to a fresh target; the loc is `<src>:<middle>:<target>` unless given whole. */
 async function seed(s: Seed, srcId?: string): Promise<{ id: string; sourceId: string; srcLoc: string }> {
@@ -42,7 +42,7 @@ async function seed(s: Seed, srcId?: string): Promise<{ id: string; sourceId: st
   const edge = await db.edge.create({
     data: {
       id: generateId(), memoryId, sourceId, targetId, name: s.name,
-      loc: s.loc ?? `${srcLoc}:${s.name ?? 'rel'}:${targetLoc}`,
+      loc: s.loc ?? `${srcLoc}:${s.middle ?? s.name ?? 'rel'}:${targetLoc}`,
       locAuthored: s.authored ?? false, priority: s.priority ?? 0, ...(s.type ? { type: s.type } : {}),
       ...(s.deleted ? { deletedAt: new Date() } : {}),
     },
@@ -56,7 +56,7 @@ const revisions = (nodeId: string) => db.nodeRevision.count({ where: { nodeId } 
 describe('#721 slice 2 backfill: the edges that route today become type next (pin 6)', () => {
   it('a named routing edge, a loc-derived one (no name) and a next.<n>.<label> one convert; name, loc and locAuthored are untouched', async () => {
     const named = await seed({ name: 'next' });
-    const derived = await seed({ name: null, loc: 's900:next:t900' }); // the loc-derived fallback: the first atom after the source loc
+    const derived = await seed({ name: null, middle: 'next' }); // the loc-derived fallback: the first atom after the source loc
     const labelled = await seed({ name: 'next.2.high-confidence' });
     const authored = await seed({ name: 'next.3', authored: true, loc: 'my:own:loc' });
     const before = await Promise.all([named, derived, labelled, authored].map((e) => row(e.id)));
@@ -104,8 +104,14 @@ describe('#721 slice 2 backfill: the edges that route today become type next (pi
     try {
       await pg.query(`UPDATE edges SET governed_kind = 'COMMENT_REPLY' WHERE id = $1`, [g.id]);
     } finally { await pg.query(`ALTER TABLE edges ENABLE TRIGGER USER`); }
-    await migrate();
-    expect((await row(g.id)).type).toBe('relation');
+    try {
+      await migrate();
+      expect((await row(g.id)).type).toBe('relation');
+    } finally {
+      // The row is not a real comment edge: unflag it so cleanDb can remove it (the immutability trigger refuses otherwise).
+      await pg.query(`ALTER TABLE edges DISABLE TRIGGER USER`);
+      try { await pg.query(`UPDATE edges SET governed_kind = NULL WHERE id = $1`, [g.id]); } finally { await pg.query(`ALTER TABLE edges ENABLE TRIGGER USER`); }
+    }
   });
 
   it('is idempotent: a second run changes nothing', async () => {
@@ -126,7 +132,7 @@ describe('#721 slice 2 backfill: priority takes the name index only where it was
   });
 
   it('an unnamed edge takes the index of its loc-derived routing name, as the runner orders it today', async () => {
-    const e = await seed({ name: null, loc: 's901:next.4.x:t901' });
+    const e = await seed({ name: null, middle: 'next.4.x' });
     await migrate();
     expect(await row(e.id)).toMatchObject({ type: 'next', priority: 4 });
   });
