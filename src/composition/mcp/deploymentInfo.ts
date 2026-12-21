@@ -674,13 +674,13 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // `X-Amalit-Operation-Key`; each `X-Hadron-*` name is still accepted. When a request carries both, the `X-Amalit-*` one decides, even if it is empty or wrong; the
 // other is not read. Messages, tool descriptions and `SESSION_NAME_CONFLICT`'s `data.header` name the new spelling. The server's cookies are `amalit_*` and
 // `_amalit_csrf`, with the same rule for the `hadron_*` ones, which every set and clear also expires. No migration.
-// 0.116.0 — ADDITIVE + behaviour (MCP) (#7430, cor:agt:020:03, QSE and QTK): `hadron_start_session` takes `agent` (id, URN, name or role) and binds the chat to that
+// 0.117.0 — ADDITIVE + behaviour (MCP) (#7430, cor:agt:020:03, QSE and QTK): `hadron_start_session` takes `agent` (id, URN, name or role) and binds the chat to that
 // Agent with no worker, answering its served boot prompt and where its tasks and processes are; and it takes `workerRef` again, binding as the CLI does.
 // Both need the Agent installed in the session's App (installed, licensed, live) or managed by the caller in their own right; reading an Agent, a PUBLIC one
 // included, or a platform role is not enough. Every other Agent answers one AGENT_NOT_FOUND text, like one that does not exist. An unservable boot prompt
 // refuses the bind (BOOT_PROMPT_*). MCP_WORKER_BINDING_UNSUPPORTED now answers a `launchGrant` only. An MCP bind issues no worker session credential.
 // `hadron_whoami` names the Agent of an agent-only row. The disabled team tools stay disabled. No SDL change, no migration.
-export const HADRON_SERVER_VERSION = '0.116.0';
+export const HADRON_SERVER_VERSION = '0.117.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
