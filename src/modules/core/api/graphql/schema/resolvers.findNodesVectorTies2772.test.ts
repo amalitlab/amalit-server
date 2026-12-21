@@ -34,6 +34,10 @@ beforeAll(async () => {
     SELECT md5(id), id, memory_id, 'chunk', 'test', 'stub-model', ${DIM}, 0, 0, 4, 'body',
       ('[' || array_to_string(array_fill(0::real, ARRAY[1]) || ARRAY[1::real] || array_fill(0::real, ARRAY[${DIM - 2}]), ',') || ']')::vector, now()
     FROM nodes WHERE memory_id = '${mem}'`);
+  // #7570: a bulk load leaves no planner statistics until autovacuum's analyze runs. Without them the ranking statement is planned for
+  // one row and joins `nodes` to itself in a nested loop (about 0.3 s here, measured; a slow runner has spent the whole 60 s budget on it).
+  await db.$executeRawUnsafe('ANALYZE nodes');
+  await db.$executeRawUnsafe('ANALYZE node_embeddings');
 }, 180_000);
 
 afterAll(() => {

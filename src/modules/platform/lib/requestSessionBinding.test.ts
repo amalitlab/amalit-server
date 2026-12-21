@@ -110,6 +110,21 @@ describe('resolveAuthContext', () => {
       expect(await bind('sess-bounded')).toBe('sess-bounded');
     });
 
+    it('#4534: binds from either header name, and X-Amalit-Session decides when both are sent', async () => {
+      const { appId, rawKey } = await createAppWithKey();
+      for (const id of ['sess-new', 'sess-old']) await db.session.create({ data: { id, appId, type: 'CHATBOT' } });
+      const bind = async (headers: Record<string, string>) => {
+        const ctx = await resolveAuthContext({ headers: { authorization: `Bearer ${rawKey}`, ...headers } } as unknown as Request, db);
+        return ctx.sessionId ?? (ctx.sessionBindingRefused ? 'refused' : 'none');
+      };
+      expect(await bind({ 'x-amalit-session': 'sess-new' })).toBe('sess-new');
+      expect(await bind({ 'x-hadron-session': 'sess-old' })).toBe('sess-old');
+      expect(await bind({ 'x-amalit-session': 'sess-new', 'x-hadron-session': 'sess-old' })).toBe('sess-new');
+      // A current name that binds nothing is refused, or empty as an empty header always was: the former one never fills in.
+      expect(await bind({ 'x-amalit-session': 'no-such-session', 'x-hadron-session': 'sess-old' })).toBe('refused');
+      expect(await bind({ 'x-amalit-session': '', 'x-hadron-session': 'sess-old' })).toBe('none');
+    });
+
     it('ignores expired sessions', async () => {
       const { appId, rawKey } = await createAppWithKey();
       await db.agent.create({

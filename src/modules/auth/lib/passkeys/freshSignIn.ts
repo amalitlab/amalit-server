@@ -6,7 +6,7 @@
  *
  * - the leg secret (an IdP leg's id, minted at the callback; the email leg's token, sent only to the inbox), which
  *   only the browser that FINISHED the identity proof holds; and
- * - the `hadron_ceremony_browser` cookie, which only the browser that STARTED the leg holds (stored as SHA-256).
+ * - the `amalit_ceremony_browser` cookie, which only the browser that STARTED the leg holds (stored as SHA-256).
  *
  * Confirm needs both, so a leg started in one browser and finished in another confirms in neither. Consume then
  * spends one confirmed row for the acting user, no more than 10 minutes after the identity proof, and never a
