@@ -3,6 +3,7 @@
 // src/composition/api/graphql/schema/resolvers.types.ts with no statement changed (#6153); the type map
 // there imports them back.
 import { Prisma, type NodeContentValidationAuthorCheck, type NodeContentValidationOutcome } from '../../../../../generated/prisma/index.js';
+import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
 import { emitNodeUrnV2, bestEffortFlatNodeUrn } from '../../../../../shared/lib/urnEmit.js';
 import { urnPrefix } from '../../../../../shared/lib/urnScheme.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
@@ -70,14 +71,14 @@ async function lookupRevisionEditorCandidate(
     const login = cand.slice('github:'.length);
     if (!login) return null;
     user = await ctx.db.user.findFirst({
-      where: { githubUsername: { equals: login, mode: 'insensitive' }, deletedAt: null },
+      where: { githubUsername: { equals: escapePrismaLikePattern(login), mode: 'insensitive' }, deletedAt: null },
       select: { handle: true },
     });
   } else if (cand.startsWith('email:')) {
     const addr = cand.slice('email:'.length);
     if (!addr) return null;
     user = await ctx.db.user.findFirst({
-      where: { email: { equals: addr, mode: 'insensitive' }, deletedAt: null },
+      where: { email: { equals: escapePrismaLikePattern(addr), mode: 'insensitive' }, deletedAt: null },
       select: { handle: true },
     });
   } else {

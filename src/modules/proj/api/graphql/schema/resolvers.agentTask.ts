@@ -800,7 +800,7 @@ async function resolveParty(
   const row = isId(ref)
     ? await ctx.db.user.findFirst({ where: { id: ref, deletedAt: null }, select: { id: true } })
     : await ctx.db.user.findFirst({
-        where: { handle: { equals: ref, mode: 'insensitive' }, deletedAt: null },
+        where: { handle: { equals: escapePrismaLikePattern(ref), mode: 'insensitive' }, deletedAt: null },
         select: { id: true },
       });
   if (!row) throw invalid();
