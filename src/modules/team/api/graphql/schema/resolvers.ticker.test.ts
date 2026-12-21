@@ -19,6 +19,7 @@ import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { teamChatMutations } from '../../../../platform/api/graphql/schema/resolvers.teamChat.js';
 import { extractMentions } from '../../../../platform/lib/teamChatMentions.js';
+import { liveTickerNameTaken } from '../../../lib/tickers/nameClash.js';
 import { resolveTickerRef } from '../../../lib/tickers/tickerRef.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
 
@@ -182,6 +183,29 @@ describe('tickers — create, read, URN, slug', () => {
     expect([dash.slug, space.slug]).toEqual(['daily-run', 'daily-run-2']);
     expect((await createTicker(ctx(member.id), { name: 'Daily_run' })).slug).toBe('daily-run-3');
     await expectCode(createTicker(ctx(member.id), { name: 'DAILY_RUN' }), 'TICKER_NAME_TAKEN');
+  });
+
+  it('a rename skips the ticker itself, and `_` and `%` in a name are not wildcards (exceptId, #7753)', async () => {
+    const mine = await createTicker(ctx(member.id), { name: 'Daily-run' });
+    const other = await createTicker(ctx(member.id), { name: 'Hourly run' });
+    // Its own name in another case is not a clash with itself.
+    await expect(M.updateTicker({}, { ref: mine.id, input: { name: 'DAILY-RUN' } }, ctx(member.id))).resolves.toMatchObject({ name: 'DAILY-RUN' });
+    // Another live ticker's name, in another case, is.
+    await expectCode(M.updateTicker({}, { ref: mine.id, input: { name: 'hourly RUN' } }, ctx(member.id)), 'TICKER_NAME_TAKEN');
+    // A pattern character is only itself: neither name matches `Hourly_run` or `%`.
+    await expect(M.updateTicker({}, { ref: mine.id, input: { name: 'Hourly_run' } }, ctx(member.id))).resolves.toMatchObject({ name: 'Hourly_run' });
+    await expect(M.updateTicker({}, { ref: other.id, input: { name: '%' } }, ctx(member.id))).resolves.toMatchObject({ name: '%' });
+  });
+
+  it('liveTickerNameTaken: exceptId leaves out that ticker only, and a deleted ticker never counts (#7753)', async () => {
+    const t = await createTicker(ctx(member.id), { name: 'Daily-run' });
+    expect(await liveTickerNameTaken(db, app.id, 'DAILY-RUN')).toBe(true);
+    expect(await liveTickerNameTaken(db, app.id, 'DAILY-RUN', t.id)).toBe(false);
+    expect(await liveTickerNameTaken(db, app.id, 'DAILY-RUN', 'some-other-id')).toBe(true);
+    expect(await liveTickerNameTaken(db, app.id, 'Daily_run')).toBe(false);
+    expect(await liveTickerNameTaken(db, app.id, '%')).toBe(false);
+    await M.deleteTicker({}, { ref: t.id }, ctx(member.id));
+    expect(await liveTickerNameTaken(db, app.id, 'Daily-run')).toBe(false);
   });
 
   it('a name that slugifies to nothing still creates, with the fallback slug', async () => {

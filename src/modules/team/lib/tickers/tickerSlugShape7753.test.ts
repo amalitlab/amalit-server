@@ -32,4 +32,14 @@ describe('nextFreeTickerSlug maps a character the shape check refuses (#7753)', 
     expect(await nextFreeTickerSlug(db(['a-b']), 'app', 'a_b')).toBe('a-b-2');
     expect(await nextFreeTickerSlug(db(['a-b', 'a-b-2']), 'app', 'a.b')).toBe('a-b-3');
   });
+
+  it('a long name with taken slugs stays inside the shape: the suffix is trimmed to the atom cap (blind seat, #7775)', async () => {
+    const name = 'long_'.repeat(30);
+    const first = await nextFreeTickerSlug(db(), 'app', name);
+    expect(first).toMatch(SHAPE);
+    const second = await nextFreeTickerSlug(db([first]), 'app', name);
+    const third = await nextFreeTickerSlug(db([first, second]), 'app', name);
+    for (const slug of [second, third]) expect(slug).toMatch(SHAPE);
+    expect(new Set([first, second, third]).size).toBe(3);
+  });
 });
