@@ -33,7 +33,7 @@ import { refusalText } from '../../../shared/lib/refEcho.js';
 type Resolver<A, R> = (parent: unknown, args: A, ctx: Context) => Promise<R>;
 type Input = Record<string, unknown>;
 // Platform's own resolver maps: the same functions the composed GraphQL map serves (#6153, pinned in
-// src/composition/test/mcpToolsOwnResolvers6870.test.ts).
+// src/composition/test/moduleResolverMapsMatchComposed.test.ts).
 const Q = resolverView<{
   questionLogs: Resolver<{ appRef?: string | null; memoryRef?: string | null }, QuestionLogView[]>;
   question: Resolver<{ ref?: string | null; code?: string | null; logRef?: string | null }, QuestionView | null>;
