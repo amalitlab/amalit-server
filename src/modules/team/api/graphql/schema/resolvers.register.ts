@@ -204,7 +204,7 @@ export const registerQueries = {
  * match" to this caller.
  */
 async function readableAttendee(
-  ctx: Context,
+  ctx: ContextBase,
   attendeeRef: string,
   appRef: string | null | undefined,
 ): Promise<{ attendee: RegisterAttendee; appId: string; workerAppId: string | null } | null> {
@@ -256,7 +256,7 @@ async function readableAttendee(
  * otherwise one caller could advance another attendee's cursor and silence
  * its attention.
  */
-async function requireReadStateDriver(ctx: Context, attendee: RegisterAttendee, appId: string): Promise<void> {
+async function requireReadStateDriver(ctx: ContextBase, attendee: RegisterAttendee, appId: string): Promise<void> {
   if (ctx.impersonation) throw forbiddenError();
   if (!ctx.userId) {
     if (ctx.appId && ctx.appId === appId) return;
@@ -281,7 +281,7 @@ async function requireReadStateDriver(ctx: Context, attendee: RegisterAttendee, 
  * the way to learn it exists, never a row for a Channel nobody attends.
  */
 async function registeredChannel(
-  ctx: Context,
+  ctx: ContextBase,
   attendee: RegisterAttendee,
   channelRef: string,
 ): Promise<{ id: string; lastSeq: number } | null> {
@@ -296,7 +296,7 @@ async function registeredChannel(
   return ctx.db.channel.findFirst({ where: { id, deletedAt: null }, select: { id: true, lastSeq: true } });
 }
 
-async function readStateRow(ctx: Context, attendee: RegisterAttendee, channelId: string) {
+async function readStateRow(ctx: ContextBase, attendee: RegisterAttendee, channelId: string) {
   const row = await ctx.db.channelReadState.findFirst({
     where: { channelId, ...('workerId' in attendee ? { workerId: attendee.workerId } : { agentId: attendee.agentId, appId: attendee.appId }) },
   });
@@ -324,7 +324,7 @@ export const readStateMutations = {
   advanceChannelReadState: async (
     _: unknown,
     { attendeeRef, appRef, channelRef, seq }: { attendeeRef: string; appRef?: string | null; channelRef: string; seq: number },
-    ctx: Context,
+    ctx: ContextBase,
   ) => {
     const resolved = await readableAttendee(ctx, attendeeRef, appRef);
     if (!resolved) throw new GraphQLError('No match for attendeeRef.', { extensions: { code: 'NOT_FOUND' } });

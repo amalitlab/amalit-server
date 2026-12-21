@@ -2460,7 +2460,7 @@ async function workerFieldActivity(
   // the same operation must never inherit this single-worker result. Mutations
   // and unmarked nested rows retain their existing fresh/App-wide behavior.
   type Cache = Map<string, Promise<Map<string, WorkerActivity>>>;
-  const holder = ctx as Context & { singleWorkerActivityCache?: Cache };
+  const holder = ctx as ContextBase & { singleWorkerActivityCache?: Cache };
   const cache = memoize ? (holder.singleWorkerActivityCache ??= new Map()) : null;
   const key = JSON.stringify([worker.appId, worker.id]);
   let pending = cache?.get(key);
@@ -2509,7 +2509,7 @@ export async function loadAppWorkerActivity(
 ): Promise<Map<string, WorkerActivity>> {
   const now = opts?.now ?? new Date();
   type Cache = Map<string, Promise<Map<string, WorkerActivity>>>;
-  const holder = ctx as Context & { workerActivityCache?: Cache };
+  const holder = ctx as ContextBase & { workerActivityCache?: Cache };
   const cache = opts?.memoize ? (holder.workerActivityCache ??= new Map()) : null;
   const cached = cache?.get(appId);
   if (cached) return cached;
@@ -2534,7 +2534,7 @@ export async function loadAppWorkerCheckStatuses(
 ): Promise<Map<string, WorkerCheckStatus>> {
   const now = opts?.now ?? new Date();
   type Cache = Map<string, Promise<Map<string, WorkerCheckStatus>>>;
-  const holder = ctx as Context & { workerCheckStatusCache?: Cache };
+  const holder = ctx as ContextBase & { workerCheckStatusCache?: Cache };
   const cache = opts?.memoize ? (holder.workerCheckStatusCache ??= new Map()) : null;
   const cached = cache?.get(appId);
   if (cached) return cached;
@@ -2878,7 +2878,7 @@ async function mayReadUserOwnedAgentTemplate(ctx: Context, workerId: string, age
 /** Live group resolution, shared by Worker fields and the roster's repeatable-read snapshot. */
 export async function loadAppModelGroups(ctx: Context, appId: string, memoize = false): Promise<EffectiveModelGroup[]> {
   type Cache = Map<string, Promise<EffectiveModelGroup[]>>;
-  const holder = ctx as Context & { workerModelGroupsCache?: Cache };
+  const holder = ctx as ContextBase & { workerModelGroupsCache?: Cache };
   const cache = memoize ? (holder.workerModelGroupsCache ??= new Map()) : null;
   const cached = cache?.get(appId);
   if (cached) return cached;
@@ -2896,7 +2896,7 @@ export async function loadAppModelGroups(ctx: Context, appId: string, memoize = 
 
 export async function maySeeWorkerInternals(ctx: ContextBase, appId: string): Promise<boolean> {
   type Cache = Map<string, Promise<boolean>>;
-  const holder = ctx as Context & { workerInternalsCache?: Cache };
+  const holder = ctx as ContextBase & { workerInternalsCache?: Cache };
   const cache = (holder.workerInternalsCache ??= new Map());
   let pending = cache.get(appId);
   if (!pending) {
@@ -2925,7 +2925,7 @@ export async function maySeeWorkerInternals(ctx: ContextBase, appId: string): Pr
  */
 async function maySeeWorkerInstructions(ctx: ContextBase, appId: string): Promise<boolean> {
   if (!isPlatformAdmin(ctx)) return true;
-  return maySeeWorkerInternals(withoutRequestCaches(withoutPlatformRole(ctx)) as Context, appId);
+  return maySeeWorkerInternals(withoutRequestCaches(withoutPlatformRole(ctx)), appId);
 }
 
 /**
@@ -2937,7 +2937,7 @@ async function maySeeWorkerInstructions(ctx: ContextBase, appId: string): Promis
  */
 async function maySeeWorkerProfile(ctx: Context, appId: string): Promise<boolean> {
   type Cache = Map<string, Promise<boolean>>;
-  const holder = ctx as Context & { workerProfileCache?: Cache };
+  const holder = ctx as ContextBase & { workerProfileCache?: Cache };
   const cache = (holder.workerProfileCache ??= new Map());
   let pending = cache.get(appId);
   if (!pending) {
@@ -2969,7 +2969,7 @@ function primeHeldWorkerCaches(
 ): void {
   type BoolCache = Map<string, Promise<boolean>>;
   type UrnCache = Map<string, Promise<string | null>>;
-  const holder = ctx as Context & {
+  const holder = ctx as ContextBase & {
     workerInternalsCache?: BoolCache;
     workerProfileCache?: BoolCache;
     workerAppUrnCache?: UrnCache;
@@ -3017,7 +3017,7 @@ async function loadAppUrnForWorker(
     return app?.urn ?? null;
   };
   if (!opts.memoize) return read();
-  const holder = ctx as Context & { workerAppUrnCache?: Cache };
+  const holder = ctx as ContextBase & { workerAppUrnCache?: Cache };
   const cache = (holder.workerAppUrnCache ??= new Map());
   let pending = cache.get(appId);
   if (!pending) {

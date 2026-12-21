@@ -65,7 +65,7 @@ export async function requireSecretReadClientIssuer(ctx: ContextBase, secretId: 
 export async function judgeSecretReadClientIssuer(ctx: ContextBase, userId: string, secretId: string): Promise<SecretIssuance> {
   const tx = ctx.db;
   // The NAMED person is judged, never the caller: on the reveal path the caller is the holder's driver, not the issuer.
-  const named = { ...ctx, userId, roles: [] as string[], impersonation: undefined } as Context;
+  const named = { ...ctx, userId, roles: [] as string[], impersonation: undefined } as ContextBase;
   const secret = await tx.secret.findUnique({ where: { id: secretId }, select: { id: true, name: true, ownerType: true, ownerId: true } });
   if (!secret || secret.ownerType !== 'app') throw authorizationDenied();
   const app = await loadLiveApp(named, secret.ownerId);

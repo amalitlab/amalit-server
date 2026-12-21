@@ -123,7 +123,7 @@ describe('#7659 no cast hides a transaction as a PrismaClient', () => {
 
   it('the monitor acknowledgement builds its transaction context with withoutRequestCaches (the advanceChannelReadState site)', () => {
     const text = readFileSync(join(__dirname, '..', 'mcp', 'server.ts'), 'utf8');
-    const at = text.indexOf('resolvers.Mutation.advanceChannelReadState(');
+    const at = text.indexOf('readStateMutations.advanceChannelReadState(');
     expect(at).toBeGreaterThan(0);
     const around = text.slice(at - 600, at);
     expect(around).toContain('withoutRequestCaches(ctx, tx)');

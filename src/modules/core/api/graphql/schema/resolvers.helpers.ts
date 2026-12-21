@@ -81,6 +81,7 @@ import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
 import { findLiveMemoryShare, keepLiveShared } from '../../../lib/memoryShareEnd.js';
 import { isAgentDefinitionRow } from '../../../lib/auth/agentDefinitionRow.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
+import { isClient } from '../../../../../shared/integrations/db/dbClient.js';
 
 /**
  * Marks a Node row whose `content` field answers with the STORED text unless a
@@ -225,6 +226,20 @@ export interface ContextBase extends AuthRequestBase {
  */
 export interface Context extends ContextBase {
   db: PrismaClient;
+}
+
+/**
+ * True for a request's own context, whose `db` is the full client; false for a transaction context (#7659). The guard
+ * lets a function that takes {@link ContextBase} and must open a transaction narrow the type without a cast.
+ */
+export function isRequestContext(ctx: ContextBase): ctx is Context {
+  return isClient(ctx.db);
+}
+
+/** The request context, or a loud error: for a function that opens its own transaction and was handed a transaction context. */
+export function requireRequestContext(ctx: ContextBase): Context {
+  if (!isRequestContext(ctx)) throw new Error('A request context is required here; a transaction context cannot open a transaction.');
+  return ctx;
 }
 
 /** entityRef resolvers each throw a distinct `*NotFoundError` on a genuine miss. */

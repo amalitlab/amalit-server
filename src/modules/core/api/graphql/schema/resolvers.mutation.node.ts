@@ -169,7 +169,7 @@ import { requireCallerIdentity,
   toCreateNodeInput,
   toUpdateNodeInput,
   type SearchReplaceInNodesInput,
-  type MergeNodesInput, type ContextBase } from './resolvers.helpers.js';
+  type MergeNodesInput, type ContextBase, requireRequestContext } from './resolvers.helpers.js';
 import { withInstallTarget } from '../../../lib/installTarget.js';
 import type { InstallTarget } from '../../../needs.js';
 import { concealWriteBeyondRead, INSTALL_CONCEALED } from './installConcealment.js';
@@ -368,8 +368,8 @@ export async function classifyFailedUpdate(
  * #6948: the reverse-link lookup behind the caller's GraphQL read gate, the one #6762's createEdge door uses (the
  * caller's readable memories, then edgeQueries.edge per link). Post-commit only; never fails the write.
  */
-export function graphqlReverseEdgeWarnings(ctx: ContextBase, links: NewLink[]) {
-  return reverseEdgeWarnings(requireClient(ctx.db), links, tx => getAccessibleMemoryIds(withoutRequestCaches(ctx, tx)),
+export function graphqlReverseEdgeWarnings(ctx: Context, links: NewLink[]) {
+  return reverseEdgeWarnings(ctx.db, links, tx => getAccessibleMemoryIds(withoutRequestCaches(ctx, tx)),
     async (tx, id) => !!await edgeQueries.edge(null, { ref: id }, withoutRequestCaches(ctx, tx)));
 }
 
@@ -2310,9 +2310,8 @@ async function updateNodeCore(
   // #1291: the merge reads the stored bag, so it is judged and written in one locked transaction of its own.
   if (opts?.mergeProperties && fields.properties !== undefined) {
     // The merge opens its own transaction: a request's full client, never a transaction context (#7659).
-    requireClient(ctx.db);
     return mergePropertiesAndWrite({
-      fields, ctx: ctx as Context, expectedRevision, op, targetNodeId, targetMemoryId, targetLoc, hasId,
+      fields, ctx: requireRequestContext(ctx), expectedRevision, op, targetNodeId, targetMemoryId, targetLoc, hasId,
       ref: hasId ? (id as string) : (memoryId as string),
       ownsKind: opts.ownsKind, governedContext: opts.governedContext,
     });

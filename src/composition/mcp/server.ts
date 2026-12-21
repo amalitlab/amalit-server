@@ -353,6 +353,7 @@ const REPLACE_LINT_MAX_NODES = 100;
 import { safePlainPinWarnings, renderIncludePinWarnings, includePinWarningsFor } from '../../modules/core/lib/includes/plainPinWarnings.js';
 import { includeRefusalText } from '../../modules/core/lib/includes/writeIncludes.js';
 import { isOwnerOrOrgMember, throwOnInvalidEntryCondition, withoutRequestCaches } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { readStateMutations } from '../../modules/team/api/graphql/schema/resolvers.register.js';
 import { isAppParticipant } from '../../modules/platform/lib/auth/appParticipantRead.js';
 import {
   composeWorkerPrompt,
@@ -8781,7 +8782,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
             const receipts: string[] = [];
             const txCtx = withoutRequestCaches(ctx, tx);
             for (const ack of resolvedAcks) {
-              const state = await resolvers.Mutation.advanceChannelReadState(
+              const state = await readStateMutations.advanceChannelReadState(
                 {},
                 { attendeeRef: ack.workerId, appRef: app.id, channelRef: selectedChannel.id, seq: ack.seq },
                 txCtx,
