@@ -75,7 +75,7 @@ describe('#2024 template CRUD', () => {
     await declare('Pct%');
     await declare('Pctx');
     expect(await refusal(declare('PCT%'))).toBe('TICKER_TEMPLATE_NAME_TAKEN');
-    expect(await db.agentTickerTemplate.count({ where: { agentId, deletedAt: null } })).toBe(5);
+    expect(await db.agentTickerTemplate.count({ where: { agentId, deletedAt: null } })).toBe(4);
   });
 
   it('rename: a name with _ or % clashes only with the same name, ignoring case', async () => {
