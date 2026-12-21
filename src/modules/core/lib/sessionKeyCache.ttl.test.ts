@@ -168,29 +168,64 @@ describe('the sweep has its OWN loop (#1120 review)', () => {
   });
 });
 
+/** `source` without its comments. A `//` that follows a `:` is left alone, so a URL in a string is not cut. */
+function withoutComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(?<!:)\/\/[^\n]*/g, '');
+}
+
+/** The index of the `}` that closes the `{` at `open` (or the end of the text when it never closes). */
+function closingBrace(text: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < text.length; i += 1) {
+    if (text[i] === '{') depth += 1;
+    else if (text[i] === '}' && (depth -= 1) === 0) return i;
+  }
+  return text.length - 1;
+}
+
 /**
- * #7558 / #7618: true when `server.ts` starts each of core's jobs with an awaited `job.start()` inside the loop over
+ * `body` with every nested function blanked: a `function` expression and an arrow, with a block or an expression body. An
+ * `await` inside one belongs to that function, not to the loop, so it must not count as the loop's own (#7718 F1).
+ */
+function withoutNestedFunctions(body: string): string {
+  let out = body;
+  const fn = /\bfunction\b[^{]*|=>\s*/g;
+  for (;;) {
+    fn.lastIndex = 0;
+    const found = fn.exec(out);
+    if (!found) return out;
+    const at = found.index + found[0].length;
+    let end: number;
+    if (out[at] === '{') end = closingBrace(out, at) + 1;
+    else {
+      // An expression body runs to the `;` or the unmatched `)` that ends it.
+      let depth = 0;
+      end = out.length;
+      for (let i = at; i < out.length; i += 1) {
+        if (out[i] === '(') depth += 1;
+        else if (out[i] === ')' && (depth -= 1) < 0) { end = i; break; }
+        else if (out[i] === ';' && depth === 0) { end = i; break; }
+      }
+    }
+    out = `${out.slice(0, found.index)} ${out.slice(end)}`;
+  }
+}
+
+/**
+ * #7558 / #7618 / #7718: true when `server.ts` starts each of core's jobs with an awaited `job.start()` inside the loop over
  * `moduleManifests.core.jobs`: the jobs after that loop start only once the embedding-obligation check has finished.
  * The loop is found by its header, not by the first mention of the jobs (#7618 F4), and the `await` must be on the
- * `job.start()` call itself, not on some other start near it (F1). The body is read loosely: a reformat that keeps the
- * await passes, a loop that is gone or has lost its await does not.
+ * `job.start()` call itself, not on some other start near it (F1). Comments are dropped first, and an `await` inside a nested
+ * function does not count (#7718 F1: a detached `void (async () => { await job.start(); })()` does not hold up the next jobs).
+ * The body is read loosely: a reformat that keeps the await passes, a loop that is gone or has lost its await does not.
  */
-function loopAwaitsEachStart(server: string): boolean {
+function loopAwaitsEachStart(source: string): boolean {
+  const server = withoutComments(source);
   const header = /for\s*\(\s*const\s+job\s+of\s+moduleManifests\.core\.jobs\s*\)\s*/.exec(server);
   if (!header) return false;
   const rest = server.slice(header.index + header[0].length);
-  let body = '';
-  if (rest.startsWith('{')) {
-    let depth = 0;
-    for (let i = 0; i < rest.length; i += 1) {
-      if (rest[i] === '{') depth += 1;
-      else if (rest[i] === '}' && (depth -= 1) === 0) {
-        body = rest.slice(0, i + 1);
-        break;
-      }
-    }
-  } else body = rest.slice(0, Math.max(rest.indexOf(';') + 1, 0));
-  return /\bdisabledReason\(\)[\s\S]*?\bawait\s+job\.start\(\)/.test(body);
+  const body = rest.startsWith('{') ? rest.slice(0, closingBrace(rest, 0) + 1) : rest.slice(0, Math.max(rest.indexOf(';') + 1, 0));
+  return /\bdisabledReason\(\)[\s\S]*?\bawait\s+job\.start\(\)/.test(withoutNestedFunctions(body));
 }
 
 describe('the sweep is actually WIRED, and not behind the reaper switch', () => {
