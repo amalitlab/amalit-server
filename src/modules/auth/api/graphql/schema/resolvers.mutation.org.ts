@@ -42,9 +42,11 @@ import {
   type Role,
 } from '../../../../../generated/prisma/index.js';
 import type { AuthRequest } from '../../../lib/auth/authRequest.js';
-import { isPlatformAdmin, requireRole } from '../../../lib/auth/platformRole.js';
+import { isPlatformAdmin, requireRole, withoutPlatformRole } from '../../../lib/auth/platformRole.js';
 import { orgRoleAtLeast } from '../../../lib/auth/orgRole.js';
 import { requireOrgRole } from '../../../lib/auth/requireOrgRole.js';
+import { managesOrgOnlyByPlatformRole } from '../../../lib/auth/platformRoleAloneOnOrg.js';
+import { authorizationDenied } from '../../../lib/auth/authorizationDenied.js';
 import { resolveRequiredOrgRef, resolveRequiredUserRef } from './refArgs.js';
 import { ORG_OWN_INCLUDE } from './orgInclude.js';
 import { isUniqueViolationOn, HANDLE_TARGETS } from '../../../auth/userProvision.js';
@@ -120,6 +122,15 @@ async function mayLeaveOnOwn(ctx: AuthRequest, orgId: string): Promise<boolean> 
     select: { id: true },
   });
   return live !== null;
+}
+
+/**
+ * #7261 (cor:acl:010:01, QLY = A): a platform admin who holds the platform role alone does not let themselves in to an
+ * organization, nor change their own role there. Asked before the transaction and again inside it, on the live roles.
+ * `userId` is the person the door would admit or re-role; the refusal is the role gate's own answer.
+ */
+async function refuseSelfAdmissionByPlatformRole(ctx: AuthRequest, orgId: string, userId: string | null | undefined): Promise<void> {
+  if (userId && userId === ctx.userId && (await managesOrgOnlyByPlatformRole(ctx, orgId))) throw authorizationDenied();
 }
 
 /** The gate of `removeOrgMember`, asked before the transaction and again inside it. `self` is the caller's own id when the ref names them. */
@@ -775,6 +786,11 @@ export const orgMutations = {
             }
           }
 
+          // #7261 (cor:acl:010:01): a platform admin does not let themselves in by accepting the invitation they issued.
+          if (invite.organizationId && invite.senderUserId === ctx.userId) {
+            await refuseSelfAdmissionByPlatformRole(txCtx, invite.organizationId, ctx.userId);
+          }
+
           await tx.userInvitationActivation.create({
             data: {
               id: generateId(), invitationId: invite.id, userId: ctx.userId!, createdBy: ctx.userId,
@@ -839,10 +855,14 @@ export const orgMutations = {
       const resolvedOrgId = await resolveRequiredOrgRef(ctx.db, orgRef);
       await requireOrgRole(ctx, resolvedOrgId, 'ADMIN');
       const resolvedUserId = await resolveRequiredUserRef(ctx.db, userRef);
+      await refuseSelfAdmissionByPlatformRole(ctx, resolvedOrgId, resolvedUserId);
       return deliverConfirmationRefusal(await withAuthorizedTx(
         ctx,
         [{ kind: 'org', id: resolvedOrgId }, { kind: 'user', id: resolvedUserId }],
-        (txCtx) => requireOrgRole(txCtx, resolvedOrgId, 'ADMIN'),
+        async (txCtx) => {
+          await requireOrgRole(txCtx, resolvedOrgId, 'ADMIN');
+          await refuseSelfAdmissionByPlatformRole(txCtx, resolvedOrgId, resolvedUserId); // #7261, on the live roles
+        },
         async (tx, txCtx) => {
           // cor:dmo:040:03: only an owner (or a platform admin) gives the owner role.
           if (role === 'OWNER') await requireOrgRole(txCtx, resolvedOrgId, 'OWNER');
@@ -907,6 +927,7 @@ export const orgMutations = {
       const resolvedOrgId = await resolveRequiredOrgRef(ctx.db, orgRef);
       await requireOrgRole(ctx, resolvedOrgId, 'ADMIN');
       const resolvedUserId = await resolveRequiredUserRef(ctx.db, userRef);
+      await refuseSelfAdmissionByPlatformRole(ctx, resolvedOrgId, resolvedUserId);
       // #1544: the last-owner guard is count-then-act, so the read, the count
       // and the write share ONE SERIALIZABLE transaction. Two admins demoting
       // (or removing) the org's two owners at once would otherwise each count
@@ -918,11 +939,18 @@ export const orgMutations = {
       return deliverConfirmationRefusal(await retryOnSerializationFailure(() => withAuthorizedTx(
         ctx,
         [{ kind: 'org', id: resolvedOrgId }, { kind: 'user', id: resolvedUserId }],
-        (txCtx) => requireOrgRole(txCtx, resolvedOrgId, 'ADMIN'),
+        async (txCtx) => {
+          await requireOrgRole(txCtx, resolvedOrgId, 'ADMIN');
+          await refuseSelfAdmissionByPlatformRole(txCtx, resolvedOrgId, resolvedUserId); // #7261, on the live roles
+        },
         async (tx, txCtx) => {
         // cor:dmo:040:03: giving the owner role, or changing an owner's, takes an owner (or a platform admin). Judged on the
         // caller's live role, before the typed miss and the last-owner guard, so the refusal does not depend on the target.
-        if (role === 'OWNER' || existingRole === 'OWNER') await requireOrgRole(txCtx, resolvedOrgId, 'OWNER');
+        // #7261 (cor:acl:010:01, QLY A): a caller changing their OWN role is judged as the person they are, not through the
+        // platform role, so an organization ADMIN who is also a platform admin cannot raise themselves to OWNER.
+        if (role === 'OWNER' || existingRole === 'OWNER') {
+          await requireOrgRole(resolvedUserId === ctx.userId ? withoutPlatformRole(txCtx) : txCtx, resolvedOrgId, 'OWNER');
+        }
         // #5012: BILLING is a platform role, never a member's (judged after the gate, before any write).
         refuseBillingMemberRole(role);
         // The typed miss comes only after the in-transaction authorize that
