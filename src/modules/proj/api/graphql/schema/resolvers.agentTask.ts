@@ -125,6 +125,7 @@ import { isId } from '../../../../../shared/lib/entityRef/shape.js';
 import { getPortalBaseUrl } from '../../../../../shared/lib/portalUrl.js';
 import { parseTaskHandle, composeTaskHandle, handleDepth, MAX_HANDLE_DEPTH, MAX_HANDLE_LENGTH, servedAgentTaskUrn } from '../../../lib/agentTasks/handle.js';
 import { UrnParseError, UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
+import { hasCurrentScheme } from '../../../../../shared/lib/urnScheme.js';
 import { composeAppEventUrn } from '../../../../platform/lib/entityRef/appEventRef.js';
 import { ensureProjectZero, PROJECT_ZERO_HANDLE, rootTaskWhere } from '../../../lib/agentTasks/projectZero.js';
 import { resolveWorkerRef as resolveWorkerRefId, resolveWorkerRefsInApp } from '../../../../platform/lib/entityRef/workerRef.js';
@@ -812,7 +813,7 @@ async function resolveParty(
 
 /** A worker ref within an App: its id, its URN, or its name. Null when it names nothing. */
 export async function resolveTaskWorkerId(ctx: Context, appId: string, ref: string): Promise<string | null> {
-  if (isId(ref) || ref.startsWith('hrn:')) {
+  if (isId(ref) || hasCurrentScheme(ref)) {
     try {
       return (await resolveWorkerRefId(ctx.db, ref)).id;
     } catch (e) {
@@ -828,7 +829,7 @@ export async function resolveTaskWorkerId(ctx: Context, appId: string, ref: stri
  * has an entry, in the order given. It answers for workers of `appId` only: another App's worker is null, like an absent one.
  */
 export async function resolveTaskWorkerIds(ctx: Context, appId: string, refs: readonly string[]): Promise<Map<string, string | null>> {
-  const isRef = (ref: string) => isId(ref) || ref.startsWith('hrn:');
+  const isRef = (ref: string) => isId(ref) || hasCurrentScheme(ref);
   const byRef = await resolveWorkerRefsInApp(ctx.db, appId, refs.filter(isRef));
   const byName = await resolveWorkerIdsByName(ctx.db, appId, refs.filter((ref) => !isRef(ref)));
   return new Map(refs.map((ref) => [ref, byRef.get(ref) ?? byName.get(ref) ?? null]));
