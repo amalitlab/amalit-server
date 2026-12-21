@@ -12,12 +12,14 @@ const ADMITTING = /\b(?:managesApp|managesAppBatch|actorManagesApp|isAppKeyManag
 
 /**
  * By file name, not path, so moving a file between modules changes nothing here. #6881: `managerArmAfterOwn`'s one call moved
- * with the gate from `resolvers.agentTask.ts` to `appAccessGate.ts`; the total is unchanged.
+ * with the gate from `resolvers.agentTask.ts` to `appAccessGate.ts`; the total is unchanged. #7632: `resolvers.grantManage.ts` 4 → 5,
+ * `revokeGrant`'s admission of a manager who does not take part in the App (cor:dmo:050:12: the admin may revoke a grant); it only
+ * ends the grant, and the view it hands back asks 'content' on its own, so the admin is given no uses.
  */
 const DOORS: Record<string, number> = {
   'appAccessGate.ts': 1, 'appDeleteAccess.ts': 2, 'appInstallState.ts': 2, 'appKeyManagement.ts': 2, 'appManageAccess.ts': 2, 'appUpdateAccess.ts': 1, 'effectiveAccess.ts': 2, 'installMemory.ts': 1,
   'resolvers.agentTask.ts': 1, 'resolvers.agentTaskAlarms.ts': 8, 'resolvers.appKeyScope.ts': 3, 'resolvers.appProperties.ts': 1,
-  'resolvers.appRun.ts': 1, 'resolvers.appViewerManages.ts': 1, 'resolvers.chatbotAiConfig.ts': 1, 'resolvers.grantManage.ts': 4,
+  'resolvers.appRun.ts': 1, 'resolvers.appViewerManages.ts': 1, 'resolvers.chatbotAiConfig.ts': 1, 'resolvers.grantManage.ts': 5,
   'resolvers.helpers.agentInstall.ts': 2, 'resolvers.hostOperation.ts': 1, 'resolvers.instruction.ts': 1, 'resolvers.modelGroup.ts': 2,
   'resolvers.mutation.app.ts': 4, 'resolvers.mutation.appMemory.ts': 1, 'resolvers.prProtocol.ts': 2, 'resolvers.query.session.ts': 1,
   'resolvers.registerRolePick.ts': 1, 'resolvers.stopSignal.ts': 2, 'resolvers.ticker.ts': 5,
