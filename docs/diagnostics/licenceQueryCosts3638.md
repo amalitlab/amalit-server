@@ -1,6 +1,6 @@
 # Personal-org Agent licence-check SQL diagnostic (#3638)
 
-Product source `1d26e0a9ca4910e64efaeaa0457c54fa947b4455`; diagnostic revision `b2c1293391c551ed320cc5fb34bfb6840751cef7`, harness SHA256 `a9bf38598613d847bd139546631b40748b03f2c2f97d2025aaaf42320a3fa20c`. PostgreSQL 17.12 (Debian), Prisma `6.19.2`, Node `v22.23.3`. Synthetic run-owned local database only; no product changes, tuning, cache, SQL ceilings, latency or production measurement. The first campaign (baseline `cd0da474`) is in this file's history.
+Product source `f2ce9a07a1cc916a231567cfaf9e78db22e9727a`; diagnostic revision `0732f2876a9202c3c132682cdd7a9156daab5449`, harness SHA256 `5a4f39fdc8d16c01729bd63d5852c8a96faa2f70d78e0a706e64eb52bd9f77d6`. PostgreSQL 17.12 (Debian), Prisma `6.19.2`, Node `v22.23.3`. Synthetic run-owned local database only; no product changes, tuning, cache, SQL ceilings, latency or production measurement. The first campaign (baseline `cd0da474`) is in this file's history.
 
 ## Reproduction
 
