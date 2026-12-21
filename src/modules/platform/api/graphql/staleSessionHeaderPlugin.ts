@@ -29,14 +29,14 @@ const REFUSES_ITSELF = new Set([
   'deleteAgentTickerTemplate', 'setAgentModelGroup', 'deleteAgentModelGroup', 'recordGrantUse',
 ]);
 
-export const staleSessionHeaderPlugin: ApolloServerPlugin<{ sessionBindingRefused?: boolean; appKeyId?: string }> = {
+export const staleSessionHeaderPlugin: ApolloServerPlugin<{ sessionBindingRefused?: boolean }> = {
   async requestDidStart() {
     return {
       async didResolveOperation({ operation, document, contextValue }) {
         if (contextValue?.sessionBindingRefused !== true) return;
-        // A host or App key keeps its own typed refusal of a session header (`APP_KEY_SESSION_BOUND`, appKeyScopes): a key
-        // that carries a session is refused there, and the key is no longer a pure App key for any reach (pureAppKeyShape).
-        if (contextValue.appKeyId) return;
+        // An App or host key is refused like anyone else: its write under a header that names no session would be credited
+        // to nobody (SECURITY, #7790). Its own typed refusals (`APP_KEY_SESSION_BOUND`, appKeyScopes) still apply to the key
+        // doors that reach them in a request whose header resolves.
         const op = operation as OperationDefinitionNode | undefined;
         if (!op || op.operation !== 'mutation') return;
         const fields = topLevelFieldNames(op.selectionSet, fragmentMap(document));

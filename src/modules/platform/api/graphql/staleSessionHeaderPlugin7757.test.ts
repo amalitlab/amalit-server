@@ -1,7 +1,7 @@
 /**
  * #7757: the stale-header plugin's own decisions, on documents and contexts built by hand (no server): which mutations it
- * refuses, which it leaves to their own gates, and that a context carrying an App or host key is left to the key doors'
- * own typed refusal (`APP_KEY_SESSION_BOUND`, appKeyScopes), so removing that skip is caught here.
+ * refuses, which it leaves to their own gates, and that a context carrying an App or host key is refused like any other (a
+ * skip for keys let a key's write through credited to nobody).
  */
 import { describe, expect, it } from 'vitest';
 import { parse } from 'graphql';
@@ -32,7 +32,8 @@ describe('staleSessionHeaderPlugin', () => {
   it('does nothing when the header was not refused', async () => {
     await run('mutation { createNode(input: {}) { id } }', {});
   });
-  it('leaves a context carrying an App or host key to the key doors\' own refusal (APP_KEY_SESSION_BOUND)', async () => {
-    await run('mutation { createNode(input: {}) { id } }', { ...refused, appKeyId: 'key-1' });
+  it('refuses an App or host key\'s write too: under a header that names no session it would be credited to nobody', async () => {
+    await expect(run('mutation { startChat(input: {}) { id } }', { ...refused, appKeyId: 'key-1' })).rejects.toMatchObject({ extensions: { code: 'SESSION_NOT_BOUND' } });
+    await expect(run('mutation { createNode(input: {}) { id } }', { ...refused, appKeyId: 'key-1' })).rejects.toMatchObject({ extensions: { code: 'SESSION_NOT_BOUND' } });
   });
 });
