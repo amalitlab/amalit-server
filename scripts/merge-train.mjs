@@ -713,8 +713,9 @@ export function githubRepoOfUrl(url) {
 /**
  * What an error message may show of a refused URL. The URL's own text is shown in one of two shapes only:
  * - a supported github.com URL, as its normalized `github.com/<owner>/<name>`, so userinfo, query and port are gone;
- * - a plain local path, or `scheme://host/path`: letters, digits, `.`, `-` in the host, `\w . / -` in the path, and no `@`,
- *   no `?`, no `#`, and no `:` after the scheme (so a `host:port` or a `user:token` pair is not plain).
+ * - a plain local path, or `scheme://host`, optionally followed by `/path`: letters, digits, `.`, `-` in the host,
+ *   `\w . / -` in the path, and no `@`, no `?`, no `#`, and no `:` after the scheme (so a `host:port` or a `user:token`
+ *   pair is not plain).
  * The plain shape keeps the URL as written, so it can still carry a secret in a path segment or a host label
  * (`https://host/<token>/x.git`): it excludes the usual credential carriers (userinfo, query, fragment), not every
  * secret. Anything else, however it looks, is withheld: an unparsable URL can hold a secret anywhere (`https://user:token`).
