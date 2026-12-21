@@ -18760,7 +18760,7 @@ const restTypeDefs = `#graphql
   }
 
   type WakeReason {
-    "The tick's role-task guidance, gated for the reader on every read; null for other reasons (hrn:node:hadronmemory.com:specs:cor:agt:080:23)."
+    "The tick's role-task guidance, gated for the reader on every read; null for other reasons. A host key is also told a MAPPED task of a worker on its own host, without gaining read on it (hrn:node:hadronmemory.com:specs:cor:agt:080:23)."
     action: TickAction
     kind: WakeKind!
     ticker: Ticker
