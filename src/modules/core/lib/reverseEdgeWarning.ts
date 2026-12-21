@@ -74,8 +74,14 @@ export const REVERSE_EDGE_MORE_TEXT = 'More links in this call have a link with 
 export type ReverseEdgeMoreWarning = { code: typeof REVERSE_EDGE_MORE_CODE; text: string };
 export type ReverseEdgeAdvice = ReverseEdgeWarning | ReverseEdgeMoreWarning;
 export const REVERSE_EDGE_ADVICE_CAP = 5;
-/** A link the call made new, as stored: its endpoints, its exact name and its address. */
-export interface NewLink { sourceId: string; targetId: string; name: string | null; memoryId: string; loc: string }
+/**
+ * A link the call wrote, as stored: its endpoints, its exact name and its address. `heldIn` names the memories of the
+ * links with the same source, target and exact name that the source held before the call; the lookup decides from the
+ * caller's reads whether they mean the link is not new (hadron-internal#152).
+ */
+export interface NewLink { sourceId: string; targetId: string; name: string | null; memoryId: string; loc: string; heldIn?: readonly string[] }
+/** Whether the caller may read a link that had its row and both ends in these memories. */
+export type CanReadHeldLink = (tx: Prisma.TransactionClient, memories: { edge: string; source: string; target: string }) => Promise<boolean>;
 export type NewLinkLookup = (links: NewLink[]) => Promise<ReverseEdgeAdvice[]>;
 
 /**
@@ -93,11 +99,56 @@ const triple = (sourceId: string, targetId: string, name: string) => `${sourceId
 /** #6948: one outgoing link of a known source as (target, exact name). A link with no name keys apart from every name. */
 export const linkKey = (targetId: string, name: string | null) => name === null ? `${targetId}\u0001` : `${targetId}\u0000${name}`;
 
-/** #6948: the live outgoing links of a node as {@link linkKey}s, read in the write's transaction before it changes them. */
-export async function liveOutgoingLinkKeys(tx: Prisma.TransactionClient, sourceNodeId: string): Promise<Set<string>> {
-  return new Set((await tx.edge.findMany({
-    where: { sourceId: sourceNodeId, deletedAt: null }, select: { targetId: true, name: true },
-  })).map((edge) => linkKey(edge.targetId, edge.name)));
+/**
+ * #6948: the live outgoing links of a node, read in the write's transaction before it changes them: per
+ * {@link linkKey}, the memories that hold one. It judges nothing: a caller's read gate must not run inside the write.
+ */
+export async function liveOutgoingLinks(tx: Prisma.TransactionClient, sourceNodeId: string): Promise<Map<string, string[]>> {
+  const held = new Map<string, string[]>();
+  for (const edge of await tx.edge.findMany({
+    where: { sourceId: sourceNodeId, deletedAt: null }, select: { targetId: true, name: true, memoryId: true },
+  })) {
+    const key = linkKey(edge.targetId, edge.name);
+    const memories = held.get(key);
+    if (!memories) held.set(key, [edge.memoryId]);
+    else if (!memories.includes(edge.memoryId)) memories.push(edge.memoryId);
+  }
+  return held;
+}
+
+/**
+ * hadron-internal#152 (cor:agt:110:02 rule 6): the links of `links` the caller could already read before the call, so
+ * they are not new to them. Judged once per combination of memories; a gate that cannot be answered counts the earlier
+ * link as unreadable.
+ */
+async function alreadyReadable(
+  tx: Prisma.TransactionClient, links: readonly NewLink[], readable: ReadonlySet<string>,
+  canReadHeld: CanReadHeldLink, deadline: number,
+): Promise<Set<NewLink>> {
+  const held = links.filter(l => l.heldIn?.length);
+  if (!held.length) return new Set();
+  const memoryOf = new Map((await tx.node.findMany({
+    where: { id: { in: [...new Set(held.flatMap(l => [l.sourceId, l.targetId]))] } }, select: { id: true, memoryId: true },
+  })).map(n => [n.id, n.memoryId]));
+  const answers = new Map<string, boolean>();
+  const known = new Set<NewLink>();
+  for (const link of held) {
+    const source = memoryOf.get(link.sourceId);
+    const target = memoryOf.get(link.targetId);
+    if (!source || !target) continue;
+    for (const edge of link.heldIn!) {
+      if (!readable.has(edge)) continue;
+      const key = `${edge}\u0000${source}\u0000${target}`;
+      let answer = answers.get(key);
+      if (answer === undefined) {
+        if (Date.now() >= deadline) throw new Error('advisory budget');
+        answer = await canReadHeld(tx, { edge, source, target }).catch(() => false);
+        answers.set(key, answer);
+      }
+      if (answer) { known.add(link); break; }
+    }
+  }
+  return known;
 }
 
 /**
@@ -126,6 +177,7 @@ export async function reverseEdgeWarnings(
   db: PrismaClient, newLinks: readonly NewLink[],
   readableMemories: (tx: Prisma.TransactionClient) => Promise<string[]>,
   canRead: (tx: Prisma.TransactionClient, edgeId: string, memoryId: string) => Promise<boolean>,
+  canReadHeld: CanReadHeldLink,
 ): Promise<ReverseEdgeAdvice[]> {
   const seen = new Set<string>();
   const links: Array<NewLink & { name: string }> = [];
@@ -137,22 +189,30 @@ export async function reverseEdgeWarnings(
     links.push(link as NewLink & { name: string });
   }
   if (!links.length) return [];
-  if (links.length > REVERSE_EDGE_LINK_LIMIT) {
+  // Links the source did not hold are new whatever the caller reads, so too many of them skip the lookup outright.
+  if (links.filter(l => !l.heldIn?.length).length > REVERSE_EDGE_LINK_LIMIT) {
     console.warn(REVERSE_EDGE_SKIPPED_EVENT);
     return [];
   }
-  const created = new Set(newLinks.map(link => at(link.memoryId, link.loc)));
   try {
     return await db.$transaction(async tx => {
       await tx.$executeRaw`SET LOCAL statement_timeout = '3000ms'`;
       const readable = await readableMemories(tx);
       if (!readable.length) return [];
       const deadline = Date.now() + 3000; // started after the gate read, as #6762's single-link lookup does
+      const known = await alreadyReadable(tx, newLinks, new Set(readable), canReadHeld, deadline);
+      const made = links.filter(l => !known.has(l));
+      if (!made.length) return [];
+      if (made.length > REVERSE_EDGE_LINK_LIMIT) {
+        console.warn(REVERSE_EDGE_SKIPPED_EVENT);
+        return [];
+      }
+      const created = new Set(newLinks.filter(link => !known.has(link)).map(link => at(link.memoryId, link.loc)));
       // A live link outside this call's new set with the same source, target and exact name: the link is not new. Only a
       // link the caller may read counts (#7327): a hidden same-name link must not suppress the advice, or the advice
       // would tell the caller that one exists (rule 7 of cor:agt:110:02: a link whose gate is not answered is left out).
       const duplicateRows = await tx.edge.findMany({
-        where: { deletedAt: null, memoryId: { in: readable }, OR: links.map(l => ({ sourceId: l.sourceId, targetId: l.targetId, name: l.name })) },
+        where: { deletedAt: null, memoryId: { in: readable }, OR: made.map(l => ({ sourceId: l.sourceId, targetId: l.targetId, name: l.name })) },
         select: { id: true, sourceId: true, targetId: true, name: true, memoryId: true, loc: true },
       });
       const duplicated = new Set<string>();
@@ -163,7 +223,7 @@ export async function reverseEdgeWarnings(
         if (Date.now() >= deadline) throw new Error('advisory budget');
         if (await canRead(tx, e.id, e.memoryId)) duplicated.add(key);
       }
-      const counted = links.filter(l => !duplicated.has(triple(l.sourceId, l.targetId, l.name)));
+      const counted = made.filter(l => !duplicated.has(triple(l.sourceId, l.targetId, l.name)));
       if (!counted.length) return [];
       const named: ReverseEdgeWarning[] = [];
       let after: { loc: string; id: string } | undefined;
