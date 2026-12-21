@@ -1154,13 +1154,17 @@ export const agentMutations = {
         for (const memoryId of lockedMemoryIds) {
           await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR UPDATE`;
         }
-        const [lockedRow] = await tx.$queryRaw<{ urn: string; visibility: string }[]>`
-          SELECT urn, visibility FROM agents WHERE id = ${id} FOR UPDATE
+        const [lockedRow] = await tx.$queryRaw<{ urn: string }[]>`
+          SELECT urn FROM agents WHERE id = ${id} FOR UPDATE
         `;
         predecessorUrn = lockedRow?.urn;
-        // hadron-internal#144: the stored visibility, read under the lock, decides: a takedown that committed after the
-        // read above makes this call a change to PUBLIC again, judged by the definition gate on the live caller.
-        if (publishes && lockedRow?.visibility !== 'PUBLIC') {
+        // hadron-internal#144: the stored visibility, read while this transaction holds the row lock, decides: a takedown
+        // that committed after the read above makes this call a change to PUBLIC again, judged by the definition gate on
+        // the live caller. Read on its own, so the lock statement above keeps its text (the #5789 race harness pauses on it).
+        const lockedVisibility = publishes
+          ? (await tx.$queryRaw<{ visibility: string }[]>`SELECT visibility FROM agents WHERE id = ${id}`)[0]?.visibility
+          : undefined;
+        if (publishes && lockedVisibility !== 'PUBLIC') {
           await requireAgentDefinitionAccess(live!, { organizationId: agent.organizationId, ownerUserId: agent.ownerUserId });
         }
         // #2171: the roles edit is a read-modify-write of the policy JSON, so it
