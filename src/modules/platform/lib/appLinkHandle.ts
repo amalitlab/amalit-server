@@ -16,7 +16,7 @@
  * On opening, the IV is recomputed from the memory and the decrypted App id and compared in constant time, so only a handle this
  * server minted for this memory and App opens.
  *
- * Keys: two purpose-bound subkeys of HADRON_ENCRYPTION_KEY (`derivedKey`), one for the IV and one for the cipher. Rotating the
+ * Keys: two purpose-bound subkeys of AMALIT_ENCRYPTION_KEY (`derivedKey`), one for the IV and one for the cipher. Rotating the
  * root invalidates every handle; the list hands out fresh ones (the encoding, the keys and their rotation are Tunable).
  * Wire format: base64url( iv[12] | tag[16] | ciphertext ).
  */

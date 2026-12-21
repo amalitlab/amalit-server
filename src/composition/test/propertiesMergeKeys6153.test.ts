@@ -20,6 +20,7 @@
  * fills it, that the two merging doors merge exactly the keys it answers and the other two never ask, what its stated
  * default does, and what a server composed without the Agent side stores.
  */
+import { readRenamedEnv } from '../../shared/lib/renamedEnv.js';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { readFileSync } from 'node:fs';
@@ -163,7 +164,7 @@ describe('#6153 a patch of a node\'s properties: what each door stores for each 
   // Some hundred and fifty writes through the doors: far more than vitest's 5 s on a slow runner.
   it('updateNodeProperties, the task door (merging and replacing) and updateObject answer every case as recorded', async () => {
     const seen = await askAll();
-    if (process.env.HADRON_6153_RECORD === '1' && !process.env.CI) {
+    if (readRenamedEnv('6153_RECORD') === '1' && !process.env.CI) {
       const { writeFileSync } = await import('node:fs');
       writeFileSync(fileURLToPath(new URL('./propertiesMergeKeys6153.golden.json', import.meta.url)), `${JSON.stringify(seen, null, 2)}\n`);
     }
