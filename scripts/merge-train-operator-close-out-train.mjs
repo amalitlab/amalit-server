@@ -28,10 +28,10 @@
 // with fake output.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { DEFAULT_REPO, dedupeTasksById, jsonIn, mergeTaskTitle, pullRequestUrls, repositoryFullNames, SAFE_NAME, trainHome } from './merge-train-repo.mjs';
+import { DEFAULT_REPO, dedupeTasksById, isReadiness, isTask, isTaskList, jsonIn, mergeTaskTitle, pullRequestUrls, repositoryFullNames, SAFE_NAME, trainHome } from './merge-train-repo.mjs';
 
 export { DEFAULT_REPO, trainHome };
 export const RUNTASK = 'hrn:node:hadronmemory.com:merge-train-operator-system:tasks:run-a-merge-train';
@@ -39,7 +39,7 @@ export const USAGE = 'usage: merge-train-operator-close-out-train.mjs --operator
 
 /** The real runner: stdout of the command, or a throw on a non-zero exit. */
 export const execRunner = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'pipe'] });
-export const realFs = { exists: existsSync, read: (p) => readFileSync(p, 'utf8'), write: (p, s) => writeFileSync(p, s), realpath: (p) => realpathSync(p) };
+export const realFs = { exists: existsSync, read: (p) => readFileSync(p, 'utf8'), write: (p, s) => writeFileSync(p, s), realpath: (p) => realpathSync.native(p) }; // native: the other one collapses `link/..` before it follows the link
 export const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 /** The JSON in a command's output (see merge-train-repo.mjs, shared with the reject script). */
@@ -91,7 +91,7 @@ export function closeOutTrain(run, {
 
   // ---- facts ----
   let suite;
-  try { suite = json(fs.read(suitePath)); } catch (e) {
+  try { suite = json(fs.read(suitePath), (x) => typeof x?.suite === 'string'); } catch (e) {
     if (e?.code) throw e; // the file cannot be read: the system's own error names it
     err(`refusing: the suite file ${suitePath} holds no suite result (no JSON, or null): name the file merge-train.mjs record wrote`); return 5;
   }
@@ -124,15 +124,25 @@ export function closeOutTrain(run, {
   // The ONLY worktree this script removes is the record's own, registered with git, not the caller's, and clean.
   // Compared by real path (#7672): a relative path, `..` segments and symlinks all name the directory they lead to. A
   // path that does not exist (a worktree already removed) is resolved as far as its parents go.
+  // One that exists but cannot be resolved throws: names are never compared in its place.
   const realDir = (p) => {
-    const abs = resolve(cwd, p);
-    try { return fs.realpath(abs); } catch { const up = dirname(abs); return up === abs ? abs : join(realDir(up), basename(abs)); }
+    const abs = isAbsolute(p) ? p : `${cwd}/${p}`; // not resolve(): it would collapse `link/..` by name
+    try { return fs.realpath(abs); } catch (e) {
+      if (e?.code !== 'ENOENT') throw e;
+      const up = dirname(abs); return up === abs ? abs : join(realDir(up), basename(abs));
+    }
   };
   const sameDir = (a, b) => realDir(a) === realDir(b);
-  const worktreeDir = worktree ? realDir(worktree) : undefined;
+  let worktreeDir;
   if (worktree) {
-    if (!record.worktree || !sameDir(record.worktree, worktree)) { err(`refusing: --worktree ${worktree} is not the train record's worktree (${record.worktree ?? 'none'})`); return 5; }
-    if (`${realDir(cwd)}/`.startsWith(`${worktreeDir}/`)) { err(`refusing: --worktree ${worktree} is the directory you run from`); return 5; }
+    let isRecords; let runsInside;
+    try {
+      worktreeDir = realDir(worktree);
+      isRecords = Boolean(record.worktree) && sameDir(record.worktree, worktree);
+      runsInside = `${realDir(cwd)}/`.startsWith(`${worktreeDir}/`);
+    } catch (e) { err(`refusing: --worktree ${worktree} cannot be compared by real path (${e?.message ?? e})`); return 5; }
+    if (!isRecords) { err(`refusing: --worktree ${worktree} is not the train record's worktree (${record.worktree ?? 'none'})`); return 5; }
+    if (runsInside) { err(`refusing: --worktree ${worktree} is the directory you run from`); return 5; }
   }
 
   const statePath = `${home}/state/closeout-${train}.json`;
@@ -162,7 +172,9 @@ export function closeOutTrain(run, {
   try { run('git', ['fetch', '-q', 'origin', 'main']); } catch { err('refusing: git fetch origin main failed, so origin/main may be stale'); return 5; }
   if (tryRun('git', ['merge-base', '--is-ancestor', head, 'origin/main']) === null) { err(`refusing: the suite's batch head ${short} is not on origin/main`); return 5; }
   // Not through tryRun: a listing that cannot be read is not "not registered" (that would skip the clean check and the removal).
-  const registered = (w) => run('git', ['worktree', 'list', '--porcelain']).split('\n').some((l) => l.startsWith('worktree ') && sameDir(l.slice(9), w));
+  // `w` is a real path already. A listed worktree that cannot be resolved is another one: this one could be.
+  const isDir = (p, w) => { try { return realDir(p) === w; } catch { return false; } };
+  const registered = (w) => run('git', ['worktree', 'list', '--porcelain']).split('\n').some((l) => l.startsWith('worktree ') && isDir(l.slice(9), w));
   let isRegistered = false;
   if (worktree) { try { isRegistered = registered(worktreeDir); } catch { err('refusing: git worktree list failed, so it is not known whether the worktree exists'); return 5; } }
   if (worktree && isRegistered) {
@@ -171,12 +183,12 @@ export function closeOutTrain(run, {
     if (dirty.trim()) { err(`refusing: ${worktree} is not clean:\n${dirty.trim()}`); return 5; }
   }
   const mergeSha = (n) => (tryRun('git', ['log', 'origin/main', '--merges', '--format=%H', '--grep', `pull request #${n} `, '-1']) ?? '').trim();
-  json(run('amalit', ['team', 'task', 'mine', '--json'])); // a failed read here stops the run before anything else
+  json(run('amalit', ['team', 'task', 'mine', '--json']), isTaskList); // a failed read here stops the run before anything else
   // A PR's tasks under every name the repository has had (hadron-internal#147, #4534: refs recorded before a rename keep
   // the old name). A task listed under two names is one task (dedupeTasksById).
   const tasksByPr = (n) => dedupeTasksById(pullRequestUrls(repo, n).flatMap((url) => {
     const lst = tryRun('amalit', ['team', 'task', 'list', '--ref', url, '--ref-kind', 'pull-request', '--json']);
-    return rowsOf(lst ? json(lst) : []);
+    return rowsOf(lst ? json(lst, isTaskList) : []);
   }));
   const info = [];
   const unresolved = [];
@@ -185,17 +197,18 @@ export function closeOutTrain(run, {
   const leave = (k, known, why) => {
     const acceptable = known != null;
     if (acceptable && accepted(k)) { log(`ACCEPTED ${k}: ${why}`); return; }
-    unresolved.push({ k, acceptable }); log(`UNRESOLVED ${k}: ${why}`);
+    if (!unresolved.some((u) => u.k === k)) unresolved.push({ k, acceptable }); // two PRs may close one issue
+    log(`UNRESOLVED ${k}: ${why}`);
   };
   for (const n of prs) {
     const ms = mergeSha(n);
     const merged = tryRun('gh', ['api', `repos/${repo}/pulls/${n}`, '--jq', '{m:.merged,head:.head.sha}']);
-    const p = merged ? json(merged) : { m: false };
+    const p = merged ? json(merged, (x) => 'm' in x) : { m: false };
     const anc = p.head && tryRun('git', ['merge-base', '--is-ancestor', p.head, 'origin/main']) !== null;
     // Found by PR reference, so a task already finished by an earlier (partial) run is found too.
     const cand = tasksByPr(n);
     const task = cand.filter((t) => mergeTaskTitle(repo, { verbs: 'Merge|Land', number: n }).test(t.title) && (t.assignee?.name ?? '').toLowerCase() === operator.toLowerCase()).sort((x, y) => String(y.createdAt).localeCompare(String(x.createdAt)))[0];
-    const full = task ? json(run('amalit', ['team', 'task', 'get', task.handle, '--json'])) : null;
+    const full = task ? json(run('amalit', ['team', 'task', 'get', task.handle, '--json']), isTask) : null;
     const desc = full?.description ?? '';
     // Only issue numbers that FOLLOW the word Closes directly ("Closes #5114", "Closes: #1, #2"); "Closes no issue; Refs #5" is none.
     const closes = [...desc.matchAll(/\bCloses:?\s+((?:#\d+(?:\s*(?:,|;|and)\s*)?)+)/gi)].flatMap((m) => [...m[1].matchAll(/#(\d+)/g)].map((x) => Number(x[1])));
@@ -222,7 +235,7 @@ export function closeOutTrain(run, {
   const seatsOf = (i) => {
     const build = tasksByPr(i.n).map((x) => x.handle).filter((h) => h && i.handle.startsWith(`${h}.`)).sort((a, b) => a.length - b.length)[0];
     const rd = build ? tryRun('amalit', ['team', 'pr', 'readiness', build, '--head', i.head, '--json']) : null;
-    const r = rd ? json(rd) : null;
+    const r = rd ? json(rd, isReadiness) : null;
     return (r?.slots ?? []).map((s) => `${s.slot} ${s.verdict ?? s.state}`).join(', ') || 'not readable from readiness; see the merge task';
   };
 
@@ -244,7 +257,7 @@ export function closeOutTrain(run, {
       continue;
     }
     act(`finish-${i.n}`, `finish ${i.handle} delivered`, () => {
-      const cur = json(run('amalit', ['team', 'task', 'get', i.handle, '--json']));
+      const cur = json(run('amalit', ['team', 'task', 'get', i.handle, '--json']), isTask);
       if (cur.status === 'FINISHED') { // re-read at the moment of acting (a retry after a 503 may find it applied)
         if (cur.result?.outcome !== 'delivered') throw new Error(`${i.handle} is FINISHED with outcome ${cur.result?.outcome ?? 'unreadable'}, not delivered: not recorded`);
         return;
@@ -256,7 +269,7 @@ export function closeOutTrain(run, {
 
   // ---- (5) QA task, (6) chat line, (7) cleanup ----
   const qaTitle = `Check main at ${short} after merge train ${train}`;
-  const qaExists = () => { const all = tryRun('amalit', ['team', 'task', 'list', '--creator', `worker:${operator}`, '--roots-only', '--limit', '200', '--json']); const rows = all ? json(all) : []; return rowsOf(rows).some((t) => t.title === qaTitle && t.status !== 'CANCELLED'); };
+  const qaExists = () => { const all = tryRun('amalit', ['team', 'task', 'list', '--creator', `worker:${operator}`, '--roots-only', '--limit', '200', '--json']); const rows = all ? json(all, isTaskList) : []; return rowsOf(rows).some((t) => t.title === qaTitle && t.status !== 'CANCELLED'); };
   act('qa-task', 'create the QA task', () => {
     run('amalit', ['team', 'task', 'create', qaTitle, '--require-role', 'qa-engineer', '--description', `Pushed head ${head} (base ${base.slice(0, 10)}). PRs: ${prs.map((x) => `${name}#${x}`).join(' ')}; ${dropped.length ? 'dropped ' + dropped.map((d) => `#${d[0]} (${d[1]})`).join(', ') : 'nothing dropped'}. Procedure: hrn:node:hadronmemory.com:merge-train-operator-system:tasks:check-main-after-a-train. Pushed under the register row 'Merge-train operators (standing, by role)' in hrn:node:hadronmemory.com:hadron-dev-team-shared:coordination:authorizations. Suite PASS, ${suite.wallSeconds | 0} s${flaky ? `, ${flaky} flaky passed on rerun` : ''}. Part 3 (production smoke) stays partial until Hugo names the grant placeholders.`]);
   }, qaExists);

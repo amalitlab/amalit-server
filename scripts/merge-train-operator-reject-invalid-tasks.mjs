@@ -17,14 +17,18 @@
 // is left there, from the task's state now (#7672):
 //   the start never applied            forgotten; the ordinary pass judges the task afresh
 //   started, the hand-back is missing  readiness is read again: false hands back and comments, true leaves it started
+//   started, nobody knows by whom      forgotten and reported: only a start this script CONFIRMED is ever handed back,
+//                                      because you may have started the task on purpose since
 //   handed back, the comment missing   comments, unless the PR already has "Merge task <handle> rejected"
+//   handed back by hand                forgotten: that is not this script's reject
 //   ended, or given to someone else    forgotten
 //   unreadable                         kept for the next run
 // An entry whose PR is on the active train (train.json lists it and is not `done`) is left, kept and reported, whatever
-// its readiness: a task is never handed back from under a running train. Tasks left STARTED by runs before #7672 have no
-// entry and are yours. The file is per host. One run at a time: a lock file beside it refuses a second.
+// its readiness, and a PENDING task whose PR is on it is left too: a task is never handed back from under a running
+// train. Tasks left STARTED by runs before #7672 have no entry and are yours. The file is per host. One run at a time: a
+// lock file beside it refuses a second.
 // Exit: 0 done; 2 usage; 3 another run holds the lock; 5 the state file or its lock cannot be read or written (nothing
-// remote was written for the task at hand); 6 a reject is unfinished: each is named, and the next run settles it.
+// remote was written for the task at hand); 6 a reject is unfinished: each is named, with what happens to it next.
 //
 // hadron-server#6052: authored by Maren (merge-train-operator) on 2026-12-03 at Holger's request and saved in
 // tasks:set-up-the-merge-train with no source commit; moved here so it has one. The `gh` and `amalit` calls go through
@@ -34,7 +38,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { DEFAULT_REPO, dedupeTasksById, jsonIn, mergeTaskTitle, pullRequestUrls, SAFE_NAME, trainHome } from './merge-train-repo.mjs';
+import { DEFAULT_REPO, dedupeTasksById, isReadiness, isTask, isTaskList, jsonIn, mergeTaskTitle, pullRequestUrls, SAFE_NAME, trainHome } from './merge-train-repo.mjs';
 
 export { DEFAULT_REPO };
 export const USAGE = 'usage: merge-train-operator-reject-invalid-tasks.mjs --operator <worker> [--apply]';
@@ -78,7 +82,7 @@ export function openJournal(fs, path) {
   if (fs.exists(path)) {
     try { entries = JSON.parse(fs.read(path)).entries; } catch { entries = null; }
     const ok = entries && typeof entries === 'object' && !Array.isArray(entries)
-      && Object.values(entries).every((e) => e && typeof e.handle === 'string' && Number.isSafeInteger(e.n) && typeof e.body === 'string' && 'handBackBefore' in e);
+      && Object.values(entries).every((e) => e && typeof e.handle === 'string' && Number.isSafeInteger(e.n) && typeof e.body === 'string' && typeof e.started === 'boolean' && 'handBackBefore' in e);
     if (!ok) throw new Stop(5, `refusing: ${path} is damaged, so it is not known which rejects are unfinished. Read it, settle its tasks by hand and remove it`);
   }
   const save = () => {
@@ -118,30 +122,37 @@ export function rejectInvalidTasks(run, opts) {
 
 function rejectWith(run, { operator, apply, repo = DEFAULT_REPO, home, fs, log, journal }) {
   const tryRun = (cmd, args) => { try { return run(cmd, args); } catch { return null; } };
-  const tryJson = (cmd, args) => { try { return json(run(cmd, args)); } catch { return null; } };
+  const tryJson = (cmd, args, fits) => { try { return json(run(cmd, args), fits); } catch { return null; } };
+  const isPr = (x) => typeof x?.state === 'string';
   const unfinished = [];
-  const keep = (e, why) => { unfinished.push(`#${e.n} ${e.handle}: ${why}`); log(`KEPT    #${e.n} ${e.handle}: ${why}`); };
+  const keep = (e, why) => { unfinished.push(`#${e.n} ${e.handle}: ${why}; kept for the next run`); log(`KEPT    #${e.n} ${e.handle}: ${why}`); };
+  /** Not done and not kept: the task is the operator's, or PENDING and judged afresh by the next run. */
+  const giveUp = (e, why) => { unfinished.push(`#${e.n} ${e.handle}: ${why}`); log(`NOT DONE #${e.n} ${e.handle}: ${why}`); if (apply) journal.drop(e.id); };
+  const taskNow = (e) => tryJson('amalit', ['team', 'task', 'get', e.id, '--json'], isTask); // by id: a handed-back task is no longer in `task mine`
 
+  const record = ({ id, handle, n, handBackBefore, started, body }) => journal.put(id, { handle, n, handBackBefore, started, body });
+  /** How this script's hand-back text starts: a hand-back that reads otherwise was made by someone else. */
+  const handBackStart = (n) => `#${n} not READY at `;
   /** What the PR and its build task say now: `{ reject, body, text }`, or `{ leave, ready?, closed? }`. */
   const judge = (n, handle) => {
-    const p = tryJson('gh', ['api', `repos/${repo}/pulls/${n}`, '--jq', '{state,head:.head.sha}']);
+    const p = tryJson('gh', ['api', `repos/${repo}/pulls/${n}`, '--jq', '{state,head:.head.sha}'], isPr);
     if (!p || p.state !== 'open') return { leave: 'PR not open or unreadable', closed: p?.state === 'closed' };
     // Under every name the repository has had (hadron-internal#147, #4534: refs recorded before a rename keep the old
     // name). A task listed under two names is one task (dedupeTasksById).
     const rows = dedupeTasksById(pullRequestUrls(repo, n).flatMap((url) => {
-      const all = tryJson('amalit', ['team', 'task', 'list', '--ref', url, '--ref-kind', 'pull-request', '--json']);
+      const all = tryJson('amalit', ['team', 'task', 'list', '--ref', url, '--ref-kind', 'pull-request', '--json'], isTaskList);
       return Array.isArray(all) ? all : all?.tasks ?? all?.items ?? [];
     }));
     const build = rows.map((x) => x.handle).filter((h) => h && isAncestor(h, handle)).sort((a, b) => a.length - b.length)[0];
     if (!build) return { leave: 'no build task found' };
-    const r = tryJson('amalit', ['team', 'pr', 'readiness', build, '--head', p.head, '--json']);
+    const r = tryJson('amalit', ['team', 'pr', 'readiness', build, '--head', p.head, '--json'], isReadiness);
     if (!r || r.ready !== false) return { leave: `readiness ${r ? r.ready : 'unreadable'}`, ready: r?.ready === true };
     const seats = (r.slots ?? []).map((s) => `${s.slot}=${s.verdict ?? s.state}@${(s.head ?? 'none').slice(0, 8)}${s.counts ? '' : ' (does not count)'}`).join(', ') || 'none';
     return {
       reject: `build ${build} head ${p.head.slice(0, 8)}: readiness false; seats: ${seats}`,
       // `Merge task <handle> rejected` is also the marker a later run looks for before it comments again.
       body: `Merge task ${handle} rejected: \`pr readiness\` ${build} does not read READY at head ${p.head}. Seats: ${seats}. A PR with readiness false does not go on a train. Restore a READY reading at the head and a ready call; the work comes back as a new completion task.\n\n— ${operator}, merge-train-operator`,
-      text: `#${n} not READY at ${p.head.slice(0, 8)} (readiness ${build} false; seats: ${seats}).`.slice(0, 1900),
+      text: `${handBackStart(n)}${p.head.slice(0, 8)} (readiness ${build} false; seats: ${seats}).`.slice(0, 1900),
     };
   };
   // The hand-back comes before the PR comment (#6498): a failed one leaves no announcement of a reject that did not happen.
@@ -155,8 +166,8 @@ function rejectWith(run, { operator, apply, repo = DEFAULT_REPO, home, fs, log, 
       log(`  NOT POSTED on #${e.n}; the next run posts it:\n${e.body}`);
       return;
     }
-    journal.drop(e.id);
     log(`  rejected #${e.n}: ${url}`);
+    try { journal.drop(e.id); } catch (x) { keep(e, `the PR is told, its entry could not be removed (${reason(x)})`); }
   };
 
   /** The PRs of the train now running, or null when train.json cannot be read. */
@@ -165,17 +176,34 @@ function rejectWith(run, { operator, apply, repo = DEFAULT_REPO, home, fs, log, 
     if (!fs.exists(path)) return [];
     try { const t = JSON.parse(fs.read(path)); return t.status === 'done' ? [] : t.prs.map(Number); } catch { return null; }
   };
+  /** Why the active train forbids touching this PR's task now, or null. */
+  const trainHolds = (n) => {
+    const onTrain = activeTrainPrs();
+    if (!onTrain) return 'train.json is unreadable, so it is not known whether the PR is on the active train';
+    return onTrain.includes(n) ? 'the PR is on the active train' : null;
+  };
+  /**
+   * `task start` threw: did it apply? Read at once, before the operator can have started the task on purpose. True when the
+   * start was this script's (its answer was lost); a task that cannot be read now is never handed back later.
+   */
+  const startApplied = (e, x) => {
+    if (/TASK_INVALID_TRANSITION/.test(`${x?.message ?? ''}${x?.stderr ?? ''}`)) { giveUp(e, 'the start was refused, the task was already started: left to you'); return false; }
+    const t = taskNow(e);
+    if (t?.status === 'STARTED') return true;
+    if (t) giveUp(e, `the start failed (${reason(x)}); the next run judges the task afresh`);
+    else keep(e, `the start failed (${reason(x)}) and the task is unreadable`);
+    return false;
+  };
   const settle = (e) => {
     const forget = (why) => { log(`${apply ? 'FORGET ' : 'would forget'} #${e.n} ${e.handle}: ${why}`); if (apply) journal.drop(e.id); };
-    const onTrain = activeTrainPrs();
-    if (!onTrain) { keep(e, 'train.json is unreadable, so it is not known whether the PR is on the active train'); return; }
-    if (onTrain.includes(e.n)) { keep(e, 'the PR is on the active train'); return; }
-    // By id: a handed-back task has no assignee and is no longer in `task mine`.
-    const t = tryJson('amalit', ['team', 'task', 'get', e.id, '--json']);
-    if (!t?.status) { keep(e, 'the task is unreadable'); return; }
+    const held = trainHolds(e.n);
+    if (held) { keep(e, held); return; }
+    const t = taskNow(e);
+    if (!t) { keep(e, 'the task is unreadable'); return; }
     // Compared with its own earlier value, never with this host's clock.
     if ((t.handBack?.handedBackAt ?? null) !== e.handBackBefore) {
-      const pr = tryJson('gh', ['api', `repos/${repo}/pulls/${e.n}`, '--jq', '{state,head:.head.sha}']);
+      if (!String(t.handBack?.text ?? '').startsWith(handBackStart(e.n))) { forget('handed back, not by this script'); return; }
+      const pr = tryJson('gh', ['api', `repos/${repo}/pulls/${e.n}`, '--jq', '{state,head:.head.sha}'], isPr);
       if (!pr) { keep(e, 'handed back; the PR is unreadable'); return; }
       if (pr.state !== 'open') { forget(`handed back; the PR is ${pr.state}`); return; }
       const told = tryRun('gh', ['api', `repos/${repo}/issues/${e.n}/comments`, '--paginate', '--jq', '.[].body']);
@@ -188,6 +216,7 @@ function rejectWith(run, { operator, apply, repo = DEFAULT_REPO, home, fs, log, 
     if (t.status !== 'PENDING' && t.status !== 'STARTED') { forget(`the task is ${t.status}`); return; }
     if ((t.assignee?.name ?? '').toLowerCase() !== operator.toLowerCase()) { forget('the task is no longer yours'); return; }
     if (t.status === 'PENDING') { forget('the start never applied; judged afresh'); return; }
+    if (!e.started) { giveUp(e, 'STARTED, and it is not known who started it: left to you'); return; }
     const v = judge(e.n, e.handle);
     if (!v.reject) {
       if (v.ready || v.closed) forget(`${v.ready ? 'readiness true now' : 'the PR is closed'}: the task stays STARTED, yours`);
@@ -197,11 +226,11 @@ function rejectWith(run, { operator, apply, repo = DEFAULT_REPO, home, fs, log, 
     log(`${apply ? 'HAND BACK' : 'would hand back'} #${e.n} ${e.handle} (started by an earlier run) ${v.reject}`);
     if (!apply) return;
     const now = { ...e, body: v.body };
-    journal.put(e.id, { handle: now.handle, n: now.n, handBackBefore: now.handBackBefore, body: now.body });
+    record(now);
     if (handBack(now, v.text)) tell(now);
   };
 
-  const mine = json(run('amalit', ['team', 'task', 'mine', '--json'])); // a failed read here stops the run before any write
+  const mine = json(run('amalit', ['team', 'task', 'mine', '--json']), isTaskList); // a failed read here stops the run before any write
   for (const e of journal.list()) settle(e);
 
   const tasks = (Array.isArray(mine) ? mine : mine.tasks ?? mine.items ?? [])
@@ -212,19 +241,23 @@ function rejectWith(run, { operator, apply, repo = DEFAULT_REPO, home, fs, log, 
     const n = Number(/#(\d+)/.exec(t.title)[1]);
     const id = t.id ?? t.handle;
     if (apply && journal.has(id)) continue; // kept above, and said so
+    const held = trainHolds(n);
+    if (held) { log(`leave   #${n} ${t.handle}: ${held}`); continue; }
     const v = judge(n, t.handle);
     if (!v.reject) { log(`leave   #${n} ${t.handle}: ${v.leave}`); continue; }
     log(`${apply ? 'REJECT' : 'would reject'} #${n} ${t.handle} ${v.reject}`);
     if (!apply) { wouldReject += 1; continue; }
-    const e = { id, handle: t.handle, n, handBackBefore: t.handBack?.handedBackAt ?? null, body: v.body };
-    journal.put(id, { handle: e.handle, n, handBackBefore: e.handBackBefore, body: e.body }); // before the first remote write
-    try { run('amalit', ['team', 'task', 'start', t.handle]); } catch (x) { keep(e, `the start failed (${reason(x)})`); continue; }
+    const e = { id, handle: t.handle, n, handBackBefore: t.handBack?.handedBackAt ?? null, started: false, body: v.body };
+    record(e); // before the first remote write
+    try { run('amalit', ['team', 'task', 'start', t.handle]); } catch (x) { if (!startApplied(e, x)) continue; }
+    // From here a later run may hand it back. If this cannot be written, that run leaves the task to the operator instead.
+    try { record({ ...e, started: true }); } catch (x) { log(`WARNING: ${reason(x)}`); }
     if (!handBack(e, v.text)) continue;
     rejected += 1;
     tell(e);
   }
   if (tasks.length) log(`${tasks.length} unstarted checked, ${apply ? rejected : wouldReject} ${apply ? 'rejected' : 'would be rejected'}`);
-  if (apply && unfinished.length) throw new Stop(6, `${unfinished.length} reject(s) unfinished, kept for the next run: ${unfinished.join('; ')}`);
+  if (apply && unfinished.length) throw new Stop(6, `${unfinished.length} reject(s) unfinished: ${unfinished.join('; ')}`);
   return { checked: tasks.length, rejected, wouldReject };
 }
 

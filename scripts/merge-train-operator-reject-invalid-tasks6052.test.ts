@@ -402,10 +402,12 @@ describe('#7672 reject-invalid-tasks: a reject that broke off is settled by the 
     expect(o.runOnce().writes).toEqual([BACK, TELL]);
   });
 
-  it('the start applied but its answer was lost: the next run hands back', () => {
+  it('the start applied but its answer was lost: read back at once, and the reject is finished in the same run', () => {
     const o = operator(world());
-    expect(o.runOnce({ fail: on(START, 'after') }).writes).toEqual([START]);
-    expect(o.runOnce().writes).toEqual([BACK, TELL]);
+    const r = o.runOnce({ fail: on(START, 'after') });
+    expect(r.writes).toEqual([START, BACK, TELL]);
+    expect(r.thrown).toBeUndefined();
+    expect(o.entries()).toEqual([]);
   });
 
   it('the start never applied: the entry is forgotten and the ordinary pass judges the task afresh', () => {
@@ -455,6 +457,21 @@ describe('#7672 reject-invalid-tasks: a reject that broke off is settled by the 
       expect(next.thrown?.message).toContain('not known who started it');
       expect(o.runOnce().thrown).toBeUndefined();
     });
+  });
+
+  it('the start failed, the task could not be read, and it never applied: the next run judges it afresh and rejects it', () => {
+    const o = operator(world());
+    o.runOnce({ fail: (c) => (c.startsWith(START) || c.startsWith('amalit team task get') ? 'before' : undefined) });
+    const next = o.runOnce();
+    expect(next.writes).toEqual([START, BACK, TELL]);
+    expect(next.thrown).toBeUndefined();
+  });
+
+  it('an entry kept because the task is unreadable by id: the ordinary pass of the same run does not reject it', () => {
+    const o = operator(world(), journal());
+    const r = o.runOnce({ fail: on('amalit team task get', 'before') });
+    expect(r.writes).toEqual([]);
+    expect(o.entries()).toEqual(['id-AT0.7.3.1']);
   });
 
   it('a hand-back made by hand is not announced as this script\'s reject', () => {
