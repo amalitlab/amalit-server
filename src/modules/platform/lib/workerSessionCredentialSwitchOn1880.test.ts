@@ -91,6 +91,16 @@ describe('#1880 S3: the first switch-on', () => {
     expect(done.map((d) => d!.ended).sort()).toEqual([0, 2]);
   });
 
+  it('a server that looked before another recorded it ends nothing issued since', async () => {
+    on();
+    await recordCredentialSwitchOn(db);
+    const { raw } = await issue();
+    // The late server's first look, made before the record above existed; everything after it is the real database.
+    const late = { workerSessionCredentialSwitchOn: { findUnique: async () => null }, $transaction: db.$transaction.bind(db) } as unknown as typeof db;
+    expect(await recordCredentialSwitchOn(late)).toEqual({ ended: 0 });
+    expect(await accept(db, raw)).toMatchObject({ live: true });
+  });
+
   it('waits for a bind that is issuing one, and ends that one too', async () => {
     on();
     const { raw } = await issue();

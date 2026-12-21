@@ -166,8 +166,12 @@ describe('#1880 S3: never another session (QMC)', () => {
       expect((await tool(mode, a.raw, 'hadron_whoami', {}, { 'x-hadron-session': b.sessionId })).status).toBe(403);
       const ended = await tool(mode, a.raw, 'hadron_end_session', { id: b.sessionId });
       expect(said(ended)).toContain('[worker_credential_other_session]');
-      const named = await tool(mode, a.raw, 'hadron_create_node', { session: b.sessionId });
-      expect(named.status === 403 || /worker_credential_other_session|Input validation/.test(said(named) + named.text)).toBe(true);
+      // The `session` argument most tools take. The arguments are valid, so the refusal is the guard's and not the schema's.
+      const node = { urn: 'hrn:node:wca.test:none:x', name: 'x' };
+      const named = await tool(mode, a.raw, 'hadron_create_node', { ...node, session: b.sessionId });
+      if (mode === 'sessionless') expect([named.status, named.json.code]).toEqual([403, 'WORKER_CREDENTIAL_OTHER_SESSION']);
+      else expect(said(named)).toContain('[worker_credential_other_session]');
+      expect(said(await tool(mode, a.raw, 'hadron_create_node', { ...node, session: a.sessionId }))).toContain('Memory not found');
       expect((await db.session.findUniqueOrThrow({ where: { id: b.sessionId } })).endedAt).toBeNull();
     });
   }
