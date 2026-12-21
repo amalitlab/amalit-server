@@ -120,12 +120,14 @@ describe('#4534: urnScheme.ts', () => {
   });
 
   it('the two reader sets differ by the legacy scheme alone', () => {
-    expect(anyUrnPrefixes('app')).toEqual(['hrn:app:', 'urn:app:']);
-    expect(currentUrnPrefixes('app')).toEqual(['hrn:app:']);
+    // PR 2 of #4534: `ama:` joins both sets; `urn:` is still the only difference between them.
+    expect(anyUrnPrefixes('app')).toEqual(['ama:app:', 'hrn:app:', 'urn:app:']);
+    expect(currentUrnPrefixes('app')).toEqual(['ama:app:', 'hrn:app:']);
     const any = new RegExp(`^${ANY_SCHEME}:`), current = new RegExp(`^${CURRENT_SCHEME}:`), anyCase = new RegExp(`^${ANY_SCHEME_IN_ANY_CASE}:`);
-    expect(['hrn:a', 'urn:a', 'HRN:a', 'arn:a', 'hrna', 'a'].map((s) => [any.test(s), current.test(s), anyCase.test(s), hasCurrentScheme(s)])).toEqual([
+    expect(['hrn:a', 'urn:a', 'HRN:a', 'arn:a', 'hrna', 'a', 'ama:a', 'AMA:a', 'amaa'].map((s) => [any.test(s), current.test(s), anyCase.test(s), hasCurrentScheme(s)])).toEqual([
       [true, true, true, true], [true, false, true, false], [false, false, true, false],
       [false, false, false, false], [false, false, false, false], [false, false, false, false],
+      [true, true, true, true], [false, false, true, false], [false, false, false, false],
     ]);
   });
 

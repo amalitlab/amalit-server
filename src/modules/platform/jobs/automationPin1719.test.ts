@@ -616,8 +616,8 @@ describe('#4534 pins keep the hrn: scheme after the switch to ama:', () => {
     const v3 = storedAutomationPin(await captureAutomationPin(db, f.app.id, f.user.id,
       'hrn:node:pin.test:flow:entry', { organizationId: f.org.id }, f.ctx, {}, { format: 'hadron-automation-pin-v3' }));
     if (v3.format !== 'hadron-automation-pin-v3') throw new Error('expected a v3 pin');
-    expect(Object.values(v3.nodes).map((node) => node.urn).sort()).toEqual(
-      ['hrn:node:pin.test:flow:doc', 'hrn:node:pin.test:flow:entry', 'hrn:node:pin.test:flow:next']);
+    // The routed graph (entry, next); `doc` hangs on a data edge and is not a pinned node.
+    expect(Object.values(v3.nodes).map((node) => node.urn).sort()).toEqual(['hrn:node:pin.test:flow:entry', 'hrn:node:pin.test:flow:next']);
     expect(v3.absentPartials.map((p) => p.urn)).toEqual(['hrn:node:pin.test:flow:missing']);
     // A legacy trigger, as #2438's v3 row stores it: the pin and no stamped entry id.
     await db.agentSchedule.update({ where: { id: f.schedule.id }, data: { automationPin: v3 as never, entryNodeId: null } });
