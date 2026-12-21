@@ -4,6 +4,7 @@
  * needs only the URN composer of `shared`.
  */
 import { composeAgentTaskUrnV2, UrnNotQualifiedError, UrnParseError } from '../../../../shared/lib/urn.js';
+import { urnPrefix } from '../../../../shared/lib/urnScheme.js';
 
 /**
  * #3878 (hrn:node:hadronmemory.com:specs:cor:urn:010:01, the Agent task row; ruling 0278): the task's URN,
@@ -26,7 +27,7 @@ export function agentTaskUrn(appUrn: string, handle: string): string {
 }
 
 /** The scheme and type every served task URN starts with (`hrn:agenttask:`); the composer's own output prefix (#5977). */
-export const AGENT_TASK_URN_PREFIX = 'hrn:agenttask:';
+export const AGENT_TASK_URN_PREFIX = urnPrefix('agenttask');
 
 /**
  * #3950: the task URN as it is SERVED, the one rule `AgentTask.urn` and global search both apply: {@link agentTaskUrn}

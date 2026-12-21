@@ -24,6 +24,7 @@ import { locateTeamAgent } from '../../../../platform/api/graphql/schema/resolve
 import { agentBaseChains } from '../../../../platform/lib/agentBase.js';
 import { inheritable, registerTaskLoc } from '../../../lib/actionRegister/lookup.js';
 import { emitEventCodeUrnV2, emitEntityUrnV2, registerEntryCode } from '../../../../../shared/lib/urnEmit.js';
+import { urnPrefix } from '../../../../../shared/lib/urnScheme.js';
 import { resolveAgentRef } from '../../../../platform/lib/entityRef/agentRef.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { filterReadableMemoryIds } from '../../../../core/mcp/access-control.js';
@@ -196,12 +197,12 @@ export async function loadActionRegisterIndex(tx: Prisma.TransactionClient, c: C
   const out: ActionRegisterIndexEntry[] = page.map((e) => {
     if (!e.taskLoc) return { code: e.code, state: 'UNMAPPED', eventCodeUrn: null, entryUrn: null, definedBy: null, taskLoc: null, taskUrn: null };
     const hit = nearest(askingChain, taskRows.filter((t) => t.loc === e.taskLoc));
-    const taskUrn = hit && hit.row.isRunnable ? `hrn:node:${memUrn(hit.row.memoryId)}:${hit.row.loc}` : null;
+    const taskUrn = hit && hit.row.isRunnable ? `${urnPrefix('node')}${memUrn(hit.row.memoryId)}:${hit.row.loc}` : null;
     return {
       code: e.code,
       state: taskUrn ? 'MAPPED' : 'UNRESOLVED',
       eventCodeUrn: eventCodeUrnOf(e.link.agentUrn, e.code),
-      entryUrn: `hrn:node:${memUrn(e.link.memoryId)}:${e.loc}`,
+      entryUrn: `${urnPrefix('node')}${memUrn(e.link.memoryId)}:${e.loc}`,
       definedBy: emitEntityUrnV2('agent', e.link.agentUrn),
       taskLoc: e.taskLoc,
       taskUrn,

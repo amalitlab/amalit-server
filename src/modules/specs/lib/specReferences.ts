@@ -22,6 +22,7 @@
 
 import { URN_ATOM as ATOM, URN_SEP as SEP } from '../../core/lib/nodeUrnTokens.js';
 import MarkdownIt from 'markdown-it';
+import { ANY_SCHEME, ANY_SCHEME_IN_ANY_CASE } from '../../../shared/lib/urnScheme.js';
 
 const wikilinkMarkdown = new MarkdownIt();
 
@@ -74,10 +75,13 @@ export function corpusReferencePattern(memoryUrns: readonly string[]): RegExp {
     // `<corpus>::pas:010::x` names loc `x` in a deeper memory, not `pas:010`
     // here. Rejecting only `::` is not enough, since the loc would backtrack to
     // `pas`; a real loc already consumes every `:<atom>` greedily.
-    `(?<![A-Za-z0-9._:-])((?:[Hh][Rr][Nn]|[Uu][Rr][Nn]):[Nn][Oo][Dd][Ee]:)?(${memories.join('|')})${SEP}(${LOC})(?![A-Za-z0-9_-]|:[A-Za-z0-9:]|\\.[._-]*[A-Za-z0-9])`,
+    `(?<![A-Za-z0-9._:-])(${ANY_SCHEME_IN_ANY_CASE}:[Nn][Oo][Dd][Ee]:)?(${memories.join('|')})${SEP}(${LOC})(?![A-Za-z0-9_-]|:[A-Za-z0-9:]|\\.[._-]*[A-Za-z0-9])`,
     'g',
   );
 }
+
+/** A node URN's scheme and type, any scheme and any case. */
+export const NODE_URN_PREFIX = new RegExp(`^${ANY_SCHEME}:node:`, 'i');
 
 /** Every reference into the corpus that `text` contains, in order. */
 export function findCorpusReferences(text: string | null | undefined, pattern: RegExp): TextReferenceMatch[] {
@@ -141,7 +145,7 @@ export function rewriteCorpusReferences(
     const next = renumberedLoc(typeof resolved === 'string' ? resolved : ref.targetLoc, fromLoc, toLoc);
     if (next === null) continue;
     if (canonicalMemoryUrn && ref.memoryUrn !== canonicalMemoryUrn) {
-      const prefix = ref.urn.match(/^(?:hrn|urn):node:/i)?.[0] ?? '';
+      const prefix = ref.urn.match(NODE_URN_PREFIX)?.[0] ?? '';
       const separator = ref.urn.slice(0, -ref.targetLoc.length).endsWith('::') ? '::' : ':';
       out += text.slice(last, ref.start) + prefix
         + canonicalMemoryUrn.replace(/::/g, ':').replace(/:/g, separator) + separator + next;

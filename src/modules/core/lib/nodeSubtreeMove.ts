@@ -66,7 +66,8 @@ import type { Prisma } from '../../../generated/prisma/index.js';
 import { normalizeObjectType } from './enforceNodeSchema.js';
 import { recordUrnRename } from './urnAlias.js';
 import { safeEdgeUrnV2, safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
-import { UrnNotQualifiedError, UrnParseError, normalizeUrnForLookup } from '../../../shared/lib/urn.js';
+import { UrnNotQualifiedError, UrnParseError, hasSchemePrefix, normalizeUrnForLookup } from '../../../shared/lib/urn.js';
+import { urnPrefix } from '../../../shared/lib/urnScheme.js';
 import { resolveNodeRef, isConcealedNodeRefAmbiguity, type NodeRefProjection } from './entityRef/nodeRef.js';
 import { AmbiguousLegacyUrnError, NodeNotFoundError } from '../../../shared/lib/entityRef/errors.js';
 import { isId } from '../../../shared/lib/entityRef/shape.js';
@@ -167,7 +168,7 @@ function relativeContentLinks(content: string): Array<{ raw: string; target: str
   const links: Array<{ raw: string; target: string }> = [];
   for (const match of content.matchAll(/\[\[([^\]\r\n]+)\]\]/g)) {
     const target = match[1].split('|', 1)[0].trim();
-    if (target && !isId(target) && !target.startsWith('hrn:') && !target.startsWith('urn:')) {
+    if (target && !isId(target) && !hasSchemePrefix(target)) {
       links.push({ raw: match[0], target });
     }
   }
@@ -619,7 +620,7 @@ export async function moveNodeSubtree(
   const sourceMemoryUrn = memoryUrns.get(srcMemoryId)!;
   const targetMemoryUrn = memoryUrns.get(destMemoryId)!;
   const aliasKey = (memoryUrn: string, loc: string) =>
-    safeNodeUrnV2(memoryUrn, loc).slice('hrn:node:'.length);
+    safeNodeUrnV2(memoryUrn, loc).slice(urnPrefix('node').length);
   // #6252: historical mint records no longer grant an alias; register aliases remain independent.
   const leavesAlias = new Set<SnapshotSourceNode>();
   if (leavesAlias.size < subtree.length) {
@@ -768,7 +769,7 @@ export async function moveNodeSubtree(
       if (previousUrn === urn) continue;
       await recordUrnRename(tx, {
         entityType: 'EDGE', entityId: e.id,
-        oldUrn: previousUrn.slice('hrn:edge:'.length), newUrn: urn.slice('hrn:edge:'.length),
+        oldUrn: previousUrn.slice(urnPrefix('edge').length), newUrn: urn.slice(urnPrefix('edge').length),
         createdBy: editor.userId ?? editor.info ?? null,
       });
       carriedThreadEdgeChanges.push({ edgeId: e.id, previousUrn, urn });
@@ -967,7 +968,7 @@ async function rebaseMovedEdges(
     if (previousUrn === urn) continue;
     await recordUrnRename(tx, {
       entityType: 'EDGE', entityId: p.id,
-      oldUrn: previousUrn.slice('hrn:edge:'.length), newUrn: urn.slice('hrn:edge:'.length),
+      oldUrn: previousUrn.slice(urnPrefix('edge').length), newUrn: urn.slice(urnPrefix('edge').length),
       createdBy: a.createdBy,
     });
     changes.push({ edgeId: p.id, previousUrn, urn });

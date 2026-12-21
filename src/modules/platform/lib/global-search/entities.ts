@@ -30,6 +30,7 @@ import {
   type FieldCandidate,
 } from './match.js';
 import { emitEntityUrnV2, emitNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
+import { ANY_SCHEME, urnPrefix } from '../../../../shared/lib/urnScheme.js';
 import type { GlobalSearchHit, SearchEntityType, SearchField, SearchPrincipal } from './types.js';
 import { userUrn } from '../../../auth/lib/userHandle.js';
 import { canSeeUserPersonalFields, type UserVisibilityCtx } from '../../../auth/lib/auth/userVisibility.js';
@@ -155,7 +156,7 @@ function nodeUrnPair(memUrn: string | null | undefined, loc: string): { full: st
   if (!memUrn) return null;
   try {
     const full = emitNodeUrnV2(memUrn, loc);
-    const prefix = 'hrn:node:';
+    const prefix = urnPrefix('node');
     return { full, bare: full.startsWith(prefix) ? full.slice(prefix.length) : full };
   } catch {
     return null;
@@ -484,7 +485,7 @@ async function searchApps(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
 
 /** The most gated configs the URN leg reads per search; a URN is computed, so it is matched here, not in SQL. */
 const AICONF_URN_SCAN_MAX = 2000;
-const AICONF_URN_PREFIX = 'hrn:aiconf:';
+const AICONF_URN_PREFIX = urnPrefix('aiconf');
 
 /**
  * #3917: AiServiceConfig search. Every leg (urn, name, pk) sits behind the id
@@ -738,7 +739,7 @@ async function admitTaskApps(
 }
 
 /** The scheme and type prefix a task URN query may carry; ignored like every other URN's (cor:api:050:01). */
-const TASK_URN_PREFIX = /^(?:hrn|urn):+agenttask:+/i;
+const TASK_URN_PREFIX = new RegExp(`^${ANY_SCHEME}:+agenttask:+`, 'i');
 
 /**
  * #3950: the URN term a task is matched against: the query with any `hrn:`/`urn:` scheme and the `agenttask` type

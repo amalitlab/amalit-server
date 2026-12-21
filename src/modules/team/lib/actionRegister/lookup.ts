@@ -5,6 +5,7 @@ import { canReadMemory, filterReadableMemoryIds } from '../../../core/mcp/access
 import { findEffectiveNodeIdByLoc, systemMemoryChain } from '../../../platform/lib/effectiveSystemMemory.js';
 import { isBootPromptItselfRole } from '../../../platform/lib/bootPrompt.js';
 import { locateTeamAgent } from '../../../platform/api/graphql/schema/resolvers.worker.js';
+import { urnPrefix } from '../../../../shared/lib/urnScheme.js';
 
 export function registerTaskLoc(data: unknown, code: string): string | null {
   const entry = (data as { registerEntry?: { code?: unknown; taskLoc?: unknown } } | null | undefined)?.registerEntry;
@@ -258,6 +259,6 @@ export class RegisterLookup {
     if (!await this.readable(this.ctx, hit.memoryId, 'self')) return { memoryId: hit.memoryId, task: null };
     const node = await this.data.taskRow(hit.id, hit.memoryId);
     return { memoryId: hit.memoryId, task: node && !node.memoryDeleted && node.isRunnable
-      ? { loc: node.loc, urn: 'hrn:node:' + node.urn + ':' + node.loc } : null };
+      ? { loc: node.loc, urn: urnPrefix('node') + node.urn + ':' + node.loc } : null };
   }
 }

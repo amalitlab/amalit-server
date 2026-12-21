@@ -7,6 +7,7 @@
  * whether it exists. Over a cap or a malformed target refuses the whole write (nothing is written).
  */
 import { parseUrnV2 } from '@hadron-memory/urn-lib-js';
+import { hasCurrentUrnPrefix } from '../../../../shared/lib/urnScheme.js';
 
 export const TASK_REFERENCE_KINDS = ['issue', 'pull_request', 'node', 'task', 'url'] as const;
 export type TaskReferenceKind = typeof TASK_REFERENCE_KINDS[number];
@@ -65,8 +66,8 @@ function absoluteUrl(target: string, protocols: readonly string[]): boolean {
   return protocols.includes(url.protocol);
 }
 
-function urnOfType(target: string, prefix: string, type: string): boolean {
-  if (!target.startsWith(prefix)) return false;
+function urnOfType(target: string, type: string): boolean {
+  if (!hasCurrentUrnPrefix(target, type)) return false;
   try {
     return parseUrnV2(target).type === type;
   } catch (e) {
@@ -81,9 +82,9 @@ export function targetHasKindForm(kind: TaskReferenceKind, target: string): bool
     case 'issue':
     case 'pull_request': return absoluteUrl(target, ['https:']);
     case 'url': return absoluteUrl(target, ['http:', 'https:']);
-    case 'node': return urnOfType(target, 'hrn:node:', 'node');
+    case 'node': return urnOfType(target, 'node');
     // An agent-task URN in either leaf form (the task id, or the handle the qualified form carries); never a bare handle.
-    case 'task': return urnOfType(target, 'hrn:agenttask:', 'agenttask');
+    case 'task': return urnOfType(target, 'agenttask');
   }
 }
 

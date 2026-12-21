@@ -52,6 +52,7 @@ import {
 } from '../../../../shared/lib/urnEmit.js';
 import { portalUrlForUrn } from '../../../../shared/lib/portalUrl.js';
 import { emitEntityUrnV2 } from '../../../../shared/lib/urnEmit.js';
+import { urnPrefix } from '../../../../shared/lib/urnScheme.js';
 import { composeAiConfigUrn, type AiConfigUrnOwner } from '../../../../modules/platform/lib/entityRef/aiConfigRef.js';
 import { loadAiConfigOwners, aiConfigOwnerKey, type AiConfigOwnerInfo, type AiConfigOwnerRef } from '../../../../modules/platform/lib/aiConfigOwner.js';
 import { servedEndpointInEffect } from '../../../../modules/platform/lib/effectiveSystemMemory.js';
@@ -1396,7 +1397,7 @@ export const typeResolvers = {
     governedKind: (e: { governedKind?: unknown }) => projectGovernedKind(e.governedKind),
     urn: async (e: { loc: string; memoryId: string }, _: unknown, ctx: Context) => {
       const memUrn = await loadMemoryUrn(ctx, e.memoryId);
-      if (!memUrn) return `hrn:edge:unknown:${e.loc}`;
+      if (!memUrn) return `${urnPrefix('edge')}unknown:${e.loc}`;
       try {
         return emitEdgeUrnV2(memUrn, e.loc);
       } catch (err) {
@@ -1625,7 +1626,7 @@ export const typeResolvers = {
         where: { id: a.memoryId },
         select: { urn: true },
       });
-      if (!memory) return `hrn:asset:unknown:assets:${a.id}`;
+      if (!memory) return `${urnPrefix('asset')}unknown:assets:${a.id}`;
       try {
         return emitAssetUrnV2(memory.urn, a.id);
       } catch (err) {

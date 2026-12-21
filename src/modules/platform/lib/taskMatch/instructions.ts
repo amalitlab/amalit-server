@@ -36,6 +36,7 @@ import { currentActor } from '../../../../shared/lib/requestActor.js';
 import { assertQueryLength, MAX_QUERY_CHARS } from '../../../core/lib/retrieval/tsquery.js';
 import { MAX_ATOM_LEN } from '../../../../shared/lib/urn.js';
 import { emitEntityUrnV2 } from '../../../../shared/lib/urnEmit.js';
+import { urnPrefix } from '../../../../shared/lib/urnScheme.js';
 import { taskMatchMinScore } from './floor.js';
 
 /** The most candidates (best plus runners-up) and nearest tasks one answer names. */
@@ -172,6 +173,6 @@ async function entryForUrn(ctx: Context, entries: AgentTaskEntry[], taskUrn: str
     select: { id: true, urn: true },
   });
   const urnOf = new Map(memories.map(m => [m.id, m.urn]));
-  const hit = entries.find(e => `hrn:node:${urnOf.get(e.node.memoryId)}:${e.node.loc}` === taskUrn);
+  const hit = entries.find(e => `${urnPrefix('node')}${urnOf.get(e.node.memoryId)}:${e.node.loc}` === taskUrn);
   return hit ? { ...hit, score: null } : null;
 }

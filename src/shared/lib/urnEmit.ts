@@ -30,6 +30,7 @@ import {
   normalizeUrnForLookup,
   type CanonicalUrnType,
 } from './urn.js';
+import { urnPrefix } from './urnScheme.js';
 
 /** v1/`CanonicalUrnType` type word → its v2 spelling (only `memory` renames). */
 const V2_TYPE_WORD: Record<string, string> = {
@@ -194,7 +195,7 @@ export function emitInstalledAgentUrnV2(agentBareUrn: string): string {
  */
 export function bestEffortFlatNodeUrn(type: 'node' | 'edge', memBareUrn: string, loc: string): string {
   const mem = (memBareUrn.startsWith('@') ? memBareUrn.slice(1) : memBareUrn).replace(/::/g, ':');
-  return `hrn:${type}:${mem}:${loc}`;
+  return `${urnPrefix(type)}${mem}:${loc}`;
 }
 
 export interface SafeUrnEmission {
@@ -357,7 +358,7 @@ export function nodeUrnRoundTrips(memBareUrn: string, loc: string): boolean {
   const emitted = safeEmit('node', memBareUrn, loc);
   // The fallback is an unvalidated join by construction — never an address.
   if (emitted.fellBack) return false;
-  const body = emitted.urn.startsWith('hrn:node:') ? emitted.urn.slice('hrn:node:'.length) : null;
+  const body = emitted.urn.startsWith(urnPrefix('node')) ? emitted.urn.slice(urnPrefix('node').length) : null;
   if (body === null) return false;
   const parts = body.split(':');
   if (parts.length < 3) return false;

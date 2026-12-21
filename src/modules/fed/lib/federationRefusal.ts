@@ -5,6 +5,7 @@
  * boundary) turn that reason into one typed code, so a caller never reads it as a miss or as a malformed ref.
  */
 import { parseUrn, parseUrnV2, UrnNotQualifiedError, UrnParseError } from '../../../shared/lib/urn.js';
+import { ANY_SCHEME } from '../../../shared/lib/urnScheme.js';
 
 export const FEDERATION_REASON = 'federation-not-supported';
 /** GraphQL `extensions.code`. */
@@ -23,7 +24,7 @@ export function isFederationRefusal(err: unknown): err is UrnParseError | UrnNot
 export function federationRefusalOf(ref: string): UrnParseError | null {
   if (!ref.includes('@')) return null;
   try {
-    (/^(?:hrn|urn):eventcode:/.test(ref) ? parseUrnV2 : parseUrn)(ref);
+    (new RegExp(`^${ANY_SCHEME}:eventcode:`).test(ref) ? parseUrnV2 : parseUrn)(ref);
     return null;
   } catch (err) {
     if (!(err instanceof UrnParseError)) throw err;

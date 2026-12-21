@@ -59,6 +59,7 @@ import {
   type EffectiveAccessResult,
 } from '@hadron-memory/access-control';
 import { safeEntityUrnV2, safeNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
+import { urnPrefix } from '../../../../shared/lib/urnScheme.js';
 import { isId } from '../../../../shared/lib/entityRef/shape.js';
 
 // Re-export the pure types so existing consumers of this module keep their
@@ -939,7 +940,7 @@ export async function computeEffectiveAccess(
     case 'user': {
       const grants = userGrants(subject, resolved.user);
       // The form is handle-only; resolveResource guarantees a non-null handle.
-      return assemble(subject.id, `hrn:user:${resolved.user.handle}`, 'user', grants);
+      return assemble(subject.id, `${urnPrefix('user')}${resolved.user.handle}`, 'user', grants);
     }
   }
 }

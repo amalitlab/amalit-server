@@ -11,6 +11,7 @@
  * 0278), read in either case. Anything else is NOT a handle, and falls through to the existing id path (which answers
  * an unknown id).
  */
+import { CURRENT_SCHEME } from '../../../../shared/lib/urnScheme.js';
 
 /** The largest number a segment can carry: the Postgres bigint ceiling. A longer or larger number is not a handle. */
 const MAX_TASK_NUMBER = 9223372036854775807n;
@@ -22,7 +23,7 @@ const PROJECT = '(?:0|[1-9][0-9]{0,18})';
 const SEGMENT = '[1-9][0-9]{0,18}';
 const PATH = `AT${PROJECT}(?:\\.${SEGMENT})*`;
 const BARE = new RegExp(`^(${PATH})$`, 'i');
-const QUALIFIED = new RegExp(`^hrn:agenttask:([^\\s:/]+(?::[^\\s:/]+)+):(${PATH})$`, 'i');
+const QUALIFIED = new RegExp(`^${CURRENT_SCHEME}:agenttask:([^\\s:/]+(?::[^\\s:/]+)+):(${PATH})$`, 'i');
 
 export interface TaskHandle {
   /** The canonical spelling (`AT3.405`): upper case, which is how it is stored. */

@@ -37,6 +37,7 @@
  */
 
 import type { PrismaClient } from '../../../generated/prisma/index.js';
+import { anyUrnPrefixes } from '../../../shared/lib/urnScheme.js';
 
 /** Minimal App shape needed to populate the auth context downstream. */
 export interface ResolvedUserApp {
@@ -232,7 +233,7 @@ export type AppIdentifierResolution =
 
 // Canonical `hrn:app:` plus the legacy `urn:app:` scheme, accepted forever
 // (issue #239).
-const URN_APP_PREFIXES = ['hrn:app:', 'urn:app:'];
+const URN_APP_PREFIXES = anyUrnPrefixes('app');
 
 function isUrnForm(input: string): boolean {
   // Bare URN form for an App: `<org>:<slug>` (colon-separated, no spaces,
