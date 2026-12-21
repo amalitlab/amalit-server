@@ -56,10 +56,9 @@ describe('#6618 App.teamDarkWindowSeconds', () => {
     expect(r.errors?.map((e) => e.message)).toBeUndefined();
     expect((r.data as any).app.teamDarkWindowSeconds).toBe(WINDOW);
   });
-  it('the App\'s own key reads the stored value', async () => {
-    const r = await read(asKey(userApp.id), userApp.id);
-    expect(r.errors?.map((e) => e.message)).toBeUndefined();
-    expect((r.data as any).app.teamDarkWindowSeconds).toBe(WINDOW);
+  it('the App\'s own key reads the stored value (app(ref:) refuses a key, so through the column resolver every nested route uses)', async () => {
+    const row = await db.app.findUniqueOrThrow({ where: { id: userApp.id } });
+    expect(await (resolvers as any).App.teamDarkWindowSeconds(row, {}, asKey(userApp.id))).toBe(WINDOW);
   });
   it('the column default reads back as 1800 for an App nobody has set', async () => {
     const fresh = await db.app.create({ data: { id: generateId(), name: 'tdfresh', urn: `tdfresh-${generateId().slice(-6)}:papp`, ownerUserId: owner.id } });
