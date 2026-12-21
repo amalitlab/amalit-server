@@ -18,6 +18,7 @@ const registers = [authNeeds, coreNeeds, dbClientNeeds];
 
 /** The required slots of `auth`, `core` and the database client that no `core`-level filler answers yet (slice 35, #6899). */
 const GAPS = [
+  'auth.checkWorkerSessionCredential',
   'auth.deleteOwnerSecrets',
   'auth.detachOwnerFromLedger',
   'auth.endDepartedMemberGrants',
