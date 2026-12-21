@@ -147,6 +147,17 @@ describe('#2096 apply creates the missing template tickers', () => {
   });
 });
 
+describe('#7753 a name that holds an underscore or a dot still gets a valid slug', () => {
+  it('a template and a worker whose names hold `_` and `.` are applied, and the slug matches the shape', async () => {
+    const { worker } = await preS8Worker('Ana_Bo.Jr', [['Base_tick'], ['Run.once']]);
+    const r = await apply(worker.id);
+    expect(r.created).toHaveLength(2);
+    const tickers = await liveTickers();
+    expect(tickers.map((t) => t.slug).sort()).toEqual(['base-tick-ana-bo-jr', 'run-once-ana-bo-jr']);
+    for (const t of tickers) expect(t.slug).toMatch(/^[a-z0-9][a-z0-9-]{0,99}$/);
+  });
+});
+
 describe('#2096 name clash, floor and cap are all-or-nothing', () => {
   it('pin 4: a hand-built live ticker with a would-be generated name refuses the whole call, zero rows', async () => {
     const { worker } = await preS8Worker();

@@ -48,7 +48,6 @@ export interface App {
   name: string;
   appType: AppType;
   description: string | null;
-  role: AppMembershipRole;
   organizationId: string;
   expiresAt: string | null;
   createdAt: string;

@@ -12,6 +12,7 @@ import type { Prisma } from '../../../../generated/prisma/index.js';
 import { resolvers, type Context } from './resolvers.js';
 import { pendingTaskWakes, recordUndeliverableTaskWakes } from '../../../../modules/proj/lib/agentTasks/taskWakes.js';
 import { typeDefs } from './typeDefs.js';
+import { ensureProjectZero } from '../../../../modules/proj/lib/agentTasks/projectZero.js';
 import { MAX_OWNER_WALK_DEPTH } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTask.js';
 import { settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../../shared/test/teamEventHorizon.js';
 
@@ -217,10 +218,12 @@ describe('#6054 reject task', () => {
     ]);
     expect(outcomes.filter(o => o.status === 'fulfilled')).toHaveLength(1);
     expect((await events(t.id)).filter(e => e.type === 'task.finished' || e.type === 'task.rejected')).toHaveLength(1);
-    // #6577: the loser says why. A finish wins and the reject meets an ended task; a reject wins and the finish meets a task with no assignee.
+    // #6577: the loser says why. Which move wins is up to the database, so one run walks one branch (the queued-order test below
+    // pins both): the winner is read from the stored task, and the loser is looked up by its move, not by its array position.
     const [finish, reject] = outcomes;
-    if (finish.status === 'fulfilled') expect((reject as PromiseRejectedResult).reason.extensions?.code).toBe('TASK_ENDED');
-    else expect(finish.reason.extensions?.code).toBe('TASK_NOT_ASSIGNEE');
+    const loser = (await row(t.id)).status === 'finished' ? { move: 'reject', result: reject, code: 'TASK_ENDED' } : { move: 'finish', result: finish, code: 'TASK_NOT_ASSIGNEE' };
+    expect(loser.result.status, `the ${loser.move} lost`).toBe('rejected');
+    expect((loser.result as PromiseRejectedResult).reason.extensions?.code).toBe(loser.code);
   });
   it('exposes the operation and wake reason through GraphQL', () => {
     expect(typeDefs).toMatch(/rejectAgentTask\(taskRef: ID!, reason: AgentTaskHandBackInput!\): AgentTask!/);
@@ -341,36 +344,102 @@ describe('#6054 reject task', () => {
     }, { timeout: 60_000 });
   const rejectedEvents = async (taskId: string) => (await events(taskId)).filter(e => e.type === 'task.rejected');
 
+  const refuseAncestry = (taskId: string) =>
+    expectCode(asWorker(anne, () => M.rejectAgentTask({}, { taskRef: taskId, reason: { code: 'REFUSED' } }, ctx(mia.id))), 'TASK_ANCESTRY_INVALID');
+  /** Asserts a refused rejection wrote nothing: no change to the row or its events, no delivery to any worker. */
+  async function expectNothingWritten(taskId: string, before: Awaited<ReturnType<typeof snapshot>>) {
+    expect(await snapshot(taskId)).toEqual(before);
+    expect(await rejectedEvents(taskId)).toHaveLength(0);
+    expect(await db.workerDeliveryTaskEvent.count({ where: { workerId: { in: [anne.id, liam.id, rook.id] } } })).toBe(0);
+  }
+  /**
+   * A leaf (assigned to Anne) under a chain of `ancestors` real ancestors, the last of them under project zero.
+   * The topmost real task is owned by Rook. A handle names at most 16 levels, so the chain is built flat
+   * under project zero and then linked with the parentage trigger lifted.
+   */
+  async function chainWithAncestors(ancestors: number) {
+    const zero = { id: (await ensureProjectZero(db, app.id, { userId: mia.id }))! };
+    const made = [] as { id: string }[];
+    for (let i = 0; i <= ancestors; i += 1) {
+      const isLeaf = i === 0;
+      const isTop = i === ancestors;
+      made.push(await db.agentTask.create({ data: { appId: app.id, parentTaskId: zero.id, title: isLeaf ? 'Leaf' : `Ancestor ${i}`,
+        ownerWorkerId: isTop ? rook.id : liam.id, ...(isLeaf ? { assigneeWorkerId: anne.id, assignedAt: new Date() } : {}) } }));
+    }
+    await withParentageEditable(async tx => {
+      for (let i = 0; i < made.length - 1; i += 1) await tx.agentTask.update({ where: { id: made[i]!.id }, data: { parentTaskId: made[i + 1]!.id } });
+    });
+    return { leaf: made[0]! };
+  }
+
   it('refuses a task whose ancestry is a cycle with TASK_ANCESTRY_INVALID and writes nothing', async () => {
     const t = await anneTask();
-    const above = await db.agentTask.create({ data: { appId: app.id, parentTaskId: t.id, title: 'Child', ownerWorkerId: liam.id } });
-    await withParentageEditable(async tx => { await tx.agentTask.update({ where: { id: t.id }, data: { parentTaskId: above.id } }); });
+    const child = await db.agentTask.create({ data: { appId: app.id, parentTaskId: t.id, title: 'Child', ownerWorkerId: liam.id } });
+    await withParentageEditable(async tx => { await tx.agentTask.update({ where: { id: t.id }, data: { parentTaskId: child.id } }); });
     const before = await snapshot(t.id);
-    await expectCode(asWorker(anne, () => M.rejectAgentTask({}, { taskRef: t.id, reason: { code: 'REFUSED' } }, ctx(mia.id))), 'TASK_ANCESTRY_INVALID');
-    expect(await snapshot(t.id)).toEqual(before);
-    expect(await rejectedEvents(t.id)).toHaveLength(0);
-    expect(await db.workerDeliveryTaskEvent.count({ where: { workerId: { in: [anne.id, liam.id, rook.id] } } })).toBe(0);
+    await refuseAncestry(t.id);
+    await expectNothingWritten(t.id, before);
   });
 
-  it(`refuses an ancestry deeper than ${MAX_OWNER_WALK_DEPTH} with TASK_ANCESTRY_INVALID and writes nothing`, async () => {
-    const root = await M.createAgentTask({}, { input: { appRef: app.id, title: 'Root', owner: { worker: rook.id } } }, ctx(mia.id));
-    const flat = [] as { id: string }[];
-    for (let i = 0; i <= MAX_OWNER_WALK_DEPTH + 2; i += 1) {
-      flat.push(await db.agentTask.create({ data: { appId: app.id, parentTaskId: root.id, title: `Link ${i}`, ownerWorkerId: liam.id, ...(i === 0 ? { assigneeWorkerId: anne.id, assignedAt: new Date() } : {}) } }));
-    }
-    // Chain them: link 0 under link 1 under ... under the last link, which stays under the root. A chain no real handle could name.
-    await withParentageEditable(async tx => {
-      for (let i = 0; i < flat.length - 1; i += 1) await tx.agentTask.update({ where: { id: flat[i]!.id }, data: { parentTaskId: flat[i + 1]!.id } });
-    });
-    const before = await snapshot(flat[0]!.id);
-    await expectCode(asWorker(anne, () => M.rejectAgentTask({}, { taskRef: flat[0]!.id, reason: { code: 'REFUSED' } }, ctx(mia.id))), 'TASK_ANCESTRY_INVALID');
-    expect(await snapshot(flat[0]!.id)).toEqual(before);
-    expect(await rejectedEvents(flat[0]!.id)).toHaveLength(0);
-  }, 90_000);
+  // A task that is its own parent cannot be stored: chk_agent_tasks_shape refuses parent_task_id = id, so there is no fixture for it.
 
-  it('still rejects through a deep valid ancestry (nine levels), and wakes the root owner', async () => {
+  it('refuses a rho-shaped ancestry, a tail that leads into a loop it is not part of', async () => {
+    const t = await anneTask();
+    const make = (title: string) => db.agentTask.create({ data: { appId: app.id, parentTaskId: t.id, title, ownerWorkerId: liam.id } });
+    const [b, c, d] = [await make('B'), await make('C'), await make('D')];
+    // t -> b -> c -> d -> c: the task itself is on the tail, never in the loop.
+    await withParentageEditable(async tx => {
+      await tx.agentTask.update({ where: { id: t.id }, data: { parentTaskId: b.id } });
+      await tx.agentTask.update({ where: { id: b.id }, data: { parentTaskId: c.id } });
+      await tx.agentTask.update({ where: { id: c.id }, data: { parentTaskId: d.id } });
+      await tx.agentTask.update({ where: { id: d.id }, data: { parentTaskId: c.id } });
+    });
+    const before = await snapshot(t.id);
+    await refuseAncestry(t.id);
+    await expectNothingWritten(t.id, before);
+  });
+
+  it('refuses, coded, a task whose parent is not in its App', async () => {
+    const t = await anneTask();
+    const otherOrg = await db.organization.create({ data: { name: 'Other', urn: `other-${Math.floor(Math.random() * 1_000_000)}.example` } });
+    const otherApp = await db.app.create({ data: { organizationId: otherOrg.id, name: 'Other', urn: `${otherOrg.urn}:team` }, select: { id: true } });
+    await db.appMember.create({ data: { appId: otherApp.id, userId: mia.id, role: 'member' } });
+    const stranger = await M.createAgentTask({}, { input: { appRef: otherApp.id, title: 'Elsewhere' } }, ctx(mia.id));
+    await withParentageEditable(async tx => { await tx.agentTask.update({ where: { id: t.id }, data: { parentTaskId: stranger.id } }); });
+    const before = await snapshot(t.id);
+    await refuseAncestry(t.id);
+    await expectNothingWritten(t.id, before);
+  });
+
+  it.each([
+    { ancestors: MAX_OWNER_WALK_DEPTH, outcome: 'rejects' },
+    { ancestors: MAX_OWNER_WALK_DEPTH + 1, outcome: 'is refused' },
+  ])(`a chain of $ancestors ancestors under project zero $outcome (the bound is ${MAX_OWNER_WALK_DEPTH})`, async ({ ancestors, outcome }) => {
+    const { leaf } = await chainWithAncestors(ancestors);
+    const before = await snapshot(leaf.id);
+    if (outcome === 'is refused') {
+      await refuseAncestry(leaf.id);
+      await expectNothingWritten(leaf.id, before);
+      return;
+    }
+    await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: leaf.id, reason: { code: 'REFUSED' } }, ctx(mia.id)));
+    expect((await row(leaf.id)).status).toBe('backlog');
+    // The longest chain still finds its root owner: the topmost task under project zero.
+    const wakes = await pendingTaskWakes(db, [rook.id], new Date());
+    expect((wakes.get(rook.id) ?? []).filter(e => e.taskId === leaf.id && e.event === 'REJECTED')).toHaveLength(1);
+  }, 120_000);
+
+  it(`refuses an ancestry far deeper than ${MAX_OWNER_WALK_DEPTH} (35 links) and writes nothing`, async () => {
+    const { leaf } = await chainWithAncestors(35);
+    const before = await snapshot(leaf.id);
+    await refuseAncestry(leaf.id);
+    await expectNothingWritten(leaf.id, before);
+  }, 120_000);
+
+  it('still rejects through a deep valid ancestry (a leaf under eight ancestors below the root), and wakes the root owner', async () => {
     const root = await M.createAgentTask({}, { input: { appRef: app.id, title: 'Root', owner: { worker: rook.id } } }, ctx(mia.id));
     let parentId: string = root.id;
+    // Seven levels under the root, then the leaf: the leaf has eight ancestors above it, project zero not counted.
     for (let depth = 1; depth < 8; depth += 1) parentId = (await db.agentTask.create({ data: { appId: app.id, parentTaskId: parentId, title: `Level ${depth}`, ownerWorkerId: liam.id } })).id;
     const leaf = await db.agentTask.create({ data: { appId: app.id, parentTaskId: parentId, title: 'Leaf', ownerWorkerId: liam.id, assigneeWorkerId: anne.id, assignedAt: new Date() } });
     await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: leaf.id, reason: { code: 'REFUSED' } }, ctx(mia.id)));
@@ -411,9 +480,10 @@ describe('#6054 reject task', () => {
     const t = await anneTask();
     await asWorker(anne, () => M.setAgentTaskWaiting({}, { taskRef: t.id, reason: 'Waiting on a gate' }, ctx(mia.id)));
     // The trigger (agent_tasks_waiting_mark_end) clears a mark too, but stamps it with the database clock. With the
-    // application clock set far in the past the two stamps differ, so only the application's own write can produce this
-    // exact instant: removing the `waitingEndData` call from the reject write turns this red.
-    const at = new Date('2020-01-02T03:04:05.678Z');
+    // application clock set an hour ahead (inside the mark's own day, which would clamp the end) the two stamps differ, so only the application's own write can produce this
+    // exact instant: removing the `waitingEndData` call from the reject write turns this red. Ahead, not behind, so the
+    // stamps stay after `createdAt` and the rows keep their time order (#7695).
+    const at = new Date(Math.floor(Date.now() / 1000) * 1000 + 3_600_000 + 678);
     vi.useFakeTimers({ toFake: ['Date'], now: at });
     try {
       await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: t.id, reason: { code: 'REFUSED' } }, ctx(mia.id)));
@@ -429,7 +499,8 @@ async function holdTaskRow(taskId: string, after?: (tx: Prisma.TransactionClient
   let release!: () => void;
   const held = new Promise<void>(r => { release = r; });
   let locked!: (pid: number) => void;
-  const isLocked = new Promise<number>(r => { locked = r; });
+  let failedBeforeLocking!: (error: unknown) => void;
+  const isLocked = new Promise<number>((resolve, reject) => { locked = resolve; failedBeforeLocking = reject; });
   const holder = db.$transaction(async tx => {
     await tx.$queryRaw`SELECT 1 FROM agent_tasks WHERE id = ${taskId} FOR UPDATE`;
     const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
@@ -437,6 +508,8 @@ async function holdTaskRow(taskId: string, after?: (tx: Prisma.TransactionClient
     await held;
     if (after) await after(tx);
   }, { timeout });
+  // #7695: a holder that fails before it reports its pid settles `isLocked` too, so the test fails at once and not at the suite timeout.
+  holder.catch(failedBeforeLocking);
   return { pid: await isLocked, release, holder };
 }
 

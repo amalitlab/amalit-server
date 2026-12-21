@@ -10,6 +10,10 @@
  *
  * Moved as it was: the same statements, in the same order. `proj`'s `resolvers.agentTask.ts` re-exports `inTaskWriteTx`
  * and the two creator types, so no caller of `proj` changes.
+ *
+ * `writeInApp` (requireWritable, then `inTaskWriteTx` with the concealed refusal) is here for the same reason (#6884, the last
+ * of slice 20's ties): `resolvers.appProperties.ts` is `platform`'s and called it from `team`'s ticker resolver. Moved as it
+ * was; `team`'s ticker and desired-state doors import it from here.
  */
 import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
@@ -168,4 +172,17 @@ export async function inTaskWriteTx<T>(
     }
     throw refused();
   }
+}
+
+/** Run a write on an App under the shared transaction gate; a refusal is concealed as `refused()`. */
+export async function writeInApp<T>(
+  ctx: Context,
+  app: TaskApp,
+  actor: TaskActor,
+  refused: () => GraphQLError,
+  write: (tx: Prisma.TransactionClient, txCtx: Context, fresh: TaskApp, actor: TaskActor) => Promise<T>,
+  options: { lockMode?: 'shared' | 'exclusive'; lockWorkerIds?: readonly (string | null | undefined)[]; wakeBudgetLock?: boolean } = {},
+): Promise<T> {
+  requireWritable(ctx, app);
+  return inTaskWriteTx(ctx, app, actor, refused, (tx, txCtx, fresh) => write(tx, txCtx, fresh, actor), options);
 }

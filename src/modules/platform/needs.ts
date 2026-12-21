@@ -12,7 +12,7 @@
  * | `runTools` | Of these tool names, which are run tools of this server (with their definitions, and the tools every run has), and which are unknown? | the composition | `use` throws and the server does not start (`NeedsUnfilledError`) |
  * | `usageActivity` | The usage-activity read for a dashboard widget: the `usageActivity` query as any caller reaches it, and whether a value names one of its bucket sizes. | `analytics` | `use` throws and the server does not start (`NeedsUnfilledError`) |
  * | `stopSignals` | Lock an App's stop fence; is an App-wide stop signal live; bring the coverage ledger up to now. | `team` | the same |
- * | `workerResets` | Is this worker in a context reset now? | `team` | the same |
+ * | `workerResets` | Is this worker in a context reset now (asked by `platform` and by `proj`'s task doors)? | `team` | the same |
  * | `launchGrants` | The live launch grant a token names; is the worker's hold still the one the start was issued under; use the grant once; fail its host operation. | `team` | the same |
  * | `generatedTickers` | Lock an App's tickers and an Agent's templates; plan, create and end the tickers an Agent declares for a worker; the refusals these raise; the two views of a stored reasons list. | `team` | the same |
  * | `roleRepoAffinity` | The repositories each team role of an App works in. | `team` | the same |
@@ -20,9 +20,9 @@
  * | `teamHosts` | Is this host joined to the App now? | `team` | the same |
  * | `hostKeyUseReads` | The uses recorded for a host key, as a list and as a page, read for the caller. | `team` | the same |
  * | `postStamps` | Lock who may stamp a team-chat post, and the wake stamps that post carries. | `team` | the same |
- * | `actionAnswers` | The Agent a caller asks as, and the role task an action code maps to, read as the caller. | `team` | the same |
+ * | `actionAnswers` | The Agent a caller asks as, and the role task an action code maps to, read as the caller (asked by `platform` and by `proj`'s task doors). | `team` | the same |
  * | `pendingChecks` | Which of these workers are not expected to check their team channel now, and why. | `team` | the same |
- * | `hostKeys` | Has this App key ever been a host key; record a host key's use apart from the call; run a call and record it as one use. | `team` | the same |
+ * | `hostKeys` | Has this App key ever been a host key; record a host key's use apart from the call; run a call and record it as one use (asked by `platform` and by `proj`'s task doors). | `team` | the same |
  * | `projectZero` | Make the App's reserved project `AT0`, in the transaction that creates the App. | `proj` | the same |
  * | `modelGroups` | The model groups in effect for an App (and an Agent), and which of them a model falls in. | `proj` | the same |
  * | `taskRefs` | The task id a task reference (an id, or a handle bare or qualified by the App's URN) names, or none. | `proj` | the same |
@@ -132,7 +132,8 @@
  * **`hostKeys` (hadron-server#6884, slice 20, part B).** Which App keys are host keys, and the record of what a host
  * key did, are `team`'s (cor:agt:070:04, cor:agt:070:07). Two places of `platform` need them: the session write gate
  * (`lib/sessionOwnership.ts`: a key that holds or ever held `host:operate` writes no session, and its refused write
- * is recorded), and `updateApp` (an App key's call is refused and recorded). `platform` asks through
+ * is recorded), and `updateApp` (an App key's call is refused and recorded). `proj`'s task doors use the same slot too
+ * (hadron-server#6890: a read and a task write by a host key are recorded through it). `platform` asks through
  * `lib/hostKeyNeeds.ts`; the decisions and the record stay `team`'s functions, handed over as they are.
  *
  * - **An empty slot refuses.** Rule 2 of `appPrincipalMayWriteSession` asks `keyEverHeldHostOperate`; if nothing
@@ -327,10 +328,12 @@ export interface PendingChecksNeed {
 }
 
 /**
- * What a host key did, as the callers of this slot record it: a refused session write, a refused App write, a read
- * (hadron-server#6888: `proj`'s `teamHealth` door for the App's own key; hadron-server#6890: `proj`'s task doors) and a
- * task write (hadron-server#6890: `proj`'s task doors; hadron-server#6891: `proj`'s defect-link door, `linkDefectToPullRequest`
- * in `resolvers.prProtocol.ts`, which never admits a key and records only its refusal). `team` knows more.
+ * What a host key did, as the callers of this slot record it today. `session` and `app_write` are `platform`'s own
+ * (a refused session write, a refused App write). `read` is recorded by `proj`'s `teamHealth` door for the App's own key
+ * (hadron-server#6888) and by `proj`'s task doors (hadron-server#6890). `task_write` is recorded by `proj`'s task doors
+ * (hadron-server#6890) and by `proj`'s defect-link door (hadron-server#6891, `linkDefectToPullRequest` in
+ * `resolvers.prProtocol.ts`), which never admits a key and records only its refusal. `team` knows more actions than
+ * these four.
  */
 export type PlatformHostKeyAction = 'session' | 'app_write' | 'read' | 'task_write';
 
