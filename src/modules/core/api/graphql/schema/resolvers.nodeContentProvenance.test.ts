@@ -4,7 +4,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { buildSchema, type GraphQLInputObjectType } from 'graphql';
-import { typeResolvers } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
+import { coreTypeResolvers as typeResolvers } from './resolvers.types.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { writeNodeCore } from './resolvers.mutation.node.js';
