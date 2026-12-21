@@ -59,8 +59,8 @@ async function reads(memoryId: string): Promise<boolean | boolean[]> {
   }
   return all.every((x) => x === all[0]) ? all[0]! : all;
 }
-const readGrant = (issuer: Person, values: Record<string, unknown>) => insertGrantUnguarded({ appId: guest.id, userId: issuer.id } as World, {
-  user_id: null, grantee_app_id: guest.id, issuer_user_id: issuer.id, action: 'memory.read', action_values: values as never,
+const readGrant = (issuer: Person, values: Record<string, unknown>, appId = guest.id) => insertGrantUnguarded({ appId, userId: issuer.id } as World, {
+  user_id: null, grantee_app_id: appId, issuer_user_id: issuer.id, action: 'memory.read', action_values: values as never,
   activated_at: raw(DB_NOW), verification_kind: 'PASSKEY', verified_by: issuer.id,
 });
 const deleteAccount = (p: Person) => deleteUserAccount(db as never, { targetUserId: p.id, actorUserId: p.id } as never);
@@ -181,6 +181,17 @@ describe('a memory.read grant on an Agent\'s system memory reads while its signe
       expect(await reads(agentR.systemMemoryId), `${name}, deleted`).toBe(false);
       expect(await db.grant.findUniqueOrThrow({ where: { id }, select: { issuerUserId: true, revokedAt: true } })).toEqual({ issuerUserId: null, revokedAt: null });
     }
+  });
+
+  it('only the grant stops: an App whose holder is licensed for the Agent reads on after the signer\'s account is deleted', async () => {
+    const both = async () => [
+      await canReadMemory(db as never, run(app.id), agentR.systemMemoryId),
+      (await getAccessibleMemoryIds({ db, ...run(app.id) } as unknown as Context, agentR.systemMemoryId)).includes(agentR.systemMemoryId),
+    ];
+    for (const appId of [app.id, guest.id]) await readGrant(admin, { memory: agentR.systemMemoryId }, appId);
+    expect([await both(), await reads(agentR.systemMemoryId)]).toEqual([[true, true], true]);
+    await deleteAccount(admin);
+    expect([await both(), await reads(agentR.systemMemoryId)]).toEqual([[true, true], false]);
   });
 
   it('a signer who is demoted, or removed from the organization: nothing, and again once they manage the Agent', async () => {
