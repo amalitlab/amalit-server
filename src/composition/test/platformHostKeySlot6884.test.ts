@@ -247,7 +247,8 @@ describe('where host keys are asked about, and with what', () => {
     }
     expect(readers).toEqual([CALLS]);
     // hadron-server#6888 (slice 24): `proj`'s alarm doors record the App's own key's `teamHealth` read through the calls.
-    // hadron-server#6891 (slice 27): so do the roster family's refused key read and the PR protocol's refused key write.
+    // hadron-server#6891 (slice 27): so do the roster family's refused key read and the defect-link door's
+    // refused key write (`linkDefectToPullRequest` in `resolvers.prProtocol.ts`).
     expect(importers.sort()).toEqual([
       APP, OWNERSHIP, 'modules/proj/api/graphql/schema/resolvers.agentTaskAlarms.ts', 'modules/proj/api/graphql/schema/resolvers.agentTaskMatching.ts',
       'modules/proj/api/graphql/schema/resolvers.prProtocol.ts', TASK_DOORS,
