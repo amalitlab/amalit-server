@@ -64,7 +64,7 @@ const tombstoneDaysAgo = (ownerIdArg: string, days: number) =>
   ]);
 
 beforeEach(async () => {
-  process.env.HADRON_ENCRYPTION_KEY = '11'.repeat(32);
+  process.env.AMALIT_ENCRYPTION_KEY = '11'.repeat(32);
   process.env.SECRET_ROOT_KEY = '22'.repeat(32);
   delete process.env.SECRET_VERSION_RETENTION_DAYS;
   resetSecretRetentionWarningsForTests();

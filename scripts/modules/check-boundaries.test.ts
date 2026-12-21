@@ -531,6 +531,17 @@ describe('#6866 the check counts table access across modules', () => {
     expect(of("db['node'].update({}); db['user']!.create({});")).toEqual({ reads: [], writes: [], rawSql: false });
   });
 
+  it('reads a client call whose method has a non-null assertion, parentheses or a cast around it (#7565)', () => {
+    const of = (text: string) => tableAccessOf(text, 'x.ts', CLIENT_NAMES);
+    expect(of('db.node.update!({});')).toEqual({ reads: [], writes: ['Node'], rawSql: false });
+    expect(of('(db.node.update)({});')).toEqual({ reads: [], writes: ['Node'], rawSql: false });
+    expect(of('(db.user.findMany as any)({}); ((db.app.create)!)({});')).toEqual({ reads: ['User'], writes: ['App'], rawSql: false });
+    // the raw-SQL methods are read the same way
+    expect(of('(db.$queryRaw)`select 1`; db.$executeRaw!`select 1`;')).toEqual({ reads: [], writes: [], rawSql: true });
+    // still not a client call: another method, a model the schema does not hold, a string key
+    expect(of("db.node.findManyish!(); (db.widget.findMany)(); (db.node['update'])({});")).toEqual({ reads: [], writes: [], rawSql: false });
+  });
+
   it('refuses a model listed twice in the owners list, as it refuses a missing row', () => {
     const twice = fixture({ ...TABLE_TREE, 'scripts/modules/table-owners.tsv': `${OWNERS}Node\tnodes\tplatform\tlisted\t\n` });
     try {

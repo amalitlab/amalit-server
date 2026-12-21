@@ -256,7 +256,7 @@ export const db = basePrisma.$extends({
     // request line. It counts Prisma operations, not SQL statements (decided by the project lead), including those of an
     // interactive transaction's client; raw `pg` use is not counted. Outside a scope nothing is timed.
     //
-    // #7098: a background job's pass and its steps are work scopes too (jobLine.ts). `HADRON_LOG_DETAIL=statements`
+    // #7098: a background job's pass and its steps are work scopes too (jobLine.ts). `AMALIT_LOG_DETAIL=statements`
     // writes one `db.op` line per operation, in a scope or not: model, operation, time, rows and where it ran, never
     // its arguments or SQL text.
     async $allOperations({ model, operation, args, query }) {

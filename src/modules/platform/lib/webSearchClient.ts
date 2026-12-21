@@ -41,7 +41,7 @@ import { GraphQLError } from 'graphql';
  * exactly ONE request per call and leaves any retry policy to the caller.
  *
  * Configured by env:
- *   WEBSEARCH_TOOL_URL          base URL, e.g. http://hadrontool-websearch:8080 (required)
+ *   WEBSEARCH_TOOL_URL          base URL, e.g. http://amatool-websearch:8080 (required)
  *   WEBSEARCH_TOOL_TOKEN        shared bearer token for the internal plane (optional; sent when set)
  *   WEBSEARCH_PROVIDER          provider slug the tool resolves to an endpoint (optional; tool default otherwise)
  *   WEBSEARCH_PROVIDER_API_KEY  the provider's API key, passed inline per request (optional)

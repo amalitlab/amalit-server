@@ -11,7 +11,7 @@ const fetchMock = vi.fn();
 beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
   fetchMock.mockReset();
-  vi.stubEnv('SCAN_TOOL_URL', 'http://hadrontool-scan:8080');
+  vi.stubEnv('SCAN_TOOL_URL', 'http://amatool-scan:8080');
   vi.stubEnv('SCAN_TOOL_TOKEN', 'sekrit');
 });
 
@@ -43,7 +43,7 @@ describe('scanUrl', () => {
     const out = await scanUrl({ url: 'https://bucket/x', sizeBytes: 10 });
     expect(out).toEqual({ verdict: 'clean' });
     const [target, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(target).toBe('http://hadrontool-scan:8080/ops/scan');
+    expect(target).toBe('http://amatool-scan:8080/ops/scan');
     expect((init.headers as Record<string, string>).authorization).toBe(
       'Bearer sekrit',
     );
