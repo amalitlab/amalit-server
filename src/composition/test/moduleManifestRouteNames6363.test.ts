@@ -174,6 +174,19 @@ describe('defineModule and route-like names (#6363)', () => {
       expect(roots('app.get(LIMITER as RequestHandler, h);')).toEqual([]);
     });
 
+    it('reads a bare constant followed by any cast: a generic, an array, a chain of casts (#7623)', () => {
+      const p = "const NEW_PATH = '/newroot/:id'; ";
+      expect(roots(`${p}app.get(NEW_PATH as Handler<X>, h);`)).toEqual(['newroot']);
+      expect(roots(`${p}app.get(NEW_PATH as Foo<A, B>, h);`)).toEqual(['newroot']);
+      expect(roots(`${p}app.get(NEW_PATH as string[], h);`)).toEqual(['newroot']);
+      expect(roots(`${p}app.get(NEW_PATH as unknown as string, h);`)).toEqual(['newroot']);
+      expect(roots('app.get(OTHER as unknown as string, h);')).toEqual(['${OTHER}']);
+    });
+
+    it('a cast with no comma after it on its line is not a route: the read does not run on into the next line (#7623)', () => {
+      expect(roots(`const NEW_PATH = '/newroot/:id';\nconst v = cache.get(NEW_PATH as string)\nfoo(a, b);`)).toEqual([]);
+    });
+
     it('scanRoutes also returns the exact routes, scanParameterRoutes does not', () => {
       const text = `app.get('/metrics', h); app.get('/new/:id', h); const P = '/ping'; app.use(P, h);`;
       expect(scanRoutes([{ file: '/f.ts', text }]).map((r) => [r.root, r.exact])).toEqual([['metrics', true], ['new', false], ['ping', true]]);
