@@ -28,11 +28,11 @@ describe('#4085 retired intake surfaces', () => {
     expect((resolvers.Mutation as Record<string, unknown>).claimUntrackedTaskItems).toBeUndefined();
   });
 
-  it('a run no longer has the untracked list and claim tools; amalit_task_create stays', () => {
+  it('a run no longer has the untracked list and claim tools; hadron_task_create stays', () => {
     const names = TASK_TOOLS.map((t) => t.name);
-    expect(names).toContain('amalit_task_create');
-    expect(names).not.toContain('amalit_task_untracked_list');
-    expect(names).not.toContain('amalit_task_untracked_claim');
+    expect(names).toContain('hadron_task_create');
+    expect(names).not.toContain('hadron_task_untracked_list');
+    expect(names).not.toContain('hadron_task_untracked_claim');
   });
 
   it('the retired source files are gone', () => {
@@ -58,7 +58,7 @@ describe('#4085 cor:agt:120:02 is kept', () => {
 describe('#4085 the retired names survive nowhere else (string-level residue, which the compiler cannot see)', () => {
   const root = fileURLToPath(new URL('../../../../../../', import.meta.url));
   const retired = [
-    'amalit_task_untracked',
+    'hadron_task_untracked',
     'untrackedTaskItems',
     'claimUntrackedTaskItems',
     'UntrackedTaskItem',

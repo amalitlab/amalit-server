@@ -87,6 +87,7 @@ const SKIP_PATH = [
   /^src\/shared\/mcp\/renamedToolNames\.ts$/, // the table of former names
   /^src\/shared\/lib\/renamedRequestNames/, // former cookies
   /toolRename4534\.test\.ts$/,
+  /taskIntakeRetired4085\.test\.ts$/, // names run tools only, two of them retired: pull request 2
   /toolSurface2260\.json$/, // generated
 ];
 /** The version log says what a version shipped, under the names it had then. */
