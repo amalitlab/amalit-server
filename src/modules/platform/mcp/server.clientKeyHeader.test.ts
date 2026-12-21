@@ -119,6 +119,8 @@ function mcpFetch(opts: {
   body: unknown;
   sessionId?: string;
   clientId?: string;
+  /** #4534: more headers, for the current name `x-amalit-client-id`. */
+  headers?: Record<string, string>;
 }): Promise<globalThis.Response> {
   const headers: Record<string, string> = {
     accept: 'application/json, text/event-stream',
@@ -129,7 +131,7 @@ function mcpFetch(opts: {
   if (opts.clientId) headers['x-hadron-client-id'] = opts.clientId;
   return fetch(`${baseUrl}/mcp`, {
     method: 'POST',
-    headers,
+    headers: { ...headers, ...opts.headers },
     body: JSON.stringify(opts.body),
   });
 }
@@ -184,6 +186,19 @@ describe('#1012 — X-Hadron-Client-Id over the real boundary', () => {
     expect(text).toContain(`active App`);
     expect(text).toContain(appA.urn);
     expect(text).not.toContain('no active App');
+  });
+
+  it('#4534: X-Amalit-Client-Id names the same instance, and decides when both names are sent', async () => {
+    const first = await connect('instance-4534');
+    await (await mcpFetch({ sessionId: first, clientId: 'instance-4534', body: callBody('hadron_set_active_app', { app: appA.urn }) })).text();
+    const memoriesAs = async (send: { clientId?: string; headers?: Record<string, string> }) => {
+      const opened = await mcpFetch({ body: initializeBody, ...send });
+      await opened.text();
+      return (await mcpFetch({ sessionId: opened.headers.get('mcp-session-id')!, body: callBody('hadron_list_memories'), ...send })).text();
+    };
+    expect(await memoriesAs({ headers: { 'x-amalit-client-id': 'instance-4534' } })).toContain(appA.urn);
+    expect(await memoriesAs({ clientId: 'another-4534', headers: { 'x-amalit-client-id': 'instance-4534' } })).toContain(appA.urn);
+    expect(await memoriesAs({ clientId: 'instance-4534', headers: { 'x-amalit-client-id': 'another-4534' } })).toContain('no active App');
   });
 
   it('a connection sending NO header gets none of it back', async () => {

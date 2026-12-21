@@ -39,7 +39,7 @@ afterAll(async () => { await closeServerIfStarted(server); });
 
 async function signedIn(handle: string) {
   const user = await db.user.create({ data: { id: generateId(), handle, githubUsername: handle, roles: ['CONTRIBUTOR'] } });
-  return { id: user.id, cookie: `hadron_token=${await signJwt({ sub: user.id, roles: ['CONTRIBUTOR'] })}` };
+  return { id: user.id, cookie: `amalit_token=${await signJwt({ sub: user.id, roles: ['CONTRIBUTOR'] })}` };
 }
 beforeEach(async () => {
   await cleanDb(db);
@@ -72,10 +72,10 @@ async function consent(extra: Params, challenge: string, over: Params = {}, as =
   }
   Object.assign(fields, over);
   for (const d of drop) delete fields[d];
-  const csrf = res.headers.get('set-cookie')!.match(/_hadron_csrf=([^;]+)/)![1];
+  const csrf = res.headers.get('set-cookie')!.match(/_amalit_csrf=([^;]+)/)![1];
   const post = await fetch(`${baseUrl}/oauth/authorize`, {
     method: 'POST', redirect: 'manual',
-    headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `${as}; _hadron_csrf=${csrf}` },
+    headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `${as}; _amalit_csrf=${csrf}` },
     body: new URLSearchParams(fields).toString(),
   });
   return { html, post };

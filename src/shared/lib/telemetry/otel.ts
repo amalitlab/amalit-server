@@ -37,6 +37,7 @@ import {
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto';
 import { performance } from 'node:perf_hooks';
+import { log } from '../log/index.js';
 import { stableCode } from './requestLine.js';
 import { DEFAULT_DB_SPAN_MIN_MS, DEFAULT_DB_SPANS_MAX } from './otelSettings.js';
 import { setSpanSink, type DbSpanLimits, type RequestLineRecord, type SpanSink } from './spans.js';
@@ -79,7 +80,67 @@ function setOutcome(span: Span, outcome: unknown): void {
   }
 }
 
-const spanName = (value: unknown): string => (typeof value === 'string' && value ? value : 'unresolved');
+/** The longest span name made. The names come from a closed list, so this is a guard only (#7490). */
+export const MAX_SPAN_NAME_LENGTH = 128;
+
+const spanName = (value: unknown): string => {
+  const name = typeof value === 'string' && value ? value : 'unresolved';
+  return name.length > MAX_SPAN_NAME_LENGTH ? name.slice(0, MAX_SPAN_NAME_LENGTH) : name;
+};
+
+/** The least time between two export-failure warnings (#7490). */
+export const EXPORT_FAILURE_WARNING_INTERVAL_MS = 60_000;
+
+/** `ExportResultCode.SUCCESS` of `@opentelemetry/core`, which this package does not depend on directly. */
+const EXPORT_SUCCESS = 0;
+
+/**
+ * Wraps the exporter so a failed export leaves one rate-limited warning (#7490). The warning carries the error's NAME
+ * only (a stable code, else `Error`) and a count of the failures since the last warning. Never the message, which can
+ * hold the endpoint or a header, and never an attribute. A failing logger loses the warning only; the result and a throw
+ * pass through unchanged.
+ */
+export class FailureReportingExporter implements SpanExporter {
+  private lastWarnedAt = Number.NEGATIVE_INFINITY;
+  private failures = 0;
+
+  constructor(private readonly inner: SpanExporter, private readonly now: () => number = Date.now) {}
+
+  export(spans: Parameters<SpanExporter['export']>[0], resultCallback: Parameters<SpanExporter['export']>[1]): void {
+    try {
+      this.inner.export(spans, (result) => {
+        if (result.code !== EXPORT_SUCCESS) this.note(result.error);
+        resultCallback(result);
+      });
+    } catch (err) {
+      this.note(err);
+      throw err;
+    }
+  }
+
+  forceFlush(): Promise<void> {
+    return this.inner.forceFlush?.() ?? Promise.resolve();
+  }
+
+  shutdown(): Promise<void> {
+    return this.inner.shutdown();
+  }
+
+  private note(error: unknown): void {
+    this.failures += 1;
+    const at = this.now();
+    if (at - this.lastWarnedAt < EXPORT_FAILURE_WARNING_INTERVAL_MS) return;
+    this.lastWarnedAt = at;
+    const failed = this.failures;
+    this.failures = 0;
+    try {
+      // requestId is null on purpose: the batch timer inherits the context of whichever request armed it, and a failed batch is nobody's request.
+      log.warn({ event: 'telemetry.export_failed', requestId: null, error: stableCode((error as { name?: unknown } | null | undefined)?.name) ?? 'Error', failed }, 'a span export failed; those spans are lost');
+    } catch {
+      // A failing logger loses the warning only.
+    }
+  }
+}
 
 /**
  * The root sampler: a job pass is always kept, a request at the trace-id ratio. Wrapped parent-based in
@@ -125,7 +186,7 @@ export interface TelemetryOptions {
 
 /** Build a private provider and the sink that makes spans on it. Registers nothing, anywhere. */
 export function createTelemetry(options: TelemetryOptions): Telemetry {
-  const exporter = options.exporter ?? new OTLPTraceExporter();
+  const exporter = new FailureReportingExporter(options.exporter ?? new OTLPTraceExporter());
   const processor: SpanProcessor = options.processor === 'simple' ? new SimpleSpanProcessor(exporter) : new BatchSpanProcessor(exporter);
   const provider = new BasicTracerProvider({
     resource: resourceFromAttributes({ 'service.name': 'hadron-server', 'service.version': process.env.SENTRY_RELEASE || 'unknown' }),
@@ -161,12 +222,10 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
     dbSpans,
     requestLines(records: readonly RequestLineRecord[]) {
       for (const { fields, startedAt, endedAt, dbScopes } of records) {
-        const span = tracer.startSpan(spanName(fields.name), {
-          kind: SpanKind.SERVER,
-          startTime: hrTimeOf(startedAt),
-          attributes: attributesOf(fields, REQUEST_SPAN_FIELDS),
-        }, ROOT_CONTEXT);
+        // The sampler decides a request on its trace id alone, so the attributes are made only for a span that records.
+        const span = tracer.startSpan(spanName(fields.name), { kind: SpanKind.SERVER, startTime: hrTimeOf(startedAt) }, ROOT_CONTEXT);
         if (span.isRecording()) {
+          span.setAttributes(attributesOf(fields, REQUEST_SPAN_FIELDS));
           setOutcome(span, fields.outcome);
           addDbSpans(span, fields.db_ops, dbScopes.map((scope) => ({ scope, parent: span })));
         }
@@ -177,8 +236,9 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       const pass = tracer.startSpan(spanName(fields.job), {
         kind: SpanKind.INTERNAL,
         startTime: hrTimeOf(scope.startedAt),
-        attributes: attributesOf(fields, JOB_SPAN_FIELDS),
+        attributes: attributesOf(fields, ['job']), // the sampler reads the job attribute; the rest is set once it records
       }, ROOT_CONTEXT);
+      if (pass.isRecording()) pass.setAttributes(attributesOf(fields, JOB_SPAN_FIELDS.slice(1)));
       setOutcome(pass, fields.outcome);
       const parent = trace.setSpan(ROOT_CONTEXT, pass);
       const steps = Array.isArray(fields.steps) ? (fields.steps as Array<Record<string, unknown>>) : [];
@@ -190,9 +250,11 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
         const span = tracer.startSpan(spanName(step.step), {
           kind: SpanKind.INTERNAL,
           startTime: hrTimeOf(startedAt),
-          attributes: attributesOf({ ...step, job: fields.job }, ['job', 'step', ...JOB_SPAN_FIELDS.slice(1)]),
         }, parent);
-        setOutcome(span, step.outcome);
+        if (span.isRecording()) {
+          span.setAttributes(attributesOf({ ...step, job: fields.job }, ['job', 'step', ...JOB_SPAN_FIELDS.slice(1)]));
+          setOutcome(span, step.outcome);
+        }
         if (work) sources.push({ scope: work, parent: span });
         ends.push(() => span.end(hrTimeOf(startedAt + (work?.durationMs ?? endedAt - startedAt))));
       });

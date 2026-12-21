@@ -1,7 +1,7 @@
 /**
  * #5857 (H1 of plans:mcp-scale) — the friendly handle of a session.
  *
- * A chat on a sessionless `/mcp` connection names its session in a `session` argument (or the `X-Hadron-Session`
+ * A chat on a sessionless `/mcp` connection names its session in a `session` argument (or the `X-Amalit-Session`
  * header). The id works, but it is long and a context loss drops it, so the server also mints a short handle in the
  * call that OPENS the session and shows it back (cor:dmo:070:05: the id stays caller-generated; the handle is the
  * server's). The form is not pinned (ruling 2 of the 2026-11-20 sessionless decision): callers treat it as opaque.

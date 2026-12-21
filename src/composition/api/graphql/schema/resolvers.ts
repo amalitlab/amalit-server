@@ -20,9 +20,6 @@ import { automationPinQueries, automationPinMutations } from '../../../../module
 // This file only imports those slices and spreads them into the resolver map.
 // `Context` is re-exported so existing importers (mcp/server.ts + the resolver
 // test suite, ~80 files) keep importing it from './resolvers.js' unchanged.
-import { withBranchNodeGuard } from '../../../../modules/core/api/graphql/schema/branchNodeFields.js';
-import { withInstallConcealment } from '../../../../modules/core/api/graphql/schema/installConcealment.js';
-import { withInheritedNodeProjection } from '../../../../modules/platform/api/graphql/schema/resolvers.inheritedNode.js';
 import { type Context } from '../../../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { prProtocolMutations, prProtocolQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.prProtocol.js';
 export type { Context };
@@ -30,11 +27,11 @@ export type { Context };
 import { dateTimeScalar } from '../../../../shared/api/graphql/schema/dateTimeScalar.js';
 import { typeResolvers } from './resolvers.types.js';
 import { moduleManifests } from '../../../modules.js';
+import { objectTypeNames, withComposedResolvers } from './composedResolvers.js';
+import { typeDefs } from './typeDefs.js';
 
 // #6153: auth is reached through its manifest. Its map holds the resolvers of its own types, queries and mutations.
 const auth = moduleManifests.auth.graphql.resolvers;
-/** #6896: specs' resolvers, through its manifest (specs has no endpoint of its own, so they join this schema only). */
-const specs = moduleManifests.specs.schema;
 
 import { nodeAuthoringCheckQueries } from '../../../../modules/core/api/graphql/schema/resolvers.nodeAuthoringCheck.js';
 import { nodeQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.node.js';
@@ -132,13 +129,11 @@ import { agentAssetQueries, agentAssetMutations } from '../../../../modules/plat
 import { googleDocMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.googleDoc.js';
 import { gitMirrorMutations } from '../../../../tools/gh/api/graphql/schema/resolvers.mutation.gitMirror.js';
 import { reviewQualityQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.reviewQuality.js';
-import { memoryVectorIndexFieldResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.memoryVectorIndex.js';
 import { memoryConfigMutations, memoryConfigQueries, memoryConfigFieldResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.memoryConfig.js';
 import { memoryConfigApplyMutations } from '../../../../modules/core/api/graphql/schema/resolvers.memoryConfigApply.js';
 import { nodeApprovalFieldResolvers, nodeApprovalQueries } from '../../../../modules/core/api/graphql/schema/resolvers.nodeApproval.js';
 import { nodeApprovalMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.nodeApproval.js';
 import { contentValidationReportMutations } from '../../../../modules/core/api/graphql/schema/resolvers.contentValidationReport.js';
-import { nodeAttributionFieldResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.nodeAttribution.js';
 import { agentExtendedByFieldResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.agentExtendedBy.js';
 import { agentOfferReadinessFieldResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.agentOfferReadiness.js';
 import { agentClonedFromFieldResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.agentClonedFrom.js';
@@ -163,7 +158,7 @@ import { mcpMutations } from '../../../../modules/platform/api/graphql/schema/re
 import { homeAssistantMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.homeAssistant.js';
 import { resendSenderMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.resendSender.js';
 
-export const resolvers = {
+const ownResolvers = {
   // Issue #205: every date field is declared `DateTime`, so serialization is a
   // property of the schema rather than something each type has to remember.
   DateTime: dateTimeScalar,
@@ -196,14 +191,9 @@ export const resolvers = {
   // #2045: the boot-prompt pointer read fields join the existing blocks.
   AppAgent: { ...typeResolvers.AppAgent, ...bootPromptPointerFieldResolvers.AppAgent },
   Worker: { ...workerFieldResolvers.Worker, ...bootPromptPointerFieldResolvers.Worker, ...desiredStateWorkerFields },
-  // Same for Memory: the config field joins the existing type block (#1325).
-  Memory: { ...typeResolvers.Memory, ...memoryConfigFieldResolvers.Memory, ...memoryVectorIndexFieldResolvers.Memory },
-  // #1591: approval status joins the existing Node block; #1610 the
-  // Worker / Agent attribution with it.
-  // #1885: an inherited node shows its content and nothing of the base
-  // tenant's records (resolvers.inheritedNode.ts).
-  // #2064: a non-participant's install-memory write response reads empty (installMemory.ts).
-  Node: withInstallConcealment(withBranchNodeGuard(withInheritedNodeProjection({ ...typeResolvers.Node, ...nodeApprovalFieldResolvers.Node, ...nodeAttributionFieldResolvers.Node, ...commentFieldResolvers.Node, ...signingFieldResolvers.Node }))),
+  // Node comes from typeResolvers with every field guarded: an inherited node shows its content and nothing of the base
+  // tenant's records (#1885), a branch-only node nothing beyond its branch (#5412), and a non-participant's install-memory
+  // write response reads empty (#2064). core's nodeFieldGuards.ts applies the three; never spread an unguarded map over it.
   // #1632: signing requests and signatures.
   CreditBalance: meteringTypeResolvers.CreditBalance,
   SigningRequest: signingFieldResolvers.SigningRequest,
@@ -221,9 +211,6 @@ export const resolvers = {
   QuestionLog: questionFieldResolvers.QuestionLog,
   UnresolvedFeedback: commentFieldResolvers.UnresolvedFeedback,
   GraphNode: commentFieldResolvers.GraphNode,
-  NodeRevision: { ...typeResolvers.NodeRevision, ...nodeAttributionFieldResolvers.NodeRevision },
-  // #1151: edge attribution, gated on the edge's own memory.
-  Edge: { ...typeResolvers.Edge, ...nodeAttributionFieldResolvers.Edge },
   NodeApproval: nodeApprovalFieldResolvers.NodeApproval,
   MemoryConfig: memoryConfigFieldResolvers.MemoryConfig,
   MemoryConfigDefaultSkip: memoryConfigFieldResolvers.MemoryConfigDefaultSkip,
@@ -241,7 +228,6 @@ export const resolvers = {
     ...runNodeQueries,
     ...compiledPromptQueries,
     ...nodeAuthoringCheckQueries,
-    ...specs.Query,
     ...nodeApprovalQueries,
     ...signingQueries,
     ...commentQueries,
@@ -380,7 +366,6 @@ export const resolvers = {
     ...memoryConfigMutations,
     ...memoryConfigTemplateMutations,
     ...memoryConfigApplyMutations,
-    ...specs.Mutation,
     ...nodeApprovalMutations,
     ...contentValidationReportMutations,
     ...signingMutations,
@@ -412,3 +397,7 @@ export const resolvers = {
     ...secretChangeMutations,
   },
 };
+
+// #7519: the modules' `composedResolvers` join by type name (specs today, #6896: it has no endpoint of its own). `Node` is
+// skipped: typeResolvers.Node has already merged the modules' fields, behind the Node guards.
+export const resolvers = withComposedResolvers(ownResolvers, Object.values(moduleManifests), objectTypeNames(typeDefs), ['Node']);

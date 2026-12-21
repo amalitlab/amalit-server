@@ -71,10 +71,10 @@ const post = (path: string, body: unknown, cookie?: string, extra: Record<string
 async function signInLeg(githubId = 4242): Promise<string> {
   ghId = githubId;
   const start = await realFetch(`${base}/passkeys/sign-in/github/start`, { method: 'POST', redirect: 'manual', headers: { origin: ORIGIN } });
-  const browser = cookieNamed(start, 'hadron_ceremony_browser');
+  const browser = cookieNamed(start, 'amalit_ceremony_browser');
   const state = new URL(start.headers.get('location')!).searchParams.get('state')!;
   const cb = await realFetch(`${base}/auth/github/callback?code=c&state=${state}`, { redirect: 'manual' });
-  const leg = cookieNamed(cb, 'hadron_ceremony_leg');
+  const leg = cookieNamed(cb, 'amalit_ceremony_leg');
   const ok = await realFetch(`${base}/passkeys/sign-in/confirm`, {
     method: 'POST', redirect: 'manual',
     headers: { 'content-type': 'application/x-www-form-urlencoded', origin: ORIGIN, cookie: `${browser}; ${leg}` }, body: '',
@@ -87,7 +87,7 @@ async function challenge() {
   const r = await post('/passkeys/register/challenge', {});
   expect(r.status).toBe(200);
   const { ceremonyId } = await r.json() as { ceremonyId: string };
-  return { ceremonyId, ceremony: cookieNamed(r, 'hadron_ceremony') };
+  return { ceremonyId, ceremony: cookieNamed(r, 'amalit_ceremony') };
 }
 
 type Options = { publicKey: { challenge: string; user: { id: string; name: string }; excludeCredentials: Array<{ id: string }>; rp: { id: string } }; account: { handle: string } };
@@ -111,9 +111,9 @@ describe('a first passkey, end to end (040:02 S1)', () => {
     expect(fin.status).toBe(200);
     expect(await fin.json()).toEqual({ ok: true, kind: 'first' });
     const cleared = fin.headers.getSetCookie();
-    expect(cleared.some((c) => c.startsWith('hadron_ceremony=;'))).toBe(true);
-    expect(cleared.some((c) => c.startsWith('hadron_ceremony_browser=;'))).toBe(true);
-    expect(cleared.some((c) => /hadron_token/.test(c))).toBe(false);
+    expect(cleared.some((c) => c.startsWith('amalit_ceremony=;'))).toBe(true);
+    expect(cleared.some((c) => c.startsWith('amalit_ceremony_browser=;'))).toBe(true);
+    expect(cleared.some((c) => /amalit_token/.test(c))).toBe(false);
     const c = await db.passkeyCredential.findFirstOrThrow({ where: { ownerId: ana } });
     expect(c).toMatchObject({ registrationMethod: 'github', enrollmentRpId: RP, label: 'Laptop' });
     expect(c.windowEndsAt).not.toBeNull();
@@ -125,14 +125,14 @@ describe('a first passkey, end to end (040:02 S1)', () => {
     const browser = await signInLeg();
     const { ceremonyId, ceremony } = await challenge();
     const beaJwt = await signJwt({ sub: bea, roles: [] });
-    const start = await post('/passkeys/register/start', { ceremonyId, userId: bea }, `${ceremony}; ${browser}; hadron_token=${beaJwt}`, { authorization: `Bearer ${beaJwt}` });
+    const start = await post('/passkeys/register/start', { ceremonyId, userId: bea }, `${ceremony}; ${browser}; amalit_token=${beaJwt}`, { authorization: `Bearer ${beaJwt}` });
     expect(((await start.json()) as Options).account.handle).toBe('http-ana');
   });
 
   it('a bearer credential alone registers nothing (040:02 S3)', async () => {
     const anaJwt = await signJwt({ sub: ana, roles: [] });
     const { ceremonyId, ceremony } = await challenge();
-    const start = await post('/passkeys/register/start', { ceremonyId }, `${ceremony}; hadron_token=${anaJwt}`, { authorization: `Bearer ${anaJwt}` });
+    const start = await post('/passkeys/register/start', { ceremonyId }, `${ceremony}; amalit_token=${anaJwt}`, { authorization: `Bearer ${anaJwt}` });
     expect(start.status).toBe(403);
     expect(await db.passkeyCredential.count()).toBe(0);
   });
@@ -249,7 +249,7 @@ describe('end the window early (040:07 S2, S7)', () => {
     const browser = await signInLeg();
     const r = await post('/passkeys/window/end', {}, browser);
     expect(r.status).toBe(200);
-    expect(r.headers.getSetCookie().some((c) => c.startsWith('hadron_ceremony_browser=;'))).toBe(true);
+    expect(r.headers.getSetCookie().some((c) => c.startsWith('amalit_ceremony_browser=;'))).toBe(true);
     expect((await db.passkeyCredential.findUniqueOrThrow({ where: { id } })).windowOutcome).toBe('ended-early');
   });
 
@@ -316,8 +316,8 @@ describe('the server-hosted pages', () => {
     const r = await post('/passkeys/register/stop', {});
     expect(r.status).toBe(200);
     const set = r.headers.getSetCookie();
-    expect(set.some((c) => c.startsWith('hadron_ceremony=;'))).toBe(true);
-    expect(set.some((c) => c.startsWith('hadron_ceremony_browser=;'))).toBe(true);
+    expect(set.some((c) => c.startsWith('amalit_ceremony=;'))).toBe(true);
+    expect(set.some((c) => c.startsWith('amalit_ceremony_browser=;'))).toBe(true);
     expect((await post('/passkeys/register/stop', {}, undefined, {}, 'https://evil.example')).status).toBe(403);
   });
 
@@ -347,14 +347,14 @@ describe('the server-hosted pages', () => {
     const start = await realFetch(`${base}/passkeys/sign-in/github/start`, {
       method: 'POST', redirect: 'manual', headers: { origin: ORIGIN, 'content-type': 'application/x-www-form-urlencoded' }, body: 'next=window',
     });
-    const browser = cookieNamed(start, 'hadron_ceremony_browser');
-    const next = cookieNamed(start, 'hadron_ceremony_next');
-    expect(next).toBe('hadron_ceremony_next=window');
+    const browser = cookieNamed(start, 'amalit_ceremony_browser');
+    const next = cookieNamed(start, 'amalit_ceremony_next');
+    expect(next).toBe('amalit_ceremony_next=window');
     const state = new URL(start.headers.get('location')!).searchParams.get('state')!;
     const cb = await realFetch(`${base}/auth/github/callback?code=c&state=${state}`, { redirect: 'manual' });
     const ok = await realFetch(`${base}/passkeys/sign-in/confirm`, {
       method: 'POST', redirect: 'manual',
-      headers: { 'content-type': 'application/x-www-form-urlencoded', origin: ORIGIN, cookie: `${browser}; ${cookieNamed(cb, 'hadron_ceremony_leg')}; ${next}` }, body: '',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', origin: ORIGIN, cookie: `${browser}; ${cookieNamed(cb, 'amalit_ceremony_leg')}; ${next}` }, body: '',
     });
     expect(await ok.text()).toContain('href="/passkeys/window/end"');
   });

@@ -40,7 +40,7 @@ beforeEach(async () => {
 const mkUser = async (handle: string, email: string | null) =>
   (await db.user.create({ data: { id: generateId(), handle, email, roles: ['READER'] } })).id;
 const cookieOf = async (userId: string, extra: Record<string, unknown> = {}) =>
-  `hadron_token=${await signJwt({ sub: userId, roles: [], ...extra })}`;
+  `amalit_token=${await signJwt({ sub: userId, roles: [], ...extra })}`;
 
 /** The three variants of the one template: the redirect page, the loopback page and the code page. */
 const VARIANTS: Array<{ name: string; url: () => string }> = [
@@ -105,10 +105,10 @@ describe('#1716 consent page names the signed-in account', () => {
     const b = await cookieOf(await mkUser('acct-b-1716', 'b1716@example.com'));
     const { page, post, fields } = await openConsent(params(), a);
     expect(page.status).toBe(200);
-    const csrfCookie = page.headers.getSetCookie().map((c) => c.match(/^_hadron_csrf=([^;]+)/)?.[1]).find(Boolean)!;
+    const csrfCookie = page.headers.getSetCookie().map((c) => c.match(/^_amalit_csrf=([^;]+)/)?.[1]).find(Boolean)!;
     const res = await fetch(`${base}/oauth/authorize`, {
       method: 'POST', redirect: 'manual',
-      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `${b}; _hadron_csrf=${csrfCookie}` },
+      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `${b}; _amalit_csrf=${csrfCookie}` },
       body: new URLSearchParams(fields!).toString(),
     });
     expect(res.status).toBe(403);

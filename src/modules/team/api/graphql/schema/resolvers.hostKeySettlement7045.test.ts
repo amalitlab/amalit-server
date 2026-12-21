@@ -102,6 +102,9 @@ describe('#7045 F3: one count for every transaction-written row', () => {
   it('one committed row among rolled-back ones is recorded, with one query', async () => {
     expect(await check([rolledBack, record, rolledBack])).toEqual({ recorded: true, queries: 1 });
   });
+  it('#7555: one committed held use among rolled-back ones is recorded, with one query', async () => {
+    expect(await check([rolledBack, record, rolledBack], true)).toEqual({ recorded: true, queries: 1 });
+  });
   it('rows that all rolled back are not recorded', async () => {
     expect(await check([rolledBack, rolledBack])).toEqual({ recorded: false, queries: 1 });
   });

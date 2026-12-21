@@ -3,7 +3,7 @@
  *
  * `resolveAuthContext` (the credential step, then the session binding) moved up to `platform` with the binding
  * (#6153, `platform/lib/requestSessionBinding.ts`), and a test of `auth` may not import `platform`. For a request
- * with no `X-Hadron-Session` header the binding step did one thing, which this keeps: it published the validated
+ * with no `X-Amalit-Session` header the binding step did one thing, which this keeps: it published the validated
  * user for the request's writes (#2176). So these answer exactly what `resolveAuthContext` and
  * `resolveAuthContextWithStatus` answered for such a request. A test that sends the header belongs in `platform`.
  */

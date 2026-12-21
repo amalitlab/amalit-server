@@ -79,7 +79,9 @@ import {
   mintUserApiKeyInTx,
   type OAuthScope,
 } from '../middleware/auth.js';
+import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
 import { respondInternalFault, respondOAuthServerError } from '../../../shared/lib/internalFault.js';
+import { clearRenamedCookie, expireFormerCookie, readRenamedParsedCookie, setRenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
 
 /**
  * Validate a `BASE_URL` env-var value for OAuth-metadata use. Exported
@@ -740,12 +742,14 @@ function hasValidConsentGrantProof(grant: ConsentGrant, candidate: unknown): boo
   return supplied.length === expected.length && timingSafeEqual(supplied, expected);
 }
 
+const CSRF_COOKIE = '_amalit_csrf';
+
 /**
  * Build the `csrf-csrf` Double-Submit-Cookie protection utilities for
  * `POST /oauth/authorize`. Per REV-1 / FR-014.
  *
  * Bound to the signed-in user via `getSessionIdentifier` (reads the
- * `hadron_token` JWT's `sub`). `decodeJwt` is used (NOT `verifyJwt`)
+ * `amalit_token` JWT's `sub`). `decodeJwt` is used (NOT `verifyJwt`)
  * because csrf-csrf's hook is synchronous; this is safe because
  * (a) the session id is only an HMAC input — it does NOT grant
  * authorization, and (b) the handler verifies the JWT properly
@@ -767,10 +771,13 @@ function hasValidConsentGrantProof(grant: ConsentGrant, candidate: unknown): boo
  */
 function buildAuthorizeCsrfProtection(): DoubleCsrfUtilities {
   const secret = resolveCsrfSecret();
-  return doubleCsrf({
+  const cookieOptions = {
+    httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax' as const, path: '/',
+  };
+  const csrf = doubleCsrf({
     getSecret: () => secret,
     getSessionIdentifier: (req) => {
-      const token = req.cookies?.[AUTH_COOKIE_NAME];
+      const token = readRenamedParsedCookie(req, AUTH_COOKIE_NAME);
       if (typeof token !== 'string' || token.length === 0) return 'anonymous';
       try {
         const payload = decodeJwt(token);
@@ -779,23 +786,38 @@ function buildAuthorizeCsrfProtection(): DoubleCsrfUtilities {
         return 'anonymous';
       }
     },
-    cookieName: '_hadron_csrf',
-    cookieOptions: {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-    },
+    cookieName: CSRF_COOKIE,
+    cookieOptions,
     getCsrfTokenFromRequest: (req) => {
       const body = req.body as Record<string, unknown> | undefined;
       const v = body?._csrf;
       return typeof v === 'string' ? v : '';
     },
   });
+  // #4534: the library reads `req.cookies[CSRF_COOKIE]` itself, so a browser that still holds only the former cookie (a
+  // consent page opened before the rename) has it put under the current name first, by the one lookup.
+  // This covers the two wrapped functions below only (`generateCsrfToken`, `doubleCsrfProtection`); a direct `validateRequest` call does not adopt it.
+  const adoptFormerCookie = (req: Request) => {
+    const value = readRenamedParsedCookie(req, CSRF_COOKIE);
+    if (value !== undefined) (req.cookies as Record<string, unknown>)[CSRF_COOKIE] = value;
+  };
+  return {
+    ...csrf,
+    generateCsrfToken: (req, res, options) => {
+      adoptFormerCookie(req);
+      const token = csrf.generateCsrfToken(req, res, options);
+      expireFormerCookie(res, CSRF_COOKIE, cookieOptions);
+      return token;
+    },
+    doubleCsrfProtection: (req, res, next) => {
+      adoptFormerCookie(req);
+      csrf.doubleCsrfProtection(req, res, next);
+    },
+  };
 }
 
 /**
- * Extract the signed-in user's id from the `hadron_token` cookie.
+ * Extract the signed-in user's id from the `amalit_token` cookie.
  * Returns `null` for "not signed in or invalid token" — the caller
  * treats both as anonymous (which under Option-C means redirecting
  * to the selected first-party login provider).
@@ -810,7 +832,7 @@ async function getUserIdFromCookie(req: Request): Promise<string | null> {
  * issuing transaction rechecks it under the user authority anchor.
  */
 async function getSessionFromCookie(req: Request): Promise<{ userId: string; signInId: string | null } | null> {
-  const token = req.cookies?.[AUTH_COOKIE_NAME];
+  const token = readRenamedParsedCookie(req, AUTH_COOKIE_NAME);
   if (typeof token !== 'string' || token.length === 0) return null;
   let session: { userId: string; signInId: string | null };
   try {
@@ -1019,7 +1041,7 @@ function validatedStoredOAuthScopes(scopes: readonly string[]): OAuthScope[] | n
 // email leg renders a server-hosted email-entry page (see
 // buildHandleAuthorizeGet) that drives the existing Resend magic-link flow
 // with return_to carrying the full authorize URL; GET /auth/email/verify
-// honors that return_to by setting the hadron_token cookie and 302ing back
+// honors that return_to by setting the amalit_token cookie and 302ing back
 // here (src/server.ts).
 const LOGIN_PROVIDERS = new Set(['github', 'google', 'apple', 'email']);
 
@@ -1215,7 +1237,7 @@ function buildHandleAuthorizeGet(
       // to /oauth/authorize/email (CSRF-protected, same double-submit
       // utilities as the consent POST) with a hidden return_to carrying
       // the FULL original authorize URL, so the tapped magic link lands
-      // back here with the hadron_token cookie set and the standard
+      // back here with the amalit_token cookie set and the standard
       // consent + code/PKCE dance completes.
       if (loginProvider === 'email') {
         const csrfToken = csrf.generateCsrfToken(req, res);
@@ -1484,7 +1506,7 @@ async function handleAuthorizePost(req: Request, res: Response): Promise<void> {
  */
 const ACCOUNT_PICKER_PROVIDERS: ReadonlySet<string> = new Set(['github', 'google']);
 
-/** The cookie options `hadron_token` is set with (`server.ts`, `passkeySignInRoutes.ts`, the email leg below). */
+/** The cookie options `amalit_token` is set with (`server.ts`, `passkeySignInRoutes.ts`, the email leg below). */
 function authCookieClearOptions() {
   return { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax' as const, path: '/' };
 }
@@ -1523,7 +1545,7 @@ async function judgeAuthorizeForm(body: Record<string, unknown>): Promise<
  * `POST /oauth/authorize/switch` (#6772; hrn:node:hadronmemory.com:specs:cor:aut:030:01). CSRF middleware has already
  * validated `_csrf` against the browser's account (a stale or forged form never reaches here). Judges the whole
  * authorize query first: an invalid one is answered as the authorize GET answers it and signs nobody out. Then it
- * clears the one `hadron_token` cookie of this browser (same name, path and flags it was set with; no other cookie, no
+ * clears the one `amalit_token` cookie of this browser (same name, path and flags it was set with; no other cookie, no
  * key, token, sign-in or other browser is touched) and answers with the sign-in choice page: every configured provider
  * and email, even when the request named a provider or is for `/mcp`, so the person can pick another account. Each
  * link returns to the authorize URL rebuilt from the validated values, with no switch marker, so the next visit shows
@@ -1554,7 +1576,7 @@ async function handleAuthorizeSwitch(req: Request, res: Response): Promise<void>
     return;
   }
 
-  res.clearCookie(AUTH_COOKIE_NAME, authCookieClearOptions());
+  clearRenamedCookie(res, AUTH_COOKIE_NAME, authCookieClearOptions());
 
   const returnTo = encodeURIComponent(judged.path());
   const links = DEFAULT_SIGN_IN_ORDER
@@ -1838,7 +1860,7 @@ async function handleAuthorizeEmailCodePost(req: Request, res: Response): Promis
   try {
     const config = reviewDemoConfig()!;
     const user = await db.user.findFirst({
-      where: { email: { equals: config.email, mode: 'insensitive' }, deletedAt: null },
+      where: { email: { equals: escapePrismaLikePattern(config.email), mode: 'insensitive' }, deletedAt: null },
     });
     if (!user) {
       fail();
@@ -1852,7 +1874,7 @@ async function handleAuthorizeEmailCodePost(req: Request, res: Response): Promis
     });
     const { exp } = decodeJwt(jwt);
     const maxAge = exp ? exp * 1000 - Date.now() : 7 * 24 * 60 * 60 * 1000;
-    res.cookie(AUTH_COOKIE_NAME, jwt, {
+    setRenamedCookie(res, AUTH_COOKIE_NAME, jwt, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
@@ -2228,7 +2250,7 @@ async function handleOAuthToken(req: Request, res: Response): Promise<void> {
  *   - POST /oauth/register                            (Phase 2B)
  *   - GET  /oauth/authorize                           (Phase 2C)
  *   - POST /oauth/authorize                           (Phase 2C, CSRF-protected)
- *   - POST /oauth/authorize/switch                    (#6772, CSRF-protected: clear hadron_token, choose an account)
+ *   - POST /oauth/authorize/switch                    (#6772, CSRF-protected: clear amalit_token, choose an account)
  *   - POST /oauth/authorize/email                     (#804, CSRF-protected + rate-limited)
  *   - POST /oauth/token                               (Phase 2D)
  */

@@ -15,7 +15,7 @@
  *
  * THE CALLERS: a platform ADMIN who is a member of the App and holds workers, and a plain member of the organization and
  * the App who holds one worker, each through a user API key; the same member as a WORKER SESSION (#7188: that key plus
- * the `X-Hadron-Session` header naming an open session bound to the member's worker, the way an agent's CLI sends every
+ * the `X-Amalit-Session` header naming an open session bound to the member's worker, the way an agent's CLI sends every
  * request, so the session binding of `bindPresentedSession` is counted); and the host's App key (scopes attention:deliver and
  * host:operate), the only caller of the host poller's reads in production. Every request goes through the real
  * credential path and the production schema, resolvers and request-cache plugin, inside a work scope; the count is that
@@ -64,7 +64,7 @@ export type Caller = 'platform-admin' | 'member' | 'member-session' | 'host-key'
 export interface World {
   appId: string;
   keys: Record<Caller, string>;
-  /** The session a caller names in `X-Hadron-Session`, for the callers that are worker sessions (#7188). */
+  /** The session a caller names in `X-Amalit-Session`, for the callers that are worker sessions (#7188). */
   sessions: Partial<Record<Caller, string>>;
   /** The worker whose mentions the caller reads (`team chat read --mentions-me`). */
   ownWorker: Record<'platform-admin' | 'member' | 'member-session', string>;
@@ -220,8 +220,8 @@ export async function addWorkers(world: World, count: number, holderOf: (i: numb
 }
 
 async function contextOf(key: string, sessionId?: string): Promise<Context> {
-  const req = { headers: { authorization: `Bearer ${key}`, ...(sessionId ? { 'x-hadron-session': sessionId } : {}) } } as unknown as Request;
-  // The production steps as one call (credential, then the `X-Hadron-Session` binding), so their order and arguments cannot drift from the real transports.
+  const req = { headers: { authorization: `Bearer ${key}`, ...(sessionId ? { 'x-amalit-session': sessionId } : {}) } } as unknown as Request;
+  // The production steps as one call (credential, then the `X-Amalit-Session` binding), so their order and arguments cannot drift from the real transports.
   const { auth } = await resolveAuthContextWithStatus(req, db as never);
   // A session that did not bind would silently measure the plain-key path: refuse, loudly.
   if (sessionId && (auth.sessionBindingRefused || auth.sessionId !== sessionId)) throw new Error(`the session ${sessionId} did not bind to its caller`);

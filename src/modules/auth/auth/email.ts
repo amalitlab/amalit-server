@@ -366,7 +366,7 @@ export async function sendMagicLink(
   /** #804 Option-C: a strict server-local path (caller MUST have validated it
    *  with `isServerLocalPath`) appended to the verify URL as `return_to`. At
    *  verify time this routes sign-in through the server-origin cookie path
-   *  (hadron_token + 302 to return_to) instead of the portal handoff — the
+   *  (amalit_token + 302 to return_to) instead of the portal handoff — the
    *  OAuth /oauth/authorize email leg. Mutually exclusive with
    *  `clientStateHash` in practice: Option-C links open out-of-band (possibly
    *  a different browser), so a browser binding is impossible by design. */

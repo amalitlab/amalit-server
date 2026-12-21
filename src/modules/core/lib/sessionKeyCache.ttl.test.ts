@@ -168,6 +168,31 @@ describe('the sweep has its OWN loop (#1120 review)', () => {
   });
 });
 
+/**
+ * #7558 / #7618: true when `server.ts` starts each of core's jobs with an awaited `job.start()` inside the loop over
+ * `moduleManifests.core.jobs`: the jobs after that loop start only once the embedding-obligation check has finished.
+ * The loop is found by its header, not by the first mention of the jobs (#7618 F4), and the `await` must be on the
+ * `job.start()` call itself, not on some other start near it (F1). The body is read loosely: a reformat that keeps the
+ * await passes, a loop that is gone or has lost its await does not.
+ */
+function loopAwaitsEachStart(server: string): boolean {
+  const header = /for\s*\(\s*const\s+job\s+of\s+moduleManifests\.core\.jobs\s*\)\s*/.exec(server);
+  if (!header) return false;
+  const rest = server.slice(header.index + header[0].length);
+  let body = '';
+  if (rest.startsWith('{')) {
+    let depth = 0;
+    for (let i = 0; i < rest.length; i += 1) {
+      if (rest[i] === '{') depth += 1;
+      else if (rest[i] === '}' && (depth -= 1) === 0) {
+        body = rest.slice(0, i + 1);
+        break;
+      }
+    }
+  } else body = rest.slice(0, Math.max(rest.indexOf(';') + 1, 0));
+  return /\bdisabledReason\(\)[\s\S]*?\bawait\s+job\.start\(\)/.test(body);
+}
+
 describe('the sweep is actually WIRED, and not behind the reaper switch', () => {
   /**
    * A source-level assertion, and the reason it is worth one: the defect Codex
@@ -193,10 +218,45 @@ describe('the sweep is actually WIRED, and not behind the reaper switch', () => 
     const entry = jobs.slice(jobs.indexOf("name: 'sessionKeySweep'"), jobs.indexOf("name: 'embeddingWorker'"));
     expect(entry).toContain('startSessionKeySweepLoop()');
     const server = readFileSync(new URL('../../../composition/server.ts', import.meta.url), 'utf8');
-    // The loop over core's jobs, read loosely: a reformat must not break it, a loop that is gone must.
-    const loop = server.slice(server.indexOf('moduleManifests.core.jobs'));
+    // The loop over core's jobs, read loosely: a reformat must not break it, a loop that is gone must. It pins the
+    // `await` too (#7558): the embedding worker's start is awaited, and the jobs after this loop start only once the
+    // embedding-obligation check has finished; a bare `job.start()` would let them start before it.
     expect(server).toContain('moduleManifests.core.jobs');
-    expect(loop.slice(0, 200)).toMatch(/disabledReason\(\)[\s\S]*\.start\(\)/);
+    expect(loopAwaitsEachStart(server)).toBe(true);
+  });
+
+  // #7618: the `await` pin read against a source with the loop's `await` dropped (a neighbouring awaited start left in
+  // the window), and with an earlier mention of the jobs. Both must be refused by `loopAwaitsEachStart`.
+  describe('the await pin on the loop over core\'s jobs (#7618)', () => {
+    const real = async () => (await import('node:fs')).readFileSync(new URL('../../../composition/server.ts', import.meta.url), 'utf8');
+    const LOOP = 'if (job.disabledReason() === null) await job.start();';
+    const swap = (source: string, from: string, to: string) => {
+      expect(source, `the fixture must apply: ${from}`).toContain(from);
+      return source.replace(from, to);
+    };
+
+    it('the real bootstrap passes', async () => {
+      expect(loopAwaitsEachStart(await real())).toBe(true);
+    });
+
+    it('a loop that drops its await is refused, even with an awaited start of something else next to it', async () => {
+      const dropped = swap(await real(), LOOP, 'if (job.disabledReason() === null) job.start();');
+      expect(loopAwaitsEachStart(dropped)).toBe(false);
+      const neighbour = swap(dropped, 'job.start();\n  }\n', 'job.start();\n  }\n  await somethingElse.start();\n');
+      expect(loopAwaitsEachStart(neighbour)).toBe(false);
+    });
+
+    it('an earlier mention of the jobs does not move the window off the loop', async () => {
+      const early = `// moduleManifests.core.jobs are started below.\n${'// filler\n'.repeat(40)}${await real()}`;
+      expect(loopAwaitsEachStart(early)).toBe(true);
+      const earlyDropped = swap(early, LOOP, 'if (job.disabledReason() === null) job.start();');
+      expect(loopAwaitsEachStart(earlyDropped)).toBe(false);
+    });
+
+    it('a reformatted loop that still awaits the start passes', async () => {
+      const braces = swap(await real(), LOOP, 'if (job.disabledReason() === null) {\n      await job.start();\n    }');
+      expect(loopAwaitsEachStart(braces)).toBe(true);
+    });
   });
 
   it('is not behind the reaper switch: outside tests it runs with DISABLE_SESSION_REAPER=true', async () => {

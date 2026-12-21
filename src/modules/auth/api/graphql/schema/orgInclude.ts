@@ -5,7 +5,7 @@
  * An organization's memories, Apps, agents and subscriptions belong to the modules above `auth`. Until this cut every
  * door of `auth` preloaded all of them with the organization, through an include `core` declared, whether the client
  * asked for them or not. They are loaded now when a client asks for the field, by the resolver that owns it
- * (`Organization.memories`, `.apps`, `.subscriptions` in `src/composition/api/graphql/schema/resolvers.types.ts`,
+ * (`Organization.memories` and `.subscriptions` in `core`'s `resolvers.types.ts`, `.apps` in the composition's,
  * each of which already loaded its rows itself when they were not preloaded, with the same filter, order and read
  * gate; `Organization.agents` never read a preloaded row).
  *

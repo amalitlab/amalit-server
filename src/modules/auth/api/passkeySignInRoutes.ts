@@ -46,8 +46,9 @@ import {
   completePending, createPendingEmailSignIn, loadLivePending, setPendingCeremony, sweepPendingEmailSignIns,
   PENDING_EMAIL_SIGN_IN_TTL_SECONDS, PENDING_ENROLLMENT_TTL_SECONDS, type PendingContinuation,
 } from '../auth/pendingEmailSignIn.js';
+import { clearRenamedCookie, readRenamedCookie, setRenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
 
-export const PENDING_SIGN_IN_COOKIE = 'hadron_pending_signin';
+export const PENDING_SIGN_IN_COOKIE = 'amalit_pending_signin';
 export const PASSKEY_SIGN_IN_PATH = '/auth/passkey/sign-in';
 /** The registration page, carrying `next=sign-in` so it returns the person here (ceremonyClientPages.ts). */
 export const PASSKEY_ENROLL_PATH = '/passkeys/register?next=sign-in';
@@ -66,11 +67,7 @@ const b64 = (v: unknown, max = 4096): Buffer | null => {
 };
 
 function pendingCookie(req: Request): string | null {
-  for (const part of (req.headers.cookie ?? '').split(';')) {
-    const [k, ...v] = part.trim().split('=');
-    if (k === PENDING_SIGN_IN_COOKIE) return v.join('=') || null;
-  }
-  return null;
+  return readRenamedCookie(req, PENDING_SIGN_IN_COOKIE);
 }
 
 /** Exact allowlist match on the Origin header; absent or unlisted refuses, and an empty allowlist refuses. */
@@ -129,7 +126,7 @@ export async function beginPasskeySignIn(
   const ttlSeconds = state === 'enroll' ? PENDING_ENROLLMENT_TTL_SECONDS : PENDING_EMAIL_SIGN_IN_TTL_SECONDS;
   await sweepPendingEmailSignIns(db).catch(() => undefined);
   const { cookieSecret } = await createPendingEmailSignIn(db, { ...input, ttlSeconds });
-  res.cookie(PENDING_SIGN_IN_COOKIE, cookieSecret, {
+  setRenamedCookie(res, PENDING_SIGN_IN_COOKIE, cookieSecret, {
     httpOnly: true, sameSite: 'lax', secure: secureCookie(req), path: COOKIE_PATH, maxAge: ttlSeconds * 1000,
   });
   res.redirect(PASSKEY_SIGN_IN_PATH);
@@ -280,7 +277,9 @@ export function mountPasskeySignInRoutes(app: Express, env: NodeJS.ProcessEnv = 
       });
       if (!done) return void refuse(res);
 
-      res.clearCookie(PENDING_SIGN_IN_COOKIE, { path: COOKIE_PATH });
+      clearRenamedCookie(res, PENDING_SIGN_IN_COOKIE, {
+        httpOnly: true, sameSite: 'lax', secure: secureCookie(req), path: COOKIE_PATH,
+      });
       if (done.kind === 'PORTAL') {
         const callbackUrl = new URL('/auth/callback', process.env.FRONTEND_URL || 'http://localhost:5173');
         callbackUrl.searchParams.set('code', done.code);
@@ -293,7 +292,7 @@ export function mountPasskeySignInRoutes(app: Express, env: NodeJS.ProcessEnv = 
         ...(u.email ? { email: u.email } : {}),
       });
       const exp = JSON.parse(Buffer.from(jwt.split('.')[1]!, 'base64url').toString()).exp as number | undefined;
-      res.cookie(AUTH_COOKIE_NAME, jwt, {
+      setRenamedCookie(res, AUTH_COOKIE_NAME, jwt, {
         httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax',
         maxAge: exp ? exp * 1000 - Date.now() : 7 * 24 * 60 * 60 * 1000, path: '/',
       });

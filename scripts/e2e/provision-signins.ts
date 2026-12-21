@@ -122,7 +122,7 @@ export async function provisionSignIns(db: PrismaClient): Promise<SignInEvidence
     const signed = await post('/oauth/authorize/email/code', { _csrf: csrf(), return_to: returnTo,
       email: 'email-code-user@e2e.test', code: reviewCode });
     assert.equal(signed.status, 302); remember(signed);
-    const jwt = jar.get('hadron_token')?.slice('hadron_token='.length); assert(jwt);
+    const jwt = jar.get('amalit_token')?.slice('amalit_token='.length); assert(jwt);
     assert.equal((await graphqlIdentity(base, decodeURIComponent(jwt))).email, 'email-code-user@e2e.test');
     evidence['email-code-user'] = { path: 'review-demo-code' };
   } finally {

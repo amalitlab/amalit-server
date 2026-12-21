@@ -10,7 +10,8 @@ import { passkeyRpId, signingCeremonyOrigins } from '../../auth/lib/signing/conf
 import { SECRET_CHANGE_PATH as PATH } from '../lib/secrets/changeRequests.js';
 import { openSecretProof, proveSecretChange, completeSecretChange, declineSecretChange, SecretCeremonyRefused } from '../lib/secrets/changeCeremony.js';
 import { respondInternalFault } from '../../../shared/lib/internalFault.js';
-const COOKIE='hadron_secret_change';
+import { readRenamedCookie, setRenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
+const COOKIE='amalit_secret_change';
 const hash=(s:string)=>createHash('sha256').update(s).digest('hex');
 const HEADERS={ 'Cache-Control':'no-store','Referrer-Policy':'same-origin','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY',
  'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" };
@@ -72,7 +73,7 @@ start.onclick=async()=>{
  }catch(e){status.textContent=cancelled(e)?errorText(e):'The request is unavailable, or the passkey proof did not succeed.';start.disabled=false;}
 };
 })();`;
-function nonce(req:Request){return(req.headers.cookie??'').split(';').map(s=>s.trim()).find(s=>s.startsWith(COOKIE+'='))?.slice(COOKIE.length+1)??null;}
+function nonce(req: Request) { return readRenamedCookie(req, COOKIE); }
 function decode(v:unknown){if(typeof v!=='string'||!v.length||v.length>8192||!/^[A-Za-z0-9_-]+$/.test(v))throw new SecretCeremonyRefused();return Buffer.from(v,'base64url');}
 /** Mount only with signing enabled; off means no route, not a different refusal surface. */
 export function mountSecretChangeCeremonyRoutes(app:Express){
@@ -90,14 +91,14 @@ export function mountSecretChangeCeremonyRoutes(app:Express){
    const cookieOptions={httpOnly:true,sameSite:'strict' as const,path:PATH,secure:req.secure||req.headers.origin.startsWith('https://'),maxAge:600_000};
    if(operation==='proof/challenge'){
     const old=nonce(req),n=old&&/^[A-Za-z0-9_-]{20,64}$/.test(old)?old:randomBytes(32).toString('base64url');
-    const out=await openSecretProof(db,{requestId:id,browserNonceHash:hash(n)});res.cookie(COOKIE,n,cookieOptions);res.json({...out,rpId:passkeyRpId()});return;
+    const out=await openSecretProof(db,{requestId:id,browserNonceHash:hash(n)});setRenamedCookie(res, COOKIE,n,cookieOptions);res.json({...out,rpId:passkeyRpId()});return;
    }
    const n=nonce(req);if(!n||!/^[A-Za-z0-9_-]{20,64}$/.test(n))throw new SecretCeremonyRefused();
    const b=req.body;if(!b||typeof b.ceremonyId!=='string'||!/^[A-Za-z0-9_-]{20,64}$/.test(b.ceremonyId))throw new SecretCeremonyRefused();
    const a={requestId:id,ceremonyId:b.ceremonyId,browserNonceHash:hash(n),credentialId:decode(b.credentialId),assertion:{authenticatorData:decode(b.authenticatorData),clientDataJson:decode(b.clientDataJson),signature:decode(b.signature)}};
    if(operation==='proof'){
     const result=await proveSecretChange(db,a);const {nonce:newNonce,...out}=result.outcome==='change'?result:{...result,nonce:undefined};
-    if(newNonce)res.cookie(COOKIE,newNonce,cookieOptions);res.json(out);return;
+    if(newNonce)setRenamedCookie(res, COOKIE,newNonce,cookieOptions);res.json(out);return;
    }
    if(operation==='decline'){await declineSecretChange(db,a);res.json({ok:true});return;}
    await completeSecretChange(db,a);res.json({ok:true});

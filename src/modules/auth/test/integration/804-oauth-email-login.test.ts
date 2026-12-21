@@ -17,7 +17,7 @@
  *     CSRF-protected; malformed return_to / missing email → 400 with
  *     no send.
  *   - GET /auth/email/verify Option-C: an unbound token + valid
- *     return_to sets the hadron_token cookie and 302s to return_to;
+ *     return_to sets the amalit_token cookie and 302s to return_to;
  *     malformed return_to → 400 WITHOUT consuming the token; an
  *     unbound token without return_to still fails closed (#511 P2);
  *     a BOUND (portal) token ignores return_to and takes the handoff
@@ -134,8 +134,8 @@ async function startEmailEntryFlow(query?: string): Promise<{
   expect(returnToMatch, 'hidden return_to must be in the email-entry HTML').not.toBeNull();
 
   const setCookieRaw = res.headers.get('set-cookie');
-  expect(setCookieRaw, '_hadron_csrf cookie must be set by GET').not.toBeNull();
-  const cookieMatch = setCookieRaw!.match(/_hadron_csrf=([^;]+)/);
+  expect(setCookieRaw, '_amalit_csrf cookie must be set by GET').not.toBeNull();
+  const cookieMatch = setCookieRaw!.match(/_amalit_csrf=([^;]+)/);
   expect(cookieMatch).not.toBeNull();
 
   // The hidden value is HTML-escaped (&amp; for &) — undo for reuse.
@@ -154,7 +154,7 @@ async function postAuthorizeEmail(
   fields: Record<string, string>,
   opts: { csrfCookieValue?: string; ip?: string; signal?: AbortSignal } = {},
 ): Promise<Response> {
-  const csrfCookie = opts.csrfCookieValue ? `_hadron_csrf=${opts.csrfCookieValue}` : '';
+  const csrfCookie = opts.csrfCookieValue ? `_amalit_csrf=${opts.csrfCookieValue}` : '';
   return fetch(`${baseUrl}/oauth/authorize/email`, {
     method: 'POST',
     redirect: 'manual',
@@ -205,7 +205,7 @@ describe('GET /oauth/authorize — login_provider=email (unauthenticated)', () =
     expect(html).toContain('action="/oauth/authorize/email"');
     expect(html).toMatch(/name="_csrf"\s+value="[^"]+"/);
     expect(html).toContain('name="email"');
-    expect(res.headers.get('set-cookie')).toMatch(/_hadron_csrf=/);
+    expect(res.headers.get('set-cookie')).toMatch(/_amalit_csrf=/);
     // Client name surfaces in body copy.
     expect(html).toContain('Amalit iOS');
   });
@@ -236,7 +236,7 @@ describe('GET /oauth/authorize — login_provider=email (unauthenticated)', () =
       data: { id: generateId(), handle: 'mailuser', roles: ['CONTRIBUTOR'] },
     });
     const jwt = await signJwt({ sub: user.id, roles: ['CONTRIBUTOR'] });
-    const res = await getAuthorize(buildAuthorizeQuery(), `hadron_token=${jwt}`);
+    const res = await getAuthorize(buildAuthorizeQuery(), `amalit_token=${jwt}`);
     expect(res.status).toBe(200);
     const html = await res.text();
     // Consent, not the email form.
@@ -406,7 +406,7 @@ describe('#1239 — shared, non-refunding email-send IP budget', () => {
 describe('GET /auth/email/verify — Option-C return_to (#804)', () => {
   const RETURN_TO = '/oauth/authorize?client_id=x&login_provider=email';
 
-  it('unbound token + valid return_to → hadron_token cookie + 302 to return_to', async () => {
+  it('unbound token + valid return_to → amalit_token cookie + 302 to return_to', async () => {
     const token = await insertEmailToken({ email: 'optionc@example.test' });
     const res = await fetch(
       `${baseUrl}/auth/email/verify?token=${token}&return_to=${encodeURIComponent(RETURN_TO)}`,
@@ -416,8 +416,13 @@ describe('GET /auth/email/verify — Option-C return_to (#804)', () => {
     expect(res.headers.get('location')).toBe(RETURN_TO);
 
     const setCookie = res.headers.get('set-cookie');
-    expect(setCookie).toMatch(/hadron_token=/);
+    expect(setCookie).toMatch(/amalit_token=/);
     expect(setCookie).toMatch(/HttpOnly/i);
+    // #7679: the sign-in also expires the former name, so an older `hadron_token` cannot answer again.
+    const former = res.headers.getSetCookie().find((c) => c.startsWith('hadron_token='));
+    expect(former, 'the verify leg expires hadron_token').toBeDefined();
+    expect(former).toMatch(/^hadron_token=;/);
+    expect(former).toMatch(/Expires=Thu, 01 Jan 1970/);
 
     // The user was upserted by email, same as the portal flow.
     const user = await db.user.findUnique({ where: { email: 'optionc@example.test' } });
@@ -468,7 +473,7 @@ describe('GET /auth/email/verify — Option-C return_to (#804)', () => {
     // Portal handoff (frontend /auth/callback?code=…), NOT the return_to.
     expect(loc.pathname).toBe('/auth/callback');
     expect(loc.searchParams.get('code')).toMatch(/^[0-9a-f]{64}$/);
-    expect(res.headers.get('set-cookie') ?? '').not.toMatch(/hadron_token=/);
+    expect(res.headers.get('set-cookie') ?? '').not.toMatch(/amalit_token=/);
   });
 });
 
@@ -496,7 +501,7 @@ describe('email leg end-to-end: entry page → verify → consent', () => {
     );
     expect(verify.status).toBe(302);
     expect(verify.headers.get('location')).toBe(sentReturnTo);
-    const cookie = verify.headers.get('set-cookie')!.match(/(hadron_token=[^;]+)/)![1];
+    const cookie = verify.headers.get('set-cookie')!.match(/(amalit_token=[^;]+)/)![1];
 
     // 4. Follow the redirect with the fresh cookie → consent renders.
     const consent = await fetch(`${baseUrl}${sentReturnTo}`, {
@@ -534,10 +539,10 @@ describe('POST /oauth/authorize/email — App Review demo bypass', () => {
   }
 
   /** Submit the entry form with the demo address; returns the response. */
-  async function submitDemoEmail() {
+  async function submitDemoEmail(email = DEMO_EMAIL) {
     const { csrfToken, csrfCookieValue, returnTo } = await startEmailEntryFlow();
     const res = await postAuthorizeEmail(
-      { _csrf: csrfToken, return_to: returnTo, email: DEMO_EMAIL },
+      { _csrf: csrfToken, return_to: returnTo, email },
       { csrfCookieValue },
     );
     return { res, returnTo };
@@ -547,8 +552,8 @@ describe('POST /oauth/authorize/email — App Review demo bypass', () => {
   function parseCodePage(html: string, setCookie: string | null) {
     const tokenMatch = html.match(/name="_csrf"\s+value="([^"]+)"/);
     expect(tokenMatch, 'csrf token must be in the code-entry HTML').not.toBeNull();
-    const cookieMatch = (setCookie ?? '').match(/_hadron_csrf=([^;]+)/);
-    expect(cookieMatch, 'fresh _hadron_csrf cookie must accompany the code page').not.toBeNull();
+    const cookieMatch = (setCookie ?? '').match(/_amalit_csrf=([^;]+)/);
+    expect(cookieMatch, 'fresh _amalit_csrf cookie must accompany the code page').not.toBeNull();
     return { csrfToken: tokenMatch![1], csrfCookieValue: cookieMatch![1] };
   }
 
@@ -558,7 +563,7 @@ describe('POST /oauth/authorize/email — App Review demo bypass', () => {
       redirect: 'manual',
       headers: {
         'content-type': 'application/x-www-form-urlencoded',
-        cookie: `_hadron_csrf=${csrfCookieValue}`,
+        cookie: `_amalit_csrf=${csrfCookieValue}`,
       },
       body: new URLSearchParams(fields).toString(),
     });
@@ -604,7 +609,7 @@ describe('POST /oauth/authorize/email — App Review demo bypass', () => {
       csrfCookieValue,
     );
     expect(codeRes.status).toBe(400);
-    expect(codeRes.headers.get('set-cookie') ?? '').not.toContain('hadron_token=');
+    expect(codeRes.headers.get('set-cookie') ?? '').not.toContain('amalit_token=');
   });
 
   it('correct code signs into the EXISTING demo user and 302s to return_to', async () => {
@@ -619,13 +624,27 @@ describe('POST /oauth/authorize/email — App Review demo bypass', () => {
     expect(codeRes.status).toBe(302);
     expect(codeRes.headers.get('location')).toBe(returnTo);
     const setCookie = codeRes.headers.get('set-cookie') ?? '';
-    expect(setCookie).toContain('hadron_token=');
+    expect(setCookie).toContain('amalit_token=');
     // The minted session belongs to the pre-existing demo user.
-    const jwt = setCookie.match(/hadron_token=([^;]+)/)![1];
+    const jwt = setCookie.match(/amalit_token=([^;]+)/)![1];
     const payload = JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString());
     expect(payload.sub).toBe(demoUser.id);
     // Bypass never creates users.
     expect(await db.user.count({ where: { email: DEMO_EMAIL } })).toBe(1);
+  });
+
+  it('the configured address is matched as written, ignoring case', async () => {
+    enableBypass();
+    process.env.REVIEW_DEMO_EMAIL = 'Review_Demo@example.test';
+    const signIn = async () => {
+      const { res, returnTo } = await submitDemoEmail('review_demo@example.test');
+      const { csrfToken, csrfCookieValue } = parseCodePage(await res.text(), res.headers.get('set-cookie'));
+      return postCode({ _csrf: csrfToken, return_to: returnTo, email: 'review_demo@example.test', code: DEMO_CODE }, csrfCookieValue);
+    };
+    await createDemoUser(); // review-demo@example.test, another address
+    expect((await signIn()).status).toBe(400);
+    await db.user.create({ data: { id: generateId(), handle: 'review-demo-2', email: 'review_demo@example.test', roles: ['READER'] } });
+    expect((await signIn()).status).toBe(302);
   });
 
   it('correct code but NO existing user → generic 400 (never auto-creates)', async () => {

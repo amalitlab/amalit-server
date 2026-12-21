@@ -1,7 +1,7 @@
 /**
  * Spec 041 — request-scoped unlock keys (PR-514 review, Codex P1 ×2).
  *
- * Keys supplied via the x-hadron-memory-keys header must be visible ONLY to
+ * Keys supplied via the x-amalit-memory-keys header must be visible ONLY to
  * the request that sent them. Instead of staging them in the process-wide
  * sessionKeyCache (where a concurrent request for the same memory would see
  * them, and an aborted response could strand them), they live in an

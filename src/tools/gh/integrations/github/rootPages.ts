@@ -31,8 +31,11 @@ export function twoRootPagesMessage(legacyRootId: string, slugNode: { id: string
  * (hrn:node:hadronmemory.com:specs:cor:int:010:01, the written-node rule): the row is never dropped, and at the retry cap it
  * is `EXHAUSTED`, still owed, re-armed by the node's next write or when the legacy root leaves; and memory validation reports it as a
  * `GIT_MIRROR_FAILED` problem, never a declaration, because an operator must move or delete one of the two pages
- * (hrn:node:hadronmemory.com:specs:cor:api:280:01). When the legacy root is deleted or moved, an EXHAUSTED row
- * is re-armed by a trigger (#7320, hadron_git_mirror_rearm_slug_write), so the retry sweep lands the file.
+ * (hrn:node:hadronmemory.com:specs:cor:api:280:01). When the legacy root is soft-deleted, hard-deleted or moved, a trigger
+ * re-arms an EXHAUSTED row (#7320, hadron_git_mirror_rearm_slug_write), but the retried write of an API-made slug node lands
+ * the file only after a soft delete. After a hard delete or a move, while the root's README.md is still there, it reads as the
+ * repository's own page ({@link rootReadmeBelongsToRepository}, #7069): {@link RepositoryOwnsReadmeError}, FAILED /
+ * TREE_WRITE, still owed.
  */
 export class LegacyRootOwnsReadmeError extends Error {
   constructor(nodeId: string) {

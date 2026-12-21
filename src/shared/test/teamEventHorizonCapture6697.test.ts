@@ -26,6 +26,15 @@ afterEach(async () => {
   }
 });
 
+async function waitUntilBlocked(probe: Client, applicationName: string): Promise<void> {
+  for (let i = 0; i < 100; i++) {
+    const { rowCount } = await probe.query(`SELECT 1 FROM pg_stat_activity WHERE application_name = $1 AND wait_event_type = 'Lock'`, [applicationName]);
+    if (rowCount) return;
+    await new Promise(r => setTimeout(r, 50));
+  }
+  throw new Error(`${applicationName} never blocked`);
+}
+
 async function refusal(): Promise<string> {
   return settleTeamEventHorizon(db, { budgetMs: 0 }).then(() => '', (e: Error) => e.message);
 }
@@ -66,9 +75,9 @@ describe('#6697 horizon capture, real database', () => {
   });
 
   it('names the backend a waiter is blocked by, and lists that blocker beside it', async () => {
+    // The holder takes no xid: only the blocker branch lists it (a mutant without that branch must fail this test).
     const holder = await session('lock-holder-6697');
     await holder.query('BEGIN');
-    await holder.query('SELECT pg_current_xact_id()');
     await holder.query('SELECT pg_advisory_xact_lock(66970001)');
     const holderPid = (await holder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0].pid;
     const waiter = await session('lock-waiter-6697');
@@ -86,6 +95,50 @@ describe('#6697 horizon capture, real database', () => {
       expect(waiterRow?.blocked_by).toEqual([holderPid]);
       expect(waiterRow?.wait_event_type).toBe('Lock');
       expect(rows.some(r => r.pid === holderPid && r.application_name === 'lock-holder-6697')).toBe(true);
+    } finally {
+      await holder.query('ROLLBACK');
+      await waiting;
+    }
+  }, 30_000);
+
+  it('lists an idle session-level lock holder (no transaction) that blocks a waiter', async () => {
+    const holder = await session('idle-lock-holder-6697');
+    await holder.query('SELECT pg_advisory_lock(66970002)');
+    const holderPid = (await holder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+    const waiter = await session('idle-lock-waiter-6697');
+    await waiter.query('BEGIN');
+    await waiter.query('SELECT pg_current_xact_id()');
+    const waiting = waiter.query('SELECT pg_advisory_xact_lock(66970002)').catch(() => undefined);
+    try {
+      await waitUntilBlocked(holder, 'idle-lock-waiter-6697');
+      const rows = holdersOf(await refusal());
+      const row = rows.find(r => r.pid === holderPid);
+      expect(row?.application_name).toBe('idle-lock-holder-6697');
+      expect(row?.xact_start).toBeNull();
+    } finally {
+      await holder.query('SELECT pg_advisory_unlock(66970002)');
+      await waiting;
+    }
+  }, 30_000);
+
+  it('keeps a blocker in the list behind more than ten older holders', async () => {
+    for (let i = 0; i < 11; i++) {
+      const older = await session(`older-holder-6697-${i}`);
+      await older.query('BEGIN');
+      await older.query('SELECT pg_current_xact_id()');
+    }
+    const holder = await session('late-lock-holder-6697');
+    await holder.query('BEGIN');
+    await holder.query('SELECT pg_advisory_xact_lock(66970003)');
+    const waiter = await session('late-lock-waiter-6697');
+    await waiter.query('BEGIN');
+    await waiter.query('SELECT pg_current_xact_id()');
+    const waiting = waiter.query('SELECT pg_advisory_xact_lock(66970003)').catch(() => undefined);
+    try {
+      await waitUntilBlocked(holder, 'late-lock-waiter-6697');
+      const rows = holdersOf(await refusal());
+      expect(rows.length).toBeLessThanOrEqual(10);
+      expect(rows.some(r => r.application_name === 'late-lock-holder-6697')).toBe(true);
     } finally {
       await holder.query('ROLLBACK');
       await waiting;

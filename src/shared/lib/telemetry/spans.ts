@@ -99,7 +99,7 @@ export function emitJobSpans(scope: WorkScope, fields: Record<string, unknown>, 
   }
 }
 
-/** How long the server's shutdown waits for buffered spans to leave (#7442 BLIND P2-2). */
+/** How long the server's shutdown waits for buffered spans to leave (#7442). */
 export const SPAN_FLUSH_LIMIT_MS = 2000;
 
 /**

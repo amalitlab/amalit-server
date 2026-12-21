@@ -8,7 +8,7 @@
  *   POST /secret-reveal/:clientId/challenge  opens a SECRET_REVEAL ceremony for this browser (the same answer for every id)
  *   POST /secret-reveal/:clientId/reveal     a passkey assertion; ONE read: the use commits, then the value is returned once
  *
- * The browser is the HttpOnly cookie `hadron_secret_reveal`, scoped to this path. Origin allowlist and rate limits are signing's.
+ * The browser is the HttpOnly cookie `amalit_secret_reveal`, scoped to this path. Origin allowlist and rate limits are signing's.
  */
 import { createHash, randomBytes } from 'node:crypto';
 import express, { type Express, type Request, type Response } from 'express';
@@ -23,9 +23,10 @@ import { openSecretRevealCeremony, revealForPasskeyPerson, SECRET_REVEAL_TTL_SEC
 import { SECRET_READ_CLIENT_NOT_FOUND } from '../lib/secrets/readClientReveal.js';
 import { ceremonyShell } from '../../auth/api/ceremonyShell.js';
 import { SIGNING_CEREMONY_PER_REQUEST_LIMIT, SIGNING_CEREMONY_RATE_LIMIT_PER_MINUTE } from '../../auth/api/ceremonyLimits.js';
+import { readRenamedCookie, setRenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
 
 const PATH = SECRET_REVEAL_PATH;
-const COOKIE = 'hadron_secret_reveal';
+const COOKIE = 'amalit_secret_reveal';
 
 const sha256Hex = (b: string) => createHash('sha256').update(b).digest('hex');
 const refuse = (res: Response) => res.status(403).type('application/json').set('Cache-Control', 'no-store').send('{"error":"forbidden"}');
@@ -35,11 +36,7 @@ const ceremonyIdOf = (v: unknown) => (typeof v === 'string' && /^[A-Za-z0-9_-]{2
 const b64 = (v: unknown, max = 4096): Buffer | null => (typeof v !== 'string' || v.length === 0 || v.length > max || !/^[A-Za-z0-9_-]+$/.test(v) ? null : Buffer.from(v, 'base64url'));
 
 function cookieValue(req: Request): string | null {
-  for (const part of (req.headers.cookie ?? '').split(';')) {
-    const [k, ...v] = part.trim().split('=');
-    if (k === COOKIE) return v.join('=') || null;
-  }
-  return null;
+  return readRenamedCookie(req, COOKIE);
 }
 const originAllowed = (req: Request) => typeof req.headers.origin === 'string' && signingCeremonyOrigins().includes(req.headers.origin);
 
@@ -121,7 +118,7 @@ export function mountSecretRevealRoutes(app: Express, env: NodeJS.ProcessEnv = p
       if (!originAllowed(req) || !clientId) return void refuse(res);
       const nonce = randomBytes(32).toString('base64url');
       const { ceremonyId, challenge } = await openSecretRevealCeremony(db, { clientId, browserNonceHash: sha256Hex(nonce) });
-      res.cookie(COOKIE, nonce, {
+      setRenamedCookie(res, COOKIE, nonce, {
         httpOnly: true, sameSite: 'strict', path: PATH, maxAge: SECRET_REVEAL_TTL_SECONDS * 1000,
         secure: req.secure || req.headers.origin?.startsWith('https://') === true,
       });

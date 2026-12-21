@@ -472,6 +472,15 @@ describe('editedByUser resolution (#619/#620)', () => {
     void mailUser;
   });
 
+  it('matches a login and an email address as written', async () => {
+    await db.user.create({ data: { email: 'annxlee@example.com', githubUsername: 'annxlee', handle: 'annxlee', roles: ['READER'] } });
+    for (const cand of ['email:ann_lee@example.com', 'email:ann%', 'email:annxlee@example.com\\', 'github:ann_lee', 'github:ann%', 'github:annxlee\\']) {
+      expect(await resolve({ editedByInfo: cand }), cand).toBeNull();
+    }
+    await db.user.create({ data: { email: 'ann_lee@example.com', handle: 'ann-lee', roles: ['READER'] } });
+    expect(await resolve({ editedByInfo: 'email:Ann_Lee@example.com' })).toMatchObject({ handle: 'ann-lee' });
+  });
+
   it("resolves a 'user:<id>' editedByInfo by PK", async () => {
     expect(await resolve({ editedByInfo: `user:${admin.id}` })).toEqual({
       handle: 'nv620-admin',

@@ -5,7 +5,7 @@
  *   (cor:aut:040:09). It decides who registers and which kind of passkey, and binds both to the REGISTER ceremony,
  *   set once (Rook's §10, #1631 6316353964):
  *   - a **first** passkey: the user comes only from the ONE confirmed, unspent, fresh sign-in on this browser's
- *     `hadron_ceremony_browser` cookie (two qualifying rows refuse); the user must hold no unrevoked passkey;
+ *     `amalit_ceremony_browser` cookie (two qualifying rows refuse); the user must hold no unrevoked passkey;
  *   - a **later** passkey: the user is the owner of the vouching passkey, whose assertion over this ceremony's
  *     challenge (type `webauthn.get`, user verification, this deployment's RP ID and origin, the enrollment RP ID)
  *     is decided under the owner's anchor; a voucher in its cooling-off window refuses (cor:aut:040:02 S4).

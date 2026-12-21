@@ -89,7 +89,7 @@ describe('#419 auth-route admission', () => {
       const user = await db.user.create({ data: { handle: 'auth-rate-cookie-419', roles: ['READER'] } });
       const token = await signJwt({ sub: user.id, roles: ['READER'] });
       await db.rateLimitPolicy.update({ where: { fieldClass: 'CREDENTIALS' }, data: { principalLimit: 1, ipLimit: 100 } });
-      const headers = { Cookie: `hadron_token=${token}`, Authorization: 'Bearer unrelated-invalid' };
+      const headers = { Cookie: `amalit_token=${token}`, Authorization: 'Bearer unrelated-invalid' };
       expect((await request('GET', '/oauth/authorize', { ...headers, 'X-Forwarded-For': '198.51.100.20' })).status).not.toBe(429);
       expect((await request('GET', '/oauth/authorize', { ...headers, 'X-Forwarded-For': '198.51.100.21' })).status).toBe(429);
       expect(await db.rateLimitBucket.count({ where: { dimension: 'principal' } })).toBe(1);

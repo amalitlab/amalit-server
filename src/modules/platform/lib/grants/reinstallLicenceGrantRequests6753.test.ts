@@ -10,6 +10,8 @@
  * Passing on main by design, they guard the fix's own conditions and are proven by mutants (see the PR):
  *   (2) edge and licence both older; (3) own-organization agent licensed during the uninstall; (4) licensed and revoked during it;
  *   (7) the import is the later of the two times.
+ * Added after the fix (#7520), so it passes on main: (8) the licence row is older than the uninstall and activated during it; it is the
+ * only case that fails when the licence start stops reading `activatedAt`.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
@@ -162,5 +164,18 @@ describe('#6753 reinstallApp writes the owed grant requests of an agent licensed
     const result = await reinstall();
     expect(await grantsOf(child.id)).toHaveLength(1);
     expect(result.grantRequests.written).toHaveLength(1);
+  });
+
+  it('(8) the licence row is older than the uninstall and activated during it: the activation is the start, so the request is written once', async () => {
+    const { parent, child } = await foreignParentAndChild();
+    await createDbAgentOrgGrant(db, orgId, child.id, { activatedAt: null });
+    await createDbAgentImport(db, parent.id, child.id);
+    await tick(); await uninstall(); await tick();
+    await db.agentOrgGrant.update({ where: { orgId_agentId: { orgId, agentId: child.id } }, data: { activatedAt: new Date() } });
+    const result = await reinstall();
+    expect(await grantsOf(child.id)).toHaveLength(1);
+    expect(result.grantRequests.written).toHaveLength(1);
+    expect(result.grantRequests.alreadyPending).toEqual([]);
+    expect(result.grantRequests.skipped).toEqual([]);
   });
 });

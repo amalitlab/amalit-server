@@ -97,7 +97,8 @@ import { loadOwnerDefaultMonthlyGrant } from '../modules/billing/lib/metering/pe
 import { nodeContentMaxBytes } from '../modules/core/lib/nodeContentLimit.js';
 import { complexityAdmissionPlugin } from './api/graphql/admissionComplexity.js';
 import { deploymentSchema, moduleEndpoints } from './api/graphql/schema/deploymentSchema.js';
-import { moduleManifests, modules } from './modules.js';
+import { INSTALLED_MODULE_NAMES, moduleManifests, modules } from './modules.js';
+import { recordInstalledModules } from '../modules/auth/lib/installedModules.js';
 import { moduleGraphqlPaths } from '../shared/lib/moduleManifest.js';
 import {
   formatGraphQLError,
@@ -143,10 +144,9 @@ import {
   encryptMemoryTargetRef,
   stageRequestMemoryKeys,
   MemoryUnlockError,
-  REQUEST_KEYS_HEADER,
 } from '../modules/core/lib/memoryUnlock.js';
 import { requestFirstEncryptionStorage, requestKeyStorage } from '../modules/core/lib/requestKeys.js';
-import { OPERATION_KEY_HEADER, requestOperationKeyStorage, stageRequestOperationKey } from '../shared/lib/requestOperationKey.js';
+import { requestOperationKeyStorage, stageRequestOperationKey } from '../shared/lib/requestOperationKey.js';
 import { emptyActor, requestActorStorage } from '../shared/lib/requestActor.js';
 import { getBusClient } from '../shared/lib/bus/index.js';
 import { startAppRunBusListener, startAppRunSweepLoop } from '../modules/platform/jobs/appRuns.js';
@@ -177,6 +177,7 @@ import {
 } from '../modules/platform/integrations/googleDrive/auth.js';
 import { mountMailboxConnectRoutes } from '../modules/platform/integrations/mailboxConnect.js';
 import { mapSessionOutcomeResult, recordSessionOutcome } from '../modules/platform/lib/sessionOutcome.js';
+import { readRenamedHeader, setRenamedCookie } from '../shared/lib/renamedRequestNames.js';
 
 /**
  * #557: named once, because the raw-body capture in the body parser and the
@@ -306,6 +307,10 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // The check only reads. Restores go through scripts/ops/restore-with-rebase, whose output passes.
   await assertEventKeysLocal(db);
 
+  // #6899 (decision D-2026-12-05-005): refuse when the database records a module this server lacks, before the first write
+  // of the start and before any route or job; otherwise record the modules that are new to this database.
+  await recordInstalledModules(db, INSTALLED_MODULE_NAMES);
+
   // Preserve trust-proxy boot validation before the first DB-writing readiness check (rate metadata seeding).
   // Both prerequisites still complete before this app can listen.
   await assertRateReadiness(db);
@@ -402,8 +407,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // Spec 025-oauth-for-mcp FR-016: mount cookie-parser globally so
   // downstream handlers can READ cookies via `req.cookies` (notably
   // Phase 2's /oauth/authorize consent screen, which checks for the
-  // server-domain `hadron_token` cookie). Cookie *writing* via
-  // `res.cookie(...)` is provided by Express itself and doesn't need
+  // server-domain `amalit_token` cookie). Cookie *writing* goes
+  // through `setRenamedCookie` (#4534) and doesn't need
   // this middleware; we mount it now so it's ready for Phase 2.
   // Replaces PR 137's hand-rolled `parseCookies` (R-3).
   app.use(cookieParser());
@@ -415,7 +420,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // Spec 025-oauth-for-mcp FR-007: the pending login state carries the OAuth
   // state-CSRF token plus an optional `returnTo` (Option-C). When
   // `returnTo` is set, the callback writes a server-domain
-  // `hadron_token` cookie and redirects to `returnTo` instead of
+  // `amalit_token` cookie and redirects to `returnTo` instead of
   // bouncing the JWT through the frontend.
   //
   // The state store is DB-backed (`src/modules/auth/auth/pendingLoginState.ts`,
@@ -516,7 +521,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     // session-fixation vector this change closes (an attacker mints a code for
     // their own account by hitting this backend URL directly, then lures a
     // victim to /auth/callback?code=… within the TTL). Option-C (`return_to`)
-    // is exempt — it sets the hadron_token cookie on this server's origin and
+    // is exempt — it sets the amalit_token cookie on this server's origin and
     // mints NO handoff code, so there is nothing to bind.
     if (!returnTo && !clientState) {
       res.status(400).json({
@@ -616,7 +621,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       // Spec 025 FR-007 Option-C: when `returnTo` is set in the
       // pending state, the caller wants to remain on the server
       // domain (e.g., Phase 2's /oauth/authorize consent screen).
-      // Set the JWT as an HttpOnly `hadron_token` cookie on the
+      // Set the JWT as an HttpOnly `amalit_token` cookie on the
       // server's own origin and redirect to the server-local path.
       // The predicate in /auth/github already validated returnTo.
       //
@@ -626,7 +631,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       // together; the cookie's HttpOnly bit prevents a stale token
       // from being read after expiry by JavaScript anyway.
       //
-      // **`path: '/'`** is a deliberately broad scope: hadron_token
+      // **`path: '/'`** is a deliberately broad scope: amalit_token
       // is the universal session cookie. /mcp does NOT consume
       // cookies (resolveAuthContext reads Authorization headers
       // only; see src/middleware/auth.ts), so this doesn't bypass
@@ -639,7 +644,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       if (pending.returnTo) {
         const { exp } = decodeJwt(jwt);
         const maxAge = exp ? exp * 1000 - Date.now() : 7 * 24 * 60 * 60 * 1000;
-        res.cookie(AUTH_COOKIE_NAME, jwt, {
+        setRenamedCookie(res, AUTH_COOKIE_NAME, jwt, {
           httpOnly: true,
           secure: process.env.NODE_ENV === 'production',
           sameSite: 'lax',
@@ -795,7 +800,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       if (pending.returnTo) {
         const { exp } = decodeJwt(jwt);
         const maxAge = exp ? exp * 1000 - Date.now() : 7 * 24 * 60 * 60 * 1000;
-        res.cookie(AUTH_COOKIE_NAME, jwt, {
+        setRenamedCookie(res, AUTH_COOKIE_NAME, jwt, {
           httpOnly: true,
           secure: process.env.NODE_ENV === 'production',
           sameSite: 'lax',
@@ -963,7 +968,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       if (pending.returnTo) {
         const { exp } = decodeJwt(jwt);
         const maxAge = exp ? exp * 1000 - Date.now() : 7 * 24 * 60 * 60 * 1000;
-        res.cookie(AUTH_COOKIE_NAME, jwt, {
+        setRenamedCookie(res, AUTH_COOKIE_NAME, jwt, {
           httpOnly: true,
           secure: process.env.NODE_ENV === 'production',
           sameSite: 'lax',
@@ -1107,7 +1112,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       // carries NO clientStateHash by design — the magic link opens out-of-band
       // (on iOS, the system browser OUTSIDE the app's auth session), so binding
       // to the requesting browser is impossible. The Option-C branch below
-      // mints no handoff code (it sets the hadron_token cookie on THIS origin
+      // mints no handoff code (it sets the amalit_token cookie on THIS origin
       // and redirects to the validated server-local return_to), so there is
       // nothing to bind — the same exemption the github/google/apple Option-C
       // legs document. An unbound token WITHOUT a return_to still fails closed
@@ -1133,7 +1138,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       // which dead-ended every user without a passkey. Nothing on a sign-in path begins a passkey step now: a valid magic
       // link signs the user in (hrn:node:hadronmemory.com:specs:cor:aut:030:01).
       // #804 Option-C: same contract as the github/google/apple callbacks —
-      // set the JWT as an HttpOnly `hadron_token` cookie on THIS server's
+      // set the JWT as an HttpOnly `amalit_token` cookie on THIS server's
       // origin and 302 to the validated server-local return_to (the original
       // /oauth/authorize URL), which then renders consent and completes the
       // standard code+PKCE dance. Cookie maxAge derived from the JWT exp so
@@ -1149,7 +1154,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
         });
         const { exp } = decodeJwt(jwt);
         const maxAge = exp ? exp * 1000 - Date.now() : 7 * 24 * 60 * 60 * 1000;
-        res.cookie(AUTH_COOKIE_NAME, jwt, {
+        setRenamedCookie(res, AUTH_COOKIE_NAME, jwt, {
           httpOnly: true,
           secure: process.env.NODE_ENV === 'production',
           sameSite: 'lax',
@@ -1448,7 +1453,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
             throw error;
           }
           noteCaller(callerKind(auth), auth.sessionId ? 'bound' : auth.sessionBindingRefused ? 'refused' : 'none');
-          stageRequestOperationKey(req.headers[OPERATION_KEY_HEADER], auth);
+          stageRequestOperationKey(readRenamedHeader(req, 'operation-key'), auth);
           // Stage caller-held unlock keys from the request header. Every
           // encrypt/decrypt call site consults sessionKeyCache.getByMemoryId,
           // which checks the request store first — this is the whole
@@ -1456,7 +1461,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
           // before any resolver.
           await stageRequestMemoryKeys(
             db,
-            req.headers[REQUEST_KEYS_HEADER],
+            readRenamedHeader(req, 'memory-keys'),
             (auth as { userId?: string | null }).userId,
             {
               impersonated: !!(auth as { impersonation?: unknown }).impersonation,
@@ -1506,7 +1511,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
    *
    * It was reachable with none, so possession of a session id was enough to
    * overwrite a session's `outcome`, `outcomeRef` and arbitrary `outcomeMeta`
-   * — and ids travel in the `x-hadron-session` header, in logs and in client
+   * — and ids travel in the `x-amalit-session` header, in logs and in client
    * state, which makes "knows the id" a weak boundary.
    *
    * ## This RESTORES the design rather than reversing it

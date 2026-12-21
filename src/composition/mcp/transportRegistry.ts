@@ -31,8 +31,9 @@ import { mcpLog } from './mcp-log.js';
 import { CAP_RETRY_AFTER_SECONDS, SWEEP_INTERVAL_MS, idleTtlMs, maxSessionsPerPrincipal, mcpPrincipalKey, releaseOnceOnResponseEnd } from './transportBounds.js';
 import { admitInFlight, batchCanNeverBeAdmitted, BATCH_TOO_LARGE_MESSAGE, noteInFlightRefusal, inFlightPrincipalKey, IN_FLIGHT_REFUSAL_MESSAGE, IN_FLIGHT_RETRY_AFTER_SECONDS, MCP_BATCH_TOO_LARGE_CODE, MCP_IN_FLIGHT_LIMIT_CODE, type InFlightBound, type InFlightSlot } from './sessionlessInFlight.js';
 import { sessionKeyCache } from '../../modules/core/lib/sessionKeyCache.js';
-import { CLIENT_KEY_HEADER, selectionClientKey, loadMcpSessionState, type RestoredMcpSelection } from '../../modules/platform/lib/mcpSessionState.js';
+import { selectionClientKey, loadMcpSessionState, type RestoredMcpSelection } from '../../modules/platform/lib/mcpSessionState.js';
 import type { McpServer } from '@modelcontextprotocol/server';
+import { readRenamedHeader } from '../../shared/lib/renamedRequestNames.js';
 
 /** The options `createMcpServerInstance` takes, named so the factory handed to this module can be typed without `server.ts`. */
 export type McpServerInstanceOptions = {
@@ -161,7 +162,7 @@ function evictMcpTransport(sessionId: string, active: ActiveMcpTransport, reason
  * flight on it (a POST is never cut, bounded by the caller's hard deadline), and only then is it unregistered and
  * closed (`transport.close()` ends every response on it). Connection-local state only, the same cleanup as
  * `evictMcpTransport`: the durable worker Session and its hold are never touched (cor:agt:020:03; clients re-attribute
- * through `X-Hadron-Session`). The synchronous part (ending the streams) runs before the first await.
+ * through `X-Amalit-Session`). The synchronous part (ending the streams) runs before the first await.
  */
 export async function closeMcpTransportsForShutdown(): Promise<number> {
   const entries = [...transports];
@@ -402,7 +403,7 @@ export const activeAppByMcpSession = new Map<
  * DAC (Holger, 2026-10-05; #1610 follow-on): the Amalit sessions
  * `hadron_start_session` bound on this MCP connection, oldest first. Later
  * requests on the connection write as the bound Worker / Agent, re-validated
- * every time through the same ownership check as the X-Hadron-Session header,
+ * every time through the same ownership check as the X-Amalit-Session header,
  * so a session that has since ended or changed hands stops attributing at
  * once. An explicit header, or a tool call's own `session` argument, wins. Per
  * transport, like the active App: a reconnect starts unbound until the client
@@ -515,7 +516,7 @@ function distinctActorCount(bindings: Array<{ actor: { workerId: string | null; 
 
 /**
  * Publish the connection's bound actor for this request (DAC). A request that
- * NAMES a session in X-Hadron-Session has spoken for itself even when that
+ * NAMES a session in X-Amalit-Session has spoken for itself even when that
  * header failed validation: it then writes as nobody, never as the
  * connection's worker (#1665 review).
  *
@@ -771,7 +772,7 @@ async function handleKnownMcpSession(
     // request's binding result, under the same credential/request lock through
     // dispatch. Keep initialization refusal and retained actor state intact.
     active.auth.requestSession = { sessionId: presented.sessionId, refused: presented.sessionBindingRefused === true };
-    await publishConnectionActor(sessionId, presented, req.headers['x-hadron-session'] !== undefined);
+    await publishConnectionActor(sessionId, presented, readRenamedHeader(req, 'session') !== undefined);
     await active.transport.handleRequest(req, res, req.body);
   } finally {
     releaseRequest();
@@ -858,7 +859,7 @@ async function prepareMcpPrincipal(
   // session construction — because that is the one moment a restore is useful:
   // the selections must be in place before the first tool call, not after one
   // has already been refused.
-  const clientKey = namedSelection ? null : selectionClientKey(req.headers[CLIENT_KEY_HEADER], auth);
+  const clientKey = namedSelection ? null : selectionClientKey(readRenamedHeader(req, 'client-id'), auth);
 
   // Restore this client's durable selections, re-authorized (see
   // loadMcpSessionState — a stored selection is a cache of a choice, never a
@@ -1068,7 +1069,7 @@ async function openOrRejectMcpSession(
 //
 // What a request gets instead of connection state:
 //   - its credential, resolved on every request (so a revoked credential or a changed role takes effect at once);
-//   - a named session (#5857, plan H1/H2): the `X-Hadron-Session` header, or the `session` argument of a tool call (an id,
+//   - a named session (#5857, plan H1/H2): the `X-Amalit-Session` header, or the `session` argument of a tool call (an id,
 //     or the handle the server minted when the session opened), supplies the call's App, memory, organization and scope
 //     from that session's record, re-authorized as the caller is now (src/lib/mcpNamedSession.ts); on a pure App key it
 //     narrows reach exactly as it does on the sessionful path. A name that is not one of the caller's open sessions answers
@@ -1114,7 +1115,7 @@ function jsonRpcMessages(body: unknown): Array<{ method?: unknown; id?: unknown 
   return items.filter((m): m is { method?: unknown; id?: unknown } => typeof m === 'object' && m !== null);
 }
 
-const MCP_SESSION_HEADER_NAME = 'X-Hadron-Session';
+const MCP_SESSION_HEADER_NAME = 'X-Amalit-Session';
 
 /** What `handleMcpSessionlessRequest` settled about the principal, handed to the per-request factory. */
 interface SessionlessPrincipal {
@@ -1266,7 +1267,7 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response, slot: 
     // record; on a pure App key the session narrows reach exactly as it does on the sessionful path (cor:aut:020:02,
     // cor:agt:020:03, cor:acl:010:04). A request that names two different sessions is refused HERE, before the principal's
     // stored selections are read or anything is bound, because one request carries one resolved selection.
-    const named = await namedSessionOfRequest(db, auth, req.headers['x-hadron-session'], req.body);
+    const named = await namedSessionOfRequest(db, auth, readRenamedHeader(req, 'session'), req.body);
     if (named.conflict) {
       res.status(400).json({
         jsonrpc: '2.0',

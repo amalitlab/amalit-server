@@ -7,7 +7,7 @@
  *    an operation that mixes an allowed field with any other is refused whole. Named in the issue: `createUserApiKey`
  *    (a leaked key could mint its own successor), `createOrganization`, `acceptInvitation`.
  *  - `/graphql/schema`, `POST /sessions/:id/outcome`, `GET /auth/me` (a JWT, judged on the stored row).
- *  - OAuth consent (`/oauth/authorize` GET and POST, signed in by the `hadron_token` cookie): `access_denied`, no code.
+ *  - OAuth consent (`/oauth/authorize` GET and POST, signed in by the `amalit_token` cookie): `access_denied`, no code.
  *  - `/mcp`: a new connection (sessionful and sessionless) and every request on a connection already open when the
  *    user became BILLING-only.
  *
@@ -218,7 +218,7 @@ describe('#5097 the JWT and cookie routes', () => {
   const clientId = `dcr_${'c'.repeat(32)}`;
   const params = (): ConsentParams => ({ base, clientId, redirect: REDIRECT, resource: RESOURCE, state: 's5097' });
   const authorizeUrl = () => authorizeUrlOf(params());
-  const cookieOf = async (userId: string) => `hadron_token=${await signJwt({ sub: userId, roles: [] })}`;
+  const cookieOf = async (userId: string) => `amalit_token=${await signJwt({ sub: userId, roles: [] })}`;
   const denied = (r: Response) => {
     expect(r.status).toBe(302);
     const u = new URL(r.headers.get('location')!);
@@ -384,7 +384,7 @@ describe('#5097 every user credential path fills roles from the stored row', () 
     const clientId = `dcr_${'d'.repeat(32)}`;
     const resource = `${base}/mcp`;
     await db.oAuthClient.create({ data: { clientId, clientName: 'B5097 Token Client', redirectUris: [REDIRECT] } });
-    const cookie = `hadron_token=${await signJwt({ sub: readerUser, roles: [] })}`;
+    const cookie = `amalit_token=${await signJwt({ sub: readerUser, roles: [] })}`;
     // #5540 item 2: `account` beside `mcp`, so the token reaches /graphql at all. An `mcp`-only token is refused there by
     // the OAuth scope check before billingOnlyPlugin runs, which would leave the plugin unpinned.
     const scope = 'mcp account';

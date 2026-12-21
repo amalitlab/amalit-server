@@ -70,7 +70,7 @@
  * - A migration PR's preflight receipt (`judgePreflight`, shared with the #5906 push guard; Xenophon's ruling on #5903,
  *   runbook `hrn:node:hadronmemory.com:dev:ops:alpha:prod-preflight-receipts` §5 and §6): a comment on this PR by a
  *   repository member (author association OWNER, MEMBER or COLLABORATOR) whose first line is
- *   exactly `PROD PREFLIGHT RECEIPT — PASS`, with a line `PR: <repo name>#<n> at <full SHA>`, a line `Main: <full SHA of main when it ran>` and one `<dir> sha256 <hash>` per
+ *   exactly `PROD PREFLIGHT RECEIPT — PASS`, with a line `PR: <repo name>#<n> at <full SHA>` (either repository name, #4534), a line `Main: <full SHA of main when it ran>` and one `<dir> sha256 <hash>` per
  *   migration. It is bound to the migrations, not the head: it holds at a later head while every listed hash equals
  *   the sha256 of that `migration.sql` at the PR head (`gh api repos/<repo>/contents/<path>?ref=<head>`, base64), and
  *   it lists every migration the PR adds or changes. HELD when: no such receipt (a FAIL one, one for another PR, or a
@@ -113,7 +113,7 @@ import { hostname } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { DEFAULT_REPO, pullRequestUrls } from './merge-train-repo.mjs';
+import { DEFAULT_REPO, isRepositoryUnderSameOwner, pullRequestUrls, repositoryNames } from './merge-train-repo.mjs';
 
 export { DEFAULT_REPO };
 
@@ -212,6 +212,9 @@ export function parseReceipt(body) {
   return { repoName: pr[1], number: Number(pr[2]), sha: pr[3], main, hashes };
 }
 
+/** True when a parsed receipt is for PR `number` of `repo`, under any name the repository has had (#4534). */
+const receiptIsFor = (r, repo, number) => r !== null && repositoryNames(repo).includes(r.repoName) && r.number === number;
+
 /**
  * The preflight verdict for a migration PR (runbook §6, Xenophon's ruling on #5903); the #5906 push guard calls it too.
  * `p` is `{ repo, number, migrations: Map<dir, sha256 at the PR head>, unverifiable: [path], comments: [{id, url, assoc,
@@ -232,11 +235,10 @@ export function judgePreflight(p) {
   for (const path of p.unverifiable) held(HELD.MIGRATION_UNVERIFIABLE, `${path} changes under prisma/migrations/ with no migration.sql at the head to hash: the operator decides`);
   if (p.migrations.size === 0) return { migration, receipt: null, reasons };
 
-  const name = p.repo.split('/')[1];
   const receipts = p.comments
     .filter((c) => TRUSTED_ASSOCIATIONS.has(c.assoc))
     .map((c) => ({ c, r: parseReceipt(c.body) }))
-    .filter(({ r }) => r && r.repoName === name && r.number === p.number)
+    .filter(({ r }) => receiptIsFor(r, p.repo, p.number))
     .sort((a, b) => b.c.id - a.c.id);
   if (receipts.length === 0) {
     held(HELD.PREFLIGHT_NO_RECEIPT, 'a migration PR with no member PASS preflight receipt for this PR');
@@ -691,7 +693,8 @@ class DataError extends Error {}
  * batch to, `origin`, while GitHub is read through `--repo` / `batch.repo`; nothing else links the two (#6041). So every
  * fetch URL and every push URL (`remote.origin.pushurl` can differ, and several are all pushed to) must be a github.com
  * URL for the repository: https (userinfo allowed, never printed), scp-style ssh or `ssh://git@`, owner and name compared
- * without case. A local path, `file://` mirror, other host, fork or anything unparsable is refused: a mirror origin is not
+ * without case. The repository's other name under the same owner counts too (#4534: GitHub redirects a renamed
+ * repository); a former owner's name does not, because anyone can register it. A local path, `file://` mirror, other host, fork or anything unparsable is refused: a mirror origin is not
  * a supported configuration. `get-url` already applies `insteadOf` rewrites, so what is judged is what git will use.
  */
 const GITHUB_URL_FORMS = [
@@ -708,10 +711,14 @@ export function githubRepoOfUrl(url) {
   return null;
 }
 /**
- * What an error message may show of a refused URL. Never the text itself unless it is one of two shapes that cannot carry
- * a credential: a supported github.com URL (shown as its normalized `github.com/<owner>/<name>`, so userinfo, query and
- * port are gone), or a plain local path or `scheme://host/path` with no `@`, `:` after the scheme, `?` or `#`. Anything
- * else, however it looks, is withheld: an unparsable URL can hold a secret anywhere (`https://user:token`).
+ * What an error message may show of a refused URL. The URL's own text is shown in one of two shapes only:
+ * - a supported github.com URL, as its normalized `github.com/<owner>/<name>`, so userinfo, query and port are gone;
+ * - a plain local path, or `scheme://host`, optionally followed by `/path`: letters, digits, `.`, `-` in the host,
+ *   `\w . / -` in the path, and no `@`, no `?`, no `#`, and no `:` after the scheme (so a `host:port` or a `user:token`
+ *   pair is not plain).
+ * The plain shape keeps the URL as written, so it can still carry a secret in a path segment or a host label
+ * (`https://host/<token>/x.git`): it excludes the usual credential carriers (userinfo, query, fragment), not every
+ * secret. Anything else, however it looks, is withheld: an unparsable URL can hold a secret anywhere (`https://user:token`).
  */
 function describeUrl(url) {
   const repo = githubRepoOfUrl(url);
@@ -731,7 +738,7 @@ export function assertOriginIsRepo(run, dir, repo) {
     const urls = r.code === 0 ? r.stdout.split('\n').map((u) => u.replace(/\r$/, '')).filter((u) => u !== '') : [];
     if (urls.length === 0) throw new DataError(`origin ${label} URL could not be read (git remote get-url exited ${r.code}); origin does not name ${repo}`);
     for (const url of urls) {
-      if (githubRepoOfUrl(url) !== repo.toLowerCase()) {
+      if (!isRepositoryUnderSameOwner(githubRepoOfUrl(url), repo)) {
         throw new DataError(`origin ${label} URL ${describeUrl(url)} does not name ${repo}; refusing before any fetch or push (origin must be the batch repository; ${ACCEPTED_FORMS})`);
       }
     }
@@ -898,11 +905,10 @@ function collectMigrations(run, repo, facts, entries, step) {
   facts.receiptTrees = new Map();
   facts.notOnMain = new Map();
   facts.mainDates = new Map();
-  const name = repo.split('/')[1];
   for (const c of facts.comments ?? []) {
     if (!TRUSTED_ASSOCIATIONS.has(c.assoc)) continue;
     const r = parseReceipt(c.body);
-    if (!r || r.repoName !== name || r.number !== facts.number || !r.main) continue;
+    if (!receiptIsFor(r, repo, facts.number) || !r.main) continue;
     if (facts.receiptTrees.has(r.main) || facts.notOnMain.has(r.main)) continue;
     try {
       // behind or identical: the merge base IS the `Main:` commit, so its committer date comes with the same read
@@ -1335,7 +1341,8 @@ export const HELP = [
   'record holds a lock in /run/lock for the repo and batch head for its whole run: a second record of the same batch on',
   'this host refuses while one runs. The lock covers ONE host; run record on the train host only.',
   '',
-  'build and push refuse unless every origin fetch and push URL names the batch repository on github.com.',
+  'build and push refuse unless every origin fetch and push URL names the batch repository on github.com, by its current',
+  'name or its other name under the same owner (hadron-server, amalit-server).',
   'Operator preconditions: the local checkout/test receipts are operator-controlled.',
   'Invoke the canonical script path. --verify-only checks an already-published batch and reconstructs its receipt without pushing.',
   '',

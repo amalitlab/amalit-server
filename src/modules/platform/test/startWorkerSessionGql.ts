@@ -1,8 +1,8 @@
 /**
  * #3082 — a worker session for a test, started the way the CLI starts one: through the GraphQL `startSession` resolver.
- * MCP no longer binds a worker (`hadron_start_session` refuses `workerRef`, MCP_WORKER_BINDING_UNSUPPORTED), so a suite
- * that needs a worker-attributed MCP connection starts the session here and then PRESENTS it, by the `session`
- * argument or the `X-Hadron-Session` header (#1081). Never add a path that binds through the MCP server instead.
+ * A suite that needs a worker-attributed MCP connection starts the session here and then PRESENTS it, by the `session`
+ * argument or the `X-Amalit-Session` header (#1081). `hadron_start_session` binds a worker too (#7430), through this same
+ * resolver plus the MCP bind gate; that door has its own suite (server.startSessionAgent7430.test.ts).
  */
 import { db } from '../../../shared/integrations/db/client.js';
 import { generateId } from '../../../shared/lib/id.js';
@@ -26,7 +26,7 @@ export interface StartWorkerSessionOptions {
 export async function startWorkerSessionGql(opts: StartWorkerSessionOptions): Promise<string> {
   const ctx = opts.ctx ?? ({ db, userId: opts.userId, appId: opts.appId, roles: ['READER'] } as Context);
   const { workerRef, force, plan, tool } = opts;
-  const out = await (sessionMutations as any).startSession(
+  const out = await sessionMutations.startSession(
     {},
     { input: { id: generateId(), tool: tool ?? 'vitest', workerRef, ...(force ? { force } : {}), ...(plan ? { plan } : {}) } },
     ctx,

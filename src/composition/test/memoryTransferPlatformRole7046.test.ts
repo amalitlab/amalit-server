@@ -164,3 +164,136 @@ describe('the check is asked again inside the transaction, and a strict owner ke
     expect(r).toMatchObject({ applied: true });
   });
 });
+
+// hadron-internal#156: more pins on the same door.
+describe('a person-owned group memory as the source (hadron-internal#156)', () => {
+  const run = (input: Record<string, unknown>) => resolvers.Mutation.transferMemoryOwnership(null, { ...input } as never, as(pat.id, ['ADMIN']));
+  let g: { id: string };
+  beforeEach(async () => {
+    await db.user.update({ where: { id: pat.id }, data: { roles: ['ADMIN'] } });
+    g = await mk({ urn: 'lee7046:grp', ownerUserId: lee.id, class: 'group', visibility: 'GROUP' });
+  });
+
+  for (const [name, input] of [
+    ['an organization the caller does not belong to, no targetClass', () => ({ orgRef: gamma.id })],
+    ['an organization the caller does not belong to, as a group', () => ({ orgRef: gamma.id, targetClass: 'group' })],
+    ['an organization the caller belongs to, as knowledge', () => ({ orgRef: beta.id, targetClass: 'knowledge' })],
+    ['the caller, as personal', () => ({ userRef: pat.id, targetClass: 'personal' })],
+  ] as const) {
+    for (const dryRun of [false, true]) {
+      it(`to ${name}, dryRun=${dryRun}: refused, nothing written`, async () => {
+        const before = await snapshot(g.id);
+        await expect(run({ memoryRef: g.id, dryRun, ...input() })).rejects.toMatchObject(REFUSED);
+        expect(await snapshot(g.id)).toEqual(before);
+      });
+    }
+  }
+
+  it('to an organization the caller does not belong to, as knowledge: still allowed', async () => {
+    const r = await run({ memoryRef: g.id, orgRef: gamma.id, targetClass: 'knowledge' });
+    expect(r).toMatchObject({ applied: true });
+    expect(await db.memory.findUniqueOrThrow({ where: { id: g.id } })).toMatchObject({ organizationId: gamma.id, class: 'knowledge' });
+  });
+
+  it("its own owner, who is a platform admin, may move it as a group to an organization they belong to", async () => {
+    await db.user.update({ where: { id: lee.id }, data: { roles: ['ADMIN'] } });
+    await db.orgMember.create({ data: { organizationId: gamma.id, userId: lee.id, role: 'CONTRIBUTOR' } });
+    const r = await resolvers.Mutation.transferMemoryOwnership(null, { memoryRef: g.id, orgRef: gamma.id, targetClass: 'group' } as never, as(lee.id, ['ADMIN']));
+    expect(r).toMatchObject({ applied: true });
+  });
+});
+
+describe('a platform admin who is also the owner, to every destination (hadron-internal#156)', () => {
+  const asPat = () => as(pat.id, ['ADMIN']);
+  const move = (memoryRef: string, input: Record<string, unknown>) =>
+    resolvers.Mutation.transferMemoryOwnership(null, { memoryRef, ...input } as never, asPat());
+  beforeEach(async () => { await db.user.update({ where: { id: pat.id }, data: { roles: ['ADMIN'] } }); });
+
+  const sources = [
+    ['the person-owned memory', () => mk({ urn: `pat7046:own${generateId().slice(-6)}`, ownerUserId: pat.id })],
+    ['the owning organization ADMIN', async () => {
+      await db.orgMember.upsert({
+        where: { organizationId_userId: { organizationId: acme.id, userId: pat.id } },
+        create: { organizationId: acme.id, userId: pat.id, role: 'ADMIN' }, update: { role: 'ADMIN', deletedAt: null },
+      });
+      return mk({ urn: `acme7046:adm${generateId().slice(-6)}`, organizationId: acme.id });
+    }],
+  ] as const;
+  const destinations = [
+    ['themselves as personal', () => ({ userRef: pat.id, targetClass: 'personal' })],
+    ['themselves as private', () => ({ userRef: pat.id, targetClass: 'private' })],
+    ['an organization they belong to, as knowledge', () => ({ orgRef: beta.id, targetClass: 'knowledge' })],
+    ['an organization they belong to, as a group', () => ({ orgRef: beta.id, targetClass: 'group' })],
+    ['an organization they do not belong to, as a group', () => ({ orgRef: gamma.id, targetClass: 'group' })],
+  ] as const;
+
+  for (const [who, make] of sources) {
+    for (const [where, input] of destinations) {
+      // A person's own memory moved to themselves is a same-owner move, a different refusal.
+      if (who === 'the person-owned memory' && where.startsWith('themselves')) continue;
+      for (const dryRun of [false, true]) {
+        it(`${who}: to ${where}, dryRun=${dryRun}`, async () => {
+          const m = await make();
+          const r = await move(m.id, { dryRun, ...input() });
+          expect(r).toMatchObject({ applied: !dryRun });
+          if (!dryRun) expect(await db.memory.findUniqueOrThrow({ where: { id: m.id } })).not.toMatchObject({ urn: m.urn });
+        });
+      }
+    }
+  }
+});
+
+describe('ownership changes after the first read, before the lock (hadron-internal#156)', () => {
+  // The apply reads the memory, authorizes and resolves the destination, and only then locks the row and reads it again. The
+  // first call into the organization lookup is the point after the first read; the change is made there, once.
+  async function changeAfterFirstRead(change: () => Promise<unknown>, act: () => Promise<unknown>) {
+    const real = db.organization.findUniqueOrThrow.bind(db.organization);
+    let changed = false;
+    const spy = vi.spyOn(db.organization, 'findUniqueOrThrow').mockImplementation((async (args: unknown) => {
+      const found = await real(args as never);
+      if (!changed) { changed = true; await change(); }
+      return found;
+    }) as never);
+    try {
+      await act();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(changed).toBe(true);
+  }
+  const asPat = () => as(pat.id, ['ADMIN']);
+  beforeEach(async () => { await db.user.update({ where: { id: pat.id }, data: { roles: ['ADMIN'] } }); });
+
+  it('the owning organization changed: the apply is refused as stale and writes nothing', async () => {
+    let after: Awaited<ReturnType<typeof snapshot>> | undefined;
+    await changeAfterFirstRead(
+      async () => { await db.memory.update({ where: { id: k.id }, data: { organizationId: beta.id, urn: 'beta7046:k' } }); after = await snapshot(k.id); },
+      async () => {
+        await expect(resolvers.Mutation.transferMemoryOwnership(null, { memoryRef: k.id, orgRef: gamma.id, targetClass: 'knowledge' } as never, asPat()))
+          .rejects.toMatchObject({ extensions: { code: 'STALE_TRANSFER_PREVIEW' } });
+      },
+    );
+    expect(await snapshot(k.id)).toEqual(after);
+    expect(await db.memoryMember.count({ where: { memoryId: k.id } })).toBe(0);
+  });
+
+  it('the owning person changed: the apply is refused as stale and writes nothing', async () => {
+    let after: Awaited<ReturnType<typeof snapshot>> | undefined;
+    await changeAfterFirstRead(
+      async () => { await db.memory.update({ where: { id: l.id }, data: { ownerUserId: ana.id } }); after = await snapshot(l.id); },
+      async () => {
+        await expect(resolvers.Mutation.transferMemoryOwnership(null, { memoryRef: l.id, orgRef: gamma.id, targetClass: 'knowledge' } as never, asPat()))
+          .rejects.toMatchObject({ extensions: { code: 'STALE_TRANSFER_PREVIEW' } });
+      },
+    );
+    expect(await snapshot(l.id)).toEqual(after);
+  });
+
+  it('a dryRun after the change shows the new owner, and the move then applies', async () => {
+    await db.memory.update({ where: { id: l.id }, data: { ownerUserId: ana.id } });
+    const preview = await resolvers.Mutation.transferMemoryOwnership(null, { memoryRef: l.id, orgRef: gamma.id, targetClass: 'knowledge', dryRun: true } as never, asPat());
+    expect(preview).toMatchObject({ applied: false, canApply: true });
+    const r = await resolvers.Mutation.transferMemoryOwnership(null, { memoryRef: l.id, orgRef: gamma.id, targetClass: 'knowledge' } as never, asPat());
+    expect(r).toMatchObject({ applied: true });
+  });
+});

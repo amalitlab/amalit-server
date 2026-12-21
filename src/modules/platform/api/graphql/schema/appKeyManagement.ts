@@ -40,7 +40,7 @@ export async function isAppKeyManager(ctx: Context, app: KeyApp, act: AppManager
  * decision `App.keys` makes (hrn:node:hadronmemory.com:specs:cor:dmo:050:05; hrn:node:hadronmemory.com:specs:cor:dmo:050:12
  * S6). One predicate for `App.keys` and `resolveUrn`'s `appkey` arm, so a key's URN never resolves for a caller the key
  * list refuses. It opens with the entry check `appKeysPage` makes (`requireInstructedAct`): a refused principal (no
- * user, an impersonation, a run principal, an ambiguous actor, a refused `X-Hadron-Session` binding) or an App key id
+ * user, an impersonation, a run principal, an ambiguous actor, a refused `X-Amalit-Session` binding) or an App key id
  * is refused before anything else (PR #5652 SEC10 P3-1), except a plain user-backed run, which `appKeysPage` keeps
  * (`requireInstructedActKeepingRuns`, Xanthos ruling #71252) and which is then judged by `managesApp` as before (PR
  * #5652 SEC10 delta P2-1). #5695: it also refuses, as `requireInstructedAct` does, an actor that carries an agent and

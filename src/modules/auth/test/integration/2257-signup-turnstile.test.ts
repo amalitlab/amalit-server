@@ -225,7 +225,7 @@ describe('#2257 flag ON — POST /oauth/authorize/email', () => {
     const res = await realFetch(`${baseUrl}/oauth/authorize?${q}`, { redirect: 'manual' });
     const html = await res.text();
     const csrf = html.match(/name="_csrf"\s+value="([^"]+)"/)![1];
-    const cookie = res.headers.get('set-cookie')!.match(/_hadron_csrf=([^;]+)/)![1];
+    const cookie = res.headers.get('set-cookie')!.match(/_amalit_csrf=([^;]+)/)![1];
     const returnTo = html.match(/name="return_to"\s+value="([^"]+)"/)![1].replace(/&amp;/g, '&');
     return { csrf, cookie, returnTo };
   }
@@ -237,7 +237,7 @@ describe('#2257 flag ON — POST /oauth/authorize/email', () => {
       redirect: 'manual',
       headers: {
         'content-type': 'application/x-www-form-urlencoded',
-        cookie: `_hadron_csrf=${cookie}`,
+        cookie: `_amalit_csrf=${cookie}`,
         'x-forwarded-for': uniqueIp(),
       },
       body: new URLSearchParams({

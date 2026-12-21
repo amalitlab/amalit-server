@@ -289,6 +289,50 @@ describe('#7322 sessionsPage and usageEventsPage: the flat list\'s set, and noth
   });
 });
 
+// #7493 (test gaps found on #7485): the default order's id tiebreak, and a bad sort refused before any read. The default
+// fixtures above have ids that rise with their timestamps and no equal timestamps, so `[{ startedAt: 'desc' }]` or
+// `[{ id: 'desc' }]` alone passes every case there; these rows have equal timestamps and an id out of time order.
+describe('#7493 sessionsPage and usageEventsPage: the default order and the refusal order', () => {
+  // Four ids in ascending order. lo, mid and hi share the newest timestamp; `old` has the greatest id but is older, so an
+  // order by `id desc` alone puts it first, and the default must not.
+  const [lo, mid, hi, old] = ['1', '2', '3', '4'].map((d) => `7493${'0'.repeat(27)}${d}`);
+  const NEWEST = new Date('2026-04-01T00:00:00Z');
+  const OLDER = new Date('2026-03-31T00:00:00Z');
+
+  it('sessionsPage: the default is startedAt desc, then id desc', async () => {
+    // Inserted lo, hi, mid, old: neither id ascending nor id descending, so a missing tiebreak does not pass by luck.
+    for (const [id, startedAt] of [[lo, NEWEST], [hi, NEWEST], [mid, NEWEST], [old, OLDER]] as const) {
+      await db.session.create({ data: { id, type: 'DEVELOPER', userId: (held as any).sUser, startedAt } });
+    }
+    const page = await Q.sessionsPage({}, { limit: 4 }, ctxOf((held as any).sUser));
+    expect(page.items.map((s: { id: string }) => s.id)).toEqual([hi, mid, lo, old]);
+    // the same rows through an explicit startedAt desc: the id comes last, ascending
+    const sorted = await Q.sessionsPage({}, { limit: 4, sort: [{ field: 'startedAt', direction: 'desc' }] }, ctxOf((held as any).sUser));
+    expect(sorted.items.map((s: { id: string }) => s.id)).toEqual([lo, mid, hi, old]);
+  });
+
+  it('usageEventsPage: the default is createdAt desc, then id desc', async () => {
+    for (const [id, createdAt] of [[lo, NEWEST], [hi, NEWEST], [mid, NEWEST], [old, OLDER]] as const) {
+      await db.usageEvent.create({ data: { id, type: 'read', userId: (held as any).uUser, createdAt } as any });
+    }
+    const page = await Q.usageEventsPage({}, { limit: 4 }, ctxOf((held as any).uUser));
+    expect(page.items.map((e: { id: string }) => e.id)).toEqual([hi, mid, lo, old]);
+    const sorted = await Q.usageEventsPage({}, { limit: 4, sort: [{ field: 'createdAt', direction: 'desc' }] }, ctxOf((held as any).uUser));
+    expect(sorted.items.map((e: { id: string }) => e.id)).toEqual([lo, mid, hi, old]);
+  });
+
+  it('sessionsPage refuses a bad sort before anything is read, even where a blank workerRef would read nothing', async () => {
+    const who = ctxOf((held as any).sUser);
+    // A blank workerRef narrows to the empty page without an error (the read gate), so only the sort check can refuse here.
+    const blank = await Q.sessionsPage({}, { workerRef: '   ' }, who);
+    expect({ items: blank.items.length, total: blank.total }).toEqual({ items: 0, total: 0 });
+    await expect(Q.sessionsPage({}, { workerRef: '   ', sort: [{ field: 'type' }, { field: 'type', direction: 'desc' }] }, who))
+      .rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
+    await expect(Q.sessionsPage({}, { workerRef: '   ', sort: [{ field: 'userId' }] }, who))
+      .rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
+  });
+});
+
 describe('#603 agentTasksPage cursors and sort', () => {
   const page = (args: Record<string, unknown>) => Q.agentTasksPage({}, { appRef: (held as any).appId, ...args }, ctxOf((held as any).userId));
   it('a cursor used with a sort is refused; a sorted page makes none; an unsorted page still does', async () => {

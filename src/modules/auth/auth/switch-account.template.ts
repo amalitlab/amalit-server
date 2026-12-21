@@ -1,7 +1,7 @@
 /**
  * hadron-server#6772 — the pages of the consent screen's "Switch account" control.
  *
- * - `SWITCH_CHOICE_TEMPLATE`: the answer to `POST /oauth/authorize/switch`, after the browser's `hadron_token` is
+ * - `SWITCH_CHOICE_TEMPLATE`: the answer to `POST /oauth/authorize/switch`, after the browser's `amalit_token` is
  *   cleared. It offers every configured provider and email, even when the request named a provider or is for `/mcp`,
  *   so the person can choose another account (a straight bounce to GitHub would come back as the same account,
  *   hadron-portal#1218). `{{choiceLinks}}` is a pre-rendered fragment of `<a class="button">` links whose hrefs the

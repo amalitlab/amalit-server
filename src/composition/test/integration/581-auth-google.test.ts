@@ -97,12 +97,12 @@ describe('/auth/google GET', () => {
     expect(res.status).toBe(400);
   });
 
-  it('does NOT set the hadron_token cookie on the GET response', async () => {
+  it('does NOT set the amalit_token cookie on the GET response', async () => {
     const res = await getAuthGoogle('?return_to=' + encodeURIComponent('/oauth/authorize'));
     expect(res.status).toBe(302);
     const setCookie = res.headers.get('set-cookie');
     if (setCookie) {
-      expect(setCookie).not.toMatch(/\bhadron_token\b/);
+      expect(setCookie).not.toMatch(/\b(amalit|hadron)_token\b/);
     }
   });
 

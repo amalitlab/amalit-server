@@ -4,7 +4,7 @@ import MarkdownIt from 'markdown-it';
 import { marked } from 'marked';
 import { parseHTML } from 'linkedom';
 import { describe, expect, it } from 'vitest';
-import { htmlBlockBeforeFence, neutraliseBodyEnd } from './unterminatedHtml.js';
+import { htmlBlockBeforeFence, neutraliseBodyEnd, topFenceOpenPastItems } from './unterminatedHtml.js';
 
 const parser = new commonmark.Parser();
 const html = new commonmark.HtmlRenderer();
@@ -87,11 +87,24 @@ describe('#6940 shapes next to the #6585 shape', () => {
     ['a quote line in the block', '</x>\n> x\n\n  ~~~', all, 0, [], '</x>\n> x\n\n  ~~~\n~~~'],
     ['a closed fence with an info string before the block (#7376)', '```js\ncode\n```\n</x>\n- a\n\n  ~~~', all, 7, [], '```js\ncode\n```\n</x>\n- a\n\n  ~~~\n~~~x\n~~~'],
     ['the same before a textarea block (#7376)', '```js\ncode\n```\n</textarea>\n- a\n\n  ~~~', textarea, 7, [], '```js\ncode\n```\n</textarea>\n- a\n\n  ~~~\n~~~x\n~~~'],
-    ['an info-string fence closed by a three-space indented closer: not paired, so not the shape; KNOWN LIMIT (#7453)', '```js\ncode\n   ```\n</x>\n- a\n\n  ~~~', all, 0, all, null],
+    ['an info-string fence closed by a three-space indented closer (#7583)', '```js\ncode\n   ```\n</x>\n- a\n\n  ~~~', all, 7, [], '```js\ncode\n   ```\n</x>\n- a\n\n  ~~~\n~~~x\n~~~'],
     ['an indented closer closes the info-string fence and a later bare run opens a second one: the shape is not taken, as the closer is not mispaired (#7376, blind F1)', '```js\ncode\n ```\ntext\n```\n</x>\n- a\n\n  ~~~', all, 0, [], '```js\ncode\n ```\ntext\n```\n</x>\n- a\n\n  ~~~\n```'],
     ['where main already closes the fence and keeps the anchor, main\'s closer stands: an empty line in the fence, an ordered marker (#7376, QA)', '```js\n\n```\n</textarea>\n1. b\n\n  ```', all, 7, [], '```js\n\n```\n</textarea>\n1. b\n\n  ```\n```'],
     ['the same with code in the fence (#7376, QA)', '```js\ncode\n```\n</textarea>\n1. b\n\n  ```', all, 7, [], '```js\ncode\n```\n</textarea>\n1. b\n\n  ```\n```'],
-    ['a bare fence closed by a three-space indented closer: as on main, not paired; KNOWN LIMIT (#7453)', '```\ncode\n   ```\n</x>\n- a\n\n  ~~~', all, 0, all, null],
+    ['a bare fence closed by a three-space indented closer (#7583)', '```\ncode\n   ```\n</x>\n- a\n\n  ~~~', all, 7, [], '```\ncode\n   ```\n</x>\n- a\n\n  ~~~\n~~~x\n~~~'],
+    ['a closer indented one space (#7583)', '```\ncode\n ```\n</x>\n- a\n\n  ~~~', all, 7, [], '```\ncode\n ```\n</x>\n- a\n\n  ~~~\n~~~x\n~~~'],
+    ['an indented closer longer than its opener (#7583)', '```\ncode\n   `````\n</x>\n- a\n\n  ~~~', all, 7, [], '```\ncode\n   `````\n</x>\n- a\n\n  ~~~\n~~~~~x\n~~~~~'],
+    ['an indented closer with spaces after it (#7583)', '```\ncode\n  ```  \n</x>\n- a\n\n  ~~~', all, 7, [], '```\ncode\n  ```  \n</x>\n- a\n\n  ~~~\n~~~x\n~~~'],
+    ['an indented closer of a tilde fence (#7583)', '~~~js\ncode\n  ~~~\n</x>\n- a\n\n  ~~~', all, 7, [], '~~~js\ncode\n  ~~~\n</x>\n- a\n\n  ~~~\n~~~x\n~~~'],
+    ['an indented closer before a textarea block (#7583)', '```\ncode\n   ```\n</textarea>\n- a\n\n  ~~~', textarea, 7, [], '```\ncode\n   ```\n</textarea>\n- a\n\n  ~~~\n~~~x\n~~~'],
+    ['two fences, each with an indented closer (#7583)', '```\ncode\n   ```\n# h\n```js\nx\n ```\n</x>\n- a\n\n  ~~~', all, 7, [], '```\ncode\n   ```\n# h\n```js\nx\n ```\n</x>\n- a\n\n  ~~~\n~~~x\n~~~'],
+    ['CRLF line ends, an indented closer (#7583)', '```\r\ncode\r\n   ```\r\n</x>\r\n- a\r\n\r\n  ~~~', all, 7, [], '```\r\ncode\r\n   ```\r\n</x>\r\n- a\r\n\r\n  ~~~\n~~~x\n~~~'],
+    ['a run indented four spaces is code, not a closer (#7583)', '```\ncode\n    ```\n</x>\n- a\n\n  ~~~', all, 0, [], '```\ncode\n    ```\n</x>\n- a\n\n  ~~~\n```'],
+    ['an indented run shorter than the opener is no closer (#7583)', '```\ncode\n  ``\n</x>\n- a\n\n  ~~~', all, 0, [], '```\ncode\n  ``\n</x>\n- a\n\n  ~~~\n```'],
+    ['an indented run of the other character is no closer (#7583)', '```\ncode\n  ~~~\n</x>\n- a\n\n  ~~~', all, 0, [], '```\ncode\n  ~~~\n</x>\n- a\n\n  ~~~\n```'],
+    ['a body the pass closed before keeps its closer: an indented closer, then a block with no marker line (#7583)', '```\ncode\n   ```\n</x>\n\n  ~~~', all, 7, [], '```\ncode\n   ```\n</x>\n\n  ~~~\n~~~'],
+    ['KNOWN LIMIT: a tab after the closer closes for CommonMark, not for marked (#7583)', '```\ncode\n  ```\t\n</x>\n- a\n\n  ~~~', all, 7, all, null],
+    ['KNOWN LIMIT: a tilde after a backtick closer closes for marked, not for CommonMark (#7583)', '```\ncode\n  ```~\n</x>\n- a\n\n  ~~~', all, 0, all, null],
     ['an info-string fence closed by a longer run (four backticks) (#7376, blind F7)', '```js\ncode\n````\n</x>\n- a\n\n  ~~~', all, 7, [], '```js\ncode\n````\n</x>\n- a\n\n  ~~~\n~~~~x\n~~~~'],
     ['a shorter would-be closer does not close an info-string fence: not the shape (#7376, blind F7)', '```js\ncode\n``\n</x>\n- a\n\n  ~~~', all, 0, [], '```js\ncode\n``\n</x>\n- a\n\n  ~~~\n```'],
     ['the other fence character does not close an info-string fence: not the shape (#7376, blind F7)', '```js\ncode\n~~~\n</x>\n- a\n\n  ~~~', all, 0, [], '```js\ncode\n~~~\n</x>\n- a\n\n  ~~~\n```'],
@@ -107,12 +120,16 @@ describe('#6940 shapes next to the #6585 shape', () => {
     ['a type 6 opener after an info-string fence (#7376)', '```js\ncode\n```\n<p>\n- a\n\n  ~~~', all, 6, [], '```js\ncode\n```\n<p>\n- a\n\n  ~~~\n~~~'],
     ['an info-string fence and a block with no marker line: not the shape, #6427\'s closer stands as on main (#7376)', '```js\ncode\n```\n</x>\n\n  ~~~', all, 0, [], '```js\ncode\n```\n</x>\n\n  ~~~\n~~~'],
     ['an info-string fence and a plain text line, no marker: the same', '```js\ncode\n```\n</x>\ntext\n\n  ~~~', all, 0, [], '```js\ncode\n```\n</x>\ntext\n\n  ~~~\n~~~'],
-    ['KNOWN LIMIT (#7453): a backtick in a backtick fence\'s info string makes a paragraph, which the shape does not judge', '```a`b\ncode\n```\n</x>\n- a\n\n  ~~~', all, 0, all, null],
+    ['a backtick in a backtick fence\'s info string makes a paragraph, so the bare run after it opens the fence (#7453)', '```a`b\ncode\n```\n</x>\n- a\n\n  ~~~', all, 0, [], '```a`b\ncode\n```\n</x>\n- a\n\n  ~~~\n```'],
     ['a four-space indented line before the closed fence is code, so the bare run opens the fence (#7376)', '    ```\ncode\n```\n</x>\n- a\n\n  ~~~', all, 0, [], '    ```\ncode\n```\n</x>\n- a\n\n  ~~~\n```'],
     ['a tab-indented fence with an info string (#7376)', '\t```js\ncode\n```\n</x>\n- a\n\n  ~~~', all, 0, [], '\t```js\ncode\n```\n</x>\n- a\n\n  ~~~\n```'],
     ['a tab-indented fence line after a paragraph line (#7376)', 'p\n\t```\ncode\n```\n</x>\n- a\n\n  ~~~', all, 0, [], 'p\n\t```\ncode\n```\n</x>\n- a\n\n  ~~~\n```'],
     ['a tab-indented tilde fence: the anchor is kept on the raw body, output unchanged (#7376)', '\t~~~\ncode\n~~~\n</x>\n- a\n\n  ~~~', [], 0, [], null],
-    ['KNOWN LIMIT (#7453): a tab-indented fence line after a list item belongs to the item, which the walk does not judge', '- i\n\t```\ncode\n```\n</x>\n- a\n\n  ~~~', all, 0, all, null],
+    ['a tab-indented fence line after a list item belongs to the item and ends with it, so the bare run after it opens the fence (#7453)', '- i\n\t```\ncode\n```\n</x>\n- a\n\n  ~~~', all, 0, [], '- i\n\t```\ncode\n```\n</x>\n- a\n\n  ~~~\n```'],
+    ['a body #7376 closes keeps that closer, as long as the longest run, not the opener\'s own (#7453)', '\t```\ncode\n```\n</x>\n- a\n\n  ~~~~', all, 0, [], '\t```\ncode\n```\n</x>\n- a\n\n  ~~~~\n````'],
+    ['KNOWN LIMIT (#7593): the same with the item\'s fence indented two spaces, which the closer\'s check reads as a top-level fence', '- i\n  ```\ncode\n```\n</x>\n- a\n\n  ~~~', all, 0, all, null],
+    ['the same under an ordered item (#7453)', '1. i\n\t```\ncode\n```\n</x>\n- a\n\n  ~~~', all, 0, [], '1. i\n\t```\ncode\n```\n</x>\n- a\n\n  ~~~\n```'],
+    ['CRLF line ends, a tab-indented fence line after a list item (#7453)', '- i\r\n\t```\r\ncode\r\n```\r\n</x>\r\n- a\r\n\r\n  ~~~', all, 0, [], '- i\r\n\t```\r\ncode\r\n```\r\n</x>\r\n- a\r\n\r\n  ~~~\n```'],
   ])('%s', (_name, body, lost, shape, lostAfter, output) => {
     expect(losers(body)).toEqual(lost);
     const lines = body.split('\n');
@@ -120,5 +137,48 @@ describe('#6940 shapes next to the #6585 shape', () => {
     const out = neutraliseBodyEnd(body);
     expect(out).toBe(output ?? body);
     expect(losers(out)).toEqual(lostAfter);
+  });
+});
+
+// #7453: the strict walk's own answer. a run claims that a top-level fence it opened is open at the end, so the raw body must lose the anchor
+// in CommonMark: a run for a body that keeps it would let the closing pass rewrite a body the rule leaves byte for byte.
+describe('#7453 topFenceOpenPastItems', () => {
+  it.each<[string, string, string | null]>([
+    ['a bare run after a paragraph line that looks like a fence', '```a`b\ncode\n```\nx', '```'],
+    ['the same, closed again', '```a`b\ncode\n```\nx\n```', null],
+    ['a run of four backticks is a fence, not a run of three with a backtick after it', '````\n~~~\nx\n````', null],
+    ['a backtick in a tilde fence\'s info string: that is a fence', '~~~a`b\ncode\n~~~\nx', null],
+    ['an item\'s fence, ended by a line outside the item', '- i\n\t```\ncode\n```\nx', '```'],
+    ['an item\'s fence, closed inside the item', '- i\n  ```\n  code\n  ```\nx', null],
+    ['an item\'s fence, closed inside the item, then a top-level fence', '- i\n  ```\n  code\n  ```\n```\nx', '```'],
+    ['an item\'s fence still open at the end', '- i\n  ```\n  code', null],
+    ['a blank line does not end an item\'s fence', '- i\n  ```\n\n  code\n  ```\nx', null],
+    ['a run four columns into the item is no closer', '- i\n  ```\n      ```\n  ```\nx', null],
+    ['a run four columns into the item is no opener', '- i\n      ```\ncode\n```\nx', '```'],
+    ['a lazy line keeps the item open, so its fence is the item\'s', '- i\nlazy\n\t```\ncode\n```\nx', '```'],
+    ['text after a blank line ends the item, so a tab-indented run continues that text', '- i\n\ntext\n\t```\n```\nx\n```', null],
+    ['a second item', '- i\n- j\n\t```\ncode\n```\nx', '```'],
+    ['an ordered marker other than 1 continues a paragraph: no answer', 'p\n2. b\n   ```\ncode\n```', null],
+    ['an ordered marker other than 1 after a blank line starts an item', 'p\n\n2. b\n   ```\ncode\n```', '```'],
+    ['a nested item: no answer', '- i\n  - j\n```\nx', null],
+    ['a quote: no answer', '> q\n```\nx', null],
+    ['markup before the fence: no answer', '<x>\n```\nx', null],
+    ['the run is the opener\'s own', '- i\n\t```\ncode\n~~~~\nx', '~~~~'],
+    // marked keeps the item open past `text`, so it does not read the last run as CommonMark does.
+    ['a plain line ends the item for CommonMark only', '- c\n  ~~~\n  ~~~\ntext\n  ~~~', null],
+    ['the same with a blank line before a run at the item\'s column', '- c\n\t```\nx\n\n   ~~~', null],
+    ['a line after a blank ends the item for both', '- c\n  ~~~\n  ~~~\n\ntext\n  ~~~', '~~~'],
+    ['a backtick in the info string of a run under an item: marked ends the item there', '- i\n```a`b\n\t~~~\nx\n~~~', null],
+    ['a run indented four columns does not close a top-level fence', '```\n    ```\nx', '```'],
+    ['an item that starts with indented code: no answer', '-      i\n```\nx', null],
+    ['markup in a deeply indented line: no answer', '- i\n        <x>\n```\nx', null],
+    ['markup after a backtick in the info string: no answer', '```a`<x>\n~~~\nx', null],
+    ['no fence', '- i\n\ntext', null],
+  ])('%s', (_name, text, run) => {
+    expect(topFenceOpenPastItems(text)).toBe(run);
+    if (run !== null) {
+      expect(losers(text)).toContain('commonmark');
+      expect(losers(`${text}\n${run}`)).toEqual([]);
+    }
   });
 });

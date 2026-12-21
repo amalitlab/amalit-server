@@ -28,6 +28,21 @@ describe('parseSecretUrn', () => {
     expect(parseSecretUrn('acme.com::k')).toEqual({ kind: 'principal', root: 'acme.com', name: 'k' });
   });
 
+  // #7579: the scheme prefix is matched case-insensitively (`i` flag on the prefix regex). Nothing pinned it: removing
+  // the flag left every other suite green. One accepted case per letter case, and the right scheme with the wrong type.
+  it('accepts the scheme prefix in any letter case (upper, mixed)', () => {
+    const want = { kind: 'principal', root: 'acme.com', name: 'k' };
+    expect(parseSecretUrn('HRN:secret:acme.com:k')).toEqual(want);
+    expect(parseSecretUrn('Urn:secret:acme.com:k')).toEqual(want);
+    expect(parseSecretUrn('hRn:SECRET:acme.com:k')).toEqual(want);
+  });
+
+  it('refuses a ref with the right scheme but the wrong type, in every letter case', () => {
+    expect(() => parseSecretUrn('hrn:memory:acme.com:k')).toThrow(SecretNotFoundError);
+    expect(() => parseSecretUrn('HRN:memory:acme.com:k')).toThrow(SecretNotFoundError);
+    expect(() => parseSecretUrn('Urn:node:acme.com:k')).toThrow(SecretNotFoundError);
+  });
+
   it('rejects a structurally invalid or superseded (app/memory) secret URN', () => {
     expect(() => parseSecretUrn('hrn:secret:acme.com')).toThrow(SecretNotFoundError); // 1 segment
     expect(() => parseSecretUrn('hrn:secret:acme.com::app:ops::k')).toThrow(SecretNotFoundError); // app-owned superseded
@@ -73,6 +88,12 @@ describe('resolveSecretRef', () => {
     expect(await resolveSecretRef(db, 'hrn:secret:user:holgerx::k')).toEqual({ id: secretIds.user });
     // Legacy urn: prefix resolves identically.
     expect(await resolveSecretRef(db, 'urn:secret:secretref.test::k')).toEqual({ id: secretIds.org });
+  });
+
+  it('resolves a secret URN whose scheme is upper or mixed case (#7579)', async () => {
+    expect(await resolveSecretRef(db, 'HRN:secret:secretref.test:k')).toEqual({ id: secretIds.org });
+    expect(await resolveSecretRef(db, 'Urn:secret:secretref.test::k')).toEqual({ id: secretIds.org });
+    await expect(resolveSecretRef(db, 'HRN:memory:secretref.test:k')).rejects.toThrow(SecretNotFoundError);
   });
 
   it('rejects a bare root that names BOTH an org and a user (ambiguous — no cross-tenant guess)', async () => {

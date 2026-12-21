@@ -31,7 +31,7 @@ afterEach(async () => {
 const assertion = { ceremonyId: 'c'.repeat(43), credentialId: 'AAAA', authenticatorData: 'AAAA', clientDataJson: 'AAAA', signature: 'AAAA' };
 async function post(operation: 'proof' | 'complete') {
   const r = await fetch(`${base}/confirmations/request-id/${operation}`, { method: 'POST',
-    headers: { origin: ORIGIN, 'content-type': 'application/json', cookie: `hadron_act_confirmation=${'n'.repeat(43)}` }, body: JSON.stringify(assertion) });
+    headers: { origin: ORIGIN, 'content-type': 'application/json', cookie: `amalit_act_confirmation=${'n'.repeat(43)}` }, body: JSON.stringify(assertion) });
   return { status: r.status, body: await r.json() as Record<string, unknown> };
 }
 

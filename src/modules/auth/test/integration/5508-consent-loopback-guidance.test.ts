@@ -32,7 +32,7 @@ beforeEach(async () => {
   await cleanDb(db);
   await db.oAuthClient.create({ data: { clientId: CLIENT, clientName: 'Loopback Client', redirectUris: [LOOPBACK, WEB] } });
   const user = await db.user.create({ data: { id: generateId(), handle: 'loopback5508', githubUsername: 'loopback5508', roles: ['CONTRIBUTOR'] } });
-  cookie = `hadron_token=${await signJwt({ sub: user.id, roles: ['CONTRIBUTOR'] })}`;
+  cookie = `amalit_token=${await signJwt({ sub: user.id, roles: ['CONTRIBUTOR'] })}`;
 });
 
 const challenge = () => createHash('sha256').update(randomBytes(32).toString('base64url')).digest('base64url');
@@ -54,10 +54,10 @@ describe('#5508 consent page served by GET /oauth/authorize', () => {
     const fields: Record<string, string> = { decision: 'approve' };
     for (const input of doc.querySelectorAll('form input[type="hidden"]')) fields[input.getAttribute('name')!] = input.getAttribute('value') ?? '';
     expect(Object.keys(fields)).not.toContain('code_delivery');
-    const csrf = res.headers.get('set-cookie')!.match(/_hadron_csrf=([^;]+)/)![1];
+    const csrf = res.headers.get('set-cookie')!.match(/_amalit_csrf=([^;]+)/)![1];
     const post = await fetch(`${baseUrl}/oauth/authorize`, {
       method: 'POST', redirect: 'manual',
-      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `${cookie}; _hadron_csrf=${csrf}` },
+      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `${cookie}; _amalit_csrf=${csrf}` },
       body: new URLSearchParams(fields).toString(),
     });
     expect(post.status).toBe(302);

@@ -3,7 +3,7 @@
  *
  * Sessionless serving keeps nothing about a connection, so which App, memory, organization and scope a call runs in
  * comes from the request. A chat that names its session (the `session` argument of a tool call, or the
- * `X-Hadron-Session` header) gets all four from that session's durable record instead of from the client's one stored
+ * `X-Amalit-Session` header) gets all four from that session's durable record instead of from the client's one stored
  * selection, which every chat on that client shares (cor:acl:020:01: a call that names a session outranks the stored
  * selection; an App key outranks all).
  *
@@ -28,9 +28,6 @@ import { canReadScope } from '../../core/lib/scopes.js';
 import type { RestoredMcpSelection } from './mcpSessionState.js';
 import type { EncryptionKey } from '../../../shared/lib/crypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
-
-/** The header that names a session on a request (any spelling `bindPresentedSession` acts on). */
-export const SESSION_HEADER = 'x-hadron-session';
 
 /** Every tools/call message of a request body (one, or a batch). */
 function toolCalls(body: unknown): Array<{ params: { name?: unknown; arguments?: Record<string, unknown> } }> {

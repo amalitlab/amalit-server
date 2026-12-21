@@ -307,6 +307,8 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   await db.urnAlias.deleteMany();
   // #3775 A — the stall evaluator's single bookkeeping row is FK-free, so nothing cascades it away.
   await db.stallEvaluatorState.deleteMany();
+  // #6899 — the record of installed modules is FK-free; a name a test planted would make every later server refuse to start.
+  await db.installedModule.deleteMany();
   // #4003 — the secrets root's key-check value is FK-free (one row), so nothing cascades it away.
   await db.secretRootCheck.deleteMany();
   // #1667 — the public-link audit is FK-free (it outlives the asset), so nothing cascades it away.
@@ -1019,7 +1021,7 @@ export async function walkOAuthDance(opts: {
   clientId: string;
   redirectUri: string;
   resource: string;
-  /** The signed-in user's JWT, sent as the `hadron_token` cookie. */
+  /** The signed-in user's JWT, sent as the `amalit_token` cookie. */
   jwt: string;
   scope?: string;
   state?: string;
@@ -1043,7 +1045,7 @@ export async function walkOAuthDance(opts: {
   });
   const getRes = await fetch(`${baseUrl}/oauth/authorize?${query.toString()}`, {
     redirect: 'manual',
-    headers: { cookie: `hadron_token=${jwt}` },
+    headers: { cookie: `amalit_token=${jwt}` },
   });
   expect(getRes.status, 'consent GET').toBe(200);
   const html = await getRes.text();
@@ -1051,8 +1053,8 @@ export async function walkOAuthDance(opts: {
   expect(csrfToken).not.toBeNull();
   const grantProof = html.match(/name="grant_proof"\s+value="([^"]+)"/);
   expect(grantProof).not.toBeNull();
-  const csrfCookie = extractSetCookie(getRes, '_hadron_csrf');
-  expect(csrfCookie, '_hadron_csrf cookie must be in Set-Cookie response').toBeDefined();
+  const csrfCookie = extractSetCookie(getRes, '_amalit_csrf');
+  expect(csrfCookie, '_amalit_csrf cookie must be in Set-Cookie response').toBeDefined();
 
   // 2. POST /oauth/authorize: approve.
   const postRes = await fetch(`${baseUrl}/oauth/authorize`, {
@@ -1060,7 +1062,7 @@ export async function walkOAuthDance(opts: {
     redirect: 'manual',
     headers: {
       'content-type': 'application/x-www-form-urlencoded',
-      cookie: `hadron_token=${jwt}; _hadron_csrf=${csrfCookie}`,
+      cookie: `amalit_token=${jwt}; _amalit_csrf=${csrfCookie}`,
     },
     body: new URLSearchParams({
       _csrf: csrfToken![1],

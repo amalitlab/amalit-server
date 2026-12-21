@@ -15,6 +15,11 @@ import { buildTransactionInventory, renderMarkdown } from './report-transactions
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, '..', '..');
 const SCRIPT = join(HERE, 'report-transactions.mjs');
+/** The limit of a whole case that starts several node processes, not of each one: more than the default 5 s on a busy runner (#7565). */
+const SPAWNING_CASE_TIMEOUT_MS = 30_000;
+/** The limit of one child. `spawnSync` blocks the event loop, so the case's limit cannot interrupt a child that hangs (#7620). */
+const CHILD_TIMEOUT_MS = 10_000;
+const runScript = (...args: string[]) => spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8', timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL' });
 
 const SCHEMA = ['User users', 'Node nodes', 'App apps', 'AgentTask agent_tasks', 'UsageEvent usage_events', 'Orphan orphans']
   .map((m) => `model ${m.split(' ')[0]} {\n  id String @id\n  @@map("${m.split(' ')[1]}")\n}\n`)
@@ -344,15 +349,15 @@ describe('#6153 transaction inventory', () => {
       expect(md).toContain('#### core + platform (1)');
       expect(md).toContain('| `core/lib/direct.ts:2` | `direct` | **core**: Node; **platform**: App |');
       expect(md).not.toContain('own.ts');
-      const run = spawnSync(process.execPath, [SCRIPT, '--root', root], { encoding: 'utf8' });
+      const run = runScript('--root', root);
       expect([run.status, run.stdout]).toEqual([0, md]);
-      const json = spawnSync(process.execPath, [SCRIPT, '--json', '--root', root], { encoding: 'utf8' });
+      const json = runScript('--json', '--root', root);
       expect(JSON.parse(json.stdout).summary).toEqual(inv.summary);
       rmSync(join(root, 'scripts', 'modules', 'table-owners.tsv'));
-      const bad = spawnSync(process.execPath, [SCRIPT, '--root', root], { encoding: 'utf8' });
+      const bad = runScript('--root', root);
       expect([bad.status, bad.stdout, bad.stderr.trim()]).toEqual([2, '', 'report-transactions: cannot read scripts/modules/table-owners.tsv: ENOENT']);
     });
-  });
+  }, SPAWNING_CASE_TIMEOUT_MS);
 
   describe('on this repository', () => {
     const inv = buildTransactionInventory(REPO_ROOT) as Inventory;

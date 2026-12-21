@@ -30,7 +30,7 @@ describe('#5907 record', () => {
       if (cmd === 'amalit' && args[0] === 'team' && args[1] === 'events') {
         const id = args[args.indexOf('--task') + 1];
         const number = id === 'build5812' ? 5812 : 5832;
-        return { code: 0, stdout: JSON.stringify({ events: [{ payload: { head: batch.prHeads[number as 5812 | 5832], pullRequest: `https://github.com/amalitlab/hadron-server/pull/${number}` } }] }), stderr: '' };
+        return { code: 0, stdout: JSON.stringify({ events: [{ payload: { head: batch.prHeads[number as 5812 | 5832], pullRequest: `https://github.com/amalitlab/amalit-server/pull/${number}` } }] }), stderr: '' };
       }
       if (cmd === 'amalit' && args[0] === 'team' && args[1] === 'task' && args[2] === 'list') {
         const parent = args.includes('--parent') ? args[args.indexOf('--parent') + 1] : '';
@@ -80,7 +80,7 @@ describe('#5907 record', () => {
     const w = world();
     const dir = mkdtempSync(join(tmpdir(), 'record5907-'));
     const path = join(dir, 'result.json');
-    const result = { version: 1, repo: 'amalitlab/hadron-server', batchHead: HEAD, baseMain: 'd'.repeat(40), suite: 'PASS', wallSeconds: 240,
+    const result = { version: 1, repo: 'amalitlab/amalit-server', batchHead: HEAD, baseMain: 'd'.repeat(40), suite: 'PASS', wallSeconds: 240,
       historical: false, diagnostic: false, prs: batch.prs.map((number, i) => ({ number, head: (i ? 'e' : 'c').repeat(40) })), dropped: [{ number: 5879 }] };
     const receipt = { version: 1, verified: true, repo: result.repo, batchHead: HEAD, baseMain: 'd'.repeat(40), pushedAt: batch.pushedAt,
       prs: result.prs.map(({ number, head }) => ({ number, head })) };
@@ -173,7 +173,7 @@ describe('#5907 record', () => {
       }
       return r;
     };
-    expect(() => train.resolveRecordTask(run, 'amalitlab/hadron-server', 5812, batch.prHeads[5812], 'Maren')).toThrow(/merge task/i);
+    expect(() => train.resolveRecordTask(run, 'amalitlab/amalit-server', 5812, batch.prHeads[5812], 'Maren')).toThrow(/merge task/i);
     expect(w.comments.get(5812)).toEqual([]);
     expect(w.messages).toEqual([]);
   });
@@ -234,7 +234,7 @@ describe('#5907 record', () => {
 
 describe('#5907 result and push receipt', () => {
   const result = {
-    version: 1, repo: 'amalitlab/hadron-server', batchHead: HEAD, baseMain: 'd'.repeat(40), suite: 'PASS', wallSeconds: 240,
+    version: 1, repo: 'amalitlab/amalit-server', batchHead: HEAD, baseMain: 'd'.repeat(40), suite: 'PASS', wallSeconds: 240,
     historical: false, diagnostic: false,
     prs: [{ number: 5812, head: 'c'.repeat(40) }], dropped: [{ number: 5879, reason: 'conflict' }],
   };

@@ -39,7 +39,7 @@ async function pages(redirectUri: string, clientName = 'Claude Desktop', extra: 
   const user = await db.user.create({ data: { id: generateId(), handle: 'anchor', githubUsername: 'anchor', roles: ['CONTRIBUTOR'] } });
   const jwt = await signJwt({ sub: user.id, roles: ['CONTRIBUTOR'] });
   const prompt = await (await fetch(`${baseUrl}/oauth/authorize?${q}`, { redirect: 'manual' })).text();
-  const consent = await (await fetch(`${baseUrl}/oauth/authorize?${q}`, { redirect: 'manual', headers: { cookie: `hadron_token=${jwt}` } })).text();
+  const consent = await (await fetch(`${baseUrl}/oauth/authorize?${q}`, { redirect: 'manual', headers: { cookie: `amalit_token=${jwt}` } })).text();
   return { prompt, consent };
 }
 const anchorOf = (html: string) => html.match(/Returns to: <code>([^<]*)<\/code>/)?.[1];

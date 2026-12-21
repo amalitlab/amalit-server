@@ -29,7 +29,7 @@ export interface AuthContext {
   appKeyId?: string;
   sessionId?: string;      // Session.id — set when operating inside an active session
   /**
-   * #1705 — the request NAMED a session (X-Hadron-Session) that did not
+   * #1705 — the request NAMED a session (X-Amalit-Session) that did not
    * validate, so `sessionId` is unset and the request proceeds unbound (the
    * silent-drop behaviour except supersession, which refuses typed (#3818)). A surface whose actor is
    * the session's worker reads this to refuse rather than act as the bare
@@ -201,7 +201,7 @@ export type CredentialStatus = 'authenticated' | 'refused' | 'anonymous' | 'unav
 // JWTs (contain dots) → OAuth user; `hdr_app_` → App; `hdr_user_` → User.
 //
 // **Bearer-token-only by design.** Spec 025 FR-007 sets a server-domain
-// `hadron_token` cookie via the GitHub OAuth callback's Option-C path
+// `amalit_token` cookie via the GitHub OAuth callback's Option-C path
 // (see src/server.ts /auth/github/callback). That cookie exists so the
 // AS-domain /oauth/authorize consent screen (Phase 2) can authenticate
 // the user. It is **NOT** an alternative auth source for /mcp or
@@ -300,7 +300,7 @@ async function resolveAppKey(
     .update({ where: { id: appKey.id }, data: { lastUsedAt: new Date() } })
     .catch(() => {}));
 
-  // Session binding (X-Hadron-Session) is applied by the caller via
+  // Session binding (X-Amalit-Session) is applied by the caller via
   // `bindSession` — #934 unified it across principal shapes.
   return {
     appId: appKey.app.id,

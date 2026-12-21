@@ -123,15 +123,15 @@ export const authTypeDefs = `#graphql
   }
 
   type User {
-    "Live organization memberships, visible only to the person and platform admins. Empty under impersonation, App keys, runs and worker sessions. Unpaged, ordered by membership creation."
+    "Live organization memberships, visible only to the person and platform admins. Empty for anyone else, and under impersonation, App keys, runs and worker sessions; \`organizationMembershipsWithheld\` tells such an empty list from a person with no organizations. Unpaged, ordered by membership creation."
     organizationMemberships: [UserOrganizationMembership!]!
     """
     True when \`organizationMemberships\` was withheld from the caller, so an empty list there means "hidden", not "no
-    organizations" (#7504, hrn:node:hadronmemory.com:specs:cor:dmo:040:03). True for an App key, an App run, a worker session, an admin acting as the
-    person, and another person's profile read by anyone who is not a platform admin. False for the person reading their
-    own record and for a platform admin, also when the list is empty. It says only that the WHOLE list was withheld:
-    an organization that was deleted or a membership that has ended is left out of a list that was shown, and this
-    stays false then. The list and this flag come from one decision.
+    organizations". True for an App key, an App run, a worker session, an admin acting as the person, and another
+    person's profile read by anyone who is not a platform admin. False for the person reading their own record and for a
+    platform admin, also when the list is empty. It says only that the WHOLE list was withheld: an organization that was
+    deleted or a membership that has ended is left out of a list that was shown, and this stays false then. The list and
+    this flag come from one decision.
     """
     organizationMembershipsWithheld: Boolean!
     "Live shared memberships only; null for unsupported viewers or deleted users, empty for no intersection. Default 20, cap 200, nonnegative offset, organization id order. Impersonation stays in its one organization. Pages are live across requests."
@@ -932,14 +932,16 @@ export const authTypeDefs = `#graphql
     NOT_FOUND for an unknown slug, an id supplied as the slug, or a revoked-by-removal
     invitation; UNAUTHENTICATED when signed out; BAD_USER_INPUT for an expired invitation or
     one whose issuer lost the authority to invite; CONFLICT when the invitation has reached
-    its maximum uses or the caller already accepted it. A refusal changes nothing.
+    its maximum uses or the caller already accepted it; FORBIDDEN when the caller issued the invitation
+    and holds the platform ADMIN or OWNER role as their only claim on the organization (no live ADMIN or OWNER
+    membership), which never lets them in or raises their role (hrn:node:hadronmemory.com:specs:cor:acl:010:01). A refusal changes nothing.
     """
     acceptInvitation(slug: String!): Boolean!
     # Organization membership (platform ADMIN or org OWNER/ADMIN).
     # #4142 (S6 chunk F): the deprecated orgId/userId aliases dropped; both
     # survivors resolve id / slug / URN (user: id / email / handle / URN).
     """
-    orgRef and userRef accept what their argument descriptions list: an id, a slug or URN, and for a user also an email or handle. A user who is already a live member is refused with CONFLICT.
+    orgRef and userRef accept what their argument descriptions list: an id, a slug or URN, and for a user also an email or handle. A user who is already a live member is refused with CONFLICT. A caller whose only claim on the organization is the platform ADMIN or OWNER role may add others but not themselves: adding themselves is refused FORBIDDEN, whatever the role (hrn:node:hadronmemory.com:specs:cor:acl:010:01).
 
     Passkey confirmation (#6560, hrn:node:hadronmemory.com:specs:cor:aut:040): where passkey signing and registration
     are both on, adding a member with role OWNER is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED
@@ -958,7 +960,7 @@ export const authTypeDefs = `#graphql
       role: Role!
     ): OrgMember!
     """
-    orgRef and userRef accept what their argument descriptions list: an id, a slug or URN, and for a user also an email or handle. Refused with NOT_FOUND when the user is not a live member, and with CONFLICT when it would demote the organization's last live owner.
+    orgRef and userRef accept what their argument descriptions list: an id, a slug or URN, and for a user also an email or handle. Refused with NOT_FOUND when the user is not a live member, and with CONFLICT when it would demote the organization's last live owner. A caller whose only claim on the organization is the platform ADMIN or OWNER role may re-role others but not themselves: any change of their own role, lowering included, is refused FORBIDDEN (hrn:node:hadronmemory.com:specs:cor:acl:010:01). An organization ADMIN who is also a platform admin may change their own role, but cannot raise it to OWNER through the platform role.
 
     Passkey confirmation (#6560, hrn:node:hadronmemory.com:specs:cor:aut:040): where passkey signing and registration
     are both on, making a member who is not an owner an OWNER is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED

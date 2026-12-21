@@ -17,6 +17,7 @@
  * clock) and `state` from the one derivation (#4173, state.ts).
  */
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
+import { DESCRIBED_ACT_ACTION } from './actText.js';
 import { grantLiveSql } from './live.js';
 import { grantStateSql, type GrantState } from './state.js';
 import { roleAgentReachedBy } from './reach.js';
@@ -186,7 +187,9 @@ async function readRunAgentGrants(db: Db, reader: GrantRunReader, page: { take?:
   const total = Number(n);
   if (take === 0 || total === 0) return { items: [], total };
   const rows = await db.$queryRaw<Row[]>(Prisma.sql`SELECT ${COLUMNS} ${from} ORDER BY g.created_at DESC, g.id DESC LIMIT ${take} OFFSET ${skip}`);
-  return { items: rows.map((r) => view(r)), total };
+  // #6406 (cor:acl:140:06): a described act held by the run's agent reaches that agent's live workers, never its headless runs (only a
+  // worker session can record a use), so the run sees the row but reads that it allows nothing.
+  return { items: rows.map((r) => { const v = view(r); return v.action === DESCRIBED_ACT_ACTION ? { ...v, allows: false } : v; }), total };
 }
 
 const managerAudience = new WeakSet<object>();
@@ -196,7 +199,7 @@ export function isManagerAudience(row: object): boolean { return managerAudience
 
 const useReaderAudience = new WeakSet<object>();
 /**
- * #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, QHA answer A: "Whoever may read the grant"): mark a row read by one of the grant's
+ * #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03): mark a row read by one of the grant's
  * readers under cor:acl:140:05 (whoever manages the App; a holder, its own, a worker also through its role agent), so `Grant.uses` shows
  * its notes. A mark on the parent object, as the others are. Fails closed: a row no read marked (the plain record revokeGrant and
  * withdrawGrant hand an issuer or requester who does not manage the App, or any new surface) lists no uses.
@@ -230,7 +233,7 @@ export async function listGrantUses(db: Db, grantId: string, page: { take: numbe
     select: { id: true, at: true, workerId: true, sessionId: true, runId: true, detail: true, detailBlankedAt: true, detailBlankedByUserId: true },
   });
   // An erased blanker reads null, as an erased revoker does (cor:acl:140:08); the sealed id is never echoed.
-  // Only a manager reads the blanker (the field resolver nulls it for anyone else), so only a manager's page looks it up (blind F5).
+  // Only a manager reads the blanker (the field resolver nulls it for anyone else), so only a manager's page looks it up.
   const blankers = asManager ? [...new Set(rows.map((r) => r.detailBlankedByUserId).filter((u): u is string => u !== null))] : [];
   const live = new Set(blankers.length === 0 ? [] : (await db.user.findMany({ where: { id: { in: blankers }, deletedAt: null }, select: { id: true } })).map((u) => u.id));
   return {
@@ -279,10 +282,9 @@ export async function listGrantsForPerson(db: Db, userId: string, page: { take?:
  * it. WHO may call is the caller's gate (the resolver judges `managesApp` as a person); this module owns the row scope: the
  * App's own rows only, a soft-deleted App concealing its grants as everywhere. Each item carries the audit facts (revoker,
  * the holder's departure) and is marked ({@link markManagerAudience}) so its nested signature list is the manager's.
- */
-/**
+ *
  * `readsNotes` (required, so a caller must choose): whether the caller also reads the grants' use notes, a 'content' act of the #1734 table
- * (#6518, Wolfgang #194186; cor:dmo:050:12): the caller asks `managesApp(…, 'content')`, which the platform role alone does not give on a
+ * (#6518; cor:dmo:050:12): the caller asks `managesApp(…, 'content')`, which the platform role alone does not give on a
  * person's App. Without it the manager reads the grants and an empty `uses` page.
  */
 export async function listGrantsForManager(db: Db, appId: string, page: { take?: number; skip?: number }, readsNotes: boolean): Promise<{ items: GrantView[]; total: number }> {

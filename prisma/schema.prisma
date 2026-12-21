@@ -7066,7 +7066,7 @@ model AgentWebhook {
 ///
 /// Behaviour:
 /// - One row per user and `clientKey`, written by upsert when a selection changes (src/lib/mcpSessionState.ts).
-///   `clientKey` is the client's own stable id, sent in the `X-Hadron-Client-Id` header. A client that sends none is
+///   `clientKey` is the client's own stable id, sent in the `X-Amalit-Client-Id` header. A client that sends none is
 ///   keyed `oauth:<client_id>` when its key was issued by an OAuth exchange (#2605); any other client that sends none
 ///   is not stored at all and keeps its selections in memory only.
 /// - The key is the client, not the MCP session id, because the session id is what does not survive. It is per client
@@ -7084,7 +7084,7 @@ model AgentWebhook {
 model McpSessionState {
   id        String @id @default(cuid())
   userId    String @map("user_id")
-  /// Caller-supplied stable client-instance id (`X-Hadron-Client-Id`). Opaque
+  /// Caller-supplied stable client-instance id (`X-Amalit-Client-Id`). Opaque
   /// to the server; length-capped and trimmed at the boundary.
   clientKey String @map("client_key")
 
@@ -11784,4 +11784,14 @@ model WakeCeilingEpisode {
 
   @@index([appId, endedAt])
   @@map("wake_ceiling_episodes")
+}
+
+/// #6899 (decision D-2026-12-05-005): the modules installed in this database, one row each. At start, a server that lacks a
+/// recorded module refuses, and one that has a module not recorded yet adds it. Nothing removes a row today: removing a
+/// module is an explicit step that has no command yet. The names are `INSTALLED_MODULE_NAMES` in `src/composition/modules.ts`.
+model InstalledModule {
+  name        String   @id
+  installedAt DateTime @default(now()) @map("installed_at")
+
+  @@map("installed_modules")
 }

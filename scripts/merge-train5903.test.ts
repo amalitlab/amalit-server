@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 // @ts-expect-error — plain .mjs script, no type declarations by design
 import * as train from './merge-train.mjs';
 
-const REPO = 'amalitlab/hadron-server';
+const REPO = 'amalitlab/amalit-server';
 const N = 5999;
 const URL = `https://github.com/${REPO}/pull/${N}`;
 const HEAD = '7e25dab02fbdcac6f207b2cc62ea6ea45ea46581';

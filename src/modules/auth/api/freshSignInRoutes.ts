@@ -2,15 +2,15 @@
  * #1631 PR1b slice 2 (cor:aut:040:09): the passkey ceremony's sign-in legs, on the server origin.
  *
  * A leg proves who the person is to ONE ceremony browser and signs them in to nothing: no JWT, no handoff code,
- * no `hadron_token`. Mounted only when `signingSurfacePolicy().registration` is on (#1895), like the other ceremony
+ * no `amalit_token`. Mounted only when `signingSurfacePolicy().registration` is on (#1895), like the other ceremony
  * routes; while off nothing is mounted.
  *
- * - `POST /passkeys/sign-in/<github|google|apple>/start` sets the `hadron_ceremony_browser` cookie and writes a
+ * - `POST /passkeys/sign-in/<github|google|apple>/start` sets the `amalit_ceremony_browser` cookie and writes a
  *   pending login state carrying its SHA-256. The provider's ordinary callback sees that column and hands off to
  *   {@link completeCeremonyLeg}, which looks the identity up (never links, never creates), records an unconfirmed
  *   fresh sign-in, and redirects to the confirm page with a leg id minted there, so the starting browser never
  *   learns it (Ruth's §10 condition 1, #1631 6309332208). The leg id travels only in the Strict
- *   `hadron_ceremony_leg` cookie scoped to the confirm path, never in a URL a person could be asked to paste
+ *   `amalit_ceremony_leg` cookie scoped to the confirm path, never in a URL a person could be asked to paste
  *   (Rook, #1631 6316353964).
  * - `POST /passkeys/sign-in/email` sets the same cookie and, for a live user only, emails a link. The response is
  *   the same whether or not the address belongs to anyone, and no account is ever created (Vera 6309336028).
@@ -42,12 +42,13 @@ import {
 import { signingCeremonyOrigins } from '../lib/signing/config.js';
 import { signingSurfacePolicy } from '../lib/signing/surface.js';
 import { page, PAGE_HEADERS } from './ceremonyPages.js';
+import { clearRenamedCookie, readRenamedCookie, setRenamedCookie, type RenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
 
-export const CEREMONY_BROWSER_COOKIE = 'hadron_ceremony_browser';
+export const CEREMONY_BROWSER_COOKIE = 'amalit_ceremony_browser';
 /** The IdP leg id, set by the callback for the confirm path only. */
-export const CEREMONY_LEG_COOKIE = 'hadron_ceremony_leg';
+export const CEREMONY_LEG_COOKIE = 'amalit_ceremony_leg';
 /** Which passkey page the leg was started from, so the confirm page can link back. Not a secret; allowlisted. */
-export const CEREMONY_NEXT_COOKIE = 'hadron_ceremony_next';
+export const CEREMONY_NEXT_COOKIE = 'amalit_ceremony_next';
 // 'sign-in' (#1897 B2): the person came from an email sign-in that has no passkey yet; after the second link confirms
 // them, the confirm page leads back to the registration page, which then leads to the sign-in page.
 export const CEREMONY_NEXT_PAGES = { register: '/passkeys/register', window: '/passkeys/window/end', revoke: '/passkeys/revoke', 'sign-in': '/passkeys/register?next=sign-in' } as const;
@@ -66,12 +67,8 @@ export const FRESH_SIGN_IN_EMAIL_VERIFY_PATH = '/passkeys/sign-in/email/verify';
 const sha256Hex = (v: string) => createHash('sha256').update(v).digest('hex');
 const LEG_SECRET = /^[A-Za-z0-9_-]{43}$/;
 
-function cookieValue(req: Request, name = CEREMONY_BROWSER_COOKIE): string | null {
-  for (const part of (req.headers.cookie ?? '').split(';')) {
-    const [k, ...v] = part.trim().split('=');
-    if (k === name) return v.join('=') || null;
-  }
-  return null;
+function cookieValue(req: Request, name: RenamedCookie = CEREMONY_BROWSER_COOKIE): string | null {
+  return readRenamedCookie(req, name);
 }
 
 /** Exact allowlist match on the Origin header; absent, unlisted or an empty allowlist refuses. */
@@ -88,18 +85,18 @@ const cookieOptions = (req: Request, path = '/passkeys') => ({
 /** Mint the ceremony browser's nonce, set it as the Strict cookie, and return its SHA-256 (all the server keeps). */
 function issueCeremonyBrowser(req: Request, res: Response): string {
   const nonce = randomBytes(32).toString('base64url');
-  res.cookie(CEREMONY_BROWSER_COOKIE, nonce, { ...cookieOptions(req), maxAge: CEREMONY_BROWSER_TTL_SECONDS * 1000 });
+  setRenamedCookie(res, CEREMONY_BROWSER_COOKIE, nonce, { ...cookieOptions(req), maxAge: CEREMONY_BROWSER_TTL_SECONDS * 1000 });
   return sha256Hex(nonce);
 }
 
 /** Remember which page started the leg (register by default). */
 function rememberNextPage(req: Request, res: Response, next: unknown): void {
-  res.cookie(CEREMONY_NEXT_COOKIE, nextPageOf(next), { ...cookieOptions(req), maxAge: CEREMONY_BROWSER_TTL_SECONDS * 1000 });
+  setRenamedCookie(res, CEREMONY_NEXT_COOKIE, nextPageOf(next), { ...cookieOptions(req), maxAge: CEREMONY_BROWSER_TTL_SECONDS * 1000 });
 }
 
 /** Clear the ceremony browser cookie. The ceremony step that consumes a fresh sign-in calls this on success. */
 export function clearCeremonyBrowserCookie(req: Request, res: Response): void {
-  res.clearCookie(CEREMONY_BROWSER_COOKIE, cookieOptions(req));
+  clearRenamedCookie(res, CEREMONY_BROWSER_COOKIE, cookieOptions(req));
 }
 
 function refusePage(res: Response, status = 403): void {
@@ -135,7 +132,7 @@ export async function completeCeremonyLeg(
   const user = await input.lookup();
   if (!user) return refusePage(res);
   const { legId } = await recordIdpSignIn(db, { userId: user.id, method: input.provider, browserNonceHash: input.ceremonyNonceHash });
-  res.cookie(CEREMONY_LEG_COOKIE, legId, { ...cookieOptions(req, FRESH_SIGN_IN_CONFIRM_PATH), maxAge: CEREMONY_BROWSER_TTL_SECONDS * 1000 });
+  setRenamedCookie(res, CEREMONY_LEG_COOKIE, legId, { ...cookieOptions(req, FRESH_SIGN_IN_CONFIRM_PATH), maxAge: CEREMONY_BROWSER_TTL_SECONDS * 1000 });
   res.status(303).set(PAGE_HEADERS).location(FRESH_SIGN_IN_CONFIRM_PATH).end();
 }
 
@@ -239,7 +236,7 @@ export function mountFreshSignInRoutes(
     try {
       // The leg cookie is single-purpose: clear it whatever the outcome.
       const legCookie = cookieValue(req, CEREMONY_LEG_COOKIE);
-      if (legCookie) res.clearCookie(CEREMONY_LEG_COOKIE, cookieOptions(req, FRESH_SIGN_IN_CONFIRM_PATH));
+      if (legCookie) clearRenamedCookie(res, CEREMONY_LEG_COOKIE, cookieOptions(req, FRESH_SIGN_IN_CONFIRM_PATH));
       const token = (req.body as { token?: unknown } | undefined)?.token;
       // An emailed token arrives in the form; an IdP leg id only in its cookie. No URL or form fallback for an IdP leg.
       const [secret, channel] = token !== undefined ? [token, 'email' as const] : [legCookie, 'idp' as const];
