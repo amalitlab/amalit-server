@@ -160,6 +160,8 @@ export const RULES: Readonly<Record<string, Rule>> = {
   actions: 'all',
   ai_model_prices: 'all',
   hadron_server: 'all',
+  // The copy still holds what these modules wrote, so a server without one of them must refuse it too.
+  installed_modules: 'all',
   ai_service_configs: 'need organization_id?>organizations, app_id?>apps, agent_id?>agents',
   rate_limit_policies: 'all',
   urn_aliases:
