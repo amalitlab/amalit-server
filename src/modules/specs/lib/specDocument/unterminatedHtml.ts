@@ -2506,15 +2506,20 @@ export function topFenceOpenPastItems(text: string): string | null {
  * open a fence once the container ends (#5523 QA). When no candidate works the text is returned as it was, with one warning line.
  * The closer lines are not part of any stored body: the document is rendered output and nothing parses it back into part bodies.
  */
-export function closeFenceAtEnd(text: string): string {
+export function closeFenceAtEnd(text: string, onNoCloser: () => void = warnNoCloser): string {
   // #7376 (QA at 196597f6): the new readings of an info-string fence and of an indented line act only on a body main's own pass leaves as it is
   // (such a body loses the anchor); where main already changed it, main's closer stands, so no body that kept its anchor is changed.
   const main = tryCloseFenceAtEnd(text, true);
   const closed = main !== null && main !== text ? main : tryCloseFenceAtEnd(text, false);
   if (closed !== null) return closed;
-  // The anchor stays swallowed in a reader, as it was before this pass; the text is unchanged. Fixed text: no body, no length.
-  console.warn('spec_document_fence_close_failed: no closing lines leave the next anchor live; the body is shown as authored');
+  // The anchor stays swallowed in a reader, as it was before this pass; the text is unchanged.
+  onNoCloser();
   return text;
+}
+
+/** Fixed text: no body, no length. */
+function warnNoCloser(): void {
+  console.warn('spec_document_fence_close_failed: no closing lines leave the next anchor live; the body is shown as authored');
 }
 
 /** #7241 — {@link closeFenceAtEnd} without its warning: the closed text (the text itself where nothing needs closing), or null where no closing lines work. `legacy` is main's pass before #7376 and must stay byte-identical to it. */
@@ -2721,7 +2726,7 @@ function closeBareTextareaAtEnd(text: string): string {
  * fence a closer cannot serve, so it goes before the closer), then {@link closeFenceAtEnd}. The closing lines hold no `<`
  * and only end a fence, so what the first pass judged stays judged (nothing inside a fence is read, and the lines come after the whole body).
  */
-export function neutraliseBodyEnd(text: string): string {
+export function neutraliseBodyEnd(text: string, onNoCloser?: () => void): string {
   // #6473 comes last: a start the first pass escaped no longer matches it.
-  return closeBareTextareaAtEnd(closeFenceAtEnd(escapeHashInterruptedListFence(escapeUnterminatedHtml(text))));
+  return closeBareTextareaAtEnd(closeFenceAtEnd(escapeHashInterruptedListFence(escapeUnterminatedHtml(text)), onNoCloser));
 }

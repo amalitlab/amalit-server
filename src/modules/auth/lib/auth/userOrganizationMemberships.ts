@@ -21,9 +21,9 @@
  * its own.
  *
  * What "the same tick" assumes: every resolver that is ready asks before the batch is flushed (`setImmediate`, after the
- * microtasks). The gate awaits nothing for most callers; for a caller with a session id, `requirePersonAsThemselves`
- * awaits a database read per User, so those Users arrive in more than one batch. That costs the saving, never
- * correctness: each batch answers every User that asked it.
+ * microtasks). The gate reads the database at most once per request context (the session row, for a caller with a
+ * session id), and the Users waiting on that one answer go on together. Users that still arrive in different ticks cost
+ * the saving, never correctness: each batch answers every User that asked it.
  */
 import { Prisma } from '../../../../generated/prisma/index.js';
 import { ORG_OWN_INCLUDE } from '../../api/graphql/schema/orgInclude.js';
