@@ -19,6 +19,7 @@ import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { teamChatMutations } from '../../../../platform/api/graphql/schema/resolvers.teamChat.js';
 import { extractMentions } from '../../../../platform/lib/teamChatMentions.js';
+import { liveTickerNameTaken } from '../../../lib/tickers/nameClash.js';
 import { resolveTickerRef } from '../../../lib/tickers/tickerRef.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
 
@@ -177,13 +178,44 @@ describe('tickers — create, read, URN, slug', () => {
     expect((await Q.tickers({}, { appRef: app.id }, ctx(member.id))).map((t: any) => t.id).sort()).toEqual([again.id, third.id].sort());
   });
 
-  it('#7815: _ and % in a name are literal: Run_once and 100% live beside Run-once and 100x, a case-only twin is still refused', async () => {
-    await createTicker(ctx(member.id), { name: 'Run-once' });
-    await createTicker(ctx(member.id), { name: '100x' });
-    expect((await createTicker(ctx(member.id), { name: 'Run_once' })).name).toBe('Run_once');
-    expect((await createTicker(ctx(member.id), { name: '100%' })).name).toBe('100%');
-    await expectCode(createTicker(ctx(member.id), { name: 'RUN_ONCE' }), 'TICKER_NAME_TAKEN');
-    await expectCode(createTicker(ctx(member.id), { name: '100%' }), 'TICKER_NAME_TAKEN');
+  it('a name whose slug would keep a character the shape check refuses is created with a mapped slug, never INTERNAL_SERVER_ERROR (#7753)', async () => {
+    const cases: Array<[string, string]> = [['Weekly_run', 'weekly-run'], ['x_y', 'x-y'], ['Run.once', 'run-once'], ['a.b', 'a-b'], ['Éclair', 'eclair']];
+    for (const [name, slug] of cases) {
+      const t = await createTicker(ctx(member.id), { name });
+      expect(t, name).toMatchObject({ name, slug });
+      expect(t.slug).toMatch(/^[a-z0-9][a-z0-9-]{0,99}$/);
+    }
+  });
+
+  it('the name clash is against live names ignoring case, not the slug: Daily_run is free next to Daily-run and Daily run (#7753)', async () => {
+    const dash = await createTicker(ctx(member.id), { name: 'Daily-run' });
+    const space = await createTicker(ctx(member.id), { name: 'Daily run' });
+    expect([dash.slug, space.slug]).toEqual(['daily-run', 'daily-run-2']);
+    expect((await createTicker(ctx(member.id), { name: 'Daily_run' })).slug).toBe('daily-run-3');
+    await expectCode(createTicker(ctx(member.id), { name: 'DAILY_RUN' }), 'TICKER_NAME_TAKEN');
+  });
+
+  it('a rename skips the ticker itself, and `_` and `%` in a name are not wildcards (exceptId, #7753)', async () => {
+    const mine = await createTicker(ctx(member.id), { name: 'Daily-run' });
+    const other = await createTicker(ctx(member.id), { name: 'Hourly run' });
+    // Its own name in another case is not a clash with itself.
+    await expect(M.updateTicker({}, { ref: mine.id, input: { name: 'DAILY-RUN' } }, ctx(member.id))).resolves.toMatchObject({ name: 'DAILY-RUN' });
+    // Another live ticker's name, in another case, is.
+    await expectCode(M.updateTicker({}, { ref: mine.id, input: { name: 'hourly RUN' } }, ctx(member.id)), 'TICKER_NAME_TAKEN');
+    // A pattern character is only itself: neither name matches `Hourly_run` or `%`.
+    await expect(M.updateTicker({}, { ref: mine.id, input: { name: 'Hourly_run' } }, ctx(member.id))).resolves.toMatchObject({ name: 'Hourly_run' });
+    await expect(M.updateTicker({}, { ref: other.id, input: { name: '%' } }, ctx(member.id))).resolves.toMatchObject({ name: '%' });
+  });
+
+  it('liveTickerNameTaken: exceptId leaves out that ticker only, and a deleted ticker never counts (#7753)', async () => {
+    const t = await createTicker(ctx(member.id), { name: 'Daily-run' });
+    expect(await liveTickerNameTaken(db, app.id, 'DAILY-RUN')).toBe(true);
+    expect(await liveTickerNameTaken(db, app.id, 'DAILY-RUN', t.id)).toBe(false);
+    expect(await liveTickerNameTaken(db, app.id, 'DAILY-RUN', 'some-other-id')).toBe(true);
+    expect(await liveTickerNameTaken(db, app.id, 'Daily_run')).toBe(false);
+    expect(await liveTickerNameTaken(db, app.id, '%')).toBe(false);
+    await M.deleteTicker({}, { ref: t.id }, ctx(member.id));
+    expect(await liveTickerNameTaken(db, app.id, 'Daily-run')).toBe(false);
   });
 
   it('a name that slugifies to nothing still creates, with the fallback slug', async () => {
@@ -290,16 +322,6 @@ describe('tickers — edit and delete', () => {
     await expectCode(M.updateTicker({}, { ref: a.id, input: { name: 'beta' } }, ctx(member.id)), 'TICKER_NAME_TAKEN');
     const renamed = await M.updateTicker({}, { ref: a.id, input: { name: 'ALPHA' } }, ctx(member.id));
     expect(renamed).toMatchObject({ name: 'ALPHA', slug: 'alpha' });
-  });
-
-  it('#7815: renaming to a name that only matches another ticker as a wildcard is allowed; a backslash is literal too', async () => {
-    const a = await createTicker(ctx(member.id), { name: 'Alpha' });
-    await createTicker(ctx(member.id), { name: 'Run-once' });
-    await createTicker(ctx(member.id), { name: 'Back\\slash' });
-    expect((await M.updateTicker({}, { ref: a.id, input: { name: 'Run_once' } }, ctx(member.id))).name).toBe('Run_once');
-    expect((await M.updateTicker({}, { ref: a.id, input: { name: 'Pct%' } }, ctx(member.id))).name).toBe('Pct%');
-    await expectCode(M.updateTicker({}, { ref: a.id, input: { name: 'run-ONCE' } }, ctx(member.id)), 'TICKER_NAME_TAKEN');
-    await expectCode(M.updateTicker({}, { ref: a.id, input: { name: 'BACK\\SLASH' } }, ctx(member.id)), 'TICKER_NAME_TAKEN');
   });
 
   it('clears quiet hours and channels explicitly, never by absence', async () => {

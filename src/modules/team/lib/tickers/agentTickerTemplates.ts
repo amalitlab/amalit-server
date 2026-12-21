@@ -17,9 +17,11 @@ import { lockAppInstallation } from '../../../platform/lib/appInstallations.js';
 // "no templates yet" read, which a row lock cannot (there is no row to lock).
 
 import { Prisma } from '../../../../generated/prisma/index.js';
+import { escapePrismaLikePattern } from '../../../../shared/integrations/db/likePattern.js';
 import { currentActor } from '../../../../shared/lib/requestActor.js';
 import { TICKER_NAME_MAX } from './bounds.js';
 import { nextFreeTickerSlug } from './tickerSlug.js';
+import { liveTickerNameTaken } from './nameClash.js';
 import { templateTickCode } from './tickCode.js';
 
 /** The only template shape that exists; the CHECK on `agent_ticker_templates` refuses any other. */
@@ -138,9 +140,7 @@ export async function planGeneratedTickers(
   const seen = new Set<string>();
   for (const plan of plans) {
     const key = plan.name.toLowerCase();
-    // #7815: lower(name) = lower($1) as tickers_app_name_live_uniq compares; `mode: 'insensitive'` is ILIKE (`_`, `%` wildcards).
-    const clash = seen.has(key) || (await tx.$queryRaw<{ id: string }[]>`
-      SELECT id FROM tickers WHERE app_id = ${args.appId} AND deleted_at IS NULL AND lower(name) = lower(${plan.name}) LIMIT 1`).length > 0;
+    const clash = seen.has(key) || (await liveTickerNameTaken(tx, args.appId, plan.name));
     if (clash) throw new GeneratedTickerNameTakenError(plan.name);
     seen.add(key);
   }

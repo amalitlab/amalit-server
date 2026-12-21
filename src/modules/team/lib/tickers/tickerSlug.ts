@@ -24,13 +24,16 @@ export function tickerSlugBase(name: string): string {
 }
 
 /**
- * #7815: the slug a ticker is minted under. The shared atom allows `.` and `_`, tickers_chk_tickers_shape does not
- * (slug ~ '^[a-z0-9][a-z0-9-]{0,99}$'), so `Run_once` would be refused by the database: both fold to `-`. The tick code
- * keeps {@link tickerSlugBase} (cor:agt:110:01 codes may hold `_`).
+ * #7753: the slug atom a ticker name MINTS, which always satisfies `chk_tickers_shape` (`^[a-z0-9][a-z0-9-]{0,99}$`).
+ * {@link tickerSlugBase} keeps `_` and `.` (legal in a URN atom, not in a ticker slug) and drops an accented letter whole;
+ * here a letter loses its accent first (`Éclair` is `eclair`), and each run of any other character outside `[a-z0-9-]` is
+ * one hyphen (`Weekly_run` is `weekly-run`). A name with nothing left takes {@link TICKER_SLUG_FALLBACK}, as before.
+ * `tickerSlugBase` itself is unchanged: the tick codes backfilled from it (#2733) are stored values.
  */
 export function tickerSlugAtom(name: string): string {
-  const slug = tickerSlugBase(name).replace(/[._-]+/g, '-').replace(/^-+|-+$/g, '');
-  return slug === '' ? TICKER_SLUG_FALLBACK : slug;
+  const base = tickerSlugBase(name.normalize('NFD').replace(/\p{M}+/gu, '').replace(/[_.]+/g, '-'));
+  const atom = base.replace(/[^a-z0-9-]+/g, '-').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '');
+  return atom === '' ? TICKER_SLUG_FALLBACK : atom;
 }
 
 type TickerSlugDb = {

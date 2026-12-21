@@ -8,6 +8,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { useBodyEndClock } from '../../../lib/specLint.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
@@ -62,12 +63,12 @@ describe('#5109 Node.specLint', () => {
       return Object.values(r.data as Record<string, { specLint: { rule: string }[] }>).map((x) => x.specLint[0]!.rule).sort();
     };
     // the clock jumps a minute at every look, so the first judged spec spends the whole budget
-    let t = performance.now();
-    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (t += 60_000));
+    let t = 0;
+    const restoreClock = useBodyEndClock(() => (t += 60_000));
     try {
       expect(await rulesOf()).toEqual(['BODY_END_NOT_CHECKED', 'BODY_END_UNTERMINATED']);
       expect(await rulesOf()).toEqual(['BODY_END_NOT_CHECKED', 'BODY_END_UNTERMINATED']);
-    } finally { clock.mockRestore(); }
+    } finally { restoreClock(); }
   });
 
   it('a restricting sentence warns and names itself; a because, or a link to a ruling, clears it', async () => {
@@ -86,6 +87,16 @@ describe('#5109 Node.specLint', () => {
     const other = await node('notes:todo', 'Never do this.');
     expect((await read(retired.id)).data?.node).toMatchObject({ specLint: [] });
     expect((await read(other.id)).data?.node).toMatchObject({ specLint: [] });
+  });
+
+  it('#7719: a retired Feature whose body ends inside an open construct is reported; its other checks are not run', async () => {
+    const f = await node('cor:api:120', '# Feature Spec: L\n\nX is excluded from the list.\n\n<pre x=\n', { role: 'spec.feature', tags: ['superseded'] });
+    expect((await read(f.id)).data?.node).toMatchObject({ specLint: [{ citation: 'cor:api:120', rule: 'BODY_END_UNTERMINATED', severity: 'ERROR', line: 5 }] });
+  });
+
+  it('#7719: the served description of Node.specLint says what a retired spec gets', () => {
+    expect(typeDefs).toContain('a retired spec has only the body-end findings, never the Why or sentence ones');
+    expect(typeDefs).not.toContain('a retired one, have no findings');
   });
 
   it('a caller who cannot read the node gets no node, so no findings (the node gate, byte-identical to a missing ref)', async () => {

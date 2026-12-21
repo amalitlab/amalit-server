@@ -36,7 +36,7 @@ import { effectiveMaxRevCount } from '../../../lib/platformRevCap.js';
 import { canReadMemory } from '../../../mcp/access-control.js';
 import { edgeSetMarkFor, outgoingRowsAfterMark } from './edgeSetMarkRead.js';
 import { guardCoreNodeFields } from './nodeFieldGuards.js';
-import { commentFieldResolvers } from './resolvers.comments.js';
+import { commentFieldResolvers, isConcealedCommentHistory } from './resolvers.comments.js';
 import {
   type Context,
   loadEdgeEndpointNode,
@@ -414,7 +414,6 @@ const nodeFields = {
       const row = await nodeBytesOf(ctx, n.id);
       if (!row || row.revision === null) return null;
       for (const memoryId of row.memoryIds) if (!(await isMemoryReadableCached(ctx, memoryId))) return null;
-      const { isConcealedCommentHistory } = await import('./resolvers.comments.js');
       if (await isConcealedCommentHistory(ctx, n.id)) return null;
       return row.revision.toString();
     },
@@ -485,6 +484,7 @@ const nodeFields = {
       );
       // Match Node.revision's lazy raw-writer reconcile, so a response cannot
       // display the advanced revision beside validation for the old number.
+      // Called without Node.revision's guards: this field is guarded itself (guardCoreNodeFields), so they have already run.
       const revSeq = await resolveNodeRevision(n, _, ctx);
       if (revSeq !== n.revSeq) return resolveContentValidation({ ...n, revSeq }, ctx);
       const selected = await selectedReport;

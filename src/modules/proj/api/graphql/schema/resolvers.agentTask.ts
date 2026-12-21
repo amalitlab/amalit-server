@@ -56,6 +56,14 @@ export { inTaskWriteTx, type RunCreator, type KeyCreator };
 // session id it has seen. A request that NAMED a session that did not
 // validate is refused rather than silently acting as its human driver.
 //
+// THE WRITE REFUSALS LIVE IN PLATFORM (#6881, #7498): `requireWritable` (the impersonation refusal, the uninstalled-App
+// refusal) and `actorManagesApp` (false for an impersonated caller) are in platform/api/graphql/schema/appAccessGate.ts, not
+// in this file. The #876 class sweep, which read the impersonation guards of the files it named, therefore no longer covers
+// the task writes here: a guard removed from the gate is caught by the behavioural pins in
+// resolvers.impersonatedTaskWrite7498.test.ts, which call the resolvers directly, not by a search of this file. Two
+// exceptions: the first layer of `actorManagesApp` is pinned alone in platform's actorManagesAppImpersonation7498.test.ts
+// (here it hides behind `managesApp`), and the same line in `admitOnHolderRight` is not pinned (#7818).
+//
 // EVERY WRITE RE-GATES INSIDE ITS TRANSACTION (#1713 review, Diego P2-A):
 // `inTaskWriteTx` runs under `withAuthorizedTx`, taking SHARED authority
 // anchors on the App (+ its org, or its owner) and the caller — the anchors
@@ -226,14 +234,18 @@ export function notAssignee(actor: TaskActor, message: string, ext: Record<strin
   return taskError('TASK_NOT_ASSIGNEE', message + note, { ...ext, actor: actor.kind === 'worker' ? 'worker' : 'person' });
 }
 /**
- * #6577: the most ancestors a rejection's owner walk visits. A task handle is at most 16 levels (the database refuses more,
- * prisma/agent-task-number-invariants.sql), so a real ancestry never reaches this; it only stops a legacy or corrupted
- * ancestry from keeping the transaction walking until its timeout.
+ * #6577: the most real ancestors (project zero not counted) a rejection's owner walk visits. A task handle is at most 16
+ * levels (the database refuses more, prisma/agent-task-number-invariants.sql), so a real ancestry never reaches this; it only
+ * stops a legacy or corrupted ancestry from keeping the transaction walking until its timeout. A chain of exactly this many
+ * ancestors, topped by project zero, is walked; one more is refused (#7695).
  */
 export const MAX_OWNER_WALK_DEPTH = 32;
-/** #6577: the coded refusal for an ancestry the owner walk cannot finish (a cycle, or deeper than the bound). Nothing is written. */
+/**
+ * #6577: the coded refusal for a parent chain the rejection cannot follow to the end (a loop, too many levels, or a parent that
+ * is gone). Nothing is written. #7695: the message says what is wrong and what to do, not how the check is built.
+ */
 const ancestryRefused = (taskRef: string, why: string): GraphQLError =>
-  taskError('TASK_ANCESTRY_INVALID', `This task's ancestry ${why}, so it cannot be rejected.`, { taskId: taskRef });
+  taskError('TASK_ANCESTRY_INVALID', `This task cannot be rejected: its chain of parent tasks ${why}. The task's parent links need repair by an App admin; nothing was changed.`, { taskId: taskRef });
 // #5168: the miss names no task, so `taskId` would only relay the caller's own ref; it is left off.
 const notFound = (_taskRef: string): GraphQLError =>
   taskError('TASK_NOT_FOUND', 'Task not found.');
@@ -2883,13 +2895,16 @@ export const agentTaskMutations = {
       // #6577: bounded and cycle-aware. Task creation constrains ancestry, but a legacy or corrupted cycle must end in a
       // coded refusal, not a walk that runs until the transaction's timeout; the refusal rolls the rejection back.
       let root = task;
+      // #7695: `depth` counts the real ancestors visited (the task itself and project zero are not ancestors in the count).
       const walked = new Set<string>([task.id]);
+      let depth = 0;
       while (root.parentTaskId) {
-        if (walked.size > MAX_OWNER_WALK_DEPTH) throw ancestryRefused(taskRef, 'is deeper than the owner walk allows');
         const parent = await tx.agentTask.findFirst({ where: { id: root.parentTaskId, appId: app.id } });
-        if (!parent) throw new Error('Task parent missing');
+        if (!parent) throw ancestryRefused(taskRef, 'names a parent task that no longer exists in this App');
         if (parent.handle === PROJECT_ZERO_HANDLE) break;
-        if (walked.has(parent.id)) throw ancestryRefused(taskRef, 'is its own ancestor');
+        if (walked.has(parent.id)) throw ancestryRefused(taskRef, 'loops back to itself');
+        depth += 1;
+        if (depth > MAX_OWNER_WALK_DEPTH) throw ancestryRefused(taskRef, `is more than ${MAX_OWNER_WALK_DEPTH} levels deep`);
         walked.add(parent.id);
         root = parent;
       }
