@@ -162,14 +162,24 @@ describe('#7548 the README surface_diff recipe', () => {
   it('installs after each switch, so a branch that changes the lockfile exports with its own dependencies', () => {
     expect(recipe).not.toBe('');
     const lines = recipe.split('\n');
+    const at = (match: (l: string) => boolean): number => {
+      const i = lines.findIndex(match);
+      expect(i, 'a line of the recipe is missing').toBeGreaterThanOrEqual(0);
+      return i;
+    };
     const installs = lines.filter((l) => l.includes('pnpm install --frozen-lockfile'));
     expect(installs).toHaveLength(2);
-    // the first install is on the base side (after the detach), the second on the branch (after switching back), each before its export
-    expect(lines.findIndex((l) => l.includes('git switch --detach'))).toBeLessThan(lines.findIndex((l) => l === installs[0]));
-    expect(lines.findIndex((l) => l.includes('git switch -'))).toBeLessThan(lines.findIndex((l) => l === installs[1]));
     for (const l of installs) expect(l).toMatch(/pnpm install --frozen-lockfile --silent && pnpm -s modules:surface/);
+    // the first install is on the base side (after the detach), the second on the branch (after switching back), each before its export
+    const detach = at((l) => l.includes('git switch --detach'));
+    const back = at((l) => /^\s*git switch - \|\| return 1$/.test(l));
+    const base = at((l) => l === installs[0]);
+    const branch = at((l) => l === installs[1]);
+    expect(detach).toBeLessThan(base);
+    expect(base).toBeLessThan(back);
+    expect(back).toBeLessThan(branch);
     // a base failure still switches back before it returns
-    expect(recipe.indexOf('git switch - ||')).toBeLessThan(recipe.indexOf('the base install or export failed'));
+    expect(back).toBeLessThan(at((l) => l.includes('the base install or export failed')));
   });
 
   it('reports diff exit 0 as unchanged, 1 as CHANGED and anything else as a failure, not as CHANGED', () => {

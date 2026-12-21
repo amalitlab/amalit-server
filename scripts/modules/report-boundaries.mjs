@@ -92,13 +92,13 @@ export function walk(root, rel, out) {
 // A static statement starts its line: `import … from '…'`, `export … from '…'` or a bare `import '…'`. Anchoring at the
 // line start is what keeps a statement quoted in a comment or a string out (a JSDoc line starts with `*`). A comment inside the import list is read
 // through (#7547); a statement quoted in a template literal still counts, as the README's limits say.
-const STATEMENT_RE = /^[ \t]*(?:import|export)\s+(type\s+(?=[\w{*]))?(?:(?:[\w*{}\s,$]|\/\/[^\n]*|\/\*[\s\S]*?\*\/)+?\s+from\s+)?(['"])(\.{1,2}\/[^'"\n]+)\2/gm;
+const STATEMENT_RE = /^[ \t]*(?:import|export)\s+(type\s+(?=[\w{*]))?(?:(?:[\w*{}\s,$]|\/\/[^\n]*(?![^\n])|\/\*(?:[^*]|\*(?!\/))*\*\/)+?\s+from\s+)?(['"])(\.{1,2}\/[^'"\n]+)\2/gm;
 // `import('…')` and `require('…')` anywhere in a line. Followed by `.Name` it is a type (`import('./a.js').Row`), as it
 // is after `typeof`; anything else loads the module.
 const CALL_RE = /\b(?:import|require)\s*\(\s*(['"])(\.{1,2}\/[^'"\n]+)\1\s*\)(\s*\.\s*[A-Z_$])?/g;
 const MOCK_ARGUMENT_RE = /\bvi\s*\.\s*(?:mock|doMock)\s*\(\s*$/;
 // Comments and blanks at the end of a text, which the compiler's parser reads as trivia between `vi.mock(` and its argument.
-const TRAILING_TRIVIA_RE = /(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)+$/;
+const TRAILING_TRIVIA_RE = /(?:\s|\/\*(?:[^*]|\*(?!\/))*\*\/|\/\/[^\n]*(?![^\n])\n)+$/;
 // How far back a mock's opening is looked for (#7547): enough for a long comment between the paren and the import.
 const MOCK_LOOKBACK = 2000;
 const IN_COMMENT_RE = /^\s*(?:\/\/|\/?\*)|(?:^|[^:'"`])\/\/|\/\*(?:(?!\*\/).)*$/;
