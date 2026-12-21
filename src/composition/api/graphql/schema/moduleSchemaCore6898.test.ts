@@ -13,8 +13,8 @@
  *   (User.email) and core's own gates travel with the fields;
  * - a deployment switch prunes it as it prunes /graphql.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { buildSchema, isInputObjectType, isObjectType, parse, type GraphQLNamedType, type GraphQLSchema } from 'graphql';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildSchema, isInputObjectType, isObjectType, isTypeExtensionNode, parse, type GraphQLNamedType, type GraphQLSchema } from 'graphql';
 import { ApolloServer } from '@apollo/server';
 import { moduleManifests, modules } from '../../../modules.js';
 import { moduleGraphqlPath, moduleGraphqlPaths, type ModuleGraphql, type ModuleManifest } from '../../../../shared/lib/moduleManifest.js';
@@ -64,8 +64,12 @@ function fieldLines(type: GraphQLNamedType): Map<string, string> {
   return lines;
 }
 
-/** auth's types that core's part reaches, and so its endpoint serves (QTT = A). Written out: a type that joined or left shows here. */
-const AUTH_TYPES_SERVED = ['Organization', 'Role', 'User'];
+/**
+ * auth's types that core's part reaches, and so its endpoint serves (QTT = A): the three it names (Organization, Role,
+ * User) and the four those name in turn, without which their fields would not stand (Organization.members is
+ * [OrgMember!]!, and so on). Written out: a type that joined or left shows here.
+ */
+const AUTH_TYPES_SERVED = ['OrgMember', 'Organization', 'Role', 'SharedOrganization', 'SharedOrganizationsPage', 'User', 'UserOrganizationMembership'];
 
 /**
  * The fields the whole schema has on core's endpoint's types and the endpoint has not: each is answered by a module
@@ -98,6 +102,9 @@ describe("core's manifest", () => {
 });
 
 describe("core's endpoint schema", () => {
+  // The whole surface: `whole` is the unpruned schema text, so the switches are on here (they are judged below).
+  beforeEach(() => { vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true'); vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', 'true'); });
+
   it("has core's 42 queries and 78 mutations, exactly the keys of core's maps, and none of auth's root fields", () => {
     const schema = own();
     const queries = Object.keys(schema.getQueryType()!.getFields()).sort();
@@ -126,7 +133,7 @@ describe("core's endpoint schema", () => {
     const schema = own();
     const authOwn = buildSchema(authEndpoint().typeDefs);
     const authDefined = new Set(parse(authTypeDefs).definitions
-      .filter((d) => 'name' in d && d.name && !d.kind.endsWith('_EXTENSION')).map((d) => (d as { name: { value: string } }).name.value));
+      .filter((d) => 'name' in d && d.name && !isTypeExtensionNode(d) && d.name.value !== 'Query' && d.name.value !== 'Mutation').map((d) => (d as { name: { value: string } }).name.value));
     const served = namedTypes(schema).map((t) => t.name).filter((name) => authDefined.has(name)).sort();
     expect(served).toEqual(AUTH_TYPES_SERVED);
     for (const name of AUTH_TYPES_SERVED) {
@@ -150,7 +157,7 @@ describe("core's endpoint schema", () => {
 
   it("names no type of another module's: no App, Agent, MemoryAppLink, and no auth type core's part does not reach", () => {
     const schema = own();
-    for (const name of ['App', 'Agent', 'MemoryAppLink', 'NodeApprovalReceipt', 'AgentTask', 'Worker', 'AuthContext', 'ImpersonationSession', 'OrgMember']) {
+    for (const name of ['App', 'Agent', 'MemoryAppLink', 'NodeApprovalReceipt', 'AgentTask', 'Worker', 'AuthContext', 'ImpersonationSession']) {
       expect(schema.getType(name), name).toBeUndefined();
     }
   });
@@ -163,6 +170,9 @@ describe("core's endpoint schema", () => {
 });
 
 describe('one resolver for a field, at both endpoints', () => {
+  // The whole surface: `whole` is the unpruned schema text, so the switches are on here (they are judged below).
+  beforeEach(() => { vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true'); vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', 'true'); });
+
   it("every field core's endpoint serves has the same resolver function as /graphql, or none in both", () => {
     const mine = coreEndpoint().resolvers;
     let withResolver = 0;
