@@ -263,6 +263,29 @@ describe('#7757 a write under an unresolvable session is refused, and nothing is
     expect(await gqlNode('own:ended:id')).toBeNull();
   });
 
+  it('another person\'s session whose id equals my handle does not shadow it, on /mcp and /graphql', async () => {
+    const mine = await db.session.findUniqueOrThrow({ where: { id: sessionId } });
+    const other = await db.user.findFirstOrThrow({ where: { handle: 'handle-other' } });
+    // session ids are caller-chosen: the other person opens (and ends) sessions whose ids are my handle
+    await db.session.create({ data: { id: HANDLE, appId: mine.appId, userId: other.id, type: 'DEVELOPER', startedAt: new Date() } });
+    const call = await mcpConnection();
+    expect(isError(await call('hadron_create_node', { urn: uri('shadow:mcp'), name: 'm' }, HANDLE))).toBe(false);
+    expect(await attributionAt('shadow:mcp')).toEqual({ createdByWorkerId: worker.id, createdByAgentId: agent.id });
+    expect((await graphql(CREATE, createInput('shadow:gql'), HANDLE)).body.errors).toBeUndefined();
+    expect(await gqlNode('shadow:gql')).toEqual({ createdByWorkerId: worker.id, createdByAgentId: agent.id });
+    await db.session.update({ where: { id: HANDLE }, data: { endedAt: new Date() } });
+    expect((await graphql(CREATE, createInput('shadow:gql:ended'), HANDLE)).body.errors).toBeUndefined();
+  });
+
+  it('a mutation that mixes an exempt field with a write is still refused under a stale header', async () => {
+    const mixed = await graphql(
+      'mutation($i: CreateNodeInput!, $id: ID!) { endSession(id: $id) { id } createNode(input: $i) { id } }',
+      { ...createInput('mixed'), id: sessionId }, 'no-such-handle',
+    );
+    expect(mixed.body.errors?.[0]?.extensions?.code, JSON.stringify(mixed.body)).toBe('SESSION_NOT_BOUND');
+    expect(await gqlNode('mixed')).toBeNull();
+  });
+
   it('control: a write with no header, and one naming an open session, is not refused', async () => {
     const call = await mcpConnection();
     expect(isError(await call('hadron_create_node', { urn: uri('ctl:none'), name: 'n' }))).toBe(false);
