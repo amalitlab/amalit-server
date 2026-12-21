@@ -79,6 +79,9 @@ beforeEach(async () => {
   await db.agentOrgGrant.create({ data: { orgId: importerOnly.id, agentId: other.id, activatedAt: new Date() } }); // the importer's, not the Agent's
   await mkApp('unlicensedDerived', importerOnly.id, other.id);
   await mkApp('uninstalled', home.id, agent.id, { uninstalledAt: new Date() });
+  // A derived install in the Agent's OWN organization (the App holds the importer `other`, also home's): main counts it usable
+  // whatever the organization's grant to itself says, and here that grant is revoked (Gabriel, blind P2 at 3503f3c1).
+  await mkApp('sameOrgDerived', home.id, other.id);
   await mkApp('deletedOrg', gone.id, agent.id);
   await db.agentImport.create({
     data: { parentAgentId: other.id, importedAgentId: agent.id, position: 1, agentOrgGrantOrgId: licensed.id, agentOrgGrantAgentId: agent.id },
@@ -90,6 +93,7 @@ describe('the reason, one definition of usable (R3)', () => {
   it.each([
     ['usableRow', null],
     ['usableDerived', null],
+    ['sameOrgDerived', null], // the Agent's own organization needs no grant, even derived and with its own grant revoked (as on main)
     ['revokedRow', 'LICENSE_REVOKED'],
     ['unlicensedRow', 'LICENSE_MISSING'],
     ['unlicensedDerived', 'LICENSE_MISSING'], // the importer's active grant licenses nothing for this App
@@ -219,6 +223,8 @@ describe('parity with the lists (R2) and cost (R5)', () => {
     expect(unanswered).toEqual(['deletedOrg']);
     const usable = answers.filter((s) => s !== null && s.usable).length;
     expect(usable).toBe(await Agent.appCount(agent, {}, viewer));
+    // Independent of the field: main's count for this fixture is the row, the licensed derived and the same-organization derived install.
+    expect(usable).toBe(3);
     expect(listed.length).toBeGreaterThan(usable);
     expect(answers.filter((s) => s !== null && !s.usable).every((s) => s.reason !== null)).toBe(true);
   });

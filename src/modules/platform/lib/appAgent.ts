@@ -198,16 +198,16 @@ export async function appInstallVerdictsForAgents(
   const subscriptionOf = new Map(subscriptions.map((row) => [`${row.userId}:${row.agentId}`, row]));
   const now = new Date();
   const set = (agentId: string, appId: string, reason: AppInstallUnusableReason | null) => verdicts.get(agentId)!.set(appId, reason);
-  for (const { appId, agentId, agent, app, installationKind } of orgInstalls) {
+  for (const { appId, agentId, agent, app } of orgInstalls) {
     if (app.deletedAt || !liveOrgs.has(app.organizationId!)) continue;
     if (app.uninstalledAt) { set(agentId, appId, 'APP_UNINSTALLED'); continue; }
     const grant = grantOf.get(`${app.organizationId}:${agentId}`);
-    const sameOrg = app.organizationId === agent.organizationId;
-    // cor:dmo:050:07 is silent on an install already there: the owning organization's own physical row stays usable after
-    // that organization revokes its own grant. A derived install is judged by the grant that exists, as the derived readers do.
-    if (installationKind === 'ROW' && sameOrg) set(agentId, appId, null);
-    else if (grant) set(agentId, appId, lifecycleReason(grant, now));
-    else set(agentId, appId, sameOrg ? null : 'LICENSE_MISSING');
+    // Main's rule, unchanged (it is the rule `Agent.appCount` and the chat start already read): an install in the Agent's own
+    // organization needs no grant, a physical row or a derived one alike, and a revoked or expired grant of that organization to
+    // itself changes nothing (cor:dmo:050:07 is silent on an install already there). Only a foreign organization's App is judged
+    // by the grant it holds, the App holder's own and never an importer's.
+    if (app.organizationId === agent.organizationId) set(agentId, appId, null);
+    else set(agentId, appId, grant ? lifecycleReason(grant, now) : 'LICENSE_MISSING');
   }
   const personal = personalInstalls.filter(({ app }) => !app.deletedAt);
   const eligible = await personalOrgAgentOwnerEligibleBatch(db, personal.map(({ app, agentId }) => ({ app, agentId })));
