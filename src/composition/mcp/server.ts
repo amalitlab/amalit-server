@@ -3971,7 +3971,10 @@ export function createMcpServerInstance(
           // address's own memory is, and answers like a missing node otherwise. It carries nothing from outside the branch.
           const targetBranch = await mcpBranchPrefixesFor(db, auth, target.memoryId);
           if (!targetBranch || !branchAdmitsLoc(targetBranch, target.loc)) return missing();
-          return serveNodeReadProjection({ id: movedId, memoryId: target.memoryId, loc: target.loc }, { rawUrn, contentScope, raw, fragment, matchedLiteral, branch: targetBranch });
+          // `rawUrn` stays the OLD address the caller asked for on purpose: the projection keys on the node it is handed (`id`, `memoryId`,
+          // `loc`, all CURRENT), and prints the node's current address, so the old address yields the same output as the current one.
+          const movedNode = { id: movedId, memoryId: target.memoryId, loc: target.loc };
+          return serveNodeReadProjection(movedNode, { rawUrn, contentScope, raw, fragment, matchedLiteral, branch: targetBranch });
         }
         node = await db.node.findFirst({
           where: { id: movedId, memoryId: target.memoryId, deletedAt: null },
