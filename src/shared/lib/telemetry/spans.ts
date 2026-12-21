@@ -54,16 +54,29 @@ export function spanSinkActive(): boolean {
 
 /**
  * Keep one finished database operation of the current scope for a span. Whether its trace is sampled is known only when
- * the root span is made, so every request keeps its candidates; the minimum duration and the cap bound what is held.
+ * the root span is made, so every request keeps its candidates; the minimum duration and the cap bound what is held. A
+ * full scope keeps its longest: a longer operation takes the place of the shortest held. Never throws: it runs while
+ * the operation's own result or error is on its way to the caller.
  */
 export function noteDbOperation(model: string | undefined, operation: string, startedAt: number, ms: number, failed: boolean): void {
   if (sink === null) return;
-  const { minMs, max } = sink.dbSpans;
-  if (ms < minMs || max === 0) return;
-  const scope = currentWorkScope();
-  if (!scope) return;
-  const kept: DbSpanRecord[] = (scope.dbSpans ??= []);
-  if (kept.length < max) kept.push({ model: model ?? null, operation, startedAt, ms, failed });
+  try {
+    const { minMs, max } = sink.dbSpans;
+    if (ms < minMs || max === 0) return;
+    const scope = currentWorkScope();
+    if (!scope) return;
+    const kept: DbSpanRecord[] = (scope.dbSpans ??= []);
+    const record: DbSpanRecord = { model: model ?? null, operation, startedAt, ms, failed };
+    if (kept.length < max) {
+      kept.push(record);
+      return;
+    }
+    let shortest = 0;
+    for (let i = 1; i < kept.length; i++) if (kept[i].ms < kept[shortest].ms) shortest = i;
+    if (ms > kept[shortest].ms) kept[shortest] = record;
+  } catch {
+    // The operation has run; a failing sink loses its span only.
+  }
 }
 
 /** Hand a closed request's lines to the sink. Never throws. */

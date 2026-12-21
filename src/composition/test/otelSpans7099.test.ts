@@ -224,6 +224,12 @@ describe('#7099 telemetry changes no response', () => {
     telemetry({ export: () => { thrown += 1; throw new Error('exporter down'); }, shutdown: async () => undefined }, { minMs: 0, max: 0 });
     const failing = await run();
     await vi.waitFor(() => expect(thrown).toBe(6));
+    // 3b: and alike when it throws with database spans in the trace.
+    thrown = 0;
+    telemetry({ export: () => { thrown += 1; throw new Error('exporter down'); }, shutdown: async () => undefined });
+    const failingDb = await run();
+    await vi.waitFor(() => expect(thrown).toBeGreaterThan(6));
+    expect(failingDb).toEqual(off);
     expect(on).toEqual(off);
     expect(failing).toEqual(off);
   });

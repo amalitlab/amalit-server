@@ -137,13 +137,13 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
   const dbSpans = options.dbSpans ?? { minMs: DEFAULT_DB_SPAN_MIN_MS, max: DEFAULT_DB_SPANS_MAX };
 
   /**
-   * The database spans of one trace: each scope's kept operations (its first `max` to finish) under that scope's span, in
-   * start order and at most `max` in all. Sets the root's count of the operations that got none. Called only for a recorded root.
+   * The database spans of one trace: each scope's kept operations (its longest `max`) under that scope's span, the longest
+   * `max` in all, made in start order. Sets the root's count of the operations that got none. Called only for a recorded root.
    */
   const addDbSpans = (root: Span, dbOps: unknown, sources: ReadonlyArray<{ scope: WorkScope; parent: Span }>): void => {
     const kept = sources.flatMap(({ scope, parent }) => (scope.dbSpans ?? []).map((op) => ({ op, parent })));
-    kept.sort((a, b) => a.op.startedAt - b.op.startedAt);
-    const made = kept.slice(0, dbSpans.max);
+    if (kept.length > dbSpans.max) kept.sort((a, b) => b.op.ms - a.op.ms);
+    const made = kept.slice(0, dbSpans.max).sort((a, b) => a.op.startedAt - b.op.startedAt);
     for (const { op, parent } of made) {
       const name = op.model === null ? op.operation : `${op.model}.${op.operation}`;
       const span = tracer.startSpan(`db ${name}`, {
@@ -154,7 +154,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       span.setStatus({ code: op.failed ? SpanStatusCode.ERROR : SpanStatusCode.OK });
       span.end(hrTimeOf(op.startedAt + op.ms));
     }
-    if (typeof dbOps === 'number') root.setAttribute('hadron.db_spans_dropped', Math.max(0, dbOps - made.length));
+    if (typeof dbOps === 'number') root.setAttribute('hadron.db_spans_dropped', dbOps - made.length);
   };
 
   const sink: SpanSink = {
@@ -183,6 +183,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       const parent = trace.setSpan(ROOT_CONTEXT, pass);
       const steps = Array.isArray(fields.steps) ? (fields.steps as Array<Record<string, unknown>>) : [];
       const sources = [{ scope, parent: pass }];
+      const ends: Array<() => void> = [];
       steps.forEach((step, i) => {
         const work = scope.children[i];
         const startedAt = work?.startedAt ?? scope.startedAt;
@@ -193,9 +194,11 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
         }, parent);
         setOutcome(span, step.outcome);
         if (work) sources.push({ scope: work, parent: span });
-        span.end(hrTimeOf(startedAt + (work?.durationMs ?? endedAt - startedAt)));
+        ends.push(() => span.end(hrTimeOf(startedAt + (work?.durationMs ?? endedAt - startedAt))));
       });
+      // Before the steps end, so no database span is made under an ended parent.
       if (pass.isRecording()) addDbSpans(pass, fields.db_ops, sources);
+      for (const end of ends) end();
       pass.end(hrTimeOf(endedAt));
     },
     async shutdown() {

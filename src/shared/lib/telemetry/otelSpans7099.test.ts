@@ -58,6 +58,14 @@ describe('#7099 settings', () => {
     expect(readOtelSettings({ ...on, AMALIT_TRACE_DB_SPAN_MIN_MS: '60000', AMALIT_TRACE_DB_SPANS_MAX: '1000' })).toEqual({ on: true, ratio: 0.02, dbSpans: { minMs: 60_000, max: 1000 } });
   });
 
+  it('a blank database span limit is the default, and with telemetry off a malformed one is not read', () => {
+    const on = { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example' };
+    expect(readOtelSettings({ ...on, AMALIT_TRACE_DB_SPAN_MIN_MS: '', AMALIT_TRACE_DB_SPANS_MAX: '  ' })).toEqual({ on: true, ratio: 0.02, dbSpans: DB_DEFAULT });
+    const malformed = { AMALIT_TRACE_DB_SPAN_MIN_MS: 'mk7099bad', AMALIT_TRACE_DB_SPANS_MAX: 'mk7099bad' };
+    expect(readOtelSettings(malformed)).toEqual({ on: false });
+    expect(readOtelSettings({ ...on, ...malformed, OTEL_SDK_DISABLED: 'true' })).toEqual({ on: false });
+  });
+
   it.each([
     ['OTEL_SDK_DISABLED', { OTEL_SDK_DISABLED: 'mk7099marker' }],
     ['OTEL_EXPORTER_OTLP_ENDPOINT', { OTEL_EXPORTER_OTLP_ENDPOINT: 'mk7099marker' }],
@@ -76,6 +84,8 @@ describe('#7099 settings', () => {
     ['OTEL_TRACES_SAMPLER_ARG', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_TRACES_SAMPLER_ARG: '1e-2' }],
     ['AMALIT_TRACE_DB_SPAN_MIN_MS', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', AMALIT_TRACE_DB_SPAN_MIN_MS: 'mk7099marker' }],
     ['AMALIT_TRACE_DB_SPAN_MIN_MS', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', AMALIT_TRACE_DB_SPAN_MIN_MS: '60001' }],
+    ['AMALIT_TRACE_DB_SPAN_MIN_MS', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', AMALIT_TRACE_DB_SPAN_MIN_MS: '1.5' }],
+    ['AMALIT_TRACE_DB_SPANS_MAX', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', AMALIT_TRACE_DB_SPANS_MAX: '+5' }],
     ['AMALIT_TRACE_DB_SPANS_MAX', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', AMALIT_TRACE_DB_SPANS_MAX: '-7' }],
     ['AMALIT_TRACE_DB_SPANS_MAX', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', AMALIT_TRACE_DB_SPANS_MAX: '1001' }],
   ])('a malformed %s refuses, naming the variable and not the value', (name, env) => {
@@ -312,15 +322,47 @@ describe('#7099 database spans (3b)', () => {
     expect(rest.find((s) => s.name === 'mk-job')!.attributes).toMatchObject({ 'hadron.db_ops': 4, 'hadron.db_spans_dropped': 1 });
   });
 
-  it('over the cap, a trace makes the earliest started of what its scopes hold', async () => {
+  it('a full scope keeps its longest operations, whenever they finish, and makes them in start order', () => {
+    const { exporter } = telemetryAt(1, undefined, { minMs: 5, max: 2 });
+    quietLog();
+    const scope = newWorkScope('graphql');
+    const t = performance.now();
+    runInWorkScope(scope, () => {
+      op('Node', 'count', 8, false, t);
+      op('Node', 'findMany', 6, false, t + 10);
+      op('Edge', 'findMany', 2000, false, t + 20); // the slow one, last: it takes the place of the 6 ms one
+      op('Edge', 'count', 7, false, t + 30); // shorter than both held
+    });
+    expect(scope.dbSpans).toHaveLength(2);
+    writeRequestLines(scope, done, null);
+    const { db, rest: [root] } = split(exporter.getFinishedSpans());
+    expect(db.map((s) => s.name)).toEqual(['db Node.count', 'db Edge.findMany']);
+    expect(root.attributes).toMatchObject({ 'hadron.db_ops': 4, 'hadron.db_spans_dropped': 2 });
+  });
+
+  it('over the cap, a trace makes the longest of what its scopes hold, in start order', async () => {
     const { exporter } = telemetryAt(0, undefined, { minMs: 5, max: 2 });
     quietLog();
     const t = performance.now();
     await runJobPass('mk-job', async () => {
-      op('Agent', 'findMany', 6, false, t + 30);
-      await jobStep('first', async () => { op('Node', 'findMany', 6, false, t + 20); op('Edge', 'findMany', 6, false, t + 10); });
+      op('Agent', 'findMany', 6, false, t);
+      await jobStep('first', async () => { op('Node', 'findMany', 9, false, t + 20); op('Edge', 'findMany', 7, false, t + 10); });
     });
     expect(split(exporter.getFinishedSpans()).db.map((s) => s.name)).toEqual(['db Edge.findMany', 'db Node.findMany']);
+  });
+
+  it('a job\'s database spans are made before their step ends', async () => {
+    const { exporter } = telemetryAt(0);
+    quietLog();
+    await runJobPass('mk-job', async () => { await jobStep('first', async () => { op('Node', 'findMany', 6); }); });
+    // The simple processor exports in the order the spans end.
+    expect(exporter.getFinishedSpans().map((s) => s.name)).toEqual(['db Node.findMany', 'first', 'mk-job']);
+  });
+
+  it('a sink that fails while an operation is noted changes nothing for the operation', () => {
+    const noop = { requestLines: () => undefined, jobPass: () => undefined, shutdown: async () => undefined };
+    setSpanSink({ ...noop, get dbSpans(): DbSpanLimits { throw new Error('sink down'); } });
+    expect(() => runInWorkScope(newWorkScope('graphql'), () => op('Node', 'findMany', 50))).not.toThrow();
   });
 });
 

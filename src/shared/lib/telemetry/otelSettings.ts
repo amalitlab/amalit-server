@@ -19,6 +19,8 @@
  * boots: it is the switch that makes telemetry yield.
  */
 
+import type { DbSpanLimits } from './spans.js';
+
 /** The default of `OTEL_TRACES_SAMPLER_ARG`. */
 export const DEFAULT_TRACE_RATIO = 0.02;
 
@@ -27,7 +29,7 @@ export const DEFAULT_DB_SPAN_MIN_MS = 5;
 /** The default of `AMALIT_TRACE_DB_SPANS_MAX`. */
 export const DEFAULT_DB_SPANS_MAX = 100;
 
-export type OtelSettings = { on: false } | { on: true; ratio: number; dbSpans: { minMs: number; max: number } };
+export type OtelSettings = { on: false } | { on: true; ratio: number; dbSpans: DbSpanLimits };
 
 const refuse = (name: string, rule: string): Error => new Error(`${name} must be ${rule} (the value set is not shown).`);
 
