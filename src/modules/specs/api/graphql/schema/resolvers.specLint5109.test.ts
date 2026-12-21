@@ -47,6 +47,13 @@ describe('#5109 Node.specLint', () => {
     expect((await read(ok.id)).data?.node).toMatchObject({ specLint: [] });
   });
 
+  it('#7388: a body that ends inside an unterminated construct is an ERROR of its own', async () => {
+    const n = await node('cor:api:120:06', '# Format Spec: L\n\nText.\n\n<pre x=\n', { role: 'spec.format' });
+    const r = await read(n.id);
+    expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
+    expect(r.data?.node).toMatchObject({ specLint: [{ citation: 'cor:api:120:06', rule: 'BODY_END_UNTERMINATED', severity: 'ERROR', sentence: null, line: 5 }] });
+  });
+
   it('a restricting sentence warns and names itself; a because, or a link to a ruling, clears it', async () => {
     const bare = await node('cor:api:120:03', '# Feature Spec: L\n\nX is excluded from the list.\n', { role: 'spec.feature' });
     const because = await node('cor:api:120:04', '# Feature Spec: L\n\nX is excluded from the list because it is noisy.\n', { role: 'spec.feature' });
