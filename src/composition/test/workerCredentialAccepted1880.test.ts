@@ -322,7 +322,7 @@ describe('#1880 S3: a listed door gives the credential no more than its worker h
       expect((await withdraw(key, other)).json.errors).toBeUndefined(); // the person's own token, as before
     }
     expect((await withdraw(a.raw, await ask(a.raw))).json.errors).toBeUndefined();
-  });
+  }, 30_000); // some twenty requests over HTTP, near the default limit on a busy host
 
   it('withdraws its own worker\'s signing request, never another worker\'s or the person\'s', async () => {
     // By the resolver: the signing fields are served only where PASSKEY_SIGNING_ENABLED is on, and the table lists this one.
