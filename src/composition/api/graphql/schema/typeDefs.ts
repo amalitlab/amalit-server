@@ -10074,8 +10074,10 @@ const restTypeDefs = `#graphql
     the matcher (hrn:node:hadronmemory.com:specs:cor:agt:050:02). The optional reason text is trimmed and limited to
     2,000 characters; it stays on the task. The event carries only the code. Worker owner, creator and root owner
     recipients are woken once except the rejecting worker; people read the event and task. Unknown tasks, other assignees and ended tasks are
-    refused with TASK_NOT_FOUND, TASK_NOT_ASSIGNEE and TASK_ENDED respectively. A task whose ancestry is a cycle, or more than
-    32 ancestors deep (legacy or corrupted data), is refused with TASK_ANCESTRY_INVALID; nothing changes on that refusal.
+    refused with TASK_NOT_FOUND, TASK_NOT_ASSIGNEE and TASK_ENDED respectively. A task whose chain of parent tasks
+    loops back to itself, is more than 32 levels deep, or names a parent that no longer exists is refused with
+    TASK_ANCESTRY_INVALID; nothing changes on that refusal. The parent links then need repair by an App admin before the
+    task can be rejected.
     """
     rejectAgentTask(taskRef: ID!, reason: AgentTaskHandBackInput!): AgentTask!
 
