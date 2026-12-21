@@ -422,6 +422,12 @@ platformNeeds.provide('modelGroups', 'proj', async () => {
   return Object.freeze({ effectiveModelGroups: m.effectiveModelGroups, matchingModelGroupNames: m.matchingModelGroupNames });
 });
 
+// `platform`'s slot `taskRefs` (hadron-server#7497), the same way: `proj`'s `resolveTaskRef`, loaded on the call.
+platformNeeds.provide('taskRefs', 'proj', async () => {
+  const m = await import('../../modules/proj/api/graphql/schema/resolvers.agentTask.js');
+  return Object.freeze({ resolveTaskRef: m.resolveTaskRef });
+});
+
 // `proj`'s two slots (`proj/needs.ts`, hadron-server#6887), the same way: `team`'s steps of the matcher tick and the
 // stall tick, its own functions, loaded on the call, so a test that mocks one of `team`'s files gets its mock.
 projNeeds.provide('matcherTickSteps', 'team', async () => {

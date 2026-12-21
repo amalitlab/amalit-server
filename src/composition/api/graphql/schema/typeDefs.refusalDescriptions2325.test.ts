@@ -49,7 +49,7 @@ describe('#3590 cloneAgent names the public refusal codes', () => {
 
 it('task writes retain the impersonation refusal independently of removed isolation doors', () => {
   // #6881: the refusal lives in `requireWritable`, which moved to platform with the App access gate; the task write
-  // transaction still re-runs it on the transaction client.
+  // transaction (`inTaskWriteTx`, moved to platform's `taskWriteTx.ts` by #7497) still re-runs it on the transaction client.
   expect(src('../../../../modules/platform/api/graphql/schema/appAccessGate.ts')).toMatch(/Impersonation sessions are read-only/);
-  expect(src('../../../../modules/proj/api/graphql/schema/resolvers.agentTask.ts')).toMatch(/requireWritable\(txCtx, fresh, \{ allowUninstalled: options\.allowUninstalledApp \}\)/);
+  expect(src('../../../../modules/platform/api/graphql/schema/taskWriteTx.ts')).toMatch(/requireWritable\(txCtx, fresh, \{ allowUninstalled: options\.allowUninstalledApp \}\)/);
 });
