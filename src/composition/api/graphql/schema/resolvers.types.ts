@@ -28,6 +28,9 @@ import { isRefusedPrincipal } from '../../../../modules/auth/lib/auth/requestPri
 import { currentActor, currentActorAmbiguity } from '../../../../shared/lib/requestActor.js';
 import { authorizationDenied } from '../../../../modules/auth/lib/auth/authorizationDenied.js';
 import { sessionEndReason } from '../../../../modules/platform/lib/sessionEndReason.js';
+import { appInstallVerdictOf, coarsen } from '../../../../modules/platform/lib/agentInstallationStatus.js';
+import { resolveAgentRef } from '../../../../modules/platform/lib/entityRef/agentRef.js';
+import { AgentNotFoundError, AmbiguousLegacyUrnError, UrnNotQualifiedError } from '../../../../shared/lib/entityRef/errors.js';
 // typeResolvers — GraphQL type-level field resolvers extracted from resolvers.ts
 // (split step 3). No behavior change.
 import { isLifecycleActive } from '@hadron-memory/access-control';
@@ -442,6 +445,75 @@ export async function filterReadableAppRows<T extends {
     recordAppAdmission(ctx, app, { via: 'member', ownerRoleMember: memberRoleOf.get(app.id) === APP_OWNER_MEMBER_ROLE });
     return true;
   });
+}
+
+/** One verdict per organization (or user-owned App) per request, keyed on the request context: a role changed between requests is judged on the next. */
+const fineReasonVerdicts = new WeakMap<object, Map<string, Promise<boolean>>>();
+/**
+ * #3464 slice B (Riana, AT0.5009.8): may this caller read the FINE reason an install is unusable (which licence cause, or that
+ * the owner is no longer eligible)? Only an organization ADMIN (a platform ADMIN or OWNER included, as `requireOrgRole` decides)
+ * or, for a user-owned App, its owning user or a current owner-role member: the people who can act on it. An impersonated
+ * session, a headless run, a worker-bound session and a caller with no user (an App key) act for someone else or for nobody,
+ * as `Organization.agentOrgGrants` rules, and read the coarse value. Decided once per organization per request.
+ */
+async function mayReadFineInstallReason(
+  ctx: Context,
+  app: { id: string; organizationId: string | null; ownerUserId: string | null },
+): Promise<boolean> {
+  if (ctx.impersonation || isRunPrincipal(ctx) || currentActor().workerId || currentActorAmbiguity() || !ctx.userId) return false;
+  if (app.organizationId !== null && ctx.organizationId && ctx.organizationId !== app.organizationId && !isPlatformAdmin(ctx)) return false;
+  const key = app.organizationId ?? `app:${app.id}`;
+  let perCtx = fineReasonVerdicts.get(ctx);
+  if (!perCtx) fineReasonVerdicts.set(ctx, (perCtx = new Map()));
+  let verdict = perCtx.get(key);
+  if (!verdict) {
+    verdict = (async () => {
+      if (app.organizationId !== null) {
+        try {
+          await requireOrgRole(ctx, app.organizationId, 'ADMIN');
+          return true;
+        } catch (e) {
+          if (e instanceof Error && e.message === 'Forbidden') return false;
+          throw e;
+        }
+      }
+      if (app.ownerUserId === ctx.userId) return true;
+      return (await ctx.db.appMember.findFirst({
+        where: { appId: app.id, userId: ctx.userId!, role: APP_OWNER_MEMBER_ROLE, app: { deletedAt: null } },
+        select: { appId: true },
+      })) !== null;
+    })();
+    perCtx.set(key, verdict);
+  }
+  return verdict;
+}
+
+/**
+ * #3464 slice B (Holger's ruling A, Q1): `App.agentInstallation(agentRef:)`. The order is Riana's R1: the install-list audience
+ * (the audience of `App.agents` and of `Agent.apps`, both), then the Agent read gate, then this App's installs, so a ref that
+ * names a real Agent installed elsewhere costs what a nonexistent one does, and every refusal is the same null, no error.
+ * Nothing but the enum leaves (R4): no date, grantor or id.
+ */
+async function agentInstallationOf(ctx: Context, parent: { id: string }, agentRef: string) {
+  if (await appRosterWithheld(ctx, parent)) return null;
+  const app = await loadReadableNestedApp(ctx, parent.id);
+  if (!app || (await keepInstallListAudience(ctx, [app])).length === 0) return null;
+  let agentId: string | null = null;
+  try {
+    const { id } = await resolveAgentRef(ctx.db, agentRef);
+    const readable = await readableNestedAgent(ctx, await ctx.db.agent.findUnique({
+      where: { id },
+      select: { id: true, deletedAt: true, visibility: true, organizationId: true, ownerUserId: true },
+    }));
+    agentId = readable?.id ?? null;
+  } catch (error) {
+    if (!(error instanceof AgentNotFoundError || error instanceof UrnNotQualifiedError || error instanceof AmbiguousLegacyUrnError)) throw error;
+  }
+  if (!agentId) return null;
+  const verdict = await appInstallVerdictOf(ctx, ctx.db, app.id, agentId);
+  if (!verdict) return null;
+  if (verdict.reason === null) return { usable: true, reason: null };
+  return { usable: false, reason: (await mayReadFineInstallReason(ctx, app)) ? verdict.reason : coarsen(verdict.reason) };
 }
 
 /**
@@ -1190,6 +1262,8 @@ export const typeResolvers = {
         .map(row=>row.agent)
         .filter((ag): ag is NonNullable<typeof ag> => ag !== null);
     },
+    // #3464 slice B: usable here, or why not. One null for every refusal (R1); see agentInstallationOf.
+    agentInstallation: (a: { id: string }, { agentRef }: { agentRef: string }, ctx: Context) => agentInstallationOf(ctx, a, agentRef),
     /**
      * #5185: this App's memory links. Only entries whose memory the viewer reads in their OWN right (not through any App) are
      * listed; the rest are absent and not counted. `active` is the shared at-use judgement of `src/modules/platform/lib/appMemoryLinks.ts`.

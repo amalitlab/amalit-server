@@ -20,6 +20,7 @@
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { isId as isIdFunc } from '../../../../shared/lib/entityRef/shape.js';
 import { parseUrnInput, assertFullyQualifiedUrn, normalizeUrnForLookup, UrnNotQualifiedError } from '../../../../shared/lib/urn.js';
+import { ANY_SCHEME } from '../../../../shared/lib/urnScheme.js';
 import { UserNotFoundError, AmbiguousUserRefError } from '../../../../shared/lib/entityRef/errors.js';
 import { refHasUnstorableChars } from '../../../../shared/lib/entityRef/refNamesNothing.js';
 import { escapePrismaLikePattern } from '../../../../shared/integrations/db/likePattern.js';
@@ -78,6 +79,9 @@ export async function resolveUserRef(
  * `AmbiguousUserRefError` rather than resolving to an arbitrary one (wrong-grantee
  * hazard on a share).
  */
+/** Any scheme, in any letter case. */
+const SCHEME_PREFIX = new RegExp(`^${ANY_SCHEME}:`, 'i');
+
 /**
  * Whether `resolveUserRefOrEmail` would read `ref` as an EMAIL — the one
  * precedence rule, exported so a caller that must treat an email lookup
@@ -85,7 +89,7 @@ export async function resolveUserRef(
  */
 export function isEmailUserRef(ref: string): boolean {
   const trimmed = ref.trim();
-  return trimmed.includes('@') && !/^(hrn|urn):/i.test(trimmed);
+  return trimmed.includes('@') && !SCHEME_PREFIX.test(trimmed);
 }
 
 /**
