@@ -11785,3 +11785,13 @@ model WakeCeilingEpisode {
   @@index([appId, endedAt])
   @@map("wake_ceiling_episodes")
 }
+
+/// #6899 (decision D-2026-12-05-005): the modules installed in this database, one row each. At start, a server that lacks a
+/// recorded module refuses, and one that has a module not recorded yet adds it. Nothing removes a row today: removing a
+/// module is an explicit step that has no command yet. The names are `INSTALLED_MODULE_NAMES` in `src/composition/modules.ts`.
+model InstalledModule {
+  name        String   @id
+  installedAt DateTime @default(now()) @map("installed_at")
+
+  @@map("installed_modules")
+}

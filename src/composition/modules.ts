@@ -13,3 +13,14 @@ export const moduleManifests = { auth: authModule, core: coreModule, specs: spec
 
 /** The same manifests as a list, lowest module first. */
 export const modules: readonly ModuleManifest[] = Object.values(moduleManifests);
+
+/**
+ * #6899 (decision D-2026-12-05-005): the name of every module this server has, as the database records them. A server that
+ * lacks a recorded name refuses to start (`recordInstalledModules`). It holds every folder of `src/modules/`, with a
+ * manifest or not, and `src/tools/gh/` as `gh`: a server without it would stop mirroring memories to Git, and nobody would be told.
+ * `GET /modules` lists endpoints, not these names. A new module folder joins this list; renaming a name here makes every
+ * existing database refuse the server.
+ */
+export const INSTALLED_MODULE_NAMES = [
+  'auth', 'core', 'specs', 'platform', 'proj', 'team', 'chatbot', 'analytics', 'fed', 'billing', 'gh',
+] as const;
