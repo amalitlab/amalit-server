@@ -38,8 +38,8 @@ const agentId = generateId();
 const ctx = (): Context => ({ db, userId, roles: ['READER'] });
 const asAgent = <T>(fn: () => Promise<T>) => runAsActor({ workerId: null, agentId, userId }, fn);
 
-/** Fill the slot with a recorder whose lookups answer through `answer`. */
-function fillSlot(answer: (code: string) => Answer | Promise<Answer>): void {
+/** Fill the slot with a recorder whose lookups answer through `answer`, and whose team memory is `team` (an id, or null for an App with none). */
+function fillSlot(answer: (code: string) => Answer | Promise<Answer>, team: string | null = 'team-memory-id'): void {
   expect(Object.keys(MEMBERS)).toEqual(['openRegisterAnswers']);
   const filled: RegisterAnswers = Object.freeze({
     openRegisterAnswers: (...args: Parameters<RegisterAnswers['openRegisterAnswers']>) => {
@@ -47,7 +47,7 @@ function fillSlot(answer: (code: string) => Answer | Promise<Answer>): void {
       opened.push(mine);
       return {
         answer: async (code: string, agent: string) => { mine.asked.push([code, agent]); return answer(code); },
-        teamMemory: async () => { mine.teamMemoryAsked += 1; return 'team-memory-id'; },
+        teamMemory: async () => { mine.teamMemoryAsked += 1; return team; },
       };
     },
   });
@@ -111,6 +111,20 @@ describe("#6891 a task warning's register answer is the answer of the slot", () 
     expect(opened[0]!.teamMemoryAsked).toBe(1);
     expect(opened[1]!.args[4]).toBe('team-memory-id'); // the memory the first read stored, passed on rather than dropped
     expect(opened[1]!.teamMemoryAsked).toBe(0); // and so not asked for again
+  });
+
+  it('a second read hands back a null team memory as null, not as unknown: an App with no team memory is not looked up again (#7638)', async () => {
+    fillSlot((code) => ({ code, state: 'UNMAPPED', taskLoc: null, taskUrn: null }), null);
+    const shared = ctx() as TaskWarningsContext;
+    await asAgent(async () => {
+      await emitTaskWarnings(shared, null, appId, { codes: ['task.create.no-source'] });
+      await emitTaskWarnings(shared, null, appId, { codes: ['task.cancel.open-children'] });
+    });
+    expect(opened).toHaveLength(2);
+    expect(opened[0]!.args[4]).toBeUndefined(); // nothing known on the first read
+    expect(opened[0]!.teamMemoryAsked).toBe(1);
+    expect(opened[1]!.args[4]).toBeNull(); // the first read found none: `null`, which `undefined` ("not looked up") must not replace
+    expect(opened[1]!.teamMemoryAsked).toBe(0);
   });
 
   it('a failed answer withholds that code and the codes after it, and the call still answers', async () => {
