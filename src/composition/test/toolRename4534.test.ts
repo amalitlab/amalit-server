@@ -67,12 +67,17 @@ async function answer(client: Client, name: string, args: Record<string, unknown
   }
 }
 
+/** Tools first served after the rename: they never had a `hadron_*` name, so the table leaves them out. */
+const SERVED_SINCE_THE_RENAME: string[] = [];
+
 describe('the table of former names (#4534)', () => {
   it('holds exactly names of served tools, and tools/list answers the current names only', async () => {
     vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true'); // five of them are served only where signing is on
     const listed = (await withClient((c) => c.listTools())).tools.map((t) => t.name);
-    expect(FORMER_TOOL_NAMES.length).toBeGreaterThanOrEqual(100);
-    expect(FORMER_TOOL_NAMES.map(currentToolName).filter((n) => !listed.includes(n))).toEqual([]);
+    const current = FORMER_TOOL_NAMES.map(currentToolName);
+    expect(current.filter((n) => !listed.includes(n))).toEqual([]);
+    // Both ways: every served tool has its former name, except a tool added after the rename, which is named here.
+    expect(listed.filter((n) => !current.includes(n))).toEqual(SERVED_SINCE_THE_RENAME);
     expect(listed.filter((n) => !n.startsWith('amalit_'))).toEqual([]);
     expect(LIST_FORMER_TOOL_NAMES).toBe(false);
   });
