@@ -196,14 +196,14 @@ describe('#7430 criterion 4: attribution', () => {
   it('a write from an Agent-only chat names the person and the Agent, and no worker', async () => {
     const auth = authOf(member, { appId: team.id });
     const { node, read } = await write(auth, 'w:agent', startedId(await start(auth, { agent: guide.id })));
-    expect(node).toMatchObject({ createdBy: member, createdByAgentId: guide.id, createdByWorkerId: null });
+    expect(node).toMatchObject({ createdBy: `user:${member}`, createdByAgentId: guide.id, createdByWorkerId: null });
     expect(read).toContain(`hrn:agent:${guide.urn}`);
   });
 
   it('a write from a worker chat names the person, the Agent and the worker', async () => {
     const auth = authOf(member, { appId: team.id });
     const { node } = await write(auth, 'w:worker', startedId(await start(auth, { workerRef: iris.id })));
-    expect(node).toMatchObject({ createdBy: member, createdByAgentId: guide.id, createdByWorkerId: iris.id });
+    expect(node).toMatchObject({ createdBy: `user:${member}`, createdByAgentId: guide.id, createdByWorkerId: iris.id });
   });
 });
 
