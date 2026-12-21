@@ -292,6 +292,7 @@ function logLine(stateRoot, name, text, now) {
 export function run(stdinText, env, opts = {}) {
   const now = opts.now ?? Date.now();
   const uid = opts.uid ?? (typeof process.getuid === 'function' ? process.getuid() : undefined);
+  // #7576: this .mjs cannot import src/shared/lib/renamedEnv.ts, so it reads both names itself (no blank-trim, no notice).
   const stateRoot = env.AMALIT_SHED_REMINDER_STATE_DIR || env.HADRON_SHED_REMINDER_STATE_DIR || join(env.HOME || homedir(), '.local', 'state', 'hadron-worker-shed');
   let name = 'unknown';
   try {
