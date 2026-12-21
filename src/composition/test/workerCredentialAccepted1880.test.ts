@@ -15,6 +15,8 @@ import { authNeeds } from '../../modules/auth/needs.js';
 import { withAuthorizedTx } from '../../modules/auth/api/graphql/schema/authorizedTx.js';
 import { liveCaller } from '../../modules/auth/lib/auth/liveCaller.js';
 import { serveAgentBootPrompt } from '../../modules/platform/test/servedBootPrompt.js';
+import { lapsedResumeDecision, markOwnTeamChatRead } from '../../modules/platform/lib/ownWorkerSessions.js';
+import { acceptWorkerSessionCredential } from '../../modules/platform/lib/workerSessionCredential.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { provideAuthNeeds } from '../hooks.js';
@@ -124,6 +126,15 @@ describe('#1880 S3: who the credential is', () => {
     expect((await gql(b.raw, STATUS)).json.data.authenticationStatus).toBe('REFUSED');
     process.env[SWITCH] = 'true';
     expect((await gql(b.raw, STATUS)).json.data.authenticationStatus).toBe('AUTHENTICATED');
+  });
+
+  it('is refused, and does not go on unbound as its holder, when its session ends between the token step and the binding', async () => {
+    authNeeds.provide('checkWorkerSessionCredential', 'platform', async (client, raw) => {
+      const answer = await acceptWorkerSessionCredential(client, raw);
+      await db.session.update({ where: { id: a.sessionId }, data: { endedAt: new Date() } });
+      return answer;
+    });
+    expect(codeOf(await gql(a.raw, '{ sessions { id } }'))).toBe('UNAUTHENTICATED');
   });
 
   it('is not called bad when the store cannot answer', async () => {
@@ -249,5 +260,95 @@ describe('#1880 S3: only what a worker may do (deny by default)', () => {
   it('the person\'s own token is judged as before', async () => {
     expect((await gql(key, 'mutation { createUserApiKey(label: "x") { __typename } }')).json.errors).toBeUndefined();
     expect((await gql(key, '{ myUserApiKeys { __typename } }', {}, { 'x-hadron-session': a.sessionId })).json.errors).toBeUndefined();
+  });
+});
+
+describe('#1880 S3: a listed door gives the credential no more than its worker has (Ralion\'s security seat)', () => {
+  const own = () => ({ db, userId: holder, roles: [], appId, sessionId: a.sessionId, workerCredential: { id: 'c', sessionId: a.sessionId, workerId: a.workerId } }) as unknown as Context;
+  const person = () => ({ db, userId: holder, roles: [] }) as unknown as Context;
+  const runnable = async () => {
+    const memory = await M.createMemory(null, { orgRef: orgId, name: `m-${generateId().slice(-6)}`, visibility: 'ORGANIZATION' }, person());
+    const node = await db.node.create({ data: { memoryId: memory.id, loc: 'tasks:t', name: 't', content: 'do it', isRunnable: true } });
+    return { id: node.id, urn: `hrn:node:${memory.urn.replace(/^hrn:mem:/, '')}:tasks:t` };
+  };
+  const RUN = 'mutation($n: String!, $a: ID!, $s: Boolean) { runTask(nodeRef: $n, appRef: $a, runAsSelf: $s) }';
+
+  it('launches a manual run only where its holder may', async () => {
+    const task = await runnable();
+    expect((await gql(a.raw, RUN, { n: task.id, a: appId })).json.errors).toBeUndefined();
+    expect(await db.appRun.count()).toBe(1);
+    // Now a holder with no right to run the App: an organization contributor, no App member, no platform role.
+    await db.user.update({ where: { id: holder }, data: { roles: ['READER'] } });
+    await db.appMember.deleteMany({ where: { appId, userId: holder } });
+    await db.orgMember.updateMany({ where: { userId: holder }, data: { role: 'CONTRIBUTOR' } });
+    expect((await gql(a.raw, STATUS)).json.data.authenticationStatus).toBe('AUTHENTICATED');
+    for (const token of [key, a.raw]) expect(codeOf(await gql(token, RUN, { n: task.id, a: appId }))).toBe('FORBIDDEN');
+    expect(await db.appRun.count()).toBe(1);
+  });
+
+  it('never starts a run as its holder, at the table and behind it', async () => {
+    const task = await runnable();
+    const refused = await gql(a.raw, RUN, { n: task.id, a: appId, s: true });
+    expect(refused.json.errors[0].extensions).toMatchObject({ code: 'FORBIDDEN', reason: 'WORKER_CREDENTIAL_SURFACE' });
+    for (const mode of ['sessionless', 'sessionful'] as const) {
+      expect(said(await tool(mode, a.raw, 'hadron_run_task', { urn: task.urn, appRef: appId, runAsSelf: true })), mode).toContain('[worker_credential_surface]');
+    }
+    // A door that sets it by itself (`importNode` into a personal memory) meets the resolver's own refusal.
+    await expect(M.runTask({}, { nodeRef: task.id, appRef: appId, runAsSelf: true }, own())).rejects.toThrow(/may not start a run as its holder/);
+    expect(await db.appRun.count()).toBe(0);
+    expect((await gql(key, RUN, { n: task.id, a: appId, s: true })).json.errors).toBeUndefined();
+    expect((await db.appRun.findFirstOrThrow()).userId).toBe(holder);
+  });
+
+  it('withdraws its own worker\'s question, never another worker\'s or the person\'s', async () => {
+    const decider = (await db.user.create({ data: { handle: `dec-${generateId().slice(-6)}`, roles: [] } })).id;
+    await db.orgMember.create({ data: { organizationId: orgId, userId: decider, role: 'CONTRIBUTOR' } });
+    const memory = await M.createMemory(null, { orgRef: orgId, name: `q-${generateId().slice(-6)}` }, person());
+    const log = (await M.createQuestionLog(null, { memoryRef: memory.id, loc: 'questions', defaultDeciders: [decider] }, person())).row.id as string;
+    const input = { title: 'Ship it?', yesno: true, recommendation: { key: 'yes', reason: 'ready' } };
+    const ask = async (token: string) => (await gql(token, 'mutation($l: ID!, $i: AskQuestionInput!) { askQuestion(logRef: $l, input: $i) { id } }', { l: log, i: input })).json.data.askQuestion.id as string;
+    const row = (id: string) => db.node.findUniqueOrThrow({ where: { id } });
+    const withdraw = async (token: string, id: string) =>
+      gql(token, 'mutation($r: ID!, $e: Int!) { withdrawQuestion(ref: $r, reason: "x", expectedRevision: $e) { id } }', { r: id, e: (await row(id)).revSeq });
+    for (const other of [await ask(b.raw), await ask(key)]) {
+      expect(codeOf(await withdraw(a.raw, other))).toBe('QUESTION_NOT_ASKER');
+      for (const mode of ['sessionless', 'sessionful'] as const) {
+        const r = await tool(mode, a.raw, 'hadron_withdraw_question', { ref: other, reason: 'x', expectedRevision: (await row(other)).revSeq });
+        expect(said(r), mode).toContain('Only the asker of');
+      }
+      expect((await row(other)).data).toMatchObject({ status: 'open' });
+      expect((await withdraw(key, other)).json.errors).toBeUndefined(); // the person's own token, as before
+    }
+    expect((await withdraw(a.raw, await ask(a.raw))).json.errors).toBeUndefined();
+  });
+
+  it('lists its holder\'s sessions of the App, not every person\'s', async () => {
+    const stranger = (await db.user.create({ data: { handle: `str-${generateId().slice(-6)}`, roles: [] } })).id;
+    const theirs = await db.session.create({ data: { appId, userId: stranger, type: 'worker' } });
+    const ids = (await gql(a.raw, '{ sessions { id } }')).json.data.sessions.map((x: { id: string }) => x.id);
+    expect(ids).toContain(a.sessionId);
+    expect(ids).not.toContain(theirs.id);
+  });
+
+  it('resumes and drives its own session, not another of its holder\'s', async () => {
+    expect(await lapsedResumeDecision(own(), b.sessionId)).toEqual({ verdict: 'REFUSED', reason: 'NOT_OWNER' });
+    expect(await lapsedResumeDecision(own(), a.sessionId)).not.toMatchObject({ reason: 'NOT_OWNER' });
+    const mark = (sessionRef: string) => markOwnTeamChatRead(own(), { appRef: appId, sessionRef, seq: 0 }).then(() => 'read', (e: Error) => e.message);
+    const [mine, others] = [await mark(a.sessionId), await mark(b.sessionId)];
+    expect(others).toMatch(/session/i);
+    expect(mine).not.toBe(others);
+  });
+
+  it('starts an MCP connection without its holder\'s stored selection', async () => {
+    const memory = await M.createMemory(null, { orgRef: orgId, name: 'chosen by the person' }, person());
+    for (const clientKey of ['client-1', '']) await db.mcpSessionState.create({ data: { userId: holder, clientKey, memoryId: memory.id } });
+    const whoami = async (token: string) => {
+      delete process.env.MCP_SERVING_MODE;
+      const init = await http('/mcp', token, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } }, { 'x-amalit-client-id': 'client-1' });
+      const id = init.headers.get('mcp-session-id')!;
+      return said(await http('/mcp', token, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'hadron_whoami', arguments: {} } }, { 'x-amalit-client-id': 'client-1', 'mcp-session-id': id }));
+    };
+    expect(await whoami(key)).toContain('chosen by the person');
+    expect(await whoami(a.raw)).toContain('active memory: none');
   });
 });

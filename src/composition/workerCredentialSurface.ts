@@ -70,13 +70,15 @@ export const WORKER_CREDENTIAL_SURFACE = {
       createNode createSpecNode reserveSpecCitation allocateSpecNode retireSpec renumberSpec updateSpecNode createReviewNode updateReviewNode
       createTaskNode updateTaskNode updateNode updateNodes updateNodeData updateNodeProperties createObject updateObject deleteObject
       searchReplaceInNodes searchReplaceInSpecNodes deleteNode restoreNode restoreNodeRevision moveNode planNodeMove cloneNode mergeNodes
-      replaceSubtree createEdge updateEdge deleteEdge removeEdge importNode runTask recordNodeContentValidationReport
+      replaceSubtree createEdge updateEdge deleteEdge removeEdge importNode recordNodeContentValidationReport
       requestNodeSignature withdrawSigningRequest
       createComment replyToComment editComment deleteComment resolveCommentThread reopenCommentThread
       askQuestion amendQuestion withdrawQuestion
       createRegisterEntry updateRegisterEntry
       beginAssetUploadV2 completeAssetUpload createAssetReferenceNode
     `),
+    // A run as oneself is a run of the person's.
+    runTask: { refuse: ['runAsSelf'] },
     updateSession: { own: 'id' },
     // A resume claim lets whoever holds it take the session over: a person's act.
     endSession: { own: 'id', refuse: ['resumeClaim'] },
@@ -102,7 +104,7 @@ export const WORKER_CREDENTIAL_SURFACE = {
       hadron_create_node hadron_create_parent_node hadron_create_object hadron_create_review hadron_create_task hadron_update_node hadron_update_nodes
       hadron_update_node_data hadron_update_object hadron_update_review hadron_update_task hadron_replace_text hadron_move_node hadron_delete_node
       hadron_delete_object hadron_restore_node hadron_retire_spec hadron_create_edge hadron_update_edge hadron_delete_edge
-      hadron_record_content_validation hadron_run_task
+      hadron_record_content_validation
       hadron_list_comments hadron_get_comment hadron_create_comment hadron_reply_to_comment hadron_edit_comment hadron_delete_comment
       hadron_resolve_comment_thread hadron_reopen_comment_thread
       hadron_ask_question hadron_amend_question hadron_withdraw_question hadron_get_question hadron_list_questions hadron_list_question_logs
@@ -110,6 +112,7 @@ export const WORKER_CREDENTIAL_SURFACE = {
       hadron_preview_automation hadron_get_automation_team_snapshot_grant hadron_list_automation_team_snapshot_grants
       hadron_revoke_automation_team_snapshot_grant
     `),
+    hadron_run_task: { refuse: ['runAsSelf'] },
     hadron_end_session: { own: 'id', refuse: ['resumeClaim'] },
   },
 } satisfies { query: Surface; mutation: Surface; tool: Surface };

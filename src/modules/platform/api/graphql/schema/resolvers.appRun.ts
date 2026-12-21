@@ -327,6 +327,12 @@ function resolveRunAsSelf(ctx: Context, runAsSelf: boolean | null | undefined): 
       extensions: { code: 'UNAUTHENTICATED' },
     });
   }
+  // #1880: such a run IS the person, and outlives the session; a worker session's credential never becomes its holder.
+  if (ctx.workerCredential) {
+    throw new GraphQLError("A worker session's credential may not start a run as its holder. A person does this with their own credential.", {
+      extensions: { code: 'FORBIDDEN' },
+    });
+  }
   return ctx.userId;
 }
 
@@ -506,8 +512,9 @@ async function requireManualRunAccess(ctx: Context, appRef: string) {
     if (!pureAppKey && (isRefusedPrincipal(ctx) || !(await managesApp(ctx, app, 'run-launch')))) throw authorizationDenied();
     return { id: app.id, owner: { userId: app.ownerUserId } as OwnerRef };
   }
-  // Platform admin, or the App triggering under its own key.
-  if (isPlatformAdmin(ctx) || ctx.appId === app.id) {
+  // Platform admin, or the App triggering under its own key. #1880: a worker session's credential also carries its App's id,
+  // but it is not that key: it launches only what its holder may.
+  if (isPlatformAdmin(ctx) || (ctx.appId === app.id && !ctx.workerCredential)) {
     // authorized — fall through to the shared organizationId guard below
   } else if (ctx.userId && (await hasAppRelationship(ctx.db, app.id, ctx.userId))) {
     // A user with a live relationship to the App (AppMember or active subscriber).
