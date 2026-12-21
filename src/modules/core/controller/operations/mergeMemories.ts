@@ -131,6 +131,11 @@ export interface MergeMemoryArgs {
    * add nothing, and a merge inside one owner is never judged.
    */
   ownerLimitCaller: { userId: string } | null;
+  /**
+   * hadron-internal#157: asked in every writing batch, under its memory row locks. The caller's claim on the source's
+   * content, judged on the transaction's client. Omitted only by a caller with gates of its own inside the transaction.
+   */
+  authorizeSource?: (tx: Prisma.TransactionClient) => Promise<void>;
   /** Nodes folded / edges drained per inner transaction. Test seam; defaults to MERGE_BATCH_SIZE. */
   batchSize?: number;
   /** Source nodes scanned per classify+relocate page. Test seam; defaults to CLASSIFY_PAGE. */
@@ -340,6 +345,7 @@ async function runMerge(
       }
       urns.set(id, memory.urn);
     }
+    await args.authorizeSource?.(tx);
     return urns;
   };
 

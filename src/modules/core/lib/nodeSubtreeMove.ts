@@ -84,6 +84,8 @@ import {
   type SnapshotSourceNode,
   type SnapshotEditor,
 } from './nodeRevisionSnapshot.js';
+import type { AuthContext } from '../../auth/middleware/auth.js';
+import { OWN_READ_REFUSAL, readsInOwnRight } from './auth/ownRead.js';
 import { requireNodeHeadroom, sameMemoryOwner } from '../../auth/lib/ownerLimits/nodes.js';
 
 /** A node OUTSIDE the moving set already occupies a destination slot. */
@@ -125,6 +127,14 @@ export class CrossMemoryMoveUnsupportedError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'CrossMemoryMoveUnsupportedError';
+  }
+}
+
+/** hadron-internal#157: the caller does not read the source memory in their own right (`ownRead.ts`); GraphQL answers it FORBIDDEN. */
+export class MoveNeedsOwnReadError extends CrossMemoryMoveUnsupportedError {
+  constructor() {
+    super(OWN_READ_REFUSAL);
+    this.name = 'MoveNeedsOwnReadError';
   }
 }
 
@@ -395,6 +405,10 @@ export async function moveNodeSubtree(
   }
   for (const memoryId of [...new Set([srcMemoryId, destMemoryId])].sort()) {
     await opts.authorizeLockedMemory?.(memoryId);
+  }
+  // hadron-internal#157: a subtree that leaves its memory takes its content along. Asked here, once, for both move surfaces.
+  if (crossMemory && opts.principal && !(await readsInOwnRight(tx, opts.principal as AuthContext, srcMemoryId))) {
+    throw new MoveNeedsOwnReadError();
   }
 
   for (const id of opts.planOnly ? [] : reconcileIds) {

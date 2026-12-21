@@ -101,6 +101,11 @@ export interface ExtractParentNodeArgs {
    * memory's owner; a move inside one owner soft-deletes as many as it copies and is net zero.
    */
   ownerLimitCaller: { userId: string } | null;
+  /**
+   * hadron-internal#157: asked once the subtree is read and before the first insert. The caller's claim on the source's
+   * content, judged on the transaction's client. Omitted only by a caller with gates of its own inside the transaction.
+   */
+  authorizeSource?: (tx: Prisma.TransactionClient) => Promise<void>;
 }
 
 export interface ExtractParentNodeResult {
@@ -252,6 +257,8 @@ export async function extractParentNodeGraph(
       // #6248 — every copied node is an arrival in the new memory, which has no App: a spec is refused in a personal or
       // private one, before the first insert. The role is the one the copy will carry.
       assertCopiesNoSpec({ class: args.newClass, isInstallMemory: false, appId: null }, nodes.map((n) => ({ role: signalsOf(n).role, tags: n.tags })));
+
+      await args.authorizeSource?.(tx);
 
       // Rebase a source loc onto the new root: parentLoc → rootLoc,
       // parentLoc:x → rootLoc:x. `slice(parentLoc.length)` yields '' for the

@@ -140,6 +140,11 @@ export interface CloneMemoryArgs {
    * memory's owner: the whole batch is judged once, before the insert.
    */
   ownerLimitCaller: { userId: string } | null;
+  /**
+   * hadron-internal#157: asked once the source nodes are read and before the first insert. The caller's claim on the source's
+   * content, judged on the transaction's client. Omitted only by a caller with gates of its own inside the transaction.
+   */
+  authorizeSource?: (tx: Prisma.TransactionClient) => Promise<void>;
   /** #5016: keys the caller's own writes add for the same owner (`cloneAgent`: one Agent), asked in the clone's one multi-key call. */
   extraOwnerChecks?: ReadonlyArray<{ key: OwnerLimitKey; amount: bigint }>;
 }
@@ -263,6 +268,7 @@ export async function cloneMemoryGraphInTx(
   // copied nodes are arrivals in it: a source that still holds a spec is refused before the first insert. #6248: so is a
   // copy of a personal or private memory. The copy never keeps the source's App (it is created below without one).
   assertCopiesNoSpec({ class: source.class, isInstallMemory: false, appId: null }, nodes);
+  await args.authorizeSource?.(tx);
 
   // #5015/#5016: ONE multi-key call, so the owner-limit locks are taken together in resolved order: the new memory when its class counts
   // (a clone's `system` memory is free), every copied node, and the caller's own keys. It is the clone's last lock (gate ruling 5) and comes
