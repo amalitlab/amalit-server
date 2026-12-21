@@ -12,7 +12,7 @@ import { lockAppInstallations } from './appInstallations.js';
 import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../shared/integrations/db/dbClient.js';
 
 /** What a new Agent offers (R211). Existing Agents keep what they have; nothing backfills. */
 export const DEFAULT_MEMBER_ROLES: readonly string[] = ['owner', 'member'];

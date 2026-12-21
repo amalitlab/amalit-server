@@ -161,7 +161,7 @@ import type { Context, ContextBase } from '../core/api/graphql/schema/resolvers.
 import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 
 type Tx = Prisma.TransactionClient;
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../shared/integrations/db/dbClient.js';
 
 /** What the server answers about a list of run-tool names. */
 export interface ResolvedRunTools {

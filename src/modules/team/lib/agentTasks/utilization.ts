@@ -13,7 +13,7 @@ import {
   combinationKey, groupWorkerCombinations, type UtilizationFilters, type WorkerCombination,
 } from '../../../proj/lib/agentTasks/workerCombinations.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 /** The latest no-worker outcome of a combination inside the window: when it was decided and its coarse reason. */
 export interface MatchFailure { at: Date; reason: string | null }
 export interface UtilizationCombination {

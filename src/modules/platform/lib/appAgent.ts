@@ -11,7 +11,7 @@ import type { PrismaClient, Prisma } from '../../../generated/prisma/index.js';
 import { isLifecycleActive } from '@hadron-memory/access-control';
 import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../shared/integrations/db/dbClient.js';
 
 /** Legacy null uses the read default; unknown persisted strings grant nothing. */
 export function isGrantedAgentMemoryRole(role: string | null | undefined): boolean {

@@ -105,7 +105,7 @@ export const RANKED_TASK_LIST_MAX = 10;
 export type AgentProcessKind = 'STARTS' | 'INVOLVED';
 export type AgentProcessEntry = { node: ListedNode; kind: AgentProcessKind; trigger: string | null };
 
-type Db = PrismaClient;
+import type { DbClient as Db } from '../../../shared/integrations/db/dbClient.js';
 
 /** The Agent as the lists need it, after the read gate. */
 type GatedAgent = {

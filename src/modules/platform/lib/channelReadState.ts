@@ -39,7 +39,7 @@ import { TEAM_CHAT_LOC } from './teamChatLoc.js';
 import { collapseLineBreaks } from '../../../shared/lib/collapseLineBreaks.js';
 import { orgIdOf, requireOwnerRefOf } from '../../auth/lib/owner.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../shared/integrations/db/dbClient.js';
 
 // #3194: these timestamp(3) columns store UTC; preserve the transaction clock while removing session-zone conversion.
 
@@ -306,7 +306,7 @@ export async function renderAttentionSection(
   // canonical accessible set — the same Context{appId, userId?} the kernel's
   // tools run under (cor:agt:010:01) — before rendering or advancing.
   const principal = {
-    db: db as PrismaClient,
+    db: db,
     appId: run.appId,
     userId: run.userId ?? undefined,
     // #5077: a person's run carries no organization (as runAuthContext).

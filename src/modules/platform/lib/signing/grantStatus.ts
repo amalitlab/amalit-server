@@ -46,7 +46,7 @@ export interface GrantSignatureStatusView {
 
 const EMPTY: GrantSignatureStatusView = { state: null, signatures: [], integrityProblems: 0 };
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 type HolderKind = 'user' | 'agent' | 'worker' | 'app';
 

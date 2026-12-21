@@ -35,7 +35,7 @@ import { CLOSED_VALUE_PARAMETER_TYPES, PLATFORM_ACTIONS, REFERENCE_PARAMETER_TYP
 import { GRANT_DB_NOW, chargeGrantUse, grantLiveSql } from './live.js';
 import { workersReachedByGrant } from './reach.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 /** The parts of an action's declaration the check reads. {@link PLATFORM_ACTIONS} entries satisfy it. */
 export interface CoverableAction {

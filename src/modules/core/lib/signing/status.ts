@@ -28,7 +28,7 @@ export interface NodeSignatureStatusView {
 
 const EMPTY: NodeSignatureStatusView = { state: null, signatures: [], integrityProblems: 0 };
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 /** The status of each node in `nodeIds`; a node with no records gets the empty status. */
 export async function loadSignatureStatuses(db: Db, nodeIds: string[]): Promise<Map<string, NodeSignatureStatusView>> {

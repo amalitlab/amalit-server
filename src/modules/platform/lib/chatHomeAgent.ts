@@ -46,7 +46,7 @@ async function callerReachesAgent(db: PrismaClient | Prisma.TransactionClient, c
     ? agent
     : await db.agent.findUnique({ where: { id: agent.id }, select: { systemMemoryId: true, deletedAt: true } });
   return !!current && !current.deletedAt && !!current.systemMemoryId
-    && await canManageAgentSystemMemory(db as PrismaClient, caller, current.systemMemoryId);
+    && await canManageAgentSystemMemory(db, caller, current.systemMemoryId);
 }
 
 /** #4070 (send): an App-less home whose Agent the current caller cannot reach is refused as an unknown Agent,

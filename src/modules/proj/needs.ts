@@ -177,7 +177,7 @@ export interface StallTickSteps {
   readonly sweepContextResets: (db: PrismaClient, now: Date) => Promise<number>;
 }
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../shared/integrations/db/dbClient.js';
 
 /** A live stop signal as `proj` reads it: its id and its level (cor:agt:090:01, weakest first). */
 export type StopCover = { readonly id: string; readonly level: 'pause-dispatch' | 'pause' | 'halt' };

@@ -71,7 +71,7 @@ export const SESSION_END_REQUESTED_EVENT = 'task.session-end-requested';
 /** How a task left its worker assignee without ending: reassigned, handed back, or rejected (#6054). */
 export type SessionEndCause = 'reassigned' | 'handed-back' | 'rejected';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 /** The App's grace in minutes: its stall schedule's, or the default. */
 export async function sessionEndGraceMinutes(db: Db, appId: string): Promise<number> {

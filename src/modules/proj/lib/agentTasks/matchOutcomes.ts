@@ -18,7 +18,7 @@
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import type { Requirements } from './matcher.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 export type MatchOutcomeKind = 'MATCHED' | 'NO_WORKER';
 

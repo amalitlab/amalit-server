@@ -223,6 +223,6 @@ export async function ensurePeriodGrant(db: DbClient, owner: OwnerRef, now: Date
 export async function periodGrantDue(db: PrismaClient | Prisma.TransactionClient, owner: OwnerRef, now: Date): Promise<bigint> {
   const amount = amountFor(owner);
   if (amount <= 0n) return 0n;
-  if (await ownerDeleted(db as PrismaClient, owner)) return 0n;
-  return (await storedGrant(db as PrismaClient, owner, now)) ? 0n : amount;
+  if (await ownerDeleted(db, owner)) return 0n;
+  return (await storedGrant(db, owner, now)) ? 0n : amount;
 }

@@ -8,7 +8,7 @@
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { coveringSignals, timeStoppedWorkers } from '../stopSignals/state.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 export type PendingReason = 'NO_TASK' | 'PAUSED' | 'TEAM_PAUSED' | 'STOPPED';
 

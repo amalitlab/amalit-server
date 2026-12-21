@@ -32,7 +32,7 @@ import { composeWorkerUrn } from '../../../../shared/lib/entityRef/workerUrn.js'
 import { normalizeUrnForLookup } from '../../../../shared/lib/urn.js';
 import { HOST_LAPSE_CHECK_INS_DEFAULT, isRegistrationLive } from '../agentTasks/hosts.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 /** At most this many hosts in each of a row's two lists (then `truncated` and the real total). */
 export const HOST_LIST_CAP = 50;

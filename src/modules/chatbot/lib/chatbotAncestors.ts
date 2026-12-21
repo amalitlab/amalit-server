@@ -35,7 +35,7 @@ import { DEFINITION_PARENT_NODE_TYPE } from '../../platform/lib/definitionParent
 import { generateId } from '../../../shared/lib/id.js';
 import { LocProtectedError, assertLocWritable } from '../../core/lib/protectedLoc.js';
 
-type Db = Prisma.TransactionClient | PrismaClient;
+import type { DbClient as Db } from '../../../shared/integrations/db/dbClient.js';
 
 /** The two family roots and what their parents are called. A Map, so a loc's first segment is never read as an inherited object key. */
 const ROOTS: ReadonlyMap<string, { name: string; description: string }> = new Map([

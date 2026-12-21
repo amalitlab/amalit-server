@@ -23,7 +23,7 @@ import { chatNotFoundError } from './chatNotFound.js';
 import { translateSessionExpired } from './channels.js';
 import { decryptNodeFields, getMemoryEncryptionInfo } from '../../core/lib/nodeCrypto.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../shared/integrations/db/dbClient.js';
 
 /** The marker a chat stores to mean "resolve `default` through the walk" — never a config id. */
 export const CHAT_AI_CONFIG_DEFAULT_CHOICE = 'default';

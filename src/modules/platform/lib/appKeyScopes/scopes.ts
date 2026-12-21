@@ -31,7 +31,7 @@ export const APP_KEY_SCOPE_CATALOGUE: Record<AppKeyScopeName, { description: str
 export const isAppKeyScope = (v: unknown): v is AppKeyScopeName =>
   typeof v === 'string' && (APP_KEY_SCOPES as readonly string[]).includes(v);
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 /** The calling App key, or null for anyone else (#6153: defined in `auth`, re-exported here for the callers above it). */
 export { appKeyCaller } from '../../../auth/lib/auth/appKeyCaller.js';

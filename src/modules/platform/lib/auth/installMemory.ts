@@ -98,7 +98,7 @@ export async function installMemoryAudience(
   if (!principal.userId || isRunPrincipal(principal)) return NO_INSTALL_AUDIENCE;
   // A bound pure App key has no userId and is rejected above; a hybrid
   // principal with a session is judged on the user alone, like the team space.
-  const client = db as PrismaClient;
+  const client = db;
   const app = await client.app.findUnique({
     where: { id: memory.appId },
     select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true, uninstalledAt: true },

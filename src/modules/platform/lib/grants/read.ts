@@ -23,7 +23,7 @@ import { roleAgentReachedBy } from './reach.js';
 import { isAgentInstalledAndLicensed } from '../appAgent.js';
 import { REASON_NOT_RECORDED, type DepartureReason } from './departure.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 /** A worker reading its own grants, in the App the worker belongs to. */
 export interface GrantReader { appId: string; workerId: string }

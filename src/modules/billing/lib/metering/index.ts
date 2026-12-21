@@ -366,7 +366,7 @@ export async function recordLlmUsage(
         if (withDebit) {
           progress.stage = 'debit';
           try {
-            await debitCredits(tx as unknown as PrismaClient, {
+            await debitCredits(tx, {
               owner: params.billableAccount!,
               amountMicroCents: debitAmount!,
               sourceType: 'usage-event',
@@ -667,7 +667,7 @@ export interface AdjustCreditsParams {
  * note; replays exactly as grantCredits does (kind included). It does not refuse
  * the server-written source types: A4 and A15 call it with their own.
  */
-export async function adjustCredits(db: PrismaClient, params: AdjustCreditsParams) {
+export async function adjustCredits(db: DbClient, params: AdjustCreditsParams) {
   if (params.amountMicroCents === 0n) {
     throw new InvalidLedgerAmountError('adjustCredits requires a non-zero amountMicroCents.');
   }
@@ -704,7 +704,7 @@ export interface DebitCreditsParams {
  * ledger write, is the enforcement point (same posture as
  * recordQuotaUsage, PR-493 Codex P2).
  */
-export async function debitCredits(db: PrismaClient, params: DebitCreditsParams) {
+export async function debitCredits(db: DbClient, params: DebitCreditsParams) {
   if (params.amountMicroCents <= 0n) {
     throw new InvalidLedgerAmountError('debitCredits requires a positive amountMicroCents.');
   }

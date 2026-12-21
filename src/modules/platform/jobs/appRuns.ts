@@ -656,7 +656,7 @@ export async function mintAppRun(db: DbClient, args: MintAppRunArgs): Promise<Ap
   let runKeyOwnerType: string | null = null;
   {
     try {
-      const resolvedConfig = await resolveRunAiConfig(db as PrismaClient, requestedAiConfigName(args.eventData), { appId: args.appId, agentId: args.agentId ?? undefined, tenant });
+      const resolvedConfig = await resolveRunAiConfig(db, requestedAiConfigName(args.eventData), { appId: args.appId, agentId: args.agentId ?? undefined, tenant });
       runModel = resolvedConfig.config.model ?? '';
       runKeyOwnerType = resolvedConfig.ownerType;
     } catch (err) {

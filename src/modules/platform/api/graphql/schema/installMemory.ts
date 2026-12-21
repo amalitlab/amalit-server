@@ -199,7 +199,7 @@ export async function ensureInstallMemory(
     throw new Error(`ensureInstallMemory: agent urn "${agent.urn}" has no slug segment after the org prefix.`);
   }
   const appSlug = normalizeUrnForLookup(app.urn).split(':').pop() ?? app.urn;
-  const root = await resolveMemoryRoot(tx as unknown as PrismaClient, {
+  const root = await resolveMemoryRoot(tx, {
     organizationId: app.organizationId, ownerUserId: app.ownerUserId, appUrn: app.urn,
   });
   // The address is minted ONCE; identity is the (appId, installOfAgentId) columns,
@@ -207,7 +207,7 @@ export async function ensureInstallMemory(
   // One attempt: the advisory lock above serialises this pair, and a failed
   // INSERT would abort the surrounding transaction, so there is nothing to retry
   // inside it (a clash on the address with another pairing surfaces as the error).
-  const urn = await mintMemoryUrnV2(tx as unknown as PrismaClient, {
+  const urn = await mintMemoryUrnV2(tx, {
     root, desiredSlug: `${appSlug}-install`, authorRoot: agentSlug,
   });
   return tx.memory.create({

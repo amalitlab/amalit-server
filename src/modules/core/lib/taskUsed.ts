@@ -186,7 +186,7 @@ export function claimingDoor<A, R>(
 async function runnableTask(tx: Prisma.TransactionClient, ref: string): Promise<{ id: string; memoryId: string; loc: string } | null> {
   let id: string;
   try {
-    ({ id } = await resolveNodeRef(tx as PrismaClient, ref));
+    ({ id } = await resolveNodeRef(tx, ref));
   } catch (error) {
     if (error instanceof EntityNotFoundError || error instanceof AmbiguousLegacyUrnError || error instanceof UrnNotQualifiedError) return null;
     throw error;

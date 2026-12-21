@@ -2,7 +2,7 @@
 import { isLifecycleActive } from '@hadron-memory/access-control';
 import type { PrismaClient, Prisma } from '../../../../generated/prisma/index.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 type AppScope = { organizationId: string | null; ownerUserId: string | null };
 
 export async function currentAgentOrgMember(

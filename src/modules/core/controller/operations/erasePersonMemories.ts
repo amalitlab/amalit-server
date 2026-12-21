@@ -58,7 +58,7 @@ export async function collectPersonMemoryAssetKeys(tx: Prisma.TransactionClient,
     select: { id: true },
   });
   return collectAssetKeysForMemories(
-    tx as unknown as PrismaClient,
+    tx,
     doomedMemories.map((m) => m.id),
   );
 }

@@ -24,7 +24,7 @@ import { boundWorkerId } from '../../../../shared/lib/boundWorker.js';
 import { currentActorAmbiguity } from '../../../../shared/lib/requestActor.js';
 import { coverableAction, findCoveringGrants, spendGrant } from './cover.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 /** The two actions this door consumes (cor:acl:140:02, seeded by #3707). */
 export type TriggerGrantAction = 'schedule.create' | 'webhook.create';

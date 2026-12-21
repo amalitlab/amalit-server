@@ -17,7 +17,7 @@
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { isAgentInstalledAndLicensed } from '../appAgent.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 /** The ids of the workers `grantId` reaches, in no particular order. Empty for an unknown grant. */
 export async function workersReachedByGrant(db: Db, grantId: string): Promise<string[]> {

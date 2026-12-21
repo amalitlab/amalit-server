@@ -13,5 +13,5 @@ import type { AuthContext } from '../../auth/middleware/auth.js';
 import { canReadMemory, EXPLICIT_REF } from '../../core/mcp/access-control.js';
 
 export function mcpReadsTask(auth: AuthContext): TaskReadGate {
-  return (tx, memoryId) => canReadMemory(tx as unknown as PrismaClient, auth, memoryId, EXPLICIT_REF);
+  return (tx, memoryId) => canReadMemory(tx, auth, memoryId, EXPLICIT_REF);
 }

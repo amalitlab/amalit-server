@@ -8,7 +8,7 @@ import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js
 import { composeWorkerUrn } from '../../../../shared/lib/entityRef/workerUrn.js';
 import { normalizeUrnForLookup } from '../../../../shared/lib/urn.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 export type StopNames = {
   worker: (id: string | null) => { name: string; urn: string | null } | null;

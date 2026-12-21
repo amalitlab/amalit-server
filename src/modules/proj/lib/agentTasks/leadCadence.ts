@@ -59,6 +59,7 @@ import { leadWorkerIds } from './leads.js';
 import { loadWorkerWorkStates, matchingTeamPool } from './matcher.js';
 import { isSerializationFailure } from './stall.js';
 import { createAlarmSchedule } from '../../../platform/lib/agentTasks/teamLogStore.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 export { LEAD_CADENCE_EVENT_TYPE, LEAD_CADENCE_EVENT_TYPES } from '../../../platform/lib/agentTasks/events.js';
 /** Ruling 0094 A: 60 minutes, fixed for now (a per-App setting is out of scope). */
@@ -123,7 +124,7 @@ type Late = { workerId: string; lastAssignedAt: Date | null; freeWorkerCount: nu
  * it). Every input is read through `db`, so the raise transaction can call it again on its own connection. A lead that
  * already has an open episode is the caller's concern (the unique index decides a race).
  */
-async function decide(db: PrismaClient, appId: string, workerId: string, now: Date, passLeads?: ReadonlySet<string>): Promise<Late | null> {
+async function decide(db: DbClient, appId: string, workerId: string, now: Date, passLeads?: ReadonlySet<string>): Promise<Late | null> {
   // The lead set (cor:agt:020:12, `./leads.ts`) decides whether this worker is watched at all and which pool workers do
   // not count as free. A pass hands in the snapshot it already read for the App, so its candidates share one read
   // (#4950). The raise transaction hands in none, so it reads the set again on its own connection: that read is part of
@@ -168,7 +169,7 @@ async function raise(db: PrismaClient, app: App, late: Late, now: Date): Promise
       // The decision is re-derived HERE, inside the SERIALIZABLE transaction, so its reads are the ones Postgres checks for a
       // read-write cycle: an assignment, pause or lane change that commits between the pass's reads and this insert makes
       // one side abort (or is seen now), and nothing is published or woken on a stale decision.
-      const again = await decide(tx as unknown as PrismaClient, app.id, late.workerId, now);
+      const again = await decide(tx, app.id, late.workerId, now);
       if (!again) return null;
       late = again;
       chainEmpty = chain.length === 0;

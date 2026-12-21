@@ -31,7 +31,7 @@ import { isSessionLive, loadLastEventBySession, recentlyTouchedFilter } from './
 import { loadPendingReasons } from './needsCalls.js';
 import type { PendingReason } from '../needs.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../shared/integrations/db/dbClient.js';
 
 export type WorkerCheckState = 'NO_SESSION' | 'PENDING' | 'OK' | 'OVERDUE';
 export type WorkerPendingReason = PendingReason;

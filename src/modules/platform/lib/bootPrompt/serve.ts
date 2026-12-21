@@ -22,7 +22,7 @@ import { lazyRevisionSignatureCounts } from '../../../core/lib/signing/revisionS
 import { signingSurfacePolicy } from '../../../auth/lib/signing/surface.js';
 import { BOOT_PROMPT_REFUSAL_CODES, bootPromptRefusal, type BootPromptRefusalCode, type BootPromptSurface } from './refusal.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 export type ServedPointerLevel = 'WORKER' | 'APP_AGENT' | 'AGENT';
 

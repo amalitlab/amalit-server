@@ -27,7 +27,7 @@ import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import type { StopLevel } from './state.js';
 import { STOP_NOTICE_WITHDRAWN_EVENT, type StopNoticeKind } from './notices.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 export type PendingStopNotice = {
   workerId: string;

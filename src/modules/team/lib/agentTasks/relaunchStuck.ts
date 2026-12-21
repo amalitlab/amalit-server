@@ -61,7 +61,7 @@ function isLockNotAvailable(err: unknown): boolean {
   return err.code === 'P2010' && meta?.code === '55P03';
 }
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 export { RELAUNCH_STUCK_EVENT_TYPE };
 

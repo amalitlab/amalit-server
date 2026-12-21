@@ -9,7 +9,7 @@ import { listAgentTasks } from './agentDefinitionLists.js';
 
 export async function agentListsTask(tx: Prisma.TransactionClient, auth: AuthContext, agentId: string, nodeId: string): Promise<boolean> {
   try {
-    return (await listAgentTasks(tx as PrismaClient, auth, agentId, agentId)).some((task) => task.node.id === nodeId);
+    return (await listAgentTasks(tx, auth, agentId, agentId)).some((task) => task.node.id === nodeId);
   } catch (error) {
     // The gate's refusal: this caller may not list the Agent's tasks, so none is theirs to name.
     if (error instanceof AgentNotFoundError) return false;
