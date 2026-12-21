@@ -7825,7 +7825,7 @@ const restTypeDefs = `#graphql
     nodeType: String
     "#725 — collection discriminator (e.g. \\"competitor\\" / \\"insight\\"). NULL for an ordinary node."
     objectType: String
-    "Whether this node can be run as a task by amalit_run_task (cor:api:060)."
+    "Whether this node can be run as a task by amalit_run_task (hrn:node:hadronmemory.com:specs:cor:api:060)."
     isRunnable: Boolean
     loc: String!
     name: String!
@@ -7927,7 +7927,7 @@ const restTypeDefs = `#graphql
     nodeType: String
     "#725 — collection discriminator (e.g. \\"competitor\\" / \\"insight\\"). NULL for an ordinary node."
     objectType: String
-    "Whether this node can be run as a task by amalit_run_task (cor:api:060)."
+    "Whether this node can be run as a task by amalit_run_task (hrn:node:hadronmemory.com:specs:cor:api:060)."
     isRunnable: Boolean
     """
     #1201 — what this node is FOR (open string). NOT 'nodeType' (the
@@ -8058,7 +8058,7 @@ const restTypeDefs = `#graphql
     nodeType: String
     "#725 — collection discriminator (e.g. \\"competitor\\"). Omit to preserve; null to clear."
     objectType: String
-    "Whether this node can be run as a task by amalit_run_task (cor:api:060). Omit to preserve."
+    "Whether this node can be run as a task by amalit_run_task (hrn:node:hadronmemory.com:specs:cor:api:060). Omit to preserve."
     isRunnable: Boolean
     """
     #1201 — what this node is FOR (open string). NOT 'nodeType' and NOT

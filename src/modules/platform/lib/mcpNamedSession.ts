@@ -28,6 +28,7 @@ import { canReadScope } from '../../core/lib/scopes.js';
 import type { RestoredMcpSelection } from './mcpSessionState.js';
 import type { EncryptionKey } from '../../../shared/lib/crypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
+import { currentToolName } from '../../../shared/mcp/renamedToolNames.js';
 
 /** Every tools/call message of a request body (one, or a batch). */
 function toolCalls(body: unknown): Array<{ params: { name?: unknown; arguments?: Record<string, unknown> } }> {
@@ -61,7 +62,7 @@ export function sessionNamesOfRequest(headerValue: string | string[] | undefined
     const arg = trimmedName(call.params.arguments?.session);
     if (arg) args.add(arg);
     else unnamedCalls += 1;
-    if (call.params.name === END_SESSION_TOOL) {
+    if (currentToolName(call.params.name) === END_SESSION_TOOL) {
       const id = trimmedName(call.params.arguments?.id);
       if (id) endIds.add(id);
     }

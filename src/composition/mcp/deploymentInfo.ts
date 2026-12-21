@@ -674,7 +674,11 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // `X-Amalit-Operation-Key`; each `X-Hadron-*` name is still accepted. When a request carries both, the `X-Amalit-*` one decides, even if it is empty or wrong; the
 // other is not read. Messages, tool descriptions and `SESSION_NAME_CONFLICT`'s `data.header` name the new spelling. The server's cookies are `amalit_*` and
 // `_amalit_csrf`, with the same rule for the `hadron_*` ones, which every set and clear also expires. No migration.
-export const HADRON_SERVER_VERSION = '0.115.0';
+// 0.116.0 — BREAKING for a client that finds tools by name in `tools/list` (MCP) (#4534 step 4, cor:api:020): every tool is named `amalit_*`
+// (`amalit_get_node` for `hadron_get_node`) in `tools/list`, descriptions, messages and the request line. Each tool served under a `hadron_*` name
+// before this version is still callable by it: the name is translated once, before every gate, so both names get the same answer. A tool added
+// later has no `hadron_*` name. The run tools of flows keep their names here. No GraphQL shape change (descriptions only), no migration.
+export const HADRON_SERVER_VERSION = '0.116.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

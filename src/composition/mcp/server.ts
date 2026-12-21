@@ -59,6 +59,7 @@ import {
 import { assertRoleWritersForNodes, assertRoleWritersForWrite, roleWriterRefusalText } from '../../modules/core/lib/nodeRoleWriters.js';
 import { McpServer } from '@modelcontextprotocol/server';
 import { registerLegacyTool, type AmalitMcpServer } from '../../shared/mcp/amalitMcpServer.js';
+import { currentToolName, listedTools } from '../../shared/mcp/renamedToolNames.js';
 import { generateId } from '../../shared/lib/id.js';
 import { recordedMcpToolCall, recordHostKeyUseApart, refuseHostKeyOnMcp } from '../../modules/team/lib/hostOperations/hostKey.js';
 import { type UsageNodeRef, recordNodeRead, recordNodeUsage, recordNodeWrite } from '../../modules/analytics/lib/usageRecorder.js';
@@ -1292,8 +1293,13 @@ export function createMcpServerInstance(
     // when it is registered, with the call's outcome; the request line is written when the response closes.
     const registeredTools = (server as unknown as { _registeredTools?: Record<string, unknown> })._registeredTools;
     if (!registeredTools || typeof registeredTools !== 'object') throw new Error('#7097: the MCP SDK no longer exposes _registeredTools; the request line cannot name tool calls');
-    mcp.server.setRequestHandler = (method, handler) => setHandler(method, method !== 'tools/call' ? handler : async (request, ctx) => runInChildWorkScope(async () => {
-      const name = (request as { params?: { name?: unknown } } | null)?.params?.name;
+    // #4534 step 4: the one place a call's tool name is translated. A former `amalit_*` name becomes `amalit_*` here, in front
+    // of the in-flight slot, the host-key refusal, the SDK's lookup and every gate a tool was registered with, so none of
+    // them can answer the two names differently.
+    const serveCallByName = (handler: (request: unknown, ctx: unknown) => Promise<unknown>) => async (sent: unknown, ctx: unknown) => runInChildWorkScope(async () => {
+      const params = (sent as { params?: { name?: unknown } } | null)?.params;
+      const name = currentToolName(params?.name);
+      const request = name === params?.name ? sent : { ...(sent as object), params: { ...params, name } };
       noteToolCallReached((ctx as { mcpReq?: { id?: unknown } } | null)?.mcpReq?.id);
       nameWork(typeof name === 'string' && Object.hasOwn(registeredTools, name) ? name : 'tools/call (unknown tool)', 'tools/call');
       try {
@@ -1308,7 +1314,13 @@ export function createMcpServerInstance(
         setWorkOutcome(jsonRpcErrorOutcome(e));
         throw e;
       }
-    }));
+    });
+    const serveList = (handler: (request: unknown, ctx: unknown) => Promise<unknown>) => async (request: unknown, ctx: unknown) => {
+      const answer = await handler(request, ctx) as { tools: Array<{ name: string }> };
+      return { ...answer, tools: listedTools(answer.tools) };
+    };
+    mcp.server.setRequestHandler = (method, handler) =>
+      setHandler(method, method === 'tools/call' ? serveCallByName(handler) : method === 'tools/list' ? serveList(handler) : handler);
     // #7097: every answer goes out through the transport's `send`, refusals the SDK makes before any handler included;
     // each is noted (its error code only) for the request line. Wrapped at connect, for both serving modes.
     const protocol = mcp.server as unknown as { connect: (transport: { send: (message: unknown, options?: unknown) => Promise<void> }) => Promise<void> };
