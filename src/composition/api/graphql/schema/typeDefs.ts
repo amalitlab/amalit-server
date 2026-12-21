@@ -3627,11 +3627,12 @@ const restTypeDefs = `#graphql
     """
     #6618 (hrn:node:hadronmemory.com:specs:cor:agt:050:34): the App's own dark-team window in seconds, the stored value
     updateApp(teamDarkWindowSeconds:) sets; that mutation owns the bounds and the default. Separate from the per-worker
-    dark-alarm window. null means withheld, not "unset": a plain member gets null, that is, a user who reads a user-owned
-    App without owning it or holding an owner role in it, and a user who reads an organization's App without reading the
-    organization (an outside plain member) or managing the App (the rule is MEMBER_WITHHELD_APP_COLUMNS,
-    hrn:node:hadronmemory.com:specs:cor:dmo:050:02). A plain member reads the same window as TeamHealth.windowSeconds.
-    Every other reader of the App, and the App's own key, read the stored value.
+    dark-alarm window. null means withheld, not "unset". Three readers get null (the rule is MEMBER_WITHHELD_APP_COLUMNS,
+    hrn:node:hadronmemory.com:specs:cor:dmo:050:02): a plain member of a user-owned App, that is, a user who reads it without
+    owning it or holding an owner role in it; a platform admin who manages a user-owned App by that role alone, including the
+    one who just set the window through updateApp; and a user who reads an organization's App without reading the
+    organization and holds no owner role in the App (an outside plain member). A plain member reads the same window as
+    TeamHealth.windowSeconds. Every other reader of the App, and the App's own key, read the stored value.
     """
     teamDarkWindowSeconds: Int
     """
