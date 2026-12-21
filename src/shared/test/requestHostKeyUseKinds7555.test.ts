@@ -37,9 +37,9 @@ describe('#7555: the store holds one reference kind per counter', () => {
       return hostKeyDoorRecorded(db);
     });
     expect(recorded).toBe(true);
-    // Each counter is asked only about its own kind.
+    // Each counter is asked only about its own kind (the second is not asked at all once the first found a committed use).
     expect(xids.mock.calls.map((c) => c[1])).toEqual([['x1']]);
-    expect(rows.mock.calls.map((c) => c[1])).toEqual([['r1']]);
+    for (const [, ids] of rows.mock.calls) expect(ids).toEqual(['r1']);
   });
 
   it('a committed late row stands though the held use of the request rolled back', async () => {
