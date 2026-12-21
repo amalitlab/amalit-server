@@ -111,7 +111,26 @@ describe('#7381 / #7439 no file quotes the retired old CLI binary with a command
       `${OLD} -v spec get x`,
       `(CLI: ${OLD} session start)`,
       `${OLD} agentic-usage`,
+      `${OLD} --json --server=http://localhost:18400 -v team task mine`,
+      `${OLD} --file - node update`,
     ]) expect(CLI_HINT.test(hint), hint).toBe(true);
+  });
+
+  // #7550 item 1: each flag could be read in more than one way, so a line of flags with no command took exponential time.
+  it.each([['short', ' -a', 40], ['long', ' --a', 20], ['valued', ' --a b', 26]])('a line with many %s flags and no command is judged at once', (_kind, flag, n) => {
+    const started = performance.now();
+    expect(CLI_HINT.test(OLD + flag.repeat(n))).toBe(false);
+    expect(performance.now() - started).toBeLessThan(250);
+    expect(CLI_HINT.test(`${OLD + flag.repeat(n)} team`)).toBe(true); // and no limit on how many flags it reads
+  });
+
+  it('the scan reads every kind of tracked text file, not only the common extensions (#7550 item 2)', () => {
+    const read = new Set(tracked());
+    for (const file of [
+      'scripts/sdl-spec-citations-snapshot.txt', 'scripts/generate-worker-name-data.py', 'scripts/skilldoc-fixtures/genfix.go',
+      'scripts/passkey-spike/index.html', 'scripts/passkey-spike/al-host.service', 'prisma/migrations/migration_lock.toml',
+      'scripts/modules/table-owners.tsv', 'prisma/schema.prisma', 'Dockerfile', '.env.example',
+    ]) expect(read.has(file), file).toBe(true);
   });
 
   it('the pattern leaves the names that must stay (negative controls)', () => {

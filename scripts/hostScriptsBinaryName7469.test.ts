@@ -8,6 +8,7 @@
  * `RON_*` variables the server and the tests read, and the config key `hadronCli` (a stored contract with every host's
  * file, Victor's FIT item 2).
  */
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -51,6 +52,12 @@ describe('#7469 the host scripts run and quote the CLI as amalit', () => {
     expect(JSON.parse(readFileSync(join(ROOT, 'scripts/orca-attention-router/config.example.json'), 'utf8'))).toMatchObject({ hadronCli: expect.stringMatching(/amalit$/) });
   });
 
+  it('covers every tracked file under scripts/, so a new script is covered when it is added (#7550 item 7)', () => {
+    const files = execFileSync('git', ['ls-files', '-z', 'scripts'], { cwd: ROOT, maxBuffer: 16 * 1024 * 1024 }).toString('utf8').split('\0').filter(Boolean);
+    expect(files.length).toBeGreaterThan(100);
+    expect(files.filter((f) => !SCRIPTS.includes(f))).toEqual([]);
+  });
+
   it('every script runs the amalit binary: its call sites name it', () => {
     expect(read('scripts/merge-train.mjs').join('\n')).toMatch(/runJson\(run, 'amalit', \['team', 'task', 'list'/);
     expect(read('scripts/merge-train-operator-close-out-train.mjs').join('\n')).toMatch(/run\('amalit', \['team', 'task', 'mine'/);
@@ -59,7 +66,9 @@ describe('#7469 the host scripts run and quote the CLI as amalit', () => {
   });
 
   it('the guard finds the forms it is meant to (positive controls)', () => {
-    for (const s of [`run('${OLD}', ['team'])`, `runJson(run, '${OLD}', args)`, `execFileSync('${OLD}', [])`, `x ?? '${OLD}'`, `cmd === '${OLD}'`, `"hadronCli": "/Users/h/bin/${OLD}"`]) {
+    for (const s of [`run('${OLD}', ['team'])`, `runJson(run, '${OLD}', args)`, `execFileSync('${OLD}', [])`, `x ?? '${OLD}'`, `cmd === '${OLD}'`, `"hadronCli": "/Users/h/bin/${OLD}"`,
+      // #7550 item 6: an assignment, an option, a fallback and a conditional
+      `const BIN = '${OLD}'`, `{ cli: '${OLD}' }`, `x || '${OLD}'`, `c ? '${OLD}' : y`, `c ? y : '${OLD}'`, `return '${OLD}'`, `BIN="${OLD}"`, `BIN=/usr/local/bin/${OLD}`]) {
       expect(EXECUTED.test(s), s).toBe(true);
     }
     for (const s of [`${OLD} team task mine`, `${OLD} --server http://x auth whoami`, `the \`${OLD}\` CLI`, `${OLD} api reply`]) expect(TEXT.test(s), s).toBe(true);
