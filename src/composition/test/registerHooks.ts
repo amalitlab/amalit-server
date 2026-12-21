@@ -42,6 +42,11 @@ import { agentTaskCreateExtras } from '../../modules/platform/lib/taskCreateExtr
 import { chatbotContainerParents } from '../../modules/chatbot/lib/containerParents.js';
 import { appInstallTargetWrites } from '../../modules/platform/lib/installTarget.js';
 
+// Each `beforeAll` below cold-imports a module graph. That is CPU work, and on a loaded host it outlasts vitest's 10 s hook
+// default, which fails the whole test file in setup (#7688). Measured with one CPU shared with 16 busy loops: up to 75 s for
+// the slowest hook (about 2 s on an unpinned run). This limit is for these hooks alone; the global `hookTimeout` stays.
+const COLD_IMPORT_HOOK_TIMEOUT_MS = 120_000;
+
 const handlers = () => import('../../modules/platform/lib/ownerRootHandlers.js');
 const coreHandlers = () => import('../../modules/core/lib/ownerRootHandlers.js');
 registerOwnerRootRenamedHandler('core', async (tx, fact) => (await coreHandlers()).coreOwnerRootRenamed(tx, fact));
@@ -110,7 +115,7 @@ let nodeFamilies: readonly OwnedNodeFamily[] | null = null;
 
 beforeAll(async () => {
   nodeFamilies = (await import('../../modules/platform/lib/ownedNodeFamilies.js')).platformNodeFamilies;
-});
+}, COLD_IMPORT_HOOK_TIMEOUT_MS);
 
 coreNeeds.provide('ownedNodeFamilies', 'platform', () => {
   if (nodeFamilies === null) {
@@ -132,7 +137,7 @@ let recordNodeUsage: SlotFunction<CoreNeeds['nodesUsed']> | null = null;
 
 beforeAll(async () => {
   recordNodeUsage = (await import('../../modules/analytics/lib/usageRecorder.js')).recordNodeUsage;
-});
+}, COLD_IMPORT_HOOK_TIMEOUT_MS);
 
 coreNeeds.provide('nodesUsed', 'analytics', (db, use, nodes, user) => {
   if (recordNodeUsage === null) {
@@ -152,7 +157,7 @@ let mirrorMovedNodes: SlotFunction<CoreNeeds['nodesMoved']> | null = null;
 
 beforeAll(async () => {
   mirrorMovedNodes = (await import('../../tools/gh/integrations/github/nodesMovedFiller.js')).mirrorMovedNodes;
-});
+}, COLD_IMPORT_HOOK_TIMEOUT_MS);
 
 coreNeeds.provide('nodesMoved', 'tools/gh', (db, move) => {
   if (mirrorMovedNodes === null) {
@@ -177,7 +182,7 @@ let recordedKeyCall: CoreNeeds['recordedCall'] | null = null;
 
 beforeAll(async () => {
   recordedKeyCall = (await import('../../modules/team/lib/hostOperations/hostKey.js')).recordedKeyCall;
-});
+}, COLD_IMPORT_HOOK_TIMEOUT_MS);
 
 coreNeeds.provide('recordedCall', 'team', (db, caller, use, call, countOf) => {
   if (recordedKeyCall === null) {
@@ -225,7 +230,7 @@ let encryptionHeldBack: CoreNeeds['memoryEncryptionHeldBack'] | null = null;
 
 beforeAll(async () => {
   encryptionHeldBack = (await chatEncryption()).chatEncryptionHeldBack;
-});
+}, COLD_IMPORT_HOOK_TIMEOUT_MS);
 
 coreNeeds.provide('memoryEncryptedOnPromotion', 'platform', async (tx, promotion) => (await chatEncryption()).chatsEncryptedOnPromotion(tx, promotion));
 coreNeeds.provide('memoryNodeEncrypted', 'platform', async (tx, node) => (await chatEncryption()).chatOfNodeEncrypted(tx, node));
@@ -292,7 +297,7 @@ beforeAll(async () => {
   const list = (await import('../api/graphql/clientErrorMappings.js')).CLIENT_ERROR_MAPPINGS;
   clientErrorMappings = () => list;
   moduleToolRefusal = (await import('../mcp/toolRefusals.js')).moduleToolRefusal;
-});
+}, COLD_IMPORT_HOOK_TIMEOUT_MS);
 
 coreNeeds.provide('clientErrorMappings', 'composition', () => {
   if (clientErrorMappings === null) {
