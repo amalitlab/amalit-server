@@ -260,10 +260,9 @@ describe('hadron-internal#157 — the read of the source is asked in every batch
     expect(asked).toBe(2);
     expect(e.extensions?.code).toBe('FORBIDDEN');
     expect(e.message).toContain(OWN_READ_REFUSAL);
-    const partial = e.extensions?.partialMerge as { applied: number; remainingSourceNodes: number; sourceIntact: boolean };
-    expect(partial.applied).toBe(1);
-    expect(partial.sourceIntact).toBe(true);
-    expect(partial.remainingSourceNodes).toBe(before - 1);
+    expect(e.extensions?.partialMerge).toMatchObject({
+      applied: true, relocated: 1, folded: 0, remainingSourceNodes: before - 1, sourceIntact: true,
+    });
     expect(await live(src.id)).toBe(before - 1);
   });
 });
