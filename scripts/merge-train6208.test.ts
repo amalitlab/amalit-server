@@ -172,7 +172,8 @@ describe('#6208 build: origin must name the batch repository', () => {
     git(fx.clone, 'remote', 'set-url', 'origin', 'weird://bob:hunter2@host/x');
     try { train.build(r.run, buildOpts(fx)); message = ''; } catch (e) { message = (e as Error).message; }
     expect(message).toMatch(/origin .*does not name/i);
-    expect(message).not.toMatch(/hunter2|bob/);
+    expect(message).not.toContain('hunter2');
+    expect(message).not.toMatch(/\bbob\b/);
   });
 
   it.each([
@@ -182,6 +183,8 @@ describe('#6208 build: origin must name the batch repository', () => {
     ['scp-style user', 'hunter2@github.com:someone/hadron-server.git'],
     ['a token in the query', 'https://github.com/someone/hadron-server.git?token=hunter2'],
     ['an @ inside the query', 'https://github.com/someone/hadron-server.git?token=x@hunter2'],
+    ['a token in the fragment of a github.com URL', 'https://github.com/someone/hadron-server.git#hunter2'],
+    ['a token in the fragment of a plain URL', 'https://mirror.example/x.git#hunter2'],
     ['a ? inside the password', 'https://bob:hunter2?x@github.com/someone/hadron-server.git'],
     ['an @ inside the password', 'https://bob:x@hunter2@github.com/someone/hadron-server.git'],
     ['an incomplete authority', 'https://alice:hunter2'],
@@ -199,11 +202,34 @@ describe('#6208 build: origin must name the batch repository', () => {
 
   it('shows a refused github.com URL by its normalized repository, and a local path as it is', () => {
     const fx = fixture();
-    const say = (url: string) => { git(fx.clone, 'remote', 'set-url', 'origin', url); try { train.build(runner(fx).run, buildOpts(fx)); } catch (e) { return (e as Error).message; } return ''; };
+    const say = (url: string) => {
+      git(fx.clone, 'remote', 'set-url', 'origin', url);
+      try { train.build(runner(fx).run, buildOpts(fx)); } catch (e) {
+        if ((e as Error).constructor.name !== 'DataError') throw e; // only the refusal is an answer; anything else is a failure of the test
+        return (e as Error).message;
+      }
+      return '';
+    };
     const github = say('https://bob:hunter2@github.com/Someone/Hadron-Server.git');
     expect(github).toContain('github.com/someone/hadron-server');
-    expect(github).not.toMatch(/hunter2|bob/);
+    expect(github).not.toContain('hunter2');
+    expect(github).not.toMatch(/\bbob\b/);
     expect(say('/srv/mirror/hadron-server.git')).toContain('/srv/mirror/hadron-server.git');
+  });
+
+  // The documented limit of `describeUrl` (merge-train.mjs): the plain shape is shown as written, so a secret in a path segment
+  // or a host label is shown. This pins the limit, so tightening or loosening the shape is a visible change.
+  it('shows a plain scheme://host/path URL as written, a secret path segment included (the documented limit)', () => {
+    const fx = fixture();
+    const say = (url: string) => {
+      git(fx.clone, 'remote', 'set-url', 'origin', url);
+      try { train.build(runner(fx).run, buildOpts(fx)); } catch (e) {
+        if ((e as Error).constructor.name !== 'DataError') throw e;
+        return (e as Error).message;
+      }
+      return '';
+    };
+    expect(say('https://mirror.example/path-t0ken/x.git')).toContain('https://mirror.example/path-t0ken/x.git');
   });
 
   it('applies insteadOf and pushInsteadOf rewrites: the rewritten URL is judged', () => {
@@ -223,7 +249,10 @@ describe('#6208 build: origin must name the batch repository', () => {
 
   it('answers a missing repository with a DataError, not a TypeError', () => {
     const run = () => ({ code: 0, stdout: 'https://github.com/amalitlab/hadron-server.git\n', stderr: '' });
-    expect(() => train.assertOriginIsRepo(run, '.', undefined)).toThrow('the batch repository is not set; cannot check that origin names it');
+    let error: unknown;
+    try { train.assertOriginIsRepo(run, '.', undefined); } catch (e) { error = e; }
+    expect((error as Error).constructor.name).toBe('DataError'); // `DataError` is private to the script, so its name is the class pin
+    expect((error as Error).message).toBe('the batch repository is not set; cannot check that origin names it');
   });
 
   it('says which forms are accepted', () => {
