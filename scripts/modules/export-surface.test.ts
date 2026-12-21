@@ -153,3 +153,29 @@ describe('#6865 pnpm modules:surface', () => {
     expect(outDirOf(['--out='])).toBeNull();
   });
 });
+
+// #7548: the README's `surface_diff` recipe is a shell function people paste; these pins read it as text, so a later edit cannot drop a step unseen.
+describe('#7548 the README surface_diff recipe', () => {
+  const readme = readFileSync(join(REPO, 'scripts/modules/README.md'), 'utf8');
+  const recipe = /^surface_diff\(\) \{\n[\s\S]*?\n\}\n/m.exec(readme)?.[0] ?? '';
+
+  it('installs after each switch, so a branch that changes the lockfile exports with its own dependencies', () => {
+    expect(recipe).not.toBe('');
+    const lines = recipe.split('\n');
+    const installs = lines.filter((l) => l.includes('pnpm install --frozen-lockfile'));
+    expect(installs).toHaveLength(2);
+    // the first install is on the base side (after the detach), the second on the branch (after switching back), each before its export
+    expect(lines.findIndex((l) => l.includes('git switch --detach'))).toBeLessThan(lines.findIndex((l) => l === installs[0]));
+    expect(lines.findIndex((l) => l.includes('git switch -'))).toBeLessThan(lines.findIndex((l) => l === installs[1]));
+    for (const l of installs) expect(l).toMatch(/pnpm install --frozen-lockfile --silent && pnpm -s modules:surface/);
+    // a base failure still switches back before it returns
+    expect(recipe.indexOf('git switch - ||')).toBeLessThan(recipe.indexOf('the base install or export failed'));
+  });
+
+  it('reports diff exit 0 as unchanged, 1 as CHANGED and anything else as a failure, not as CHANGED', () => {
+    expect(recipe).toMatch(/0\) echo "surface unchanged"/);
+    expect(recipe).toMatch(/1\) echo "surface CHANGED/);
+    expect(recipe).toMatch(/\*\) echo "diff failed \(exit \$d\)[^"]*"; return 1/);
+    expect(recipe).not.toMatch(/&& echo "surface unchanged" \|\|/);
+  });
+});
