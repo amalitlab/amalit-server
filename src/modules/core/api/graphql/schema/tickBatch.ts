@@ -7,9 +7,9 @@ import type { Context, ContextBase } from './resolvers.helpers.js';
  * `agentTasks` page selects four parties and the open-children test per row; each was one statement per row, which
  * took the whole-App `--team` read to minutes.
  */
-export function tickBatch<K, V>(flush: (ctx: ContextBase, keys: K[]) => Promise<Map<K, V>>, missing: V): (ctx: ContextBase, key: K) => Promise<V> {
+export function tickBatch<K, V, C extends ContextBase = ContextBase>(flush: (ctx: C, keys: K[]) => Promise<Map<K, V>>, missing: V): (ctx: C, key: K) => Promise<V> {
   type Request = { key: K; settle: (v: V) => void; fail: (e: unknown) => void };
-  const queues = new WeakMap<ContextBase, Request[]>();
+  const queues = new WeakMap<C, Request[]>();
   return (ctx, key) =>
     new Promise<V>((settle, fail) => {
       let queue = queues.get(ctx);

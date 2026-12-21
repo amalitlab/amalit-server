@@ -163,7 +163,7 @@ function reachedSql(data: Prisma.Sql, author: Prisma.Sql, tokens: Prisma.Sql): P
  * gate. #7106: built once and used for every worker a call handles: once per page by a batch read, once per transaction by
  * an acknowledgement, never once per worker or per batch. `ctx` is the context the sets were read in.
  */
-export type DeliveryReaders = { ctx: Context; callerIds: string[]; holderCache: Map<string, Set<string> | 'all' | null> };
+export type DeliveryReaders = { ctx: ContextBase; callerIds: string[]; holderCache: Map<string, Set<string> | 'all' | null> };
 
 function readDeliveryReaders(ctx: ContextBase): Promise<DeliveryReaders> {
   return getAccessibleMemoryIds(ctx).then((callerIds) => ({ ctx, callerIds, holderCache: new Map() }));

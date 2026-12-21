@@ -68,7 +68,7 @@ export type TaskReadGate = (tx: Prisma.TransactionClient, memoryId: string, loc:
 
 /** What a writer is doing, stated at every authoring seam. See the module comment. */
 export type AuthoringContext =
-  | { kind: 'attested'; authoredWith: AuthoredWith | null; reader: Context | null; surface: AttestationSurface; readsTask?: TaskReadGate }
+  | { kind: 'attested'; authoredWith: AuthoredWith | null; reader: ContextBase | null; surface: AttestationSurface; readsTask?: TaskReadGate }
   | { kind: 'trustedHuman'; authenticatedUserId: string }
   | { kind: 'carry' }
   | { kind: 'platform'; record: PlatformAuthoring };

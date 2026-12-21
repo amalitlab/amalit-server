@@ -4,7 +4,7 @@ import type { Prisma, PrismaClient, RateLimitPolicy, RateLimitManifest } from '.
 import { DEFAULTS, RATE_CLASSES, RateConfigurationError, readRateKeys, keyFingerprint, seedLimits, type FieldClass } from './config.js';
 import type { RateIdentity } from './identity.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
+import { requireClient, type DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 export { RateConfigurationError } from './config.js';
 export type { FieldClass } from './config.js';
@@ -234,7 +234,7 @@ export async function admitOperationRate(operation: object, db: DbClient, fieldC
   const done=new Promise<void>(r=>release=r);
   operationAdmissions.set(operation,done);
   await previous;
-  try {return await admitRate(db,fieldClass,identity);}
+  try {return await admitRate(requireClient(db),fieldClass,identity);}
   finally {release();if(operationAdmissions.get(operation)===done)operationAdmissions.delete(operation);}
 }
 /** Cleanup uses the same config→subject order and checks expiry after waits; never refreshes a refusal. */
@@ -259,7 +259,7 @@ export async function cleanupRateBuckets(db: PrismaClient, take = 200) {
  * admits (a read class, as FAN_OUT_READS); a bad keyring or manifest refuses like every other admission.
  */
 export async function admitRegexSearchRate(db: DbClient, identity: RateIdentity): Promise<void> {
-  await admitConstantWindow(db, REGEX_SEARCH_CLASS, REGEX_SEARCH_PER_WINDOW, REGEX_SEARCH_WINDOW_SECONDS, identity);
+  await admitConstantWindow(requireClient(db), REGEX_SEARCH_CLASS, REGEX_SEARCH_PER_WINDOW, REGEX_SEARCH_WINDOW_SECONDS, identity);
 }
 
 /**

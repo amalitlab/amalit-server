@@ -331,7 +331,7 @@ export { runMayReadTeam };
 
 /** The callback projection stays under shared authority anchors in one coherent view; later GraphQL fields re-gate separately. */
 export async function inRunTeamReadTx<T>(
-  ctx: ContextBase, appId: string, onGone: () => T, body: (c: ContextBase, app: TaskApp) => Promise<T>,
+  ctx: Context, appId: string, onGone: () => T, body: (c: ContextBase, app: TaskApp) => Promise<T>,
   /**
    * #6014: run as the first statement of the transaction, before it waits on the App's authority anchors (as
    * `withReadableApp`'s `beforeAnchors`, #5045). The budgeted run reads (`withRosterAppRead`'s run arm,
@@ -351,7 +351,7 @@ export async function inRunTeamReadTx<T>(
  * (and its refusal propagates) when the key may not read.
  */
 async function inKeyReadTx<T>(
-  ctx: ContextBase,
+  ctx: Context,
   appId: string,
   onGone: () => T,
   body: (txCtx: ContextBase, app: TaskApp) => Promise<T>,
@@ -367,7 +367,7 @@ async function inKeyReadTx<T>(
 
 /** One transaction holding the App's authority anchors SHARED, with the App re-read after the lock (see `inKeyReadTx`). */
 async function inAnchoredAppTx<T>(
-  ctx: ContextBase,
+  ctx: Context,
   appId: string,
   onGone: () => T,
   body: (txCtx: ContextBase, app: TaskApp) => Promise<T>,
@@ -4257,7 +4257,7 @@ const hasOpenChild = tickBatch<string, boolean>(async (ctx, ids) => {
  * own App, the App's own key inside one read transaction, or a participant, decided once per distinct App). An id that
  * is missing or unreadable is absent from the map and its caller answers as a missing task does.
  */
-async function readableTasks(ctx: ContextBase, ids: string[]): Promise<Map<string, TaskRow>> {
+async function readableTasks(ctx: Context, ids: string[]): Promise<Map<string, TaskRow>> {
   const out = new Map<string, TaskRow>();
   const fill = (rows: TaskRow[]) => { for (const r of rows) out.set(r.id, r); };
   if (isRunPrincipal(ctx) && !ctx.userId) {
@@ -4285,7 +4285,7 @@ async function readableTasks(ctx: ContextBase, ids: string[]): Promise<Map<strin
   if (readable.length) fill(await ctx.db.agentTask.findMany({ where: { id: { in: readable } } }));
   return out;
 }
-const readableTask = tickBatch<string, TaskRow | null>(readableTasks, null);
+const readableTask = tickBatch<string, TaskRow | null, Context>(readableTasks, null);
 
 /** A sanitized party projection — never the User object (#552: no other tenant's identity fields). Batched per request (#3867). */
 export async function partyView(ctx: ContextBase, workerId: string | null, userId: string | null): Promise<PartyView | null> {

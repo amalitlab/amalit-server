@@ -2309,8 +2309,10 @@ async function updateNodeCore(
 
   // #1291: the merge reads the stored bag, so it is judged and written in one locked transaction of its own.
   if (opts?.mergeProperties && fields.properties !== undefined) {
+    // The merge opens its own transaction: a request's full client, never a transaction context (#7659).
+    requireClient(ctx.db);
     return mergePropertiesAndWrite({
-      fields, ctx, expectedRevision, op, targetNodeId, targetMemoryId, targetLoc, hasId,
+      fields, ctx: ctx as Context, expectedRevision, op, targetNodeId, targetMemoryId, targetLoc, hasId,
       ref: hasId ? (id as string) : (memoryId as string),
       ownsKind: opts.ownsKind, governedContext: opts.governedContext,
     });
@@ -2378,7 +2380,7 @@ async function nodeWriteCoordinationMemories(ctx: ContextBase, memoryId: string,
  */
 async function mergePropertiesAndWrite(a: {
   fields: Omit<UpdateNodeInput, 'id' | 'memoryId' | 'loc' | 'expectedRevision'>;
-  ctx: ContextBase;
+  ctx: Context;
   expectedRevision: number | null | undefined;
   op: string;
   targetNodeId: string | undefined;
@@ -3745,7 +3747,7 @@ export const nodeMutations = {
         })),
       });
 
-      const authorizeReplace = async (tx: Prisma.TransactionClient): Promise<Context> => {
+      const authorizeReplace = async (tx: Prisma.TransactionClient): Promise<ContextBase> => {
         await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [...authedMemories] });
         const txCtx = await nodeDoorTxContext(ctx, tx, [...authedMemories]);
         for (const memoryId of authedMemories) {

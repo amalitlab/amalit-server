@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 import { creditBalance, debitCredits, grantCredits } from './index.js';
 import { settleExpiredGrants } from './settleExpiredGrants.js';
 import {
@@ -208,7 +209,7 @@ describe('G10: an amount changed in the middle of a month', () => {
   it('a conflict on the write itself (a race with another amount) is cached the same way', async () => {
     reloadOwnerDefaultMonthlyGrantForTests({ OWNER_DEFAULT_MONTHLY_GRANT: '{"user":"4321"}' });
     // Another process granted the old amount between this process's look-up and its insert.
-    const writer = vi.fn(async (d: typeof db, params: Parameters<typeof grantCredits>[1]) => {
+    const writer = vi.fn(async (d: DbClient, params: Parameters<typeof grantCredits>[1]) => {
       await grantCredits(d, { ...params, amountMicroCents: 1234n });
       return grantCredits(d, params);
     });

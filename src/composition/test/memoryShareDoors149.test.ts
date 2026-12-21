@@ -20,7 +20,8 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { runAuthContext } from '../../modules/auth/lib/auth/runPrincipal.js';
-import { resolvers, type Context, type ContextBase } from '../api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import type { ContextBase } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { canReadMemoryRecord, MEMORY_RECORD_GATE_SELECT, requireMemoryWriteAccess, userPrincipalOnly } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 
 const HOOK_TIMEOUT = 60_000;

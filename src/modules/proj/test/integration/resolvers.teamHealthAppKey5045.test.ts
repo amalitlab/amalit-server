@@ -42,7 +42,8 @@ import { TEAM_READ_TX_TIMEOUT_MS } from '../../lib/agentTasks/teamReadBudget.js'
 import { Prisma } from '../../../../generated/prisma/index.js';
 import { withReadableApp } from '../../api/graphql/schema/resolvers.agentTask.js';
 import { applyTeamReadStatementBudget } from '../../lib/agentTasks/teamReadBudget.js';
-import { resolvers, type Context, type ContextBase } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import type { ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { joinHostForKey } from '../../../team/test/agentTeamHost.js';
 
 const Q = resolvers.Query as any;

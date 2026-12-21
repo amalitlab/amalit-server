@@ -1,6 +1,6 @@
 /** #3470/#3491: the one register-answer gate, shared by action answers and task warnings (cor:agt:110:03). */
 import type { Prisma } from '../../../../generated/prisma/index.js';
-import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { RegisterLookup } from './lookup.js';
 
 export type ActionAnswer = { code: string; state: 'MAPPED' | 'UNMAPPED' | 'UNRESOLVED' | 'WITHHELD'; taskLoc: string | null; taskUrn: string | null };
@@ -36,7 +36,7 @@ export async function answerWithLookup(lookup: RegisterLookup, c: ContextBase, c
  * code of the read.
  */
 export function openRegisterAnswers(
-  tx: Prisma.TransactionClient, c: Context, appId: string, deadline: number, teamMemoryHint?: string | null,
+  tx: Prisma.TransactionClient, c: ContextBase, appId: string, deadline: number, teamMemoryHint?: string | null,
 ): { answer: (code: string, agentId: string) => Promise<ActionAnswer>; teamMemory: () => Promise<string | null> } {
   const lookup = new RegisterLookup(tx, c, appId, deadline, false, teamMemoryHint);
   return {
