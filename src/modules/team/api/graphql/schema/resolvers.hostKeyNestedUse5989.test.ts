@@ -15,7 +15,7 @@
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { randomBytes } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -41,6 +41,8 @@ let hostKeyId: string;
 let otherAppId: string;
 let source: string;
 let clones: string[];
+/** `host_key_uses` is append-only (a trigger refuses delete), so a step reads the rows written since the last {@link rebase}. */
+let baseline = 0;
 
 beforeAll(async () => {
   server = createHttpServer(await createServerOnCleanDb());
@@ -70,6 +72,8 @@ async function mkHostKey(label: string, host: string | null): Promise<{ raw: str
   return { raw, id: key.id };
 }
 
+afterEach(() => { vi.restoreAllMocks(); });
+
 beforeEach(async () => {
   baseline = 0;
   await cleanDb(db);
@@ -91,8 +95,6 @@ const run = async (query: string, variables: Record<string, unknown> = {}, beare
   expect(res.status).toBe(200);
   return (await res.json()) as { data?: any; errors?: Array<{ extensions?: { code?: string } }> };
 };
-/** `host_key_uses` is append-only (a trigger refuses delete), so a step reads the rows written since the last {@link rows} call's baseline. */
-let baseline = 0;
 const allRows = async (keyId = hostKeyId) =>
   (await db.hostKeyUse.findMany({ where: { appKeyId: keyId }, orderBy: [{ usedAt: 'asc' }, { id: 'asc' }] })).map((r) => [r.action, r.count, r.refusedCode]);
 const rows = async (keyId = hostKeyId) => (await allRows(keyId)).slice(baseline);
@@ -133,8 +135,11 @@ describe('#5989 a nested clonedFrom is part of the operation that selected it', 
     expect(await rows()).toEqual([['read', null, 'APP_NOT_FOUND']]);
   });
 
-  it('5: order: two doors in one operation leave ONE row for the request (#6234) and the nested fields add none, whichever resolves first', async () => {
-    const body = await run('query($a:ID!,$t:ID!){first:agentTask(ref:$t){id clonedFrom{id}} list:agentTasks(appRef:$a){id clonedFrom{id}}}', { a: w.appId, t: clones[1] });
+  it.each([
+    ['the single-task door first', 'first:agentTask(ref:$t){id clonedFrom{id}} list:agentTasks(appRef:$a){id clonedFrom{id}}'],
+    ['the list door first', 'list:agentTasks(appRef:$a){id clonedFrom{id}} first:agentTask(ref:$t){id clonedFrom{id}}'],
+  ])('5: order: two doors in one operation leave ONE row for the request (#6234) and the nested fields add none, %s', async (_order, selection) => {
+    const body = await run(`query($a:ID!,$t:ID!){${selection}}`, { a: w.appId, t: clones[1] });
     expect(body.errors).toBeUndefined();
     // #6234 (QEG-QEH A): one request is one use, its count the sum of the doors' own (1 + 4); none for the 1 + 3 clonedFrom reads.
     expect(await rows()).toEqual([['read', 5, null]]);
@@ -144,7 +149,7 @@ describe('#5989 a nested clonedFrom is part of the operation that selected it', 
     const plain = await mkHostKey('plain', null);
     const body = await run('query($a:ID!){agentTasks(appRef:$a){id clonedFrom{id}}}', { a: w.appId }, plain.raw);
     expect(body.errors).toBeUndefined();
-    expect(await db.hostKeyUse.count()).toBe(0);
+    expect(await db.hostKeyUse.count({ where: { appKeyId: plain.id } })).toBe(0);
   });
 
   it('7: a clone source outside the key\'s App answers absent from the field and adds no row of its own', async () => {
@@ -176,18 +181,22 @@ describe('#5989 the operation\'s one row when no door recorded', () => {
     expect(await rows()).toEqual([['read', null, null]]);
   });
 
-  it('a door that records after the fields ran drops the parked row, and one that recorded before stops it being parked', async () => {
+  it('a door that records after the fields ran drops the parked row', async () => {
     const ctx = ctxFor();
     await inRequest(async () => {
       await operationFieldReadCall(ctx, async () => 'a');
       markHostKeyDoorRecorded();
       await settleSigningFieldUse(ctx);
     });
-    const ctx2 = ctxFor();
+    expect(await rows()).toEqual([]);
+  });
+
+  it('a door that recorded before the fields ran stops the row being parked', async () => {
+    const ctx = ctxFor();
     await inRequest(async () => {
       markHostKeyDoorRecorded();
-      await operationFieldReadCall(ctx2, async () => 'a');
-      await settleSigningFieldUse(ctx2);
+      await operationFieldReadCall(ctx, async () => 'a');
+      await settleSigningFieldUse(ctx);
     });
     expect(await rows()).toEqual([]);
   });
@@ -202,7 +211,7 @@ describe('#5989 the operation\'s one row when no door recorded', () => {
     expect(await rows()).toEqual([['read', null, 'FORBIDDEN']]);
   });
 
-  it('a commit check that REJECTS at the operation\'s end is treated as not recorded: the parked row is still written (blind P2-1)', async () => {
+  it('a commit check that REJECTS at the operation\'s end is treated as not recorded: the parked row is still written', async () => {
     const ctx = ctxFor();
     await requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [{ ids: ['r1'], count: async () => { throw new Error('count failed'); } }], settles: true }, async () => {
       await operationFieldReadCall(ctx, async () => 'a');
@@ -211,14 +220,58 @@ describe('#5989 the operation\'s one row when no door recorded', () => {
     expect(await rows()).toEqual([['read', null, null]]);
   });
 
-  it('a request store with NO settling plugin makes the field record for itself (blind P2: store and plugin decoupled)', async () => {
+  it('a commit check that rejects is logged as a fixed line and an error class only, never its message', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const ctx = ctxFor();
+    await requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [{ ids: ['r1'], count: async () => { throw new Error('secret-detail-5989'); } }], settles: true }, async () => {
+      await operationFieldReadCall(ctx, async () => 'a');
+      await settleSigningFieldUse(ctx);
+    });
+    expect(log).toHaveBeenCalledTimes(1);
+    const logged = log.mock.calls[0]!.map(String).join(' ');
+    expect(logged).toContain('[signing-field-use] door check failed');
+    expect(logged).not.toContain('secret-detail-5989');
+  });
+
+  it('only the FIRST parked outcome of an operation is written: a later field, admitted or refused, changes nothing', async () => {
+    const refusal = Object.assign(new Error('no'), { extensions: { code: 'FORBIDDEN' } });
+    const ctx = ctxFor();
+    await inRequest(async () => {
+      await operationFieldReadCall(ctx, () => Promise.reject(refusal)).catch(() => undefined);
+      await operationFieldReadCall(ctx, async () => 'b');
+      await settleSigningFieldUse(ctx);
+    });
+    expect(await rows()).toEqual([['read', null, 'FORBIDDEN']]);
+    await rebase();
+    const ctx2 = ctxFor();
+    await inRequest(async () => {
+      await operationFieldReadCall(ctx2, async () => 'a');
+      await operationFieldReadCall(ctx2, () => Promise.reject(refusal)).catch(() => undefined);
+      await settleSigningFieldUse(ctx2);
+    });
+    expect(await rows()).toEqual([['read', null, null]]);
+  });
+
+  it('a caller that is not a key reads clonedFrom as before and writes no use row, inside an operation too', async () => {
+    const clone = await db.agentTask.findUniqueOrThrow({ where: { id: clones[0]! } });
+    const person = { db, userId: manager.id, roles: ['READER'] } as Context;
+    const out = await inRequest(async () => {
+      const read = await (resolvers as any).AgentTask.clonedFrom(clone, {}, person);
+      await settleSigningFieldUse(person);
+      return read;
+    });
+    expect(out?.id).toBe(source);
+    expect(await db.hostKeyUse.count()).toBe(0);
+  });
+
+  it('a request store with NO settling plugin makes the field record for itself', async () => {
     const clone = await db.agentTask.findUniqueOrThrow({ where: { id: clones[0]! } });
     const out = await requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [] }, () => (resolvers as any).AgentTask.clonedFrom(clone, {}, ctxFor()));
     expect(out?.id).toBe(source);
     expect(await rows()).toEqual([['read', 1, null]]);
   });
 
-  it('with no request store the clonedFrom field records for itself: one self-recorded read row (local P3, the has-an-operation guard)', async () => {
+  it('with no request store the clonedFrom field records for itself: one self-recorded read row', async () => {
     const clone = await db.agentTask.findUniqueOrThrow({ where: { id: clones[0]! } });
     const AT = (resolvers as any).AgentTask;
     const out = await AT.clonedFrom(clone, {}, ctxFor());
@@ -241,7 +294,7 @@ describe('#5989 the operation\'s one row when no door recorded', () => {
     const got = await fieldThenSettle(async () => { const hostId = (await hostOfKeyForRecord(db, key()))!; await db.$transaction((tx) => recordHostKeyUse(tx, { ...key(), hostId }, 'read', { count: 1 })); });
     expect(got).toEqual([['read', 1, null]]);
   });
-  it('a use row written in a transaction that ROLLED BACK is not a door: the field row lands (blind P2, rollback)', async () => {
+  it('a use row written in a transaction that ROLLED BACK is not a door: the field row lands', async () => {
     const got = await fieldThenSettle(async () => {
       const hostId = (await hostOfKeyForRecord(db, key()))!;
       await db.$transaction(async (tx) => { await recordHostKeyUse(tx, { ...key(), hostId }, 'read', { count: 1 }); throw new Error('deadlock'); }).catch(() => undefined);
@@ -254,15 +307,14 @@ describe('#5989 the operation\'s one row when no door recorded', () => {
   it('an admitted recordedKeyCall that writes nothing (countOf null) is not a door: the field\'s row is then the request\'s only record', async () => {
     expect(await fieldThenSettle(() => recordedKeyCall(db, key(), 'task_write', async () => 'ok', null))).toEqual([['read', null, null]]);
   });
-  it('a use whose write FAILED does not mark the request, so the parked field row still lands (blind P2-1)', async () => {
+  it('a use whose write FAILED does not mark the request, so the parked field row still lands', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const create = vi.spyOn(db.hostKeyUse, 'create').mockRejectedValueOnce(new Error('down'));
     const got = await fieldThenSettle(() => recordHostKeyUseApart(db, key(), 'read', { count: 1 }));
     expect(create).toHaveBeenCalled();
-    vi.restoreAllMocks();
     expect(got).toEqual([['read', null, null]]);
   });
-  it('a batched HTTP request is refused, so one request is one operation and the flag cannot cross operations (blind P2-2)', async () => {
+  it('a batched HTTP request is refused, so one request is one operation and the flag cannot cross operations', async () => {
     const res = await fetch(`${base}/graphql`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${rawHostKey}` }, body: JSON.stringify([{ query: '{__typename}' }, { query: '{__typename}' }]) });
     expect(res.status).toBe(400);
   });

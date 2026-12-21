@@ -173,7 +173,7 @@ describe('#5761 (iv) the plain outside member\'s projection: every other field i
       typeDefs as string,
       (sel) => readApp(sel, as(cook.id)),
       PROJECTION,
-      REQUIRED_ARG_FIXTURES,
+      { ...REQUIRED_ARG_FIXTURES, agentInstallation: `(agentRef: "${agentId}")` }, // #3464: withheld from an outside member like App.agents
     );
     expect(missingFixture).toEqual([]);
     expect(unproven).toEqual([]);

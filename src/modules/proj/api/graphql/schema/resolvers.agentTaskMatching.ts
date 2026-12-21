@@ -27,15 +27,15 @@ import { resolveWorkerRef } from '../../../../platform/lib/entityRef/workerRef.j
 import type { WorkerCheckStatus } from '../../../../platform/lib/workerCheckStatus.js';
 import { loadAppModelGroups, loadAppWorkerCheckStatuses, maySeeWorkerInternals } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
 import { workerTerminalView } from '../../../../platform/lib/workerWriteNeeds.js';
+import { groupComposition } from '../../../lib/agentTasks/composition.js';
+import { applyTeamReadStatementBudget, TEAM_READ_TX_MAX_WAIT_MS, TEAM_READ_TX_TIMEOUT_MS, TeamReadBusyError, isPrismaBusyExhaustion } from '../../../lib/agentTasks/teamReadBudget.js';
+import { canSeeUserPersonalFieldsMany } from '../../../../auth/lib/auth/userVisibility.js';
 
 /**
  * A worker's stored terminal report (`workers.terminal`, JSON), carried as it is stored. #6891: its shape is `team`'s;
  * the roster only hands it to the view, which `team` answers through `platform`'s slot `workerTerminal`.
  */
 type StoredWorkerTerminal = Prisma.JsonValue;
-import { groupComposition } from '../../../lib/agentTasks/composition.js';
-import { applyTeamReadStatementBudget, TEAM_READ_TX_MAX_WAIT_MS, TEAM_READ_TX_TIMEOUT_MS, TeamReadBusyError, isPrismaBusyExhaustion } from '../../../lib/agentTasks/teamReadBudget.js';
-import { canSeeUserPersonalFieldsMany } from '../../../../auth/lib/auth/userVisibility.js';
 
 const toGqlWord = (s: string): string => s.toUpperCase().replace(/-/g, '_');
 
