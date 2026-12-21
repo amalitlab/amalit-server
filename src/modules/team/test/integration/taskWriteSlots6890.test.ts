@@ -66,14 +66,18 @@ function recordSlots(): void {
       const record: Record<string, unknown> = {};
       for (const [member, fn] of Object.entries(own)) {
         if (typeof fn !== 'function') { record[member] = fn; continue; }
-        record[member] = async (...args: unknown[]) => {
+        record[member] = (...args: unknown[]) => {
           const call: Call = { member, args, inTx: isTx(args[0]) };
           calls.push(call);
-          if (LOCK_WATCHED.has(member) && call.inTx) call.held = await heldBy(args[0] as Prisma.TransactionClient);
-          if (member === 'lockWakeBudget') call.workerRowFree = await workerRowIsFree(boundWorkerId);
-          const out = await (fn as (...a: unknown[]) => unknown)(...args);
-          if (LOCK_WATCHED.has(member) && call.inTx) call.heldAfter = await heldBy(args[0] as Prisma.TransactionClient);
-          return out;
+          // A member that is not a lock is passed straight through, so a synchronous one (a SQL builder) stays synchronous.
+          if (!LOCK_WATCHED.has(member)) return (fn as (...a: unknown[]) => unknown)(...args);
+          return (async () => {
+            if (call.inTx) call.held = await heldBy(args[0] as Prisma.TransactionClient);
+            if (member === 'lockWakeBudget') call.workerRowFree = await workerRowIsFree(boundWorkerId);
+            const out = await (fn as (...a: unknown[]) => unknown)(...args);
+            if (call.inTx) call.heldAfter = await heldBy(args[0] as Prisma.TransactionClient);
+            return out;
+          })();
         };
       }
       return Object.freeze(record);
@@ -266,7 +270,7 @@ describe('the order and the causes the task doors ask team about (#7500, from #7
 
   it('a rejection asks the session end with the cause rejected, in the write\'s transaction', async () => {
     const task = await startedTask('Reject me');
-    await asWorker(kit, () => M.rejectAgentTask({}, { taskRef: task.id, reason: { code: 'cannot-do' } }, ctx(holder.id)));
+    await asWorker(kit, () => M.rejectAgentTask({}, { taskRef: task.id, reason: { code: 'CANNOT_DO' } }, ctx(holder.id)));
     const [end] = endsOf();
     expect(endsOf()).toHaveLength(1);
     expect(end.inTx).toBe(true);
@@ -275,7 +279,7 @@ describe('the order and the causes the task doors ask team about (#7500, from #7
 
   it('a hand-back asks the session end with the cause handed-back, in the write\'s transaction', async () => {
     const task = await startedTask('Hand me back');
-    await asWorker(kit, () => M.handBackAgentTask({}, { taskRef: task.id, reason: { code: 'cannot-do' } }, ctx(holder.id)));
+    await asWorker(kit, () => M.handBackAgentTask({}, { taskRef: task.id, reason: { code: 'CANNOT_DO' } }, ctx(holder.id)));
     const [end] = endsOf();
     expect(endsOf()).toHaveLength(1);
     expect(end.inTx).toBe(true);
