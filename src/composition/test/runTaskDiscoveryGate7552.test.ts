@@ -10,7 +10,7 @@
  *   selected one is not named by discovery.
  *
  * A memory is "named" when `hadron_run_task` given its URN as the `memory` hint goes past memory resolution; an unreadable one
- * answers `No memory matches`, as does one that does not exist (cor:api:140:03).
+ * answers `No memory matches` (or `No memories you can read` to a caller with none), as does one that does not exist (cor:api:140:03).
  * Also pinned: a `shareRoles` map handed to `filterReadableMemoryIds` that misses a live share denies that share (fails closed).
  */
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -29,7 +29,7 @@ const tag = () => generateId().slice(-8).toLowerCase();
 const authOf = (u: User, extra: Partial<AuthContext> = {}) => ({ userId: u.id, roles: u.roles, clientId: `email:${u.id}@example.test`, signInCredential: true, ...extra }) as AuthContext;
 const ctxOf = (u: User) => ({ db, ...authOf(u) }) as unknown as Context;
 const mcp = (auth: AuthContext) => createTestableMcpServer(auth, { sessionId: `s7552-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } });
-const NO_MATCH = 'No memory matches';
+const NOT_NAMED = ['No memory matches', 'No memories you can read'];
 
 async function user(name: string, roles: string[] = ['READER']): Promise<User> {
   const row = await db.user.create({ data: { id: generateId(), name, handle: `${name}-${tag()}`, roles: roles as any } });
@@ -45,7 +45,7 @@ const personal = (owner: User, extra: Record<string, unknown> = {}) => {
 /** Does discovery name this memory for this caller? */
 async function named(auth: AuthContext, memory: { urn: string }): Promise<boolean> {
   const text = await mcp(auth).callToolText('hadron_run_task', { memory: memory.urn, task: 'no-such-task-7552' });
-  return !text.includes(NO_MATCH);
+  return !NOT_NAMED.some((refusal) => text.includes(refusal));
 }
 
 let pat: User, ana: User, bob: User;
@@ -91,7 +91,8 @@ describe('#7552 a caller who is not a platform admin keeps the second row gate',
   it('does not name their own personal memory that belongs to another App than the selected one', async () => {
     const appA = await db.app.create({ data: { name: 'A', urn: `bob7552-${tag()}:a`, ownerUserId: bob.id } });
     const appB = await db.app.create({ data: { name: 'B', urn: `bob7552-${tag()}:b`, ownerUserId: bob.id } });
-    const inA = await personal(bob, { appId: appA.id });
+    const agent = await M.createAgent({}, { name: `Agent bob ${tag()}` }, ctxOf(bob));
+    const inA = await personal(bob, { appId: appA.id, userMemoryOfAgentId: agent.id });
     const free = await personal(bob);
     const auth = authOf(bob, { appId: appB.id });
     expect(await named(auth, free), 'own free-standing personal memory').toBe(true);
