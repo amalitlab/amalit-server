@@ -271,22 +271,49 @@ describe('the order and the causes the task doors ask team about (#7500, from #7
       data: { id: generateId(), appId: app.id, name: 'Beat', slug: `beat-${generateId().slice(-8)}`, ownerUserId: manager.id, tickCode: 'tick.t7500', cadenceSeconds: 600, anchorAt: new Date(Date.now() - 3_600_000), reasons: ['every-tick'] },
     });
     await asWorker(kit, () => M.subscribeWorker({}, { tickerRef: ticker.id, workerRef: kit.id }, ctx(holder.id)));
-    calls = [];
+    // The wake budget is `platform`'s own lock now (tie A of slice 17, #7497): the write takes it straight from
+    // `platform`'s appLocks, not through the `wakeBudget` slot, so no slot call shows it. Observe it where it bites:
+    // another transaction holds the budget lock, the ticker end waits on it, and what it already holds at that moment
+    // is the order. Behind the budget it holds the reports-to lock, and the worker row is not taken yet.
+    const reportsTo = await reportsToLockKey(app.id);
+    let release!: () => void;
+    const released = new Promise<void>((r) => { release = r; });
+    let budgetKey = '';
+    let heldReady!: () => void;
+    const ready = new Promise<void>((r) => { heldReady = r; });
+    const holderTx = db.$transaction(async (tx) => {
+      const before = (await heldBy(tx)).advisory;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'wakebudget:' + app.id}, 0))`;
+      budgetKey = (await heldBy(tx)).advisory.filter((l) => !before.includes(l))[0];
+      heldReady();
+      await released;
+    }, { timeout: 60_000 });
+    await ready;
+    const [classid, objid] = budgetKey.split(':');
     boundWorkerId = kit.id;
-    await asWorker(kit, () => M.unsubscribeWorker({}, { tickerRef: ticker.id, workerRef: kit.id }, ctx(holder.id)));
-
-    const [budget] = callsOf('lockWakeBudget');
-    expect(budget, 'a worker ending its own subscription asks for the wake budget').toBeDefined();
-    expect(budget.inTx).toBe(true);
-    expect(budget.args[1]).toBe(app.id);
-    // Before it: the App's reports-to lock is held (a task write takes it ahead of the worker locks and the member row).
-    // This write names no worker locks and no pool (a ticker end passes only the budget option), so that lock is what
-    // the budget sits behind; a budget taken ahead of it leaves it out of the held set.
-    expect(budget.held!.advisory).toContain(await reportsToLockKey(app.id));
-    // ... the budget is exactly one more advisory lock ...
-    expect(budget.heldAfter!.advisory.filter((l) => !budget.held!.advisory.includes(l))).toHaveLength(1);
-    // ... and the worker's own row is not taken yet.
-    expect(budget.workerRowFree).toBe(true);
+    const ending = asWorker(kit, () => M.unsubscribeWorker({}, { tickerRef: ticker.id, workerRef: kit.id }, ctx(holder.id)));
+    try {
+      let waiter: number | null = null;
+      for (let i = 0; i < 200 && waiter === null; i++) {
+        const rows = await db.$queryRaw<{ pid: number }[]>`
+          SELECT l.pid FROM pg_locks l
+          WHERE l.locktype = 'advisory' AND NOT l.granted AND l.classid::text = ${classid} AND l.objid::text = ${objid}`;
+        if (rows.length) waiter = rows[0].pid;
+        else await new Promise((r) => setTimeout(r, 50));
+      }
+      expect(waiter, 'a worker ending its own subscription waits on the wake budget').not.toBeNull();
+      const held = await db.$queryRaw<{ what: string }[]>`
+        SELECT l.classid || ':' || l.objid || ':' || l.objsubid || ':' || l.mode AS what
+        FROM pg_locks l WHERE l.pid = ${waiter} AND l.granted AND l.locktype = 'advisory'`;
+      // Before it: the App's reports-to lock is held (a task write takes it ahead of the worker locks and the member row).
+      expect(held.map((r) => r.what)).toContain(reportsTo);
+      // ... and the worker's own row is not taken yet.
+      expect(await workerRowIsFree(kit.id)).toBe(true);
+    } finally {
+      release();
+      await holderTx;
+      await ending;
+    }
   });
 
   it('the worker-row probe sees a row another transaction holds FOR SHARE (it is not vacuous)', async () => {
