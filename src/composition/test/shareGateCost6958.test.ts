@@ -154,7 +154,8 @@ describe('#6958 the MCP share gates read the shares once and cost the same at an
     const discovery = await scoped(() => mcp.callToolText('hadron_run_task', hint));
     const accessible = await scoped(() => getAccessibleMemoryIds(db, admin));
     // Beyond the accessible set: its rows' names and the admin's own personal and private rows, two loads, no second gate.
-    expect(discovery - accessible, JSON.stringify({ discovery, accessible })).toBe(2);
+    // A bound, not an exact count (#7552): an unrelated added read must not break it, while a second row gate costs more.
+    expect(discovery - accessible, JSON.stringify({ discovery, accessible })).toBeLessThanOrEqual(2);
   }, 120_000);
 
   it.each([['a person', false], ['a platform admin', true]] as const)(
