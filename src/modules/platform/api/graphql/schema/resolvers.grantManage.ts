@@ -179,7 +179,7 @@ export const grantManageMutations = {
   },
 
   /**
-   * #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, "The Note On A Recorded Use"; QHB and QHM answer A): whoever manages the App
+   * #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, "The Note On A Recorded Use"): whoever manages the App
    * blanks ONE recorded use's note. The note becomes NULL and the same USE event records when (database clock) and by whom; the event,
    * its time, actor, worker, session and run and the grant's use count stay as they were. The old text is never read here (only
    * whether there is one), so no error or log line can repeat it. A database backup already taken still holds it.
