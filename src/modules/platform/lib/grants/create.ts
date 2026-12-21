@@ -46,6 +46,7 @@ import { isAgentInstalledAndLicensed } from '../appAgent.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { autoDeleteLimitRefusal } from '../secrets/autoDelete.js';
 import { isModelReadableKind } from '../secrets.js';
+import { ACT_TEXT_TYPE, DESCRIBED_ACT_ACTION, isActText } from './actText.js';
 import { CLOSED_VALUE_PARAMETER_TYPES } from './actions.js';
 import { grantTermsBytes, GrantTermsError, type GrantHolderKind } from './terms.js';
 import { MEMORY_READ_ACTION, READ_GRANT_TARGET_SELECT, isWellFormedLoc, memoryReadGrantOptionsEnabled, memoryReadTargetRefusal } from './readGrant.js';
@@ -78,7 +79,11 @@ export class GrantCreateRefusal extends Error {
         ? 'Each grant value list must contain at most 100 entries.'
         : code === 'GRANT_TERMS_INVALID' && detail === 'MAX_USES_OUTSIDE_ACTION_LIMIT'
           ? 'This action limits its uses: the grant must state a count of uses no higher than the action allows.'
-          : MESSAGES[code]);
+          : code === 'GRANT_TERMS_INVALID' && detail === 'DESCRIBED_ACT_NEEDS_LIMIT'
+            ? 'A grant for a described act must state an end date or a number of uses.'
+            : code === 'GRANT_HOLDER_NOT_ALLOWED' && detail === 'DESCRIBED_ACT_ASKER'
+              ? 'Only a person who manages the App, or a worker, may ask for a grant for a described act.'
+              : MESSAGES[code]);
     this.name = 'GrantCreateRefusal';
   }
 }
@@ -151,6 +156,8 @@ function valueMatchesType(type: string, value: unknown): boolean {
   // other string are refused (a new kind is a code change in actions.ts, never a value a signer is shown for the first time).
   const closed = CLOSED_VALUE_PARAMETER_TYPES.get(type);
   if (closed) return typeof value === 'string' && closed.includes(value);
+  // #6406: the words of a described act, one value, judged character by character (actText.ts); refused, never repaired.
+  if (type === ACT_TEXT_TYPE) return isActText(value);
   if (type === 'https-prefix') return isSecretUsePrefix(value);
   if (type === 'header-name') return isSecretUseHeaderName(value);
   if (type !== 'node-ref') return false;
@@ -194,6 +201,10 @@ export async function createPendingGrant(tx: Prisma.TransactionClient, args: Cre
   const run = 'runId' in requester ? requester : null;
   const agentAsker = 'requestedByAgentId' in requester ? requester : null;
   const person = run || agentAsker ? null : (requester as GrantRequester);
+  // #6406 (cor:acl:140:02, :05): only a person or a worker asks for a described act. A headless run could never record its use (only a
+  // worker session can), and at install the signer never reads the author's wording, so an agent ships no request for one either
+  // (installRequests.ts reports it before it gets here). Judged before anything is read.
+  if (!person && args.action === DESCRIBED_ACT_ACTION) throw new GrantCreateRefusal('GRANT_HOLDER_NOT_ALLOWED', 'DESCRIBED_ACT_ASKER');
   if (agentAsker) {
     // An install asks (#4175): the requesting agent must be live, locked FOR SHARE so a deletion either committed (seen here) or waits.
     // The holder is the installed agent the caller anchored; any other kind is the one holder refusal.
@@ -421,6 +432,8 @@ export async function createPendingGrant(tx: Prisma.TransactionClient, args: Cre
   const maxUses = args.maxUses ?? null;
   const limit = autoDeleteLimitRefusal(['secret.reveal', 'secret.use'].includes(args.action) && (values as Record<string, unknown>)['auto-delete'] === 'delete', expiresAt, maxUses);
   if (limit) throw new GrantCreateRefusal(limit.code);
+  // #6406 (cor:acl:140:02): a described act always has an end date or a count, since nothing but the holder's judgement bounds it.
+  if (action.name === DESCRIBED_ACT_ACTION && expiresAt === null && maxUses === null) throw new GrantCreateRefusal('GRANT_TERMS_INVALID', 'DESCRIBED_ACT_NEEDS_LIMIT');
   try {
     grantTermsBytes({ appId, holder, action: action.name, values, startsAt, expiresAt, maxUses, reason: args.reason });
   } catch (e) {

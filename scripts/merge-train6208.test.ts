@@ -85,6 +85,16 @@ const buildOpts = (fx: ReturnType<typeof fixture>, extra: object = {}) => ({
 });
 
 describe('#6208 build: origin must name the batch repository', () => {
+  /** Point origin at `url`, build, and answer what the refusal says ('' when the build is not refused). */
+  const say = (fx: ReturnType<typeof fixture>, url: string) => {
+    git(fx.clone, 'remote', 'set-url', 'origin', url);
+    try { train.build(runner(fx).run, buildOpts(fx)); } catch (e) {
+      if ((e as Error).constructor.name !== 'DataError') throw e; // only the refusal is an answer; anything else is a failure of the test
+      return (e as Error).message;
+    }
+    return '';
+  };
+
   it.each([
     ['https', 'https://github.com/amalitlab/hadron-server'],
     ['https with .git', 'https://github.com/amalitlab/hadron-server.git'],
@@ -202,34 +212,18 @@ describe('#6208 build: origin must name the batch repository', () => {
 
   it('shows a refused github.com URL by its normalized repository, and a local path as it is', () => {
     const fx = fixture();
-    const say = (url: string) => {
-      git(fx.clone, 'remote', 'set-url', 'origin', url);
-      try { train.build(runner(fx).run, buildOpts(fx)); } catch (e) {
-        if ((e as Error).constructor.name !== 'DataError') throw e; // only the refusal is an answer; anything else is a failure of the test
-        return (e as Error).message;
-      }
-      return '';
-    };
-    const github = say('https://bob:hunter2@github.com/Someone/Hadron-Server.git');
+    const github = say(fx, 'https://bob:hunter2@github.com/Someone/Hadron-Server.git');
     expect(github).toContain('github.com/someone/hadron-server');
     expect(github).not.toContain('hunter2');
     expect(github).not.toMatch(/\bbob\b/);
-    expect(say('/srv/mirror/hadron-server.git')).toContain('/srv/mirror/hadron-server.git');
+    expect(say(fx, '/srv/mirror/hadron-server.git')).toContain('/srv/mirror/hadron-server.git');
   });
 
   // The documented limit of `describeUrl` (merge-train.mjs): the plain shape is shown as written, so a secret in a path segment
   // or a host label is shown. This pins the limit, so tightening or loosening the shape is a visible change.
   it('shows a plain scheme://host/path URL as written, a secret path segment included (the documented limit)', () => {
     const fx = fixture();
-    const say = (url: string) => {
-      git(fx.clone, 'remote', 'set-url', 'origin', url);
-      try { train.build(runner(fx).run, buildOpts(fx)); } catch (e) {
-        if ((e as Error).constructor.name !== 'DataError') throw e;
-        return (e as Error).message;
-      }
-      return '';
-    };
-    expect(say('https://mirror.example/path-t0ken/x.git')).toContain('https://mirror.example/path-t0ken/x.git');
+    expect(say(fx, 'https://mirror.example/path-t0ken/x.git')).toContain('https://mirror.example/path-t0ken/x.git');
   });
 
   it('applies insteadOf and pushInsteadOf rewrites: the rewritten URL is judged', () => {

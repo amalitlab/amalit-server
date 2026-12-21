@@ -24,10 +24,6 @@ export async function example() {
     await tx.user.findFirst();
   });
 }`;
-/** Where `${declarations}` begins in `source`: four spaces in. */
-const FIRST_LINE = 4;
-const INDENT = 4;
-
 function runCli(declarations: string, options: { json?: boolean; extra?: Record<string, string> } = {}) {
   const json = options.json ?? true;
   const root = mkdtempSync(join(tmpdir(), 'tx7556-'));
@@ -44,16 +40,8 @@ function runCli(declarations: string, options: { json?: boolean; extra?: Record<
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
-/** `{ k1: { k2: … { k<depth>: tx } } }`: the client at a path of `depth` segments. */
-const nested = (depth: number) => {
-  let out = 'tx';
-  for (let i = depth; i >= 1; i--) out = `{ k${i}: ${out} }`;
-  return out;
-};
 const through = (name: string, depth: number) => `${name}${Array.from({ length: depth }, (_, i) => `.k${i + 1}`).join('')}`;
 const wide = (count: number, prefix = 'p') => Array.from({ length: count }, (_, i) => `${prefix}${i}: tx`).join(', ');
-const column = (declarations: string, name: string) => INDENT + declarations.indexOf(name) + 1;
-
 
 const deep = (n: number, prefix = 'p') => Array.from({ length: n }, (_, i) => `${prefix}${i}: { deep: tx }`).join(', ');
 const write = (path: string) => `await ${path}.user.create({ data: {} });`;
@@ -106,11 +94,18 @@ describe('#7556 (3) a `key!` marker at the bound', () => {
   it('two markers do not evict two real paths either', () => {
     const inv = runCli(`const o = { ${deep(127)}, m: 1, n: 1 }; ${write('o.p0.deep')}`);
     expect(inv.roots[0].writes).toEqual(['User']);
+    // 127 real paths and the marker m! fill the 128; the marker n! is the one omitted.
+    expect(inv.truncatedPaths.map((t: any) => t.path)).toEqual(['n!']);
   });
 });
 
 describe('#7556 (4) the displayed path of a dotted key', () => {
-  const omitted = (declarations: string) => runCli(declarations).truncatedPaths[0].path;
+  // The one path the bound omitted; a test that finds more than one fails here and does not read whichever came first.
+  const omitted = (declarations: string) => {
+    const paths = runCli(declarations).truncatedPaths.map((t: any) => t.path);
+    expect(paths).toHaveLength(1);
+    return paths[0];
+  };
   it('shows the key `a.b` as one bracketed segment, apart from the two segments a then b', () => {
     const dotted = omitted(`const o = { ${wide(128)}, 'a.b': { k: tx } };`);
     const plain = omitted(`const o = { ${wide(128)}, a: { b: { k: tx } } };`);
@@ -120,5 +115,9 @@ describe('#7556 (4) the displayed path of a dotted key', () => {
   });
   it('shows a dotted key below plain segments as o.x["a.b"]', () => {
     expect(omitted(`const o = { ${wide(128)}, x: { 'a.b': { k: tx } } };`)).toBe('x["a.b"].k');
+  });
+  it('escapes a double quote and a backslash in a dotted key, as JSON does (#7725)', () => {
+    expect(omitted(`const o = { ${wide(128)}, 'a"b.c': { k: tx } };`)).toBe('["a\\"b.c"].k');
+    expect(omitted(`const o = { ${wide(128)}, 'a\\\\b.c': { k: tx } };`)).toBe('["a\\\\b.c"].k');
   });
 });
