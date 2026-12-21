@@ -30,11 +30,11 @@ export type { Context };
 import { dateTimeScalar } from '../../../../shared/api/graphql/schema/dateTimeScalar.js';
 import { typeResolvers } from './resolvers.types.js';
 import { moduleManifests } from '../../../modules.js';
+import { objectTypeNames, withComposedResolvers } from './composedResolvers.js';
+import { typeDefs } from './typeDefs.js';
 
 // #6153: auth is reached through its manifest. Its map holds the resolvers of its own types, queries and mutations.
 const auth = moduleManifests.auth.graphql.resolvers;
-/** #6896: specs' resolvers, through its manifest (specs has no endpoint of its own, so they join this schema only). */
-const specs = moduleManifests.specs.schema;
 
 import { nodeAuthoringCheckQueries } from '../../../../modules/core/api/graphql/schema/resolvers.nodeAuthoringCheck.js';
 import { nodeQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.node.js';
@@ -163,7 +163,7 @@ import { mcpMutations } from '../../../../modules/platform/api/graphql/schema/re
 import { homeAssistantMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.homeAssistant.js';
 import { resendSenderMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.resendSender.js';
 
-export const resolvers = {
+const ownResolvers = {
   // Issue #205: every date field is declared `DateTime`, so serialization is a
   // property of the schema rather than something each type has to remember.
   DateTime: dateTimeScalar,
@@ -203,7 +203,7 @@ export const resolvers = {
   // #1885: an inherited node shows its content and nothing of the base
   // tenant's records (resolvers.inheritedNode.ts).
   // #2064: a non-participant's install-memory write response reads empty (installMemory.ts).
-  Node: withInstallConcealment(withBranchNodeGuard(withInheritedNodeProjection({ ...typeResolvers.Node, ...nodeApprovalFieldResolvers.Node, ...nodeAttributionFieldResolvers.Node, ...commentFieldResolvers.Node, ...signingFieldResolvers.Node }))),
+  Node: { ...typeResolvers.Node, ...nodeApprovalFieldResolvers.Node, ...nodeAttributionFieldResolvers.Node, ...commentFieldResolvers.Node, ...signingFieldResolvers.Node },
   // #1632: signing requests and signatures.
   CreditBalance: meteringTypeResolvers.CreditBalance,
   SigningRequest: signingFieldResolvers.SigningRequest,
@@ -241,7 +241,6 @@ export const resolvers = {
     ...runNodeQueries,
     ...compiledPromptQueries,
     ...nodeAuthoringCheckQueries,
-    ...specs.Query,
     ...nodeApprovalQueries,
     ...signingQueries,
     ...commentQueries,
@@ -380,7 +379,6 @@ export const resolvers = {
     ...memoryConfigMutations,
     ...memoryConfigTemplateMutations,
     ...memoryConfigApplyMutations,
-    ...specs.Mutation,
     ...nodeApprovalMutations,
     ...contentValidationReportMutations,
     ...signingMutations,
@@ -411,4 +409,13 @@ export const resolvers = {
     ...piiAccessMutations,
     ...secretChangeMutations,
   },
+};
+
+// #7519: the modules' `composedResolvers` join by type name (specs today, #6896: it has no endpoint of its own).
+const composed = withComposedResolvers(ownResolvers, Object.values(moduleManifests), objectTypeNames(typeDefs));
+
+// The Node guards wrap the composed map, so a module's Node field is behind them like the composition's own.
+export const resolvers = {
+  ...composed,
+  Node: withInstallConcealment(withBranchNodeGuard(withInheritedNodeProjection(composed.Node))),
 };

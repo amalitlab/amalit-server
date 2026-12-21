@@ -11,6 +11,13 @@
  *   2. cost   `graphql-query-complexity` 2.0.0 over a document holding ONLY the selected operation and the fragments,
  *             with this module's estimator first and `simpleEstimator` (1 per field) behind it.
  *
+ * ## Where the modules' entries come from (#7519)
+ *
+ * Each module states its entries in its manifest's `admission` part, and this file reads them from the list of modules
+ * (`composition/modules.ts`), so it loads every manifest and, with them, every module's resolvers. That is accepted:
+ * the tables are built when this file loads, the server that loads it loads the whole list anyway, and handing it the
+ * parts alone would need a second list of modules' `admission` files for the composition to keep in step.
+ *
  * ## The cost model, and what it does not bound
  *
  * A leaf costs 1. A field that returns a list costs `1 + size x children`. `size` is what the request states through a

@@ -7,12 +7,11 @@
  * A new tie fails here: put it in the manifest (`src/modules/specs/module.ts`) and read it from there.
  */
 import { describe, expect, it } from 'vitest';
-import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { readdirSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { importsOf, reaches, REPO } from './moduleImports.js';
 
-const COMPOSITION = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const REPO = resolve(COMPOSITION, '../..');
+const COMPOSITION = join(REPO, 'src/composition');
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -22,23 +21,13 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
-/** Every module specifier a file imports or re-exports, static or dynamic. */
-function specifiers(text: string): string[] {
-  const out: string[] = [];
-  for (const m of text.matchAll(/(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)) out.push(m[1]);
-  return out;
-}
-
 describe('#6896 the composition reaches specs only through its manifest', () => {
   it('names src/modules/specs in one file, the list of modules, and imports only the manifest there', () => {
     const importers = new Map<string, string[]>();
     for (const file of sourceFiles(COMPOSITION)) {
-      const hits = specifiers(readFileSync(file, 'utf8'))
-        .filter((s) => s.startsWith('.'))
-        .map((s) => relative(REPO, resolve(dirname(file), s)))
-        .filter((target) => target.startsWith('src/modules/specs/'));
+      const hits = importsOf(file).filter((i) => reaches(i, 'src/modules/specs/')).map((i) => i.target);
       if (hits.length) importers.set(relative(REPO, file), hits);
     }
-    expect(Object.fromEntries(importers)).toEqual({ 'src/composition/modules.ts': ['src/modules/specs/module.js'] });
+    expect(Object.fromEntries(importers)).toEqual({ 'src/composition/modules.ts': ['src/modules/specs/module'] });
   });
 });
