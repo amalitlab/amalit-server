@@ -670,7 +670,13 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // `hrn:user:` URN; an email is refused `URN_NOT_QUALIFIED`. `startImpersonation` judges the caller before it looks the
 // target up, and `revokeAgentSubscription` for a user with no subscription answers `NOT_FOUND`.
 // 0.114.0 — ADDITIVE (GraphQL) (#7504, cor:dmo:040:03, QSJ C): `User.organizationMembershipsWithheld: Boolean!`, true when `organizationMemberships` was withheld from the caller (an App key or run, a worker session, an admin acting as the person, another person's profile read by a non-admin), false for the person and for a platform admin, also on an empty list; an organization deleted or a membership ended leaves it false. `organizationMemberships` itself is unchanged. No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.114.0';
+// 0.115.0 — ADDITIVE (MCP) (#7430, cor:agt:020:03, QSE and QTK): `hadron_start_session` takes `agent` (id, URN, name or role) and binds the chat to that
+// Agent with no worker, answering its served boot prompt and where its tasks and processes are; and it takes `workerRef` again, binding as the CLI does.
+// Both need the Agent installed in the session's App (installed, licensed, live) or managed by the caller in their own right; reading an Agent, a PUBLIC one
+// included, or a platform role is not enough. Every other Agent answers one AGENT_NOT_FOUND text, like one that does not exist. An unservable boot prompt
+// refuses the bind (BOOT_PROMPT_*). MCP_WORKER_BINDING_UNSUPPORTED now answers a `launchGrant` only. An MCP bind issues no worker session credential.
+// `hadron_whoami` names the Agent of an agent-only row. The disabled team tools stay disabled. No SDL change, no migration.
+export const HADRON_SERVER_VERSION = '0.115.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
@@ -706,7 +712,8 @@ export const HADRON_SERVER_VERSION = '0.114.0';
  * they described are disabled on MCP, so a client that tests for one learns correctly that the surface is not there.
  * The "additive and permanent" rule above is about a feature the surface still honours; this feature was removed on
  * purpose, and the absence of `worker-model` already means "bind with the CLI". The deliberate removal is the one
- * exception, recorded here.
+ * exception, recorded here. #7430 brought the bind back through `hadron_start_session`; its `agent` argument in
+ * `tools/list` is what a client tests for, and no token returned with it.
  */
 export const MCP_SURFACE_CAPABILITIES = [
   /** Spec 026 — hadron_list_apps / hadron_set_active_app selection regimes. */

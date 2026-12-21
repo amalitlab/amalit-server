@@ -248,12 +248,13 @@ describe('#6070 (d): an argument that disagrees with another reference in the re
     expect(toolText(r)).not.toContain(appC.urn);
   });
 
-  it('a workerRef with app is refused before anything is read (MCP never binds workers, #3082)', async () => {
+  it('a workerRef with app is looked up in that App (#7430), and an unknown one starts nothing', async () => {
     sessionless();
     const key = await mintKey();
     const r = await post(start({ app: appA.urn, workerRef: 'Iris' }), { key });
     expect(isToolError(r)).toBe(true);
-    expect(toolText(r)).toMatch(/^\[mcp_worker_binding_unsupported\]|MCP_WORKER_BINDING_UNSUPPORTED/i);
+    expect(toolText(r)).not.toContain('MCP_WORKER_BINDING_UNSUPPORTED');
+    expect(toolText(r)).toMatch(/^Error/);
     expect(await sessionCount()).toBe(0);
   });
 });
