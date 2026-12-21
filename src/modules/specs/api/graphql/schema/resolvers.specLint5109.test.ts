@@ -94,6 +94,11 @@ describe('#5109 Node.specLint', () => {
     expect((await read(f.id)).data?.node).toMatchObject({ specLint: [{ citation: 'cor:api:120', rule: 'BODY_END_UNTERMINATED', severity: 'ERROR', line: 5 }] });
   });
 
+  it('#7719: the served description of Node.specLint says what a retired spec gets', () => {
+    expect(typeDefs).toContain('a retired spec has only the body-end findings, never the Why or sentence ones');
+    expect(typeDefs).not.toContain('a retired one, have no findings');
+  });
+
   it('a caller who cannot read the node gets no node, so no findings (the node gate, byte-identical to a missing ref)', async () => {
     const n = await node('cor:agt:100:03', '# Rule Spec: A\n', { role: 'spec.rule' });
     const denied = await read(n.id, strangerId);
