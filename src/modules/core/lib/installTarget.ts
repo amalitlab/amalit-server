@@ -10,7 +10,7 @@
  */
 import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../generated/prisma/index.js';
-import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../api/graphql/schema/resolvers.helpers.js';
 import { coreNeeds, type InstallTarget } from '../needs.js';
 
 /** The refusal's code when the server has no App side to write an install memory. */
@@ -27,7 +27,7 @@ const UNAVAILABLE = 'Writing into an App\'s install memory is not available on t
 export async function withInstallTarget<T>(
   ctx: Context,
   target: InstallTarget,
-  work: (tx: Prisma.TransactionClient, txCtx: Context, memory: { id: string }) => Promise<T>,
+  work: (tx: Prisma.TransactionClient, txCtx: ContextBase, memory: { id: string }) => Promise<T>,
   options: { create: boolean },
 ): Promise<T> {
   const filled = coreNeeds.use('installTarget')();

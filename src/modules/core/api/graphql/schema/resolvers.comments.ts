@@ -358,7 +358,7 @@ async function prepareWrite(ctx: Context, ref: string, kind: 'target' | 'comment
 }
 
 /** Run `write` under the memory's authority lock, re-running the gate on the transaction. */
-function commentTx<T>(ctx: Context, memoryId: string, gate: Gate, write: (tx: Tx, txCtx: Context) => Promise<T>): Promise<T> {
+function commentTx<T>(ctx: Context, memoryId: string, gate: Gate, write: (tx: Tx, txCtx: ContextBase) => Promise<T>): Promise<T> {
   return withAuthorizedMemoryTx(ctx, memoryId, [], (txCtx) => gateOf(gate)(txCtx, memoryId), write);
 }
 

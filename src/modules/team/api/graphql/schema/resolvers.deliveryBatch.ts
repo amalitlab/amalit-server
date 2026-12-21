@@ -248,7 +248,7 @@ export const deliveryBatchQueries = {
  */
 async function currentBatchChannels(
   ctx: ContextBase, app: TaskApp, worker: { id: string; heldByUserId: string | null }, proof: BatchProof,
-  readersFor: (ctx: Context) => Promise<DeliveryReaders>,
+  readersFor: (ctx: ContextBase) => Promise<DeliveryReaders>,
 ): Promise<boolean> {
   const channels = new Set((await loadDeliveryChannelPolicy(ctx, app, worker, readersFor)).map(c => c.id));
   return proof.channels.every(c => channels.has(c.channelId));
@@ -328,7 +328,7 @@ export const deliveryBatchMutations = {
         const hostId = await keyHostId(tx, key);
         if (hostId) await recordHostDeliveryAck(tx, key.appId, hostId, now);
       },
-      mayAckBatch: async (p: BatchProof, tx: Prisma.TransactionClient, txCtx: Context) => {
+      mayAckBatch: async (p: BatchProof, tx: Prisma.TransactionClient, txCtx: ContextBase) => {
         if (p.appId !== key.appId) return false;
         // A self proof (hostId null) is never a host key's to acknowledge (R57).
         if (p.hostId === null) return false;

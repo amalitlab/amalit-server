@@ -27,12 +27,12 @@ export function requireInstructedAct(
   allowsHolder: () => Promise<boolean>, readReference: ReadInstruction, refuse: () => Error,
 ): Promise<ActAdmission>;
 export function requireInstructedAct(
-  ctx: Context, appId: string, claim: ActInstruction | null | undefined,
+  ctx: ContextBase, appId: string, claim: ActInstruction | null | undefined,
   allowsHolder: () => Promise<boolean>, readReference: ReadInstruction, refuse: () => Error,
   grant: HeadlessActGrant,
 ): Promise<StaffActAdmission>;
 export async function requireInstructedAct(
-  ctx: Context,
+  ctx: ContextBase,
   appId: string,
   claim: ActInstruction | null | undefined,
   allowsHolder: () => Promise<boolean>,

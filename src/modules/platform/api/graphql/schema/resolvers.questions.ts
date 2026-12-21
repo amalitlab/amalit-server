@@ -499,7 +499,7 @@ async function withQuestionEntry<T>(
   ctx: Context,
   memoryId: string,
   plan: () => Promise<EntryPlan>,
-  authorize: (txCtx: Context) => Promise<void>,
+  authorize: (txCtx: ContextBase) => Promise<void>,
   write: (tx: Tx, txCtx: ContextBase, planned: EntryPlan) => Promise<T>,
   options: { afterLock?: (tx: Tx) => Promise<void>; timeout?: number } = {},
 ): Promise<T> {

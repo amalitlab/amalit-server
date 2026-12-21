@@ -57,7 +57,6 @@ import { resolveAppTeamSpaceMemoryIds } from '../api/graphql/schema/resolvers.he
 import { pendingAtForRevival } from '../../core/services/embedding/enqueue.js';
 import { archivedTombstoneLoc } from '../../core/lib/tombstoneArchive.js';
 import { memoryIsVectorIndexed } from '../../core/lib/embedding/indexing.js';
-import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
 /** The name of every App's default Channel — the row `chats:team` became. */
 export const DEFAULT_CHANNEL_NAME = 'team';
@@ -605,7 +604,7 @@ export async function ensureChannelWithRoot(
  * #1165). Oldest wins when several qualify — the order `locateTeamChatRoot`
  * uses for the root itself.
  */
-export async function resolveTeamSpaceMemoryForApp(db: DbClient, appId: string): Promise<string | null> {
+export async function resolveTeamSpaceMemoryForApp(db: PrismaClient, appId: string): Promise<string | null> {
   const ids = await resolveAppTeamSpaceMemoryIds(db, appId);
   return ids[0] ?? null;
 }
@@ -619,7 +618,7 @@ export async function resolveTeamSpaceMemoryForApp(db: DbClient, appId: string):
  * provisions both.
  */
 export async function ensureDefaultChannelForApp(
-  db: DbClient,
+  db: PrismaClient,
   app: { id: string; name: string },
   createdBy: string | null,
 ): Promise<ChannelRow | null> {

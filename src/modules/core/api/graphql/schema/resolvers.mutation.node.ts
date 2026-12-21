@@ -369,7 +369,7 @@ export async function classifyFailedUpdate(
  * caller's readable memories, then edgeQueries.edge per link). Post-commit only; never fails the write.
  */
 export function graphqlReverseEdgeWarnings(ctx: ContextBase, links: NewLink[]) {
-  return reverseEdgeWarnings(ctx.db, links, tx => getAccessibleMemoryIds(withoutRequestCaches(ctx, tx)),
+  return reverseEdgeWarnings(requireClient(ctx.db), links, tx => getAccessibleMemoryIds(withoutRequestCaches(ctx, tx)),
     async (tx, id) => !!await edgeQueries.edge(null, { ref: id }, withoutRequestCaches(ctx, tx)));
 }
 
@@ -2086,7 +2086,7 @@ async function writeNodeCoreRaw(
       // When the caller owns the transaction, delay every effect until its
       // commit succeeds. The callback uses the pooled client, never the tx.
       const afterCommit = () => {
-        const pooledDb = opts?.transaction?.pooledDb ?? ctx.db;
+        const pooledDb = opts?.transaction?.pooledDb ?? requireClient(ctx.db);
         if (includeWarningContentSaved) attachIncludePinWarnings(includeWarningContext, finalNode, input.content, includeWarningStoredContent, { ...ctx, db: pooledDb }, includeWarningLifetime);
         // #6948: reverse-link advice for the links this write made new, looked up once per operation at the response.
         // A write with no GraphQL operation (an MCP or internal caller) has no response path, so it gives none.

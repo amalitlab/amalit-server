@@ -175,7 +175,7 @@ function readDeliveryReaders(ctx: ContextBase): Promise<DeliveryReaders> {
  * makes one per call and asks it with each batch's transaction context. It keeps the promise, so a failed read stays failed
  * for that context: the transaction it belongs to has failed with it.
  */
-export function deliveryReadersMemo(): (ctx: Context) => Promise<DeliveryReaders> {
+export function deliveryReadersMemo(): (ctx: ContextBase) => Promise<DeliveryReaders> {
   const byCtx = new WeakMap<Context, Promise<DeliveryReaders>>();
   return (ctx) => {
     let readers = byCtx.get(ctx);

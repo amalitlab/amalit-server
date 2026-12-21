@@ -181,7 +181,7 @@ async function withAppMemoryAuthorityTx<T>(
   app: { id: string; organizationId: string | null; ownerUserId: string | null },
   agentId: string,
   klass: AppMemoryClass,
-  write: (tx: Prisma.TransactionClient, txCtx: Context) => Promise<T>,
+  write: (tx: Prisma.TransactionClient, txCtx: ContextBase) => Promise<T>,
 ): Promise<T> {
   return withAuthorizedTx(
     ctx,

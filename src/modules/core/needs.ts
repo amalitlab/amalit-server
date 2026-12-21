@@ -1551,7 +1551,7 @@ export interface InstallTargetWrites {
   withInstallMemory<T>(
     ctx: Context,
     target: InstallTarget,
-    work: (tx: Prisma.TransactionClient, txCtx: Context, memory: { id: string }) => Promise<T>,
+    work: (tx: Prisma.TransactionClient, txCtx: ContextBase, memory: { id: string }) => Promise<T>,
     options: { create: boolean },
   ): Promise<T>;
 }

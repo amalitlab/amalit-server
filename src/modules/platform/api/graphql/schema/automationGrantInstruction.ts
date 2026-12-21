@@ -31,7 +31,7 @@ export async function lockAutomationGrantActor(tx: Prisma.TransactionClient, adm
   if (ids.length) await tx.$queryRaw`SELECT user_id FROM org_members WHERE organization_id = ANY(${ids}::text[]) AND user_id = ${admission.userId} ORDER BY organization_id FOR SHARE`;
 }
 export async function finalAutomationGrantAdmission(ctx: ContextBase, app: App, instruction: ActInstruction | null | undefined,
-  allows: (c: Context) => Promise<boolean>, expected: ActAdmission) {
+  allows: (c: ContextBase) => Promise<boolean>, expected: ActAdmission) {
   if (expected.kind === 'instructed-worker') await lockInstructedActRows(ctx.db as Prisma.TransactionClient, [expected.workerId], ctx.sessionId);
   return automationGrantAdmission(ctx, app, instruction, allows, expected);
 }

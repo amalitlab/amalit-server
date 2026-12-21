@@ -40,7 +40,7 @@ import { canSeeUserPersonalFieldsMany } from '../../../../auth/lib/auth/userVisi
 const toGqlWord = (s: string): string => s.toUpperCase().replace(/-/g, '_');
 
 /** Shared projected rows. Person and run reads use RepeatableRead; run reads also hold live authority anchors through projection. */
-export async function withRosterAppRead<T>(ctx: Context, appRef: string, project: (readCtx: Context, app: TaskApp) => Promise<T>): Promise<T> {
+export async function withRosterAppRead<T>(ctx: Context, appRef: string, project: (readCtx: ContextBase, app: TaskApp) => Promise<T>): Promise<T> {
   // #5810 (cor:agt:070:07): an App key is refused the roster family (resolveParticipatedApp), and that refusal is a use of a host key.
   const key = appKeyCaller(ctx);
   // #5988: the key is refused before any projection, so the counter (one roster view, or a list) is never reached today.
