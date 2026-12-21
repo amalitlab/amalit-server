@@ -16,6 +16,16 @@ const OPENS_OR_ENDS_A_SESSION = new Set([
   'startSession', 'resumeSession', 'endSession', 'startAgentSession', 'endAgentSession', 'endAgentlessSession', '__typename',
 ]);
 
+/**
+ * Mutations whose own refusal of a refused binding is spec'd and pinned, which this plugin leaves to them: the Agent-management
+ * doors answer AGENT_MANAGEMENT_WORKER_SESSION_REFUSED (#6053, cor:agt:080:35) and `recordGrantUse` answers its one concealing
+ * GRANT_NOT_FOUND (#6405). Each still refuses; only the code is theirs.
+ */
+const REFUSES_ITSELF = new Set([
+  'addAgentTickerSubscription', 'removeAgentTickerSubscription', 'createAgentTickerTemplate', 'updateAgentTickerTemplate',
+  'deleteAgentTickerTemplate', 'setAgentModelGroup', 'deleteAgentModelGroup', 'recordGrantUse',
+]);
+
 export const staleSessionHeaderPlugin: ApolloServerPlugin<{ sessionBindingRefused?: boolean }> = {
   async requestDidStart() {
     return {
@@ -25,7 +35,7 @@ export const staleSessionHeaderPlugin: ApolloServerPlugin<{ sessionBindingRefuse
         if (!op || op.operation !== 'mutation') return;
         const fields = topLevelFieldNames(op.selectionSet, fragmentMap(document));
         // null = the selection set could not be enumerated: refuse, as the read-only plugin does.
-        if (fields !== null && fields.every((f) => OPENS_OR_ENDS_A_SESSION.has(f))) return;
+        if (fields !== null && fields.every((f) => OPENS_OR_ENDS_A_SESSION.has(f) || REFUSES_ITSELF.has(f))) return;
         throw new GraphQLError(
           'The session named in the request header is not one of your open sessions that can attribute a write. Nothing was written. ' +
             'Start a session, name an open one, or drop the header.',

@@ -127,7 +127,9 @@ describe('#5454 item 5: real MCP auth refuses a session binding, and the person\
   it('hadron_run_task: the refused binding starts no run; the owner\'s own session launches', async () => {
     const m = await open();
     for (const [cause, header] of refusedCauses()) {
-      expect(await call(m, 'hadron_run_task', { urn: entryUrn, appRef: appId }, header), cause).toBe('Could not start run: Forbidden');
+      // #7757 (QVC): a header naming a session that cannot be resolved is refused up front, before the tool answers Forbidden.
+      expect(await call(m, 'hadron_run_task', { urn: entryUrn, appRef: appId }, header), cause)
+        .toMatch(/^(Could not start run: Forbidden|\[session_not_bound\] hadron_run_task:)/);
     }
     expect(await db.appRun.count()).toBe(1);
     expect(await call(m, 'hadron_run_task', { urn: entryUrn, appRef: appId }, ownSession)).toMatch(/^Run started: /);
