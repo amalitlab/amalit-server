@@ -3813,6 +3813,18 @@ const restTypeDefs = `#graphql
     of a user-owned App reads the list as the owning user does (ruling 0260, #3765).
     """
     agents: [Agent!]
+    """
+    #3464 (Holger's ruling A, Q1): whether this Agent is usable in this App and, when it is not, why. Agent.apps and
+    apps(filter: {agentRef}) list every install, usable or not; this answers per install. Null when the caller is outside
+    the audience of those lists, when the Agent is unknown, unreadable or not installed in this App, and for a deleted
+    organization's App: all the same null, so the field is no existence oracle. Where an Agent read was lost, null as well:
+    the Agent read gate is not loosened to serve a reason. usable is reason == null. The fine reasons are told only to
+    an organization ADMIN (a platform ADMIN or OWNER included) or, for a user-owned App, its owner or a current owner-role
+    member; every other caller reads LICENSE_UNAVAILABLE for a licence cause (an App key, an impersonated session and a
+    worker-bound session included). It carries no date, grantor or id. A deleted organization's App, which a platform
+    admin's list may still show, also reads null.
+    """
+    agentInstallation(agentRef: ID!): AgentInstallationStatus
     "Key inventory, only for whoever manages the App as themselves, never through a worker session, instructed or not: a nested field carries no instruction, so an instructed worker lists through appKeys / appKeysPage (hrn:node:hadronmemory.com:specs:cor:dmo:050:05; hrn:node:hadronmemory.com:specs:cor:dmo:050:12 S6)."
     keys: [AppKey!]!
     createdAt: DateTime!
@@ -3876,6 +3888,30 @@ const restTypeDefs = `#graphql
 
   """#3435 — how an App installs an Agent: by an AppAgent row, or derived from a direct import of an installed Agent."""
   enum InstallMethod { ROW DERIVED }
+
+  """#3464 — whether an Agent is usable in an App, and the reason when it is not."""
+  type AgentInstallationStatus {
+    "True when the install is installed, licensed and live: exactly when reason is null."
+    usable: Boolean!
+    "Null when usable. Which values a caller reads is on App.agentInstallation."
+    reason: AgentInstallationUnusableReason
+  }
+
+  """
+  #3464 — why an install is not usable, first that holds: APP_UNINSTALLED, OWNER_NOT_ELIGIBLE (hrn:node:hadronmemory.com:specs:cor:dmo:050:22: a personal
+  App whose owner is no longer eligible for an organization Agent, by its visibility or the owner's membership),
+  LICENSE_MISSING, LICENSE_REVOKED, LICENSE_EXPIRED, LICENSE_NOT_YET_ACTIVE. LICENSE_UNAVAILABLE stands for every licence
+  cause, and for OWNER_NOT_ELIGIBLE, to a caller who may not read the fine reasons. A deleted organization's App has no value.
+  """
+  enum AgentInstallationUnusableReason {
+    APP_UNINSTALLED
+    LICENSE_UNAVAILABLE
+    OWNER_NOT_ELIGIBLE
+    LICENSE_MISSING
+    LICENSE_REVOKED
+    LICENSE_EXPIRED
+    LICENSE_NOT_YET_ACTIVE
+  }
 
   type CreateAppWithGrantReportPayload { app: App!, grantRequests: InstallGrantRequestsReport! }
   type AddAgentToAppWithGrantReportPayload { app: App!, grantRequests: InstallGrantRequestsReport! }
@@ -18764,7 +18800,7 @@ const restTypeDefs = `#graphql
   }
 
   type WakeReason {
-    "The tick's role-task guidance, gated for the reader on every read; null for other reasons (hrn:node:hadronmemory.com:specs:cor:agt:080:23)."
+    "The tick's role-task guidance, gated for the reader on every read; null for other reasons. A host key is also told a MAPPED task of a worker on its own host, without gaining read on it (hrn:node:hadronmemory.com:specs:cor:agt:080:23)."
     action: TickAction
     kind: WakeKind!
     ticker: Ticker

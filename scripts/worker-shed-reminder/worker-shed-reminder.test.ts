@@ -93,6 +93,35 @@ describe('thresholds and the floor', () => {
   });
 });
 
+describe('the state directory is read under both names (#7692, as renamedEnv does)', () => {
+  const fire = (b: Box) => { write(b, [asst(occ(150_000))]); expect(call(b)).not.toBeNull(); };
+  it('the new name wins over the former one', () => {
+    const b = box();
+    const former = join(b.root, 'former');
+    b.env.HADRON_SHED_REMINDER_STATE_DIR = former;
+    fire(b);
+    expect(existsSync(join(b.stateDir, 'reminder'))).toBe(true);
+    expect(existsSync(former)).toBe(false);
+  });
+  it.each(['', '   ', '\t\n'])('a blank new name (%j) does not hide the former one', (blank) => {
+    const b = box();
+    const former = join(b.root, 'former');
+    b.env.AMALIT_SHED_REMINDER_STATE_DIR = blank;
+    b.env.HADRON_SHED_REMINDER_STATE_DIR = former;
+    fire(b);
+    expect(existsSync(join(former, 'reminder', `${SID}.json`))).toBe(true);
+    expect(existsSync(b.stateDir)).toBe(false);
+  });
+  it('the former name alone is read', () => {
+    const b = box();
+    const former = join(b.root, 'former');
+    delete b.env.AMALIT_SHED_REMINDER_STATE_DIR;
+    b.env.HADRON_SHED_REMINDER_STATE_DIR = former;
+    fire(b);
+    expect(existsSync(join(former, 'reminder', `${SID}.json`))).toBe(true);
+  });
+});
+
 describe('exact output', () => {
   it('prints exactly one fixed hookSpecificOutput JSON object and exits 0 (CLI)', () => {
     const b = box();

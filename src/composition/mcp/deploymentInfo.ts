@@ -680,12 +680,19 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // included, or a platform role is not enough. Every other Agent answers one AGENT_NOT_FOUND text, like one that does not exist. An unservable boot prompt
 // refuses the bind (BOOT_PROMPT_*). MCP_WORKER_BINDING_UNSUPPORTED now answers a `launchGrant` only. An MCP bind issues no worker session credential.
 // `hadron_whoami` names the Agent of an agent-only row. The disabled team tools stay disabled. No SDL change, no migration.
-// 0.118.0 — ADDITIVE (GraphQL and MCP) (#1777 D1777-fence): a node writer takes the memory row before its node rows, so the cycle with a
+// 0.118.0 — ADDITIVE (GraphQL) (#3464 slice B, Holger's ruling A on Q1): `App.agentInstallation(agentRef: ID!): AgentInstallationStatus`,
+// `{ usable, reason }`, with the enum `AgentInstallationUnusableReason` (APP_UNINSTALLED, LICENSE_UNAVAILABLE, OWNER_NOT_ELIGIBLE,
+// LICENSE_MISSING, LICENSE_REVOKED, LICENSE_EXPIRED, LICENSE_NOT_YET_ACTIVE). `Agent.apps` and `apps(filter)` are unchanged and keep
+// listing installs that are not usable; this says why a listed install is not. Null for every refusal alike (outside the install-list
+// audience, an unknown or unreadable Agent, an Agent not installed in the App, a deleted organization's App). The fine reasons go to an
+// organization ADMIN, or for a user-owned App its owner or a current owner-role member; every other caller reads LICENSE_UNAVAILABLE.
+// No migration, no MCP change.
+// 0.119.0 — ADDITIVE (GraphQL and MCP) (#1777 D1777-fence): a node writer takes the memory row before its node rows, so the cycle with a
 // subtree move is gone. A deadlock victim answers the retryable `MEMORY_WRITE_CONFLICT` on `mergeMemories` (with `partialMerge` when batches
 // had committed), `extractParentNodeToMemory` and `searchReplaceInSpecNodes`, and `[memory_write_conflict]` on `hadron_create_parent_node`,
 // `hadron_create_node`, `hadron_update_node` and `hadron_move_node` (create and move still re-run a lost deadlock first). Tool and field
 // descriptions say so. No migration.
-export const HADRON_SERVER_VERSION = '0.118.0';
+export const HADRON_SERVER_VERSION = '0.119.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

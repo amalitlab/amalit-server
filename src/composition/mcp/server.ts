@@ -98,6 +98,7 @@ import {
   safeEntityUrnV2,
   safeNodeUrnV2,
 } from '../../shared/lib/urnEmit.js';
+import { ANY_SCHEME, urnPrefix } from '../../shared/lib/urnScheme.js';
 import { portalUrlForUrn } from '../../shared/lib/portalUrl.js';
 import { registerCommentTools } from './commentTools.js';
 import { registerQuestionTools } from '../../modules/platform/mcp/questionTools.js';
@@ -789,11 +790,14 @@ export function createTestableMcpServer(
   };
 }
 
+/** A node URN's scheme and type, any scheme and any case. */
+const NODE_URN_PREFIX = new RegExp(`^${ANY_SCHEME}:node:`, 'i');
+
 /** A qualified memory address with an explicit empty node loc is a loc error,
  * rather than an unqualified-ref error. Other malformed refs retain their own
  * refusal; never put the supplied ref into this message. */
 function emptyNodeLocRefusal(ref: string, field: string) {
-  const bare = ref.replace(/^(?:hrn|urn):node:/i, '');
+  const bare = ref.replace(NODE_URN_PREFIX, '');
   if (!/^(?:[^:]+:[^:]+:|[^:]+(?:::[^:]+)+::)$/.test(bare)) return null;
   try { validateLocOrThrow('', field); } catch (e) {
     if (e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT') return refusalResult(e.message);
@@ -2151,7 +2155,7 @@ export function createMcpServerInstance(
       // asymmetry reported in issue #100.
       const parsed = parseUrnInput(memoryUrn.trim());
       if (parsed.type !== 'memory' && parsed.type !== 'unknown') {
-        const prefix = parsed.type === 'loc' ? 'loc:' : `hrn:${parsed.type}:`;
+        const prefix = parsed.type === 'loc' ? 'loc:' : urnPrefix(parsed.type);
         return textResult(
           `Expected a memory URN, got '${prefix}'. Pass 'hadronmemory.com:dev' or 'hrn:mem:hadronmemory.com:dev'.`,
         );
@@ -3597,14 +3601,14 @@ export function createMcpServerInstance(
   // ── hadron_get_node ──────────────────────────────────────────────────────────
 
   /** An event code URN — a register entry's second address (#2610, #3669, cor:urn:010:01). */
-  const EVENT_CODE_REF_RE = /^(?:hrn|urn):eventcode:/;
+  const EVENT_CODE_REF_RE = new RegExp(`^${ANY_SCHEME}:eventcode:`);
   /**
    * #3669 (ruling 0251): the retired `hrn:action` register spelling. It answers exactly as a URN that names
    * nothing, here the same `Node not found.` a missing code gets, for as long as no grant-action URN can take that
    * shape; it is never normalized to `eventcode` and never reaches the node-qualification refusal, which would name
    * the type.
    */
-  const RETIRED_ACTION_REF_RE = /^(?:hrn|urn):action:/;
+  const RETIRED_ACTION_REF_RE = new RegExp(`^${ANY_SCHEME}:action:`);
 
   /**
    * #2610 / #3669 — resolve `hrn:eventcode:<root>:<agent-slug>:<code>` to its register
@@ -3973,7 +3977,10 @@ export function createMcpServerInstance(
           // address's own memory is, and answers like a missing node otherwise. It carries nothing from outside the branch.
           const targetBranch = await mcpBranchPrefixesFor(db, auth, target.memoryId);
           if (!targetBranch || !branchAdmitsLoc(targetBranch, target.loc)) return missing();
-          return serveNodeReadProjection({ id: movedId, memoryId: target.memoryId, loc: target.loc }, { rawUrn, contentScope, raw, fragment, matchedLiteral, branch: targetBranch });
+          // `rawUrn` stays the OLD address the caller asked for on purpose: the projection keys on the node it is handed (`id`, `memoryId`,
+          // `loc`, all CURRENT), and prints the node's current address, so the old address yields the same output as the current one.
+          const movedNode = { id: movedId, memoryId: target.memoryId, loc: target.loc };
+          return serveNodeReadProjection(movedNode, { rawUrn, contentScope, raw, fragment, matchedLiteral, branch: targetBranch });
         }
         node = await db.node.findFirst({
           where: { id: movedId, memoryId: target.memoryId, deletedAt: null },
@@ -4112,7 +4119,7 @@ export function createMcpServerInstance(
           const typeErr = validateUrnType(parseUrnInput(ref), 'node');
           if (typeErr) {
             // #6469: urn-lib-js names the parsed kind `memory`; the URN a caller writes is `hrn:mem:`.
-            const kindRefusal = typeErr.replace('got hrn:memory:', 'got hrn:mem:');
+            const kindRefusal = typeErr.replace(`got ${urnPrefix('memory')}`, `got ${urnPrefix('mem')}`);
             return refusalResult(`hadron_get_nodes: ${kindRefusal} (the ref at index ${i})`);
           }
           try {
