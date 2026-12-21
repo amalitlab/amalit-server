@@ -9,12 +9,16 @@ import { keyEverHeldHostOperate, recordHostKeyUseApart } from './hostKeyNeeds.js
  * Selecting an App as a user grants no App-key authority; admin roles grant no
  * attribution bypass. Lifecycle checks belong to the caller, so late usage on
  * an owned ended session can be recorded without binding or reviving it.
+ *
+ * #1880 (S3): a worker session's credential owns that ONE session, not the holder's others: its holder is the same person
+ * as another worker's, so the user alone cannot tell them apart. `id` is required for that reason.
  */
 export function ownsSession(
-  principal: { userId?: string | null; appId?: string | null; impersonation?: unknown },
-  session: { userId: string | null; appId: string | null; launchOperationId?: string | null },
+  principal: { userId?: string | null; appId?: string | null; impersonation?: unknown; workerCredential?: { sessionId: string } },
+  session: { id: string; userId: string | null; appId: string | null; launchOperationId?: string | null },
 ): boolean {
   if (principal.impersonation) return false;
+  if (principal.workerCredential && session.id !== principal.workerCredential.sessionId) return false;
   if (principal.userId) return session.userId === principal.userId;
   // #1709 (Rook #10734, Holger's ruling A): a host-launched session is its holder's alone. No App key owns it, so none
   // binds it, attributes usage to it or keeps it live: not the host key that started it, nor another key of the App.

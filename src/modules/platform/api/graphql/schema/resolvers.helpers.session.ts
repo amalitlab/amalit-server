@@ -23,8 +23,10 @@ import { isStrictOwner } from '../../../../auth/lib/auth/strictOwner.js';
  */
 export async function requireSessionWriteAccess(
   ctx: Context,
-  session: { appId: string | null; userId: string | null; launchOperationId: string | null; memoryId: string | null },
+  session: { id: string; appId: string | null; userId: string | null; launchOperationId: string | null; memoryId: string | null },
 ): Promise<void> {
+  // #1880 (S3): a worker session's credential writes its own session and no other of its holder's.
+  if (ctx.workerCredential && session.id !== ctx.workerCredential.sessionId) throw authorizationDenied();
   // #1647 (cor:acl:010:02, strict owner wins; Holger's A, #13061): a platform admin's authority stops at a session bound
   // to ANOTHER user's personal/private memory, and stops TERMINALLY. The admin role confers nothing there, and neither
   // does an attribution that role could otherwise fall back on (the admin's own session bound to someone else's memory
@@ -68,6 +70,9 @@ export async function sessionScopeFilter(ctx: Context): Promise<Record<string, u
 /** Existing session audience, intersected with bound-memory privacy by sessionScopeFilter. */
 async function sessionAudienceFilter(ctx: Context): Promise<Record<string, unknown>> {
   if (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER')) return {};
+  // #1880 (S3): a worker session's credential sees its holder's sessions of its own App, never the App's whole list
+  // (its `appId` is a selection, so the App-key branch below is not for it).
+  if (ctx.workerCredential) return { appId: ctx.appId, userId: ctx.userId };
   // App Key path — sessions belonging to the authenticated App.
   if (ctx.appId) return { appId: ctx.appId };
   // JWT user — sessions for Apps in any org the user is a member of, PLUS

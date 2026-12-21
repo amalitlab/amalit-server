@@ -88,6 +88,7 @@ import { mountOAuthRoutes } from '../modules/auth/auth/oauth.js';
 import { impersonationReadOnlyPlugin } from '../modules/auth/api/graphql/impersonationReadOnlyPlugin.js';
 import { signedOutRefDoorsPlugin } from '../modules/auth/api/graphql/signedOutRefDoorsPlugin.js';
 import { billingOnlyPlugin } from '../modules/billing/api/graphql/billingOnlyPlugin.js';
+import { workerCredentialSurfacePlugin } from './workerCredentialSurface.js';
 import { isBillingOnlyPrincipal } from '../modules/auth/lib/auth/billingRole.js';
 import { taskWarningsPlugin } from '../modules/proj/api/graphql/taskWarningsPlugin.js';
 import type { Context } from './api/graphql/schema/resolvers.js';
@@ -1341,7 +1342,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       typeDefs,
       // #6234: each root field runs under its position in the operation, so a host key's one use row is in root-field order.
       resolvers: withRootFieldOrdinals(deploymentResolvers),
-      plugins: [sentryApolloPlugin, impersonationReadOnlyPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, taskWarningsPlugin, deliveryPendingPlugin, hostKeyUsePlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin(), requestTelemetryPlugin],
+      plugins: [sentryApolloPlugin, impersonationReadOnlyPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, workerCredentialSurfacePlugin, taskWarningsPlugin, deliveryPendingPlugin, hostKeyUsePlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin(), requestTelemetryPlugin],
       // #918 — typed client errors carry their stable `extensions.code`.
       // The mapping list lives beside the Sentry predicate that reads it.
       formatError: formatGraphQLError,

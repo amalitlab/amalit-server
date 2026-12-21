@@ -1144,6 +1144,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_worker_session_credential_switch_on_single",
+      "kind": "check-constraint",
+      "file": "worker-session-credential-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_worker_team_choice",
       "kind": "check-constraint",
       "file": "worker-team-choice-invariants.sql",

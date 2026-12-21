@@ -12,6 +12,7 @@
 // it is given, like `withoutRequestCaches`: a caller that holds `core`'s larger `Context` gets that context back.
 
 import type { Prisma } from '../../../../generated/prisma/index.js';
+import { carriesNoPlatformRole } from './platformRole.js';
 import { type AuthRequest, type WithoutRequestCaches, withoutRequestCaches } from './authRequest.js';
 
 /** The caller with live roles and no memoized decisions, or null when the user is gone. */
@@ -20,5 +21,5 @@ export async function liveCaller<C extends AuthRequest>(ctx: C, tx?: Prisma.Tran
   if (!ctx.userId) return base;
   const user = await base.db.user.findUnique({ where: { id: ctx.userId }, select: { roles: true, deletedAt: true } });
   if (!user || user.deletedAt) return null;
-  return { ...base, roles: ctx.impersonation ? [] : user.roles };
+  return { ...base, roles: carriesNoPlatformRole(ctx) ? [] : user.roles };
 }

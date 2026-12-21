@@ -437,7 +437,7 @@ export async function usageEventCountsAsActivity(
   db: {
     session: { findUnique: (args: { where: { id: string }; select: Record<string, true> }) => Promise<unknown> };
   } & LastEventDb,
-  principal: { userId?: string | null; appId?: string | null; impersonation?: unknown },
+  principal: { userId?: string | null; appId?: string | null; impersonation?: unknown; workerCredential?: { sessionId: string } },
   sessionId: string | null | undefined,
   now: Date = new Date(),
 ): Promise<boolean> {
@@ -461,7 +461,7 @@ export async function usageEventCountsAsActivity(
     // startAgentSession chatbot session that carries its end user's id, so an
     // App driving such a session keeps it live. Only DY-1's RESUME narrows to
     // person-less worker sessions; counting a drive does not.
-    if (!ownsSession(principal, s)) return false;
+    if (!ownsSession(principal, { ...s, id: sessionId })) return false;
     return await isSessionLiveNow(db, { ...s, id: sessionId }, now);
   } catch {
     return false;

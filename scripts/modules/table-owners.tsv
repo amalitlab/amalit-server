@@ -65,6 +65,7 @@ AppAgent	app_agents	platform	listed
 Worker	workers	platform	listed	
 WorkerName	worker_names	platform	follows	written by the triggers on workers (platform); read by the cast, its preview and the rename
 WorkerSessionCredential	worker_session_credentials	platform	follows	written by the session bind (platform); read by the credential check
+WorkerSessionCredentialSwitchOn	worker_session_credential_switch_on	platform	follows	written once by the credential's first switch-on (platform)
 AppMemoryLink	app_memory_links	platform	follows	
 MemoryShare	memory_shares	core	listed	
 MemoryMember	memory_members	core	listed	
