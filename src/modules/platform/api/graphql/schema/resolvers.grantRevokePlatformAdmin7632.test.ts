@@ -196,6 +196,7 @@ describe('#7632: what stays refused on a person\'s App, each the one answer an u
   it('R3b: the admin\'s context naming a worker session row, with a valid instruction, gets the one answer (QMD: the person gate reads the row, so the instructed arm never carries the platform role)', async () => {
     const g = await grantWithNote();
     await toPersonsApp();
+    await db.worker.update({ where: { id: w.workerId }, data: { heldByUserId: adminId } }); // the instructed arm's holder check passes
     const adminWorkerSession = (await db.session.create({ data: { id: generateId(), appId: w.appId, userId: adminId, workerId: w.workerId, agentId: w.agentId } })).id;
     const person = { db, userId: adminId, roles: ['ADMIN'] };
     const unknown = await grantManageMutations.revokeGrant(null, { ref: generateId() }, person as never).catch((e) => e);
