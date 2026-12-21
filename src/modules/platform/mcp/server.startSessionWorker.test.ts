@@ -7,8 +7,8 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
  * informed-takeover refusal (cor:agt:020:03) all come from the ONE gated
  * path. Typed refusals surface as tool TEXT, never as a throw.
  *
- * #3082: MCP no longer binds a worker (MCP_WORKER_BINDING_UNSUPPORTED, pinned in server.mcpTeamCut3082.test.ts), so the
- * worker-bind tests here were deleted; the same rules (WORKER_TAKEN, WORKER_RETIRED, name resolution, cross-App ref,
+ * #3082 took the worker bind off MCP and #7430 brought it back (pinned in server.startSessionAgent7430.test.ts). The
+ * worker-bind tests that were here stay deleted; the same rules (WORKER_TAKEN, WORKER_RETIRED, name resolution, cross-App ref,
  * briefing) are pinned at the resolver in resolvers.worker.test.ts / resolvers.workerNameRef.test.ts /
  * resolvers.serveBind2047.test.ts / resolvers.sessionAppRef.test.ts. Only the plain (workerless) start stays.
  */
