@@ -42,15 +42,22 @@ const personal = (owner: User, extra: Record<string, unknown> = {}) => {
     select: { id: true, urn: true },
   });
 };
-/** Does discovery name this memory for this caller? */
+/** What `hadron_run_task` says once the memory is resolved and the task is not found: the task hint, echoed back. */
+const TASK_MISS = 'no-such-task-7552';
+/** Does discovery name this memory for this caller? Any answer that is neither a named refusal nor the task miss is a failure of the probe. */
 async function named(auth: AuthContext, memory: { urn: string }): Promise<boolean> {
-  const text = await mcp(auth).callToolText('hadron_run_task', { memory: memory.urn, task: 'no-such-task-7552' });
-  return !NOT_NAMED.some((refusal) => text.includes(refusal));
+  const text = await mcp(auth).callToolText('hadron_run_task', { memory: memory.urn, task: TASK_MISS });
+  if (NOT_NAMED.some((refusal) => text.includes(refusal))) return false;
+  expect(text, `the answer for ${memory.urn} is neither a refusal nor a task miss`).toContain(TASK_MISS);
+  return true;
 }
 
 let pat: User, ana: User, bob: User;
 let othersPersonal: { id: string; urn: string }, patsPersonal: { id: string; urn: string };
 let foreignInstructions: { id: string; urn: string }, managedInstructions: { id: string; urn: string };
+/** An org's Agent's instructions (no owner user) and an org's knowledge memory: the SQL prefilter of the admin branch admits both. */
+let orgInstructions: { id: string; urn: string }, orgKnowledge: { id: string; urn: string };
+let orgId: string;
 
 beforeAll(async () => {
   await cleanDb(db);
@@ -64,6 +71,20 @@ beforeAll(async () => {
   const mem = (id: string) => db.memory.findUniqueOrThrow({ where: { id }, select: { id: true, urn: true } });
   foreignInstructions = await mem(foreign.systemMemoryId);
   managedInstructions = await mem(managed.systemMemoryId);
+  // The admin branch reads every live memory except other people's identity-scoped ones, so a row it must still refuse is one
+  // that SQL filter keeps: an org-owned Agent's instructions, which the platform role does not reach (cor:dmo:050:13).
+  const orgAdmin = await user('orgadmin');
+  const org = await db.organization.create({ data: { id: generateId(), name: 'Acme', urn: `acme7552-${tag()}.example` } });
+  orgId = org.id;
+  await db.orgMember.create({ data: { organizationId: org.id, userId: orgAdmin.id, role: 'ADMIN' } });
+  const orgAgent = await M.createAgent({}, { orgRef: org.id, name: `Agent org ${tag()}` }, ctxOf(orgAdmin));
+  orgInstructions = await mem(orgAgent.systemMemoryId);
+  // What only the platform role reaches: an org's knowledge memory the caller has no membership in.
+  const k = tag();
+  orgKnowledge = await db.memory.create({
+    data: { id: generateId(), class: 'knowledge', name: `k-${k}`, urn: `${org.urn}:k-${k}`, organizationId: org.id },
+    select: { id: true, urn: true },
+  });
 }, 120_000);
 
 describe('#7552 an admin\'s hadron_run_task discovery is the row gate\'s answer', () => {
@@ -79,11 +100,21 @@ describe('#7552 an admin\'s hadron_run_task discovery is the row gate\'s answer'
     expect(await named(admin, managedInstructions), 'instructions of a managed Agent').toBe(true);
   }, 60_000);
 
-  it('a platform OWNER is judged the same way', async () => {
-    const owner = await user('olga', ['OWNER']);
-    const auth = authOf(owner);
+  it.each([['ADMIN'], ['OWNER']] as const)('a platform %s is refused the instructions of an org\'s Agent they do not manage, though SQL keeps the row', async (role) => {
+    const caller = await user(`plat-${role.toLowerCase()}`, [role]);
+    const auth = authOf(caller);
+    expect(await named(auth, orgInstructions), 'an org Agent\'s instructions, not managed').toBe(false);
     expect(await named(auth, othersPersonal)).toBe(false);
     expect(await named(auth, foreignInstructions)).toBe(false);
+    // The same row is named once the caller manages the Agent (an ADMIN of its organization).
+    await db.orgMember.create({ data: { organizationId: orgId, userId: caller.id, role: 'ADMIN' } });
+    expect(await named(auth, orgInstructions), 'an org Agent\'s instructions, managed').toBe(true);
+  }, 60_000);
+
+  it.each([['ADMIN'], ['OWNER']] as const)('the platform role reaches an org\'s knowledge memory (%s), a plain reader does not: the admin branch was taken', async (role) => {
+    const caller = await user(`reach-${role.toLowerCase()}`, [role]);
+    expect(await named(authOf(caller), orgKnowledge), `a platform ${role}`).toBe(true);
+    expect(await named(authOf(bob), orgKnowledge), 'a plain reader').toBe(false);
   }, 60_000);
 });
 
