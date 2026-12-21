@@ -23,6 +23,7 @@ import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../../auth/middleware/auth.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { projNeeds } from '../../../proj/needs.js';
+import { matchQueuedTasks } from '../../../proj/lib/agentTasks/matcher.js';
 import { inHostKeyTickerReadTx } from '../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { declareAllStopLanes } from '../stopLanes.js';
 import { joinHostForKey } from '../agentTeamHost.js';
@@ -308,6 +309,21 @@ describe('the order and the causes the task doors ask team about (#7500, from #7
     const withdrawals = callsOf('withdrawSessionEndRequests');
     expect(withdrawals.map((w) => w.args[1])).toContain(ada.id);
     expect(calls.indexOf(callsOf('requestSessionEnd')[0])).toBeLessThan(calls.indexOf(withdrawals[withdrawals.length - 1]));
+  });
+
+  it('the matcher\'s queue pass asks the launch for the worker it matched, on the root client', async () => {
+    const task = await db.agentTask.create({
+      data: { appId: app.id, title: 'Queued', ownerUserId: manager.id, status: 'pending', matchPending: false },
+      select: { id: true },
+    });
+    calls = [];
+    const matched = await matchQueuedTasks(db as never, new Date(), { appId: app.id });
+    expect(matched).toEqual([expect.objectContaining({ taskId: task.id, workerId: kit.id })]);
+    const launches = callsOf('launchForAssignment');
+    expect(launches).toHaveLength(1);
+    expect(launches[0].inTx).toBe(false);
+    expect(launches[0].args[0]).toBe(db);
+    expect(launches[0].args[1]).toMatchObject({ appId: app.id, taskId: task.id, workerId: kit.id });
   });
 
   it('the matcher asks the launch after the match commits, on the root client, for the worker it chose', async () => {
