@@ -5,7 +5,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { BODY_END_MAX_CHARS, BODY_END_REQUEST_BUDGET_MS, SPEC_LINT_MAX_FINDINGS, lintSpec, type SpecLintFinding } from './specLint.js';
-import { anchorOf, renderSpecDocument, type DocPart } from './specDocument/render.js';
+import { anchorOf, renderSpecDocument, type DocPart, type LinkResolution } from './specDocument/render.js';
 
 const spec = (content: string, extra: Record<string, unknown> = {}) =>
   ({ loc: 'cor:api:120:03', name: 'Format: X [cor:api:120:03]', role: 'spec.format', content, ...extra });
@@ -13,12 +13,12 @@ const open = (content: string, extra: Record<string, unknown> = {}): SpecLintFin
   lintSpec(spec(content, extra)).filter((f) => f.rule === 'BODY_END_UNTERMINATED');
 
 /** What the assembled document shows as this body (the part's own block, without its heading and state line). */
-const shown = (body: string): string => {
+const shown = (body: string, links: ReadonlyMap<string, LinkResolution> = new Map()): string => {
   const part = (loc: string, name: string, b: string): DocPart =>
     ({ loc, name, body: b, isPlaceholder: false, superseded: false, supersededBy: [], approval: { state: 'NOT_APPROVED' } });
   const doc = renderSpecDocument({
     memory: 'a:b', renderedAt: new Date(0), feature: part('cor:api:120', 'Feature: F', 'F.'),
-    parts: [part('cor:api:120:03', 'Format: X', body)], links: new Map(),
+    parts: [part('cor:api:120:03', 'Format: X', body)], links,
   });
   return doc.slice(doc.indexOf('Approval: NOT_APPROVED', doc.indexOf(anchorOf('cor:api:120:03'))) + 'Approval: NOT_APPROVED\n\n'.length, -1);
 };
@@ -69,6 +69,18 @@ describe('#7388 a body that ends inside an unterminated construct is reported', 
     ['a link, a heading and a NUL, all closed', '## A\u0000\n\n<pre x="1">[[cor:api:120:04]]</pre>', false],
   ])('%s: the lint and the document agree', (_name, body, isOpen) => {
     expect(shown(body).includes('&lt;')).toBe(isOpen);
+    expect(open(body)).toHaveLength(isOpen ? 1 : 0);
+  });
+
+  // The document shows a resolved link as Markdown, the lint reads it as text.
+  it.each([
+    ['before the construct', 'See [[cor:api:120:04|the rule]].\n\n<pre x=', true],
+    ['inside the construct', '<pre title="[[cor:api:120:04]]', true],
+    ['inside a closed construct', '<pre title="1">[[cor:api:120:04]]</pre>', false],
+  ])('a link the reader can follow, %s: the lint and the document agree', (_name, body, isOpen) => {
+    const doc = shown(body, new Map([['cor:api:120:04', { kind: 'external', url: 'https://example.com/n', label: 'N' }]]));
+    expect(doc).toContain('](https://example.com/n)');
+    expect(doc.includes('&lt;')).toBe(isOpen);
     expect(open(body)).toHaveLength(isOpen ? 1 : 0);
   });
 
@@ -132,6 +144,11 @@ describe('#7388 a body that ends inside an unterminated construct is reported', 
       [['BODY_END_UNTERMINATED', 'ERROR']], [['BODY_END_UNTERMINATED', 'ERROR']],
       [['BODY_END_NOT_CHECKED', 'WARNING']], [['BODY_END_NOT_CHECKED', 'WARNING']],
     ]);
+    // a judgement that throws is charged too
+    const thrown = { spentMs: 0, now: budget.now };
+    const broken = vi.spyOn(String.prototype, 'lastIndexOf').mockImplementation(() => { throw new Error('judging failed'); });
+    try { expect(() => lintSpec(spec('Text.\n\n<pre x='), thrown)).toThrow('judging failed'); } finally { broken.mockRestore(); }
+    expect(thrown.spentMs).toBe(BODY_END_REQUEST_BUDGET_MS / 2);
     // a spec read without a shared budget has its own
     expect(open('Text.\n\n<pre x=')).toHaveLength(1);
   });

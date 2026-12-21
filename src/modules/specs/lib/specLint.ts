@@ -233,8 +233,9 @@ function bodyEndFinding(s: SpecLintSubject, content: string, budget: BodyEndBudg
   if (body.length > BODY_END_MAX_CHARS) return notChecked(`the body is longer than ${BODY_END_MAX_CHARS} characters.`);
   if (budget.spentMs >= BODY_END_REQUEST_BUDGET_MS) return notChecked('this request had already spent its time on other specs. Read this spec on its own to check it.');
   const startedAt = budget.now();
-  const { unterminated, opensAt } = judgeBodyEnd(content);
-  budget.spentMs += budget.now() - startedAt;
+  let judged: ReturnType<typeof judgeBodyEnd>;
+  try { judged = judgeBodyEnd(content); } finally { budget.spentMs += budget.now() - startedAt; }
+  const { unterminated, opensAt } = judged;
   if (!unterminated) return null;
   let where = '';
   let line: number | null = null;
