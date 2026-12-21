@@ -49,12 +49,12 @@ describe('scrubSentryEvent', () => {
           query_string: 'token=query-secret',
           headers: {
             authorization: 'Bearer hdr_user_secret',
-            cookie: 'hadron_token=cookie-secret',
+            cookie: 'amalit_token=cookie-secret',
             'x-hadron-memory-keys': '[{"dataKey":"memory-secret"}]',
             'x-hadron-operation-key': 'operation-header-secret',
             'x-api-key': 'custom-secret',
           },
-          cookies: { hadron_token: 'cookie-secret' },
+          cookies: { amalit_token: 'cookie-secret' },
           data: {
             query: 'mutation Encrypt($passphrase: String!) { encryptMemory(passphrase: $passphrase) }',
             variables: { passphrase: 'body-secret', dataKey: 'legacy-operation-variable-secret' },

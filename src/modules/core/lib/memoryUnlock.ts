@@ -10,7 +10,7 @@
  *     data key. Every unlock verifies against it, so a wrong passphrase is
  *     a typed WRONG_KEY — never garbage plaintext leaking to the caller.
  *
- * Keys enter per request (the `x-hadron-memory-keys` header, staged into a
+ * Keys enter per request (the `x-amalit-memory-keys` header, staged into a
  * request-scoped AsyncLocalStorage store — see requestKeys.ts — invisible
  * to concurrent requests and gone with the request's async context) or per
  * live session (startAgentSession / the MCP unlock tool, via the global
@@ -209,7 +209,7 @@ export async function resolveSuppliedKey(
   return key;
 }
 
-/** One entry of the `x-hadron-memory-keys` request header (JSON array). */
+/** One entry of the `x-amalit-memory-keys` request header (JSON array). */
 export interface RequestKeyEntry {
   /** Memory ref — PK or URN. */
   memory: string;
@@ -217,7 +217,7 @@ export interface RequestKeyEntry {
   passphrase?: string;
 }
 
-export const REQUEST_KEYS_HEADER = 'x-hadron-memory-keys';
+export const REQUEST_KEYS_HEADER = 'x-amalit-memory-keys';
 
 /**
  * #1796: the memory ref of the one `encryptMemory` this GraphQL request runs, or null.

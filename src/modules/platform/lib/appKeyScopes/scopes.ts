@@ -48,7 +48,7 @@ export function refuseSessionBound(ctx: { sessionId?: string; sessionBindingRefu
   if (ctx.sessionId || ctx.sessionBindingRefused) {
     refuse(
       'APP_KEY_SESSION_BOUND',
-      'This App key carries a session. A team router uses its key without a session; send no X-Hadron-Session.',
+      'This App key carries a session. A team router uses its key without a session; send no X-Amalit-Session.',
     );
   }
 }

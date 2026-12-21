@@ -881,7 +881,7 @@ describe('passkey-proven read access and the named-signer match come BEFORE any 
     }));
     for (const [what, ck, origin, body] of [
       ['no cookie', undefined, ORIGIN, answer()],
-      ['a forged cookie', 'hadron_signing=forged', ORIGIN, answer()],
+      ['a forged cookie', 'amalit_signing=forged', ORIGIN, answer()],
       ['an unlisted Origin', cookie, 'https://evil.example', answer()],
       ['no user verification', cookie, ORIGIN, answer({ uv: false })],
       ['a wrong assertion origin', cookie, ORIGIN, answer({ origin: 'https://evil.example' })],
@@ -988,7 +988,7 @@ describe('#3120 fix head: fixation, concurrent proofs, the verified baseline, a 
 
   it('a browser value planted before the proof proves nothing after it: it cannot read /challenge or decline', async () => {
     const req = await openRequest();
-    const planted = `hadron_signing=${'A'.repeat(43)}`;
+    const planted = `amalit_signing=${'A'.repeat(43)}`;
     const c = await post(req.id, 'proof/challenge', {}, planted);
     expect(c.status).toBe(200);
     // The pre-proof value is kept for the proof ceremony only; the proof rotates it.
@@ -997,7 +997,7 @@ describe('#3120 fix head: fixation, concurrent proofs, the verified baseline, a 
     const r = await post(req.id, 'proof', assertionBody(ceremonyId, signer.key, a), planted);
     expect(r.status).toBe(200);
     const rotated = (r.headers.get('set-cookie') ?? '').split(';')[0];
-    expect(rotated).toMatch(/^hadron_signing=/);
+    expect(rotated).toMatch(/^amalit_signing=/);
     expect(rotated).not.toBe(planted);
     expect(JSON.stringify(await r.json())).not.toContain('sessionNonce');
     // Whoever chose the planted value: no ceremony readable, no decline.
@@ -1014,7 +1014,7 @@ describe('#3120 fix head: fixation, concurrent proofs, the verified baseline, a 
 
   it('two different people proving at once with one shared pre-proof cookie each get their own signing cookie', async () => {
     const req = await openRequest();
-    const shared = `hadron_signing=${'B'.repeat(43)}`;
+    const shared = `amalit_signing=${'B'.repeat(43)}`;
     const open = async () => {
       const c = await post(req.id, 'proof/challenge', {}, shared);
       return await c.json() as { ceremonyId: string; challenge: string };
@@ -1125,7 +1125,7 @@ describe('#3120 fix head: isolated guards behind the proof and the signing cerem
 
   it('transport boundary: a body that is not JSON never reaches the handler (the framework answers 400, not the uniform 403)', async () => {
     const req = await openRequest();
-    const r = await fetch(`${base}/signing/${req.id}/proof`, { method: 'POST', headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: 'hadron_signing=x' }, body: '{' });
+    const r = await fetch(`${base}/signing/${req.id}/proof`, { method: 'POST', headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: 'amalit_signing=x' }, body: '{' });
     expect(r.status).toBe(400);
   });
 });

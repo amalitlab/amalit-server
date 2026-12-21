@@ -1662,7 +1662,7 @@ const restTypeDefs = `#graphql
     approvalStatus: NodeApprovalStatus!
     "#2048 (hrn:node:hadronmemory.com:specs:cor:agt:040:13) — link lint for a boot-prompt source: the warnings that hold for this node as it is now, read as the caller (a target the caller cannot read is a position-only BROKEN_INCLUDE). An empty page is a real answer; null means the warnings are unavailable (a fault, or a compiled boot prompt, whose warnings read its recorded provenance). Lint never blocks a write, and nothing is stored or pushed. Pages default to 50 and clamp at 100."
     lintWarnings(first: Int = 50, after: String): LintWarningPage
-    "#5109 (server half of hadron-cli#3127) — spec content lint, computed on read from this node's stored text and never stored: a Rule spec with no Why We Need This Rule section, or an empty one, is an ERROR; a sentence above the divider line that restricts something and gives no reason (no because, so that, since or why in its paragraph, and no link to a ruling or a Why section) is a WARNING that names the sentence. A node that is not a spec, and a retired one, have no findings; an empty list is a real answer. Null means the node's text was not loaded for this read. Read under the node's own read gate; at most 200 findings."
+    "#5109 (server half of hadron-cli#3127) — spec content lint, computed on read from this node's stored text and never stored: a Rule spec with no Why We Need This Rule section, or an empty one, is an ERROR; a body that ends inside an unterminated raw-HTML construct or an open code fence is an ERROR; a body too long to check for that, or reached after the request had spent its time on other specs, is a WARNING that says it was not checked; a sentence above the divider line that restricts something and gives no reason (no because, so that, since or why in its paragraph, and no link to a ruling or a Why section) is a WARNING that names the sentence. A node that is not a spec, and a retired one, have no findings; an empty list is a real answer. Null means the node's text was not loaded for this read. Read under the node's own read gate; at most 200 findings."
     specLint: [SpecLintFinding!]
     "#1632 (hrn:node:hadronmemory.com:specs:cor:dmo:130:06) — the node's signatures and their derived states, current signers first. Batch-loaded on list and search reads. An encrypted node reads NOT_APPLICABLE and lists none."
     signatureStatus: NodeSignatureStatus!
@@ -2843,6 +2843,10 @@ const restTypeDefs = `#graphql
     RULE_WHY_MISSING
     "A Rule spec has the section, but it is empty or only whitespace."
     RULE_WHY_EMPTY
+    "#7388 (hrn:node:hadronmemory.com:specs:cor:spc:030:02) — the spec body ends inside an unterminated raw-HTML construct or an open code fence, which would swallow the next part of the assembled document. An ERROR."
+    BODY_END_UNTERMINATED
+    "#7388 — the end of the spec body was not checked, so BODY_END_UNTERMINATED is unknown for it: the body is too long, or the request had already spent its time on other specs (read alone, the spec is checked). A WARNING."
+    BODY_END_NOT_CHECKED
     "A sentence restricts something and gives no reason in its paragraph or through a link to a ruling or a Why section."
     LIMIT_WITHOUT_REASON
   }
@@ -2862,7 +2866,7 @@ const restTypeDefs = `#graphql
     message: String!
     "The offending sentence, for LIMIT_WITHOUT_REASON; null for a structural finding."
     sentence: String
-    "1-based line of the sentence's paragraph or of the Why heading; null when there is none."
+    "1-based line of the sentence's paragraph, of the Why heading, or of the unterminated construct (when the body holds that line once; an open code fence has none); null when there is none."
     line: Int
   }
 
@@ -13399,7 +13403,7 @@ const restTypeDefs = `#graphql
     """
     #1705 — create an agent task (hrn:node:hadronmemory.com:specs:cor:agt:050:06 root, :07 child). Writes
     task.created, and task.assigned when an assignee is named. A worker acts
-    through its session (X-Hadron-Session); a person acts as themselves.
+    through its session (X-Amalit-Session); a person acts as themselves.
     A root task's creator may name its owner at creation — any participating
     worker or person (#1757, hrn:node:hadronmemory.com:specs:cor:agt:050:01, ruled 2026-10-11).
     Typed refusals: TASK_NOT_FOUND (a parent the caller cannot read, or in
@@ -18060,7 +18064,7 @@ const restTypeDefs = `#graphql
     Multi-user-agent session lifecycle (renamed to avoid collision with
     the developer/guided startSession and endSession mutations).
     Supply a base64-encoded 32-byte key beside the operation through the
-    x-hadron-operation-key header when identifyUserMethod is SECRET.
+    x-amalit-operation-key header when identifyUserMethod is SECRET.
     The key is verified for an existing encrypted memory and held only
     after the new session commits; USER_ID mode rejects key supply.
     Only one key-consuming operation may use the header in a request;
@@ -18100,7 +18104,7 @@ const restTypeDefs = `#graphql
 
     """
     Link this App's live plaintext anonymous memory to a real user.
-    Providing x-hadron-operation-key in the request header claims private
+    Providing x-amalit-operation-key in the request header claims private
     ownership and encrypts live nodes; remaining fields and history complete
     in bounded passes. Only one key-consuming operation may use the header
     per request; a second is BAD_UNLOCK_INPUT. After a committed claim,
@@ -18151,10 +18155,10 @@ const restTypeDefs = `#graphql
     material is ever in the error.
 
     The secret travels beside the operation, never in it (hrn:node:hadronmemory.com:specs:cor:sec:040:04, #1796).
-    The strict owner sends exactly one of dataKey or passphrase in an x-hadron-memory-keys entry
+    The strict owner sends exactly one of dataKey or passphrase in an x-amalit-memory-keys entry
     naming this memory; on a first encryption that entry establishes the verifier, and it counts only
     when encryptMemory is the operation's sole root field. The owning App sends its key in
-    x-hadron-operation-key, for completion only.
+    x-amalit-operation-key, for completion only.
 
     Accepts the entity's ID or URN.
     """

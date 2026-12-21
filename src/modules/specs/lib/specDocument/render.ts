@@ -278,11 +278,34 @@ const stateLine = (p: DocPart): string => `Approval: ${approvalText(p.approval)}
 /** A name that already leads with its citation as a whole word (not a longer loc like `fx:110:06x`) is not suffixed. */
 const heading = (p: DocPart): string => escapeUnterminatedHtml(p.name === p.loc || p.name.startsWith(`${p.loc} `) ? p.name : `${p.name} [${p.loc}]`);
 
+/** A part's body ready for {@link neutraliseBodyEnd}: the text above the closing rule, cleaned, its links resolved. */
+const bodyBeforeEndPass = (body: string, shift: boolean, links: ReadonlyMap<string, LinkResolution>, anchors: ReadonlyMap<string, string>): string =>
+  renderLinks(cleanBody(splitAtClosingRule(body).body, shift), links, anchors);
+
+/**
+ * #7388 (cor:spc:030:02 (a)) — whether the document would have to change this stored body's end to keep the next part's anchor, for the spec
+ * lint: the very pass the document runs. True also when the pass finds a fence open and has no
+ * closing lines for it (the document then shows the body as authored and the anchor is lost). `opensAt` is the line, as the document would show
+ * it, of the first construct the pass escapes; null when it only adds closing lines. Links are read as plain text: who can read a target is
+ * the caller's business, and the lint is about the stored text.
+ */
+export function judgeBodyEnd(stored: string): { unterminated: boolean; opensAt: { line: string; column: number } | null } {
+  const text = bodyBeforeEndPass(noNul(stored), true, new Map(), new Map());
+  let noCloser = false;
+  const out = neutraliseBodyEnd(text, () => { noCloser = true; });
+  if (out === text) return { unterminated: noCloser, opensAt: null };
+  let at = 0;
+  while (at < text.length && text[at] === out[at]) at += 1;
+  if (at === text.length) return { unterminated: true, opensAt: null };
+  const start = text.lastIndexOf('\n', at - 1) + 1;
+  const end = text.indexOf('\n', at);
+  return { unterminated: true, opensAt: { line: text.slice(start, end === -1 ? text.length : end), column: at - start } };
+}
+
 /** The part's body as shown, or null when it shows none (placeholder, superseded, empty). */
 function shownBody(p: DocPart, shift: boolean, links: ReadonlyMap<string, LinkResolution>, anchors: ReadonlyMap<string, string>, assigned: ReadonlySet<string>): string | null {
   if (p.isPlaceholder || p.superseded || p.body == null) return null;
-  const { body } = splitAtClosingRule(p.body);
-  const cleaned = neutraliseBodyEnd(renderLinks(cleanBody(body, shift), links, anchors));
+  const cleaned = neutraliseBodyEnd(bodyBeforeEndPass(p.body, shift, links, anchors));
   return cleaned === '' ? null : cleaned;
 }
 

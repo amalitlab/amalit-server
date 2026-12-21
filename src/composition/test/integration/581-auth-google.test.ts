@@ -97,7 +97,7 @@ describe('/auth/google GET', () => {
     expect(res.status).toBe(400);
   });
 
-  it('does NOT set the hadron_token cookie on the GET response', async () => {
+  it('does NOT set the amalit_token cookie on the GET response', async () => {
     const res = await getAuthGoogle('?return_to=' + encodeURIComponent('/oauth/authorize'));
     expect(res.status).toBe(302);
     const setCookie = res.headers.get('set-cookie');

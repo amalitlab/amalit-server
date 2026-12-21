@@ -7,7 +7,6 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { GraphQLError } from 'graphql';
 import { parseDataKey, type EncryptionKey } from './crypto.js';
 
-export const OPERATION_KEY_HEADER = 'x-hadron-operation-key';
 export const requestOperationKeyStorage = new AsyncLocalStorage<{ key?: EncryptionKey; consumed?: boolean }>();
 
 /** Presence checks do not consume; they are only for the session mode gate. */

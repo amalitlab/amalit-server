@@ -29,7 +29,7 @@ export async function openConsent(p: ConsentParams, cookie: string) {
   const page = await fetch(authorizeUrl(p), { redirect: 'manual', headers: { cookie } });
   if (page.status !== 200) return { page, post: undefined };
   const html = await page.text();
-  const csrfCookie = page.headers.getSetCookie().map((c) => c.match(/^_hadron_csrf=([^;]+)/)?.[1]).find(Boolean)!;
+  const csrfCookie = page.headers.getSetCookie().map((c) => c.match(/^_amalit_csrf=([^;]+)/)?.[1]).find(Boolean)!;
   const fields: Record<string, string> = {
     _csrf: html.match(/name="_csrf"\s+value="([^"]+)"/)![1], decision: 'approve', client_id: p.clientId, redirect_uri: p.redirect,
     code_challenge: challengeOf(p), code_challenge_method: 'S256', resource: p.resource, scope: p.scope ?? 'mcp',
@@ -38,7 +38,7 @@ export async function openConsent(p: ConsentParams, cookie: string) {
   };
   const post = (override: Record<string, string> = {}) => fetch(`${p.base}/oauth/authorize`, {
     method: 'POST', redirect: 'manual',
-    headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `${cookie}; _hadron_csrf=${csrfCookie}` },
+    headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `${cookie}; _amalit_csrf=${csrfCookie}` },
     body: new URLSearchParams({ ...fields, ...override }).toString(),
   });
   return { page, post, html, fields };

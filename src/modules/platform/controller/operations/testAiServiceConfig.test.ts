@@ -271,8 +271,11 @@ describe('testAiServiceConfig (#1378)', () => {
     const cfg = await mkConfig({ organizationId: org.id });
     await test(cfg.id, ctxFor(admin.id));
     await test(cfg.id, ctxFor(admin.id), { apiKey: OVERRIDE_KEY });
-    const events = await db.usageEvent.findMany({ where: { type: 'ai-config-test' }, orderBy: { createdAt: 'asc' } });
-    expect(events.map((e) => [e.keyOwnerType, e.organizationId, e.userId, e.tokensIn, e.tokensOut])).toEqual([
+    // Two events can share a createdAt, so the DB order is undefined (#7650): sort the mapped rows by key owner instead.
+    const events = await db.usageEvent.findMany({ where: { type: 'ai-config-test' } });
+    const rows = events.map((e) => [e.keyOwnerType, e.organizationId, e.userId, e.tokensIn, e.tokensOut]);
+    rows.sort((a, b) => String(b[0] ?? '').localeCompare(String(a[0] ?? '')));
+    expect(rows).toEqual([
       ['ORGANIZATION', org.id, admin.id, 12, 1],
       [null, org.id, admin.id, 12, 1],
     ]);
