@@ -15,7 +15,10 @@ import { ALLOWED, FOLDERS, HELPER_DIR_RE, OWNER_BASES, READ_METHODS, WRITE_METHO
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, '..', '..');
 const SCRIPT = join(HERE, 'report-boundaries.mjs');
-const SPAWNS_TIMEOUT_MS = 30_000;
+/** The limit of a whole case that starts node processes, not of each one: more than the default 5 s on a busy runner. */
+const SPAWNING_CASE_TIMEOUT_MS = 30_000;
+/** The limit of one child. `spawnSync` blocks the event loop, so the case's limit cannot interrupt a child that hangs (#7729). */
+const CHILD_TIMEOUT_MS = 10_000;
 
 function fixture(files: Record<string, string>): string {
   const root = mkdtempSync(join(tmpdir(), 'boundaries-'));
@@ -97,13 +100,13 @@ describe('#6153 module boundary report', () => {
     const root = fixture(TREE);
     const empty = mkdtempSync(join(tmpdir(), 'boundaries-empty-'));
     try {
-      const ok = spawnSync(process.execPath, [SCRIPT, '--root', root], { encoding: 'utf8' });
+      const ok = spawnSync(process.execPath, [SCRIPT, '--root', root], { encoding: 'utf8', timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL' });
       expect(ok.status).toBe(0);
       expect(ok.stdout).toContain('**3 break the allowed order** (1 of those are type-only)');
       expect(ok.stdout).not.toContain('sit outside every folder');
-      const json = JSON.parse(execFileSync(process.execPath, [SCRIPT, '--json', '--root', root], { encoding: 'utf8' }));
+      const json = JSON.parse(execFileSync(process.execPath, [SCRIPT, '--json', '--root', root], { encoding: 'utf8', timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL' }));
       expect(json.notAllowed).toBe(3);
-      const none = spawnSync(process.execPath, [SCRIPT, '--root', empty], { encoding: 'utf8' });
+      const none = spawnSync(process.execPath, [SCRIPT, '--root', empty], { encoding: 'utf8', timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL' });
       expect(none.status).toBe(2);
       expect(none.stderr).toContain('no src directory');
       expect(none.stdout).toBe('');
@@ -111,7 +114,7 @@ describe('#6153 module boundary report', () => {
       rmSync(root, { recursive: true, force: true });
       rmSync(empty, { recursive: true, force: true });
     }
-  });
+  }, SPAWNING_CASE_TIMEOUT_MS);
 
   it('places a path by its folder and nothing else', () => {
     expect(folderOf('src/modules/core/lib/urnAlias.ts')).toBe('core');
@@ -567,7 +570,7 @@ describe('#6867 module boundary report: tests that import the composition', () =
       );
       expect(text).toContain('| **Total** | 9 | 5 | |');
       expect(text).not.toMatch(/\| `composition` \| 1 \| \d+ \|/);
-      const run = spawnSync('node', [SCRIPT, '--root', root, '--json'], { encoding: 'utf8', timeout: SPAWNS_TIMEOUT_MS });
+      const run = spawnSync('node', [SCRIPT, '--root', root, '--json'], { encoding: 'utf8', timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL' });
       expect(run.status).toBe(0);
       const json = JSON.parse(run.stdout);
       expect(json.testComposition.total).toBe(5);
@@ -577,7 +580,7 @@ describe('#6867 module boundary report: tests that import the composition', () =
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, SPAWNS_TIMEOUT_MS);
+  }, SPAWNING_CASE_TIMEOUT_MS);
 
   it('reads a vi.mock(import(…)) as the check does: a mock, not an import', () => {
     expect(importsOf("vi.mock(import('./a.js'));\nvi.doMock( import('./b.js') );\nconst c = await import('./c.js');")).toEqual([{ spec: './c.js', typeOnly: false }]);
