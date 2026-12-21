@@ -184,14 +184,22 @@ describe('updateOrgMember: the platform role alone does not raise the caller\'s 
   });
 
   it('the own-change OWNER check is judged inside the transaction, on the live role (#7665 item 6)', async () => {
-    // Before the transaction the caller reads as a member (a stale snapshot passes the ADMIN gate); the OWNER check exists only
-    // inside the transaction, where the live role is ADMIN and the platform role does not count for the caller's own change.
+    // The own-change OWNER check exists only inside the transaction, where the live role is ADMIN and the platform role does
+    // not count for the caller's own change. The request-time reads are stubbed to show the caller as an OWNER member: a check
+    // moved before the transaction would read that stale row and let the raise through, so this test fails for it. A refusal
+    // here can only have come from the in-transaction check; `staleReads` shows the stub was in play.
+    let staleReads = 0;
     const stale = ctx(platformOrgAdminId, ['ADMIN'], {
       db: new Proxy(db, {
         get(target, prop) {
           const value = (target as any)[prop];
           if (prop === 'orgMember') {
-            return new Proxy(value, { get: (m, q) => (q === 'findFirst' ? async () => ({ userId: platformOrgAdminId, role: 'OWNER' }) : m[q].bind(m)) });
+            return new Proxy(value, {
+              get: (m, q) => {
+                if (q === 'findFirst') return async () => { staleReads += 1; return { userId: platformOrgAdminId, role: 'OWNER' }; };
+                return typeof m[q] === 'function' ? m[q].bind(m) : m[q];
+              },
+            });
           }
           return typeof value === 'function' ? value.bind(target) : value;
         },
@@ -199,6 +207,7 @@ describe('updateOrgMember: the platform role alone does not raise the caller\'s 
     });
     expect(await refusal(() => M.updateOrgMember(null, { orgRef: orgId, userRef: platformOrgAdminId, role: 'OWNER' }, stale)))
       .toMatchObject({ code: 'FORBIDDEN' });
+    expect(staleReads).toBeGreaterThan(0);
     expect(await roleOf(platformOrgAdminId)).toBe('ADMIN');
   });
 
