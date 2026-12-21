@@ -2,7 +2,7 @@
  * #3464 slice B (Q1, Holger's ruling A): the reads behind `App.agentInstallation(agentRef:)`.
  *
  * A list of Apps asks one field per App, so a read per App would be an N+1 (the repo has no DataLoader, see
- * `costCorrectionReads.ts`). Every ask of one tick joins one batch keyed on the request's context object: one request never
+ * `costCorrectionReads.ts`). Every ask that arrives while the batch is open joins it (it closes after a short quiet spell, see QUIET_MS), keyed on the request's context object: one request never
  * reads another's, and the batch is dropped when it fires. R5 (Riana, AT0.5009.8): the batch is fed only the (App, Agent) pairs
  * the resolver has already passed through the audience and the Agent read gate, so it never reads a grant for an App the
  * gate dropped; it reads no role (that is the resolver's, once per organization per request).
@@ -13,7 +13,11 @@ import { appInstallVerdictsForAgents, type AppInstallUnusableReason } from './ap
 /** `reason: null` is a usable install; `null` is no entry: not installed here, or deleted. */
 export type AppInstallVerdict = { reason: AppInstallUnusableReason | null } | null;
 
-type Batch = { pairs: Map<string, { appId: string; agentId: string }>; result: Promise<Map<string, AppInstallUnusableReason | null>> };
+// Sibling Apps of a list reach this point after different numbers of earlier reads, on different connections, so a fixed tick
+// splits them into several batches. The batch closes after QUIET_MS with no new ask, and never later than MAX_WAIT_MS after the first.
+const QUIET_MS = 5;
+const MAX_WAIT_MS = 50;
+type Batch = { touch: () => void; pairs: Map<string, { appId: string; agentId: string }>; result: Promise<Map<string, AppInstallUnusableReason | null>> };
 const open = new WeakMap<object, Batch>();
 const keyOf = (appId: string, agentId: string) => `${appId}:${agentId}`;
 
@@ -21,10 +25,17 @@ export function appInstallVerdictOf(key: object, db: PrismaClient, appId: string
   let batch = open.get(key);
   if (!batch) {
     const pairs = new Map<string, { appId: string; agentId: string }>();
+    const startedAt = Date.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let close!: () => void;
+    const closed = new Promise<void>((resolve) => { close = resolve; });
     const created: Batch = {
       pairs,
-      // One macrotask turn, not one microtask: sibling Apps of a list reach here after different numbers of earlier reads.
-      result: new Promise<void>((resolve) => setImmediate(resolve)).then(async () => {
+      touch: () => {
+        clearTimeout(timer);
+        timer = setTimeout(close, Math.max(0, Math.min(QUIET_MS, startedAt + MAX_WAIT_MS - Date.now())));
+      },
+      result: closed.then(async () => {
         open.delete(key);
         const asked = [...pairs.values()];
         const verdicts = await appInstallVerdictsForAgents(
@@ -42,6 +53,7 @@ export function appInstallVerdictOf(key: object, db: PrismaClient, appId: string
     batch = created;
   }
   batch.pairs.set(keyOf(appId, agentId), { appId, agentId });
+  batch.touch();
   return batch.result.then((m) => (m.has(keyOf(appId, agentId)) ? { reason: m.get(keyOf(appId, agentId))! } : null));
 }
 

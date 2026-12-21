@@ -241,9 +241,6 @@ describe('parity with the lists (R2) and cost (R5)', () => {
     const two = await run(2);
     const six = await run(6);
     expect(two).toBeGreaterThan(0);
-    // Sibling Apps reach the batcher after different numbers of earlier reads, so a list may split into a second batch; what
-    // must hold is that the reads are per batch, not per App: read per App, six Apps would cost three times the two.
-    expect(six).toBeLessThanOrEqual(two * 2);
-    expect(six).toBeLessThan(two * 3);
+    expect(six).toBe(two); // the licence reads are one batch, however many Apps ask
   });
 });
