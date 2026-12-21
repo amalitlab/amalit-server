@@ -44,7 +44,7 @@ afterEach(() => { vi.restoreAllMocks(); });
 
 type Roles = ('READER' | 'BILLING' | 'ADMIN')[];
 const mkUser = async (roles: Roles) => (await db.user.create({ data: { id: generateId(), handle: `u5585-${generateId().slice(-8)}`, roles } })).id;
-const cookieOf = async (userId: string) => `hadron_token=${await signJwt({ sub: userId, roles: [] })}`;
+const cookieOf = async (userId: string) => `amalit_token=${await signJwt({ sub: userId, roles: [] })}`;
 const softDelete = (userId: string) => db.user.update({ where: { id: userId }, data: { deletedAt: new Date(), deletedBy: userId } });
 
 /**
