@@ -232,7 +232,7 @@ describe('#6208 build: origin must name the batch repository', () => {
 
   it('compares --repo without case too', () => {
     const run = () => ({ code: 0, stdout: 'https://github.com/amalitlab/hadron-server.git\n', stderr: '' });
-    expect(() => train.assertOriginIsRepo(run, '.', 'AmalitLab/Amalit-Server')).not.toThrow();
+    expect(() => train.assertOriginIsRepo(run, '.', 'AmalitLab/Hadron-Server')).not.toThrow();
   });
 
   it('refuses a failed get-url even when it printed the right URL', () => {

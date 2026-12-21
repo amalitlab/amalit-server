@@ -334,7 +334,7 @@ describe('#2766 payloads hold ids and role words only', () => {
     const rows = await events();
     expect(new Set(rows.map((r) => r.type))).toEqual(new Set(STAFFING_EVENT_TYPES));
     const text = JSON.stringify(rows.map((r) => r.payload));
-    for (const secret of ['Tess', 'tess.target', 'example.test', 'Alma', 'Iris', 'iris', 'Caster', 'Backend', 'signature', 'Amalit-Worker']) {
+    for (const secret of ['Tess', 'tess.target', 'example.test', 'Alma', 'Iris', 'iris', 'Caster', 'Backend', 'signature', 'Hadron-Worker']) {
       expect(text).not.toContain(secret);
     }
     const allowed = new Set(['userId', 'role', 'fromRole', 'toRole', 'workerId', 'agentId', 'reportsToWorkerId']);

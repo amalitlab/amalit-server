@@ -47,10 +47,10 @@ const SKIP_PATH = [
 ];
 
 /** Files read as text; anything else (images, fonts, archives) is left alone. */
-const TEXT_EXT = /\.(ts|tsx|mts|cts|js|mjs|cjs|json|md|mdx|txt|ya?ml|sql|sh|graphql|gql|html|css|prisma|toml|tsv|csv|env|example|conf|ini|dockerfile)$|(^|\/)(Dockerfile[^/]*|Makefile|README[^/]*|LICENSE[^/]*|\.[a-z]+rc)$/i;
+const TEXT_EXT = /\.(ts|tsx|mts|cts|js|mjs|cjs|json|md|mdx|txt|ya?ml|sql|sh|graphql|gql|html|css|prisma|patch|toml|tsv|csv|env|example|conf|ini|dockerfile)$|(^|\/)(Dockerfile[^/]*|Makefile|README[^/]*|LICENSE[^/]*|\.[a-z]+rc)$/i;
 
 /** Lines that are comments in code files (good enough: the result is type-checked and tested). */
-const CODE_EXT = /\.(ts|tsx|mts|cts|js|mjs|cjs|prisma|sh|ya?ml|sql|graphql|gql|toml)$/i;
+const CODE_EXT = /\.(ts|tsx|mts|cts|js|mjs|cjs|prisma|sh|patch|ya?ml|sql|graphql|gql|toml)$/i;
 const PROSE_EXT = /\.(md|mdx|txt)$/i;
 
 /**
@@ -66,6 +66,11 @@ const PROTECT = [
   /[A-Za-z0-9_.]*hadron_[A-Za-z0-9_]*/g, //                 MCP tools and database objects (hadron_read_node, hadron_test, …)
   /\bHADRON_[A-Z0-9_]*/g, //                                environment variables (AMALIT_* with fallback: later step)
   /\b[Xx]-[Hh]adron[\w-]*/g, //                             headers
+  // Case variants of kept names: tests use them to pin a case-insensitive rule, so they change only with the name itself.
+  /\.Hadron\b/g, //                                         `.hadron`, the reserved folder name
+  /'Hadron'(?=, '\.Hadron')/g, //                           the same, as a [loc, folder] test pair
+  /\bHadron-[A-Z][\w-]*/g, //                               Hadron-Server, Hadron-CLI, … (a repository or a slug)
+  /`Hadron team task`/g, //                                 #7469's counter-example: the product name is not the old CLI
   /\bhadronCli\b/g, //                                       a key in every host's stored router config (#7469)
   /_hadron_csrf\w*/g, //                                    the cookie
   /\bhadron-[\w-]*(?:signature|terms|selection)[\w-]*/g, // signature and grant domain tags (dual verify: later step)
@@ -119,7 +124,7 @@ function rewrite(text, rules) {
 
 /** The comment part of one code line: from `//`, `#` or a block-comment marker to the end, or the whole line inside a block. */
 function splitComment(line, inBlock, path) {
-  const hashComments = /\.(sh|ya?ml|toml)$/i.test(path);
+  const hashComments = /\.(sh|patch|ya?ml|toml)$/i.test(path);
   const sqlComments = /\.sql$/i.test(path);
   if (inBlock.value) {
     const end = line.indexOf('*/');
