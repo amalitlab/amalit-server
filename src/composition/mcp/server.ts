@@ -2060,24 +2060,20 @@ export function createMcpServerInstance(
         select: { id: true, urn: true, name: true, data: true, schema: true, class: true },
       });
 
-      // #339: the displayed level MUST equal what mutating ops enforce.
-      // canWriteToMemory grants global ADMIN/OWNER a write bypass on
-      // non-personal memories, but getMemoryAccess — which `levels` is built
-      // from — never encodes it (it tops out at READ_ONLY for org-readable
-      // rows). So a platform admin's READ_ONLY non-personal rows are asked
-      // of the write gate itself: the bypass does not reach an Agent's
-      // definition (#6715), and a hand-copied role check here would label
-      // such a row read-write while every write into it is refused.
-      // Personal/private rows keep the strict-ownership level the owned fold
-      // above already computed via canWriteToMemory.
+      // #339, #6936: the displayed level MUST equal what mutating ops enforce. getMemoryAccess, which `levels` is built
+      // from, tops out at READ_ONLY for an org-readable row and never encodes what the write gate grants: a platform
+      // ADMIN/OWNER's bypass, and equally the manager of an Agent (an organization ADMIN or OWNER) over its system
+      // memory (cor:dmo:050:13). So every non-personal row still below READ_WRITE is asked of the write gate itself,
+      // for every caller and with the caller's own credential (an App key gets its own answer): a hand-copied role
+      // check here would label a row read-write while every write into it is refused (the bypass does not reach an
+      // Agent's definition, #6715), or read-only while the manager's write succeeds.
+      // Personal/private rows keep the strict-ownership level the owned fold above already computed via canWriteToMemory.
       // In one batch (Jamir BLIND delta P2-C on #6826, Peter's ruling): filterWritableMemoryIds loads the rows and the
       // Agent definitions once and reuses this access map, so an ordinary row costs no query of its own.
       const isSuperWriter = !!auth.roles?.includes('ADMIN') || !!auth.roles?.includes('OWNER');
-      if (isSuperWriter) {
-        const asked = memories.filter((m) =>
-          levels.get(m.id) !== 'READ_WRITE' && m.class !== 'personal' && m.class !== 'private');
-        for (const id of await filterWritableMemoryIds(db, auth, asked.map((m) => m.id), { access: accessMap })) levels.set(id, 'READ_WRITE');
-      }
+      const asked = memories.filter((m) =>
+        levels.get(m.id) !== 'READ_WRITE' && m.class !== 'personal' && m.class !== 'private');
+      for (const id of await filterWritableMemoryIds(db, auth, asked.map((m) => m.id), { access: accessMap })) levels.set(id, 'READ_WRITE');
 
       // #358: a manager's line `Vector index: N indexed, N waiting, N failed`. Every memory the caller can write is gated
       // first (the field's own manage gate: nothing is said about a memory the caller does not manage), then the managed,
