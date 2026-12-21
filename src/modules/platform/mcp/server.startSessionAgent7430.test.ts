@@ -285,6 +285,11 @@ describe('#7430 criterion 6: who may bind', () => {
     await expectRefused(authOf(manager), { agent: loose.id });
   });
 
+  it('(f, g) a worker whose Agent was deleted is refused to that Agent\'s manager', async () => {
+    await db.agent.update({ where: { id: loose.id }, data: { deletedAt: new Date() } });
+    await expectRefused(authOf(manager), { app: team.urn, workerRef: irisLoose.id });
+  });
+
   it('(g) a named worker whose Agent fails is refused the same way before anything is written', async () => {
     await expectRefused(authOf(member), { app: team.urn, workerRef: irisLoose.id });
     await expectRefused(authOf(member), { app: team.urn, workerRef: 'Lena', force: true });
