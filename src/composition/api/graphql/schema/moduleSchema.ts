@@ -11,7 +11,7 @@
  * Building the server fails when the part names a type that neither it nor a module below holds, when two modules
  * below define one type, or when a resolver is given for a field the schema does not have.
  */
-import { Kind, parse, print, visit, type DefinitionNode, type DocumentNode } from 'graphql';
+import { isTypeExtensionNode, Kind, parse, print, visit, type DefinitionNode, type DocumentNode } from 'graphql';
 import { dateTimeScalar } from '../../../../shared/api/graphql/schema/dateTimeScalar.js';
 import { baseTypeDefs } from '../../../../shared/api/graphql/schema/typeDefs.js';
 import { mergeResolverMaps, type ModuleGraphql } from '../../../../shared/lib/moduleManifest.js';
@@ -22,7 +22,7 @@ const BUILT_IN_SCALARS = ['String', 'Int', 'Float', 'Boolean', 'ID'];
 const parsed = (text: string): readonly DefinitionNode[] => (text.trim() ? parse(text).definitions : []);
 const nameOf = (definition: DefinitionNode): string | undefined =>
   'name' in definition && definition.name ? definition.name.value : undefined;
-const isExtension = (definition: DefinitionNode): boolean => definition.kind.endsWith('_EXTENSION');
+const isExtension = (definition: DefinitionNode): boolean => isTypeExtensionNode(definition);
 
 /**
  * The root types the part extends, read from the parsed part and not from its text (#6362): a root type with no field
@@ -68,7 +68,9 @@ export function typesFromBelow(part: string, below: readonly ModuleGraphql[]): {
   }
   const taken: DefinitionNode[] = [];
   const resolvers: Record<string, unknown> = {};
-  const queue = [...namedTypesIn(own)];
+  // A type the part only extends (`extend type Organization`) is named by the extension's name, not by a NamedType,
+  // so it is queued from the extensions too.
+  const queue = [...namedTypesIn(own), ...own.filter(isExtension).map(nameOf).filter((name): name is string => name !== undefined)];
   const seen = new Set<string>();
   while (queue.length) {
     const name = queue.shift()!;
