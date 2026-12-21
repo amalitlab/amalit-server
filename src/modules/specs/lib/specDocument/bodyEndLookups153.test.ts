@@ -158,7 +158,8 @@ describe('what the pass reads grows with the body', () => {
     // Every line is inside the quotes of all lines above it. Twice the lines are four times the characters.
     const deepening = (lines: number): string => Array.from({ length: lines }, (_, k) => `${'> '.repeat(k + 1)}<script></script>\n`).join('');
     const [small, large] = [deepening(100), deepening(800)];
-    expectGrowth(lookupReads(large), lookupReads(small), large.length / small.length);
+    // The lookups read less than the body here (they grow with the lines), so only the upper bound applies.
+    expect(lookupReads(large) / lookupReads(small)).toBeLessThan((large.length / small.length) * 1.1);
   }, 60_000);
 
   it.each(['~', '`'])('a long run of %s that closes no fence', (ch) => {
@@ -181,9 +182,12 @@ describe('the output is the one the pass gave before', () => {
   const expectSame = (body: string): void => {
     const [before, after] = [reference, pass].map((m) => {
       let noCloser = 0;
-      const escaped = m.escapeUnterminatedHtml(body);
-      const scans = m.scansOfLastCallForTests();
-      return { escaped, scans, whole: m.neutraliseBodyEnd(body, () => { noCloser += 1; }), closeScans: m.scansOfLastCloseForTests(), noCloser };
+      // Both passes throw on a few bodies (hadron-internal#159): that is an outcome to compare, too.
+      try {
+        const escaped = m.escapeUnterminatedHtml(body);
+        const scans = m.scansOfLastCallForTests();
+        return { escaped, scans, whole: m.neutraliseBodyEnd(body, () => { noCloser += 1; }), closeScans: m.scansOfLastCloseForTests(), noCloser };
+      } catch (error) { return { threw: String(error) }; }
     });
     if (JSON.stringify(after) !== JSON.stringify(before)) expect({ body, ...after }).toEqual({ body, ...before });
   };
@@ -203,6 +207,23 @@ describe('the output is the one the pass gave before', () => {
   }, 60_000);
 
   it.each(['<a x=1\fy="a>b', '<a x=1\fy="a>b">', 'a <b x=1\fy=">" '])('for a value that ends at a form feed: %j', (body) => { expectSame(body); });
+
+  // Each kept answer is asked for twice here, and the second question has another answer than the first. Generated bodies hardly ever do that.
+  it.each([
+    ['the opener`s kind', '<!\n\n[a]: u "<!x, </ q<style x<title>"\n'],
+    ['the first start after the opener', '<!\n\nq <!x,`<title x` <! <title>\n'],
+    ['the paragraph before a start', '<!\n\nq <!x,q <!\np\nq <title>\n'],
+    ['the paired run before a start', '<!\n\nq <!x, ` <! <title>\n\n`\n'],
+    ['the definition above', '[a]: /u\n<!x>\n\n[b]: /u x y\n<!x<title>\n'],
+    ['the definition above, the other way round', '[b]: /u x y\n<!x>\n\n[a]: /u\n<!x<title>\n'],
+    ['the equals sign above', '<!x y>\n\n=\n<!x y>~~~\n'],
+    ['the equals sign above, the other way round', '=\n<!x y>\n\n<!x y>~~~\n'],
+    ['the fence behind a bogus comment', '<!\n\n</pre>\n\n<!\n\n</pre>\n~~~x\n'],
+    ['the start a bare bracket hides', '<![ x>\n\n<![ <!x \n<title>\n'],
+    ['the list item in a paragraph', '> e\n> <?x?>\n\n> - a\n> > <?x?><!<title>\n'],
+    ['the list item in a paragraph, the other way round', '> - a\n> > <?x?>\n\n> > e\n> > <?x?><!<title>\n'],
+    ['the end of a container', '<pre>\n- \n1. <?>\n1. <!<title>>\n'],
+  ])('for a second question about %s', (_label, body) => { expectSame(body); });
 
   it.each([1, 2, 3, 4])('for a generated corpus, seed %i', (seed) => {
     const next = corpus(seed, bodies);
