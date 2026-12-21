@@ -229,6 +229,8 @@ describe('a platform admin who is also the owner, to every destination (hadron-i
 
   for (const [who, make] of sources) {
     for (const [where, input] of destinations) {
+      // A person's own memory moved to themselves is a same-owner move, a different refusal.
+      if (who === 'the person-owned memory' && where.startsWith('themselves')) continue;
       for (const dryRun of [false, true]) {
         it(`${who}: to ${where}, dryRun=${dryRun}`, async () => {
           const m = await make();
