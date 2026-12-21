@@ -14,9 +14,10 @@ import { appInstallVerdictsForAgents, type AppInstallUnusableReason } from './ap
 export type AppInstallVerdict = { reason: AppInstallUnusableReason | null } | null;
 
 // Sibling Apps of a list reach this point after different numbers of earlier reads, on different connections, so a fixed tick
-// splits them into several batches. The batch closes after QUIET_MS with no new ask, and never later than MAX_WAIT_MS after the first.
-const QUIET_MS = 5;
-const MAX_WAIT_MS = 50;
+// splits them into several batches, and a 5 ms window still split two Apps on a loaded CI runner. The batch closes after QUIET_MS with no
+// new ask, and never later than MAX_WAIT_MS after the first: the field waits at most that long, once per request.
+const QUIET_MS = 30;
+const MAX_WAIT_MS = 250;
 type Batch = { touch: () => void; pairs: Map<string, { appId: string; agentId: string }>; result: Promise<Map<string, AppInstallUnusableReason | null>> };
 const open = new WeakMap<object, Batch>();
 const keyOf = (appId: string, agentId: string) => `${appId}:${agentId}`;
