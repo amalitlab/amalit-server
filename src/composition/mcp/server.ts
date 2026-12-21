@@ -1,3 +1,4 @@
+import { readRenamedEnv } from '../../shared/lib/renamedEnv.js';
 import { emitNodeWriteWarnings, renderTaskWarnings, type TaskWarningsContext } from '../../modules/proj/api/graphql/schema/resolvers.taskWarnings.js';
 import { personalAppKeyReadIds } from '../../modules/platform/lib/auth/personalAppKeyRead.js';
 import { assertMoveWithinSizeLimit, mapMoveExpiry, SubtreeMoveTimedOutError, SubtreeMoveTooLargeError } from '../../modules/core/lib/moveSizeLimit.js';
@@ -247,10 +248,10 @@ export const SESSION_APP_CONFLICT = 'session_app_conflict';
 
 /**
  * The way out that the more-than-one-App refusal names. It links a page about App selection only where the operator has
- * configured one (`HADRON_MULTIPLE_APPS_DOCS_URL`); the server knows no docs host of its own (#7110).
+ * configured one (`AMALIT_MULTIPLE_APPS_DOCS_URL`); the server knows no docs host of its own (#7110).
  */
 function multipleAppsWayOut(): string {
-  const docsUrl = process.env.HADRON_MULTIPLE_APPS_DOCS_URL?.trim();
+  const docsUrl = readRenamedEnv('MULTIPLE_APPS_DOCS_URL')?.trim();
   return `${docsUrl ? `See ${docsUrl} for guidance. Or call` : 'Call'} hadron_list_apps to see your accessible Apps and hadron_set_active_app to pick one.`;
 }
 import {

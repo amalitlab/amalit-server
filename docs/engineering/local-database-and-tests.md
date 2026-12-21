@@ -26,7 +26,7 @@ older migrations reference the dropped `stations` table).
 
 **`.env` (gitignored) is the single source of truth for which DB local dev uses**
 — currently `hadron`. It holds the dev `DATABASE_URL` plus per-host secrets
-(JWT_SECRET, HADRON_ENCRYPTION_KEY); anything Prisma-related picks it up
+(JWT_SECRET, AMALIT_ENCRYPTION_KEY); anything Prisma-related picks it up
 automatically. For tests, `vitest.config.ts` pins `DATABASE_URL` to
 `hadron_test` regardless of `.env`, so test runs never touch dev data. Keep the
 `db:dev-*` scripts following `.env` (don't reintroduce a hardcoded DB name —

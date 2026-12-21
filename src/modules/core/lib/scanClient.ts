@@ -41,7 +41,7 @@ export type ScanOutcome =
 /**
  * Cheap config preflight — completeAssetUpload uses it to decide whether
  * the scanner path is in play at all (when unset, the legacy
- * HADRON_ASSET_SCAN_AUTO_CLEAN posture applies).
+ * AMALIT_ASSET_SCAN_AUTO_CLEAN posture applies).
  */
 export function isScanConfigured(): boolean {
   return Boolean(process.env.SCAN_TOOL_URL);

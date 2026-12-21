@@ -54,7 +54,7 @@ export default defineConfig({
       JWT_SECRET: 'test-secret-at-least-32-characters-!!',
       RATE_LIMIT_KEYRING: JSON.stringify({ current: 'test', keys: { test: '1'.repeat(64) } }),
       // 64 hex chars = 32 bytes = AES-256 key. Fixed for test reproducibility.
-      HADRON_ENCRYPTION_KEY: '0'.repeat(64),
+      AMALIT_ENCRYPTION_KEY: '0'.repeat(64),
       // GRAPHS_PATH is NOT pinned here: it is per run (#1951), set by
       // src/shared/test/graphRootSetup.ts from the run id globalSetup stamps.
       // Prisma auto-loads .env into every worker, so a dev machine's real
@@ -71,7 +71,7 @@ export default defineConfig({
       // #7110 — the mail sender has no default; a fixed one here, so a dev machine's .env cannot change what a mail pin reads.
       EMAIL_FROM: 'Test Sender <noreply@example.test>',
       CONTACT_EMAIL: '',
-      HADRON_MULTIPLE_APPS_DOCS_URL: '',
+      AMALIT_MULTIPLE_APPS_DOCS_URL: '',
       // #5431 — empty is the built-in revision cap, so a dev machine's .env cannot change what the suite keeps.
       PLATFORM_MAX_REV_COUNT: '',
       // #2990 — the graph-view queries are OFF by default in production; the suite runs them ON (flag lifted) so the
