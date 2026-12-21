@@ -263,21 +263,22 @@ export async function collectWorkersRegisterRows(db: Prisma.TransactionClient, w
   }));
 }
 
-/** #6398: insert only missing positions. Lock channel rows so the head and attendance have one ordering with posts. */
+/**
+ * #6398: insert only missing positions. Lock channel rows so the head and attendance have one ordering with posts.
+ * #7448: the seeding is ONE statement for any number of pairs, so the lock (held to the end of the caller's transaction) is taken
+ * just before it and covers one round trip and not one per 500 rows. The head is read in that statement, under the lock.
+ */
 async function seedWorkerChannelHeads(db: Prisma.TransactionClient, pairs: Array<{ workerId: string; channelId: string }>): Promise<void> {
   const channels = [...new Set(pairs.map(p => p.channelId))].sort();
   if (!channels.length) return;
   await db.$queryRaw`SELECT id FROM channels WHERE id IN (${Prisma.join(channels)}) ORDER BY id FOR UPDATE`;
-  for (let offset = 0; offset < pairs.length; offset += 500) {
-    const values = pairs.slice(offset, offset + 500).map(({ workerId, channelId }) =>
-      Prisma.sql`(${generateId()}::text, ${workerId}::text, ${channelId}::text)`);
-    await db.$executeRaw`
-      INSERT INTO channel_read_states (id, worker_id, channel_id, last_seen_seq, channel_incarnation, updated_at)
-      SELECT v.id, v.worker_id, c.id, c.last_seq, c.incarnation, (now() AT TIME ZONE 'UTC')
-      FROM (VALUES ${Prisma.join(values)}) AS v(id, worker_id, channel_id)
-      JOIN channels c ON c.id = v.channel_id WHERE c.deleted_at IS NULL
-      ON CONFLICT (worker_id, channel_id) WHERE worker_id IS NOT NULL DO NOTHING`;
-  }
+  await db.$executeRaw`
+    INSERT INTO channel_read_states (id, worker_id, channel_id, last_seen_seq, channel_incarnation, updated_at)
+    SELECT v.id, v.worker_id, c.id, c.last_seq, c.incarnation, (now() AT TIME ZONE 'UTC')
+    FROM unnest(${pairs.map(() => generateId())}::text[], ${pairs.map(p => p.workerId)}::text[], ${pairs.map(p => p.channelId)}::text[])
+      AS v(id, worker_id, channel_id)
+    JOIN channels c ON c.id = v.channel_id WHERE c.deleted_at IS NULL
+    ON CONFLICT (worker_id, channel_id) WHERE worker_id IS NOT NULL DO NOTHING`;
 }
 
 /** Initialize the channels a newly cast worker already attends in its cast transaction. */

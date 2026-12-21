@@ -1260,7 +1260,7 @@ export const chatMutations = {
         select: { class: true },
       });
       validateChatScopeInvariants({
-        scope: chatData.scope as 'private' | 'shared' | undefined,
+        scope: chatData.scope,
         memoryClass: chatScopeCheckMemory.class,
         allowMissingScope: true,
       });
@@ -1812,7 +1812,7 @@ export const chatMutations = {
         select: { class: true },
       });
       validateChatScopeInvariants({
-        scope: chatData.scope as 'private' | 'shared' | undefined,
+        scope: chatData.scope,
         memoryClass: chatScopeCheckMemory.class,
         allowMissingScope: true,
       });

@@ -39,6 +39,11 @@ describe('readRenamedEnv (#4534)', () => {
     expect(line).not.toContain('secret-value');
   });
 
+  it('#7577 raises no notice for values that differ only in surrounding whitespace, and returns the value as set', () => {
+    expect(readRenamedEnv('PORT_FILE', { AMALIT_PORT_FILE: ' pad\n', HADRON_PORT_FILE: 'pad' })).toBe(' pad\n');
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it('prefers the new name when both are set, and says so only when they differ', () => {
     expect(readRenamedEnv('PORT_FILE', { AMALIT_PORT_FILE: '/a', HADRON_PORT_FILE: '/a' })).toBe('/a');
     expect(warn).not.toHaveBeenCalled();
@@ -87,8 +92,22 @@ describe('readRenamedEnv (#4534)', () => {
     expect(() => encryptToken('x')).toThrow('AMALIT_ENCRYPTION_KEY must be 64 hex characters');
   });
 
+  // A member or bracket read, or (#7581 F2) a destructuring pattern assigned from `env` or `process.env`.
+  const direct = /\benv(?:\??\.|\[\s*['"`])(?:AMALIT|HADRON)_[A-Z0-9_]+|\{[^{}]*\b(?:AMALIT|HADRON)_[A-Z0-9_]+\b[^{}]*\}\s*(?::[^=;{}]+)?=\s*(?:process\.)?env\b/;
+
+  it.each([
+    'const { HADRON_PORT_FILE } = process.env;',
+    "const {\n  PORT,\n  AMALIT_LOG_DETAIL: detail = '',\n} = process.env;",
+    'const { AMALIT_PORT_FILE }: NodeJS.ProcessEnv = env;',
+  ])('#7581 F2: the guard sees the destructured read %j', (source) => {
+    expect(direct.test(source)).toBe(true);
+  });
+
+  it('#7581 F2: the guard lets an object that only sets the variables pass', () => {
+    expect(direct.test("const child = { AMALIT_PORT_FILE: '/p' };\nconst { PORT } = process.env;")).toBe(false);
+  });
+
   it('is the only way server source reads these variables', () => {
-    const direct = /\benv(?:\??\.|\[\s*['"`])(?:AMALIT|HADRON)_[A-Z0-9_]+/;
     const sources = readdirSync('src', { recursive: true, encoding: 'utf8' })
       .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !/(^|\/)test\//.test(f));
     expect(sources.length).toBeGreaterThan(500);

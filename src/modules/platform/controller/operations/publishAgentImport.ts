@@ -38,6 +38,18 @@ export class SelfImportError extends Error {
   }
 }
 
+/**
+ * #7667 (cor:api:260:01): a parent Agent with no Organization cannot import. `AgentImport` and `AgentOrgGrant` model an
+ * organization-to-organization licence, which a user-owned parent has no side of (built as, not ruled: cor:dmo:050:06).
+ * A typed refusal, so a client sees a code it can act on instead of `INTERNAL_SERVER_ERROR`. Its code is its `name`.
+ */
+export class AgentImportUserParentUnsupportedError extends Error {
+  constructor() {
+    super('A user-owned Agent cannot import other Agents: imports are defined only for an organization-owned parent.');
+    this.name = 'AGENT_IMPORT_USER_PARENT_UNSUPPORTED';
+  }
+}
+
 export class MultiLevelImportError extends Error {
   /**
    * `imports` (the original case): the Agent to be imported already imports others. `imported` (#6171): the parent is
@@ -185,7 +197,7 @@ export async function publishAgentImport(
     // AgentOrgGrant/AgentImport model an org-to-org licensing relationship —
     // not yet defined for a user-owned parent Agent.
     if (!parentAgent.organizationId) {
-      throw new Error('Agent imports are not supported for a user-owned Agent yet.');
+      throw new AgentImportUserParentUnsupportedError();
     }
     const license = await classifyOrgAgentLicense(tx, parentAgent.organizationId, importedAgentId);
     if (license === 'SAME_ORG_PROVISIONABLE') {

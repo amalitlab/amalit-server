@@ -14,7 +14,7 @@
  * cost is measured at one unit count and again at twice it. Statements are counted on a logged client for the library
  * calls (QueryCount3638) and as Prisma operations in a work scope for the MCP tool (#7097), which runs on the shared client.
  */
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '../../generated/prisma/index.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
@@ -142,18 +142,19 @@ describe('#6958 the MCP share gates read the shares once and cost the same at an
   it('a platform admin\'s hadron_run_task discovery gates the accessible set once', async () => {
     expect(writers.length, 'the world is grown by the first case').toBe(2 * UNITS);
     const admin = signIn(adminGrantee, ['ADMIN']);
-    const scoped = async (f: () => Promise<unknown>) => {
-      await f();
-      const scope = newWorkScope('mcp');
-      await runInWorkScope(scope, f);
-      return scope.dbOps;
-    };
     const mcp = createTestableMcpServer(admin);
     const hint = { memory: 'no-such-memory-6958', task: 'no-such-task-6958' };
     expect(await mcp.callToolText('hadron_run_task', hint)).toContain('No memory matches');
-    const discovery = await scoped(() => mcp.callToolText('hadron_run_task', hint));
-    const accessible = await scoped(() => getAccessibleMemoryIds(db, admin));
-    // Beyond the accessible set: its rows' names and the admin's own personal and private rows, two loads, no second gate.
+    // #7552: only the reads of `memories` are counted, so an unrelated added read (a node, a key, a session) does not break the pin,
+    // while a second row gate or a skipped load does. Beyond the accessible set: its rows' names and the admin's own personal and
+    // private rows, two loads, no second gate.
+    const memoryReads = async (f: () => Promise<unknown>) => {
+      const spy = vi.spyOn(db.memory, 'findMany');
+      try { await f(); return spy.mock.calls.length; } finally { spy.mockRestore(); }
+    };
+    const discovery = await memoryReads(() => mcp.callToolText('hadron_run_task', hint));
+    const accessible = await memoryReads(() => getAccessibleMemoryIds(db, admin));
+    expect(accessible, 'the accessible set reads memories').toBeGreaterThan(0);
     expect(discovery - accessible, JSON.stringify({ discovery, accessible })).toBe(2);
   }, 120_000);
 

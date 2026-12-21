@@ -217,7 +217,7 @@ describe('#1332 state and history', () => {
     expect(late.state).toBe('STALE');
     expect(await reportCount()).toBe(1);
     const node = await Q.node({}, { ref: nodeId }, person(mia)) as Record<string, unknown>;
-    const { typeResolvers } = await import('../../../../composition/api/graphql/schema/resolvers.types.js');
+    const { coreTypeResolvers: typeResolvers } = await import('../../../core/api/graphql/schema/resolvers.types.js');
     const cv = await (typeResolvers.Node.contentValidation as unknown as (n: unknown, a: unknown, c: Context) => Promise<{ state: string }>)(node, {}, person(mia));
     expect(cv.state).not.toBe('PASS');
   });

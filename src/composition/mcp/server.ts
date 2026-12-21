@@ -309,6 +309,7 @@ import { isId } from '../../shared/lib/entityRef/shape.js';
 import { resolveAppRef } from '../../modules/platform/lib/entityRef/appRef.js';
 import { resolveEdgeRef } from '../../modules/core/lib/entityRef/edgeRef.js';
 import { resolveAgentRef } from '../../modules/platform/lib/entityRef/agentRef.js';
+import { readAgentBindBriefing } from '../../modules/platform/lib/bootPrompt/agentBind.js';
 import { resolveWorkerRef } from '../../modules/platform/lib/entityRef/workerRef.js';
 import {
   AgentNotFoundError,
@@ -7752,56 +7753,67 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           '\n\n(The boot briefing could not be rendered just now — the session IS started and bound. Retry with hadron_get_node on the role agent, or start again after ending this session; do NOT retry hadron_start_session, which would refuse WORKER_TAKEN.)';
       }
     }
+    // #7430: an Agent with no worker. The same rule for a failure as above: the session is bound, so its id is returned.
+    if (!session.workerId && session.agentId) {
+      try {
+        const { agent, text } = await readAgentBindBriefing(mcpCtx, {
+          agentId: session.agentId, appId: session.appId, llmModel: session.llmModel ?? null, ref: session.agentId,
+        });
+        const urn = safeEntityUrnV2('agent', agent.urn);
+        const url = portalUrlForUrn(urn);
+        workerLine =
+          `\nWorking as Agent ${oneLineText(agent.name)}, with no worker.\n${urn}` +
+          (url ? `\nURL: ${url}` : '') +
+          `\nIts tasks: hadron_agent_tasks(agentRef: "${urn}"). Its processes: hadron_agent_processes(agentRef: "${urn}").` +
+          `\n\nBoot prompt — adopt this for the rest of the session:\n\n${text}`;
+      } catch {
+        workerLine =
+          `\nWorking as an Agent, with no worker (agent id: ${session.agentId}).` +
+          '\n\n(The boot prompt could not be rendered just now — the session IS started and bound. Read it with ' +
+          `hadron_agent_boot_prompt(agentRef: "${session.agentId}"). Its tasks: hadron_agent_tasks. Its processes: hadron_agent_processes.)`;
+      }
+    }
     // #1599: the session argument is never the adjacent worker identity.
     const sessionLabel = session.workerId ? 'Worker session id' : 'Session id';
     return `${sharedConnectionNote}\n${sessionLabel}: ${session.id} (pass as \`session\` on a write to attribute it)${workerLine}`;
   }
 
+  /** #7430: the refusal of a bind to an Agent, the same for one that does not exist, one hidden and one not installed. */
+  const AGENT_NOT_BINDABLE_TEXT =
+    '[AGENT_NOT_FOUND] No Agent you may bind to matches. You may bind to an Agent installed in the session\'s App or one ' +
+    'you manage. The session\'s App is the one `app` names (an App id or URN), else the selected one. Nothing was changed.';
+
   // ── hadron_start_session ──────────────────────────────────────────────────────
 
   server.tool(
     'hadron_start_session',
-    'Start a plain session: a record of this stint that later tool calls can name for attribution. Your CHAT SESSION (the Claude Desktop window, the Claude Code session, the IDE chat) is not this session; ending the chat does not end it, so end it with hadron_end_session. Starting a session PINS its App as the active App for this session, so no hadron_set_active_app is needed afterwards. Pass `app` (an App id or qualified URN) to name the App in this call (#6070): it outranks a selection, which on a sessionless connection lasts only for the request that made it. A WORKER SESSION (a named teammate casting) is NOT started here: MCP does not bind workers (#3082, cor:agt:020:03). Passing workerRef or launchGrant is refused with MCP_WORKER_BINDING_UNSUPPORTED before anything is read or written; start the worker with the CLI (`amalit team session start --as <name> --tool <tool>`). A worker session the CLI started may still attribute your core tool calls here: pass its id as `session` on a write, or send it in the X-Amalit-Session header.',
+    'Start a session: a record of this stint that later tool calls can name for attribution. Pass `agent` to work as an Agent in this chat (#7430, cor:agt:020:03): the answer carries the Agent\'s boot prompt, which you adopt for the rest of the session, and names its tasks and processes; every write that names the session is credited to you and the Agent. Any number of chats may be bound to one Agent. You may bind to an Agent installed in the session\'s App or one you manage; any other answers AGENT_NOT_FOUND, exactly like one that does not exist. Pass `workerRef` instead to work as a named worker, a WORKER SESSION, as the CLI\'s bind does: a worker has one live session, so a taken one refuses WORKER_TAKEN. With neither it is a plain session, credited to nobody but you. Your CHAT SESSION (the Claude Desktop window, the Claude Code session, the IDE chat) is not this session; ending the chat does not end it, so end it with hadron_end_session. Starting a session PINS its App as the active App for this session, so no hadron_set_active_app is needed afterwards. Pass `app` (an App id or qualified URN) to name the App in this call (#6070): it outranks a selection, which on a sessionless connection lasts only for the request that made it. A host\'s launchGrant is refused with MCP_WORKER_BINDING_UNSUPPORTED before anything is read or written.',
     SHAPE_HADRON_START_SESSION,
-    async ({ description, app: givenApp, type, repo, branch, prNumber, customerId, language, llmModel, family, parentSessionId, prevSessionId, workerRef: givenWorkerRef, reportsTo, force, launchGrant }) => {
-      // #3082 (V7 R2, cor:agt:020:03): MCP does not bind workers. This is the FIRST statement: judged before the App
-      // selection is restored, before any worker or grant lookup and before startSession, so it is identical whether the
-      // worker or the grant exists (no oracle) and writes no session, hold, supersede, claim or consumed grant. It covers
-      // every principal. A launch grant counts even when empty, because the resolver keys on `!= null`.
-      if ((givenWorkerRef != null && givenWorkerRef.trim() !== '') || launchGrant != null) {
+    async ({ description, app: givenApp, agent: givenAgent, type, repo, branch, prNumber, customerId, language, llmModel, family, parentSessionId, prevSessionId, workerRef: givenWorkerRef, reportsTo, force, launchGrant }) => {
+      // #3082 (V7 R2), narrowed by #7430: a launch grant is the host's, and MCP does not redeem one. The FIRST statement, so
+      // the answer is the same whether the grant exists and nothing is read or consumed. It counts even when empty, because
+      // the resolver keys on `!= null`.
+      if (launchGrant != null) {
         return {
           ...refusalResult(
-            `[${MCP_WORKER_BINDING_UNSUPPORTED}] MCP does not start worker sessions. Start the worker with the CLI: ` +
+            `[${MCP_WORKER_BINDING_UNSUPPORTED}] MCP does not redeem a launch grant. The host redeems it with the CLI: ` +
               '`amalit team session start --as <worker> --tool <tool>`. Nothing was changed.',
           ),
-          structuredContent: { error: { code: MCP_WORKER_BINDING_UNSUPPORTED, message: 'MCP does not start worker sessions.' } },
+          structuredContent: { error: { code: MCP_WORKER_BINDING_UNSUPPORTED, message: 'MCP does not redeem a launch grant.' } },
         };
       }
-      // Spec 026 / D-2026-05-21-003 strict tool: session-start needs App
-      // context to attribute the session. Errors with typed [no_active_app]
-      // envelope for multi-App OAuth callers without selection.
-      //
-      // #1005: EXCEPT when the workerRef is self-describing. A worker id or an
-      // `hrn:worker:<root>:<app-slug>:<slug>` URN names exactly one worker, and
-      // a worker belongs to exactly one App — so the App is already known, and
-      // demanding a prior `hadron_set_active_app` asks the caller to state
-      // something the argument settles. `startSession` already derives the App
-      // from the worker when it has no App context, behind the same participant
-      // predicate the appRef path runs, so this widens nothing: it lets the
-      // resolver's existing branch be reached instead of erroring above it.
-      //
-      // #1597: any nonblank worker ref delegates to the shared resolver. A
-      // bare name without an App is resolved there across bind-authorized Apps;
-      // id/URN forms retain their own shape dispatch. Plain sessions still need
-      // the existing App-selection behavior.
+      // A blank reference reads as absent, as the resolver reads it.
+      const agentArg = givenAgent?.trim() || undefined;
+      const workerArg = givenWorkerRef?.trim() || undefined;
       restoreSelectedApp();
       // #6070 (cor:acl:020:01 step 0): an App named in the call needs no selection, and outranks one. It is judged by the
       // resolver's appRef gate below (the participation gate as the caller stands now; an App key only its own App), so
       // skipping the selection check here admits nothing the GraphQL door does not. A blank argument reads as absent.
       const appArg = givenApp != null && givenApp.trim() !== '' ? givenApp.trim() : undefined;
-      // #3082: every session started here is plain, so without `app` the App must be selected (the self-describing
-      // workerRef exemption of #1005 and #1597 went with the worker binding).
-      if (!appArg) {
+      // Spec 026 / D-2026-05-21-003 strict tool: a PLAIN session needs its App named or selected. A bind does not: a worker
+      // belongs to one App (#1005, #1597), and an Agent the caller manages binds in no App (#7430). An Agent that only an
+      // install would admit is refused by the bind gate, with the hint below.
+      if (!appArg && !agentArg && !workerArg) {
         const appScopeError = requireAppScope();
         // #6070: the ambiguity refusal says the in-call argument exists, so a caller whose selection cannot outlive its
         // request (sessionless, no stored selection) is not left with only the route that cannot work for it.
@@ -7835,6 +7847,9 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         sessionId: auth.sessionId ?? undefined,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
+        // #7430: the bind gate judges these. Dropped, an App key would read as nobody and a support view as its target.
+        appKeyId: auth.appKeyId ?? undefined,
+        impersonation: auth.impersonation ?? undefined,
       };
       try {
         // #6070 (cor:acl:020:01: two references that disagree are refused with both named, never silently picked): a
@@ -7864,6 +7879,8 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
             input: {
               id: generateId(),
               appRef: appArg,
+              agentRef: agentArg,
+              workerRef: workerArg,
               type: type ?? undefined,
               plan: description,
               repo: repo ?? undefined,
@@ -7878,6 +7895,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
               reportsTo: reportsTo ?? undefined,
               force: force ?? undefined,
             },
+            agentBindGate: true,
           },
           mcpCtx,
         );
@@ -7890,7 +7908,11 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           : '';
         return textResult(`Session started: ${session.id}${handleLine}\n> ${collapseLineBreaks(description)}${receipt}`);
       } catch (e) {
-        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'session start failed'}`, 'hadron_start_session');
+        // #7430: ONE answer for every Agent the caller may not bind to, whatever the reason or the form of the reference.
+        // The hint is part of the constant, so it says nothing about the Agent named.
+        if (e instanceof AgentNotFoundError) return refusalResult(AGENT_NOT_BINDABLE_TEXT);
+        const code = (agentArg || workerArg) && e instanceof ScopeGraphQLError ? String(e.extensions?.code ?? '') : '';
+        return toolErrorResult(e, () => `Error${code ? ` [${code}]` : ''}: ${e instanceof Error ? e.message : 'session start failed'}`, 'hadron_start_session');
       }
     },
   );
@@ -8146,7 +8168,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
 
   server.tool(
     'hadron_whoami',
-    'Answer "what am I driving right now?" — your own OPEN sessions. Optional app and workerRef filters narrow the complete authorized set before paging; omit both for the existing view. Every successful answer opens with an `active memory:` line naming the memory selected on this connection, or `none` when none is set or it is no longer readable (#2515); a `signed in as:` line follows it naming you: your @handle and the orgs you belong to, or, for an App-key caller, its own App (#4290); the active-memory line describes the connection, not any session row, and is not a guarantee of where a write lands. Each session shows its App, when it started, and the worker it is bound to IF it is bound (#1016). Not every row is a worker session: a plain session says "working as: nobody". MCP does not start worker sessions (#3082); a bound row was started by the CLI, and its id passed as `session` on a core write (or sent in the X-Amalit-Session header) attributes that write to the worker. For a BOUND row, its session id is the only handle that makes the work attributable, and nothing on the wire carries it, so a host that loses it to a context compaction loses attribution with it: come here for the id. Do NOT read a successful call as evidence your binding is alive: hadron_end_session is idempotent, so neither a live nor a dead binding makes this call fail. Call this whenever you are unsure which session you are driving, or after any context loss. With includeEnded this list also returns bound rows marked [ENDED]. Read-only, and scoped to sessions you started.',
+    'Answer "what am I driving right now?" — your own OPEN sessions. Optional app and workerRef filters narrow the complete authorized set before paging; omit both for the existing view. Every successful answer opens with an `active memory:` line naming the memory selected on this connection, or `none` when none is set or it is no longer readable (#2515); a `signed in as:` line follows it naming you: your @handle and the orgs you belong to, or, for an App-key caller, its own App (#4290); the active-memory line describes the connection, not any session row, and is not a guarantee of where a write lands. Each session shows its App, when it started, and the worker it is bound to IF it is bound (#1016). Not every row is a worker session: one bound to an Agent alone names the Agent (#7430), and a plain session says "working as: nobody". A bound row was started by hadron_start_session or by the CLI, and its id passed as `session` on a core write (or sent in the X-Amalit-Session header) attributes that write to the worker or the Agent. For a BOUND row, its session id is the only handle that makes the work attributable, and nothing on the wire carries it, so a host that loses it to a context compaction loses attribution with it: come here for the id. Do NOT read a successful call as evidence your binding is alive: hadron_end_session is idempotent, so neither a live nor a dead binding makes this call fail. Call this whenever you are unsure which session you are driving, or after any context loss. With includeEnded this list also returns bound rows marked [ENDED]. Read-only, and scoped to sessions you started.',
     SHAPE_HADRON_WHOAMI,
     async ({ limit, includeEnded, app, workerRef }) => {
       // Scoped by IDENTITY, deliberately narrower than the GraphQL `sessions`
@@ -8219,7 +8241,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
             take,
             select: {
               id: true, startedAt: true, endedAt: true, endReason: true, type: true, plan: true,
-              appId: true, workerId: true,
+              appId: true, workerId: true, agent: { select: { id: true, name: true, urn: true } },
               // #1617: the liveness inputs, so each open row can say whether it
               // is live and when it lapses — before a post is refused, not after.
               updatedAt: true, autoExpiredAt: true, handle: true, expiresAt: true,
@@ -8281,8 +8303,8 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         return textResult(
           headerLines +
           (includeEnded
-            ? 'You have no sessions. Start a plain session with hadron_start_session(description: "<task>"). A worker session starts only from the CLI (amalit team session start), never over MCP.'
-            : 'You have no open sessions. Start a plain session with hadron_start_session(description: "<task>"); pass includeEnded to see recent ended ones. A worker session starts only from the CLI (amalit team session start), never over MCP.'),
+            ? 'You have no sessions. Start one with hadron_start_session(description: "<task>"); add agent to work as an Agent, or workerRef to work as a named worker.'
+            : 'You have no open sessions. Start one with hadron_start_session(description: "<task>"); add agent to work as an Agent, or workerRef to work as a named worker. Pass includeEnded to see recent ended ones.'),
         );
       }
 
@@ -8355,7 +8377,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         // identifier cannot disagree.
         const url = workerPortalUrl(urn);
         return (
-          `- session ${s.id}${s.endedAt ? ' [ENDED]' : ''}${s.workerId ? ' (worker session id; pass as `session` on a write to attribute it)' : ' (session id)'}\n` +
+          `- session ${s.id}${s.endedAt ? ' [ENDED]' : ''}${s.workerId ? ' (worker session id; pass as `session` on a write to attribute it)' : s.agent ? ' (agent session id; pass as `session` on a write to attribute it)' : ' (session id)'}\n` +
           (s.endedAt ? `    ended: ${s.endedAt.toISOString()} · end reason: ${sessionEndReason(s)}\n` : '') +
           // #5857: the server-minted handle that names this session on a sessionless connection (open sessions only).
           (!s.endedAt && s.handle ? `    handle: ${s.handle} (the id or this handle names the session in \`session\`)\n` : '') +
@@ -8363,7 +8385,9 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           // which a team-chat post silently lands under the human's name.
           (worker
             ? `    working as: ${oneLineText(worker.name)}${worker.role ? ` (${oneLineText(worker.role)})` : ''} (worker id: ${worker.id})${urn ? `\n    ${urn}` : ''}${url ? `\n    URL: ${url}` : ''}\n`
-            : '    working as: nobody — this session is NOT bound to a worker, so anything it posts is attributed to you, not a teammate.\n') +
+            : s.agent
+              ? `    working as: Agent ${oneLineText(s.agent.name)}, with no worker (agent id: ${s.agent.id})\n    ${safeEntityUrnV2('agent', s.agent.urn)}\n`
+              : '    working as: nobody — this session is NOT bound to a worker, so anything it posts is attributed to you, not a teammate.\n') +
           (app ? `    app: ${oneLineText(app.name)}\n` : '') +
           `    started: ${s.startedAt.toISOString()}${s.type ? ` · ${s.type}` : ''}` +
           (s.endedAt ? '' : `\n    ${renderSessionLiveness(sessionLapsesAt(s, lastEventForLiveness.get(s.id)), nowForLiveness, s.expiresAt)}`) +
@@ -8399,11 +8423,11 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           // one (SESSION_NOT_WORKER_BOUND) — so unconditional "post as the
           // worker" advice contradicts the "working as: nobody" row directly
           // above it, and promises a call that cannot succeed.
-          'Pass a row that is BOUND and still OPEN as `session` on a core write to attribute it to that worker; ' +
+          'Pass a row that is BOUND and still OPEN as `session` on a core write to attribute it to that worker or Agent; ' +
           'an unbound row attributes nothing and an [ENDED] one is refused when passed as the `session` argument ' +
           '(an ended id in the X-Amalit-Session header is not refused: the write succeeds and is attributed to nobody). Any session id works for ' +
           'hadron_end_session. Re-fetch a worker\'s boot briefing with `amalit team worker get <name>`. ' +
-          'A bound row is a worker session. One created by hadron_start_session has no hard expiry and ' +
+          'A row with a worker id is a worker session. One created by hadron_start_session has no hard expiry and ' +
           'stays open until hadron_end_session, no matter what happened to the chat session that started ' +
           'it. A session created elsewhere with a non-null hard expiry can also be ended by the reaper ' +
           'when that deadline passes. While open and recently active ' +

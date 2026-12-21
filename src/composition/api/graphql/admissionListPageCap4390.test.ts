@@ -70,8 +70,8 @@ describe('LIST_PAGE_ARGS_FIELDS cannot drift from the resolvers (#4390 blind P2-
     expect(sites).toEqual({
       'src/modules/core/api/graphql/schema/branchNodeFields.ts': 1,
       'src/modules/core/api/graphql/schema/installConcealment.ts': 1,
+      'src/modules/core/api/graphql/schema/resolvers.inheritedNode.ts': 1,
       'src/modules/core/api/graphql/schema/resolvers.signing.ts': 1,
-      'src/modules/platform/api/graphql/schema/resolvers.inheritedNode.ts': 1,
       'src/modules/platform/api/graphql/schema/resolvers.query.app.ts': 1,
       'src/modules/platform/api/graphql/schema/resolvers.webPoll.ts': 2,
       'src/modules/proj/api/graphql/schema/resolvers.agentTask.ts': 1,
