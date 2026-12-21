@@ -102,6 +102,7 @@ describe('#6940 shapes next to the #6585 shape', () => {
     ['a run indented four spaces is code, not a closer (#7583)', '```\ncode\n    ```\n</x>\n- a\n\n  ~~~', all, 0, [], '```\ncode\n    ```\n</x>\n- a\n\n  ~~~\n```'],
     ['an indented run shorter than the opener is no closer (#7583)', '```\ncode\n  ``\n</x>\n- a\n\n  ~~~', all, 0, [], '```\ncode\n  ``\n</x>\n- a\n\n  ~~~\n```'],
     ['an indented run of the other character is no closer (#7583)', '```\ncode\n  ~~~\n</x>\n- a\n\n  ~~~', all, 0, [], '```\ncode\n  ~~~\n</x>\n- a\n\n  ~~~\n```'],
+    ['a body the pass closed before keeps its closer: an indented closer, then a block with no marker line (#7583)', '```\ncode\n   ```\n</x>\n\n  ~~~', all, 7, [], '```\ncode\n   ```\n</x>\n\n  ~~~\n~~~'],
     ['KNOWN LIMIT: a tab after the closer closes for CommonMark, not for marked (#7583)', '```\ncode\n  ```\t\n</x>\n- a\n\n  ~~~', all, 7, all, null],
     ['KNOWN LIMIT: a tilde after a backtick closer closes for marked, not for CommonMark (#7583)', '```\ncode\n  ```~\n</x>\n- a\n\n  ~~~', all, 0, all, null],
     ['an info-string fence closed by a longer run (four backticks) (#7376, blind F7)', '```js\ncode\n````\n</x>\n- a\n\n  ~~~', all, 7, [], '```js\ncode\n````\n</x>\n- a\n\n  ~~~\n~~~~x\n~~~~'],
