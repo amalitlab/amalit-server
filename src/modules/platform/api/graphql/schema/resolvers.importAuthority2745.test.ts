@@ -1,4 +1,5 @@
 /** #2745: composed imports preserve authority fences before entering the write core. */
+import { readRenamedEnv } from '../../../../../shared/lib/renamedEnv.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -75,7 +76,7 @@ describe('#2745 composed import authority controls', () => {
     expect(result.node.content).toBe('# Converted');
     expect(convert).toHaveBeenCalledTimes(1);
     expect(phases).toEqual(['convert', 'mint']);
-    if (process.env.HADRON_IMPORT_2745_TIMINGS === '1') process.stdout.write(`#2745 mocked-HTML totalMs=${Math.round(performance.now() - at)}\n`);
+    if (readRenamedEnv('IMPORT_2745_TIMINGS') === '1') process.stdout.write(`#2745 mocked-HTML totalMs=${Math.round(performance.now() - at)}\n`);
   });
 
   it.each([true, false])('inner live-context boundary re-asks a real cached share read, revoked=%s', async revoke => {
@@ -172,7 +173,7 @@ describe('#2745 composed import authority controls', () => {
       outcome = await importing;
       if (holderError) throw holderError;
     }
-    if (process.env.HADRON_IMPORT_2745_TIMINGS === '1') {
+    if (readRenamedEnv('IMPORT_2745_TIMINGS') === '1') {
       process.stdout.write(`#2745 timings ${JSON.stringify({ kind, revoke, totalMs: Math.round(performance.now() - started), storeMs, mintMs })}\n`);
     }
     expect(entered).toBe(1);

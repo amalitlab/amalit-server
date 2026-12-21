@@ -22,6 +22,7 @@
  * App/Agent side answers: a write that names `install` is refused `INSTALL_TARGET_UNAVAILABLE` and writes nothing
  * (Holger, 2026-12-15, turn 209: "A").
  */
+import { readRenamedEnv } from '../../shared/lib/renamedEnv.js';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { readFileSync } from 'node:fs';
@@ -285,7 +286,7 @@ describe('#6153 a write that names an App\'s install memory: what each door answ
   // About fifty writes through the four doors, each under the App's authority locks: far more than vitest's 5 s on a slow runner.
   it('createNode, updateNode, hadron_create_node and hadron_update_node answer every case as recorded', async () => {
     const seen = await askAll();
-    if (process.env.HADRON_6153_RECORD === '1' && !process.env.CI) {
+    if (readRenamedEnv('6153_RECORD') === '1' && !process.env.CI) {
       const { writeFileSync } = await import('node:fs');
       writeFileSync(fileURLToPath(GOLDEN), `${JSON.stringify(seen, null, 2)}\n`);
     }

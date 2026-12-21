@@ -3,7 +3,7 @@
  *
  * For every live ExchangeConnection that still holds a core-encrypted
  * refresh token and has no tool connection yet, decrypt the token with
- * core's HADRON_ENCRYPTION_KEY and import it into the provider tool
+ * core's AMALIT_ENCRYPTION_KEY and import it into the provider tool
  * (hadrontool-ms-exchange re-encrypts under its OWN key), then store the
  * returned tool connection id on the core row.
  *

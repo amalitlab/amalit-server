@@ -30,8 +30,8 @@ index 21a70e1b9a..512df13554 100644
        ASSET_STORAGE_REGION: us-east-1
 @@ -109,6 +121,8 @@ services:
        # The stack has no scanner (SCAN_TOOL_URL unset), so an upload is born CLEAN through the dev/test hatch (docs/engineering/environment-variables.md,
-       # HADRON_ASSET_SCAN_AUTO_CLEAN); without it every upload would stay PENDING and never download.
-       HADRON_ASSET_SCAN_AUTO_CLEAN: 'true'
+       # AMALIT_ASSET_SCAN_AUTO_CLEAN); without it every upload would stay PENDING and never download.
+       AMALIT_ASSET_SCAN_AUTO_CLEAN: 'true'
 +    mem_limit: 6g
 +    memswap_limit: 6g
      ports:

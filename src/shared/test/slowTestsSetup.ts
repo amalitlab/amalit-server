@@ -47,6 +47,6 @@ beforeAll(({}, file) => {
 
 beforeEach(({ task, skip }) => {
   if (skipsTest(mode, listPath(task.file.filepath), fullTestName(task as unknown as NamedTask))) {
-    skip(mode === 'skip' ? SLOW_TEST_SKIP_NOTE : 'not a listed slow test (HADRON_TEST_SLOW=only)');
+    skip(mode === 'skip' ? SLOW_TEST_SKIP_NOTE : 'not a listed slow test (AMALIT_TEST_SLOW=only)');
   }
 });

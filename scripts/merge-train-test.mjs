@@ -159,10 +159,10 @@ export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, wor
   if (!Number.isInteger(workers) || workers < 1 || workers > 12 || (useTestSlot && workers > 4)) {
     return { status: 'ERROR', failures: [], reason: 'workers must be 1–12, or 1–4 with test-slot' };
   }
-  // HADRON_TEST_SLOW=1: the train is a merge gate, so its whole-suite run includes the slow tests a plain local
+  // AMALIT_TEST_SLOW=1: the train is a merge gate, so its whole-suite run includes the slow tests a plain local
   // `pnpm test` leaves out (src/test/slowTests.ts), and the failing-file rerun runs in the same mode as the suite.
   const unhandledPath = `${reportPath}.unhandled`;
-  const env = { ...process.env, HADRON_TRAIN_UNHANDLED_FILE: unhandledPath, DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgresql://holger@localhost:5432/hadron_test', TMPDIR: tmpdir, HADRON_TEST_PARALLEL: '1', HADRON_TEST_MAX_WORKERS: String(workers), HADRON_TEST_SLOW: '1' };
+  const env = { ...process.env, AMALIT_TRAIN_UNHANDLED_FILE: unhandledPath, DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgresql://holger@localhost:5432/hadron_test', TMPDIR: tmpdir, AMALIT_TEST_PARALLEL: '1', AMALIT_TEST_MAX_WORKERS: String(workers), AMALIT_TEST_SLOW: '1' };
   const opts = { cwd: batch.worktree, env };
   if (files === null) {
     for (const [command, args] of [

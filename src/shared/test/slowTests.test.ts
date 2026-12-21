@@ -47,8 +47,8 @@ describe('resolveSlowTestMode', () => {
 
   it('refuses any other value, so a typo cannot leave the slow tests out of a run meant to include them', () => {
     for (const bad of ['true', 'yes', 'TRUE', 'ONLY', '2', 'all', 'on']) {
-      expect(() => resolveSlowTestMode(bad, false), bad).toThrow(/HADRON_TEST_SLOW must be 0, 1 or only/);
-      expect(() => resolveSlowTestMode(bad, true), bad).toThrow(/HADRON_TEST_SLOW must be 0, 1 or only/);
+      expect(() => resolveSlowTestMode(bad, false), bad).toThrow(/AMALIT_TEST_SLOW must be 0, 1 or only/);
+      expect(() => resolveSlowTestMode(bad, true), bad).toThrow(/AMALIT_TEST_SLOW must be 0, 1 or only/);
     }
   });
 });
@@ -251,17 +251,17 @@ describe('CI keeps every test at the gate', () => {
   type Job = { env?: Record<string, unknown> };
   const workflow = parse(readFileSync(join(ROOT, '.github/workflows/test.yml'), 'utf8')) as { jobs: Record<string, Job> };
 
-  it("the full-suite and the related-tests jobs set HADRON_TEST_SLOW to '1' for all their steps", () => {
+  it("the full-suite and the related-tests jobs set AMALIT_TEST_SLOW to '1' for all their steps", () => {
     for (const job of ['test-shard', 'test-related']) {
       expect(workflow.jobs[job], job).toBeDefined();
-      expect(workflow.jobs[job].env?.HADRON_TEST_SLOW, job).toBe('1');
+      expect(workflow.jobs[job].env?.AMALIT_TEST_SLOW, job).toBe('1');
     }
   });
 
   it('package.json offers the two explicit runs', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { scripts: Record<string, string> };
     expect(pkg.scripts.test).toBe('vitest run');
-    expect(pkg.scripts['test:all']).toBe('HADRON_TEST_SLOW=1 vitest run');
-    expect(pkg.scripts['test:slow']).toBe('HADRON_TEST_SLOW=only vitest run');
+    expect(pkg.scripts['test:all']).toBe('AMALIT_TEST_SLOW=1 vitest run');
+    expect(pkg.scripts['test:slow']).toBe('AMALIT_TEST_SLOW=only vitest run');
   });
 });
