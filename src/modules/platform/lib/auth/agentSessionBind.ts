@@ -22,6 +22,7 @@ import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { withoutPlatformRole } from '../../../auth/lib/auth/platformRole.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { AgentNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
+import { escapePrismaLikePattern } from '../../../../shared/integrations/db/likePattern.js';
 import { refHasUnstorableChars, refNamesNothing } from '../../../../shared/lib/entityRef/refNamesNothing.js';
 import { isId } from '../../../../shared/lib/entityRef/shape.js';
 import { collapseLineBreaks } from '../../../../shared/lib/collapseLineBreaks.js';
@@ -116,11 +117,15 @@ async function candidatesByLabel(ctx: Context, label: string, appId: string | nu
         })
       : [],
   ]);
+  // Case-insensitive `equals` is an ILIKE. Unescaped, `_` and `%` match other names, and a trailing backslash is a database
+  // fault only where a row starts with the text before it, which may be an Agent the caller cannot see (PostgreSQL may
+  // compare it before it applies the scope below): the fault would say that Agent exists.
+  const literal = { equals: escapePrismaLikePattern(label), mode: 'insensitive' as const };
   const rows = await ctx.db.agent.findMany({
     where: {
       deletedAt: null,
       AND: [
-        { OR: [{ name: { equals: label, mode: 'insensitive' } }, { personaRole: { equals: label, mode: 'insensitive' } }] },
+        { OR: [{ name: literal }, { personaRole: literal }] },
         { OR: [
           { id: { in: installs.map((i) => i.agentId) } },
           { organizationId: { in: adminOf.map((m) => m.organizationId) } },
@@ -131,7 +136,7 @@ async function candidatesByLabel(ctx: Context, label: string, appId: string | nu
     select: { id: true, name: true, urn: true, personaRole: true },
     orderBy: { urn: 'asc' },
   });
-  // Case-insensitive `equals` is an ILIKE, where `_` and `%` in the label are wildcards: compare the text itself.
+  // The text itself decides, so a pattern character can never widen a match.
   const wanted = label.toLowerCase();
   return rows.filter((r) => r.name.toLowerCase() === wanted || r.personaRole?.toLowerCase() === wanted);
 }
