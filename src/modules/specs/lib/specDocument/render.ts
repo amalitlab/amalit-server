@@ -284,7 +284,7 @@ const bodyBeforeEndPass = (body: string, shift: boolean, links: ReadonlyMap<stri
 
 /**
  * #7388 (cor:spc:030:02 (a)) — whether the document would have to change this stored body's end to keep the next part's anchor, for the spec
- * lint: the very pass the document runs, so the lint and the document cannot disagree. True also when the pass finds a fence open and has no
+ * lint: the very pass the document runs. True also when the pass finds a fence open and has no
  * closing lines for it (the document then shows the body as authored and the anchor is lost). `opensAt` is the line, as the document would show
  * it, of the first construct the pass escapes; null when it only adds closing lines. Links are read as plain text: who can read a target is
  * the caller's business, and the lint is about the stored text.

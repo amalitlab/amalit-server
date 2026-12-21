@@ -21,9 +21,9 @@
  */
 
 import { RETIREMENT_BANNER_LINE } from './retireSpecText.js';
-import { judgeBodyEnd } from './specDocument/render.js';
+import { judgeBodyEnd, splitAtClosingRule } from './specDocument/render.js';
 
-export type SpecLintRule = 'RULE_WHY_MISSING' | 'RULE_WHY_EMPTY' | 'BODY_END_UNTERMINATED' | 'LIMIT_WITHOUT_REASON';
+export type SpecLintRule = 'RULE_WHY_MISSING' | 'RULE_WHY_EMPTY' | 'BODY_END_UNTERMINATED' | 'BODY_END_NOT_CHECKED' | 'LIMIT_WITHOUT_REASON';
 export type SpecLintSeverity = 'ERROR' | 'WARNING';
 
 export interface SpecLintFinding {
@@ -50,11 +50,20 @@ export const SPEC_LINT_MAX_FINDINGS = 200;
 const SENTENCE_MAX_CHARS = 300;
 const CONSTRUCT_MAX_CHARS = 60;
 /**
- * #7388 — the longest stored text whose end is judged. The assembly's pass can take time quadratic in the text (a run of `> <pre>` lines:
- * 2 s at 100 KB), and a `specLint` read has neither the document's byte cap nor its call cost. A longer spec gets a WARNING
- * that says it was not checked, never a silent pass. The largest spec of the platform corpus is 100,486 characters (2026-12-21), so all are judged.
+ * #7388 — the longest body (the part above the closing `---`) whose end is judged. The assembly's pass can take time quadratic in the text (a
+ * run of `> <pre>` lines: 1.5 s at this length), and a `specLint` read has neither the document's byte cap nor its call cost. A longer body
+ * gets a WARNING that says it was not checked, never a silent pass. The largest spec of the platform corpus is 100,486 characters (2026-12-21).
  */
 export const BODY_END_MAX_CHARS = 128_000;
+/**
+ * #7388 (BLIND P2) — the time one request may spend judging body ends. The length cap holds for one spec, and one request can read many, or one
+ * under many aliases. Once it is spent, the request's remaining specs get the "not checked" WARNING; the first is always judged, so reading a
+ * spec alone gives its answer. Time, not length: 200 of the largest real specs hold more text than the few hostile bodies that take as long.
+ * Judging the whole platform corpus (701 specs) took 2.3 s, and a page is at most 200 of them.
+ */
+export const BODY_END_REQUEST_BUDGET_MS = 2_000;
+export interface BodyEndBudget { spentMs: number; now: () => number }
+export const newBodyEndBudget = (now: () => number = () => performance.now()): BodyEndBudget => ({ spentMs: 0, now });
 const SUPERSEDED_TAG = 'superseded';
 const WHY_HEADING = /^##[ \t]+Why We Need This Rule[ \t]*#*[ \t]*$/i;
 /** A retirement banner sits under the title; a spec that merely quotes one further down is not retired. */
@@ -216,15 +225,18 @@ function sentencesOf(text: string, masked: string): string[] {
 }
 
 /** #7388 — the finding for a body whose end the assembled document would have to repair, or null. */
-function bodyEndFinding(s: SpecLintSubject, content: string, lines: string[]): SpecLintFinding | null {
-  if (content.length > BODY_END_MAX_CHARS) {
-    return {
-      citation: s.loc, rule: 'BODY_END_UNTERMINATED', severity: 'WARNING', sentence: null, line: null,
-      message: `The spec is longer than ${BODY_END_MAX_CHARS} characters, so its body was not checked for an unterminated raw-HTML construct or code fence at its end.`,
-    };
-  }
-  // The stored text, not the lines above: the pass reads a bare CR and a CRLF its own way.
+function bodyEndFinding(s: SpecLintSubject, content: string, budget: BodyEndBudget): SpecLintFinding | null {
+  const notChecked = (why: string): SpecLintFinding => ({
+    citation: s.loc, rule: 'BODY_END_NOT_CHECKED', severity: 'WARNING', sentence: null, line: null,
+    message: `The end of the spec body was not checked for an unterminated raw-HTML construct or code fence: ${why}`,
+  });
+  // The stored text, not normalised lines: the pass reads a bare CR and a CRLF its own way.
+  const { body } = splitAtClosingRule(content);
+  if (body.length > BODY_END_MAX_CHARS) return notChecked(`the body is longer than ${BODY_END_MAX_CHARS} characters.`);
+  if (budget.spentMs >= BODY_END_REQUEST_BUDGET_MS) return notChecked('this request had already spent its time on other specs. Read this spec on its own to check it.');
+  const startedAt = budget.now();
   const { unterminated, opensAt } = judgeBodyEnd(content);
+  budget.spentMs += budget.now() - startedAt;
   if (!unterminated) return null;
   let where = '';
   let line: number | null = null;
@@ -232,7 +244,8 @@ function bodyEndFinding(s: SpecLintSubject, content: string, lines: string[]): S
     const shown = opensAt.line.replace(/\r$/, '');
     const construct = shown.slice(opensAt.column);
     where = ` It opens at "${construct.length > CONSTRUCT_MAX_CHARS ? `${construct.slice(0, CONSTRUCT_MAX_CHARS - 1)}…` : construct}".`;
-    // The pass reads the body as the document shows it (its title and extra blank lines gone), so the line is looked up, and only named when one line fits.
+    // The pass reads the body as the document shows it (its title and extra blank lines gone), so the line is looked up in the judged part, and only named when one line fits.
+    const lines = body.replace(/\r\n?/g, '\n').split('\n');
     const at = lines.indexOf(shown);
     if (at !== -1 && lines.lastIndexOf(shown) === at) line = at + 1;
   }
@@ -242,7 +255,8 @@ function bodyEndFinding(s: SpecLintSubject, content: string, lines: string[]): S
   };
 }
 
-export function lintSpec(s: SpecLintSubject): SpecLintFinding[] {
+/** `budget` is shared by the specs of one request ({@link BODY_END_REQUEST_BUDGET_MS}); without one, the spec has its own. */
+export function lintSpec(s: SpecLintSubject, budget: BodyEndBudget = newBodyEndBudget()): SpecLintFinding[] {
   if (!isSpecSubject(s)) return [];
   // A node with no text is an unwritten spec (a placeholder), not a malformed one: nothing to lint.
   if (s.content === null || s.content.trim() === '') return [];
@@ -267,7 +281,7 @@ export function lintSpec(s: SpecLintSubject): SpecLintFinding[] {
     }
   }
 
-  const bodyEnd = bodyEndFinding(s, s.content, lines);
+  const bodyEnd = bodyEndFinding(s, s.content, budget);
   if (bodyEnd) findings.push(bodyEnd);
 
   const divider = dividerLine(lines, fenced);
