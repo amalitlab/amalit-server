@@ -44,8 +44,9 @@ import { appInstallTargetWrites } from '../../modules/platform/lib/installTarget
 import { loadTeamStoppedAndHeld } from './teamStoppedAndHeld.js';
 
 // Each `beforeAll` below cold-imports a module graph. That is CPU work, and on a loaded host it outlasts vitest's 10 s hook
-// default, which fails the whole test file in setup (#7688). Measured with one CPU shared with 16 busy loops: up to 75 s for
-// the slowest hook (about 2 s on an unpinned run). This limit is for these hooks alone; the global `hookTimeout` stays.
+// default, which fails the whole test file in setup (#7688). Under a synthetic stress (one CPU shared with 16 busy loops) the
+// slowest hook took up to 75 s, against about 2 s for its imports on an unpinned run. The price: a hung import now takes two
+// minutes to fail. This limit is for these hooks alone; the global `hookTimeout` stays.
 const COLD_IMPORT_HOOK_TIMEOUT_MS = 120_000;
 
 const handlers = () => import('../../modules/platform/lib/ownerRootHandlers.js');
