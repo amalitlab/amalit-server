@@ -113,6 +113,7 @@ describe('#6940 shapes next to the #6585 shape', () => {
     ['a tab-indented fence line after a paragraph line (#7376)', 'p\n\t```\ncode\n```\n</x>\n- a\n\n  ~~~', all, 0, [], 'p\n\t```\ncode\n```\n</x>\n- a\n\n  ~~~\n```'],
     ['a tab-indented tilde fence: the anchor is kept on the raw body, output unchanged (#7376)', '\t~~~\ncode\n~~~\n</x>\n- a\n\n  ~~~', [], 0, [], null],
     ['a tab-indented fence line after a list item belongs to the item and ends with it, so the bare run after it opens the fence (#7453)', '- i\n\t```\ncode\n```\n</x>\n- a\n\n  ~~~', all, 0, [], '- i\n\t```\ncode\n```\n</x>\n- a\n\n  ~~~\n```'],
+    ['a body #7376 closes keeps that closer, as long as the longest run, not the opener\'s own (#7453)', '\t```\ncode\n```\n</x>\n- a\n\n  ~~~~', all, 0, [], '\t```\ncode\n```\n</x>\n- a\n\n  ~~~~\n````'],
     ['KNOWN LIMIT (#7593): the same with the item\'s fence indented two spaces, which the closer\'s check reads as a top-level fence', '- i\n  ```\ncode\n```\n</x>\n- a\n\n  ~~~', all, 0, all, null],
     ['the same under an ordered item (#7453)', '1. i\n\t```\ncode\n```\n</x>\n- a\n\n  ~~~', all, 0, [], '1. i\n\t```\ncode\n```\n</x>\n- a\n\n  ~~~\n```'],
     ['CRLF line ends, a tab-indented fence line after a list item (#7453)', '- i\r\n\t```\r\ncode\r\n```\r\n</x>\r\n- a\r\n\r\n  ~~~', all, 0, [], '- i\r\n\t```\r\ncode\r\n```\r\n</x>\r\n- a\r\n\r\n  ~~~\n```'],
@@ -155,6 +156,10 @@ describe('#7453 topFenceOpenPastItems', () => {
     ['the same with a blank line before a run at the item\'s column', '- c\n\t```\nx\n\n   ~~~', null],
     ['a line after a blank ends the item for both', '- c\n  ~~~\n  ~~~\n\ntext\n  ~~~', '~~~'],
     ['a backtick in the info string of a run under an item: marked ends the item there', '- i\n```a`b\n\t~~~\nx\n~~~', null],
+    ['a run indented four columns does not close a top-level fence', '```\n    ```\nx', '```'],
+    ['an item that starts with indented code: no answer', '-      i\n```\nx', null],
+    ['markup in a deeply indented line: no answer', '- i\n        <x>\n```\nx', null],
+    ['markup after a backtick in the info string: no answer', '```a`<x>\n~~~\nx', null],
     ['no fence', '- i\n\ntext', null],
   ])('%s', (_name, text, run) => {
     expect(topFenceOpenPastItems(text)).toBe(run);
