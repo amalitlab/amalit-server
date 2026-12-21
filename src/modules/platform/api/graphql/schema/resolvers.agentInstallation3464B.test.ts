@@ -230,7 +230,9 @@ describe('parity with the lists (R2) and cost (R5)', () => {
 
   it('a list of Apps reads the licences in one batch: the licence statements do not grow with the Apps', async () => {
     const viewer = { ...ctxOf(platformAdmin, ['ADMIN']), db: measured } as Context;
-    const keys = ['usableRow', 'revokedRow', 'unlicensedRow', 'uninstalled', 'usableDerived', 'unlicensedDerived'];
+    // The first two are one row install and one derived install: the derived path reads the import chain's grants, so a first pair of
+    // row installs only would read fewer statements than the six, for a reason that has nothing to do with batching.
+    const keys = ['usableRow', 'usableDerived', 'revokedRow', 'unlicensedRow', 'unlicensedDerived', 'uninstalled'];
     const run = async (n: number) => {
       statements = [];
       await Promise.all(keys.slice(0, n).map((k) => App.agentInstallation({ id: appIds[k]! }, { agentRef: agent.id }, viewer)));
