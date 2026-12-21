@@ -14,7 +14,7 @@ import { INSTALLED_MODULE_NAMES, modules } from '../modules.js';
 import { createServer } from '../server.js';
 
 const MIGRATION = readFileSync(new URL('../../../prisma/migrations/20261221090000_installed_modules/migration.sql', import.meta.url), 'utf8');
-const names = [...INSTALLED_MODULE_NAMES].sort();
+const names: string[] = [...INSTALLED_MODULE_NAMES].sort();
 const recorded = async () => (await db.installedModule.findMany({ orderBy: { name: 'asc' } })).map((r) => r.name);
 
 beforeEach(async () => { await cleanDb(db); });
