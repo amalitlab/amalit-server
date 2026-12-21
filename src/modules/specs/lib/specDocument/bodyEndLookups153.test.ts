@@ -236,6 +236,8 @@ describe('the output is the one the pass gave before', () => {
     ['the list item in a paragraph', '> e\n> <?x?>\n\n> - a\n> > <?x?><!<title>\n'],
     ['the list item in a paragraph, the other way round', '> - a\n> > <?x?>\n\n> > e\n> > <?x?><!<title>\n'],
     ['the end of a container', '<pre>\n- \n1. <?>\n1. <!<title>>\n'],
+    ['a blank line after a bare CR', '`\r \nx <a`'],
+    ['the blank line after a bare CR', '`\r \nb` c <a` d'],
   ])('for a second question about %s', (_label, body) => { expectSame(body); });
 
   it.each([1, 2, 3, 4])('for a generated corpus, seed %i', (seed) => {
