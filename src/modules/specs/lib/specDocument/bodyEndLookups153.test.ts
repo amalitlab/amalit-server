@@ -1,8 +1,8 @@
 /**
  * hadron-internal#153 — the body-end pass answers its forward lookups from {@link Lookups}: what the pass writes is unchanged, and what it
  * reads grows with the body. The first is a comparison with the pass as it was before (`bodyEndReference.ts`, test support only). The second
- * counts characters, not time, in two ways: what the lookups say they read, up to 2 MB, and what every string search and regular expression
- * of the pass reads, whoever calls it, over more shapes and up to 64 KB.
+ * counts characters in two ways: what the lookups say they read, up to 2 MB, and what the counted string searches and regular expressions
+ * of the pass read, whoever calls them, over more shapes and up to 64 KB. What a count cannot see (the steps inside one search) is on the clock.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -98,6 +98,10 @@ const MORE_SHAPES: Shape[] = [
   ['backtick runs with no closer', '` `` ``` ```` ', '', ''],
   ['backtick runs, one closer', '``a` ', '', '```'],
   ['code spans over a bare CR', '`a\r` <b>', '', ''],
+  ['a code span over one run of bare CRs', '\r', '`', 'x` <b>'],
+  ['a code span over one run of bare CRs that a line feed ends', '\r', '`', '\nx` <b>'],
+  ['a code span over one run of bare CRs and blanks', '\r \t', '`', 'x` <b>'],
+  ['code spans over runs of bare CRs', '`\r\r\r\r x` <b> ', '', ''],
   ['backtick fences', '```\na\n```\n<b>\n', '', ''],
   ['tilde fences', '~~~\na\n~~~\n<b>\n', '', ''],
   ['fences that open in list items', '- ~~~x\n', '', ''],
@@ -168,6 +172,15 @@ describe('what the pass reads grows with the body', () => {
     const start = performance.now();
     expect(stepFence(line, { ch, len: 3 }, 'marked')).toEqual({ open: { ch, len: 3 }, fenceLine: false });
     expect(performance.now() - start).toBeLessThan(2_000);
+  }, 60_000);
+
+  // What a pattern does inside one search is no count either: every shape is on the clock as well, at twice the largest counted size. The
+  // slowest took under 0.7 s here; one that reads its body once per character of it takes over twenty.
+  it.each([...LOOKUP_SHAPES, ...MORE_SHAPES])('on the clock: %s', (_label, unit, head, tail) => {
+    const body = filled(unit, 128_000, head, tail);
+    const start = performance.now();
+    pass.neutraliseBodyEnd(body, quiet);
+    expect(performance.now() - start).toBeLessThan(5_000);
   }, 60_000);
 
   it('a bare declaration above very many fences', () => {

@@ -312,7 +312,6 @@ function bogusHiddenTag(text: string, at: number, close: number, look: Lookups, 
   // #7474: at a line head, `<style x<title>` is no valid inline tag but still opens a type 1 block (a name and then a blank, tab or `>`), unterminated to the body's end.
   if (!start.isTag || (strictHere ? look.match('strict', STRICT_BEFORE, from).at < start.at : maskedRuledOut(ctx(), from, start)) || !beforeReachesStart(text, from, start, bareBang, look)) return -1;
   const before = text.slice(from, start.at);
-  const rawTag = text.slice(start.at, close + 1);
   // #6148 / #6412: the blank line ends a bare <! paragraph before a textarea or script block. The new tail case
   // admits single-line closed div/p elements and a letter-led text line; it cannot start another Markdown block.
   const rawName = start.name;
@@ -321,7 +320,7 @@ function bogusHiddenTag(text: string, at: number, close: number, look: Lookups, 
     && /^(?:\r?\n)[ \t]*(?:\r?\n) {0,3}$/.test(before)) {
     const tail = text.slice(close + 1);
     // Keep #6148's previous textarea/div allowance unchanged, including its multiline content and trailing whitespace.
-    const priorTextareaTail = rawName === 'textarea' && rawTag.includes('\n')
+    const priorTextareaTail = rawName === 'textarea' && start.tagHasLineFeed
       && /^\r?\n<div>(?:[A-Za-z0-9 .,!?:;\t]|\r?\n)*<\/div>\s*$/.test(tail);
     blankBareRaw = priorTextareaTail || BARE_RAW_PLAIN_TAIL.test(tail);
   }
@@ -329,7 +328,7 @@ function bogusHiddenTag(text: string, at: number, close: number, look: Lookups, 
   // a tail known to be safe under one of the two rules below.
   // #5966: past #5459's own test (a balanced plain tail, or none) a multiline start is still handled when the text between the opener and the start is plain
   // and no line before it is indented (indented code shows it as text), and the tail holds no raw-text, `template` or `pre` tag of either kind: every reader reads such a tail as ordinary markup, so the escape moves nothing in it.
-  if (rawTag.includes('\n')) {
+  if (start.tagHasLineFeed) {
     // The existing prefix check is LF-only. For this narrow case accept CRLF too, but never a bare CR.
     if (ctx().plainPrefixEnd < at && !(blankBareRaw && ctx().crlfPlainPrefixEnd >= at)) return -1;
     // The older rule accepts no later `<`, or a balanced plain inline tail. The newer rule admits other markup only with extra
@@ -391,6 +390,8 @@ interface HiddenStart {
   readonly isTag: boolean;
   /** Whether a backslash escapes its `<`. */
   readonly escaped: boolean;
+  /** Whether a line feed stands between it and `close`. */
+  readonly tagHasLineFeed: boolean;
   /** The line feed before it, and the one before that (-1 for none). */
   readonly lineBreak: number;
   readonly lineBreakAbove: number;
@@ -428,6 +429,7 @@ function hiddenStartOf(text: string, first: number, close: number, bareBang: boo
     first, close, bareBang, at, name,
     isTag: (CM_OPEN_TAG.test(rawTag) || type1Head) && !/\n[ \t]*>/.test(rawTag),
     escaped: slashes % 2 === 1,
+    tagHasLineFeed: rawTag.includes('\n'),
     lineBreak,
     lineBreakAbove: ctx.look.lineBreakBefore(lineBreak),
   };
@@ -846,16 +848,18 @@ const TYPE1_LITERAL_END = /<\/(?:pre|script|style|textarea)>/gi;
 /** Per type 1 raw-text name: its literal end tag, and any end tag of it a browser takes. */
 const TYPE1_END_TAGS: Readonly<Record<string, { literal: RegExp; any: RegExp }>> = Object.fromEntries(['script', 'style', 'textarea'].map((name) =>
   [name, { literal: new RegExp(`</${name}>`, 'gi'), any: new RegExp(`</${name}(?=[\\s/>])`, 'gi') }]));
-const BLOCK_START = new RegExp(
-  `\\n(?: {0,3}(?:${[
-    '#{1,6}(?:[ \\t\\r]|$)', '`{3,}', '~{3,}', '>', '[-+*][ \\t]+\\S', '1[.)][ \\t]+\\S', '(?:[-*_][ \\t]*){3,}\\r?(?:\\n|$)',
-    '<(?:script|pre|style|textarea)(?:[ \\t>\\r]|$)', '<!--', '<\\?', '<![A-Za-z]', '<!\\[CDATA\\[',
-    `<\\/?(?:${BLOCK6})(?:[ \\t>\\r]|\\/>|$)`,
-  ].join('|')})|[ \\t\\r]*\\n)`,
-  'gim',
-);
-/** #5401 item 2 — the same line starts after a bare CR, which every reader breaks a line at (the walk does not): a code span does not cross one. */
-const BLOCK_START_AFTER_CR = new RegExp(BLOCK_START.source.replace('\\n(?: {0,3}', '\\r(?!\\n)(?: {0,3}'), 'gim');
+/** What opens a block at the head of a line, after up to three spaces. */
+const LINE_OPENERS = [
+  '#{1,6}(?:[ \\t\\r]|$)', '`{3,}', '~{3,}', '>', '[-+*][ \\t]+\\S', '1[.)][ \\t]+\\S', '(?:[-*_][ \\t]*){3,}\\r?(?:\\n|$)',
+  '<(?:script|pre|style|textarea)(?:[ \\t>\\r]|$)', '<!--', '<\\?', '<![A-Za-z]', '<!\\[CDATA\\[',
+  `<\\/?(?:${BLOCK6})(?:[ \\t>\\r]|\\/>|$)`,
+].join('|');
+const BLOCK_START = new RegExp(`\\n(?: {0,3}(?:${LINE_OPENERS})|[ \\t\\r]*\\n)`, 'gim');
+/**
+ * #5401 item 2 — the same line starts after a bare CR, which every reader breaks a line at (the walk does not): a code span does not cross one.
+ * The blank line after a bare CR (`\r(?!\n)[ \t\r]*\n`) is asked apart, of {@link Lookups.blankLineAfterBareCr}, and the earlier answer taken.
+ */
+const BLOCK_START_AFTER_CR = new RegExp(`\\r(?!\\n) {0,3}(?:${LINE_OPENERS})`, 'gim');
 /**
  * #5211, #5265 — a line that starts another block, and so closes an open list item rather than continuing it lazily: a heading, a quote, a
  * fence, a thematic break (one character repeated: `-*-` is paragraph text) or an HTML block of types 1 to 6.
@@ -1548,7 +1552,9 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       // the paragraph, so the span never closes to them: what it holds is judged as written.
       if (closed !== -1 && bareCr) {
         // Such a line start before the closing run is over by that run: the pattern takes no backtick but a line's leading run.
-        const cut = look.match('block-after-cr', BLOCK_START_AFTER_CR, i).at;
+        const opens = look.match('block-after-cr', BLOCK_START_AFTER_CR, i).at;
+        const blank = look.blankLineAfterBareCr(i);
+        const cut = opens === -1 ? blank : blank === -1 ? opens : Math.min(opens, blank);
         if (cut !== -1 && cut < closed) { i += len; continue; }
       }
       if (closed === -1) noCloser.set(len, paraEnd);

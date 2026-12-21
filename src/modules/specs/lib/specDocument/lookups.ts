@@ -38,6 +38,9 @@ export class Lookups {
   private rawWalkAt: Int32Array | null = null;
   private readonly rawWalkEnds: number[] = [0];
 
+  /** {@link blankLineAfterBareCr}'s last answer. */
+  private bareCrBlank: Found | null = null;
+
   constructor(readonly text: string) {}
 
   /** Test seam: a walk over the text that keeps its own answer says here how many characters it read. */
@@ -87,6 +90,24 @@ export class Lookups {
     let hi = list.at.length;
     while (lo < hi) { const mid = (lo + hi) >> 1; if (list.at[mid]! < from) lo = mid + 1; else hi = mid; }
     return lo === list.at.length ? NOT_FOUND : { at: list.at[lo]!, end: list.end[lo]! };
+  }
+
+  /**
+   * The first bare CR (no line feed right after it) at or after `from` that only spaces, tabs and CRs part from a line feed: where
+   * `/\r(?!\n)[ \t\r]*\n/g` matches first, or -1. Each run of blanks and CRs is read once, not once per CR in it.
+   */
+  blankLineAfterBareCr(from: number): number {
+    const known = this.bareCrBlank;
+    if (known !== null && holds(known, from)) return known.at;
+    let at = -1;
+    for (let p = this.next('bare-cr', BARE_CR, from).at; p !== -1;) {
+      const past = this.match('past-blanks-and-crs', PAST_BLANKS_AND_CRS, p).at;
+      if (past === -1) break;
+      if (this.text[past] === '\n') { at = p; break; }
+      p = this.next('bare-cr', BARE_CR, past).at;
+    }
+    this.bareCrBlank = { from, at, end: at === -1 ? -1 : at + 1 };
+    return at;
   }
 
   /**
@@ -233,6 +254,9 @@ const LINE_END = /\r\n|\r|\n/g;
 /** Where an unquoted attribute value ends. */
 const VALUE_END = /[ \t\n\r\f>]/g;
 const NOT_FOUND = { at: -1, end: -1 } as const;
+/** {@link Lookups.blankLineAfterBareCr}: a CR with no line feed right after it, and the first character that is no space, tab or CR. */
+const BARE_CR = /\r(?!\n)/g;
+const PAST_BLANKS_AND_CRS = /[^ \t\r]/g;
 /** How far back from a quote {@link Lookups.rawTagEnd} looks for the `=` that makes it open a value. */
 const RAW_LOOKBACK = 8;
 const DOUBLE_QUOTE = /"/g;
