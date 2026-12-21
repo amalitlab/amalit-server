@@ -60,7 +60,7 @@ async function magicLink(email: string, clientState: string | null = 'portal-non
   return token;
 }
 const noPasskeyStep = async (r: Response) => {
-  expect(cookieOf(r, 'hadron_pending_signin')).toBeUndefined();
+  expect(cookieOf(r, 'amalit_pending_signin')).toBeUndefined();
   expect(await db.pendingEmailSignIn.count()).toBe(0);
   expect(r.headers.get('location') ?? '').not.toContain('/auth/passkey/sign-in');
   expect(r.headers.get('location') ?? '').not.toContain('/passkeys/register');
@@ -112,7 +112,7 @@ describe('#4339 email magic link, passkey switches ON', () => {
     await noPasskeyStep(r);
   });
 
-  it.each([['no passkey', false], ['a passkey', true]])('RED: the Option-C leg (%s) sets the hadron_token cookie and resumes return_to', async (_n, has) => {
+  it.each([['no passkey', false], ['a passkey', true]])('RED: the Option-C leg (%s) sets the amalit_token cookie and resumes return_to', async (_n, has) => {
     const email = `optc-${has}-4339@example.test`;
     const u = await db.user.create({ data: { email, handle: `optc-${has}-4339`, roles: ['READER'] } });
     if (has) await insertSoftPasskey(db, u.id, softPasskey());
@@ -120,7 +120,7 @@ describe('#4339 email magic link, passkey switches ON', () => {
     const r = await verify(await magicLink(email, null), `&return_to=${encodeURIComponent(returnTo)}`);
     expect(r.status).toBe(302);
     expect(r.headers.get('location')).toBe(returnTo);
-    expect(cookieOf(r, 'hadron_token')).toBeTruthy();
+    expect(cookieOf(r, 'amalit_token')).toBeTruthy();
     await noPasskeyStep(r);
   });
 
@@ -136,7 +136,7 @@ describe('#4339 email magic link, passkey switches ON', () => {
     // The refusal spends nothing: the same link still signs in once it carries a valid return_to (pins current behaviour).
     const afterTamper = await verify(tampered, `&return_to=${encodeURIComponent('/oauth/authorize?client_id=x&state=s')}`);
     expect(afterTamper.status).toBe(302);
-    expect(cookieOf(afterTamper, 'hadron_token')).toBeTruthy();
+    expect(cookieOf(afterTamper, 'amalit_token')).toBeTruthy();
     const ok = await magicLink(email);
     expect((await verify(ok)).status).toBe(302);
     const replay = await verify(ok);

@@ -122,7 +122,7 @@ describe('portal continuation, switch on', () => {
     const { r: plain } = await begin();
     expect(plain.cookies).toHaveLength(1);
     const [c] = plain.cookies;
-    expect(c!.name).toBe('hadron_pending_signin');
+    expect(c!.name).toBe('amalit_pending_signin');
     expect(c!.opts).toMatchObject({ httpOnly: true, sameSite: 'lax', secure: false, path: '/auth/passkey', maxAge: 600_000 });
     const tls = await beginPending(userId, portalContinuation(sha('portal-nonce')), { secure: true });
     expect(tls.cookies).toHaveLength(1);
@@ -138,7 +138,7 @@ describe('portal continuation, switch on', () => {
     expect(ok.headers.get('content-security-policy')).toContain("script-src 'self'");
     expect(await ok.text()).not.toContain('<script>');
     const none = await fetch(`${base}/auth/passkey/sign-in`);
-    const forged = await fetch(`${base}/auth/passkey/sign-in`, { headers: { cookie: 'hadron_pending_signin=forged' } });
+    const forged = await fetch(`${base}/auth/passkey/sign-in`, { headers: { cookie: 'amalit_pending_signin=forged' } });
     expect(none.status).toBe(400);
     expect(await none.text()).toBe(await forged.text());
     expect(await db.signIn.count()).toBe(0);
@@ -161,7 +161,7 @@ describe('portal continuation, switch on', () => {
     expect(handoff.clientStateHash).toBe(sha('portal-nonce'));
     expect(handoff.codeHash).toBe(sha(code));
     expect((await db.pendingEmailSignIn.findFirstOrThrow()).signInId).toBe(signIn.id);
-    expect(cookieOf(done, 'hadron_token')).toBeUndefined();
+    expect(cookieOf(done, 'amalit_token')).toBeUndefined();
     expect((await db.passkeyCredential.findUniqueOrThrow({ where: { id: passkeyId } })).counter).toBe(1n);
   });
 
@@ -179,7 +179,7 @@ describe('portal continuation, switch on', () => {
 
   it.each([
     ['no cookie', (c: string) => ({ cookie: undefined as string | undefined, origin: ORIGIN as string | null, uv: undefined as boolean | undefined, c })],
-    ['a forged cookie', () => ({ cookie: 'hadron_pending_signin=forged-forged-forged-forged-forged', origin: ORIGIN, uv: undefined })],
+    ['a forged cookie', () => ({ cookie: 'amalit_pending_signin=forged-forged-forged-forged-forged', origin: ORIGIN, uv: undefined })],
     ['an unlisted Origin', (c: string) => ({ cookie: c, origin: 'https://evil.example', uv: undefined })],
     ['no Origin header', (c: string) => ({ cookie: c, origin: null, uv: undefined })],
     ['an assertion without user verification', (c: string) => ({ cookie: c, origin: ORIGIN, uv: false })],
@@ -343,7 +343,7 @@ describe('OAuth continuation, switch on', () => {
     const done = await post('/complete', cookie, answer(o));
     expect(done.status).toBe(200);
     expect((await done.json() as { next: string }).next).toBe(returnTo);
-    const token = cookieOf(done, 'hadron_token')!.split('=')[1]!;
+    const token = cookieOf(done, 'amalit_token')!.split('=')[1]!;
     const signIn = await db.signIn.findFirstOrThrow({ where: { userId } });
     const claims = JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString());
     expect(claims).toMatchObject({ sid: signIn.id, sub: userId });
