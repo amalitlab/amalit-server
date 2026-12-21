@@ -151,7 +151,9 @@ describe('who may hold it, and who may ask (acceptance 2, 8, 9)', () => {
     const run = await mintRun();
     const ask = (args: Record<string, unknown>) => amalitCreateGrant.execute(toolCtx(run), { reason: 'r', maxUses: 1, ...args });
     for (const values of [{ act: WORDS }, { act: '' }, {}]) {
-      await expect(ask({ action: ACTION, values })).rejects.toMatchObject({ extensions: { code: 'GRANT_HOLDER_NOT_ALLOWED' } });
+      await expect(ask({ action: ACTION, values })).rejects.toMatchObject({
+        message: 'Only a person who manages the App, or a worker, may ask for a grant for a described act.', extensions: { code: 'GRANT_HOLDER_NOT_ALLOWED' },
+      });
     }
     expect(await grantCount()).toBe(0);
     const [node] = await seedReadableNodes(w.orgId);
@@ -306,5 +308,6 @@ describe('the sentence the signer reads (acceptance 5)', () => {
     for (const act of [undefined, null, '', ' ', '*', [WORDS], { t: WORDS }, 7, 'a\u202eb', 'a\rb', 'a\u0000b', 'a'.repeat(2001), 'a\ud800']) {
       expect(() => render(act), JSON.stringify(act)?.slice(0, 40)).toThrow(GrantSummaryError);
     }
+    for (const act of [undefined, null]) expect(() => render(act)).toThrow(expect.objectContaining({ reason: 'MISSING_VALUE' }));
   });
 });

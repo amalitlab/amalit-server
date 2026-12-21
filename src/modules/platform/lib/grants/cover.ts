@@ -96,9 +96,9 @@ export function coverSql(action: CoverableAction, alias: string, values: Record<
   for (const p of action.parameters) {
     const id = values[p.name];
     const closed = CLOSED_VALUE_PARAMETER_TYPES.get(p.type);
-    const words = p.type === ACT_TEXT_TYPE;
-    if (typeof id !== 'string' || (!closed && !words && !REFERENCE_TYPES.has(p.type))) return Prisma.sql`FALSE`;
-    if (closed || words) {
+    const isActTextParam = p.type === ACT_TEXT_TYPE;
+    if (typeof id !== 'string' || (!closed && !isActTextParam && !REFERENCE_TYPES.has(p.type))) return Prisma.sql`FALSE`;
+    if (closed || isActTextParam) {
       // #6405, #6406: the SQL spelling of the two exact rules in {@link valueCovers}: the stored value is the one string equal to the act's
       // value, and that value is one its type admits.
       parts.push((closed ? closed.includes(id) : isActText(id)) ? Prisma.sql`(jsonb_typeof((${a}.action_values -> ${p.name})) = 'string' AND ((${a}.action_values -> ${p.name}) #>> '{}') = ${id})` : Prisma.sql`FALSE`);

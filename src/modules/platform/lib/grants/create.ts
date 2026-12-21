@@ -81,7 +81,9 @@ export class GrantCreateRefusal extends Error {
           ? 'This action limits its uses: the grant must state a count of uses no higher than the action allows.'
           : code === 'GRANT_TERMS_INVALID' && detail === 'DESCRIBED_ACT_NEEDS_LIMIT'
             ? 'A grant for a described act must state an end date or a number of uses.'
-            : MESSAGES[code]);
+            : code === 'GRANT_HOLDER_NOT_ALLOWED' && detail === 'DESCRIBED_ACT_ASKER'
+              ? 'Only a person who manages the App, or a worker, may ask for a grant for a described act.'
+              : MESSAGES[code]);
     this.name = 'GrantCreateRefusal';
   }
 }
@@ -202,7 +204,7 @@ export async function createPendingGrant(tx: Prisma.TransactionClient, args: Cre
   // #6406 (cor:acl:140:02, :05): only a person or a worker asks for a described act. A headless run could never record its use (only a
   // worker session can), and at install the signer never reads the author's wording, so an agent ships no request for one either
   // (installRequests.ts reports it before it gets here). Judged before anything is read.
-  if (!person && args.action === DESCRIBED_ACT_ACTION) throw new GrantCreateRefusal('GRANT_HOLDER_NOT_ALLOWED');
+  if (!person && args.action === DESCRIBED_ACT_ACTION) throw new GrantCreateRefusal('GRANT_HOLDER_NOT_ALLOWED', 'DESCRIBED_ACT_ASKER');
   if (agentAsker) {
     // An install asks (#4175): the requesting agent must be live, locked FOR SHARE so a deletion either committed (seen here) or waits.
     // The holder is the installed agent the caller anchored; any other kind is the one holder refusal.

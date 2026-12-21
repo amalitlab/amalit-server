@@ -9,6 +9,7 @@ import { randomBytes } from 'node:crypto';
 import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { db } from '../../../shared/integrations/db/client.js';
@@ -104,7 +105,7 @@ async function requested(grantId: string): Promise<string> {
 }
 
 // The real ceremony, as the signing page drives it (grantSigningCeremony3649.test.ts has the ceremony's own pins).
-const post = (id: string, path: string, body: unknown, cookie?: string) => fetch(`${base}/grant-signing/${id}/${path}`, {
+const post = (id: string, path: string, body: unknown, cookie?: string, page = 'grant-signing') => fetch(`${base}/${page}/${id}/${path}`, {
   method: 'POST', headers: { 'content-type': 'application/json', origin: ORIGIN, ...(cookie ? { cookie } : {}) }, body: JSON.stringify(body),
 });
 function assertion(ceremonyId: string, challenge: string, key: SoftPasskey, counter: number) {
@@ -176,11 +177,58 @@ describe('acceptance 1 and 5: asked for, read, signed and used', () => {
     expect((await record(g, WORDS)).data.recordGrantUse).toEqual({ grantId: g, uses: 1, usesRemaining: 1 });
   });
 
+  it('the longest words (2,000 astral characters, line feeds and quotes among them) are asked for, signed, and used through both the GraphQL and the MCP door', async () => {
+    const unit = '\u{1F512}\u{20000}"\\\n';
+    const act = unit.repeat(399) + '\u{1F512}'.repeat(5);
+    expect(Array.from(act).length).toBe(2000);
+    expect(act.length).toBeGreaterThan(2000);
+    expect(codeOf(await ask(`${act}\u{1F512}`))).toBe('GRANT_VALUES_INVALID');
+
+    const g = await signed(act, { maxUses: 2 });
+    const page = await db.grant.findUniqueOrThrow({ where: { id: g } });
+    expect(page.values).toEqual({ act });
+    expect(codeOf(await record(g, act.slice(0, -2)))).toBe('GRANT_NOT_COVERING');
+    const used = await record(g, act);
+    expect(used.errors, JSON.stringify(used.errors)).toBeUndefined();
+    expect(used.data.recordGrantUse).toEqual({ grantId: g, uses: 1, usesRemaining: 1 });
+
+    const mcp = createTestableMcpServer({ userId: manager.id, appId: w.appId, roles: ['READER'], clientId: `user:${manager.id}` } as AuthContext, {
+      sessionId: `ss-${generateId()}`, cachedAppResolution: { kind: 'multi-app' },
+    });
+    const viaMcp = await mcp.callTool('hadron_record_grant_use', { session: w.sessionId, grant: g, values: { act }, detail: 'the second use' });
+    expect((viaMcp as { isError?: boolean }).isError, viaMcp.content[0].text).toBeUndefined();
+    expect(JSON.parse(viaMcp.content[0].text)).toMatchObject({ grantId: g, uses: 2, usesRemaining: 0 });
+  });
+
+  it('signed with others in one selection: the same quoted sentence is read, and the holder can use it', async () => {
+    const PAGE = 'grant-selection-signing';
+    const g = await created(WORDS);
+    const other = await created('Restart the staging mail relay.');
+    const r = await gql(manager.apiKey, null, 'mutation($g:[ID!]!){requestGrantSelectionSignature(grantRefs:$g){id}}', { g: [g, other] });
+    expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
+    const id = r.data.requestGrantSelectionSignature.id;
+    const c = await post(id, 'proof/challenge', {}, undefined, PAGE);
+    const pre = (c.headers.get('set-cookie') ?? '').split(';')[0];
+    const minted = await c.json() as { ceremonyId: string; challenge: string };
+    const proof = await post(id, 'proof', assertion(minted.ceremonyId, minted.challenge, manager.passkey, ++counter), pre, PAGE);
+    const cookie = (proof.headers.get('set-cookie') ?? '').split(';')[0] || pre;
+    const shown = await proof.json() as any;
+    expect(shown, JSON.stringify(shown)).toMatchObject({ outcome: 'open', canSign: true });
+    expect(shown.view.items.map((i: { summary: string }) => i.summary).sort()).toEqual([`${BEFORE()}${QUOTED}`, `${BEFORE()}"Restart the staging mail relay."`].sort());
+    const s = await (await post(id, 'challenge', { grantIds: shown.offered }, cookie, PAGE)).json() as { ceremonyId: string; challenge: string };
+    const done = await post(id, 'complete', { ...assertion(s.ceremonyId, s.challenge, manager.passkey, ++counter), grantIds: shown.offered }, cookie, PAGE);
+    expect(done.status).toBe(200);
+    expect(await activatedAt(g)).not.toBeNull();
+    expect((await record(g, WORDS)).data.recordGrantUse).toEqual({ grantId: g, uses: 1, usesRemaining: 0 });
+  });
+
   it('both signing pages keep the words\' own spacing: the sentence is an element of its class, whose white space is preserved', async () => {
     for (const path of ['grant-signing', 'grant-selection-signing']) {
       const js = await fetch(`${base}/${path}/ceremony.js`);
       expect(js.status, path).toBe(200);
-      expect(await js.text(), path).toMatch(/el\('p',[^\n]*summary[^\n]*,'terms'\)/);
+      const script = await js.text();
+      expect(script, path).toMatch(/el\('p',[^\n]*summary[^\n]*,'terms'\)/);
+      expect(script, `${path}: el() gives the element its text and its class`).toContain('if(text!==undefined)e.textContent=text;if(cls)e.className=cls;');
       expect(await (await fetch(`${base}/${path}/${'a'.repeat(22)}`)).text(), path).toMatch(/\.terms\{[^}]*white-space:pre-wrap[^}]*\}/);
     }
   });
@@ -260,7 +308,7 @@ describe('acceptance 4 (ruling 0183): the words unlock nothing the server enforc
     expect(await db.agentSchedule.count()).toBe(1);
   });
 
-  it('secret.reveal: the same refusal as with no grant, for a read client another worker holds', async () => {
+  it('secret.reveal: the same refusal as with no grant, for a read client another worker holds; its own signed client opens it', async () => {
     const ctx = { db, userId: manager.id, roles: [] } as unknown as Context;
     const secret = await M.createSecret({}, { ownerType: 'app', ownerRef: w.appId, name: 'tok', kind: 'generic', value: 'hunter2' }, ctx);
     const client = await M.issueSecretReadClient({}, { input: {
@@ -272,6 +320,11 @@ describe('acceptance 4 (ruling 0183): the words unlock nothing the server enforc
     const gs = await bothHolders(`secret.reveal: read the App secret ${secret.id} through the read client ${client.clientId}`);
     expect(await refusalOf(reveal())).toEqual(none);
     for (const g of gs) expect(await useCount(g)).toBe(0);
+    const own = await M.issueSecretReadClient({}, { input: {
+      secretRef: secret.id, holderKind: 'WORKER', holderRef: w.workerId, autoDelete: false, maxReads: 3, reason: 'its own',
+    } }, ctx);
+    expect((await (await open(await requested(own.grantId), manager)).complete()).status).toBe(200);
+    expect(JSON.stringify(await asWorker((c) => M.revealSecret({}, { clientId: own.clientId }, c)))).toContain('hunter2');
   });
 
   it('memory.read: the App\'s run reads no more than with no grant, on both read surfaces; a memory.read grant opens it', async () => {
