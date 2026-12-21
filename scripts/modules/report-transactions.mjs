@@ -481,7 +481,9 @@ export function buildTransactionInventory(root) {
   const keyText = (n) => (n && (ts.isIdentifier(n) || ts.isStringLiteral(n) || ts.isNumericLiteral(n)) ? n.text.replaceAll('.', KEY_DOT) : null);
   const segmentsOf = (q) => (q === '' ? 0 : q.split('.').length);
   /** A path as the report shows it: the dot of a key written as the dot it is. */
-  const showPath = (q) => q.replaceAll(KEY_DOT, '.');
+  // A key that holds a dot is shown as `["a.b"]`, so the disclosure tells it from the two segments `a.b` (#7556). A key
+  // that holds a literal U+0001 is also shown with a dot; that collision is accepted, as no real property key holds one.
+  const showPath = (q) => q.split('.').map((seg, i) => (seg.includes(KEY_DOT) ? `["${seg.replaceAll(KEY_DOT, '.')}"]` : i === 0 ? seg : `.${seg}`)).join('');
   /** The paths left after stepping into property `key`. */
   function step(paths, key) {
     const out = new Set();
@@ -577,7 +579,9 @@ export function buildTransactionInventory(root) {
           // is never given up for a longer one, whatever order they were found in. Equal lengths keep discovery order.
           let longest = null;
           for (const h of have) if (longest === null || segmentsOf(h) > segmentsOf(longest)) longest = h;
-          if (segmentsOf(longest) <= segmentsOf(q)) { onTruncate(name, q, 'paths per binding'); continue; }
+          // A `key!` marker only says a property is not the client; a real path is a write that could be lost, so a marker
+          // never takes the place of a real path, however short it is (#7556).
+          if (segmentsOf(longest) <= segmentsOf(q) || (!isReal(q) && isReal(longest))) { onTruncate(name, q, 'paths per binding'); continue; }
           have.delete(longest);
           onTruncate(name, longest, 'paths per binding');
         }
