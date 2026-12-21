@@ -94,4 +94,14 @@ describe('readRenamedEnv (#4534)', () => {
     expect(sources.length).toBeGreaterThan(500);
     expect(sources.filter((f) => direct.test(readFileSync(join('src', f), 'utf8')))).toEqual([]);
   });
+
+  it('runs with every former server name blank, so a machine\'s .env cannot reach a test that unsets the new name (#7575)', () => {
+    const names = new Set<string>();
+    for (const f of readdirSync('src', { recursive: true, encoding: 'utf8' })) {
+      if (!f.endsWith('.ts') || f.endsWith('.test.ts') || /(^|\/)test\//.test(f)) continue;
+      for (const m of readFileSync(join('src', f), 'utf8').matchAll(/readRenamedEnv\('([A-Z0-9_]+)'/g)) names.add(m[1]!);
+    }
+    expect(names.size).toBeGreaterThanOrEqual(9);
+    expect([...names].filter((n) => process.env[`HADRON_${n}`] !== '')).toEqual([]);
+  });
 });
