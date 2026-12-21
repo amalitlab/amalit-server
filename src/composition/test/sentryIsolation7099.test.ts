@@ -21,6 +21,7 @@ import { randomBytes } from 'node:crypto';
 vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const OTLP_KEY = 'mk7099otlpkey';
+const savedNodeEnv = process.env.NODE_ENV;
 const envelopes: string[] = [];
 type ScopedEvent = { tags?: Record<string, string>; breadcrumbs?: Array<{ category?: string; message?: string }> };
 const scoped: ScopedEvent[] = [];
@@ -85,6 +86,10 @@ afterAll(async () => {
   await closeServer?.(server);
   await closeServer?.(collector);
   await sentry.close(0);
+  vi.restoreAllMocks(); // the console.log spy
+  vi.doUnmock('@sentry/node');
+  if (savedNodeEnv === undefined) delete process.env.NODE_ENV;
+  else process.env.NODE_ENV = savedNodeEnv;
   for (const k of ['SENTRY_DSN', 'OTEL_EXPORTER_OTLP_ENDPOINT', 'OTEL_EXPORTER_OTLP_HEADERS', 'OTEL_TRACES_SAMPLER_ARG']) delete process.env[k];
 });
 
