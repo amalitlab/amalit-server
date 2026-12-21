@@ -56,8 +56,8 @@
  * blank line), which keeps each answer for the span it holds in; what depends on a bogus comment's hidden start alone is kept per start
  * ({@link HiddenStart}). A new search over the text belongs there too, not in the walk, and so does anything else kept per text: a cache outside it has
  * to compare texts, which reads both (hadron-internal#153). Some searches still run outside it: for `-->`, `]]>`, `?>` and `<!>`, and for a line's
- * start. No body is known on which they add up to more than the body's length times a constant: `bodyEndLookups153.test.ts` counts what every
- * search reads over many shapes. That is a measurement, not a proof.
+ * start. No body is known on which they add up to more than the body's length times a constant: `bodyEndLookups153.test.ts` counts what the
+ * built-in searches read over many shapes, and times each shape. That is a measurement, not a proof.
  */
 import { stepFence, type OpenFence } from './fences.js';
 import { Lookups } from './lookups.js';
@@ -868,14 +868,16 @@ const LIST_CLOSING_LINE = new RegExp(
   `^ {0,3}(?:#{1,6}(?:[ \\t]|$)|>|\`{3,}|~{3,}|(?:-[ \\t]*){3,}$|(?:\\*[ \\t]*){3,}$|(?:_[ \\t]*){3,}$|<(?:script|pre|style|textarea)(?:[\\s>]|$)|<!--|<\\?|<![A-Za-z]|<!\\[CDATA\\[|<\\/?(?:${BLOCK6})(?:[\\s/>]|$))`,
   'i',
 );
-/** #5401 item 4 — whether `text` between `from` and `to` holds a backtick run of a length that occurs an odd number of times (one such run pairs with none). */
-function hasUnpairedRun(text: string, from: number, to: number): boolean {
+/**
+ * #5401 item 4 — whether the text between `from` and `to` holds a backtick run of a length that occurs an odd number of times (one such run
+ * pairs with none). A run that starts before `to` counts whole. `from` follows a `[`, so it is never inside a run.
+ */
+const BACKTICK_RUN = /`+/g;
+function hasUnpairedRun(look: Lookups, from: number, to: number): boolean {
   const counts = new Map<number, number>();
-  for (let j = text.indexOf('`', from); j !== -1 && j < to; ) {
-    let m = 1;
-    while (text[j + m] === '`') m += 1;
+  for (let run = look.next('backtick-run', BACKTICK_RUN, from); run.at !== -1 && run.at < to; run = look.next('backtick-run', BACKTICK_RUN, run.end)) {
+    const m = run.end - run.at;
     counts.set(m, (counts.get(m) ?? 0) + 1);
-    j = text.indexOf('`', j + m);
   }
   for (const c of counts.values()) if (c % 2 === 1) return true;
   return false;
@@ -1529,7 +1531,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       // so a length with an odd count leaves one unpaired. A run is judged once, at its first unclosed `[`.
       if ((closeAt === -1 || closeAt >= bound) && bracketRunUntil !== bound) {
         bracketRunUntil = bound;
-        if (hasUnpairedRun(text, i + 1, bound)) { unclosedBracketAt = i; unclosedBracketUntil = bound; }
+        if (hasUnpairedRun(look, i + 1, bound)) { unclosedBracketAt = i; unclosedBracketUntil = bound; }
       }
       i += 1;
       continue;

@@ -132,6 +132,9 @@ const MORE_SHAPES: Shape[] = [
   ['a bare declaration above many fences', '\n~~~\n', '<!\n', '<textarea>'],
 ];
 
+/** A shape whose two halves grow together, so a search from the first half that reads on through the second shows. */
+const twoParts = (size: number): string => `${filled('<title\n|</script>', size / 2)}\`\`\`${filled('<![CDATA[</ \n\n', size / 2)}`;
+
 /** The work grows with the body: no faster (a tenth is left for the head and the tail), and not so much slower that part of the body went unread. */
 function expectGrowth(work: number, first: number, times: number): void {
   expect(work / first).toBeLessThan(times * 1.1);
@@ -150,6 +153,11 @@ describe('what the pass reads grows with the body', () => {
   const NATIVE_SIZES = [4_000, 16_000, 64_000];
   it.each([...LOOKUP_SHAPES, ...MORE_SHAPES])('every search and pattern: %s', (_label, unit, head, tail) => {
     const work = NATIVE_SIZES.map((size) => { const body = filled(unit, size, head, tail); return nativeReads(() => pass.neutraliseBodyEnd(body, quiet)); });
+    NATIVE_SIZES.forEach((size, k) => { expectGrowth(work[k]!, work[0]!, size / NATIVE_SIZES[0]!); });
+  }, 60_000);
+
+  it('title lines, then a fence and CDATA lines: two parts that grow together', () => {
+    const work = NATIVE_SIZES.map((size) => { const body = twoParts(size); return nativeReads(() => pass.neutraliseBodyEnd(body, quiet)); });
     NATIVE_SIZES.forEach((size, k) => { expectGrowth(work[k]!, work[0]!, size / NATIVE_SIZES[0]!); });
   }, 60_000);
 
@@ -207,6 +215,9 @@ describe('the output is the one the pass gave before', () => {
 
   it.each([...LOOKUP_SHAPES, ...MORE_SHAPES])('for a long body: %s', (_label, unit, head, tail) => {
     for (const size of [8_000, 32_000]) expectSame(filled(unit, size, head, tail));
+  }, 60_000);
+  it('for a long body: title lines, then a fence and CDATA lines', () => {
+    for (const size of [8_000, 32_000]) expectSame(twoParts(size));
   }, 60_000);
   it('escapes what stands at the end of a body of 1 MB', () => {
     const long = filled('> <pre>\n', 1_000_000);
