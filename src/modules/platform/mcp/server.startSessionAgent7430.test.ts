@@ -13,6 +13,7 @@ import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
+import { lockAuthorityAnchors } from '../../auth/lib/auth/authorityAnchors.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 
 type Row = { id: string; urn: string };
@@ -137,6 +138,19 @@ describe('#7430 criterion 1: a chat bound to an Agent, with no worker', () => {
   it('a name holding ILIKE wildcards matches only itself', async () => {
     await expectRefused(authOf(member), { app: team.urn, agent: 'g_ide' });
     await expectRefused(authOf(member), { app: team.urn, agent: '%' });
+  });
+
+  it('a label ending in a backslash is refused as absent, whatever Agents exist beside it', async () => {
+    // Unescaped, PostgreSQL faults on such a pattern only when a row starts with the text before the backslash. That row can
+    // be an Agent the caller may not see, so the fault says it exists.
+    for (const agent of ['pub\\', 'pub-role\\', 'guide\\', '\\']) await expectRefused(authOf(member), { app: team.urn, agent });
+  });
+
+  it.each(['back\\slash', 'ends\\', '100%', 'snake_case'])('an Agent whose name or role holds a pattern character is found by it: %s', async (label) => {
+    await db.agent.update({ where: { id: guide.id }, data: { name: label, personaRole: null } });
+    expect((await sessionOf(await start(authOf(member), { app: team.urn, agent: label.toUpperCase() }))).agentId).toBe(guide.id);
+    await db.agent.update({ where: { id: guide.id }, data: { name: 'guide', personaRole: label } });
+    expect((await sessionOf(await start(authOf(member), { app: team.urn, agent: label }))).agentId).toBe(guide.id);
   });
 });
 
@@ -343,6 +357,24 @@ describe('#7430: judged again inside the bind\'s own transaction', () => {
     await expect(bind(input())).rejects.toThrow('AGENT_NOT_FOUND');
     expect(await db.session.count()).toBe(0);
     expect(await db.worker.count({ where: { heldByUserId: { not: null } } })).toBe(0);
+  });
+
+  it('waits for a door that is ending the caller\'s standing, and then refuses', async () => {
+    let settled = false;
+    let outcome: Promise<unknown> = Promise.resolve();
+    await db.$transaction(async (tx) => {
+      await lockAuthorityAnchors(tx, [{ kind: 'user', id: member }], 'exclusive');
+      await tx.orgMember.deleteMany({ where: { userId: member } });
+      outcome = resolvers.Mutation.startSession({}, { input: { id: generateId(), appRef: team.id, agentRef: guide.id }, agentBindGate: true } as never,
+        { ...authOf(member), db } as unknown as Context).then(() => 'bound', (e: Error) => e.message).finally(() => { settled = true; });
+      // Until the database shows the bind blocked on this transaction, or the bind is over: never a fixed time.
+      await expect.poll(async () => settled || (await db.$queryRaw<Array<{ n: bigint }>>`
+        SELECT count(*) AS n FROM pg_locks l JOIN pg_database d ON d.oid = l.database
+        WHERE d.datname = current_database() AND l.locktype = 'advisory' AND NOT l.granted`)[0].n > 0n, { timeout: 4000 }).toBe(true);
+      expect(settled).toBe(false);
+    });
+    expect(await outcome).toContain('AGENT_NOT_FOUND');
+    expect(await db.session.count()).toBe(0);
   });
 });
 
