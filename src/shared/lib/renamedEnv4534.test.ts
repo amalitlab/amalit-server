@@ -1,0 +1,81 @@
+/**
+ * #4534 step 2: the server's own environment variables are AMALIT_*; the HADRON_* name is still read, second, with one
+ * notice per name. The reads that decide something are pinned one by one, so a site that skips the helper goes red.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { randomBytes } from 'node:crypto';
+import { readRenamedEnv, resetRenamedEnvNotices } from './renamedEnv.js';
+import { decryptToken, encryptToken } from './tokenCrypto.js';
+import { portFilePath } from './portFile.js';
+import { readLogDetail } from './telemetry/jobLine.js';
+import { readSlowRequestMs } from './telemetry/requestLine.js';
+
+describe('readRenamedEnv (#4534)', () => {
+  let warn: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    resetRenamedEnvNotices();
+    warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    warn.mockRestore();
+  });
+
+  it('reads the new name, and says nothing', () => {
+    expect(readRenamedEnv('PORT_FILE', { AMALIT_PORT_FILE: '/new' })).toBe('/new');
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the old name, with one notice that names both and shows no value', () => {
+    const env = { HADRON_PORT_FILE: '/secret-value' };
+    expect(readRenamedEnv('PORT_FILE', env)).toBe('/secret-value');
+    expect(readRenamedEnv('PORT_FILE', env)).toBe('/secret-value');
+    expect(warn).toHaveBeenCalledTimes(1);
+    const line = String(warn.mock.calls[0]![0]);
+    expect(line).toContain('HADRON_PORT_FILE');
+    expect(line).toContain('AMALIT_PORT_FILE');
+    expect(line).not.toContain('secret-value');
+  });
+
+  it('prefers the new name when both are set, and says so only when they differ', () => {
+    expect(readRenamedEnv('PORT_FILE', { AMALIT_PORT_FILE: '/a', HADRON_PORT_FILE: '/a' })).toBe('/a');
+    expect(warn).not.toHaveBeenCalled();
+    expect(readRenamedEnv('PORT_FILE', { AMALIT_PORT_FILE: '/new', HADRON_PORT_FILE: '/old' })).toBe('/new');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]![0])).not.toMatch(/\/new|\/old/);
+  });
+
+  it('treats an empty or blank new name as unset, so a copied .env.example does not hide the old value', () => {
+    expect(readRenamedEnv('PORT_FILE', { AMALIT_PORT_FILE: '', HADRON_PORT_FILE: '/old' })).toBe('/old');
+    expect(readRenamedEnv('PORT_FILE', { AMALIT_PORT_FILE: '  ', HADRON_PORT_FILE: '/old' })).toBe('/old');
+    expect(readRenamedEnv('PORT_FILE', {})).toBeUndefined();
+  });
+
+  it('decrypts with the new key name what was encrypted under the old one, and the reverse', () => {
+    const key = randomBytes(32).toString('hex');
+    vi.stubEnv('AMALIT_ENCRYPTION_KEY', undefined);
+    vi.stubEnv('HADRON_ENCRYPTION_KEY', key);
+    const old = encryptToken('stored before the rename');
+    vi.stubEnv('HADRON_ENCRYPTION_KEY', undefined);
+    vi.stubEnv('AMALIT_ENCRYPTION_KEY', key);
+    expect(decryptToken(old)).toBe('stored before the rename');
+    const fresh = encryptToken('stored after');
+    vi.stubEnv('AMALIT_ENCRYPTION_KEY', undefined);
+    vi.stubEnv('HADRON_ENCRYPTION_KEY', key);
+    expect(decryptToken(fresh)).toBe('stored after');
+  });
+
+  it('refuses with the new name when neither key is set', () => {
+    vi.stubEnv('AMALIT_ENCRYPTION_KEY', undefined);
+    vi.stubEnv('HADRON_ENCRYPTION_KEY', undefined);
+    expect(() => encryptToken('x')).toThrow('AMALIT_ENCRYPTION_KEY env var is required');
+  });
+
+  it('is what the boot reads use', () => {
+    expect(portFilePath({ AMALIT_PORT_FILE: '/new', HADRON_PORT_FILE: '/old' })).toBe('/new');
+    expect(readLogDetail({ AMALIT_LOG_DETAIL: 'statements' })).toBe('statements');
+    expect(readLogDetail({ HADRON_LOG_DETAIL: 'statements' })).toBe('statements');
+    expect(readSlowRequestMs({ AMALIT_SLOW_REQUEST_MS: '150' })).toBe(150);
+    expect(readSlowRequestMs({ HADRON_SLOW_REQUEST_MS: '150' })).toBe(150);
+  });
+});
