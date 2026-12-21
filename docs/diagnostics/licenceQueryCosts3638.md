@@ -7,7 +7,7 @@ Product baseline `cd0da474f51b8742754ed6456db9987b86c7fc77`; diagnostic revision
 The 216-measurement campaign is skipped by default, including in serial mode. Only `HADRON_3638_RUN=1` opts in; the lightweight observer and fixture-guard unit tests remain in the normal suite. Use a NEW artifact path (an existing path is refused to prevent stale-success evidence):
 
 ```sh
-HADRON_3638_RUN=1 HADRON_3638_ARTIFACT=/private/scratch/new-licence-count.json HADRON_TEST_MAX_WORKERS=2 NODE_OPTIONS=--max-old-space-size=4096 node_modules/.bin/vitest run src/test/diagnostics/queryCount3638.test.ts src/api/graphql/schema/resolvers.licenceQueryCosts3638.test.ts
+HADRON_3638_RUN=1 HADRON_3638_ARTIFACT=/private/scratch/new-licence-count.json HADRON_TEST_MAX_WORKERS=2 NODE_OPTIONS=--max-old-space-size=4096 node_modules/.bin/vitest run src/shared/test/diagnostics/queryCount3638.test.ts src/modules/platform/api/graphql/schema/resolvers.licenceQueryCosts3638.test.ts
 ```
 
 The parallel harness creates its schema-specific run-owned worker clone. Before cleanup/seeding the diagnostic requires parallel mode, the scope/PID/pool-derived worker DB name, exact configured URL pathname, and current_database() equality on BOTH fixture and measured clients. No shared dev/production/serial/base DB may be used. The dedicated measured client disconnects in afterAll; clone cleanup belongs to the test harness.
@@ -23,6 +23,8 @@ The direct text/license helpers report only THEIR extra qualification, not overa
 Fixed roster: 6 states × 2 Agent counts × 9 paths × 2 repeats = 216 observations plus 1 observer control. Each Agent-count test requires 108 selected rows; artifact complete=true requires 217. A filtered single-count run writes complete=false. Artifact creation follows both client ownership checks. Output starts incomplete, progress is retained if the campaign fails, and a refused existing path is never overwritten by teardown. Barrier waits have an explicit 10-second bound; each opted-in Agent-count case has a 60-second bound. Numeric values below are observations only; tests assert semantics/instrumentation, NOT these counts as budgets. The committed JSON preserves the initial campaign evidence and its original harness provenance; it is not imported as an assertion baseline. New runs record their own pre-campaign revision, dirty status, support-file hash scope and runtime versions. Missing git refs are labeled as a provenance limit rather than discarding measurements. Render a complete new artifact with `node scripts/diagnostics/render-licence-counts3638.mjs ARTIFACT.json`; the renderer validates the complete matrix before emitting the table. Source-before/after regression cost and caller traffic weights are not measured.
 
 ## Measured SQL counts
+
+#7527: the `userless` chat paths now serve a licensed install (#3653); the counts below are the baseline campaign's, which the tests do not assert.
 
 | State | Path | 1 Agent(s) first/same-context-repeat | 3 Agent(s) first/same-context-repeat |
 |---|---|---:|---:|
@@ -85,20 +87,20 @@ The same-context repeat counts match the first observations in this campaign; th
 
 ## Source-current inventory and scope gaps
 
-All entries refer to product baseline cd0da474; line numbers are navigation, not SQL-count estimates.
+Paths are the current ones; the inventory was taken at product baseline cd0da474 (before the module split).
 
 | Location | Role / measured path |
 |---|---|
-| src/lib/auth/personalOrgAgentInstall.ts:21,37,49 | licence/text helper and nested call; directly measured |
-| src/mcp/access-control.ts:162,663 | buildAppMemoryMap and installedSystemMemoryFolds; reached through getAppMemoryCandidates / participantSystemMemoryFolds |
-| src/lib/auth/installMemory.ts:122,168 | point audience and readable list; list measured, point audience inventory only |
-| src/lib/appAgent.ts:61,156 | active install licence loops; isAgentInstalledAndLicensed and chat carrier measured |
-| src/api/graphql/schema/agentChatAccess.ts:53 | carrier admission, directly measured |
-| src/api/graphql/schema/resolvers.mutation.chat.ts:154,246,618,1197 | serve helper directly measured; startChat known-install branch and public start/send transactions NOT executed |
-| src/api/graphql/schema/resolvers.worker.ts:2595 | recorded/live worker text inventory only |
-| src/lib/auth/sessionScopedMemoryIds.ts:103 | session scope inventory only |
-| src/lib/bootPrompt/serve.ts:101 | shared serve licence through preview/chat |
-| src/lib/workerCasting.ts:89 | cast/preview plan inventory only |
+| src/modules/platform/lib/auth/personalOrgAgentInstall.ts | licence/text helper and nested call; directly measured |
+| src/modules/core/mcp/access-control.ts | buildAppMemoryMap and installedSystemMemoryFolds; reached through getAppMemoryCandidates / participantSystemMemoryFolds |
+| src/modules/platform/lib/auth/installMemory.ts | point audience and readable list; list measured, point audience inventory only |
+| src/modules/platform/lib/appAgent.ts | active install licence loops; isAgentInstalledAndLicensed and chat carrier measured |
+| src/modules/platform/api/graphql/schema/agentChatAccess.ts | carrier admission, directly measured |
+| src/modules/platform/api/graphql/schema/resolvers.mutation.chat.ts | serve helper directly measured; startChat known-install branch and public start/send transactions NOT executed |
+| src/modules/platform/api/graphql/schema/resolvers.worker.ts | recorded/live worker text inventory only |
+| src/modules/platform/lib/auth/sessionScopedMemoryIds.ts | session scope inventory only |
+| src/modules/platform/lib/bootPrompt/serve.ts | shared serve licence through preview/chat |
+| src/modules/platform/lib/workerCasting.ts | cast/preview plan inventory only |
 
 Not a complete cost census: no end-to-end MCP/HTTP, full chat lifecycle, worker/session/cast paths, transaction contention, item/derived/shared-target installations, many Apps, opposing async contexts or production cardinalities. Existing #3459 measures a DIFFERENT roster and cannot be subtracted from these counts as an optimization baseline. This campaign establishes an initial reproducible workload; any batching/memoization/tuning suggestion needs a separate issue/law/gate. No numeric ceilings approved here.
 

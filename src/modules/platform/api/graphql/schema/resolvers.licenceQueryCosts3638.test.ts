@@ -163,6 +163,9 @@ describe.skipIf(process.env.HADRON_3638_RUN !== '1')('opt-in licence query diagn
             const licence = state !== 'owner-revoked';
             const text = licence && state !== 'outsider' && state !== 'userless';
             const admitted = state === 'org-app' || state === 'public' || text;
+            // Serving judges a caller with no person on the App owner's licence alone (#3653, cor:agt:040:10, ruling 0235),
+            // so the chat paths admit the userless App key; the memory-read paths keep the text gate.
+            const served = admitted || (state === 'userless' && licence);
             const shape = `${state}/${count}-agents`;
             const paths: Array<[
                 string,
@@ -174,7 +177,7 @@ describe.skipIf(process.env.HADRON_3638_RUN !== '1')('opt-in licence query diagn
                 ['app-memory-candidates', async () => { const map = await getAppMemoryCandidates(logged, app.id, { allAgents: true, callerUserId: userId }); const n = agents.filter(a => map.has(a.systemMemoryId!)).length; expect(n).toBe(admitted ? count : 0); return `${n}/${count} definitions`; }],
                 ['readable-install-memories', async () => { const ids = await readableInstallMemoryIds(logged, ctx); expect(ids.length).toBe(userId && admitted ? count : 0); return `${ids.length} installs`; }],
                 ['participant-system-folds', async () => { const folds = await participantSystemMemoryFolds(logged, ctx); const ids = new Set(folds.flatMap(f => [...f.map.keys()])); const n = agents.filter(a => ids.has(a.systemMemoryId!)).length; expect(n).toBe(userId && admitted ? count : 0); return `${n}/${count} definitions`; }],
-                ['chat-carrier-apps', async () => { const apps = await chatCarrierApps(ctx, agents[0].id); expect(apps.length).toBe(admitted ? 1 : 0); return `${apps.length} apps`; }],
+                ['chat-carrier-apps', async () => { const apps = await chatCarrierApps(ctx, agents[0].id); expect(apps.length).toBe(served ? 1 : 0); return `${apps.length} apps`; }],
                 ['serve-chat-prompt', async () => {
                         let result: Awaited<ReturnType<typeof serveChatPrompt>> | undefined;
                         let refusal: unknown;
@@ -184,7 +187,7 @@ describe.skipIf(process.env.HADRON_3638_RUN !== '1')('opt-in licence query diagn
                         catch (error) {
                             refusal = error;
                         }
-                        if (admitted) {
+                        if (served) {
                             if (refusal)
                                 throw refusal;
                             expect(result?.text).toBe('Synthetic measured prompt.');
