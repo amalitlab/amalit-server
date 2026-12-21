@@ -15,6 +15,8 @@ import { createServer } from '../server.js';
 
 const MIGRATION = readFileSync(new URL('../../../prisma/migrations/20261221090000_installed_modules/migration.sql', import.meta.url), 'utf8');
 const names: string[] = [...INSTALLED_MODULE_NAMES].sort();
+/** The modules of 2026-12-21, which the migration records. Like the migration, this list never changes. */
+const MIGRATED = ['analytics', 'auth', 'billing', 'chatbot', 'core', 'fed', 'gh', 'platform', 'proj', 'specs', 'team'];
 const recorded = async () => (await db.installedModule.findMany({ orderBy: { name: 'asc' } })).map((r) => r.name);
 
 beforeEach(async () => { await cleanDb(db); });
@@ -117,14 +119,18 @@ describe('#6899 the migration', () => {
     expect(await migrated()).toEqual([]);
   });
 
-  // A module added after this migration is not in it (the start check records it): this test then compares with the names of 2026-12-21.
-  it('records every module on a database that has a user, by the names in modules.ts', async () => {
+  // A module added later is not in the migration: the start check records it.
+  it('records the modules of its day on a database that has a user', async () => {
     await db.user.create({ data: { id: generateId(), githubId: 689900, githubUsername: 'installed-modules' } });
-    expect(await migrated()).toEqual(names);
+    expect(await migrated()).toEqual(MIGRATED);
+  });
+
+  it('records no name this build lacks: removing or renaming a module makes every existing database refuse the server', () => {
+    expect(MIGRATED.filter((name) => !names.includes(name))).toEqual([]);
   });
 
   it('counts a deleted user too: the database was in use', async () => {
     await db.user.create({ data: { id: generateId(), githubId: 689901, githubUsername: 'installed-modules-deleted', deletedAt: new Date() } });
-    expect(await migrated()).toEqual(names);
+    expect(await migrated()).toEqual(MIGRATED);
   });
 });

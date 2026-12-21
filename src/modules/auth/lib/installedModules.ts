@@ -24,6 +24,8 @@ export class MissingInstalledModulesError extends Error {
  * write, when the record names a module that is not in `names`. Call it before any route or job exists.
  *
  * Servers that start together may both find a module missing from the record: the second insert skips the row the first one wrote.
+ * The read and the write are two statements: on an empty database, a server with fewer modules that starts in the same
+ * moment as a full one can pass once, and is refused at its next start. A database in use has its rows from the migration.
  */
 export async function recordInstalledModules(db: Pick<PrismaClient, 'installedModule'>, names: readonly string[]): Promise<void> {
   const recorded = new Set((await db.installedModule.findMany({ select: { name: true } })).map((row) => row.name));
