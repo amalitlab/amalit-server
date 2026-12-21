@@ -1,7 +1,8 @@
 /**
- * hadron-internal#153 — the body-end pass answers its forward lookups from {@link Lookups}: what the pass writes is unchanged, and what its
- * lookups read grows with the body. The first is a comparison with the pass as it was before (`bodyEndReference.ts`, test support only); the
- * second counts the characters read, not the time taken.
+ * hadron-internal#153 — the body-end pass answers its forward lookups from {@link Lookups}: what the pass writes is unchanged, and what it
+ * reads grows with the body. The first is a comparison with the pass as it was before (`bodyEndReference.ts`, test support only). The second
+ * counts characters, not time, in two ways: what the lookups say they read, up to 2 MB, and what every string search and regular expression
+ * of the pass reads, whoever calls it, over more shapes and up to 64 KB.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -15,59 +16,162 @@ import { charsReadForTests, resetCharsReadForTests } from './lookups.js';
 import * as pass from './unterminatedHtml.js';
 
 const quiet = (): void => undefined;
-const read = (body: string): number => {
+const lookupReads = (body: string): number => {
   resetCharsReadForTests();
   pass.neutraliseBodyEnd(body, quiet);
   return charsReadForTests();
 };
+/**
+ * What the built-in string searches and regular expressions read while `run` runs. A search counts from where it starts to the end of what it
+ * finds, or to the end of the text. An anchored or sticky pattern that does not match counts as one: how far it got cannot be seen from here.
+ */
+function nativeReads(run: () => unknown): number {
+  let chars = 0;
+  const strings = String.prototype as unknown as Record<string, unknown>;
+  const { indexOf, lastIndexOf, includes, trim, trimEnd, split } = String.prototype;
+  const { exec } = RegExp.prototype;
+  const whole = (native: (...args: never[]) => unknown) => function (this: string, ...args: never[]): unknown { chars += this.length; return native.apply(this, args); };
+  const forward = (text: string, needle: string, from: number): number => {
+    const at = indexOf.call(text, needle, from);
+    chars += (at === -1 ? text.length : at) - Math.min(from, text.length) + 1;
+    return at;
+  };
+  try {
+    strings.indexOf = function (this: string, needle: string, from = 0): number { return forward(this, needle, from); };
+    strings.includes = function (this: string, needle: string, from = 0): boolean { return forward(this, needle, from) !== -1; };
+    strings.lastIndexOf = function (this: string, needle: string, from = Infinity): number {
+      const at = lastIndexOf.call(this, needle, from);
+      chars += Math.max(0, Math.min(from, this.length)) - Math.max(at, 0) + 1;
+      return at;
+    };
+    strings.trim = whole(trim);
+    strings.trimEnd = whole(trimEnd);
+    strings.split = whole(split as (...args: never[]) => unknown);
+    RegExp.prototype.exec = function (this: RegExp, text: string): RegExpExecArray | null {
+      const from = this.global || this.sticky ? this.lastIndex : 0;
+      const found = exec.call(this, text);
+      if (found !== null) chars += found.index + found[0].length - from + 1;
+      else chars += this.sticky || (this.source.startsWith('^') && !this.multiline) ? 1 : text.length - from + 1;
+      return found;
+    };
+    run();
+  } finally {
+    Object.assign(strings, { indexOf, lastIndexOf, includes, trim, trimEnd, split });
+    RegExp.prototype.exec = exec;
+  }
+  return chars;
+}
 /** `unit` repeated up to `size` characters, between a head and a tail. */
 const filled = (unit: string, size: number, head = '', tail = ''): string => head + unit.repeat(Math.floor(size / unit.length)) + tail;
 
-describe('what the lookups read grows with the body', () => {
-  // Linear is 4 for the first three steps and 3.9 for the last; the margin is for the head and the tail. The small sizes come first, so a
-  // count that grows faster fails there and the large ones are not tried.
-  const SIZES = [8_000, 32_000, 128_000, 512_000, 2_000_000];
-  it.each(SHAPES())('%s', (_label, unit, head, tail) => {
-    const first = read(filled(unit, SIZES[0]!, head, tail));
+/** [label, the repeated unit, head, tail]. The first is the shape the issue names; each other one makes another lookup of the walk repeat. */
+type Shape = [label: string, unit: string, head: string, tail: string];
+const LOOKUP_SHAPES: Shape[] = [
+  ['quoted pre lines', '> <pre>\n', '', ''],
+  ['quoted pre lines, CRLF', '> <pre>\r\n', '', ''],
+  ['pre lines closed at the end', '> <pre>\n', '', '> </pre>\n'],
+  ['script lines whose literal end tag is at the end', '> <script></script >\n', '', '> </script>\n'],
+  ['tags that end at one bracket', '<a ', '', '>'],
+  ['tags that share one value', '<a/=', '', '>'],
+  ['bare declarations before one bracket', '<!\n', '', '\n<!x>'],
+  ['bare declarations before one hidden start', '<!\n', '', '\n<!x<script>'],
+  ['bare declarations inside a pre block', '<! ', '<pre>\n', '\n\n<!x></pre>'],
+  ['declarations on one line', '<!a ><b>', '', ''],
+  ['block names with a slash', '<div/e<b\n', '', '>'],
+];
+/** Shapes whose work is not all in the lookups: hidden starts and their tails, code spans, fences, list items, definitions. */
+const MORE_SHAPES: Shape[] = [
+  ['a hidden start two lines down', '<!\n\n<textarea\nx>\n', '', ''],
+  ['a hidden start with a tail in its paragraph', '<!\n\n<textarea x>a</textarea>\n\n', '', ''],
+  ['a hidden start inside its line', 'a <!x y\n<title x> b\n\n', '', ''],
+  ['a hidden start over two lines, balanced tail', '<!\n<title\nx> b <b>c</b>\n', '', ''],
+  ['a hidden start behind an escaped one', '<!\n\n<textarea>\n', '<!&lt;style>\n', ''],
+  ['backticks before one hidden start', '<! ` ', '<!&lt;style>\n', '<title x>'],
+  ['bogus end tags that hide a start', '</ \n<title a>\n', '', ''],
+  ['bogus comments on one line', 'a <!<b x ', '', ''],
+  ['bare brackets before one start', '<![ ', '', '<title x>'],
+  ['a type 1 end tag that ends a bogus comment', '<!\n\n</textarea>\n~~~x\n', '', ''],
+  ['CDATA sections', '<![CDATA[ x ]]> ', '', ''],
+  ['processing instructions', '<?x ?> ', '', ''],
+  ['processing instructions that close at once', '<?>\n', '', ''],
+  ['comments', '<!-- x --> ', '', ''],
+  ['backtick runs with no closer', '` `` ``` ```` ', '', ''],
+  ['backtick runs, one closer', '``a` ', '', '```'],
+  ['code spans over a bare CR', '`a\r` <b>', '', ''],
+  ['backtick fences', '```\na\n```\n<b>\n', '', ''],
+  ['tilde fences', '~~~\na\n~~~\n<b>\n', '', ''],
+  ['fences that open in list items', '- ~~~x\n', '', ''],
+  ['fences in list items under a type 1 end tag', '- ~~~x\n  ~~~\n', '</pre>\n', ''],
+  ['fences under type 1 end tags', '</pre>\n~~~\nx\n', '', ''],
+  ['fences behind declarations', '<!x y>~~~\n~~~\n', '', ''],
+  ['fences in quotes', '> ```\n> a\n', '', ''],
+  ['tags in list items', '- <pre>\n  x\n', '', ''],
+  ['tags on one line inside many quotes', '<b> ', '> '.repeat(500), ''],
+  ['tags on one line inside many list items', '<b> ', '- '.repeat(500), ''],
+  ['declarations under a definition', '[a]: /u\n<!x>\n', '', ''],
+  ['declarations on one line under many definitions', '[a]: /u\n', '', '<!x>'.repeat(300)],
+  ['declarations under a lone equals sign', 'a\n=\n<!x y>\n', '', ''],
+  ['block names that hide a start', '<div/x="<xmp>">\n', '', ''],
+  // Each hidden start is read on by a raw reader of its own, from inside what the one before took for one token.
+  ['hidden starts, a comment that never ends', 'a <!<script></script>`<!--`\n', '', ''],
+  ['hidden starts, a comment that ends far off', 'a <!<script></script>`<!--`\n', '', '-->'],
+  ['hidden starts, a comment that ends before a long text', 'a <!<script></script>`<!--`\n', '', `-->${'x '.repeat(2000)}`],
+  ['hidden starts, a raw element that never ends', 'a <!<script></script>`<style>`\n', '', ''],
+  ['hidden starts, a raw element that ends far off', 'a <!<script></script>`<style>`\n', '', '</style>'],
+  ['hidden starts, a quoted value that never ends', "a <!<script></script>`<b x='`\n", '', ''],
+  ['hidden starts, a tag that runs through every line', 'a <!<script></script>`<b x="" y="`\n', '', ''],
+  ['bogus end tags, a comment that never ends', 'a </<script></script>`<!--`\n', '', ''],
+  // Several openers end at one `>`, and what is asked about it reads far.
+  ['openers of one start, a long plain tail', '<! ', '<!&lt;style>\n', `\n<title\nx>\n<b>${'x '.repeat(2000)}</b>`],
+  ['openers of one start, long blanks before it', '<! ', '<!&lt;style>\n', `\n${' '.repeat(4000)}<title x>\n<b>`],
+  ['openers above one comment line', 'a <! ', '', '\n<!-->'],
+  ['a bare declaration above many fences', '\n~~~\n', '<!\n', '<textarea>'],
+];
+
+/** The work grows with the body: no faster (a tenth is left for the head and the tail), and not so much slower that part of the body went unread. */
+function expectGrowth(work: number, first: number, times: number): void {
+  expect(work / first).toBeLessThan(times * 1.1);
+  expect(work / first).toBeGreaterThan(times * 0.5);
+}
+
+describe('what the pass reads grows with the body', () => {
+  // Each size is compared with the first. The small ones come first, so a count that grows faster fails there and the large ones are not tried.
+  const LOOKUP_SIZES = [8_000, 32_000, 128_000, 512_000, 2_000_000];
+  it.each(LOOKUP_SHAPES)('the lookups: %s', (_label, unit, head, tail) => {
+    const first = lookupReads(filled(unit, LOOKUP_SIZES[0]!, head, tail));
     expect(first).toBeGreaterThan(0);
-    for (const size of SIZES.slice(1)) expect(read(filled(unit, size, head, tail)) / first).toBeLessThan((size / SIZES[0]!) * 1.1);
+    for (const size of LOOKUP_SIZES.slice(1)) expectGrowth(lookupReads(filled(unit, size, head, tail)), first, size / LOOKUP_SIZES[0]!);
+  }, 60_000);
+
+  const NATIVE_SIZES = [4_000, 16_000, 64_000];
+  it.each([...LOOKUP_SHAPES, ...MORE_SHAPES])('every search and pattern: %s', (_label, unit, head, tail) => {
+    const work = NATIVE_SIZES.map((size) => { const body = filled(unit, size, head, tail); return nativeReads(() => pass.neutraliseBodyEnd(body, quiet)); });
+    NATIVE_SIZES.forEach((size, k) => { expectGrowth(work[k]!, work[0]!, size / NATIVE_SIZES[0]!); });
+  }, 60_000);
+
+  it('the count sees a search that is repeated', () => {
+    const work = [2_000, 8_000].map((size) => nativeReads(() => reference.neutraliseBodyEnd(filled('> <pre>\n', size), quiet)));
+    expect(work[1]! / work[0]!).toBeGreaterThan(8);
   }, 60_000);
 
   it('quotes that deepen line by line', () => {
     // Every line is inside the quotes of all lines above it. Twice the lines are four times the characters.
     const deepening = (lines: number): string => Array.from({ length: lines }, (_, k) => `${'> '.repeat(k + 1)}<script></script>\n`).join('');
-    const [small, large] = [deepening(100), deepening(400)];
-    expect(read(large) / read(small)).toBeLessThan((large.length / small.length) * 1.1);
-  });
+    const [small, large] = [deepening(100), deepening(800)];
+    expectGrowth(lookupReads(large), lookupReads(small), large.length / small.length);
+  }, 60_000);
 
-  it('a long run that closes no fence', () => {
+  it.each(['~', '`'])('a long run of %s that closes no fence', (ch) => {
     // A pattern's steps cannot be counted, so this one is on the clock: a pattern that gives the run back takes over ten seconds here.
-    const line = `${'~'.repeat(100_000)}x`;
+    const line = `${ch.repeat(100_000)}x`;
     const start = performance.now();
-    expect(stepFence(line, { ch: '~', len: 3 }, 'marked')).toEqual({ open: { ch: '~', len: 3 }, fenceLine: false });
+    expect(stepFence(line, { ch, len: 3 }, 'marked')).toEqual({ open: { ch, len: 3 }, fenceLine: false });
     expect(performance.now() - start).toBeLessThan(2_000);
   }, 60_000);
 });
 
-/** [label, the repeated unit, head, tail]. The first is the shape the issue names; each other one makes another lookup of the walk repeat. */
-function SHAPES(): Array<[string, string, string, string]> {
-  return [
-    ['quoted pre lines', '> <pre>\n', '', ''],
-    ['quoted pre lines, CRLF', '> <pre>\r\n', '', ''],
-    ['pre lines closed at the end', '> <pre>\n', '', '> </pre>\n'],
-    ['script lines whose literal end tag is at the end', '> <script></script >\n', '', '> </script>\n'],
-    ['tags that end at one bracket', '<a ', '', '>'],
-    ['tags that share one value', '<a/=', '', '>'],
-    ['bare declarations before one bracket', '<!\n', '', '\n<!x>'],
-    ['bare declarations before one hidden start', '<!\n', '', '\n<!x<script>'],
-    ['bare declarations inside a pre block', '<! ', '<pre>\n', '\n\n<!x></pre>'],
-    ['declarations on one line', '<!a ><b>', '', ''],
-    ['block names with a slash', '<div/e<b\n', '', '>'],
-  ];
-}
-
 describe('the output is the one the pass gave before', () => {
-  const same = (body: string): void => {
+  const expectSame = (body: string): void => {
     const [before, after] = [reference, pass].map((m) => {
       let noCloser = 0;
       const escaped = m.escapeUnterminatedHtml(body);
@@ -77,17 +181,25 @@ describe('the output is the one the pass gave before', () => {
     if (JSON.stringify(after) !== JSON.stringify(before)) expect({ body, ...after }).toEqual({ body, ...before });
   };
 
+  it.each([...LOOKUP_SHAPES, ...MORE_SHAPES])('for a long body: %s', (_label, unit, head, tail) => {
+    for (const size of [8_000, 32_000]) expectSame(filled(unit, size, head, tail));
+  }, 60_000);
+  it('escapes what stands at the end of a body of 1 MB', () => {
+    const long = filled('> <pre>\n', 1_000_000);
+    expect(pass.escapeUnterminatedHtml(`${long}\nx <a`)).toBe(`${long}\nx &lt;a`);
+  }, 60_000);
+
   const bodies = pinnedBodies();
   it('for every body the tests beside this one hold', () => {
     expect(bodies.length).toBeGreaterThan(2000);
-    bodies.forEach(same);
+    bodies.forEach(expectSame);
   }, 60_000);
 
-  it.each(['<a x=1\fy="a>b', '<a x=1\fy="a>b">', 'a <b x=1\fy=">" '])('for a value that ends at a form feed: %j', (body) => { same(body); });
+  it.each(['<a x=1\fy="a>b', '<a x=1\fy="a>b">', 'a <b x=1\fy=">" '])('for a value that ends at a form feed: %j', (body) => { expectSame(body); });
 
   it.each([1, 2, 3, 4])('for a generated corpus, seed %i', (seed) => {
     const next = corpus(seed, bodies);
-    for (let n = 0; n < 6000; n += 1) same(next());
+    for (let n = 0; n < 6000; n += 1) expectSame(next());
   }, 60_000);
 });
 
@@ -98,8 +210,10 @@ describe('Node.specLint keeps its own bound', () => {
     const longest = filled('> <pre>\n', BODY_END_MAX_CHARS);
     expect(longest).toHaveLength(BODY_END_MAX_CHARS);
     expect(lint(longest)).toEqual([]);
+    // It reads the body and does not only pass it: the same length with an open tag at its end is a finding.
+    expect(lint(`${longest.slice(0, -6)}\n\nx <a`)).toEqual(['BODY_END_UNTERMINATED']);
     expect(lint(`${longest}> x`)).toEqual(['BODY_END_NOT_CHECKED']);
-  });
+  }, 60_000);
 });
 
 /** The string literals of the body-end tests in this folder that hold markup. */

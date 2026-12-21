@@ -54,7 +54,10 @@
  * Cost: two reader walks from the start per attempt, with at most {@link MAX_RESTARTS} escapes before the fallback escapes every `<`.
  * Hidden-context prefix and last-`<` indexes are built once per walk. A walk asks {@link Lookups} for what comes next (a closer, a tag's end, a
  * blank line), which keeps each answer for the span it holds in; what depends on a bogus comment's hidden start alone is kept per start
- * ({@link HiddenStart}). A new search over the text belongs there too, not in the walk (hadron-internal#153).
+ * ({@link HiddenStart}). A new search over the text belongs there too, not in the walk (hadron-internal#153). Some searches still run outside it:
+ * for `-->`, `]]>`, `?>` and `<!>`, and for a line's start. No body is
+ * known on which they add up to more than the body's length times a constant: `bodyEndLookups153.test.ts` counts what every search reads over
+ * many shapes. That is a measurement, not a proof.
  */
 import { stepFence, type OpenFence } from './fences.js';
 import { Lookups } from './lookups.js';
@@ -66,7 +69,7 @@ const MAX_RESTARTS = 32;
 let scansRun = 0;
 /** #5332 — a raw-text element's (or `plaintext`) start: it takes the rest of the page as text once a reader emits it. */
 const RAW_TEXT_START = /<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext)(?=[\s/>]|$)/i;
-/** {@link RAW_TEXT_START} for a search from a position. */
+/** {@link RAW_TEXT_START}, global: one instance for every search from a position. {@link Lookups.match} sets its `lastIndex` before each and clears it after. */
 const RAW_TEXT_START_FROM = new RegExp(RAW_TEXT_START.source, 'gi');
 /** #6412: this whitelist intentionally excludes quotes, apostrophes and parentheses in text; other tails keep the prior result. */
 const BARE_RAW_PLAIN_TAIL = /^\r?\n(?:(?:<div(?: class="[A-Za-z0-9 _-]+")?>[\p{L}\p{M}\p{N} .,!?:;\t-]*<\/div>|<p>[\p{L}\p{M}\p{N} .,!?:;\t-]*<\/p>)(?:\r?\n|$))+(?:\r?\n\p{L}[\p{L}\p{M}\p{N} .,!?:;\t-]*(?:\r?\n)?)?$/u;
@@ -110,7 +113,7 @@ function lineIsIndented(line: string): boolean {
 /** #5966 — the opener's line, up to the hidden start, holds an indented line (see {@link lineIsIndented}). Earlier lines are no context: an indented code block ends at the first line that is not indented, and in a paragraph four blanks indent nothing. */
 const hasIndentedLine = (prefix: string): boolean => prefix.split('\n').some(lineIsIndented);
 /** #5966 — a start or end tag of a raw-text element, `plaintext`, `template` or `pre`: what a multiline hidden start's tail may not hold (its reading differs between readers, so an escape before it can over-escape). */
-const RAW_LIKE_TAG = /<\/?(?:script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext|template|pre)(?=[\s/>]|$)/i;
+const RAW_LIKE_TAG = /<\/?(?:script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext|template|pre)(?=[\s/>]|$)/gi;
 /** A deliberately narrow suffix that cannot leave HTML raw text or markup containers open after an escape. */
 function balancedPlainInlineTail(text: string, from: number): boolean {
   const tags: string[] = [];
@@ -331,18 +334,17 @@ function bogusHiddenTag(text: string, at: number, close: number, look: Lookups, 
     if (ctx().plainPrefixEnd < at && !(blankBareRaw && ctx().crlfPlainPrefixEnd >= at)) return -1;
     // The older rule accepts no later `<`, or a balanced plain inline tail. The newer rule admits other markup only with extra
     // restrictions on the intervening prefix, indentation and raw-like tags; it does not relax the earlier rule's cases.
-    const matchesPreviousTailRule = ctx().lastLt <= close || balancedPlainInlineTail(text, close + 1);
-    if (!matchesPreviousTailRule && (/[^A-Za-z0-9 .,!?:;\t\n/]/.test(blankBareRaw ? before.replace(/\r\n/g, '\n') : before) || hasIndentedLine(text.slice(text.lastIndexOf('\n', at - 1) + 1, start.at)) || RAW_LIKE_TAG.test(text.slice(close + 1)))) return -1;
+    const matchesPreviousTailRule = ctx().lastLt <= close || (start.balancedTail ??= balancedPlainInlineTail(text, close + 1));
+    if (!matchesPreviousTailRule && (/[^A-Za-z0-9 .,!?:;\t\n/]/.test(blankBareRaw ? before.replace(/\r\n/g, '\n') : before) || hasIndentedLine(text.slice(text.lastIndexOf('\n', at - 1) + 1, start.at)) || look.match('raw-like', RAW_LIKE_TAG, close + 1).at !== -1)) return -1;
   }
   // At the head of a line the tag may start an HTML block in one reader and continue a paragraph in another (markdown-it's lazy lines), so
   // escaping it can move what follows into another block: only when nothing after it holds a tag. A block starts there only for a type 1 or 6
   // name, or a tag alone on its line (type 7); any other tag with more on its line is inline in every reader (#5388 QA).
-  let blanksFrom = before.length;
-  while (blanksFrom > 0 && (before[blanksFrom - 1] === ' ' || before[blanksFrom - 1] === '\t')) blanksFrom -= 1;
-  const lineHead = blanksFrom > 0 && (before[blanksFrom - 1] === '\n' || before[blanksFrom - 1] === '\r');
+  start.blanksFrom ??= blanksBefore(text, start.at);
+  const lineHead = start.blanksFrom > from && (text[start.blanksFrom - 1] === '\n' || text[start.blanksFrom - 1] === '\r');
   const blockish = TYPE1_NAMES.has(rawName) || BLOCK6_NAMES.has(rawName) || /^[ \t]*(?:[\r\n]|$)/.test(text.slice(close + 1, close + 1 + 256));
   if (lineHead && blockish && ctx().lastLt > close && !blankBareRaw) return -1;
-  if (inHtmlBlock(text, ctx(), start.at)) return -1;
+  if (start.inBlock ??= inHtmlBlock(text, ctx(), start.at)) return -1;
   if (rawName !== 'plaintext') {
     if (emittedEndTag(text, ctx(), at, close + 1, rawName) !== -1) return -1;
   }
@@ -374,7 +376,8 @@ function opensLine(text: string, at: number): boolean {
 
 /**
  * The raw-text start that a bogus comment (or a `<div/`) ending at one `>` hides, with what depends on the start alone. Several openers can end at
- * that `>`, so the last one found is kept in the context ({@link HiddenContext.start}).
+ * that `>`, so the last one found is kept in the context ({@link HiddenContext.start}). One is enough: the walk moves forward, so openers that share a
+ * `>` come one after another; with another `>` the start is only found again.
  */
 interface HiddenStart {
   /** The first raw-text start after the opener, for which this was found: the key, with `close` and `bareBang`. */
@@ -397,6 +400,19 @@ interface HiddenStart {
   paragraph?: { readFrom: number; reaches: boolean };
   /** The next backtick run that a run of its length after `close` could pair with: from where it was looked for, and where it starts (the start's own offset for none). */
   pairedRun?: { from: number; at: number };
+  /** Whether what follows `close` is a {@link balancedPlainInlineTail}. */
+  balancedTail?: boolean;
+  /** Where the spaces and tabs right before it start. */
+  blanksFrom?: number;
+  /** Whether it stands {@link inHtmlBlock}. */
+  inBlock?: boolean;
+}
+
+/** Where the spaces and tabs that end right before `at` start. */
+function blanksBefore(text: string, at: number): number {
+  let k = at;
+  while (k > 0 && (text[k - 1] === ' ' || text[k - 1] === '\t')) k -= 1;
+  return k;
 }
 
 function hiddenStartOf(text: string, first: number, close: number, bareBang: boolean, ctx: HiddenContext): HiddenStart {
@@ -557,10 +573,10 @@ function emittedEndTag(text: string, ctx: HiddenContext, at: number, from: numbe
   // `>`, which stops where it meets a token an earlier walk read from data (both read alike from there), so every offset is walked once.
   const end = index.at[stop];
   const walks = (ctx.raw ??= { owner: new Map(), walks: [] });
-  if (walks.walks.length === 0) rawReader(text, 0, walks);
-  let w = walks.owner.get(at) === 0 ? walks.walks[0] : rawReader(text, from, walks);
-  while (w.joinAt !== -1 && end >= w.joinAt) w = walks.walks[w.joinWalk];
-  return w.data.has(end) || w.ends.has(ctx.look.index('>', end, 'end-tag') + 1) ? end : -1;
+  if (walks.walks.length === 0) rawReader(ctx.look, 0, walks);
+  let w = walks.owner.get(at) === 0 ? walks.walks[0] : rawReader(ctx.look, from, walks);
+  while (w.joinAt !== -1 && end >= w.joinAt) { w = walks.walks[w.joinWalk]; ctx.look.walked(1); }
+  return w.data.has(end) || w.ends.has(ctx.look.next('>', ANY_GT, end).end) ? end : -1;
 }
 
 /**
@@ -575,23 +591,16 @@ interface RawWalks { owner: Map<number, number>; walks: RawReading[] }
  * in data, and just past each token. Comments end at `-->` or `--!>`; `<!`, `<?` and `</`
  * before a non-letter are bogus comments to the next `>`; a tag ends at the first `>` outside a quoted value; `<` before anything else is text.
  */
-/** A comment from its `<!--` to the first `-->` or `--!>` (sticky: its one user sets `lastIndex` first). */
-const RAW_COMMENT = /<!--[\s\S]*?--!?>/y;
-function rawReader(text: string, from: number, walks: RawWalks): RawReading {
+function rawReader(look: Lookups, from: number, walks: RawWalks): RawReading {
+  // A walk starts behind each hidden start, so a later one goes back over text an earlier one has passed, and it may share no token with it (it
+  // starts inside a comment the earlier one read, say). Every search here is therefore one of Lookups.next, which answers in any order.
+  const { text } = look;
   const data = new Set<number>();
   const ends = new Set<number>();
   const self = walks.walks.length;
   const reading: RawReading = { data, ends, joinAt: -1, joinWalk: -1 };
   walks.walks.push(reading);
-  const tagEnd = (k: number): number => {
-    for (let j = k; j < text.length; j += 1) {
-      const c = text[j];
-      if (c === '>') return j;
-      if ((c === '"' || c === "'") && /=[ \t\n\f\r]*$/.test(text.slice(Math.max(k, j - 8), j))) { const q = text.indexOf(c, j + 1); if (q === -1) return -1; j = q; }
-    }
-    return -1;
-  };
-  let i = text.indexOf('<', from);
+  let i = look.next('<', ANY_LT, from).at;
   while (i !== -1) {
     const owner = walks.owner.get(i);
     if (owner !== undefined && owner !== self) { reading.joinAt = i; reading.joinWalk = owner; break; }
@@ -601,35 +610,34 @@ function rawReader(text: string, from: number, walks: RawWalks): RawReading {
     let next: number;
     if (text.startsWith('<!--', i)) {
       // `<!-->` and `<!--->` end at once (handled here); any other comment, `<!---x` included, runs to `-->` or `--!>` (#5388 BLIND P2 at dabc70c5).
-      RAW_COMMENT.lastIndex = i;
-      const r = text.startsWith('<!-->', i) ? i + 5 : text.startsWith('<!--->', i) ? i + 6 : (RAW_COMMENT.exec(text) ? RAW_COMMENT.lastIndex : -1);
-      next = r;
+      next = text.startsWith('<!-->', i) ? i + 5 : text.startsWith('<!--->', i) ? i + 6 : look.next('comment-end', RAW_COMMENT_END, i + 4).end;
     } else if (c === '!' || c === '?' || (c === '/' && !isLetter(text[i + 2]) && text[i + 2] !== '>')) {
-      const r = text.indexOf('>', i + 2);
-      next = r === -1 ? -1 : r + 1;
+      next = look.next('>', ANY_GT, i + 2).end;
     } else if (c === '/' && text[i + 2] === '>') {
       next = i + 3;
     } else if (isLetter(c) || (c === '/' && isLetter(text[i + 2]))) {
-      const r = tagEnd(i + 1);
-      next = r === -1 ? -1 : r + 1;
+      next = look.rawTagEnd(i + 1);
       const name = c === '/' ? null : (/^[A-Za-z][^\s/>]*/.exec(text.slice(i + 1, i + 40)) as RegExpExecArray)[0].toLowerCase();
       if (next !== -1 && name === 'plaintext') next = -1;
       else if (next !== -1 && name !== null && RAW_TEXT.has(name)) {
-        const close = new RegExp(`</${name}(?=[\\t\\n\\f\\r />])`, 'gi');
-        close.lastIndex = next;
-        const m = close.exec(text);
-        if (m === null) next = -1;
-        else { const r2 = tagEnd(m.index + 2); next = r2 === -1 ? -1 : r2 + 1; }
+        const close = look.next(`raw-end:${name}`, RAW_END_TAGS[name]!, next).at;
+        next = close === -1 ? -1 : look.rawTagEnd(close + 2);
       }
     } else {
       next = i + 1;
     }
     if (next === -1) break;
     ends.add(next);
-    i = text.indexOf('<', next);
+    i = look.next('<', ANY_LT, next).at;
   }
   return reading;
 }
+const ANY_LT = /</g;
+const ANY_GT = />/g;
+/** What ends a comment for {@link rawReader}, from four characters past its `<!--` on. */
+const RAW_COMMENT_END = /--!?>/g;
+/** Per raw-text element, the end tag that ends it for {@link rawReader}. */
+const RAW_END_TAGS: Readonly<Record<string, RegExp>> = Object.fromEntries([...RAW_TEXT].map((name) => [name, new RegExp(`</${name}(?=[\\t\\n\\f\\r />])`, 'gi')]));
 
 /** #5388 (QA) — whether a backtick run of exactly `len` starts at or after `k` (the last start per length is found once per text). */
 function runAfter(text: string, ctx: HiddenContext, len: number, k: number): boolean {
@@ -647,9 +655,12 @@ function runAfter(text: string, ctx: HiddenContext, len: number, k: number): boo
  * would too. A bare CR is not a line break here, as in the walk: a stated limit (#5401), pinned in the #5369 tests; treating it as one here
  * alone, while the walk does not, loses anchors main keeps (BLIND P2 at dabc70c5, measured).
  */
+/** A blank line, or a line that opens another HTML block: what ends a paragraph for {@link commentLineCrossed}. */
+const PARAGRAPH_OVER = /\n[ \t]*\n|\n {0,3}<(?:[?!]|\/?(?:script|style|textarea|pre)[\s>])/gi;
 /** Where each line-head `<!--` or `<![CDATA[` of the last text asked about starts, found once per text. */
 let commentLinesOf: { text: string; open: number[]; kind: string[] } | null = null;
-function commentLineCrossed(text: string, at: number, close: number): boolean {
+function commentLineCrossed(look: Lookups, at: number, close: number): boolean {
+  const { text } = look;
   if (commentLinesOf === null || commentLinesOf.text !== text) {
     const open: number[] = [];
     const kind: string[] = [];
@@ -664,9 +675,11 @@ function commentLineCrossed(text: string, at: number, close: number): boolean {
     const open = opens[x];
     // Only a line that continues the `<!`'s paragraph: past a blank line, or a line that opens another HTML block, the opener is in that
     // block, and both readers read it the same way.
-    if (/\n[ \t]*\n|\n {0,3}<(?:[?!]|\/?(?:script|style|textarea|pre)[\s>])/i.test(text.slice(at, open - 1))) break;
-    const end = kind[x] === '<![CDATA[' ? text.indexOf(']]>', open + 9)
-      : text.startsWith('<!-->', open) ? open + 2 : text.startsWith('<!--->', open) ? open + 3 : text.indexOf('-->', open + 4);
+    // Several `<!` can share one opener, so both searches are kept. No match of the pattern ends before one that starts earlier.
+    const ended = look.match('paragraph-over', PARAGRAPH_OVER, at);
+    if (ended.at !== -1 && ended.end <= open - 1) break;
+    const end = kind[x] === '<![CDATA[' ? look.index(']]>', open + 9, 'crossed')
+      : text.startsWith('<!-->', open) ? open + 2 : text.startsWith('<!--->', open) ? open + 3 : look.index('-->', open + 4, 'crossed');
     if (end === -1 || end > close - 2) return true;
   }
   return false;
@@ -1668,7 +1681,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       // #5388 QA F2 (at 722ea31f): `<!` and no letter is text to Markdown, so a later line that opens a comment block (type 2, which
       // interrupts a paragraph) is read afresh there, while a browser reading the raw string has that `<!--` inside the bogus comment. When the
       // comment it opens does not end before the bogus comment's `>`, the two readings resume in different places: escape the `<!`.
-      if (i >= rawUntil && !isLetter(text[i + 2]) && commentLineCrossed(text, i, close)) return i;
+      if (i >= rawUntil && !isLetter(text[i + 2]) && commentLineCrossed(look, i, close)) return i;
       if (i >= rawUntil && !isLetter(text[i + 2])) {
         const hidden = bogusHiddenTag(text, i, close, look, hiddenCtx);
         if (hidden !== -1) return hidden;

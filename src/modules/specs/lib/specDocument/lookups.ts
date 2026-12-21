@@ -30,6 +30,12 @@ export class Lookups {
   /** {@link fenceClosedAfter}, per fence character: each line that is a run marked takes for a closer, and the longest such run from it on. */
   private readonly closers = new Map<string, { at: number[]; longest: number[] }>();
 
+  /** {@link next}, per key: every match, in order. */
+  private readonly lists = new Map<string, { at: number[]; end: number[] }>();
+  /** {@link rawTagEnd}: as {@link walkAt} and {@link walkEnds}. */
+  private rawWalkAt: Int32Array | null = null;
+  private readonly rawWalkEnds: number[] = [0];
+
   constructor(readonly text: string) {}
 
   /** Test seam: a walk over the text that keeps its own answer says here how many characters it read. */
@@ -61,6 +67,55 @@ export class Lookups {
     charsRead += (m === null ? this.text.length : found.end) - from + 1;
     this.patterns.set(key, found);
     return found;
+  }
+
+  /**
+   * As {@link match}, for a caller whose positions go back and forth: every match of `re` is found once, so no order of questions costs a rescan.
+   * `re` is global, and no match hides another that starts inside it.
+   */
+  next(key: string, re: RegExp, from: number): { at: number; end: number } {
+    let list = this.lists.get(key);
+    if (list === undefined) {
+      list = { at: [], end: [] };
+      for (const m of this.text.matchAll(re)) { list.at.push(m.index); list.end.push(m.index + m[0].length); }
+      charsRead += this.text.length;
+      this.lists.set(key, list);
+    }
+    let lo = 0;
+    let hi = list.at.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (list.at[mid]! < from) lo = mid + 1; else hi = mid; }
+    return lo === list.at.length ? NOT_FOUND : { at: list.at[lo]!, end: list.end[lo]! };
+  }
+
+  /**
+   * The index just past the `>` that ends the tag whose name starts at `nameFrom`, as the raw reader of the pass reads one, or -1: the first `>`
+   * outside a quoted value, where a quote opens a value when a `=` stands before it, at most seven blanks between, not before `nameFrom`. Two tags
+   * that reach one offset outside a value end at the same place once both have {@link RAW_LOOKBACK} characters behind them, so the second stops there.
+   */
+  rawTagEnd(nameFrom: number): number {
+    const { text } = this;
+    const n = text.length;
+    const seen = (this.rawWalkAt ??= new Int32Array(n + 1));
+    const self = this.rawWalkEnds.length;
+    this.rawWalkEnds.push(-1);
+    let end = -1;
+    for (let j = nameFrom; j < n; j += 1) {
+      if (j - nameFrom >= RAW_LOOKBACK) {
+        const walk = seen[j]!;
+        if (walk !== 0) { end = this.rawWalkEnds[walk]!; break; }
+        seen[j] = self;
+      }
+      charsRead += 1;
+      const c = text[j];
+      if (c === '>') { end = j + 1; break; }
+      if ((c === '"' || c === "'") && /=[ \t\n\f\r]*$/.test(text.slice(Math.max(nameFrom, j - RAW_LOOKBACK), j))) {
+        const { at } = this.next(c, c === '"' ? DOUBLE_QUOTE : SINGLE_QUOTE, j + 1);
+        if (at === -1) break;
+        j = at;
+      }
+    }
+    this.rawWalkEnds[self] = end;
+    return end;
   }
 
   /**
@@ -154,3 +209,8 @@ export class Lookups {
 const isBlank = (c: string): boolean => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f';
 /** Where an unquoted attribute value ends. */
 const VALUE_END = /[ \t\n\r\f>]/g;
+const NOT_FOUND = { at: -1, end: -1 } as const;
+/** How far back from a quote {@link Lookups.rawTagEnd} looks for the `=` that makes it open a value. */
+const RAW_LOOKBACK = 8;
+const DOUBLE_QUOTE = /"/g;
+const SINGLE_QUOTE = /'/g;
