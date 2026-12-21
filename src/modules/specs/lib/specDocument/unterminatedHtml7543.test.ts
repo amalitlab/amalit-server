@@ -105,6 +105,14 @@ describe('#7543 a paragraph behind the blank line reads as plain text up to the 
     ['<!\r\n\r\nword\r\n<title>', '<!\r\n\r\nword\r\n&lt;title>'],
     ['<!\n\nword\n  <xmp>', '<!\n\nword\n  &lt;xmp>'],
     ['<!\n\nword\n<style>', '<!\n\nword\n&lt;style>'],
+    // #7613 BLIND P3 2: exactly PARAGRAPH_LINES_MAX (4) plain lines are held; the fifth is past the reading (see 'past the reading').
+    ['<!\n\nw1\nw2\nw3\nw4\n<title>', '<!\n\nw1\nw2\nw3\nw4\n&lt;title>'],
+    ['<!\r\n\r\nw1\r\nw2\r\nw3\r\nw4\r\n<title>', '<!\r\n\r\nw1\r\nw2\r\nw3\r\nw4\r\n&lt;title>'],
+    // #7613 BLIND P3 3: a start inside a plain line (the `head` branch), and a line led by an escaped start (`&lt;`, the other alternative of a plain line).
+    ['<!\n\nword\nmore <title>', '<!\n\nword\nmore &lt;title>'],
+    ['<!\n\nword\n&lt;b <title>', '<!\n\nword\n&lt;b &lt;title>'],
+    ['<!\n\n&lt;a\n<title>', '<!\n\n&lt;a\n&lt;title>'],
+    ['<!\n\n&lt;a\n&lt;b\n<title>', '<!\n\n&lt;a\n&lt;b\n&lt;title>'],
   ])('%j', (body, written) => {
     expect(losers(body)).toEqual(ALL);
     expect(neutraliseBodyEnd(body)).toBe(written);

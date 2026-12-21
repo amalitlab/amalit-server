@@ -3,7 +3,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { typeResolvers } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
+import { coreTypeResolvers as typeResolvers } from './resolvers.types.js';
 import { randomBytes } from 'node:crypto';
 import { hashUserApiKey, resolveCredentialContextWithStatus, USER_API_KEY_PREFIX } from '../../../../auth/middleware/auth.js';
 import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';

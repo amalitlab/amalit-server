@@ -3,7 +3,7 @@
  * caller who cannot read the node never reaches the field (denied ≡ not found, the node gate).
  */
 import { ApolloServer } from '@apollo/server';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -45,6 +45,29 @@ describe('#5109 Node.specLint', () => {
     expect((await read(none.id)).data?.node).toMatchObject({ specLint: [{ citation: 'cor:agt:100:03', rule: 'RULE_WHY_MISSING', severity: 'ERROR', sentence: null }] });
     expect((await read(empty.id)).data?.node).toMatchObject({ specLint: [{ citation: 'cor:agt:100:04', rule: 'RULE_WHY_EMPTY', severity: 'ERROR', line: 3 }] });
     expect((await read(ok.id)).data?.node).toMatchObject({ specLint: [] });
+  });
+
+  it('#7388: a body that ends inside an unterminated construct is an ERROR of its own', async () => {
+    const n = await node('cor:api:120:06', '# Format Spec: L\n\nText.\n\n<pre x=\n', { role: 'spec.format' });
+    const r = await read(n.id);
+    expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
+    expect(r.data?.node).toMatchObject({ specLint: [{ citation: 'cor:api:120:06', rule: 'BODY_END_UNTERMINATED', severity: 'ERROR', sentence: null, line: 5 }] });
+  });
+
+  it('#7388: one request has one time budget for judging body ends, shared by its aliases; the next request has a new one', async () => {
+    const n = await node('cor:api:120:07', '# Format Spec: L\n\nText.\n\n<pre x=\n', { role: 'spec.format' });
+    const rulesOf = async () => {
+      const r = await execute('query($ref: ID!) { a: node(ref: $ref, raw: true) { specLint { rule } } b: node(ref: $ref, raw: true) { specLint { rule } } }', { ref: n.id }, readerId);
+      expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
+      return Object.values(r.data as Record<string, { specLint: { rule: string }[] }>).map((x) => x.specLint[0]!.rule).sort();
+    };
+    // the clock jumps a minute at every look, so the first judged spec spends the whole budget
+    let t = performance.now();
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (t += 60_000));
+    try {
+      expect(await rulesOf()).toEqual(['BODY_END_NOT_CHECKED', 'BODY_END_UNTERMINATED']);
+      expect(await rulesOf()).toEqual(['BODY_END_NOT_CHECKED', 'BODY_END_UNTERMINATED']);
+    } finally { clock.mockRestore(); }
   });
 
   it('a restricting sentence warns and names itself; a because, or a link to a ruling, clears it', async () => {

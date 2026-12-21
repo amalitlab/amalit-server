@@ -181,7 +181,7 @@ describe('#2625 local synthetic provider callback returns to consent', () => {
     expect(callback.headers.get('location')).toBe(expectedReturn);
     expect(githubFixture.exchangeCode).toHaveBeenCalledExactlyOnceWith('synthetic-code');
     expect(githubFixture.fetchUser).toHaveBeenCalledExactlyOnceWith('synthetic-provider-token');
-    const cookie = requireValue(sessionCookie(callback), 'a amalit_token cookie on the callback');
+    const cookie = requireValue(sessionCookie(callback), 'an amalit_token cookie on the callback');
     const consent = await fetch(new URL(requireValue(callback.headers.get('location'), 'a callback Location'), baseUrl), {redirect: 'manual', headers: {cookie}});
     expect(consent.status).toBe(200);
     const consentHtml = await consent.text();

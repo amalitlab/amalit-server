@@ -241,7 +241,7 @@ describe('an inherited node shows its content and none of the base tenant\'s rec
 
   it('every Node field is either content or covered by the inherited projection (drift pin)', async () => {
     const { typeDefs } = await import('../../../../composition/api/graphql/schema/typeDefs.js');
-    const { INHERITED_PROJECTION_FIELDS } = await import('../../api/graphql/schema/resolvers.inheritedNode.js');
+    const { INHERITED_PROJECTION_FIELDS } = await import('../../../core/api/graphql/schema/resolvers.inheritedNode.js');
     const sdl = String((typeDefs as any).loc?.source?.body ?? typeDefs);
     const body = sdl.slice(sdl.indexOf('\n  type Node {'), sdl.indexOf('\n  }', sdl.indexOf('\n  type Node {')));
     const fields = [...body.matchAll(/^    ([a-zA-Z]+)[:(]/gm)].map((m) => m[1]);

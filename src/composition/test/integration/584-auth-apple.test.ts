@@ -114,7 +114,7 @@ describe('/auth/apple GET', () => {
     expect(res.status).toBe(302);
     const setCookie = res.headers.get('set-cookie');
     if (setCookie) {
-      expect(setCookie).not.toMatch(/\bhadron_token\b/);
+      expect(setCookie).not.toMatch(/\b(amalit|hadron)_token\b/);
     }
   });
 

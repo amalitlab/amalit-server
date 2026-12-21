@@ -1,9 +1,11 @@
 /** #3470/#3491: the one register-answer gate, shared by action answers and task warnings (cor:agt:110:03). */
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { ActionAnswer } from '../../../platform/needs.js';
 import { RegisterLookup } from './lookup.js';
 
-export type ActionAnswer = { code: string; state: 'MAPPED' | 'UNMAPPED' | 'UNRESOLVED' | 'WITHHELD'; taskLoc: string | null; taskUrn: string | null };
+/** hadron-server#7539: one declaration, `platform`'s, the contract of its slot `actionAnswers`; `team` fills it and hands it on. */
+export type { ActionAnswer };
 
 /**
  * The answer, read through ONE lookup inside an open bounded read (cor:agt:110:03, rulings 0163, 0164, 0176): MAPPED,
