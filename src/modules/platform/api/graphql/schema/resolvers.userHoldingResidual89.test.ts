@@ -166,7 +166,7 @@ describe('task discovery and run-by-reference never surface a per-user chat hold
     for (const [label, c] of [...principals(), ['creator', gql('creator')] as [string, Context]]) {
       const m = createTestableMcpServer(mcpOf(c) as never);
       for (const args of [{ task: ALIAS }, { task: 'go', memory: holding.name }, { task: ALIAS, memory: `hrn:mem:${holdingUrn}` }, { task: 'private chat' }]) {
-        const raw = await m.callToolText('hadron_run_task', args as never);
+        const raw = await m.callToolText('amalit_run_task', args as never);
         // #6715: the tool's echo of the caller's own query ("No runnable task matching "<task>" in <memory>.") is not the
         // holding. A platform admin now reads one memory here and gets that echo, which names ALIAS because the caller
         // typed it; only the echo is removed, so the alias anywhere else still fails the check.
@@ -178,7 +178,7 @@ describe('task discovery and run-by-reference never surface a per-user chat hold
 
   it('the platform admin result is the "see all" set minus the holding: the unreadable memory is dropped in the candidate query, not named', async () => {
     const m = createTestableMcpServer(mcpOf(gql('platformadmin')) as never);
-    const text = await m.callToolText('hadron_run_task', { task: ALIAS } as never);
+    const text = await m.callToolText('amalit_run_task', { task: ALIAS } as never);
     expect(text).toContain('Plain'); // the ordinary memory is still listed
     const holding = await db.memory.findUniqueOrThrow({ where: { id: holdingId } });
     expect(text).not.toContain(holding.name);
@@ -188,12 +188,12 @@ describe('task discovery and run-by-reference never surface a per-user chat hold
     expect(all.map((r) => r.id)).toContain(plainId);
   });
 
-  it('run by reference (hadron_run_task urn, hadron_run_action urn, GraphQL runTask) answers as for a missing node, for every non-creator', async () => {
+  it('run by reference (amalit_run_task urn, amalit_run_action urn, GraphQL runTask) answers as for a missing node, for every non-creator', async () => {
     const urn = `hrn:node:${holdingUrn}:${nodeLoc}`;
     const missing = `hrn:node:${missingUrn}:${nodeLoc}`;
     for (const [label, c] of principals()) {
       const m = createTestableMcpServer(mcpOf(c) as never);
-      for (const tool of ['hadron_run_task', 'hadron_run_action']) {
+      for (const tool of ['amalit_run_task', 'amalit_run_action']) {
         const a = norm(await m.callToolText(tool, { urn } as never), holdingUrn, nodeLoc);
         const b = norm(await m.callToolText(tool, { urn: missing } as never), missingUrn, nodeLoc);
         expect([label, tool, a]).toEqual([label, tool, b]);
@@ -210,7 +210,7 @@ describe('task discovery and run-by-reference never surface a per-user chat hold
   });
 
   it('control: the creator reads the node by reference through run_action (the gate is the holding rule, not a broken fixture)', async () => {
-    const text = await createTestableMcpServer(mcpOf(gql('creator')) as never).callToolText('hadron_run_action', { urn: `hrn:node:${holdingUrn}:${nodeLoc}` } as never);
+    const text = await createTestableMcpServer(mcpOf(gql('creator')) as never).callToolText('amalit_run_action', { urn: `hrn:node:${holdingUrn}:${nodeLoc}` } as never);
     expect(text).toContain(`${NEEDLE} secret content`);
   });
 });

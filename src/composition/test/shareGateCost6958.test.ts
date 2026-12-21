@@ -2,12 +2,12 @@
  * #6958 items 1 and 2 (the follow-ups of #6352's MCP share arm; cor:acl:010:01, cor:acl:010:02, cor:dmo:060:08): what the
  * MCP share gates cost, pinned by what they send, and that batching them changes no answer.
  *
- * - `hadron_list_memories` gives each share its level in one batch: the share rows and the grantee's memberships are read
+ * - `amalit_list_memories` gives each share its level in one batch: the share rows and the grantee's memberships are read
  *   once, so the call costs the same at any number of shares (it asked the write gate once per share).
  * - `getAccessibleMemoryIds` (a person's and a platform admin's) and `readableSharedMemoryIds` read the caller's share rows
  *   once per call and pass them on (they read them, then read them again in the batch gate, then once more per share).
  * - The answers are the point gates' answers, an ended share included: it is read with the others and admits nobody.
- * - `hadron_run_task`'s memory discovery judges a platform admin's accessible set once (it judged it again in a second batch).
+ * - `amalit_run_task`'s memory discovery judges a platform admin's accessible set once (it judged it again in a second batch).
  *
  * The world grows in equal units: each unit is an owner with a free-standing personal memory shared `writer`, an
  * org-owned one shared `reader`, one whose `writer` share has ended, and one whose grantee left the organization. Each
@@ -83,8 +83,8 @@ async function toolOps(auth: AuthContext, tool: string, args: Record<string, unk
 async function costs() {
   const person = signIn(grantee), admin = signIn(adminGrantee, ['ADMIN']);
   return {
-    listMemories: await toolOps(person, 'hadron_list_memories', {}),
-    adminListMemories: await toolOps(admin, 'hadron_list_memories', {}),
+    listMemories: await toolOps(person, 'amalit_list_memories', {}),
+    adminListMemories: await toolOps(admin, 'amalit_list_memories', {}),
     accessible: await sent(() => getAccessibleMemoryIds(logged as never, person)),
     adminAccessible: await sent(() => getAccessibleMemoryIds(logged as never, admin)),
     shared: await sent(() => readableSharedMemoryIds(logged as never, person)),
@@ -121,7 +121,7 @@ beforeAll(async () => {
 }, 600_000);
 
 describe('#6958 the MCP share gates read the shares once and cost the same at any number of shares', () => {
-  it('hadron_list_memories, getAccessibleMemoryIds and readableSharedMemoryIds', async () => {
+  it('amalit_list_memories, getAccessibleMemoryIds and readableSharedMemoryIds', async () => {
     for (let i = 0; i < UNITS; i++) await grow();
     const small = await costs();
     for (let i = 0; i < UNITS; i++) await grow();
@@ -139,7 +139,7 @@ describe('#6958 the MCP share gates read the shares once and cost the same at an
     await logged.$disconnect();
   }, 600_000);
 
-  it('a platform admin\'s hadron_run_task discovery gates the accessible set once', async () => {
+  it('a platform admin\'s amalit_run_task discovery gates the accessible set once', async () => {
     expect(writers.length, 'the world is grown by the first case').toBe(2 * UNITS);
     const admin = signIn(adminGrantee, ['ADMIN']);
     const scoped = async (f: () => Promise<unknown>) => {
@@ -150,8 +150,8 @@ describe('#6958 the MCP share gates read the shares once and cost the same at an
     };
     const mcp = createTestableMcpServer(admin);
     const hint = { memory: 'no-such-memory-6958', task: 'no-such-task-6958' };
-    expect(await mcp.callToolText('hadron_run_task', hint)).toContain('No memory matches');
-    const discovery = await scoped(() => mcp.callToolText('hadron_run_task', hint));
+    expect(await mcp.callToolText('amalit_run_task', hint)).toContain('No memory matches');
+    const discovery = await scoped(() => mcp.callToolText('amalit_run_task', hint));
     const accessible = await scoped(() => getAccessibleMemoryIds(db, admin));
     // Beyond the accessible set: its rows' names and the admin's own personal and private rows, two loads, no second gate.
     expect(discovery - accessible, JSON.stringify({ discovery, accessible })).toBe(2);
@@ -167,7 +167,7 @@ describe('#6958 the MCP share gates read the shares once and cost the same at an
       for (const m of writers) expect(expected.get(m.urn), m.urn).toBe('read-write');
       for (const m of readers) expect(expected.get(m.urn), m.urn).toBe('read-only');
       for (const m of [...ended, ...departed]) expect(expected.has(m.urn), m.urn).toBe(false);
-      const listed = await createTestableMcpServer(auth).callToolText('hadron_list_memories', {});
+      const listed = await createTestableMcpServer(auth).callToolText('amalit_list_memories', {});
       expect(listedLevels(listed)).toEqual(expected);
       const byId = new Map([...writers, ...readers, ...ended, ...departed].map((m) => [m.id, m.urn]));
       const accessible = (await getAccessibleMemoryIds(db, auth)).filter((id) => byId.has(id)).map((id) => byId.get(id)).sort();

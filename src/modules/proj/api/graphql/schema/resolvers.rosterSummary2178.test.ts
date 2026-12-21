@@ -120,7 +120,7 @@ describe('#2178 safe roster enrichment — red first', () => {
     expect((await entry('Rook')).currentTask.id).toBe(moved.id);
   });
 
-  it('prints the same authorized selected title through the roster renderer (hadron_team_roster is off over MCP, #3082)', async () => {
+  it('prints the same authorized selected title through the roster renderer (amalit_team_roster is off over MCP, #3082)', async () => {
     await task({title:'selected title 2178',status:'started',assigneeWorkerId:w.Kit.id,assignedAt:ago(1)});
     expect(renderRosterEntry(await entry('Kit'), new Date())).toContain('selected title 2178');
   });

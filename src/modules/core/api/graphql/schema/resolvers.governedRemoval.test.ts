@@ -244,13 +244,13 @@ async function captured(p: Promise<unknown>): Promise<{ code: string; message: s
   }
 }
 
-describe('MCP hadron_delete_node: an independent transaction with the same rule', () => {
+describe('MCP amalit_delete_node: an independent transaction with the same rule', () => {
   for (const [label, signal] of GOVERNED) {
     for (const hard of [false, true]) {
       it(`refuses ${hard ? 'hard' : 'soft'} delete of ${label} and writes nothing`, async () => {
         await node('t:1', signal);
         const before = await snapshot();
-        const text = await mcp().callToolText('hadron_delete_node', { urn: nodeUrn('t:1'), hard });
+        const text = await mcp().callToolText('amalit_delete_node', { urn: nodeUrn('t:1'), hard });
         expect(text).toContain('ROLE_GOVERNED');
         expect(await snapshot()).toEqual(before);
       });
@@ -263,7 +263,7 @@ describe('MCP hadron_delete_node: an independent transaction with the same rule'
       await node('a:b');
       await node('a:b:r', { role: 'spec.rule' });
       const before = await snapshot();
-      const text = await mcp().callToolText('hadron_delete_node', { urn: nodeUrn('a'), hard, recursive: true });
+      const text = await mcp().callToolText('amalit_delete_node', { urn: nodeUrn('a'), hard, recursive: true });
       expect(text).toContain('ROLE_GOVERNED');
       expect(await snapshot()).toEqual(before);
     });
@@ -272,19 +272,19 @@ describe('MCP hadron_delete_node: an independent transaction with the same rule'
   it('deletes an ordinary-only subtree and a cleared node', async () => {
     await node('o');
     await node('o:1');
-    expect(await mcp().callToolText('hadron_delete_node', { urn: nodeUrn('o'), recursive: true })).not.toContain('ROLE_GOVERNED');
+    expect(await mcp().callToolText('amalit_delete_node', { urn: nodeUrn('o'), recursive: true })).not.toContain('ROLE_GOVERNED');
     expect((await at('o')).deletedAt).not.toBeNull();
     await node('c', { isRunnable: true });
-    expect(await mcp().callToolText('hadron_delete_node', { urn: nodeUrn('c') })).toContain('ROLE_GOVERNED');
+    expect(await mcp().callToolText('amalit_delete_node', { urn: nodeUrn('c') })).toContain('ROLE_GOVERNED');
     await db.node.update({ where: { id: (await at('c')).id }, data: { isRunnable: false } });
-    expect(await mcp().callToolText('hadron_delete_node', { urn: nodeUrn('c') })).not.toContain('ROLE_GOVERNED');
+    expect(await mcp().callToolText('amalit_delete_node', { urn: nodeUrn('c') })).not.toContain('ROLE_GOVERNED');
     expect((await at('c')).deletedAt).not.toBeNull();
   });
 });
 
-describe('MCP hadron_move_node overwrite: evicting the occupant is a removal', () => {
+describe('MCP amalit_move_node overwrite: evicting the occupant is a removal', () => {
   const move = (from: string, to: string, userId = adminId, roles: string[] = ['ADMIN']) =>
-    mcp(userId, roles).callToolText('hadron_move_node', { urn: nodeUrn(from), targetUrn: nodeUrn(to), overwrite: true });
+    mcp(userId, roles).callToolText('amalit_move_node', { urn: nodeUrn(from), targetUrn: nodeUrn(to), overwrite: true });
 
   for (const [label, signal] of GOVERNED) {
     it(`refuses to evict ${label} and writes nothing`, async () => {
@@ -458,7 +458,7 @@ describe('races: a marker edit against the removal, in both orders', () => {
       await release.promise;
     });
     await holding.promise;
-    const op = mcp().callToolText('hadron_delete_node', { urn: nodeUrn('s'), recursive: true });
+    const op = mcp().callToolText('amalit_delete_node', { urn: nodeUrn('s'), recursive: true });
     await waitForLockWaiters(db, 1);
     release.resolve();
     await edit;

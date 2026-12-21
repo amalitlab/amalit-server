@@ -1,5 +1,5 @@
 /**
- * #5650 (cor:sec:040:05, Holger 2026-11-26 answer 2): `findObjects` (GraphQL) and `hadron_find_objects` (MCP) are a projection onto node
+ * #5650 (cor:sec:040:05, Holger 2026-11-26 answer 2): `findObjects` (GraphQL) and `amalit_find_objects` (MCP) are a projection onto node
  * search (cor:api:170:03), so a `where` leaf on `data` over an ENCRYPTED memory (ciphertext at rest) carries node search's notice:
  * `degraded: encrypted_data_left_out` plus `encryptedLeftOut` naming the memory, never a bare empty list. `findObjects` names exactly one
  * memory, so there is no partial result. `match` and `sort` desugar to `properties` (plaintext) and carry no notice; a no-`where` read is
@@ -37,13 +37,13 @@ const parseToolJson = (text: string): any => {
   try {
     return JSON.parse(text);
   } catch {
-    throw new Error(`hadron_find_objects answered non-JSON: ${text}`);
+    throw new Error(`amalit_find_objects answered non-JSON: ${text}`);
   }
 };
 /** #5676 item 2: a tool refusal's text is the typed `Error: ` prefix (toolErrorResult's refusalResult), which no JSON answer starts with. */
 const TOOL_REFUSAL = /^Error: /;
 const mcp = async (memoryUrn: string, input: Record<string, unknown>, uid = userId) =>
-  parseToolJson(await createTestableMcpServer(auth(uid)).callToolText('hadron_find_objects', { memoryUrn, type: 'rec', ...input }));
+  parseToolJson(await createTestableMcpServer(auth(uid)).callToolText('amalit_find_objects', { memoryUrn, type: 'rec', ...input }));
 
 async function mkMemory(slug: string) {
   // Made plaintext; the `enc` row is flipped to encrypted after its nodes are written (beforeEach).
@@ -123,7 +123,7 @@ describe('#5650 findObjects (GraphQL)', () => {
   });
 });
 
-describe('#5650 hadron_find_objects (MCP)', () => {
+describe('#5650 amalit_find_objects (MCP)', () => {
   it('a data where over an encrypted memory carries the notice in the output', async () => {
     const out = await mcp(enc.urn, { where: dataWhere });
     expect(out.objects).toEqual([]);
@@ -133,12 +133,12 @@ describe('#5650 hadron_find_objects (MCP)', () => {
   });
 
   it('#5676: the live notice text is byte-identical: same keys, same order, same text', async () => {
-    const text = await createTestableMcpServer(auth()).callToolText('hadron_find_objects', { memoryUrn: enc.urn, type: 'rec', where: dataWhere });
+    const text = await createTestableMcpServer(auth()).callToolText('amalit_find_objects', { memoryUrn: enc.urn, type: 'rec', where: dataWhere });
     expect(text).toBe(JSON.stringify({ objects: [], total: 0, degraded: 'encrypted_data_left_out', encryptedLeftOut: [await memoryUrnFieldOf(enc.id)] }, null, 2));
   });
 
   it('a tool error is not read as a notice', async () => {
-    const res = await createTestableMcpServer(auth()).callTool('hadron_find_objects', { memoryUrn: enc.urn, type: 'rec', where: { bogus: 1 } }) as { isError?: boolean; content: Array<{ text: string }> };
+    const res = await createTestableMcpServer(auth()).callTool('amalit_find_objects', { memoryUrn: enc.urn, type: 'rec', where: { bogus: 1 } }) as { isError?: boolean; content: Array<{ text: string }> };
     const text = res.content[0].text;
     // The invalid-filter refusal itself, not just any `Error: ` text (a generic resolver failure shares the prefix).
     expect(res.isError).toBe(true);
@@ -147,14 +147,14 @@ describe('#5650 hadron_find_objects (MCP)', () => {
   });
 
   it('#5676: the refusal matcher does not match an ordinary answer', async () => {
-    const text = await createTestableMcpServer(auth()).callToolText('hadron_find_objects', { memoryUrn: enc.urn, type: 'rec', where: dataWhere });
+    const text = await createTestableMcpServer(auth()).callToolText('amalit_find_objects', { memoryUrn: enc.urn, type: 'rec', where: dataWhere });
     expect(Array.isArray(parseToolJson(text).objects)).toBe(true);
     expect(text).not.toMatch(TOOL_REFUSAL);
   });
 
   it('#5676: a non-JSON tool answer fails naming the tool text, not a bare JSON.parse throw', () => {
     const text = 'Error: something the tool said that is not JSON '.repeat(4);
-    expect(() => parseToolJson(text)).toThrow(/^hadron_find_objects answered non-JSON: Error: something the tool said/);
+    expect(() => parseToolJson(text)).toThrow(/^amalit_find_objects answered non-JSON: Error: something the tool said/);
   });
 
   it('the no-where happy path keeps the exact { objects, total } shape', async () => {

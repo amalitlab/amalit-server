@@ -11,8 +11,8 @@ import { createHash } from 'crypto';
  *
  * The hash is computed over the **plaintext** content. On encrypted
  * memories, callers MUST surface plaintext content before invoking
- * this helper (spec 032 FR-009). For `hadron_get_node`, `decryptNodesBatch`
- * runs before the staleness check. For `hadron_validate`, the staleness
+ * this helper (spec 032 FR-009). For `amalit_get_node`, `decryptNodesBatch`
+ * runs before the staleness check. For `amalit_validate`, the staleness
  * check is gated on `!memory.isEncrypted` in v1 (the validator doesn't
  * decrypt); the encryption-parity follow-up will lift that gate.
  *
@@ -38,8 +38,8 @@ export function computeContentHash(content: string | null | undefined): string |
 /**
  * Spec 032 FR-010 — is this node's abstract UNCONFIRMED against its current
  * content? The one home for the `Source: abstract-stale` / `[stale-abstract]`
- * predicate, shared by `hadron_get_node`, `hadron_find_nodes` and
- * `hadron_validate` (#1128). It was written out three times before, which is
+ * predicate, shared by `amalit_get_node`, `amalit_find_nodes` and
+ * `amalit_validate` (#1128). It was written out three times before, which is
  * the drift this repo already warns about for access gates: three copies of a
  * rule stay in step only until someone edits one.
  *

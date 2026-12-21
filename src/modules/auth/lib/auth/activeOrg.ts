@@ -18,7 +18,7 @@
  *      org narrowing in `findNodes` / `globalSearch` requires membership, so a
  *      non-member FALLS THROUGH to the next rung rather than being widened to
  *      the whole org (Copilot on PR #1154);
- *   3. the EXPLICITLY SELECTED organization (`hadron_set_active_org`, the CLI's
+ *   3. the EXPLICITLY SELECTED organization (`amalit_set_active_org`, the CLI's
  *      `amalit org use`), re-authorized here rather than trusted from storage;
  *   4. the caller's SINGLE membership;
  *   5. and the two ends of the membership count. ZERO memberships resolve to

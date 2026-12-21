@@ -138,9 +138,9 @@ describe('#2605 sessionless serving', () => {
     expect(list.sessionHeader).toBeNull();
     const names: string[] = list.json.result.tools.map((t: { name: string }) => t.name);
     expect(names.length).toBeGreaterThan(50);
-    expect(names).toContain('hadron_list_memories');
+    expect(names).toContain('amalit_list_memories');
 
-    const called = await post(call('hadron_list_memories'), { key, headers });
+    const called = await post(call('amalit_list_memories'), { key, headers });
     expect(called.status).toBe(200);
     expect(called.json.result.content[0].text).toContain('no active App');
 
@@ -177,7 +177,7 @@ describe('#2605 sessionless serving', () => {
   it('refuses a request with no credential exactly as a connection being opened is refused', async () => {
     const sessionfulAnswer = await post(initializeBody);
     sessionless();
-    for (const body of [initializeBody, rpc('tools/list'), call('hadron_list_memories')]) {
+    for (const body of [initializeBody, rpc('tools/list'), call('amalit_list_memories')]) {
       const answer = await post(body);
       expect(answer.status).toBe(sessionfulAnswer.status);
       expect(answer.status).toBe(401);
@@ -192,7 +192,7 @@ describe('#2605 sessionless serving', () => {
     const sessionfulAnswer = await post(initializeBody, { key });
     expect(sessionfulAnswer.status).toBe(403);
     sessionless();
-    for (const body of [initializeBody, rpc('tools/list'), call('hadron_list_memories')]) {
+    for (const body of [initializeBody, rpc('tools/list'), call('amalit_list_memories')]) {
       const answer = await post(body, { key });
       expect(answer.status).toBe(403);
       expect(answer.wwwAuthenticate).toBe('Bearer error="insufficient_scope", scope="mcp"');
@@ -219,7 +219,7 @@ describe('#2605 sessionless serving', () => {
     expect(sessionfulAnswer.status).toBe(401);
     sessionless();
     const selections = await db.mcpSessionState.count();
-    for (const body of [initializeBody, rpc('tools/list'), call('hadron_set_active_app', { app: appA.urn })]) {
+    for (const body of [initializeBody, rpc('tools/list'), call('amalit_set_active_app', { app: appA.urn })]) {
       const answer = await post(body, { key: token });
       expect(answer.status).toBe(401);
       expect(answer.text).toBe(sessionfulAnswer.text);
@@ -233,7 +233,7 @@ describe('#2605 sessionless serving', () => {
     expect((await post(rpc('tools/list'), { key })).status).toBe(200);
     await db.userApiKey.updateMany({ where: { userId: user.id }, data: { revokedAt: new Date() } });
     expect((await post(rpc('tools/list'), { key })).status).toBe(401);
-    expect((await post(call('hadron_list_memories'), { key })).status).toBe(401);
+    expect((await post(call('amalit_list_memories'), { key })).status).toBe(401);
     expect((await post(rpc('tools/list'), { key: 'hdr_user_' + 'f'.repeat(64) })).status).toBe(401);
   });
 
@@ -254,18 +254,18 @@ describe('#2605 sessionless serving', () => {
   it('carries a selection between requests through the stored selection of an OAuth client', async () => {
     sessionless();
     const key = await mintKey('oauth:dcr_desktop');
-    const set = await post(call('hadron_set_active_app', { app: appA.urn }), { key });
+    const set = await post(call('amalit_set_active_app', { app: appA.urn }), { key });
     expect(set.json.result.content[0].text).toContain('Active App set to');
-    const next = await post(call('hadron_list_memories'), { key });
+    const next = await post(call('amalit_list_memories'), { key });
     expect(next.json.result.content[0].text).toContain(appA.urn);
   });
 
   it('a caller with no stored-selection key starts every request with no selection (until a session carries it)', async () => {
     sessionless();
     const key = await mintKey('portal');
-    const set = await post(call('hadron_set_active_app', { app: appA.urn }), { key });
+    const set = await post(call('amalit_set_active_app', { app: appA.urn }), { key });
     expect(set.json.result.content[0].text).toContain('Active App set to');
-    const next = await post(call('hadron_list_memories'), { key });
+    const next = await post(call('amalit_list_memories'), { key });
     expect(next.json.result.content[0].text).toContain('no active App');
   });
 
@@ -276,9 +276,9 @@ describe('#2605 sessionless serving', () => {
   it('KNOWN LIMIT (no session named): two chats on one OAuth client move each other\'s selection, request by request', async () => {
     sessionless();
     const connector = await mintKey('oauth:dcr_claude_ai');
-    await post(call('hadron_set_active_app', { app: appA.urn }), { key: connector }); // chat 1
-    await post(call('hadron_set_active_app', { app: appB.urn }), { key: connector }); // chat 2
-    const chat1Next = await post(call('hadron_list_memories'), { key: connector });
+    await post(call('amalit_set_active_app', { app: appA.urn }), { key: connector }); // chat 1
+    await post(call('amalit_set_active_app', { app: appB.urn }), { key: connector }); // chat 2
+    const chat1Next = await post(call('amalit_list_memories'), { key: connector });
     expect(chat1Next.json.result.content[0].text).toContain(appB.urn);
     expect(chat1Next.json.result.content[0].text).not.toContain(appA.urn);
   });
@@ -292,18 +292,18 @@ describe('#2605 sessionless serving', () => {
     it('a user credential naming a session that is not its own gets [session_not_bound] from every tool call, and the same request without it is served', async () => {
       sessionless();
       const key = await mintKey('portal');
-      const refused = await post(call('hadron_list_memories'), { key, headers: HEADER });
+      const refused = await post(call('amalit_list_memories'), { key, headers: HEADER });
       expect(refused.status).toBe(200);
       expect(refused.json.result.isError).toBe(true);
       expect(refused.json.result.content[0].text).toMatch(/^\[session_not_bound\]/);
-      expect((await post(call('hadron_list_memories'), { key })).json.result.isError).not.toBe(true);
+      expect((await post(call('amalit_list_memories'), { key })).json.result.isError).not.toBe(true);
     });
 
     it('a pure App key naming a session that is not its App\'s gets [session_not_bound] too, so a narrowing it asked for is never bypassed', async () => {
       sessionless();
       const org = await db.organization.findFirstOrThrow();
       const { rawKey } = await createDbAppWithKey(db, `slkey-${generateId().slice(-6)}`, org.id);
-      const refused = await post(call('hadron_list_memories'), { key: rawKey, headers: HEADER });
+      const refused = await post(call('amalit_list_memories'), { key: rawKey, headers: HEADER });
       expect(refused.json.result.content[0].text).toMatch(/^\[session_not_bound\]/);
       // A request that is not a tool call reads no selection, so it is served.
       for (const body of [initializeBody, rpc('tools/list')]) expect((await post(body, { key: rawKey, headers: HEADER })).status).toBe(200);
@@ -351,7 +351,7 @@ describe('#2605 sessionless serving', () => {
     try {
       await client.connect(transport);
       const result = await Promise.race([
-        client.callTool({ name: 'hadron_run_task', arguments: { task: 'anything' } }),
+        client.callTool({ name: 'amalit_run_task', arguments: { task: 'anything' } }),
         new Promise<never>((_, reject) => setTimeout(() => reject(new Error('the picker hung')), 8_000)),
       ]);
       expect(JSON.stringify(result.content)).toContain('Pass a `memory` hint');
@@ -361,16 +361,16 @@ describe('#2605 sessionless serving', () => {
     }
   }, 15_000);
 
-  it('hadron_set_active_* says "this request only" to a caller with no stored selection, and not to one that has it', async () => {
+  it('amalit_set_active_* says "this request only" to a caller with no stored selection, and not to one that has it', async () => {
     sessionless();
     const noKey = await mintKey('portal');
     const org = await db.organization.findFirstOrThrow();
-    const bare = await post(call('hadron_set_active_app', { app: appA.urn }), { key: noKey });
+    const bare = await post(call('amalit_set_active_app', { app: appA.urn }), { key: noKey });
     expect(bare.json.result.content[0].text).toContain('applies to this request only');
-    const bareOrg = await post(call('hadron_set_active_org', { org: org.urn }), { key: noKey });
+    const bareOrg = await post(call('amalit_set_active_org', { org: org.urn }), { key: noKey });
     expect(bareOrg.json.result.content[0].text).toContain('Active organization set to');
     expect(bareOrg.json.result.content[0].text).toContain('applies to this request only');
-    const stored = await post(call('hadron_set_active_app', { app: appA.urn }), { key: await mintKey('oauth:dcr_note') });
+    const stored = await post(call('amalit_set_active_app', { app: appA.urn }), { key: await mintKey('oauth:dcr_note') });
     expect(stored.json.result.content[0].text).not.toContain('this request only');
   });
 
@@ -379,7 +379,7 @@ describe('#2605 sessionless serving', () => {
     const key = await mintKey('portal');
     const unknown = await post(call('no_such_tool'), { key });
     expect(unknown.json.error.code).toBe(-32602);
-    const bad = await post(call('hadron_get_node', { urn: 42 }), { key });
+    const bad = await post(call('amalit_get_node', { urn: 42 }), { key });
     expect(bad.json.result.isError).toBe(true);
   });
 
@@ -400,7 +400,7 @@ describe('#2605 sessionless serving', () => {
         expect(transport.sessionId).toBeUndefined();
         expect(client.getNegotiatedProtocolVersion()).toBe(negotiated);
         expect((await client.listTools()).tools.length).toBeGreaterThan(50);
-        const result = await client.callTool({ name: 'hadron_list_memories', arguments: {} });
+        const result = await client.callTool({ name: 'amalit_list_memories', arguments: {} });
         expect(JSON.stringify(result.content)).toContain('no active App');
       } finally {
         await client.close().catch(() => undefined);
@@ -498,7 +498,7 @@ describe('#5480 item 1: a redacted fingerprint in the sessionless error logs (co
     const key = await mintKey('portal');
     const failing = vi.spyOn(McpServer.prototype, 'connect').mockRejectedValue(sentinelError());
     try {
-      const { lines } = await captureLogs(() => post(call('hadron_get_node', { urn: SENTINEL }), {
+      const { lines } = await captureLogs(() => post(call('amalit_get_node', { urn: SENTINEL }), {
         key, headers: { 'x-hadron-client-id': SENTINEL, cookie: `c=${SENTINEL}`, 'x-sentinel': SENTINEL },
       }));
       const text = lines.join('\n');
@@ -530,7 +530,7 @@ describe('#5480 item 2: a bug is not an outage', () => {
     const key = await mintKey('portal');
     const failing = vi.spyOn(db.appMember, 'findMany').mockRejectedValue(new TypeError('x is not a function'));
     try {
-      for (const body of [rpc('tools/list'), call('hadron_list_memories')]) {
+      for (const body of [rpc('tools/list'), call('amalit_list_memories')]) {
         const { result, payloads } = await captureLogs(() => post(body, { key }));
         expect(result.status).toBe(503);
         const line = eventPayload(payloads, 'mcp_sessionless_prepare_failed');
@@ -572,11 +572,11 @@ describe('#5480 item 3: one JSON-RPC shape for the two refusals', () => {
   it('the conflicting-names refusal echoes a single request\'s id, and answers null for any batch', async () => {
     sessionless();
     const key = await mintKey('portal');
-    const single = await post(call('hadron_list_memories', { session: 'other-name' }), { key, headers: HEADER });
+    const single = await post(call('amalit_list_memories', { session: 'other-name' }), { key, headers: HEADER });
     expect(single.status).toBe(400);
     expect(single.json.error.data.code).toBe('SESSION_NAME_CONFLICT');
     expect(single.json.id).toBe(7);
-    const batch = await post([call('hadron_list_memories', { session: 'x' }), call('hadron_list_memories', { session: 'y' })], { key });
+    const batch = await post([call('amalit_list_memories', { session: 'x' }), call('amalit_list_memories', { session: 'y' })], { key });
     expect(batch.status).toBe(400);
     expect(Array.isArray(batch.json)).toBe(false);
     expect(batch.json.id).toBeNull();
@@ -585,11 +585,11 @@ describe('#5480 item 3: one JSON-RPC shape for the two refusals', () => {
   it('a batch containing subscriptions/listen is refused whole with id null and runs none of its requests; a single listen still echoes its id', async () => {
     sessionless();
     const key = await mintKey('oauth:dcr_batch');
-    const refused = await post([call('hadron_set_active_app', { app: appA.urn }), listen], { key });
+    const refused = await post([call('amalit_set_active_app', { app: appA.urn }), listen], { key });
     expect(refused.status).toBe(400);
     expect(refused.json.error.data.code).toBe('SUBSCRIPTIONS_LISTEN_UNSUPPORTED');
     expect(refused.json.id).toBeNull();
-    expect((await post(call('hadron_list_memories'), { key })).json.result.content[0].text).toContain('no active App');
+    expect((await post(call('amalit_list_memories'), { key })).json.result.content[0].text).toContain('no active App');
     expect((await post(listen, { key })).json.id).toBe(9);
   });
 });
@@ -599,8 +599,8 @@ describe('#5480 item 4: pins of behaviour that exists', () => {
     sessionless();
     const key = await mintKey('portal');
     const headers = { 'x-hadron-client-id': 'client-5480-a' };
-    await post(call('hadron_set_active_app', { app: appA.urn }), { key, headers });
-    expect((await post(call('hadron_list_memories'), { key, headers })).json.result.content[0].text).toContain(appA.urn);
+    await post(call('amalit_set_active_app', { app: appA.urn }), { key, headers });
+    expect((await post(call('amalit_list_memories'), { key, headers })).json.result.content[0].text).toContain(appA.urn);
   });
 
   it('b. the active organization is request-only for a caller with no stored selection', async () => {
@@ -610,9 +610,9 @@ describe('#5480 item 4: pins of behaviour that exists', () => {
     await db.orgMember.create({ data: { id: generateId(), organizationId: second.id, userId: user.id, role: 'CONTRIBUTOR' } });
     const membership = await db.orgMember.findFirstOrThrow({ where: { userId: user.id, organizationId: { not: second.id } }, include: { organization: true } });
     const org = membership.organization;
-    const set = await post(call('hadron_set_active_org', { org: org.urn }), { key });
+    const set = await post(call('amalit_set_active_org', { org: org.urn }), { key });
     expect(set.json.result.content[0].text).toContain('Active organization set to');
-    const info = await post(call('hadron_server_info'), { key });
+    const info = await post(call('amalit_server_info'), { key });
     expect(info.json.result.content[0].text).toContain('active organization: unresolved');
   });
 
@@ -622,7 +622,7 @@ describe('#5480 item 4: pins of behaviour that exists', () => {
   it('c. lock and unlock with no named session answer [session_required] in sessionless mode', async () => {
     sessionless();
     const key = await mintKey('portal');
-    for (const name of ['hadron_unlock_memory', 'hadron_lock_memory']) {
+    for (const name of ['amalit_unlock_memory', 'amalit_lock_memory']) {
       const out = await post(call(name, { memoryUrn: 'x:y', passphrase: 'p' }), { key });
       expect(out.json.result?.isError, name).toBe(true);
       expect(JSON.stringify(out.json.result?.content ?? out.json)).toContain(`[session_required] ${name}:`);
@@ -635,7 +635,7 @@ describe('#5480 item 4: pins of behaviour that exists', () => {
     const key = await mintKey('portal');
     const failing = vi.spyOn(db.appMember, 'findMany').mockRejectedValue(new Error('simulated database failure'));
     try {
-      expect((await post(call('hadron_list_memories'), { key })).status).toBe(503);
+      expect((await post(call('amalit_list_memories'), { key })).status).toBe(503);
     } finally { failing.mockRestore(); }
   }, 15_000);
 
@@ -661,13 +661,13 @@ describe('#5480 item 4: pins of behaviour that exists', () => {
 });
 
 describe('#5480 item 6: tool text for a request-only selection', () => {
-  it('hadron_set_active_org and hadron_set_active_scope drop "stored for this client" when the selection is request-only, and keep it with a client key', async () => {
+  it('amalit_set_active_org and amalit_set_active_scope drop "stored for this client" when the selection is request-only, and keep it with a client key', async () => {
     sessionless();
     const org = await db.organization.findFirstOrThrow();
     const scope = await db.scope.create({ data: { name: 'sl-scope', organizationId: org.id, createdBy: user.id } });
     const noKey = await mintKey('portal');
     const withKey = await mintKey('oauth:dcr_text');
-    for (const [tool, args] of [['hadron_set_active_org', { org: org.urn }], ['hadron_set_active_scope', { scope: scope.id }]] as const) {
+    for (const [tool, args] of [['amalit_set_active_org', { org: org.urn }], ['amalit_set_active_scope', { scope: scope.id }]] as const) {
       const bare = (await post(call(tool, args), { key: noKey })).json.result.content[0].text as string;
       expect(bare, tool).toContain('this request only');
       expect(bare, tool).not.toContain('stored for this client');

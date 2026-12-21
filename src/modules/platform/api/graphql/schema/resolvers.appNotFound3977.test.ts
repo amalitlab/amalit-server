@@ -3,7 +3,7 @@
  * gets: `APP_NOT_FOUND` "App not found.", on team chat read and post, the worker list, worker cast (and the team-role
  * reads that share the gate). A caller who CAN reach the App but lacks the role keeps FORBIDDEN.
  *
- * The MCP twins (`hadron_team_chat_read`, `hadron_list_workers`, `hadron_cast_worker`) are disabled over MCP since
+ * The MCP twins (`amalit_team_chat_read`, `amalit_list_workers`, `amalit_cast_worker`) are disabled over MCP since
  * #3082 (`offTeamTool`), so these gates are their only path; the GraphQL surface is pinned here.
  */
 import { describe, it, expect, beforeEach } from 'vitest';

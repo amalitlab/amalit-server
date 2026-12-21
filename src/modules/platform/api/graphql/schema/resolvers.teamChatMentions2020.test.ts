@@ -665,7 +665,7 @@ describe('S3 filter audience and transport boundaries', () => {
     const result = await graphql({schema: buildSchema(typeDefs), fieldResolver: (parent, args, context, info) => { const fields = resolvers[info.parentType.name as keyof typeof resolvers] as Record<string, Function> | undefined; const fn = fields?.[info.fieldName]; return typeof fn === 'function' ? fn(parent,args,context,info) : defaultFieldResolver(parent,args,context,info); }, source: 'query($app:ID!){teamChatMessages(appRef:$app,untagged:true){total items{teamTags{headId label}}}}', variableValues: {app: app.id}, contextValue: ctx(manager.id)});
     expect(result.errors).toBeUndefined();
     expect(JSON.parse(JSON.stringify(result.data))).toEqual({teamChatMessages:{total:1,items:[{teamTags:[]}]}});
-    // #3082: hadron_team_chat_read is off over MCP; its untagged filter is the resolver's, called directly.
+    // #3082: amalit_team_chat_read is off over MCP; its untagged filter is the resolver's, called directly.
     const page = await Q.teamChatMessages({}, {appRef: app.id, untagged: true}, ctx(manager.id));
     expect(page.items.map((m: {body: string}) => m.body).join('\n')).toContain('known empty');
     await expect(Q.teamChatMessages({}, {appRef: app.id, untagged: true, teamHeadRef: rook.id}, ctx(manager.id))).rejects.toMatchObject({extensions: {code: 'BAD_USER_INPUT'}});

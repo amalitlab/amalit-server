@@ -396,7 +396,7 @@
     ],
     "hasMore": false
   },
-  "MCP hadron_get_node: the child's URN for processes:release, its edges": {
+  "MCP amalit_get_node: the child's URN for processes:release, its edges": {
     "related": {
       "head": "Related:",
       "lines": [
@@ -414,7 +414,7 @@
       ]
     }
   },
-  "MCP hadron_get_node: the child's own notes:own, its edges": {
+  "MCP amalit_get_node: the child's own notes:own, its edges": {
     "related": null,
     "referencedBy": null
   }

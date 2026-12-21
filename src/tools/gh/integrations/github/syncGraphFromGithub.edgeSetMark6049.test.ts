@@ -1,5 +1,5 @@
 /**
- * hadron-server#6049: a Git sync (`syncGraphFromGithub`, also behind `hadron_sync_graph`) that writes a node's outgoing edges
+ * hadron-server#6049: a Git sync (`syncGraphFromGithub`, also behind `amalit_sync_graph`) that writes a node's outgoing edges
  * advances the node's edge-set freshness marker, removal included.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

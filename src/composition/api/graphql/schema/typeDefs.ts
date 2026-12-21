@@ -1111,7 +1111,7 @@ const restTypeDefs = `#graphql
     app
     aiServiceConfig
     user
-    "GraphQL only (hrn:node:hadronmemory.com:specs:cor:api:050): MCP hadron_search stays at seven types. Hits only for a person or worker session the task read gate admits. Matched on the title and handle (name) and on the served task URN (urn, #3950)."
+    "GraphQL only (hrn:node:hadronmemory.com:specs:cor:api:050): MCP amalit_search stays at seven types. Hits only for a person or worker session the task read gate admits. Matched on the title and handle (name) and on the served task URN (urn, #3950)."
     agentTask
   }
 
@@ -1762,7 +1762,7 @@ const restTypeDefs = `#graphql
     name: String!
     alias: String
     description: String
-    "Paragraph-length summary of this node. Opt-in on hadron_get_node via the contentScope parameter. hadron_find_nodes preview surfacing ships in spec 031 US2 — not yet live. Never surfaced in hadron_list_nodes. Cap is 2000 characters; longer values are rejected with NodeAbstractTooLongError. Empty + whitespace-only values normalize to null. Spec 031."
+    "Paragraph-length summary of this node. Opt-in on amalit_get_node via the contentScope parameter. amalit_find_nodes preview surfacing ships in spec 031 US2 — not yet live. Never surfaced in amalit_list_nodes. Cap is 2000 characters; longer values are rejected with NodeAbstractTooLongError. Empty + whitespace-only values normalize to null. Spec 031."
     abstract: String
     "Spec 032 — fingerprint of the content value at the time abstract was authored. SHA-256 of plaintext content, truncated to 8 hex chars. Compared at read time against computeContentHash(node.content) to detect staleness: the abstract may not reflect current content when the two differ, OR when this is NULL on a node that has both an abstract and content (#1128 — an abstract written before the body existed was never fingerprinted, so it has never been checked against it; that reads as unverified, not as verified). NULL is only a clean state when the node has no abstract, or no content for the abstract to describe. Note restoreNodeRevision restores this field verbatim, so restoring a snapshot taken while it was NULL reinstates the unverified state — correctly, since that abstract has never been checked against the restored content. System-managed; never settable via NodeInput."
     abstractOriginHash: String
@@ -1791,7 +1791,7 @@ const restTypeDefs = `#graphql
     embeddingFailedAt: DateTime
     """
     Spec 033 — last embed error message (diagnosability; also surfaced
-    by hadron_validate). Common values: encrypted-no-plaintext (#206),
+    by amalit_validate). Common values: encrypted-no-plaintext (#206),
     embedding-endpoint-unreachable, dimension-mismatch. Null when no
     failure has been recorded since the most recent success or revoke.
     System-managed.
@@ -7825,13 +7825,13 @@ const restTypeDefs = `#graphql
     nodeType: String
     "#725 — collection discriminator (e.g. \\"competitor\\" / \\"insight\\"). NULL for an ordinary node."
     objectType: String
-    "Whether this node can be run as a task by hadron_run_task (cor:api:060)."
+    "Whether this node can be run as a task by amalit_run_task (cor:api:060)."
     isRunnable: Boolean
     loc: String!
     name: String!
     alias: String
     description: String
-    "Paragraph-length summary of this node — see Node.abstract for the surfacing contract (hadron_get_node opt-in via contentScope; hadron_find_nodes preview ships in US2). Optional. Omit to preserve; null to clear; string to replace. Empty + whitespace-only normalize to null. Cap is 2000 characters; for the long form use \`content\`."
+    "Paragraph-length summary of this node — see Node.abstract for the surfacing contract (amalit_get_node opt-in via contentScope; amalit_find_nodes preview ships in US2). Optional. Omit to preserve; null to clear; string to replace. Empty + whitespace-only normalize to null. Cap is 2000 characters; for the long form use \`content\`."
     abstract: String
     content: String
     seq: Int
@@ -7848,7 +7848,7 @@ const restTypeDefs = `#graphql
     """
     Why this change was made — recorded on the revision-history snapshot
     (NodeRevision.revLabel, #620; historically it squatted in editedBy),
-    mirroring hadron_update_node's reason arg so CLI and MCP edits leave
+    mirroring amalit_update_node's reason arg so CLI and MCP edits leave
     equally-traceable history. Only an update snapshots a prior revision, so
     reason has no effect on a pure create.
     """
@@ -7927,7 +7927,7 @@ const restTypeDefs = `#graphql
     nodeType: String
     "#725 — collection discriminator (e.g. \\"competitor\\" / \\"insight\\"). NULL for an ordinary node."
     objectType: String
-    "Whether this node can be run as a task by hadron_run_task (cor:api:060)."
+    "Whether this node can be run as a task by amalit_run_task (cor:api:060)."
     isRunnable: Boolean
     """
     #1201 — what this node is FOR (open string). NOT 'nodeType' (the
@@ -8058,7 +8058,7 @@ const restTypeDefs = `#graphql
     nodeType: String
     "#725 — collection discriminator (e.g. \\"competitor\\"). Omit to preserve; null to clear."
     objectType: String
-    "Whether this node can be run as a task by hadron_run_task (cor:api:060). Omit to preserve."
+    "Whether this node can be run as a task by amalit_run_task (cor:api:060). Omit to preserve."
     isRunnable: Boolean
     """
     #1201 — what this node is FOR (open string). NOT 'nodeType' and NOT
@@ -8089,7 +8089,7 @@ const restTypeDefs = `#graphql
     """
     Why this change was made — recorded on the revision-history snapshot
     (NodeRevision.revLabel, #620; historically it squatted in editedBy),
-    mirroring hadron_update_node's reason arg. An inline-edge-only write
+    mirroring amalit_update_node's reason arg. An inline-edge-only write
     appends no revision, so it creates no history row on which to record this
     reason.
     """
@@ -9147,7 +9147,7 @@ const restTypeDefs = `#graphql
     """
     Why this change was made — recorded on each changed node's revision-history
     snapshot (NodeRevision.revLabel, #620; historically it squatted in
-    editedBy), mirroring hadron_update_node's reason arg.
+    editedBy), mirroring amalit_update_node's reason arg.
     """
     reason: String
   }
@@ -9426,7 +9426,7 @@ const restTypeDefs = `#graphql
     anything is written, because there is no start to qualify.
     """
     startSettingsApplied: Boolean
-    "The session's stated intent (Session.plan) - what this session is about. MCP's hadron_start_session description lands here."
+    "The session's stated intent (Session.plan) - what this session is about. MCP's amalit_start_session description lands here."
     plan: String
     """
     #943 / cor:api:140: the App this session is a unit of work for, as a PK or
@@ -12020,7 +12020,7 @@ const restTypeDefs = `#graphql
     two list it. Readable by whoever may read the Agent's system memory; a
     listed task outside the chain's memories is returned only when its own
     memory is readable too. Refused as AGENT_NOT_FOUND otherwise. The MCP tool
-    hadron_agent_tasks returns the same list. Accepts the Agent's ID or URN.
+    amalit_agent_tasks returns the same list. Accepts the Agent's ID or URN.
     #2421, #5284: an optional phrase ranks only runnable effective-chain tasks
     with non-empty abstracts, by the vector similarity of the abstract (score),
     best first; with no embedding available, by keyword on the abstract, with
@@ -12036,7 +12036,7 @@ const restTypeDefs = `#graphql
     #5170 - lint an Agent's role tasks as a set: the same tasks agentTaskList returns (hrn:node:hadronmemory.com:specs:cor:dmo:050:15),
     read through the same gate, so a task or link target the caller cannot read is never named: a link into an
     unreadable memory answers byte-identically to a link to a missing node (hrn:node:hadronmemory.com:specs:cor:api:140:03).
-    Deterministic and model-free; it reports and never fixes. hadron_agent_task_lint returns the same answer.
+    Deterministic and model-free; it reports and never fixes. amalit_agent_task_lint returns the same answer.
     An unknown or unreadable Agent is AGENT_NOT_FOUND alike. An Agent with more than 1500 tasks is refused
     ROLE_TASK_LINT_TOO_LARGE (extensions limit and count), judged on the count before any task is read.
     """
@@ -12058,7 +12058,7 @@ const restTypeDefs = `#graphql
     unreadable. A phrase is 1 to 512 characters after trimming (the one bound every search surface shares, #5360);
     an eventCode is trimmed and 1 to 64 characters, the register loc atom bound (#5360) — both judged before
     any read. Nothing is recorded or logged. The MCP tool
-    hadron_get_instructions returns the same answer. Accepts IDs or URNs.
+    amalit_get_instructions returns the same answer. Accepts IDs or URNs.
     """
     agentInstructions(agentRef: ID, appRef: ID, phrase: String, eventCode: String): AgentInstructions!
     """
@@ -12066,13 +12066,13 @@ const restTypeDefs = `#graphql
     processes index lists (STARTS, with the edge's trigger), then the ones with
     a stage edge (named 'stage ...') to one of its agentTaskList tasks (INVOLVED, no
     trigger), each once. Same gate as agentTaskList; the MCP tool
-    hadron_agent_processes returns the same list. Accepts the Agent's ID or URN.
+    amalit_agent_processes returns the same list. Accepts the Agent's ID or URN.
     """
     agentProcessList(ref: ID!): [AgentListedProcess!]!
     """
     #3843 (hrn:node:hadronmemory.com:specs:cor:agt:040:05, hrn:node:hadronmemory.com:specs:cor:agt:040:10) - the
     boot prompt an Agent would be served now, rendered, for a caller that binds no worker (an MCP-only agent; the MCP
-    tool hadron_agent_boot_prompt returns the same text). A pure read: it binds nothing, starts or ends no session and
+    tool amalit_agent_boot_prompt returns the same text). A pure read: it binds nothing, starts or ends no session and
     records no ServedPrompt; the answer is the current serve, never what a session was given, so an approval between
     two calls can change it. Without appRef it reads the Agent's own pointer, visible to a caller who may read the
     Agent's system memory. With appRef it reads what a chat in that App would be given (the install's pointer, then
@@ -13016,7 +13016,7 @@ const restTypeDefs = `#graphql
     """
     Identity of the hadron-server this GraphQL endpoint is bound to: the
     server-identity version and the deployment's canonical base URL. The
-    GraphQL counterpart to the hadron_server_info MCP tool — both read the
+    GraphQL counterpart to the amalit_server_info MCP tool — both read the
     same getDeploymentInfo() helper, so MCP and GraphQL callers get one
     consistent answer to "which server/API am I talking to?".
 
@@ -13041,7 +13041,7 @@ const restTypeDefs = `#graphql
     # Spec 040 — the run audit surface (what ran, why, what it cost).
     """
     The next sibling node under a parent, ordered by seq (#817) — the GraphQL
-    twin of hadron_get_next_node, so guided reading order is no longer MCP-only.
+    twin of amalit_get_next_node, so guided reading order is no longer MCP-only.
 
     parentRef / currentRef take a node PK or a fully-qualified URN
     (cor:api:140). Omit currentRef to get the FIRST child.
@@ -13062,7 +13062,7 @@ const restTypeDefs = `#graphql
 
     """
     Render a run/action node WITHOUT executing it (#818) — the GraphQL twin of
-    hadron_run_action, which despite its name executes nothing: it loads the
+    amalit_run_action, which despite its name executes nothing: it loads the
     node, resolves its dependency edges, and renders with args.
 
     runTask covers the EXECUTE half. This is the render half, for previewing a
@@ -13083,7 +13083,7 @@ const restTypeDefs = `#graphql
     (an edge may cross memories), and an edge whose target was soft-deleted is
     skipped so a preview cannot resurrect removed instructions.
 
-    NOTE this is NOT the legacy MCP hadron_run_action bundle, which does a
+    NOTE this is NOT the legacy MCP amalit_run_action bundle, which does a
     literal placeholder replace and inlines every outgoing edge. Where the two
     differ, this one matches execution.
 
@@ -13095,7 +13095,7 @@ const restTypeDefs = `#graphql
     renderRunNode(nodeRef: String!, args: JSON): String!
 
     """
-    Memory health audit (#819) — the GraphQL twin of hadron_validate, which was
+    Memory health audit (#819) — the GraphQL twin of amalit_validate, which was
     MCP-only, so the CLI, the portal and CI had no way to answer "is this
     memory healthy?".
 
@@ -14213,7 +14213,7 @@ const restTypeDefs = `#graphql
 
     Exempt from its OWN kind only — it is fully subject to every other kind and
     to Channel address protection, so it cannot forge a chat message.
-    Deliberately NOT an MCP tool: an agent's node surface is hadron_create_node,
+    Deliberately NOT an MCP tool: an agent's node surface is amalit_create_node,
     which refuses, and that absence is the mechanism rather than an oversight.
     """
     createSpecNode(input: CreateNodeInput!): Node!
@@ -14294,7 +14294,7 @@ const restTypeDefs = `#graphql
     Exempt from its OWN kind only — it is fully subject to every other kind and
     to Channel address protection, so it cannot forge a chat message.
     This mutation is not itself an MCP tool; its MCP counterpart is the
-    deliberate hadron_create_review tool, separate from hadron_create_node,
+    deliberate amalit_create_review tool, separate from amalit_create_node,
     which refuses (#1301 names it in the refusal).
     """
     createReviewNode(input: CreateNodeInput!): Node!
@@ -14302,7 +14302,7 @@ const restTypeDefs = `#graphql
     """
     #1201 — the UPDATE door for the review kind, and the counterpart of
     createReviewNode. Same posture: pure routing, exempt from its own kind only;
-    its MCP counterpart is hadron_update_review.
+    its MCP counterpart is amalit_update_review.
 
     It is needed because the gate reads the RESULTING state: editing a node that
     already carries this kind still produces one, so the generic updateNode
@@ -14329,7 +14329,7 @@ const restTypeDefs = `#graphql
     Exempt from its OWN kind only — it is fully subject to every other kind and
     to Channel address protection, so it cannot forge a chat message.
     This mutation is not itself an MCP tool; its MCP counterpart is the
-    deliberate hadron_create_task tool, separate from hadron_create_node,
+    deliberate amalit_create_task tool, separate from amalit_create_node,
     which refuses (#1301 names it in the refusal).
 
     #4864 — with index, the SAME door also writes the task's tasks-index
@@ -14354,7 +14354,7 @@ const restTypeDefs = `#graphql
     """
     #1201 — the UPDATE door for the task kind, and the counterpart of
     createTaskNode. Same posture: pure routing, exempt from its own kind only;
-    its MCP counterpart is hadron_update_task.
+    its MCP counterpart is amalit_update_task.
 
     It is needed because the gate reads the RESULTING state: editing a node that
     already carries this kind still produces one, so the generic updateNode
@@ -14507,14 +14507,14 @@ const restTypeDefs = `#graphql
     """
     Delete a node identified by 'nodeRef' (a node ID or fully-qualified URN;
     #542). Soft-delete by default (sets deletedAt; the node disappears from
-    reads, matching the hadron_delete_node MCP tool). Pass hard: true to
+    reads, matching the amalit_delete_node MCP tool). Pass hard: true to
     remove the row entirely (cascades edges + NodeRevision via FK) —
     irreversible. #391. A re-delete of an already soft-deleted node is
     idempotent (the ref resolves through the tombstone).
 
     If the node has descendants (nodes under its loc prefix), a plain delete
     REFUSES with NODE_HAS_DESCENDANTS (carrying the count) rather than silently
-    orphaning the subtree — parity with the hadron_delete_node MCP tool. Pass
+    orphaning the subtree — parity with the amalit_delete_node MCP tool. Pass
     recursive: true to delete the node's whole loc-subtree — the node at its loc
     PLUS every descendant, matched on ':' path boundaries (so deleting 'auth'
     does not touch 'authoring'). The subtree lives in one memory, so the single
@@ -14619,7 +14619,7 @@ const restTypeDefs = `#graphql
     "#5001 (hrn:node:hadronmemory.com:specs:cor:acl:140:07) — withdraw an open grant signing selection; its open items end with it. Only the requester account, among those who may read every grant in it. Refusals: FORBIDDEN while impersonating, SIGNING_REQUEST_NOT_FOUND (unknown and unreadable alike), SIGNING_REQUEST_NOT_REQUESTER, SIGNING_REQUEST_ENDED (extensions.state)."
     withdrawGrantSigningSelection(id: ID!): GrantSigningSelection!
     """
-    #3690 PR 2 (hrn:node:hadronmemory.com:specs:cor:acl:140:05) — ask for a grant. A bound worker session may call it, in its own App, for itself or its role agent (installed and licensed in the App). #3711: a PERSON who manages the App may call it too, naming the App in input.appRef, for any holder CreateGrantInput.holderKind allows (a worker of the App, an agent installed and licensed in it, the App itself for memory.read, memory.write and secret.use, or a person for secret.reveal); the row records that person, never a worker. Either way the row is born pending and allows nothing until it is signed (#3649). Returns the grant as grant(ref:) reads it (a manager reads it as appGrants does). Refusals, each before any write and none naming a submitted value: GRANT_REQUESTER_NOT_WORKER, GRANT_NOT_MANAGER (a person arm caller who does not manage the App, and an unknown App: the same answer), GRANT_HOLDER_NOT_ALLOWED (a holder kind or action CreateGrantInput.holderKind does not allow; a worker that is retired or not of this App; an agent that is deleted or not installed and licensed in this App; an App other than this one, or a deleted one, or for memory.read and memory.write an uninstalled one; a deleted person; or a worker session naming a worker or agent other than itself or its role agent), GRANT_ACTION_UNKNOWN, GRANT_VALUES_INVALID (a value that does not match the action's declared parameters, or an undeclared key, or a list above 100 entries per parameter, or a node-typed value that does not name a node the requester can read: a missing, deleted, unreadable and malformed id are the same answer, hrn:node:hadronmemory.com:specs:cor:acl:140:07), GRANT_TERMS_INVALID (including a reason above 2,000 Unicode code points; hrn:node:hadronmemory.com:specs:cor:acl:140:01). These write-path limits never prevent rebuilding an existing grant's signature terms. Over MCP only the person arm exists (hadron_create_grant, ruling 0255 item 21). Present only where signing is switched on (PASSKEY_SIGNING_ENABLED). A memory.read grant with a branch (hadron-server#5412) is narrower than its words in one way: a memory its holder reaches only through branch grants is readable only by point read, listing and search (node(ref) and findNodes; hadron_get_node, hadron_get_nodes, hadron_list_nodes and hadron_find_nodes), and only inside the branch; every other surface (edges, comments, revisions, exports, assets, the memory record, graph view, sync) treats it as unreadable, and memory lists do not show it, so its holder finds it only by reference.
+    #3690 PR 2 (hrn:node:hadronmemory.com:specs:cor:acl:140:05) — ask for a grant. A bound worker session may call it, in its own App, for itself or its role agent (installed and licensed in the App). #3711: a PERSON who manages the App may call it too, naming the App in input.appRef, for any holder CreateGrantInput.holderKind allows (a worker of the App, an agent installed and licensed in it, the App itself for memory.read, memory.write and secret.use, or a person for secret.reveal); the row records that person, never a worker. Either way the row is born pending and allows nothing until it is signed (#3649). Returns the grant as grant(ref:) reads it (a manager reads it as appGrants does). Refusals, each before any write and none naming a submitted value: GRANT_REQUESTER_NOT_WORKER, GRANT_NOT_MANAGER (a person arm caller who does not manage the App, and an unknown App: the same answer), GRANT_HOLDER_NOT_ALLOWED (a holder kind or action CreateGrantInput.holderKind does not allow; a worker that is retired or not of this App; an agent that is deleted or not installed and licensed in this App; an App other than this one, or a deleted one, or for memory.read and memory.write an uninstalled one; a deleted person; or a worker session naming a worker or agent other than itself or its role agent), GRANT_ACTION_UNKNOWN, GRANT_VALUES_INVALID (a value that does not match the action's declared parameters, or an undeclared key, or a list above 100 entries per parameter, or a node-typed value that does not name a node the requester can read: a missing, deleted, unreadable and malformed id are the same answer, hrn:node:hadronmemory.com:specs:cor:acl:140:07), GRANT_TERMS_INVALID (including a reason above 2,000 Unicode code points; hrn:node:hadronmemory.com:specs:cor:acl:140:01). These write-path limits never prevent rebuilding an existing grant's signature terms. Over MCP only the person arm exists (amalit_create_grant, ruling 0255 item 21). Present only where signing is switched on (PASSKEY_SIGNING_ENABLED). A memory.read grant with a branch (hadron-server#5412) is narrower than its words in one way: a memory its holder reaches only through branch grants is readable only by point read, listing and search (node(ref) and findNodes; amalit_get_node, amalit_get_nodes, amalit_list_nodes and amalit_find_nodes), and only inside the branch; every other surface (edges, comments, revisions, exports, assets, the memory record, graph view, sync) treats it as unreadable, and memory lists do not show it, so its holder finds it only by reference.
     """
     createGrant(input: CreateGrantInput!): Grant!
     """
@@ -14847,7 +14847,7 @@ const restTypeDefs = `#graphql
     The reference is
     resolved by the shared resolveNodeRef (#542). A bare loc without a memory
     is rejected — pass a full URN or an ID. For loose-name matching and
-    interactive task selection use the MCP hadron_run_task tool, which
+    interactive task selection use the MCP amalit_run_task tool, which
     resolves to a concrete nodeRef before calling this.
     By default RENDERS the task: returns the assembled instructions (node content
     with {{arg}} substitution and referenced nodes) for an LLM agent to execute.
@@ -17367,7 +17367,7 @@ const restTypeDefs = `#graphql
     have to guess, and the two readings differ (preserve vs wipe). Pass \`[]\`
     to clear deliberately. It is merged into the node's \`data\` rather than replacing it,
     and the write is guarded on the row's revision — a concurrent generic node
-    write (updateNode, hadron_update_node_data) refuses TEAM_ROLE_DATA_CONFLICT
+    write (updateNode, amalit_update_node_data) refuses TEAM_ROLE_DATA_CONFLICT
     rather than silently reverting, since those surfaces do not take this one's
     lock. Retry after re-reading. A description-only edit carries no data and
     takes no guard.

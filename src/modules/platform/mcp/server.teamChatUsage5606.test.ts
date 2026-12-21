@@ -2,7 +2,7 @@
  * #5606 (S1 of #1443) — the MCP side of "a delivered chat message records no
  * node read event".
  *
- * The issue's acceptance names MCP `hadron_team_chat_read` / `hadron_channel_read`
+ * The issue's acceptance names MCP `amalit_team_chat_read` / `amalit_channel_read`
  * as delivery doors. They are not reachable doors: since the MCP team cut
  * (#3082) both are registered through `offTeamTool`, which registers nothing
  * with the SDK — `tools/list` omits them and a call answers the SDK's
@@ -16,7 +16,7 @@
  *
  * What THIS file pins over the real /mcp transport:
  *   1. Vera's condition 2 (scope is the delivery, not the node type):
- *      `hadron_get_node` on a chat-message URN still records exactly one
+ *      `amalit_get_node` on a chat-message URN still records exactly one
  *      `read` — the generic node door is untouched.
  *   2. The two chat-read doors are CLOSED (a call answers unknown-tool,
  *      `tools/list` omits them), so the acceptance's MCP items are pinned at
@@ -120,10 +120,10 @@ let mcpSessionId: string | undefined;
 const session = async () => mcpSessionId ?? (mcpSessionId = await open());
 
 describe('#5606 the generic node door keeps recording (Vera condition 2)', () => {
-  it('hadron_get_node on a chat-message URN still records exactly one read', async () => {
+  it('amalit_get_node on a chat-message URN still records exactly one read', async () => {
     const msg = await say('counted by the generic read');
 
-    const { text } = await call('hadron_get_node', { urn: emitNodeUrnV2(memory.urn, msg.loc) });
+    const { text } = await call('amalit_get_node', { urn: emitNodeUrnV2(memory.urn, msg.loc) });
     expect(text).toContain('counted by the generic read');
 
     await drainNodeUsage(db);
@@ -136,13 +136,13 @@ describe('#5606 the generic node door keeps recording (Vera condition 2)', () =>
 
 describe('#5606 the MCP chat-read doors are closed (#3082), so the acceptance pins at the resolver', () => {
   it('a call to either chat-read tool answers the SDK unknown-tool error', async () => {
-    const teamRead = await call('hadron_team_chat_read', { app: app.id });
+    const teamRead = await call('amalit_team_chat_read', { app: app.id });
     expect(teamRead.error?.code).toBe(-32602);
-    expect(teamRead.error?.message).toContain('hadron_team_chat_read');
+    expect(teamRead.error?.message).toContain('amalit_team_chat_read');
 
-    const channelRead = await call('hadron_channel_read', { channel: channel.id });
+    const channelRead = await call('amalit_channel_read', { channel: channel.id });
     expect(channelRead.error?.code).toBe(-32602);
-    expect(channelRead.error?.message).toContain('hadron_channel_read');
+    expect(channelRead.error?.message).toContain('amalit_channel_read');
 
     await drainNodeUsage(db);
     expect(await db.usageEvent.findMany({ where: { type: 'read' } })).toEqual([]);
@@ -154,8 +154,8 @@ describe('#5606 the MCP chat-read doors are closed (#3082), so the acceptance pi
     const raw = await res.text();
     const data = raw.split('\n').find((l) => l.startsWith('data:'))?.slice(5) ?? raw;
     const names = ((JSON.parse(data).result?.tools ?? []) as Array<{ name: string }>).map((t) => t.name);
-    expect(names).not.toContain('hadron_team_chat_read');
-    expect(names).not.toContain('hadron_channel_read');
-    expect(names).toContain('hadron_get_node'); // the list itself is sound
+    expect(names).not.toContain('amalit_team_chat_read');
+    expect(names).not.toContain('amalit_channel_read');
+    expect(names).toContain('amalit_get_node'); // the list itself is sound
   });
 });

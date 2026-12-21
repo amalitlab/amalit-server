@@ -71,9 +71,9 @@ describe('#1987 org task catalogue excludes App-memory tasks', () => {
     expect(locs(hits)).toEqual(['tasks:org-task']);
   });
 
-  it.each(['owner', 'participant'])('%s: global without orgId omits the App task (MCP hadron_find_nodes)', async who => {
+  it.each(['owner', 'participant'])('%s: global without orgId omits the App task (MCP amalit_find_nodes)', async who => {
     const srv = createTestableMcpServer({ ...context(who), clientId: `user:${users[who]}` });
-    const text = await srv.callToolText('hadron_find_nodes', { scope: 'global', isRunnable: true });
+    const text = await srv.callToolText('amalit_find_nodes', { scope: 'global', isRunnable: true });
     expect(text).toContain('tasks:org-task');
     expect(text).not.toContain('tasks:app-task');
   });
@@ -170,9 +170,9 @@ describe('#2884 App-scoped knowledge and group memories are not in the org catal
     expect(listed).toContain('tasks:org-task');
   });
 
-  it.each(['knowledge', 'group'] as const)('MCP hadron_find_nodes over the global view omits the App-scoped %s task', async cls => {
+  it.each(['knowledge', 'group'] as const)('MCP amalit_find_nodes over the global view omits the App-scoped %s task', async cls => {
     const srv = createTestableMcpServer({ ...context('operator'), clientId: `user:${users.operator}` });
-    const text = await srv.callToolText('hadron_find_nodes', { scope: 'global', isRunnable: true });
+    const text = await srv.callToolText('amalit_find_nodes', { scope: 'global', isRunnable: true });
     expect(text).toContain('tasks:org-task');
     expect(text).not.toContain(loc[cls]);
   });

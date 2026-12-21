@@ -285,10 +285,10 @@ describe('#1149 the profile never widens a list', () => {
   });
 });
 
-// #3082: the 'hadron_get_worker delegates' block is removed (the tool is disabled on MCP; its text lines were MCP-only). The
+// #3082: the 'amalit_get_worker delegates' block is removed (the tool is disabled on MCP; its text lines were MCP-only). The
 // masking it proved is the resolver's: strangers are pinned above ('every working-state field masks', 'prompt masks...') and
 // participants in 'Working state'. The departed-participant case is moved to a resolver read here.
-describe('#1149 a departed participant reads like a stranger (moved from the MCP hadron_get_worker pin, #3082)', () => {
+describe('#1149 a departed participant reads like a stranger (moved from the MCP amalit_get_worker pin, #3082)', () => {
   it('working state masks once the participant loses its org membership', async () => {
     const fields = 'name hasLiveSession signature heldByUserId';
     const before = await readWorker(teamDan.id, ctx(contributor.id), fields);

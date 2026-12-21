@@ -1,6 +1,6 @@
 import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
 /**
- * #940 — hadron_start_session delegates to resolvers.Mutation.startSession
+ * #940 — amalit_start_session delegates to resolvers.Mutation.startSession
  * (findings:node-write-surface-invariants — MCP tools delegate, never
  * re-implement), which is what gives MCP the workerRef binding at parity with
  * GraphQL: WORKER_RETIRED, SESSION_WORKER_NOT_IN_APP, and the WORKER_TAKEN
@@ -71,10 +71,10 @@ function hybridAuth(): AuthContext {
   return { userId: user.id, appId: app.id, roles: ['READER'], clientId: `user:${user.id}` };
 }
 
-describe('hadron_start_session without a worker (#940, #990)', () => {
+describe('amalit_start_session without a worker (#940, #990)', () => {
   it('without workerRef the tool still starts a plain session (the pre-#940 shape)', async () => {
     const srv = createTestableMcpServer(hybridAuth());
-    const out = await srv.callToolText('hadron_start_session', { description: 'plain' });
+    const out = await srv.callToolText('amalit_start_session', { description: 'plain' });
     expect(out).toContain('Session started:');
     const sessionId = out.match(/Session started: (\S+)/)?.[1];
     const row = await db.session.findUniqueOrThrow({ where: { id: sessionId! } });
@@ -85,7 +85,7 @@ describe('hadron_start_session without a worker (#940, #990)', () => {
 
   it('says nothing about briefings when no worker is bound', async () => {
     const srv = createTestableMcpServer(hybridAuth());
-    const out = await srv.callToolText('hadron_start_session', { description: 'solo work' });
+    const out = await srv.callToolText('amalit_start_session', { description: 'solo work' });
     expect(out).toContain('Session started:');
     expect(out).not.toContain('Working as');
     expect(out).not.toContain('briefing');

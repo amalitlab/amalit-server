@@ -176,7 +176,7 @@ describe('delivery settings #2025', () => {
       if (r.body.kind !== 'single') throw new Error('unexpected multipart result');
       expect(r.body.singleResult.errors).toBeUndefined();
       expect(r.body.singleResult.data?.setAppDeliverySettings).toEqual({ ...defaults, busyDelaySeconds: 500 });
-      // #3082: the hadron_delivery_settings_get/_set MCP legs are gone with the tools; the resolver keeps the same rules.
+      // #3082: the amalit_delivery_settings_get/_set MCP legs are gone with the tools; the resolver keeps the same rules.
       expect(await get()).toMatchObject({ busyDelaySeconds: 500 });
       expect(await set({ busyDelaySeconds: 450 })).toMatchObject({ busyDelaySeconds: 450 });
       await expect(set({ busyDelaySeconds: null })).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
@@ -262,7 +262,7 @@ describe('#2138 §3.6 — the team pause', () => {
     expect((await db.workerWakeSettings.findUniqueOrThrow({ where: { workerId } })).pausedUntil).toEqual(until);
   });
 
-  it('is exposed on the App (its MCP twin hadron_set_team_pause is disabled, #3082)', async () => {
+  it('is exposed on the App (its MCP twin amalit_set_team_pause is disabled, #3082)', async () => {
     await pause(true);
     const { typeDefs } = await import('../../../../../composition/api/graphql/schema/typeDefs.js');
     expect(typeDefs).toContain('teamPausedAt: DateTime');

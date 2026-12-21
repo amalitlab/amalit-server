@@ -44,7 +44,7 @@ async function fixture() {
   await db.appMember.create({ data: { appId: app.id, userId: user.id, role: 'owner' } });
   const memory = await db.memory.create({ data: { name: 'Flow', urn: 'adopt.test:flow', class: 'knowledge', organizationId: org.id } });
   const entry = await db.node.create({ data: { memoryId: memory.id, loc: 'entry', name: 'Weekly report', isRunnable: true, content: 'approved', data: { tools: ['web_search'], output: { writeTo: 'hrn:node:adopt.test:flow:out', mode: 'append' } } } });
-  const next = await db.node.create({ data: { memoryId: memory.id, loc: 'next', name: 'Summarise', isRunnable: true, content: 'approved next', data: { tools: ['hadron_get_node'] } } });
+  const next = await db.node.create({ data: { memoryId: memory.id, loc: 'next', name: 'Summarise', isRunnable: true, content: 'approved next', data: { tools: ['amalit_get_node'] } } });
   await db.edge.create({ data: { memoryId: memory.id, sourceId: entry.id, targetId: next.id, name: 'next', loc: 'entry:next:next' } });
   // #2712: a run needs an installed Agent with a served boot prompt (R74).
   const agent = await db.agent.create({ data: { id: generateId(), organizationId: org.id, urn: 'adopt.test:runner', name: 'runner' } });
@@ -156,8 +156,8 @@ describe('state and projection', () => {
     const f = await fixture();
     const d = await detail(f, 'SCHEDULE');
     expect(d.summary.name).toBe('Weekly report');
-    expect(d.summary.tools).toEqual(['hadron_get_node', 'web_search']);
-    expect(d.summary.flows.map((x: any) => [x.name, x.tools])).toEqual(expect.arrayContaining([['Weekly report', ['web_search']], ['Summarise', ['hadron_get_node']]]));
+    expect(d.summary.tools).toEqual(['amalit_get_node', 'web_search']);
+    expect(d.summary.flows.map((x: any) => [x.name, x.tools])).toEqual(expect.arrayContaining([['Weekly report', ['web_search']], ['Summarise', ['amalit_get_node']]]));
     expect(d.summary.writes.join('\n')).toMatch(/adopt\.test:flow:out/);
     expect(d.summary.writes.join('\n')).toMatch(/not bound|without a new approval|can change/i);
     expect(d.summary.schedule).toMatch(/0 6 \* \* 1/);

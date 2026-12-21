@@ -1,5 +1,5 @@
 /**
- * #1667 — hadron_set_asset_public_link: PARITY with GraphQL setAssetPublicLink. Both call the one core
+ * #1667 — amalit_set_asset_public_link: PARITY with GraphQL setAssetPublicLink. Both call the one core
  * (src/modules/core/lib/asset/publicLink.ts), so the same principal meets the same refusal and the same audit on both.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -38,26 +38,26 @@ beforeEach(async () => {
   memoryId = (await db.memory.create({ data: { id: generateId(), class: 'knowledge', organizationId: org.id, urn: `${org.urn}:k`, name: 'k', visibility: 'ORGANIZATION' } })).id;
 });
 
-describe('hadron_set_asset_public_link', () => {
+describe('amalit_set_asset_public_link', () => {
   it('a manager switches it on and off, and the result never reads an empty URL as "off"', async () => {
     const id = await asset();
-    const on = await mcp(admin.id).callToolText('hadron_set_asset_public_link', { asset: id, enabled: true });
+    const on = await mcp(admin.id).callToolText('amalit_set_asset_public_link', { asset: id, enabled: true });
     expect(on).toContain('public link ON');
     expect(on).toContain(`publicUrl: https://hadron.example/assets/${id}`);
     expect((await db.asset.findUniqueOrThrow({ where: { id } })).publicLinkEnabled).toBe(true);
     delete process.env.BASE_URL;
-    const noOrigin = await mcp(admin.id).callToolText('hadron_set_asset_public_link', { asset: id, enabled: true });
+    const noOrigin = await mcp(admin.id).callToolText('amalit_set_asset_public_link', { asset: id, enabled: true });
     expect(noOrigin).toContain('public link ON');
     expect(noOrigin).toContain('publicUrl: (none)');
     expect(noOrigin).toContain('publicLinkAvailable: true');
-    const off = await mcp(admin.id).callToolText('hadron_set_asset_public_link', { asset: id, enabled: false });
+    const off = await mcp(admin.id).callToolText('amalit_set_asset_public_link', { asset: id, enabled: false });
     expect(off).toContain('public link OFF');
     expect(await db.assetPublicLinkAudit.count({ where: { assetId: id } })).toBe(3);
   });
 
   it('an ordinary writer meets the same refusal as on GraphQL, and nothing changes', async () => {
     const id = await asset();
-    const text = await mcp(writer.id).callToolText('hadron_set_asset_public_link', { asset: id, enabled: true });
+    const text = await mcp(writer.id).callToolText('amalit_set_asset_public_link', { asset: id, enabled: true });
     expect(text).toMatch(/^\[permission_denied\]/);
     await expect(M.setAssetPublicLink({}, { assetRef: id, enabled: true }, { db, userId: writer.id, roles: [] } as Context))
       .rejects.toMatchObject({ code: 'PERMISSION_DENIED' });

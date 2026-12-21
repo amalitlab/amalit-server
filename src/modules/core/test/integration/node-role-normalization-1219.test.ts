@@ -181,7 +181,7 @@ describe('#1219 Node.role empty normalization (cor:dmo:060:02, ruling A)', () =>
   });
 });
 
-describe('#1219 MCP: hadron_create_node / hadron_update_node (inline parity writers, #206)', () => {
+describe('#1219 MCP: amalit_create_node / amalit_update_node (inline parity writers, #206)', () => {
   // The MCP node tools are NOT writeNodeCore delegates — they are inline
   // parity writers, so the writeNodeCore normalization does not reach them
   // (Xavier #13258 / Celine #13261, the P2 of the first head). These pins
@@ -190,24 +190,24 @@ describe('#1219 MCP: hadron_create_node / hadron_update_node (inline parity writ
     createTestableMcpServer({ userId: (fx.ctx as { userId: string }).userId, roles: ['ADMIN'] });
 
   it('create: an empty or whitespace role stores null, not verbatim', async () => {
-    await mcp().callToolText('hadron_create_node', { urn: `hrn:node:${fx.memory.urn}:m-empty`, name: 'M empty', role: '' });
-    await mcp().callToolText('hadron_create_node', { urn: `hrn:node:${fx.memory.urn}:m-ws`, name: 'M ws', role: '   ' });
+    await mcp().callToolText('amalit_create_node', { urn: `hrn:node:${fx.memory.urn}:m-empty`, name: 'M empty', role: '' });
+    await mcp().callToolText('amalit_create_node', { urn: `hrn:node:${fx.memory.urn}:m-ws`, name: 'M ws', role: '   ' });
     expect((await persisted('m-empty')).role).toBeNull();
     expect((await persisted('m-ws')).role).toBeNull();
   });
 
   it('create: a real role is stored verbatim, and omit leaves it unset', async () => {
-    await mcp().callToolText('hadron_create_node', { urn: `hrn:node:${fx.memory.urn}:m-real`, name: 'M real', role: 'anchor' });
-    await mcp().callToolText('hadron_create_node', { urn: `hrn:node:${fx.memory.urn}:m-omit`, name: 'M omit' });
+    await mcp().callToolText('amalit_create_node', { urn: `hrn:node:${fx.memory.urn}:m-real`, name: 'M real', role: 'anchor' });
+    await mcp().callToolText('amalit_create_node', { urn: `hrn:node:${fx.memory.urn}:m-omit`, name: 'M omit' });
     expect((await persisted('m-real')).role).toBe('anchor');
     expect((await persisted('m-omit')).role).toBeNull();
   });
 
   it('update: an empty role CLEARS; omit PRESERVES', async () => {
-    await mcp().callToolText('hadron_create_node', { urn: `hrn:node:${fx.memory.urn}:m-clr`, name: 'M clr', role: 'anchor' });
-    await mcp().callToolText('hadron_update_node', { urn: `hrn:node:${fx.memory.urn}:m-clr`, name: 'M clr' });
+    await mcp().callToolText('amalit_create_node', { urn: `hrn:node:${fx.memory.urn}:m-clr`, name: 'M clr', role: 'anchor' });
+    await mcp().callToolText('amalit_update_node', { urn: `hrn:node:${fx.memory.urn}:m-clr`, name: 'M clr' });
     expect((await persisted('m-clr')).role).toBe('anchor');
-    await mcp().callToolText('hadron_update_node', { urn: `hrn:node:${fx.memory.urn}:m-clr`, role: '' });
+    await mcp().callToolText('amalit_update_node', { urn: `hrn:node:${fx.memory.urn}:m-clr`, role: '' });
     expect((await persisted('m-clr')).role).toBeNull();
   });
 });

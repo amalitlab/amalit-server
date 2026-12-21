@@ -1,5 +1,5 @@
 /**
- * #5094 Acceptance 5 (MCP half): `hadron_find_nodes granularity:chunk` on an encrypted memory prints each passage's header
+ * #5094 Acceptance 5 (MCP half): `amalit_find_nodes granularity:chunk` on an encrypted memory prints each passage's header
  * line and one fixed "not stored" line, and does not throw on the null text.
  */
 import { randomUUID } from 'node:crypto';
@@ -43,9 +43,9 @@ beforeEach(async () => {
 });
 afterAll(() => { resetEmbeddingClientForTests(); delete process.env.EMBEDDING_API_URL; });
 
-const find = (memoryUrn: string) => mcp.callToolText('hadron_find_nodes', { memoryUrn, query: 'q', mode: 'vector', granularity: 'chunk' });
+const find = (memoryUrn: string) => mcp.callToolText('amalit_find_nodes', { memoryUrn, query: 'q', mode: 'vector', granularity: 'chunk' });
 
-describe('#5094 hadron_find_nodes granularity:chunk on an encrypted memory', () => {
+describe('#5094 amalit_find_nodes granularity:chunk on an encrypted memory', () => {
   it('prints the header lines and the fixed not-stored line, never the passage text, and does not throw', async () => {
     const out = await find(encUrn);
     expect(out).toMatch(/\[chunk \d+ @ chars \d+-\d+\]/);

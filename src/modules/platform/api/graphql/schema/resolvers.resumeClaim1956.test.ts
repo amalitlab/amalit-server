@@ -278,7 +278,7 @@ describe('the fast path, no claim', () => {
   });
 });
 
-// #3082: the MCP wrappers hadron_resume_session / hadron_create_resume_claim are disabled. Their rules stay pinned above
+// #3082: the MCP wrappers amalit_resume_session / amalit_create_resume_claim are disabled. Their rules stay pinned above
 // through the resolvers: 'redeeming: one claim binds' (shed and rotation, handoff inherited), 'several claims list' (CHOOSE,
 // no claim id) and 'nothing to resume' (one answer, no footprint).
 
@@ -468,12 +468,12 @@ describe('a refused resumeClaim writes no handoff (found composing with #1938)',
     expect(await db.resumeClaim.count()).toBe(0);
   });
 
-  it('MCP: hadron_end_session(handoff, resumeClaim) on a session that cannot take a claim writes no handoff', async () => {
+  it('MCP: amalit_end_session(handoff, resumeClaim) on a session that cannot take a claim writes no handoff', async () => {
     const s = await start(holder, ada);
     await db.session.update({ where: { id: s.id }, data: { userId: null } });
     const srv = createTestableMcpServer({ appId: app.id, roles: [] } as never, { sessionId: generateId() });
     const before = await handoffs();
-    const text = await srv.callToolText('hadron_end_session', { id: s.id, handoff: 'prose', resumeClaim: true });
+    const text = await srv.callToolText('amalit_end_session', { id: s.id, handoff: 'prose', resumeClaim: true });
     expect(text).toContain('No resume claim was written');
     expect(await handoffs()).toBe(before);
     expect((await db.session.findUniqueOrThrow({ where: { id: s.id } })).endedAt).toBeNull();

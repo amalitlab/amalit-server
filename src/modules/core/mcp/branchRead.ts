@@ -1,7 +1,7 @@
 /**
  * #5412 section 5 (gate rulings issuecomment-7238580841 and issuecomment-7238581276): the MCP side of the branch arm. A memory a
  * pure App key reads ONLY through `memory.read` grants that carry a `branch` is a branch-only memory: MCP's node read tools
- * (`hadron_get_node`, `hadron_get_nodes`, `hadron_list_nodes`, `hadron_find_nodes`) admit its nodes inside the branch, and every
+ * (`amalit_get_node`, `amalit_get_nodes`, `amalit_list_nodes`, `amalit_find_nodes`) admit its nodes inside the branch, and every
  * other MCP door keeps refusing it, because it never joins the MCP principal access ({@link canReadMemory} stays false for it).
  *
  * Computed per call, never cached across calls: a revoked or expired grant holds from the caller's next call.

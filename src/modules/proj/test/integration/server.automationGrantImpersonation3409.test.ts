@@ -65,9 +65,9 @@ async function call(name: string, args: Record<string, unknown>, impersonating: 
 }
 
 const tools = [
-  ['hadron_set_automation_team_snapshot_grant', 'team', 'set'],
-  ['hadron_revoke_automation_team_snapshot_grant', 'team', 'revoke'],
-  ['hadron_list_automation_team_snapshot_grants', 'team', 'list'],
+  ['amalit_set_automation_team_snapshot_grant', 'team', 'set'],
+  ['amalit_revoke_automation_team_snapshot_grant', 'team', 'revoke'],
+  ['amalit_list_automation_team_snapshot_grants', 'team', 'list'],
 ] as const;
 for (const [tool, , action] of tools) {
   const args = () => action === 'revoke' ? { id: teamGrantId }

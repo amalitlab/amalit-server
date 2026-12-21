@@ -1,6 +1,6 @@
 /**
  * Issue #107 regression — `resolveEdgeRefs` + `replaceOutgoingEdges`
- * (the helpers used by the MCP `hadron_create_node` / `hadron_update_node` tools)
+ * (the helpers used by the MCP `amalit_create_node` / `amalit_update_node` tools)
  * must accept all four `targetId` reference shapes for top-level
  * (single-segment loc) and nested targets, and surface a typed error
  * for unresolvable refs without mutating the source node — instead of
@@ -111,7 +111,7 @@ describe('resolveEdgeRefs — nested target', () => {
 });
 
 describe('resolveEdgeRefs — canonical `::` URN inputs (#183)', () => {
-  // hadron_get_node accepts canonical-form node URNs (it routes through
+  // amalit_get_node accepts canonical-form node URNs (it routes through
   // `splitNodeUrn`, which understands `::`). The edge-target resolver
   // used a colon-naive `.split(':')` and produced empty segments for
   // those same inputs — they silently failed with "Edge target not
@@ -120,7 +120,7 @@ describe('resolveEdgeRefs — canonical `::` URN inputs (#183)', () => {
 
   it('resolves a canonical `<org>::<memory>::<loc>` bare URN', async () => {
     // memory.urn is stored bare in legacy form (`<org>:<memory>`);
-    // construct the canonical-form input the way hadron_get_node would
+    // construct the canonical-form input the way amalit_get_node would
     // round-trip it.
     const canonicalRef = `${memory.urn.replace(':', '::')}::${nested.loc}`;
     expect(await resolveAndWrite(canonicalRef)).toBeNull();
@@ -303,7 +303,7 @@ describe('two-phase API — partial-apply prevention', () => {
 /**
  * #755 — `resolveEdgeRefs` resolves an edge target through `resolveNodeRef`, a
  * pure DB lookup with NO auth context. Without a `canReadMemory` gate,
- * `hadron_create_node` / `hadron_update_node` could point an edge at a node in
+ * `amalit_create_node` / `amalit_update_node` could point an edge at a node in
  * a memory the caller cannot read — a foreign-memory existence oracle, and a
  * cross-tenant content read once the edge is hydrated via `Edge.target`. The
  * single-edge `addEdge` path was always gated; this bulk path was not.

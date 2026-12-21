@@ -362,16 +362,16 @@ describe('#2045 read exposure: one gate per owner, null in both fields when mask
     expect(await read('Worker', row, ctxOf(f.stranger.id))).toEqual([null, null]);
   });
 
-  // #3082: 'MCP hadron_get_worker shows the pointer to a reader' removed (the tool is disabled on MCP); the gate it exercised is the
+  // #3082: 'MCP amalit_get_worker shows the pointer to a reader' removed (the tool is disabled on MCP); the gate it exercised is the
   // Worker field read pinned by the 'Worker: behind the worker read gate' test just above.
 });
 
 describe('#2045 surfaces and code inventory', () => {
   it('R24: no MCP tool writes a boot-prompt pointer', () => {
     const mcp = createTestableMcpServer({ userId: 'u', roles: [], clientId: 'user:u' });
-    // #3843 adds exactly one boot-prompt tool, and it is a read: hadron_agent_boot_prompt renders the served prompt and
+    // #3843 adds exactly one boot-prompt tool, and it is a read: amalit_agent_boot_prompt renders the served prompt and
     // writes nothing (its own pins count every row it could write). Any other boot-prompt tool still fails here.
-    expect(mcp.toolNames().filter((n) => /boot.?prompt/i.test(n))).toEqual(['hadron_agent_boot_prompt']);
+    expect(mcp.toolNames().filter((n) => /boot.?prompt/i.test(n))).toEqual(['amalit_agent_boot_prompt']);
   });
 
   it('every BOOT_PROMPT_* code the server source can emit is on the agreed lists (6259928375 / 6259930578)', () => {

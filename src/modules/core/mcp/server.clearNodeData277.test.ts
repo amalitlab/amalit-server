@@ -98,8 +98,8 @@ async function update(surface: string, patch: Record<string, unknown>, userId = 
     clientId: `user:${userId}`,
   });
   // The test helper invokes callbacks directly: validate registered SDK data schema separately, too.
-  if (Object.hasOwn(patch, 'data')) client.toolParamSchema('hadron_update_node', 'data').parse(patch.data);
-  const text = await client.callToolText('hadron_update_node', {
+  if (Object.hasOwn(patch, 'data')) client.toolParamSchema('amalit_update_node', 'data').parse(patch.data);
+  const text = await client.callToolText('amalit_update_node', {
     urn: emitNodeUrnV2(memory.urn, node.loc),
     ...patch,
   });
@@ -159,10 +159,10 @@ describe.each(['GraphQL', 'MCP'])('%s data replacement', (surface) => {
           roles: ['READER'],
           clientId: `user:${outsider}`,
         });
-        expect(client.toolParamSchema('hadron_update_node', 'data').parse(null)).toBeNull();
+        expect(client.toolParamSchema('amalit_update_node', 'data').parse(null)).toBeNull();
         const urn = emitNodeUrnV2(memory.urn, node.loc);
-        const control = await client.callToolText('hadron_update_node', { urn, name: 'Denied' });
-        const clear = await client.callToolText('hadron_update_node', { urn, data: null });
+        const control = await client.callToolText('amalit_update_node', { urn, name: 'Denied' });
+        const clear = await client.callToolText('amalit_update_node', { urn, data: null });
         expect(clear).toBe(control);
         expect(clear).not.toContain('Node updated:');
       } else {
@@ -192,7 +192,7 @@ it.each([false, true])(
       roles: ['READER'],
       clientId: `user:${owner}`,
     });
-    const text = await client.callToolText('hadron_update_node', {
+    const text = await client.callToolText('amalit_update_node', {
       urn: emitNodeUrnV2(memory.urn, node.loc),
       data: null,
     });
@@ -208,8 +208,8 @@ it.each(['GraphQL', 'MCP'])(
     sessionKeyCache.clear();
     if (surface === 'MCP') {
       const client = createTestableMcpServer({ userId: owner, roles: ['READER'], clientId: `user:${owner}` });
-      expect(client.toolParamSchema('hadron_update_node', 'data').parse(null)).toBeNull();
-      const text = await client.callToolText('hadron_update_node', {
+      expect(client.toolParamSchema('amalit_update_node', 'data').parse(null)).toBeNull();
+      const text = await client.callToolText('amalit_update_node', {
         urn: emitNodeUrnV2(memory.urn, node.loc),
         data: null,
       });

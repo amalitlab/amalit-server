@@ -1,5 +1,5 @@
 /**
- * #4713 — a non-memory URN as hadron_run_task's `memory` hint gets the SAME
+ * #4713 — a non-memory URN as amalit_run_task's `memory` hint gets the SAME
  * answer an unknown memory gets, byte-identical.
  *
  * `matchRunTaskMemoryUrn` (src/mcp/server.ts) parses the hint with the shared
@@ -11,7 +11,7 @@
  * addresses an Agent, never a memory, so its VALUE (`<org>:<x>`) must never be
  * matched against `Memory.urn` as though it named one: the `memory` hint is a
  * memory name-or-URN (hrn:node:hadronmemory.com:specs:cor:api:020:01, the
- * hadron_run_task entry). The guard predates this test and nothing pinned it —
+ * amalit_run_task entry). The guard predates this test and nothing pinned it —
  * these pins are what makes deleting it red.
  *
  * The collision fixture is what makes the pin load-bearing: a READABLE memory
@@ -36,7 +36,7 @@ const AGENT_HINT = `hrn:agent:${MEM_URN}`;
 const UNKNOWN_MEM_HINT = `hrn:mem:${ORG_URN}:no-such`;
 /** The exact refusal an unresolvable `memory` hint gets (server.ts). */
 const REFUSAL = (_hint: string) =>
-  'No memory matches. Use hadron_list_memories to see what is available.'; // #5168: the hint is not quoted back
+  'No memory matches. Use amalit_list_memories to see what is available.'; // #5168: the hint is not quoted back
 
 let admin: { id: string };
 
@@ -67,14 +67,14 @@ beforeEach(async () => {
   });
 });
 
-describe('#4713 — hadron_run_task refuses a non-memory URN hint like an unknown memory', () => {
+describe('#4713 — amalit_run_task refuses a non-memory URN hint like an unknown memory', () => {
   it('an hrn:agent: hint gets the unknown-memory answer, byte-identical', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const agentAnswer = await srv.callToolText('hadron_run_task', {
+    const agentAnswer = await srv.callToolText('amalit_run_task', {
       task: 'standup',
       memory: AGENT_HINT,
     });
-    const unknownAnswer = await srv.callToolText('hadron_run_task', {
+    const unknownAnswer = await srv.callToolText('amalit_run_task', {
       task: 'standup',
       memory: UNKNOWN_MEM_HINT,
     });
@@ -90,7 +90,7 @@ describe('#4713 — hadron_run_task refuses a non-memory URN hint like an unknow
     const srv = createTestableMcpServer(adminAuth());
     for (const type of ['node', 'app', 'user', 'org']) {
       const hint = `hrn:${type}:${MEM_URN}`;
-      const answer = await srv.callToolText('hadron_run_task', {
+      const answer = await srv.callToolText('amalit_run_task', {
         task: 'standup',
         memory: hint,
       });
@@ -100,7 +100,7 @@ describe('#4713 — hadron_run_task refuses a non-memory URN hint like an unknow
 
   it('the colliding memory stays reachable by its own memory URN (control)', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const answer = await srv.callToolText('hadron_run_task', {
+    const answer = await srv.callToolText('amalit_run_task', {
       task: 'standup',
       memory: `hrn:mem:${MEM_URN}`,
     });

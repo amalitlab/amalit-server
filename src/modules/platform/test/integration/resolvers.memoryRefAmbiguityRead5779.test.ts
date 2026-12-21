@@ -158,21 +158,21 @@ const doors: Record<string, (ref: string) => Promise<string>> = {
   'GraphQL specUnresolvedReferencesPage': (r) => gql('query($r: ID!) { specUnresolvedReferencesPage(memoryRef: $r) { total } }', r),
   'GraphQL skillPlan': (r) => gql('query($r: String!) { skillPlan(input: { intent: LINT, memories: [$r] }) { orphanAssessmentSkipped } }', r),
   'GraphQL usageEvents(memoryRef:)': (r) => gql('query($r: ID!) { usageEvents(memoryRef: $r) { id } }', r),
-  'MCP hadron_find_nodes memoryUrn': (r) => tool('hadron_find_nodes', { query: 'x', memoryUrn: r }),
-  'MCP hadron_find_nodes memoryUrns': (r) => tool('hadron_find_nodes', { query: 'x', memoryUrns: [r] }),
-  'MCP hadron_get_nodes memoryUrn': (r) => tool('hadron_get_nodes', { memoryUrn: r, locPrefix: 'x' }),
-  'MCP hadron_list_nodes': (r) => tool('hadron_list_nodes', { memoryUrn: r }),
-  'MCP hadron_list_nodes parentRel': (r) => tool('hadron_list_nodes', { memoryUrn: r, parentRel: 'x' }),
-  'MCP hadron_list_nodes qualified parentRel': (r) => tool('hadron_list_nodes', { parentRel: `hrn:node:${r}:x` }),
-  'MCP hadron_list_nodes qualified parentRel + memoryUrn': (r) => tool('hadron_list_nodes', { parentRel: `hrn:node:${r}:x`, memoryUrn: r }),
+  'MCP amalit_find_nodes memoryUrn': (r) => tool('amalit_find_nodes', { query: 'x', memoryUrn: r }),
+  'MCP amalit_find_nodes memoryUrns': (r) => tool('amalit_find_nodes', { query: 'x', memoryUrns: [r] }),
+  'MCP amalit_get_nodes memoryUrn': (r) => tool('amalit_get_nodes', { memoryUrn: r, locPrefix: 'x' }),
+  'MCP amalit_list_nodes': (r) => tool('amalit_list_nodes', { memoryUrn: r }),
+  'MCP amalit_list_nodes parentRel': (r) => tool('amalit_list_nodes', { memoryUrn: r, parentRel: 'x' }),
+  'MCP amalit_list_nodes qualified parentRel': (r) => tool('amalit_list_nodes', { parentRel: `hrn:node:${r}:x` }),
+  'MCP amalit_list_nodes qualified parentRel + memoryUrn': (r) => tool('amalit_list_nodes', { parentRel: `hrn:node:${r}:x`, memoryUrn: r }),
   // The parentRel names a node the caller reads; only the memoryUrn beside it is ambiguous (the second reference).
-  'MCP hadron_list_nodes readable parentRel + ambiguous memoryUrn': (r) => tool('hadron_list_nodes', { parentRel: ownNodeUrn, memoryUrn: r }),
-  'MCP hadron_find_nodes parentRel': (r) => tool('hadron_find_nodes', { query: 'x', memoryUrn: r, parentRel: 'x' }),
-  'MCP hadron_get_node': (r) => tool('hadron_get_node', { urn: `${r}:x` }),
-  'MCP hadron_get_next_node': (r) => tool('hadron_get_next_node', { parent: `${r}:x` }),
-  'MCP hadron_run_action': (r) => tool('hadron_run_action', { urn: `${r}:x` }),
-  'MCP hadron_validate': (r) => tool('hadron_validate', { memoryUrn: r }),
-  'MCP hadron_set_active_memory': (r) => tool('hadron_set_active_memory', { memoryUrn: r }),
+  'MCP amalit_list_nodes readable parentRel + ambiguous memoryUrn': (r) => tool('amalit_list_nodes', { parentRel: ownNodeUrn, memoryUrn: r }),
+  'MCP amalit_find_nodes parentRel': (r) => tool('amalit_find_nodes', { query: 'x', memoryUrn: r, parentRel: 'x' }),
+  'MCP amalit_get_node': (r) => tool('amalit_get_node', { urn: `${r}:x` }),
+  'MCP amalit_get_next_node': (r) => tool('amalit_get_next_node', { parent: `${r}:x` }),
+  'MCP amalit_run_action': (r) => tool('amalit_run_action', { urn: `${r}:x` }),
+  'MCP amalit_validate': (r) => tool('amalit_validate', { memoryUrn: r }),
+  'MCP amalit_set_active_memory': (r) => tool('amalit_set_active_memory', { memoryUrn: r }),
 };
 
 describe('#5779: an ambiguous memory reference on a read door', () => {
@@ -184,7 +184,7 @@ describe('#5779: an ambiguous memory reference on a read door', () => {
 
       it('every claimant readable: keeps the ambiguity answer (not the missing one, no claimant named)', async () => {
         const all = await call(ALL);
-        // #5891: hadron_get_node included. It used to defer a memory-prefix ambiguity to the node reference, which reads
+        // #5891: amalit_get_node included. It used to defer a memory-prefix ambiguity to the node reference, which reads
         // a prefix's former holders from the URN alias map only, so a legacy-only prefix read as missing even to a
         // caller who reads every claimant.
         expect(all).not.toBe(await call(MISSING));
@@ -227,8 +227,8 @@ describe('#5779: an ambiguous memory reference on a read door', () => {
 });
 
 describe('#5779: a write door keeps the ambiguity refusal (write-side concealment is #4761, not this fold)', () => {
-  it('hadron_create_parent_node on an address with no readable claimant answers ambiguous, not missing', async () => {
-    const create = (ref: string) => tool('hadron_create_parent_node', { urn: `hrn:node:${ref}:p5779`, name: 'p5779' });
+  it('amalit_create_parent_node on an address with no readable claimant answers ambiguous, not missing', async () => {
+    const create = (ref: string) => tool('amalit_create_parent_node', { urn: `hrn:node:${ref}:p5779`, name: 'p5779' });
     const none = await create(NONE);
     expect(none).toMatch(/AMBIGUOUS_LEGACY_URN|AmbiguousLegacyUrn/);
     expect(none).not.toBe(await create(MISSING));
@@ -296,27 +296,27 @@ describe('#5779: an App key, with a branch-only claimant', () => {
     'GraphQL memory(ref:)': (r) => kgql('query($r: ID!) { memory(ref: $r) { id } }', r),
     'GraphQL node(ref:, memoryRef:)': (r) => kgql('query($r: ID!) { node(ref: "docs:api", memoryRef: $r) { id } }', r),
     'GraphQL nodeBatch(memory:, locPrefix:)': (r) => kgql('query($r: ID!) { nodeBatch(memory: $r, locPrefix: "docs") { nodes { id } } }', r),
-    'MCP hadron_find_nodes memoryUrn': (r) => ktool('hadron_find_nodes', { query: 'marker5779', mode: 'keyword', memoryUrn: r }),
-    'MCP hadron_find_nodes memoryUrns': (r) => ktool('hadron_find_nodes', { query: 'marker5779', mode: 'keyword', memoryUrns: [r] }),
-    'MCP hadron_get_nodes memoryUrn': (r) => ktool('hadron_get_nodes', { memoryUrn: r, locPrefix: 'docs' }),
-    'MCP hadron_list_nodes': (r) => ktool('hadron_list_nodes', { memoryUrn: r }),
-    'MCP hadron_list_nodes parentRel': (r) => ktool('hadron_list_nodes', { memoryUrn: r, parentRel: 'docs' }),
-    'MCP hadron_list_nodes qualified parentRel': (r) => ktool('hadron_list_nodes', { parentRel: `hrn:node:${bare(r)}:docs` }),
-    'MCP hadron_find_nodes parentRel': (r) => ktool('hadron_find_nodes', { query: 'marker5779', mode: 'keyword', memoryUrn: r, parentRel: 'docs' }),
-    'MCP hadron_get_node': (r) => ktool('hadron_get_node', { urn: `hrn:node:${bare(r)}:docs:api` }),
-    'MCP hadron_get_next_node': (r) => ktool('hadron_get_next_node', { parent: `${bare(r)}:docs` }),
-    'MCP hadron_run_action': (r) => ktool('hadron_run_action', { urn: `${bare(r)}:docs:api` }),
-    'MCP hadron_validate': (r) => ktool('hadron_validate', { memoryUrn: r }),
-    'MCP hadron_set_active_memory': (r) => ktool('hadron_set_active_memory', { memoryUrn: r }),
+    'MCP amalit_find_nodes memoryUrn': (r) => ktool('amalit_find_nodes', { query: 'marker5779', mode: 'keyword', memoryUrn: r }),
+    'MCP amalit_find_nodes memoryUrns': (r) => ktool('amalit_find_nodes', { query: 'marker5779', mode: 'keyword', memoryUrns: [r] }),
+    'MCP amalit_get_nodes memoryUrn': (r) => ktool('amalit_get_nodes', { memoryUrn: r, locPrefix: 'docs' }),
+    'MCP amalit_list_nodes': (r) => ktool('amalit_list_nodes', { memoryUrn: r }),
+    'MCP amalit_list_nodes parentRel': (r) => ktool('amalit_list_nodes', { memoryUrn: r, parentRel: 'docs' }),
+    'MCP amalit_list_nodes qualified parentRel': (r) => ktool('amalit_list_nodes', { parentRel: `hrn:node:${bare(r)}:docs` }),
+    'MCP amalit_find_nodes parentRel': (r) => ktool('amalit_find_nodes', { query: 'marker5779', mode: 'keyword', memoryUrn: r, parentRel: 'docs' }),
+    'MCP amalit_get_node': (r) => ktool('amalit_get_node', { urn: `hrn:node:${bare(r)}:docs:api` }),
+    'MCP amalit_get_next_node': (r) => ktool('amalit_get_next_node', { parent: `${bare(r)}:docs` }),
+    'MCP amalit_run_action': (r) => ktool('amalit_run_action', { urn: `${bare(r)}:docs:api` }),
+    'MCP amalit_validate': (r) => ktool('amalit_validate', { memoryUrn: r }),
+    'MCP amalit_set_active_memory': (r) => ktool('amalit_set_active_memory', { memoryUrn: r }),
     'GraphQL usageEvents(memoryRef:)': (r) => kgql('query($r: ID!) { usageEvents(memoryRef: $r) { id } }', r),
   };
   const BRANCH_DOORS = [
     'GraphQL node(ref:, memoryRef:)',
-    'MCP hadron_find_nodes memoryUrn', 'MCP hadron_find_nodes memoryUrns', 'MCP hadron_get_nodes memoryUrn', 'MCP hadron_list_nodes',
-    'MCP hadron_list_nodes parentRel', 'MCP hadron_list_nodes qualified parentRel', 'MCP hadron_find_nodes parentRel',
-    // #5891 (FIT condition c): hadron_get_node reads a node inside a branch grant (#5412 section 5), so a claimant read
+    'MCP amalit_find_nodes memoryUrn', 'MCP amalit_find_nodes memoryUrns', 'MCP amalit_get_nodes memoryUrn', 'MCP amalit_list_nodes',
+    'MCP amalit_list_nodes parentRel', 'MCP amalit_list_nodes qualified parentRel', 'MCP amalit_find_nodes parentRel',
+    // #5891 (FIT condition c): amalit_get_node reads a node inside a branch grant (#5412 section 5), so a claimant read
     // only through a branch counts as read on this door (cor:api:140:03: the door's own predicate for one memory).
-    'MCP hadron_get_node',
+    'MCP amalit_get_node',
     // #7037 (cor:api:040:03): nodeBatch(memory:, locPrefix:) restricts a branch-only memory to its branch, as the single
     // read does, so a claimant read only through a branch counts as read on this door too.
     'GraphQL nodeBatch(memory:, locPrefix:)',
@@ -392,35 +392,35 @@ describe('#5779: an App key, with a branch-only claimant', () => {
 });
 
 /**
- * #5891 (cor:urn:030:02, ruling 0221): hadron_get_node answers a claimant-reader with the SAME ambiguity refusal the
+ * #5891 (cor:urn:030:02, ruling 0221): amalit_get_node answers a claimant-reader with the SAME ambiguity refusal the
  * other MCP read doors give for the same memory reference: the same code and the same text, naming no claimant and
  * giving no count. A caller who reads no claimant keeps 'Memory not found.'.
  */
-describe('#5891: hadron_get_node refuses an ambiguous memory prefix exactly as the other MCP read doors do', () => {
+describe('#5891: amalit_get_node refuses an ambiguous memory prefix exactly as the other MCP read doors do', () => {
   for (const ref of [ALL, MIXED, THREE, ALIAS_THREE]) {
-    it(`${ref}: the same refusal as hadron_list_nodes and hadron_find_nodes`, async () => {
-      const out = await doors['MCP hadron_get_node']!(ref);
+    it(`${ref}: the same refusal as amalit_list_nodes and amalit_find_nodes`, async () => {
+      const out = await doors['MCP amalit_get_node']!(ref);
       expect(out).toMatch(/AMBIGUOUS_LEGACY_URN|AmbiguousLegacyUrn/);
-      expect(out).toBe(await doors['MCP hadron_list_nodes']!(ref));
-      expect(out).toBe(await doors['MCP hadron_find_nodes memoryUrn']!(ref));
+      expect(out).toBe(await doors['MCP amalit_list_nodes']!(ref));
+      expect(out).toBe(await doors['MCP amalit_find_nodes memoryUrn']!(ref));
       for (const name of claimantNames) expect(out).not.toContain(name);
       // No count of claimants: the text is the same for two claimants (ALL) and three (THREE).
-      expect(out).toBe(await doors['MCP hadron_get_node']!(ALL));
+      expect(out).toBe(await doors['MCP amalit_get_node']!(ALL));
     });
   }
 
   it('no claimant readable: Memory not found., unchanged', async () => {
     for (const ref of [NONE, ALIAS_NONE, DELETED]) {
-      const out = await doors['MCP hadron_get_node']!(ref);
+      const out = await doors['MCP amalit_get_node']!(ref);
       expect(out).toContain('Memory not found.');
-      expect(out).toBe(await doors['MCP hadron_get_node']!(MISSING));
+      expect(out).toBe(await doors['MCP amalit_get_node']!(MISSING));
     }
   });
 });
 
 
 describe('#6016: memory ambiguity precedes a moved node alias', () => {
-  const get = (prefix: string) => tool('hadron_get_node', { urn: `hrn:node:${prefix}:x` });
+  const get = (prefix: string) => tool('amalit_get_node', { urn: `hrn:node:${prefix}:x` });
   const alias = (prefix: string) => db.urnAlias.create({ data: {
     urn: `${prefix}:x`, entityType: 'NODE', entityId: ownNodeId, reason: 'RENAME', replacedByUrn: ownNodeUrn.replace(/^hrn:node:/, ''),
   } });

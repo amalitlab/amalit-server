@@ -97,9 +97,9 @@ beforeEach(async () => {
 afterEach(() => setResolutionLimits(null));
 
 describe('#40 MCP single reads: a typed refusal, never the generic fault', () => {
-  it('hadron_get_node refuses with the code and the limit, no partial text, and records no read', async () => {
+  it('amalit_get_node refuses with the code and the limit, no partial text, and records no read', async () => {
     await fixtures();
-    const res = await mcp().callTool('hadron_get_node', { urn: urn('p') }) as any;
+    const res = await mcp().callTool('amalit_get_node', { urn: urn('p') }) as any;
     expect(res.isError).toBe(true);
     expect(res.structuredContent.error).toMatchObject({ code: CONTENT_RESOLUTION_LIMIT_EXCEEDED, limit: 'bytes' });
     const text = res.content.map((c: { text: string }) => c.text).join('\n');
@@ -109,27 +109,27 @@ describe('#40 MCP single reads: a typed refusal, never the generic fault', () =>
     expect(await readEvents()).toBe(0);
   });
 
-  it('control: hadron_get_node under the limit, and with raw, still serves', async () => {
+  it('control: amalit_get_node under the limit, and with raw, still serves', async () => {
     await fixtures();
-    expect(await mcp().callToolText('hadron_get_node', { urn: urn('ok') })).toContain('short y');
-    expect(await mcp().callToolText('hadron_get_node', { urn: urn('p'), raw: true })).toContain('a {{> t}} b');
+    expect(await mcp().callToolText('amalit_get_node', { urn: urn('ok') })).toContain('short y');
+    expect(await mcp().callToolText('amalit_get_node', { urn: urn('p'), raw: true })).toContain('a {{> t}} b');
   });
 
-  it('hadron_get_next_node refuses the same way', async () => {
+  it('amalit_get_next_node refuses the same way', async () => {
     await mk('par', 'parent');
     await mk('t', 'x'.repeat(20));
     await mk('par:child', 'a {{> t}} b', { seq: 1 });
     setResolutionLimits({ limits: { maxBytes: 12 } });
-    const res = await mcp().callTool('hadron_get_next_node', { parent: urn('par') }) as any;
+    const res = await mcp().callTool('amalit_get_next_node', { parent: urn('par') }) as any;
     expect(res.isError).toBe(true);
     expect(res.structuredContent.error).toMatchObject({ code: CONTENT_RESOLUTION_LIMIT_EXCEEDED, limit: 'bytes' });
   });
 });
 
 describe('#40 MCP batch: a per-node, loud reason; the other nodes return', () => {
-  it('hadron_get_nodes lists the refused node with its limit and returns the rest', async () => {
+  it('amalit_get_nodes lists the refused node with its limit and returns the rest', async () => {
     await fixtures();
-    const res = await mcp().callTool('hadron_get_nodes', { refs: [urn('p'), urn('ok')] }) as any;
+    const res = await mcp().callTool('amalit_get_nodes', { refs: [urn('p'), urn('ok')] }) as any;
     expect(res.isError).toBeFalsy();
     const text = res.content.map((c: { text: string }) => c.text).join('\n');
     expect(text).toMatch(/returned 1 node\(s\); 1 refused/);

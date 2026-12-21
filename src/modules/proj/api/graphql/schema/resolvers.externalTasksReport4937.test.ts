@@ -205,7 +205,7 @@ describe('#4937 the report: never reported by default, made by whoever manages t
 describe('#4937 the MCP door: registered disabled, as the team cut requires (#3082 R1)', () => {
   it('the report and read tools are registered through the team cut, never listed', () => {
     registerAgentTaskTools({} as never, { db, auth: {} } as never);
-    expect(DISABLED_TEAM_TOOLS).toEqual(expect.arrayContaining(['hadron_external_tasks_report_set', 'hadron_external_tasks_report']));
+    expect(DISABLED_TEAM_TOOLS).toEqual(expect.arrayContaining(['amalit_external_tasks_report_set', 'amalit_external_tasks_report']));
   });
 
   it('the report tool forwards appRef and exist unchanged and drops its own session argument', () => {

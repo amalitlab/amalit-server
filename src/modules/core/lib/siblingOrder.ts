@@ -1,6 +1,6 @@
 /**
  * The guided-reading-order comparator (#817), shared by the GraphQL `nextNode`
- * query and the MCP `hadron_get_next_node` tool.
+ * query and the MCP `amalit_get_next_node` tool.
  *
  * Extracted after PR #857 review (Codex P2): the two surfaces were ordering by
  * different rules and could disagree. GraphQL sorted in SQL, so ties fell to

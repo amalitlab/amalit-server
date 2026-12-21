@@ -259,7 +259,7 @@ describe('#1398 — model attribution on worklog milestones', () => {
     }
   });
 
-  // #3082: the two MCP-wrapper pins that lived here are gone with hadron_record_work / hadron_team_work_items over MCP.
+  // #3082: the two MCP-wrapper pins that lived here are gone with amalit_record_work / amalit_team_work_items over MCP.
   // Capability token `worklog-model` no longer advertised: pinned in src/mcp/server.mcpTeamCut3082.test.ts (the not-advertised
   // token list). Explicit model stored and read back: 'records an explicit model ...' above (row.properties.model and Q.teamWorkItems item.model).
 });

@@ -1,5 +1,5 @@
 /**
- * hadron_replace_text — MCP surface for bulk search-and-replace. The tool
+ * amalit_replace_text — MCP surface for bulk search-and-replace. The tool
  * delegates to the GraphQL searchReplaceInNodes resolver (so the write
  * invariants are tested in resolvers.searchReplace.test.ts); this file covers
  * the MCP-specific concerns: URN-based selection, the dryRun-vs-write text
@@ -52,11 +52,11 @@ beforeEach(async () => {
   memory = await resolvers.Mutation.createMemory({}, { orgRef: org.id, name: 'rg-mem' }, adminCtx());
 });
 
-describe('hadron_replace_text', () => {
+describe('amalit_replace_text', () => {
   it('dryRun reports matches without writing and labels the preview', async () => {
     const a = await makeNode('a', { content: 'cat cat' });
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_replace_text', {
+    const text = await srv.callToolText('amalit_replace_text', {
       oldText: 'cat',
       newText: 'dog',
       memoryUrns: [memory.urn],
@@ -73,7 +73,7 @@ describe('hadron_replace_text', () => {
   it('writes the replacement across a memory and renders a per-node summary', async () => {
     const a = await makeNode('a', { content: 'the cat', tags: ['cat', 'pet'] });
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_replace_text', {
+    const text = await srv.callToolText('amalit_replace_text', {
       oldText: 'cat',
       newText: 'dog',
       memoryUrns: [memory.urn],
@@ -93,7 +93,7 @@ describe('hadron_replace_text', () => {
     const a = await makeNode('topic:a', { content: 'cat' });
     await makeNode('topic:b', { content: 'cat' });
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_replace_text', {
+    const text = await srv.callToolText('amalit_replace_text', {
       oldText: 'cat',
       newText: 'dog',
       nodeUrns: [a.id], // ID-shape values are accepted alongside URNs
@@ -108,7 +108,7 @@ describe('hadron_replace_text', () => {
     async (dryRun) => {
       const governed = await makeNode('governed', { content: 'cat stays', role: 'review' });
       const srv = createTestableMcpServer(adminAuth());
-      const text = await srv.callToolText('hadron_replace_text', {
+      const text = await srv.callToolText('amalit_replace_text', {
         oldText: 'cat',
         newText: 'dog',
         nodeUrns: [governed.id],
@@ -131,7 +131,7 @@ describe('hadron_replace_text', () => {
     await makeNode('scope:ordinary', { content: 'no match here' });
     await makeNode('scope:governed', { content: 'cat stays', isRunnable: true });
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_replace_text', {
+    const text = await srv.callToolText('amalit_replace_text', {
       oldText: 'cat',
       newText: 'dog',
       memoryUrns: [memory.urn],
@@ -155,7 +155,7 @@ describe('hadron_replace_text', () => {
     });
     await db.node.update({ where: { id: rootId }, data: { content: 'cat stays' } });
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_replace_text', {
+    const text = await srv.callToolText('amalit_replace_text', {
       oldText: 'cat',
       newText: 'dog',
       nodeUrns: [rootId],
@@ -171,7 +171,7 @@ describe('hadron_replace_text', () => {
   it('returns a graceful error (not a throw) when write access is denied', async () => {
     await makeNode('a', { content: 'cat' });
     const srv = createTestableMcpServer(viewerAuth());
-    const text = await srv.callToolText('hadron_replace_text', {
+    const text = await srv.callToolText('amalit_replace_text', {
       oldText: 'cat',
       newText: 'dog',
       memoryUrns: [memory.urn],
@@ -187,7 +187,7 @@ describe('hadron_replace_text', () => {
   it('surfaces an invalid-regex error as text', async () => {
     await makeNode('a', { content: 'cat' });
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_replace_text', {
+    const text = await srv.callToolText('amalit_replace_text', {
       oldText: '(',
       newText: 'x',
       memoryUrns: [memory.urn],

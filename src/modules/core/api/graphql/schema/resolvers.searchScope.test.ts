@@ -168,7 +168,7 @@ describe('a scope named in the call', () => {
 describe('#1173 — a refusal states the condition, never another surface\'s remedy', () => {
   // The CLI, MCP and the portal read the SAME string, so a remedy phrased in
   // one surface's vocabulary is unactionable on the other two: `appRef` and
-  // `orgRef` are GraphQL argument names, `hadron_set_active_org` is an MCP tool.
+  // `orgRef` are GraphQL argument names, `amalit_set_active_org` is an MCP tool.
   // A CLI user can type none of them; a portal user can click none of them.
   // `conventions:the-error-code-is-the-contract-the-prose-is-not`.
   // #5188: the argument was renamed orgId → orgRef (#5166), so the guard grew
@@ -182,7 +182,7 @@ describe('#1173 — a refusal states the condition, never another surface\'s rem
     // argument from the pattern would leave every `not.toMatch` green while
     // proving nothing — the mutant the #5188 seat runs removes `orgRef` from
     // FOREIGN_VOCABULARY and this goes red.
-    for (const term of ['appRef', 'orgRef', 'orgId', 'scopeRef', 'hadron_set_active_org', '(MCP)', '(GraphQL)']) {
+    for (const term of ['appRef', 'orgRef', 'orgId', 'scopeRef', 'amalit_set_active_org', '(MCP)', '(GraphQL)']) {
       expect(`a remedy that says ${term} here`).toMatch(FOREIGN_VOCABULARY);
     }
     // And the negative half: a message with none of the vocabulary stays green.

@@ -136,12 +136,12 @@ async function expectReadsThroughChild(appId: string, child: Ag, own: string[]) 
   expect(await Q.node({}, { ref: `hrn:node:${engineer.memUrn}:tasks:open-pr` }, c).then((r: unknown) => r, () => null)).toBeNull();
 
   // MCP agrees: the same listing and the same single reads.
-  const listed = await mcp(member, 'hadron_list_nodes', { memoryUrn: `hrn:mem:${child.memUrn}`, depth: 3 });
+  const listed = await mcp(member, 'amalit_list_nodes', { memoryUrn: `hrn:mem:${child.memUrn}`, depth: 3 });
   expect(listed).toContain('processes:release');
   expect(listed).not.toContain('boot:source');
-  expect(await mcp(member, 'hadron_get_node', { urn: `hrn:node:${child.memUrn}:processes:release` })).toContain('engineer release');
-  expect(await mcp(member, 'hadron_get_node', { urn: `hrn:node:${child.memUrn}:tasks:open-pr` })).toContain('backend open-pr');
-  expect(await mcp(member, 'hadron_get_node', { urn: `hrn:node:${engineer.memUrn}:tasks:open-pr` })).not.toContain('engineer open-pr');
+  expect(await mcp(member, 'amalit_get_node', { urn: `hrn:node:${child.memUrn}:processes:release` })).toContain('engineer release');
+  expect(await mcp(member, 'amalit_get_node', { urn: `hrn:node:${child.memUrn}:tasks:open-pr` })).toContain('backend open-pr');
+  expect(await mcp(member, 'amalit_get_node', { urn: `hrn:node:${engineer.memUrn}:tasks:open-pr` })).not.toContain('engineer open-pr');
 }
 
 describe('#2417 installing a child brings its bases along (cor:dmo:050:14 S13)', () => {

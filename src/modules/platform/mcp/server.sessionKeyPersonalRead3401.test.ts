@@ -121,9 +121,9 @@ async function call(mcpSession: string, name: string, args: Record<string, unkno
   const data = raw.split('\n').find((l) => l.startsWith('data:'))?.slice(5) ?? raw;
   return (JSON.parse(data).result?.content?.[0]?.text ?? '') as string;
 }
-const getNode = (t: string, urn: string, header?: string) => call(t, 'hadron_get_node', { urn }, header);
+const getNode = (t: string, urn: string, header?: string) => call(t, 'amalit_get_node', { urn }, header);
 
-/** hadron_get_node's answer for a memory that does not exist, with its URN swapped for `urn`. */
+/** amalit_get_node's answer for a memory that does not exist, with its URN swapped for `urn`. */
 async function unknownAnswer(t: string, urn: string, header?: string) {
   const ghost = `${orgUrn}:ghost${generateId().toLowerCase().slice(-6)}`;
   return (await getNode(t, `hrn:node:${ghost}:diary`, header)).split(ghost).join(urn);

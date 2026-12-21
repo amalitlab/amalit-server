@@ -92,11 +92,11 @@ async function reach(auth: AuthContext, mem: Mem) {
   return {
     mcpGate: await canReadMemory(db, auth, mem.id),
     mcpBatchGate: (await filterReadableMemoryIds(db, auth, [mem.id])).has(mem.id),
-    mcpGetNode: (await mcp.callToolText('hadron_get_node', { urn: mem.nodeUrn })).includes(mem.marker),
-    mcpGetNodes: (await mcp.callToolText('hadron_get_nodes', { refs: [mem.nodeUrn] })).includes(mem.marker),
-    mcpListNodes: (await mcp.callToolText('hadron_list_nodes', { memoryUrn: `hrn:mem:${mem.urn}` })).includes('diary'),
-    mcpFindNodes: (await mcp.callToolText('hadron_find_nodes', { query: mem.marker, memoryUrn: `hrn:mem:${mem.urn}` })).includes('diary'),
-    mcpListMemories: (await mcp.callToolText('hadron_list_memories', {})).includes(mem.urn),
+    mcpGetNode: (await mcp.callToolText('amalit_get_node', { urn: mem.nodeUrn })).includes(mem.marker),
+    mcpGetNodes: (await mcp.callToolText('amalit_get_nodes', { refs: [mem.nodeUrn] })).includes(mem.marker),
+    mcpListNodes: (await mcp.callToolText('amalit_list_nodes', { memoryUrn: `hrn:mem:${mem.urn}` })).includes('diary'),
+    mcpFindNodes: (await mcp.callToolText('amalit_find_nodes', { query: mem.marker, memoryUrn: `hrn:mem:${mem.urn}` })).includes('diary'),
+    mcpListMemories: (await mcp.callToolText('amalit_list_memories', {})).includes(mem.urn),
     gqlGate: (await getAccessibleMemoryIds(ctx)).includes(mem.id),
     gqlNode: gqlNode?.content === mem.marker,
     gqlFindNodes: JSON.stringify(gqlFind ?? null).includes(mem.marker),
@@ -117,18 +117,18 @@ describe('#3401 owner-positive: the session key reads its person\'s session memo
     });
   }
 
-  it('hadron_get_node returns the node itself, not just a hit (keeps the D4 comparisons non-vacuous)', async () => {
+  it('amalit_get_node returns the node itself, not just a hit (keeps the D4 comparisons non-vacuous)', async () => {
     const mem = await sessionMemory({ cls: 'personal' });
     const sid = await session(mem.id);
-    const text = await createTestableMcpServer(keyAuth(sid)).callToolText('hadron_get_node', { urn: mem.nodeUrn });
+    const text = await createTestableMcpServer(keyAuth(sid)).callToolText('amalit_get_node', { urn: mem.nodeUrn });
     expect(text).toContain(mem.marker);
   });
 });
 
-/** The answer hadron_get_node gives for a node in a memory that does not exist, with the URN normalised out. */
+/** The answer amalit_get_node gives for a node in a memory that does not exist, with the URN normalised out. */
 async function unknownAnswer(auth: AuthContext, mem: Mem) {
   const ghost = `${org.urn}:ghost${generateId().toLowerCase().slice(-6)}`;
-  const text = await createTestableMcpServer(auth).callToolText('hadron_get_node', { urn: `hrn:node:${ghost}:diary` });
+  const text = await createTestableMcpServer(auth).callToolText('amalit_get_node', { urn: `hrn:node:${ghost}:diary` });
   return text.split(ghost).join(mem.urn);
 }
 
@@ -146,10 +146,10 @@ async function gqlNodeAnswer(auth: AuthContext, nodeUrn: string, fromUrn: string
   return JSON.stringify(out).split(fromUrn).join(toUrn);
 }
 
-/** Refused on every surface, and both hadron_get_node and GraphQL node answer as an unknown memory (D4). */
+/** Refused on every surface, and both amalit_get_node and GraphQL node answer as an unknown memory (D4). */
 async function expectRefused(auth: AuthContext, mem: Mem) {
   expect(await reach(auth, mem)).toEqual(all(false));
-  const refused = await createTestableMcpServer(auth).callToolText('hadron_get_node', { urn: mem.nodeUrn });
+  const refused = await createTestableMcpServer(auth).callToolText('amalit_get_node', { urn: mem.nodeUrn });
   expect(refused).toBe(await unknownAnswer(auth, mem));
   const ghost = `${org.urn}:ghost${generateId().toLowerCase().slice(-6)}`;
   expect(await gqlNodeAnswer(auth, mem.nodeUrn, mem.urn, '<memory>'))
@@ -256,7 +256,7 @@ describe('#3401 D1: the session is re-validated on every call', () => {
       // principal would find the session live again. Probe repeatedly, flush every usage write, then probe again.
       const mcp = createTestableMcpServer(keyAuth(sid));
       for (let i = 0; i < 3; i += 1) {
-        expect(await mcp.callToolText('hadron_get_node', { urn: mem.nodeUrn })).not.toContain(mem.marker);
+        expect(await mcp.callToolText('amalit_get_node', { urn: mem.nodeUrn })).not.toContain(mem.marker);
         await reach(keyAuth(sid), mem);
       }
       await drainNodeUsage(db);
@@ -268,7 +268,7 @@ describe('#3401 D1: the session is re-validated on every call', () => {
 
   it('control for the dormant pins: the same probes on a LIVE session do record counted activity', async () => {
     // #4726 blind delta P2 (and its follow-up): "zero counted events" above means something only if these probes
-    // reach the recorder at all. From a zero baseline on a live session, hadron_get_node through the same testable
+    // reach the recorder at all. From a zero baseline on a live session, amalit_get_node through the same testable
     // server records counted activity, and the same reach() then strictly adds to it, each after the same flush.
     const mem = await sessionMemory({ cls: 'personal' });
     const sid = await session(mem.id);
@@ -276,7 +276,7 @@ describe('#3401 D1: the session is re-validated on every call', () => {
     await drainNodeUsage(db);
     expect(await counted()).toBe(0);
     const mcp = createTestableMcpServer(keyAuth(sid));
-    expect(await mcp.callToolText('hadron_get_node', { urn: mem.nodeUrn })).toContain(mem.marker);
+    expect(await mcp.callToolText('amalit_get_node', { urn: mem.nodeUrn })).toContain(mem.marker);
     await drainNodeUsage(db);
     const afterGetNode = await counted();
     expect(afterGetNode).toBeGreaterThan(0);
@@ -304,7 +304,7 @@ describe('#3401 controls: writes and the user path are unchanged', () => {
       expect(await canReadMemory(db, auth, mem.id)).toBe(true);
       expect(await canWriteToMemory(db, auth, mem.id)).toBe(false);
       expect(await explainWriteRefusal(db, auth, mem.id)).toBe('');
-      await createTestableMcpServer(auth).callToolText('hadron_create_node', {
+      await createTestableMcpServer(auth).callToolText('amalit_create_node', {
         urn: `hrn:node:${mem.urn}:written`, name: 'written', content: 'x',
       });
       expect(await db.node.findFirst({ where: { memoryId: mem.id, loc: 'written' } })).toBeNull();

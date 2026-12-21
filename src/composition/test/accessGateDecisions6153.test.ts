@@ -7,7 +7,7 @@
  *
  * One seeded world (real rows, built once), callers built by the real auth layer (`resolveAuthContext` on a request
  * carrying a real credential: user API keys, App keys, `X-Hadron-Session`, an impersonation JWT; `runAuthContext` for
- * runs; the active-App selection as `hadron_set_active_app` pins it after `resolveAppIdentifier`), and the REAL gate
+ * runs; the active-App selection as `amalit_set_active_app` pins it after `resolveAppIdentifier`), and the REAL gate
  * functions of both implementations, through the composed process (`registerHooks.ts`, the composition's resolvers).
  * No module is mocked.
  *

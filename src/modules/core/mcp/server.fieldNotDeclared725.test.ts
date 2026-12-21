@@ -1,5 +1,5 @@
 /**
- * #725 slice (cor:api:170:03): `hadron_find_objects` carries the FIELD_NOT_DECLARED refusal in the MCP bracket form every other typed
+ * #725 slice (cor:api:170:03): `amalit_find_objects` carries the FIELD_NOT_DECLARED refusal in the MCP bracket form every other typed
  * refusal uses, `[field_not_declared] Field "<field>" is not declared in strict collection "<type>".`, over the real MCP tool.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
@@ -39,26 +39,26 @@ beforeEach(async () => {
   }
 });
 
-describe('#725 hadron_find_objects over MCP', () => {
+describe('#725 amalit_find_objects over MCP', () => {
   it.each([
     ['a match key', { match: { nope: 'x' } }],
     ['a where leaf', { where: { path: ['nope'], eq: 'x' } }],
     ['the sort key', { sort: { nope: 'asc' } }],
   ])('%s is the bracket refusal with the fixed message', async (_n, args) => {
-    const text = await call('hadron_find_objects', { memoryUrn: memUrn, type: 'rec', ...args });
+    const text = await call('amalit_find_objects', { memoryUrn: memUrn, type: 'rec', ...args });
     expect(text).toBe('[field_not_declared] Field "nope" is not declared in strict collection "rec".');
     expect(text).not.toMatch(/alpha_f|beta_f/);
   });
 
   it('control: a declared field returns rows, a non-strict collection returns rows for any field', async () => {
-    const declared = JSON.parse(await call('hadron_find_objects', { memoryUrn: memUrn, type: 'rec', match: { alpha_f: 'a1' } }));
+    const declared = JSON.parse(await call('amalit_find_objects', { memoryUrn: memUrn, type: 'rec', match: { alpha_f: 'a1' } }));
     expect(declared.total).toBe(1);
-    const loose = JSON.parse(await call('hadron_find_objects', { memoryUrn: memUrn, type: 'loose', match: { free: 'x' } }));
+    const loose = JSON.parse(await call('amalit_find_objects', { memoryUrn: memUrn, type: 'loose', match: { free: 'x' } }));
     expect(loose.total).toBe(1);
   });
 
   it('control: malformed input stays an ordinary Error, not the refusal', async () => {
-    const text = await call('hadron_find_objects', { memoryUrn: memUrn, type: 'rec', match: { nope: 'x' }, sort: { a: 'asc', b: 'desc' } });
+    const text = await call('amalit_find_objects', { memoryUrn: memUrn, type: 'rec', match: { nope: 'x' }, sort: { a: 'asc', b: 'desc' } });
     expect(text).toMatch(/^Error:/);
     expect(text).not.toMatch(/field_not_declared/);
   });

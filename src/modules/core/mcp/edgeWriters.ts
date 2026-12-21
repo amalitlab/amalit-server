@@ -65,15 +65,15 @@ export type ResolvedEdge = {
  * target or an invalid loc aborts the mutation cleanly without committing
  * the source upsert/update.
  *
- * Issue #107: prior inline logic in hadron_create_node / hadron_update_node used a
+ * Issue #107: prior inline logic in amalit_create_node / amalit_update_node used a
  * `targetId.includes(':')` heuristic plus `findFirst({loc})` (no
  * memory scope), which silently no-op'd memory-prefixed/URN forms and
  * FK-errored on single-segment short locs.
  *
  * Security (#755): target-memory read access is checked with `canReadMemory`,
  * exactly as the single-edge `addEdge` path does. `resolveNodeRef` is a pure
- * DB lookup with no auth context, so without this gate `hadron_create_node` /
- * `hadron_update_node` could point an edge at a node in a memory the caller
+ * DB lookup with no auth context, so without this gate `amalit_create_node` /
+ * `amalit_update_node` could point an edge at a node in a memory the caller
  * cannot read — both a foreign-memory existence oracle and, once the edge is
  * hydrated through `Edge.target`, a cross-tenant content read. The
  * unauthorized-target branch reuses the genuine-miss wording to keep that
@@ -96,7 +96,7 @@ export async function resolveEdgeRefs(
     // #4813: the same coercion + validation the GraphQL inline-edge door applies, in the same
     // order (loc validated before target resolution). A whitespace-only or padded loc ('  ',
     // ' a', 'a ') is REFUSED here with the GraphQL door's own message text, BEFORE any write —
-    // previously this path stored all three as AUTHORED locs (the standalone hadron_create_edge
+    // previously this path stored all three as AUTHORED locs (the standalone amalit_create_edge
     // already validated; the inline path did not). '' is no authored loc, it derives (#4738).
     const loc = normalizeAuthoredEdgeLoc(edge.loc);
     if (loc !== null) {
@@ -150,7 +150,7 @@ export async function resolveEdgeRefs(
  * destructively (other edges on the source are left alone) and
  * idempotently (re-running the same edge at the same loc is a no-op;
  * an occupied loc with different endpoints or payload is refused). Backs the
- * `hadron_create_edge` MCP tool — extracted so the auth-gated flow (resolve
+ * `amalit_create_edge` MCP tool — extracted so the auth-gated flow (resolve
  * source → check write → resolve target → check read → insert/verify) is
  * directly testable without wiring a full MCP transport handshake.
  *
@@ -217,8 +217,8 @@ export async function addEdge(args: {
     throw e;
   }
 
-  // Resolve source strictly — hadron_create_edge never auto-creates the
-  // source (use hadron_create_node for that). Both branches yield the
+  // Resolve source strictly — amalit_create_edge never auto-creates the
+  // source (use amalit_create_node for that). Both branches yield the
   // node's id + loc + memoryId; downstream is identifier-agnostic.
   let sourceNode: { id: string; loc: string; memoryId: string };
   if (isId(rawSource)) {
@@ -400,8 +400,8 @@ export async function addEdge(args: {
   // #1061 — an edge write is a graph write, attributed to the SOURCE node (the
   // edge lives in the source's memory and UsageEvent has no edge dimension —
   // same rule as the GraphQL createEdge). This helper also backs the edge set
-  // hadron_update_node replaces, but that path already records its own write on
-  // the node, so it is called only from hadron_create_edge.
+  // amalit_update_node replaces, but that path already records its own write on
+  // the node, so it is called only from amalit_create_edge.
   nodesUsed(db, 'write', sourceNode, auth);
   await mirrorEdgeSourceAfterCommit(db, sourceNode, auth.clientId);
 
@@ -422,7 +422,7 @@ export async function addEdge(args: {
 }
 
 /**
- * #6948: the reverse-link lookup behind the MCP caller's read gate, the one hadron_create_edge uses (GraphQL-readable
+ * #6948: the reverse-link lookup behind the MCP caller's read gate, the one amalit_create_edge uses (GraphQL-readable
  * memories, the explicit-ref memory read, then edgeQueries.edge per link). Post-commit only; never fails the write.
  */
 export function mcpReverseEdgeWarnings(auth: AuthContext, links: NewLink[]): Promise<ReverseEdgeAdvice[]> {

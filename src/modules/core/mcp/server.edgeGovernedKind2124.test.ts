@@ -42,33 +42,33 @@ beforeEach(async () => {
 });
 
 describe('MCP governedKind annotation (#2124)', () => {
-  it('hadron_get_node: Related names each outgoing edge kind; "includes"-named edge is null', async () => {
-    const out = await mcp.callToolText('hadron_get_node', { urn: 'hrn:node:c2124.test:gk:p' });
+  it('amalit_get_node: Related names each outgoing edge kind; "includes"-named edge is null', async () => {
+    const out = await mcp.callToolText('amalit_get_node', { urn: 'hrn:node:c2124.test:gk:p' });
     expect(out).toMatch(/Plain Target\) — includes \(governedKind: null\)/);
     expect(out).toMatch(/Include Target\) — include \(governedKind: INCLUDE\)/);
   });
 
-  it('hadron_get_node: Referenced by names the anchor and reply kinds', async () => {
-    const anchored = await mcp.callToolText('hadron_get_node', { urn: 'hrn:node:c2124.test:gk:p:plain' });
+  it('amalit_get_node: Referenced by names the anchor and reply kinds', async () => {
+    const anchored = await mcp.callToolText('amalit_get_node', { urn: 'hrn:node:c2124.test:gk:p:plain' });
     expect(anchored).toContain('(governedKind: COMMENT_ANCHOR)');
-    const root = await mcp.callToolText('hadron_get_node', { urn: `hrn:node:c2124.test:gk:comments:${rootId}` });
+    const root = await mcp.callToolText('amalit_get_node', { urn: `hrn:node:c2124.test:gk:comments:${rootId}` });
     expect(root).toContain('(governedKind: COMMENT_REPLY)');
     expect(commentedId).toBeTruthy();
   });
 
-  it('hadron_get_nodes shares the formatter', async () => {
-    const out = await mcp.callToolText('hadron_get_nodes', { refs: ['hrn:node:c2124.test:gk:p'] });
+  it('amalit_get_nodes shares the formatter', async () => {
+    const out = await mcp.callToolText('amalit_get_nodes', { refs: ['hrn:node:c2124.test:gk:p'] });
     expect(out).toContain('(governedKind: INCLUDE)');
     expect(out).toContain('(governedKind: null)');
   });
 
-  it('hadron_get_next_node prints the kind on its Related lines', async () => {
-    const out = await mcp.callToolText('hadron_get_next_node', { parent: 'hrn:node:c2124.test:gk:q' });
+  it('amalit_get_next_node prints the kind on its Related lines', async () => {
+    const out = await mcp.callToolText('amalit_get_next_node', { parent: 'hrn:node:c2124.test:gk:q' });
     expect(out).toMatch(/Include Target\) — inc \(governedKind: INCLUDE\)/);
   });
 
-  it('hadron_find_nodes (brief) prints the kind on its Edges line', async () => {
-    const out = await mcp.callToolText('hadron_find_nodes', { query: 'parent', memoryUrn: 'c2124.test:gk', brief: true });
+  it('amalit_find_nodes (brief) prints the kind on its Edges line', async () => {
+    const out = await mcp.callToolText('amalit_find_nodes', { query: 'parent', memoryUrn: 'c2124.test:gk', brief: true });
     expect(out).toContain('(governedKind: INCLUDE)');
     expect(out).toContain('(governedKind: null)');
   });

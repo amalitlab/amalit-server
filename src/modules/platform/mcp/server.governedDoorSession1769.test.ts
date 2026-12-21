@@ -53,8 +53,8 @@ const row = (loc: string) => db.node.findFirstOrThrow({ where: { memoryId, loc }
 
 describe('#1769 governed doors with a live session', () => {
   it.each([
-    ['hadron_create_review', 'review'],
-    ['hadron_create_task', 'task'],
+    ['amalit_create_review', 'review'],
+    ['amalit_create_task', 'task'],
   ])('%s accepts session and attributes the write', async (tool, kind) => {
     const loc = `door:${kind}`;
     const text = await mcp.callToolText(tool, { urn: urn(loc), name: loc, session: sessionId });
@@ -64,8 +64,8 @@ describe('#1769 governed doors with a live session', () => {
   });
 
   it.each([
-    ['hadron_update_review', 'hadron_create_review', 'review'],
-    ['hadron_update_task', 'hadron_create_task', 'task'],
+    ['amalit_update_review', 'amalit_create_review', 'review'],
+    ['amalit_update_task', 'amalit_create_task', 'task'],
   ])('%s accepts session and attributes the edit', async (update, create, kind) => {
     const loc = `door:edit:${kind}`;
     await mcp.callToolText(create, { urn: urn(loc), name: loc, session: sessionId });
@@ -79,7 +79,7 @@ describe('#1769 governed doors with a live session', () => {
 describe('#1769 governed doors admit only the fields they advertise', () => {
   it('drops keys that are not in the tool shape, including real Node columns', async () => {
     const loc = 'door:allowlist';
-    const text = await mcp.callToolText('hadron_create_review', {
+    const text = await mcp.callToolText('amalit_create_review', {
       urn: urn(loc), name: loc, session: sessionId,
       revSeq: 99, approvalHash: 'forged', createdBy: 'forged', notAColumn: 'x',
     });
@@ -92,7 +92,7 @@ describe('#1769 governed doors admit only the fields they advertise', () => {
 
   it('keeps the fields it does advertise', async () => {
     const loc = 'door:kept';
-    await mcp.callToolText('hadron_create_review', {
+    await mcp.callToolText('amalit_create_review', {
       urn: urn(loc), name: 'Kept', description: 'd', content: 'c', role: 'review.security', session: sessionId,
     });
     expect(await row(loc)).toMatchObject({ name: 'Kept', description: 'd', content: 'c', role: 'review.security' });
@@ -101,8 +101,8 @@ describe('#1769 governed doors admit only the fields they advertise', () => {
 
 describe('#1769 forged columns through the UPDATE doors (writeNodeCore update path)', () => {
   it.each([
-    ['hadron_update_review', 'hadron_create_review', 'review'],
-    ['hadron_update_task', 'hadron_create_task', 'task'],
+    ['amalit_update_review', 'amalit_create_review', 'review'],
+    ['amalit_update_task', 'amalit_create_task', 'task'],
   ])('%s drops keys that are not in the tool shape', async (update, create, kind) => {
     const loc = `door:forged:${kind}`;
     await mcp.callToolText(create, { urn: urn(loc), name: loc, session: sessionId });

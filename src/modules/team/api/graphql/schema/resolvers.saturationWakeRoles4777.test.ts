@@ -360,7 +360,7 @@ describe('#4777 the wake (cor:agt:060:16; the wake record is agent_team_alarm_sc
 describe('#4777 the MCP door: registered disabled, as the team cut requires (#3082 R1)', () => {
   it('the set and read tools are registered through the team cut, never listed', () => {
     registerAgentTaskTools({} as never, { db, auth: {} } as never);
-    expect(DISABLED_TEAM_TOOLS).toEqual(expect.arrayContaining(['hadron_saturation_wake_roles_set', 'hadron_saturation_wake_roles']));
+    expect(DISABLED_TEAM_TOOLS).toEqual(expect.arrayContaining(['amalit_saturation_wake_roles_set', 'amalit_saturation_wake_roles']));
   });
 
   it('the set tool forwards appRef and roles unchanged and drops its own session argument', () => {

@@ -370,8 +370,8 @@ describe('#2261 eviction touches connection-local state only', () => {
     return { userId, token, workerId: worker.id, appId: app.id };
   }
 
-  // #3082: the worker session is started through GraphQL (MCP no longer binds a worker, and hadron_resume_session /
-  // hadron_create_resume_claim are disabled), so the resume leg of this pin is gone with the tools; the covered rule is
+  // #3082: the worker session is started through GraphQL (MCP no longer binds a worker, and amalit_resume_session /
+  // amalit_create_resume_claim are disabled), so the resume leg of this pin is gone with the tools; the covered rule is
   // that evicting the transport leaves the durable Session row and the worker hold untouched.
   it('leaves the durable Session row and worker hold unchanged', async () => {
     const { userId, token, workerId, appId } = await workerFixture();
@@ -551,7 +551,7 @@ describe('#2261 revival pin (review P3): a revoked durable selection is not rest
       return (msg.result?.content ?? []).map((c) => c.text ?? '').join('\n');
     };
     const first = await init();
-    const setOut = await tool(first, 'hadron_set_active_app', { app: appA.urn });
+    const setOut = await tool(first, 'amalit_set_active_app', { app: appA.urn });
     expect(setOut).not.toMatch(/not found|error/i);
     expect(mcpTransportStateForTests().sideMapKeys.activeApp).toContain(first); // the pin is observable, so its absence below means something
     await sweepIdleMcpTransportsForTests(FAR_FUTURE());
@@ -560,7 +560,7 @@ describe('#2261 revival pin (review P3): a revoked durable selection is not rest
     await db.appMember.delete({ where: { appId_userId: { appId: appA.id, userId } } });
 
     const revived = await init();
-    const out = await tool(revived, 'hadron_list_apps', {});
+    const out = await tool(revived, 'amalit_list_apps', {});
     expect(out).not.toContain(appA.id);
     const active = mcpTransportStateForTests().sideMapKeys.activeApp;
     expect(active).not.toContain(revived); // nothing pinned for the revived session: not A, and not B or C by guess

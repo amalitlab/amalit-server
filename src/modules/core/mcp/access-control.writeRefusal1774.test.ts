@@ -109,7 +109,7 @@ describe('#1774 concealment holds: a caller who cannot read learns nothing new',
 describe('#1774 the MCP door appends the cause to the established sentence', () => {
   const create = (who: string, key: string) =>
     createTestableMcpServer({ userId: users[who], roles: ['READER'] })
-      .callToolText('hadron_create_node', { urn: `hrn:node:${mem[key].urn}:probe:x`, name: 'probe' });
+      .callToolText('amalit_create_node', { urn: `hrn:node:${mem[key].urn}:probe:x`, name: 'probe' });
 
   it('a READER on org knowledge: bare sentence first, then the cause', async () => {
     const text = await create('reader', 'km');
@@ -177,12 +177,12 @@ describe('#1774 every refusal site appends the cause', () => {
 
   // [site, tool, build args as a caller who can read but not write mem.km (or km2 for the target)]
   it.each([
-    ['create_parent_node', 'hadron_create_parent_node', 'this memory'],
-    ['create_node', 'hadron_create_node', 'this memory'],
-    ['update_node', 'hadron_update_node', 'this memory'],
-    ['move_node source', 'hadron_move_node', 'source memory'],
-    ['move_node target', 'hadron_move_node', 'target memory'],
-    ['create_edge', 'hadron_create_edge', 'source memory'],
+    ['create_parent_node', 'amalit_create_parent_node', 'this memory'],
+    ['create_node', 'amalit_create_node', 'this memory'],
+    ['update_node', 'amalit_update_node', 'this memory'],
+    ['move_node source', 'amalit_move_node', 'source memory'],
+    ['move_node target', 'amalit_move_node', 'target memory'],
+    ['create_edge', 'amalit_create_edge', 'source memory'],
   ] as const)('%s', async (site, tool, noun) => {
     await seed('km', 'a');
     await seed('km', 'b');

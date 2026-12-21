@@ -34,12 +34,12 @@ beforeEach(async () => {
 });
 
 describe('#6561 door 4: MCP', () => {
-  // `hadron_get_node` and the MCP write tools judge a personal memory by its owner alone and never admitted a share's grantee
+  // `amalit_get_node` and the MCP write tools judge a personal memory by its owner alone and never admitted a share's grantee
   // (`canReadMemoryRow`: `auth.userId !== memory.userId`), so they have no share door to close. What MCP does serve a grantee is
   // search, which runs the GraphQL gate, and the `getMemoryShare` dep of the access predicate, which both read the end time.
   it('before T Ben searches P over MCP; after T the search finds nothing, as for a memory he was never given', async () => {
     await shareTo('reader', hours(1));
-    const find = () => mcp().callToolText('hadron_find_nodes', { query: 'sentinel6561p', allMemories: true });
+    const find = () => mcp().callToolText('amalit_find_nodes', { query: 'sentinel6561p', allMemories: true });
     expect(await find()).toContain(`hrn:node:${P.urn}:probe`);
     await lapse();
     const afterLapse = await find();
@@ -58,7 +58,7 @@ describe('#6561 door 4: MCP', () => {
 
   it('5 control: a share with no end time searches on MCP as today', async () => {
     await shareTo('reader', null);
-    expect(await mcp().callToolText('hadron_find_nodes', { query: 'sentinel6561p', allMemories: true })).toContain(`hrn:node:${P.urn}:probe`);
+    expect(await mcp().callToolText('amalit_find_nodes', { query: 'sentinel6561p', allMemories: true })).toContain(`hrn:node:${P.urn}:probe`);
   });
 });
 
@@ -81,9 +81,9 @@ describe('#6561 door 6: a personal App key reads its owner\'s shares', () => {
     await shareTo('reader', hours(1));
     const auth = { appId: app.id, appKeyId: generateId(), roles: ['READER'], clientId: `app:${app.id}` } as never;
     expect(await personalAppKeyReadIds(db, auth)).toContain(P.id);
-    expect(await createTestableMcpServer(auth).callToolText('hadron_list_memories', {})).toContain(P.urn);
+    expect(await createTestableMcpServer(auth).callToolText('amalit_list_memories', {})).toContain(P.urn);
     await lapse();
     expect(await personalAppKeyReadIds(db, auth)).not.toContain(P.id);
-    expect(await createTestableMcpServer(auth).callToolText('hadron_list_memories', {})).not.toContain(P.urn);
+    expect(await createTestableMcpServer(auth).callToolText('amalit_list_memories', {})).not.toContain(P.urn);
   });
 });

@@ -1,14 +1,14 @@
 /**
  * Regression coverage for issue #543 (MCP write-path soft-delete handling):
  *
- *   - hadron_create_node — writing to a loc that holds a SOFT-DELETED node
+ *   - amalit_create_node — writing to a loc that holds a SOFT-DELETED node
  *     RESURRECTS the row (clears deletedAt/deletedBy) while applying the new
  *     fields, matching the GraphQL createNode contract. Before the fix the
  *     upsert's update branch wrote the new fields but left deletedAt set —
  *     the row stayed invisible to every read/find/list path yet kept its
  *     content.
  *
- *   - hadron_update_node — a soft-deleted node is treated as not-found (a
+ *   - amalit_update_node — a soft-deleted node is treated as not-found (a
  *     partial update is not a resurrect), mirroring GraphQL update mode and
  *     every read path.
  *
@@ -54,7 +54,7 @@ beforeEach(async () => {
   await db.orgMember.create({
     data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' },
   });
-  // A user with NO access to the memory — used to prove hadron_update_node
+  // A user with NO access to the memory — used to prove amalit_update_node
   // gates on write-access before it probes node existence (no membership
   // oracle).
   const viewer = await db.user.create({
@@ -86,10 +86,10 @@ beforeEach(async () => {
   fx = { admin, viewer, memory, ghost };
 });
 
-describe('hadron_create_node — resurrects a soft-deleted node (#543)', () => {
+describe('amalit_create_node — resurrects a soft-deleted node (#543)', () => {
   it('clears deletedAt/deletedBy and writes the new fields', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_create_node', {
+    const text = await srv.callToolText('amalit_create_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.ghost.loc}`,
       name: 'Reborn',
       nodeType: 'data',
@@ -123,7 +123,7 @@ describe('hadron_create_node — resurrects a soft-deleted node (#543)', () => {
     });
 
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_create_node', {
+    const text = await srv.callToolText('amalit_create_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.ghost.loc}`,
       name: 'Updated live',
       content: 'v2',
@@ -139,7 +139,7 @@ describe('hadron_create_node — resurrects a soft-deleted node (#543)', () => {
   });
 });
 
-describe('hadron_update_node — soft-deleted node is not-found (#543)', () => {
+describe('amalit_update_node — soft-deleted node is not-found (#543)', () => {
   it('does not carry an old task stamp onto newly edited live content', async () => {
     const task = await db.node.create({
       data: { id: generateId(), memoryId: fx.memory.id, loc: 'author-task', name: 'Author task', nodeType: 'task' },
@@ -154,7 +154,7 @@ describe('hadron_update_node — soft-deleted node is not-found (#543)', () => {
       },
     });
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_update_node', {
+    const text = await srv.callToolText('amalit_update_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.ghost.loc}`, content: 'edited body',
     });
     expect(text).toMatch(/updated|saved/i);
@@ -173,7 +173,7 @@ describe('hadron_update_node — soft-deleted node is not-found (#543)', () => {
 
   it('returns "not found" and leaves the row tombstoned', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_update_node', {
+    const text = await srv.callToolText('amalit_update_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.ghost.loc}`,
       name: 'Should not apply',
     });
@@ -192,11 +192,11 @@ describe('hadron_update_node — soft-deleted node is not-found (#543)', () => {
     // node existence in memories the caller cannot access (Gemini review).
     const srv = createTestableMcpServer(viewerAuth());
 
-    const existingLoc = await srv.callToolText('hadron_update_node', {
+    const existingLoc = await srv.callToolText('amalit_update_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.ghost.loc}`,
       name: 'nope',
     });
-    const missingLoc = await srv.callToolText('hadron_update_node', {
+    const missingLoc = await srv.callToolText('amalit_update_node', {
       urn: `urn:node:${fx.memory.urn}:does-not-exist`,
       name: 'nope',
     });

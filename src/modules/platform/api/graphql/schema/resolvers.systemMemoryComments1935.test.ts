@@ -126,9 +126,9 @@ describe('the Agent task and process lists never list a comment (#1896)', () => 
     expect(procs.map((p) => p.node.id)).toEqual([ids.beRelease]);
   });
 
-  it('MCP hadron_agent_tasks / hadron_agent_processes', async () => {
-    const tasks = await mcp(reader, 'hadron_agent_tasks', { agentRef: backend.id });
-    const procs = await mcp(reader, 'hadron_agent_processes', { agentRef: backend.id });
+  it('MCP amalit_agent_tasks / amalit_agent_processes', async () => {
+    const tasks = await mcp(reader, 'amalit_agent_tasks', { agentRef: backend.id });
+    const procs = await mcp(reader, 'amalit_agent_processes', { agentRef: backend.id });
     for (const text of [tasks, procs]) {
       expect(text).not.toMatch(/comments:|comment-anchor|DISCUSSION on/);
     }
@@ -155,13 +155,13 @@ describe('a base\'s comment is never inherited (#1891/#1899)', () => {
       .toEqual([backend.mem]);
   });
 
-  it('node(ref:) and hadron_get_node through the child do not resolve it', async () => {
+  it('node(ref:) and amalit_get_node through the child do not resolve it', async () => {
     const engCommentLoc = `comments:${comments.onEngOpenPr}`;
     expect(await Q.node(null, { ref: nodeUrn(backend.memUrn, engCommentLoc) }, ctx(reader))).toBeNull();
-    const text = await mcp(reader, 'hadron_get_node', { urn: nodeUrn(backend.memUrn, engCommentLoc) });
+    const text = await mcp(reader, 'amalit_get_node', { urn: nodeUrn(backend.memUrn, engCommentLoc) });
     expect(text).not.toMatch(/DISCUSSION on/);
     // Control: the child's own comment still reads through the same path.
-    const own = await mcp(reader, 'hadron_get_node', { urn: nodeUrn(backend.memUrn, `comments:${comments.onBeDeploy}`) });
+    const own = await mcp(reader, 'amalit_get_node', { urn: nodeUrn(backend.memUrn, `comments:${comments.onBeDeploy}`) });
     expect(own).toContain('DISCUSSION onBeDeploy');
   });
 
@@ -193,14 +193,14 @@ describe('agent retrieval over the system memory shows content only (cor:dmo:110
     for (const id of allComments()) expect(got).not.toContain(id);
 
     const memoryUrn = `hrn:mem:${backend.memUrn}`;
-    const listed = await mcp(reader, 'hadron_list_nodes', { memoryUrn, depth: 3 });
-    const found = await mcp(reader, 'hadron_find_nodes', { memoryUrn, query: 'DISCUSSION' });
-    const searched = await mcp(reader, 'hadron_search', { query: 'DISCUSSION' });
+    const listed = await mcp(reader, 'amalit_list_nodes', { memoryUrn, depth: 3 });
+    const found = await mcp(reader, 'amalit_find_nodes', { memoryUrn, query: 'DISCUSSION' });
+    const searched = await mcp(reader, 'amalit_search', { query: 'DISCUSSION' });
     for (const text of [listed, found, searched]) expect(text).not.toMatch(/DISCUSSION on|comments:/);
     expect(listed).toContain('tasks:deploy');
     expect(listed).toContain('tasks:open-pr');
     // Control: asking for comments by name finds the child's own, never the base's.
-    const asked = await mcp(reader, 'hadron_find_nodes', { memoryUrn, query: 'DISCUSSION', nodeKind: 'COMMENTS' });
+    const asked = await mcp(reader, 'amalit_find_nodes', { memoryUrn, query: 'DISCUSSION', nodeKind: 'COMMENTS' });
     expect(asked).toContain(`comments:${comments.onBeDeploy}`);
     expect(asked).not.toContain(`comments:${comments.onEngOpenPr}`);
   });

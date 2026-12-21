@@ -4,13 +4,13 @@
  * Node.actionUrn are pinned in resolvers.resolveUrnAction2610.test.ts; this file
  * pins their MCP twins so the two surfaces cannot drift apart:
  *
- *   - `hadron_get_node` accepts the action URN as a register entry's SECOND
+ *   - `amalit_get_node` accepts the action URN as a register entry's SECOND
  *     address and serves the ENTRY's projection — byte-identical to the same
  *     node read by its node URN (one projection for both addresses).
  *   - The projection carries an `Action URN:` line on every read of an entry
  *     (the discovery direction: an agent reading the register node by its node
  *     URN learns the action address to cite), and NOT on anything else.
- *   - `hadron_get_nodes` (batch) renders the same line per node — cor:api:040:01
+ *   - `amalit_get_nodes` (batch) renders the same line per node — cor:api:040:01
  *     per-node parity with the single read.
  *   - The arm's uniform refusal (other tenant, unreadable memory, unknown
  *     agent, missing or malformed code → one not-found message) and its two
@@ -18,7 +18,7 @@
  *     shape) and the content gate on the memory a healed entry actually lives
  *     in (§10 P3-2 / mutant F).
  *
- * `hadron_run_action` (invoking an action by URN) is the run slice, not the
+ * `amalit_run_action` (invoking an action by URN) is the run slice, not the
  * read slice — deliberately absent here.
  *
  * Mutation pass (the PR #2711 discipline): dropping the action branch, the
@@ -67,7 +67,7 @@ const gqlCtx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
 const auth = (userId: string): AuthContext => ({ userId, roles: ['READER'], clientId: `user:${userId}` });
 const actionUrn = (agentUrn: string, code: string) => `hrn:eventcode:${agentUrn}:${code}`;
 const getNode = (ref: string, params: Record<string, unknown> = {}) =>
-  createTestableMcpServer(auth(admin.id)).callToolText('hadron_get_node', { urn: ref, ...params });
+  createTestableMcpServer(auth(admin.id)).callToolText('amalit_get_node', { urn: ref, ...params });
 
 async function node(memoryId: string, loc: string, extra: Record<string, unknown> = {}) {
   return db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content: '# x', ...extra } });
@@ -106,7 +106,7 @@ afterEach(() => {
   process.env.FRONTEND_URL = '';
 });
 
-describe('#2610 — hadron_get_node action branch', () => {
+describe('#2610 — amalit_get_node action branch', () => {
   it('serves the register entry under its action address, with both addresses in one projection', async () => {
     const entry = await registerEntry(teamMemoryId, CODE);
     const text = await getNode(actionUrn(teamAgent.urn, CODE));
@@ -135,8 +135,8 @@ describe('#2610 — hadron_get_node action branch', () => {
   it('refuses another tenant\'s agent exactly like a code that names nothing (uniform refusal)', async () => {
     await registerEntry(teamMemoryId, CODE);
     const out = createTestableMcpServer(auth(outsider.id));
-    const otherTenant = await out.callToolText('hadron_get_node', { urn: actionUrn(teamAgent.urn, CODE) });
-    const missing = await out.callToolText('hadron_get_node', { urn: actionUrn(teamAgent.urn, MISSING_CODE) });
+    const otherTenant = await out.callToolText('amalit_get_node', { urn: actionUrn(teamAgent.urn, CODE) });
+    const missing = await out.callToolText('amalit_get_node', { urn: actionUrn(teamAgent.urn, MISSING_CODE) });
     expect(otherTenant).toBe('Node not found.');
     expect(missing).toBe(otherTenant.replace(CODE, MISSING_CODE));
   });
@@ -159,7 +159,7 @@ describe('#2610 — hadron_get_node action branch', () => {
     await registerEntry(teamMemoryId, CODE);
     await db.agent.update({ where: { id: teamAgent.id }, data: { visibility: 'PUBLIC' } });
     const text = await createTestableMcpServer(auth(outsider.id))
-      .callToolText('hadron_get_node', { urn: actionUrn(teamAgent.urn, CODE) });
+      .callToolText('amalit_get_node', { urn: actionUrn(teamAgent.urn, CODE) });
     expect(text).toBe('Node not found.');
   });
 
@@ -171,12 +171,12 @@ describe('#2610 — hadron_get_node action branch', () => {
     const out = createTestableMcpServer(auth(outsider.id));
     // The memory gates genuinely pass for this caller (otherwise the pin would
     // test the wrong gate): the NODE address serves the entry's projection.
-    const byNode = await out.callToolText('hadron_get_node', {
+    const byNode = await out.callToolText('amalit_get_node', {
       urn: emitNodeUrnV2(teamMemoryUrn, `register:${CODE}`),
     });
     expect(byNode).toContain(`Event code URN: ${actionUrn(teamAgent.urn, CODE)}`);
     // …but the ACTION address refuses them — the `agent` arm's gate, verbatim.
-    const byAction = await out.callToolText('hadron_get_node', { urn: actionUrn(teamAgent.urn, CODE) });
+    const byAction = await out.callToolText('amalit_get_node', { urn: actionUrn(teamAgent.urn, CODE) });
     expect(byAction).toBe('Node not found.');
   });
 
@@ -222,7 +222,7 @@ describe('#2610 — hadron_get_node action branch', () => {
       gqlCtx(admin.id),
     );
     const out = createTestableMcpServer(auth(outsider.id));
-    const text = await out.callToolText('hadron_get_node', { urn: actionUrn(teamAgent.urn, CODE) });
+    const text = await out.callToolText('amalit_get_node', { urn: actionUrn(teamAgent.urn, CODE) });
     expect(text).toBe('Node not found.');
     // The admin still resolves it — to where the entry lives NOW (the healed
     // memory's address, not the system memory the ref started from).
@@ -306,14 +306,14 @@ describe('#2610 — Action URN projection line', () => {
   });
 });
 
-describe('#2610 — hadron_get_nodes batch parity (cor:api:040:01)', () => {
+describe('#2610 — amalit_get_nodes batch parity (cor:api:040:01)', () => {
   it('renders the same Action URN line per node as the single read', async () => {
     const entry = await registerEntry(teamMemoryId, CODE);
     // Slug-valid tail past 'register:'.length (Dan's carry P2 — see the
     // projection describe's non-register pin for why).
     const plain = await node(teamMemoryId, 'abcdefghijklmn');
     const single = await getNode(emitNodeUrnV2(teamMemoryUrn, `register:${CODE}`));
-    const batch = await createTestableMcpServer(auth(admin.id)).callToolText('hadron_get_nodes', {
+    const batch = await createTestableMcpServer(auth(admin.id)).callToolText('amalit_get_nodes', {
       refs: [entry.id, plain.id],
     });
     // Strip the batch's own header; what remains is the per-node blocks.
@@ -341,7 +341,7 @@ describe('#2711 delta review — D-1 impersonation, D-2 pins', () => {
       impersonation: { sessionId: 'sess-imp', actorUserId: admin.id, orgId: otherOrg.id, expiresAt: new Date('2099-01-01') },
     };
     const byAction = await createTestableMcpServer(impersonated)
-      .callToolText('hadron_get_node', { urn: actionUrn(teamAgent.urn, CODE) });
+      .callToolText('amalit_get_node', { urn: actionUrn(teamAgent.urn, CODE) });
     expect(byAction).toBe('Node not found.');
     // The same impersonated caller still reads the entry by NODE address —
     // the memory gate's org fold is the pre-existing, separately-routed
@@ -349,7 +349,7 @@ describe('#2711 delta review — D-1 impersonation, D-2 pins', () => {
     // D-1 a gate-parity fix rather than a leak fix; pin it so a future
     // tightening of the memory fold turns this assertion red deliberately.
     const byNode = await createTestableMcpServer(impersonated)
-      .callToolText('hadron_get_node', { urn: emitNodeUrnV2(teamMemoryUrn, `register:${CODE}`) });
+      .callToolText('amalit_get_node', { urn: emitNodeUrnV2(teamMemoryUrn, `register:${CODE}`) });
     expect(byNode).toContain(`hrn:node:${teamMemoryUrn}:register:${CODE}`);
   });
 

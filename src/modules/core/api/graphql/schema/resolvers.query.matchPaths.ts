@@ -1,5 +1,5 @@
 /**
- * #589 — `Query.matchPaths`, and through it MCP `hadron_match_paths`: the nodes of one memory whose stored file path
+ * #589 — `Query.matchPaths`, and through it MCP `amalit_match_paths`: the nodes of one memory whose stored file path
  * patterns (`properties.appliesWhen.changedPathGlobs`) match any of the caller's paths
  * (hrn:node:hadronmemory.com:specs:cor:api:020:01). Only path patterns are judged: the rest of `appliesWhen` is returned
  * as stored for the caller to apply.
@@ -89,7 +89,7 @@ function patternsFault(value: unknown): string | null {
 }
 
 /**
- * The subtree root as a bare loc of `memoryId`. A `parentRel` URN naming another memory answers as `hadron_find_nodes`
+ * The subtree root as a bare loc of `memoryId`. A `parentRel` URN naming another memory answers as `amalit_find_nodes`
  * does (cor:api:020:01, cor:api:140:03): an unknown and an unreadable memory give the same not-found refusal, and a
  * readable memory other than `memoryId` is a mismatch, reported only after both read gates.
  */

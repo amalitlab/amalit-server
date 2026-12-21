@@ -107,7 +107,7 @@ describe('#2026 response footer',()=>{
   const client=new Client({name:'footer2026',version:'1'});const [local,remote]=InMemoryTransport.createLinkedPair();
   await server.connect(remote);await client.connect(local);
   try {
-   const got=await observe(()=>client.callTool({name:'hadron_server_info',arguments:{}}));const out=got.result;
+   const got=await observe(()=>client.callTool({name:'amalit_server_info',arguments:{}}));const out=got.result;
    expectFooter({result:out._meta?.['hadron/deliveryPending'],omitted:got.omitted},metadata(13));
    expect((out.content as any[]).filter(x=>x.type==='text'&&x.text.includes('13 messages waiting'))).toHaveLength(out._meta?.['hadron/deliveryPending']?1:0);
   } finally {await client.close();await server.close();}
@@ -200,10 +200,10 @@ describe('#2026 per-call SDK and committed marks',()=>{
   const client=new Client({name:'footer-parallel',version:'1'});const [local,remote]=InMemoryTransport.createLinkedPair();
   await server.connect(remote);await client.connect(local);
   try {
-   const {result:[kit,empty],omitted}=await observe(()=>Promise.all([session.id,otherSession.id].map(session=>client.callTool({name:'hadron_validate',arguments:{memoryUrn:'footer2026:shared',session}}))));
+   const {result:[kit,empty],omitted}=await observe(()=>Promise.all([session.id,otherSession.id].map(session=>client.callTool({name:'amalit_validate',arguments:{memoryUrn:'footer2026:shared',session}}))));
    expect(kit.isError).not.toBe(true);expect(empty.isError).not.toBe(true);
    expectPair(kit._meta?.['hadron/deliveryPending'],empty._meta?.['hadron/deliveryPending'],omitted);
-   const invalid=await client.callTool({name:'hadron_validate',arguments:{memoryUrn:'footer2026:shared',session:generateId()}});
+   const invalid=await client.callTool({name:'amalit_validate',arguments:{memoryUrn:'footer2026:shared',session:generateId()}});
    expect(invalid.isError).toBe(true);expect(invalid._meta?.['hadron/deliveryPending']).toBeUndefined();
   } finally {await client.close();await server.close();}
  });
@@ -291,7 +291,7 @@ describe('#2026 review closure controls', () => {
   });
   try {
    await runAsActor({workerId:null,agentId:null}, async () => {
-    await server.callTool('hadron_start_session', {description:'neutral callback scope control'});
+    await server.callTool('amalit_start_session', {description:'neutral callback scope control'});
     expect(currentActor().workerId).toBe(worker.id);
    });
   } finally {spy.mockRestore();}

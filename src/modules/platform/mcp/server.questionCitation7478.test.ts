@@ -53,8 +53,8 @@ function expectQuotesNothing(wire: string, bad: string) {
 describe('#7478 a malformed spec citation on a question is a typed refusal', () => {
   for (const [what, bad] of BAD) {
     describe(what, () => {
-      it.each(LISTS)('MCP hadron_ask_question: %s item spec', async (list) => {
-        const res = await call('hadron_ask_question', { logRef: logId, ...ASK, [list]: [{ spec: `cor:a${bad}b` }] });
+      it.each(LISTS)('MCP amalit_ask_question: %s item spec', async (list) => {
+        const res = await call('amalit_ask_question', { logRef: logId, ...ASK, [list]: [{ spec: `cor:a${bad}b` }] });
         const text = res.content[0].text;
         expect(res.isError, text).toBe(true);
         expect(text).toMatch(/^\[question_invalid\] /);
@@ -76,7 +76,7 @@ describe('#7478 a malformed spec citation on a question is a typed refusal', () 
         const err = await M.amendQuestion(null, { ref, input: { [list]: [{ spec: `cor:a${bad}b` }] }, expectedRevision: asked.row.revSeq, reason: 'cite' }, gqlCtx()).catch((e) => e);
         expect(err.extensions?.code, err.message).toBe('QUESTION_INVALID');
         expectQuotesNothing(JSON.stringify({ m: err.message, e: err.extensions }), bad);
-        const res = await call('hadron_amend_question', { ref, expectedRevision: asked.row.revSeq, reason: 'cite', [list]: [{ spec: `cor:a${bad}b` }] });
+        const res = await call('amalit_amend_question', { ref, expectedRevision: asked.row.revSeq, reason: 'cite', [list]: [{ spec: `cor:a${bad}b` }] });
         expect(res.isError, res.content[0].text).toBe(true);
         expect(res.content[0].text).toMatch(/^\[question_invalid\] /);
         expectQuotesNothing(JSON.stringify(res), bad);
@@ -110,14 +110,14 @@ describe('#7478 a malformed spec citation on a question is a typed refusal', () 
   });
 
   it('the refusal comes before any write: the call is refused and no question was created', async () => {
-    const res = await call('hadron_ask_question', { logRef: logId, ...ASK, blocks: [{ spec: 'cor:a\u0000b' }] });
+    const res = await call('amalit_ask_question', { logRef: logId, ...ASK, blocks: [{ spec: 'cor:a\u0000b' }] });
     expect(res.isError, res.content[0].text).toBe(true);
     expect(res.content[0].text).toMatch(/^\[question_invalid\] /);
     expect(await db.node.count({ where: { memoryId: memory.id, role: 'question' } })).toBe(0);
   });
 
   it('validity only: a well-formed citation that names no spec, and an emoji pair, are not refused here', async () => {
-    const res = await call('hadron_ask_question', { logRef: logId, ...ASK, specsTouched: [{ spec: 'cor:zzz:999:99' }, { spec: 'cor:a\u{1F600}b' }] });
+    const res = await call('amalit_ask_question', { logRef: logId, ...ASK, specsTouched: [{ spec: 'cor:zzz:999:99' }, { spec: 'cor:a\u{1F600}b' }] });
     expect(res.isError, res.content[0].text).not.toBe(true);
   });
 });

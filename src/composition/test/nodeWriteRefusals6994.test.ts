@@ -67,11 +67,11 @@ describe('a move to the node\'s own address that loses a hard delete', () => {
     expect(got.extensions).toMatchObject({ code: 'CONFLICT', nodeId: node.id });
   });
 
-  it('hadron_move_node answers [conflict] with isError', async () => {
+  it('amalit_move_node answers [conflict] with isError', async () => {
     const node = await createDbNode(db, { memoryId: mine.id, loc: 'a' });
     const hook = deleteBeforeRefetch(node.id);
     const server: any = createTestableMcpServer({ userId, roles: [], clientId: `user:${userId}` });
-    const result = await server.callTool('hadron_move_node', { urn: nodeUrn(mine, 'a'), targetUrn: nodeUrn(mine, 'a') });
+    const result = await server.callTool('amalit_move_node', { urn: nodeUrn(mine, 'a'), targetUrn: nodeUrn(mine, 'a') });
     expect(hook.fired).toBe(true);
     expect(result).toEqual({ isError: true, content: [{ type: 'text', text: '[conflict] The node was moved concurrently; re-read it and retry.' }] });
   });

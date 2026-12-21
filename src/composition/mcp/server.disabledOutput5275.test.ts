@@ -37,7 +37,7 @@ describe('#5275 disabled handler rendering', () => {
       outcome: 'CHOOSE', candidates: [{ workerName: 'Iris', sessionId: 'session-one', description, source: 'LIVE' }],
     } as never);
     try {
-      const result = await handler('hadron_resume_session')({});
+      const result = await handler('amalit_resume_session')({});
       expect(result.content[0].text).toContain(`- Iris: session session-one — ${'a'.repeat(140)}${replacement}second part (live session)`);
     } finally { spy.mockRestore(); }
   });
@@ -48,7 +48,7 @@ describe('#5275 disabled handler rendering', () => {
       outcome: 'RESUMED', session: { id: 'session-one', appId: null, workerId: null, agentId: null, plan },
     } as never);
     try {
-      const result = await handler('hadron_resume_session')({});
+      const result = await handler('amalit_resume_session')({});
       expect(result.content[0].text).toContain(`\n> ${'b'.repeat(140)} second part`);
     } finally { spy.mockRestore(); }
   });
@@ -63,7 +63,7 @@ describe('#5275 disabled handler rendering', () => {
       }],
     } as never);
     try {
-      const result = await handler('hadron_due_wakes')({ appRef: 'app' });
+      const result = await handler('amalit_due_wakes')({ appRef: 'app' });
       expect(result.content[0].text).toContain(`${'c'.repeat(140)} second part 1-2`);
     } finally { spy.mockRestore(); }
   });

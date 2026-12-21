@@ -1,4 +1,4 @@
-/** #2040 S1 — the MCP inline writers (hadron_create_node / hadron_update_node / hadron_create_parent_node). */
+/** #2040 S1 — the MCP inline writers (amalit_create_node / amalit_update_node / amalit_create_parent_node). */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -27,45 +27,45 @@ beforeEach(async () => {
 });
 
 describe('include tags through the MCP writers (#2040)', () => {
-  it('hadron_create_node: derives the edge; a malformed tag creates nothing', async () => {
-    expect(await mcp().callToolText('hadron_create_node', { urn: urn('a'), name: 'a', content: '{{> b}}' })).not.toMatch(/invalid_include/);
+  it('amalit_create_node: derives the edge; a malformed tag creates nothing', async () => {
+    expect(await mcp().callToolText('amalit_create_node', { urn: urn('a'), name: 'a', content: '{{> b}}' })).not.toMatch(/invalid_include/);
     expect((await edgesOf('a')).map(e => e.target.loc)).toEqual(['b']);
-    const refused = await mcp().callToolText('hadron_create_node', { urn: urn('n'), name: 'n', content: '{{> b nope}}' });
+    const refused = await mcp().callToolText('amalit_create_node', { urn: urn('n'), name: 'n', content: '{{> b nope}}' });
     expect(refused).toContain('[invalid_include]');
     expect(await db.node.count({ where: { memoryId, loc: 'n' } })).toBe(0);
   });
 
-  it('hadron_update_node: cycle refused with no residue; retarget and inline edges keep derived rows', async () => {
-    await mcp().callToolText('hadron_create_node', { urn: urn('a'), name: 'a', content: '{{> b}}' });
+  it('amalit_update_node: cycle refused with no residue; retarget and inline edges keep derived rows', async () => {
+    await mcp().callToolText('amalit_create_node', { urn: urn('a'), name: 'a', content: '{{> b}}' });
     const before = await db.node.findFirstOrThrow({ where: { memoryId, loc: 'b' } });
-    const refused = await mcp().callToolText('hadron_update_node', { urn: urn('b'), content: '{{> a}}' });
+    const refused = await mcp().callToolText('amalit_update_node', { urn: urn('b'), content: '{{> a}}' });
     expect(refused).toContain('[include_cycle]');
     const after = await db.node.findFirstOrThrow({ where: { memoryId, loc: 'b' } });
     expect(after.content).toBe('B');
     expect(after.revSeq).toBe(before.revSeq);
     expect(await edgesOf('b')).toEqual([]);
 
-    await mcp().callToolText('hadron_update_node', { urn: urn('a'), content: '{{> b}}', edges: [{ targetUrn: before.id, name: 'cites' }] });
+    await mcp().callToolText('amalit_update_node', { urn: urn('a'), content: '{{> b}}', edges: [{ targetUrn: before.id, name: 'cites' }] });
     expect((await edgesOf('a')).map(e => e.target.loc)).toEqual(['b']);
-    await mcp().callToolText('hadron_update_node', { urn: urn('a'), content: 'none' });
+    await mcp().callToolText('amalit_update_node', { urn: urn('a'), content: 'none' });
     expect(await edgesOf('a')).toEqual([]);
   });
 
   it('an over-depth chain saves on create and on update (#2134, cor:dmo:150:06)', async () => {
     for (let i = 1; i <= 10; i++) {
-      await mcp().callToolText('hadron_create_node', { urn: urn(`n${i}`), name: `n${i}`, content: `{{> ${i === 1 ? 'b' : `n${i - 1}`}}}` });
+      await mcp().callToolText('amalit_create_node', { urn: urn(`n${i}`), name: `n${i}`, content: `{{> ${i === 1 ? 'b' : `n${i - 1}`}}}` });
     }
-    const created = await mcp().callToolText('hadron_create_node', { urn: urn('top'), name: 'top', content: '{{> n10}}' });
+    const created = await mcp().callToolText('amalit_create_node', { urn: urn('top'), name: 'top', content: '{{> n10}}' });
     expect(created).not.toMatch(/\[include_/);
     expect((await edgesOf('top')).map(e => e.target.loc)).toEqual(['n10']);
-    await mcp().callToolText('hadron_create_node', { urn: urn('later'), name: 'later', content: 'plain' });
-    const updated = await mcp().callToolText('hadron_update_node', { urn: urn('later'), content: '{{> n10}}' });
+    await mcp().callToolText('amalit_create_node', { urn: urn('later'), name: 'later', content: 'plain' });
+    const updated = await mcp().callToolText('amalit_update_node', { urn: urn('later'), content: '{{> n10}}' });
     expect(updated).not.toMatch(/\[include_/);
     expect((await edgesOf('later')).map(e => e.target.loc)).toEqual(['n10']);
   });
 
-  it('hadron_create_parent_node: a tag in the description is checked', async () => {
-    const refused = await mcp().callToolText('hadron_create_parent_node', { urn: urn('p'), name: 'p', description: '{{> b nope}}' });
+  it('amalit_create_parent_node: a tag in the description is checked', async () => {
+    const refused = await mcp().callToolText('amalit_create_parent_node', { urn: urn('p'), name: 'p', description: '{{> b nope}}' });
     expect(refused).toContain('[invalid_include]');
     expect(await db.node.count({ where: { memoryId, loc: 'p' } })).toBe(0);
   });

@@ -143,7 +143,7 @@ describe('5. the refusals an MCP caller now sees name the GraphQL field (one per
     expect(a.error?.message).toMatch(/channelRefs/);
     expect(a.error?.message).not.toMatch(/channelIds/);
   });
-  it('hadron_task_create: parentTaskRef', async () => {
+  it('amalit_task_create: parentTaskRef', async () => {
     const a = await ask(ctxOf(member.id), 'mutation($i:CreateAgentTaskInput!){createAgentTask(input:$i){id}}', { i: { title: 't' } });
     expect(a.error?.message).toMatch(/parentTaskRef/);
     expect(a.error?.message).not.toMatch(/parentTaskId/);

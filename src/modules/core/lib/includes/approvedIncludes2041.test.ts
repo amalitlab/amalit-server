@@ -206,11 +206,11 @@ describe('`approved` includes (cor:dmo:150:02)', () => {
   });
 
   describe('transports: MCP and nodeExport(full:false) serve the same qualified text', () => {
-    it('hadron_get_node and nodeExport full:false', async () => {
+    it('amalit_get_node and nodeExport full:false', async () => {
       await target('t', ['v1', 'v2 draft'], [1]);
       const inc = await includer('x {{> t approved}} y');
       const mcp = createTestableMcpServer({ userId: reader.id, roles: [], clientId: `user:${reader.id}` });
-      const text = await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${(await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).urn}:inc` });
+      const text = await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${(await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).urn}:inc` });
       expect(text).toContain('x v1 y');
       const exp = await resolvers.Query.nodeExport({}, { ref: inc.id, full: false }, ctx());
       expect(exp.data).toContain('x v1 y');

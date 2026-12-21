@@ -11,7 +11,7 @@
  *   1. GraphQL `deleteNode` (soft, hard, recursive) and `deleteObject`: a node of
  *      an ADMIN role is removed only by its ADMIN audience; an OWNER role by the owning party,
  *      never by a reader (#1333); ALL and unruled roles keep the memory-write audience.
- *   2. The same on MCP `hadron_delete_node`, an independent inline transaction.
+ *   2. The same on MCP `amalit_delete_node`, an independent inline transaction.
  *   3. A refused removal writes nothing, however deep the restricted node sits.
  *   4. The governed refusal comes first; refusals reveal nothing new to a caller
  *      without memory write access.
@@ -70,7 +70,7 @@ const del = async (u: U, loc: string, opts: DeleteOpts = {}, roles: Context['rol
 };
 const mcp = (u: U, roles: string[] = []) => createTestableMcpServer({ userId: u.id, roles: roles as never, clientId: `user:${u.id}` });
 const mcpDel = (u: U, loc: string, opts: DeleteOpts = {}, roles: string[] = []) =>
-  mcp(u, roles).callToolText('hadron_delete_node', { urn: `hrn:node:${memoryUrn}:${loc}`, ...opts });
+  mcp(u, roles).callToolText('amalit_delete_node', { urn: `hrn:node:${memoryUrn}:${loc}`, ...opts });
 
 /** Everything a refused removal must leave alone. */
 async function snapshot(memId = memoryId) {
@@ -188,7 +188,7 @@ describe('deleteObject delegates to deleteNode and inherits the level', () => {
   });
 });
 
-describe('MCP hadron_delete_node follows the writer level', () => {
+describe('MCP amalit_delete_node follows the writer level', () => {
   const MCP_SHAPES: Array<[string, DeleteOpts, boolean]> = [
     ['soft', {}, false],
     ['hard', { hard: true }, false],
@@ -249,7 +249,7 @@ describe('an hdr_user_ API key carries its user and nothing more', () => {
     await node('t', { role: 'policy' });
     const before = await snapshot();
     const keyDel = async (u: U) => createTestableMcpServer({ userId: u.id, apiKeyId: await keyFor(u), clientId: `user:${u.id}` })
-      .callToolText('hadron_delete_node', { urn: `hrn:node:${memoryUrn}:t` });
+      .callToolText('amalit_delete_node', { urn: `hrn:node:${memoryUrn}:t` });
     expect(await keyDel(contrib)).toContain('[role_writer_level_required]');
     expect(await snapshot()).toEqual(before);
     expect(await keyDel(admin)).not.toContain('role_writer');
@@ -464,10 +464,10 @@ describe('removal paths that already judge the level keep doing so (regression c
     expect((await at('src'))!.deletedAt).toBeNull();
   });
 
-  it('MCP hadron_move_node overwrite: a contributor cannot evict an occupant of an ADMIN role', async () => {
+  it('MCP amalit_move_node overwrite: a contributor cannot evict an occupant of an ADMIN role', async () => {
     await node('from');
     await node('to', { role: 'policy' });
-    const out = await mcp(contrib).callToolText('hadron_move_node', {
+    const out = await mcp(contrib).callToolText('amalit_move_node', {
       urn: `hrn:node:${memoryUrn}:from`, targetUrn: `hrn:node:${memoryUrn}:to`, overwrite: true,
     });
     expect(out).toContain('role_writer_level_required');

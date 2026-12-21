@@ -100,16 +100,16 @@ describe('#5793 agent editor and announcements', () => {
     const fake = { tool: (name: string, _description: string, _shape: unknown, handler: (args: any) => Promise<any>) => handlers.set(name, handler) };
     registerTickerTools(fake as any, { db, auth: { userId: ownerId, roles: ['READER'] } as any });
     expect([...handlers.keys()]).toEqual(expect.arrayContaining([
-      'hadron_agent_ticker_subscription_list', 'hadron_agent_ticker_subscription_add', 'hadron_agent_ticker_subscription_remove',
+      'amalit_agent_ticker_subscription_list', 'amalit_agent_ticker_subscription_add', 'amalit_agent_ticker_subscription_remove',
     ]));
-    expect(handlers.has('hadron_ticker_subscribe')).toBe(false);
-    const created = await handlers.get('hadron_agent_ticker_subscription_add')!({ agentRef: agentId, name: 'MCP tick' });
+    expect(handlers.has('amalit_ticker_subscribe')).toBe(false);
+    const created = await handlers.get('amalit_agent_ticker_subscription_add')!({ agentRef: agentId, name: 'MCP tick' });
     expect(JSON.stringify(created)).toContain('Added');
     expect((await Q.agentTickerSubscriptions({}, { agentRef: agentId }, ctx(ownerId))).map((x: any) => x.name)).toContain('MCP tick');
     const denied = new Map<string, (args: any) => Promise<any>>();
     const other = { tool: (name: string, _description: string, _shape: unknown, handler: (args: any) => Promise<any>) => denied.set(name, handler) };
     registerTickerTools(other as any, { db, auth: { userId: appManagerId, roles: ['READER'] } as any });
-    const refusal = await denied.get('hadron_agent_ticker_subscription_add')!({ agentRef: agentId, name: 'Forbidden' });
+    const refusal = await denied.get('amalit_agent_ticker_subscription_add')!({ agentRef: agentId, name: 'Forbidden' });
     expect(refusal.isError).toBe(true);
     expect((await Q.agentTickerSubscriptions({}, { agentRef: agentId }, ctx(ownerId))).map((x: any) => x.name)).not.toContain('Forbidden');
   });
@@ -118,7 +118,7 @@ describe('#5793 agent editor and announcements', () => {
     vi.spyOn(teamChat, 'postSystemNotice').mockResolvedValue(true);
     const handlers = new Map<string, (args: any) => Promise<any>>();
     registerTickerTools({ tool: (name: string, _description: string, _shape: unknown, handler: (args: any) => Promise<any>) => handlers.set(name, handler) } as any, { db, auth: { userId: ownerId, roles: ['READER'] } as any });
-    const result = await handlers.get('hadron_agent_ticker_subscription_add')!({ agentRef: agentId, name: 'x'.repeat(1000) });
+    const result = await handlers.get('amalit_agent_ticker_subscription_add')!({ agentRef: agentId, name: 'x'.repeat(1000) });
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result)).toContain('[bad_user_input]');
   });

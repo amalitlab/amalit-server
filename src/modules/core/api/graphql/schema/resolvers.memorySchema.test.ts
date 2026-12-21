@@ -124,9 +124,9 @@ describe('Memory.schema — carried through a memory clone', () => {
 });
 
 describe('Memory.schema — MCP discovery (read-only)', () => {
-  it('hadron_list_memories surfaces the schema', async () => {
+  it('amalit_list_memories surfaces the schema', async () => {
     await updateMemory({ ref: memId, schema: validSchema });
-    const text = await createTestableMcpServer(adminAuth()).callToolText('hadron_list_memories', {});
+    const text = await createTestableMcpServer(adminAuth()).callToolText('amalit_list_memories', {});
     expect(text).toContain(memUrn);
     expect(text).toContain('schema:');
     expect(text).toContain('competitor');

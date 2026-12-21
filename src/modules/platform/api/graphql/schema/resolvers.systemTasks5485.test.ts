@@ -93,18 +93,18 @@ describe('#5485 the ranked list finds system tasks, embeddings off and on', () =
     expect(hits[0].matchedBy).toBe('BOTH');
   });
 
-  it('MCP hadron_agent_tasks with a phrase lists them', async () => {
-    const text = await mcp().callToolText('hadron_agent_tasks', { agentRef: agentId, phrase: 'deployment' });
+  it('MCP amalit_agent_tasks with a phrase lists them', async () => {
+    const text = await mcp().callToolText('amalit_agent_tasks', { agentRef: agentId, phrase: 'deployment' });
     expect(text).toContain('tasks:deploy');
   });
 });
 
 describe('#5485 a system task still runs', () => {
-  it('runTask and hadron_run_task render it, with the node it requires', async () => {
+  it('runTask and amalit_run_task render it, with the node it requires', async () => {
     const urn = `hrn:node:${org.urn}:bot-system:tasks:deploy`;
     const viaGraphql = await (resolvers.Mutation as any).runTask({}, { nodeRef: urn }, ctx());
     expect(viaGraphql).toContain('deploy body');
-    const viaMcp = await mcp().callToolText('hadron_run_task', { urn });
+    const viaMcp = await mcp().callToolText('amalit_run_task', { urn });
     expect(viaMcp).toContain('deploy body');
   });
 });
@@ -116,8 +116,8 @@ describe('#5485 agentInstructions lists them', () => {
     expect(res.nearest.map((t: any) => t.node.id)).toEqual([ids.deploy]);
   });
 
-  it('hadron_get_instructions lists it under nearest too', async () => {
-    const text = await mcp().callToolText('hadron_get_instructions', { agentRef: agentId, phrase: 'deployment' });
+  it('amalit_get_instructions lists it under nearest too', async () => {
+    const text = await mcp().callToolText('amalit_get_instructions', { agentRef: agentId, phrase: 'deployment' });
     expect(text).toContain('tasks:deploy');
   });
 });

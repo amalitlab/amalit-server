@@ -84,7 +84,7 @@ describe('#3429 the MCP tool result, as the client receives it', () => {
 
   it('an over-cap abstract is an error result carrying the typed prose, never an internal-error one', async () => {
     const x = await spec('w:020:01');
-    const result = await mcp().callTool('hadron_retire_spec', { ref: x.id, form: 'rescind', expectedRevision: await revision(x.id), reason: 'r', summary: 's'.repeat(1990) }) as { isError?: boolean; content: Array<{ text: string }> };
+    const result = await mcp().callTool('amalit_retire_spec', { ref: x.id, form: 'rescind', expectedRevision: await revision(x.id), reason: 'r', summary: 's'.repeat(1990) }) as { isError?: boolean; content: Array<{ text: string }> };
     expect(result.isError).toBe(true);
     expect(result.content[0]!.text).toContain('Abstract exceeds 2000-character cap');
     expect(result.content[0]!.text.toLowerCase()).not.toContain('internal');
@@ -92,9 +92,9 @@ describe('#3429 the MCP tool result, as the client receives it', () => {
 
   it('a state conflict is an error result with the typed code; a success is not an error result', async () => {
     const x = await spec('w:020:02');
-    const ok = await mcp().callTool('hadron_retire_spec', { ref: x.id, form: 'rescind', expectedRevision: await revision(x.id), reason: 'r', summary: 's' }) as { isError?: boolean };
+    const ok = await mcp().callTool('amalit_retire_spec', { ref: x.id, form: 'rescind', expectedRevision: await revision(x.id), reason: 'r', summary: 's' }) as { isError?: boolean };
     expect(ok.isError).not.toBe(true);
-    const again = await mcp().callTool('hadron_retire_spec', { ref: x.id, form: 'rescind', expectedRevision: await revision(x.id), reason: 'r', summary: 's' }) as { isError?: boolean; content: Array<{ text: string }> };
+    const again = await mcp().callTool('amalit_retire_spec', { ref: x.id, form: 'rescind', expectedRevision: await revision(x.id), reason: 'r', summary: 's' }) as { isError?: boolean; content: Array<{ text: string }> };
     expect(again.isError).toBe(true);
     expect(again.content[0]!.text).toContain('[node_write_conflict]');
   });

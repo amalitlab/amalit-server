@@ -145,42 +145,42 @@ describe('#4096 MCP node tools (parity: typed refusal with the code, no row writ
     expect(text).not.toMatch(/internal/i);
   };
   for (const [field, patch] of [['content', { content: nul }], ['name', { name: nul }], ['description', { description: nul }], ['abstract', { abstract: nul }], ['tags', { tags: ['ok', nul] }]] as [string, any][]) {
-    it(`hadron_create_node refuses a NUL in ${field}`, async () => {
-      const text = await mcp(admin.id).callToolText('hadron_create_node', { urn: urn('n1'), name: 'N', ...patch });
+    it(`amalit_create_node refuses a NUL in ${field}`, async () => {
+      const text = await mcp(admin.id).callToolText('amalit_create_node', { urn: urn('n1'), name: 'N', ...patch });
       shape(text, field);
       expect(await nodes()).toBe(0);
     });
-    it(`hadron_update_node refuses a NUL in ${field}`, async () => {
+    it(`amalit_update_node refuses a NUL in ${field}`, async () => {
       await M.createNode({}, { input: { memoryRef: memory.id, loc: 'n1', name: 'N', content: 'before' } }, ctx(admin.id));
-      const text = await mcp(admin.id).callToolText('hadron_update_node', { urn: urn('n1'), ...patch });
+      const text = await mcp(admin.id).callToolText('amalit_update_node', { urn: urn('n1'), ...patch });
       shape(text, field);
       expect((await db.node.findFirstOrThrow({ where: { memoryId: memory.id, loc: 'n1' } })).content).toBe('before');
     });
   }
-  it('hadron_create_node refuses an unpaired surrogate in content', async () => {
-    const text = await mcp(admin.id).callToolText('hadron_create_node', { urn: urn('n1'), name: 'N', content: 'a\ud800b' });
+  it('amalit_create_node refuses an unpaired surrogate in content', async () => {
+    const text = await mcp(admin.id).callToolText('amalit_create_node', { urn: urn('n1'), name: 'N', content: 'a\ud800b' });
     shape(text, 'content');
     expect(await nodes()).toBe(0);
   });
-  it('hadron_replace_text refuses a NUL in newText and writes nothing', async () => {
+  it('amalit_replace_text refuses a NUL in newText and writes nothing', async () => {
     await M.createNode({}, { input: { memoryRef: memory.id, loc: 'n1', name: 'N', content: 'hello world' } }, ctx(admin.id));
-    const text = await mcp(admin.id).callToolText('hadron_replace_text', { oldText: 'hello', newText: nul, memoryUrns: [`hrn:mem:${memoryUrn}`], fields: ['content'] });
+    const text = await mcp(admin.id).callToolText('amalit_replace_text', { oldText: 'hello', newText: nul, memoryUrns: [`hrn:mem:${memoryUrn}`], fields: ['content'] });
     shape(text, 'newText');
     expect((await db.node.findFirstOrThrow({ where: { memoryId: memory.id, loc: 'n1' } })).content).toBe('hello world');
   });
-  it('hadron_update_node refuses a NUL in reason, data and an edge field', async () => {
+  it('amalit_update_node refuses a NUL in reason, data and an edge field', async () => {
     await M.createNode({}, { input: { memoryRef: memory.id, loc: 'n1', name: 'N', content: 'before' } }, ctx(admin.id));
-    shape(await mcp(admin.id).callToolText('hadron_update_node', { urn: urn('n1'), reason: nul }), 'reason');
-    shape(await mcp(admin.id).callToolText('hadron_update_node', { urn: urn('n1'), data: { k: nul } }), 'data');
-    shape(await mcp(admin.id).callToolText('hadron_update_node', { urn: urn('n1'), edges: [{ targetUrn: urn('n1'), name: nul }] }), 'edges[0].name');
+    shape(await mcp(admin.id).callToolText('amalit_update_node', { urn: urn('n1'), reason: nul }), 'reason');
+    shape(await mcp(admin.id).callToolText('amalit_update_node', { urn: urn('n1'), data: { k: nul } }), 'data');
+    shape(await mcp(admin.id).callToolText('amalit_update_node', { urn: urn('n1'), edges: [{ targetUrn: urn('n1'), name: nul }] }), 'edges[0].name');
     expect((await db.node.findFirstOrThrow({ where: { memoryId: memory.id, loc: 'n1' } })).content).toBe('before');
     expect(await db.edge.count({ where: { memoryId: memory.id } })).toBe(0);
-    shape(await mcp(admin.id).callToolText('hadron_create_node', { urn: urn('n2'), name: 'N', properties: { k: nul } }), 'properties');
+    shape(await mcp(admin.id).callToolText('amalit_create_node', { urn: urn('n2'), name: 'N', properties: { k: nul } }), 'properties');
     expect(await nodes()).toBe(1);
   });
-  it('hadron_update_node_data refuses a NUL in the patch typed', async () => {
+  it('amalit_update_node_data refuses a NUL in the patch typed', async () => {
     await M.createNode({}, { input: { memoryRef: memory.id, loc: 'n1', name: 'N', content: 'before' } }, ctx(admin.id));
-    const text = await mcp(admin.id).callToolText('hadron_update_node_data', { nodeUrn: urn('n1'), data: { k: nul } });
+    const text = await mcp(admin.id).callToolText('amalit_update_node_data', { nodeUrn: urn('n1'), data: { k: nul } });
     shape(text, 'data');
     expect(text).not.toContain(SECRET);
   });
@@ -190,15 +190,15 @@ describe('#4096 MCP node tools (parity: typed refusal with the code, no row writ
     await db.memory.update({ where: { id: memory.id }, data: { class: 'knowledge', userId: null, ownerUserId: null, organizationId: org.id } });
     await db.orgMember.create({ data: { organizationId: org.id, userId: reader.id, role: 'READER' as any } });
     const asReader = createTestableMcpServer({ userId: reader.id, roles: [] as any, clientId: `user:${reader.id}` });
-    for (const [tool, args] of [['hadron_create_node', { urn: urn('n9'), name: 'N', content: nul }], ['hadron_update_node', { urn: urn('n1'), content: nul }]] as [string, any][]) {
+    for (const [tool, args] of [['amalit_create_node', { urn: urn('n9'), name: 'N', content: nul }], ['amalit_update_node', { urn: urn('n1'), content: nul }]] as [string, any][]) {
       const text = await asReader.callToolText(tool, args);
       expect(text).not.toMatch(/bad_user_input/i);
       expect(text).toMatch(/denied|not found/i);
     }
   });
   for (const [field, patch] of [['name', { name: nul }], ['description', { description: nul }], ['tags', { tags: ['ok', nul] }]] as [string, any][]) {
-    it(`hadron_create_parent_node refuses a NUL in ${field}`, async () => {
-      const text = await mcp(admin.id).callToolText('hadron_create_parent_node', { urn: urn('p1'), ...patch });
+    it(`amalit_create_parent_node refuses a NUL in ${field}`, async () => {
+      const text = await mcp(admin.id).callToolText('amalit_create_parent_node', { urn: urn('p1'), ...patch });
       shape(text, field);
       expect(await nodes()).toBe(0);
     });

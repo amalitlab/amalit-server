@@ -67,13 +67,13 @@ describe('generic node writes refuse comments (cor:dmo:110:04)', () => {
     expect((await db.node.findUniqueOrThrow({ where: { id: c.id } })).content).toBe('feedback');
   });
 
-  it('MCP hadron_update_node and hadron_create_node refuse too', async () => {
+  it('MCP amalit_update_node and amalit_create_node refuse too', async () => {
     const target = await node('g:3');
     const c = await comment(target.id);
     const mcp = createTestableMcpServer({ userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` });
-    expect(await mcp.callToolText('hadron_update_node', { urn: nodeUrn(memory, c.loc), content: 'x' })).toMatch(/\[role_governed\]/);
-    expect(await mcp.callToolText('hadron_create_node', { urn: nodeUrn(memory, 'g:4'), name: 'x', nodeType: 'comment' })).toMatch(/\[role_governed\]/);
-    expect(await mcp.callToolText('hadron_delete_node', { urn: nodeUrn(memory, c.loc) })).toMatch(/\[role_governed\]/);
+    expect(await mcp.callToolText('amalit_update_node', { urn: nodeUrn(memory, c.loc), content: 'x' })).toMatch(/\[role_governed\]/);
+    expect(await mcp.callToolText('amalit_create_node', { urn: nodeUrn(memory, 'g:4'), name: 'x', nodeType: 'comment' })).toMatch(/\[role_governed\]/);
+    expect(await mcp.callToolText('amalit_delete_node', { urn: nodeUrn(memory, c.loc) })).toMatch(/\[role_governed\]/);
   });
 
   it('restoreNodeRevision cannot restore a comment\'s (pre-#1721) history', async () => {

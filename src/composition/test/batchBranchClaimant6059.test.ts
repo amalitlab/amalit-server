@@ -1,5 +1,5 @@
 /**
- * #6059 (cor:api:040:03 r8): the predicate MCP `hadron_get_nodes` hands the fold is
+ * #6059 (cor:api:040:03 r8): the predicate MCP `amalit_get_nodes` hands the fold is
  * "a branch grant (#5412) or a whole read". Each arm has its own pin here.
  *  - A claimant the caller reads ONLY through a branch grant counts as read: the whole batch is refused.
  *  - A claimant that is not live (soft-deleted) does not count, even when the caller could read it: the address
@@ -30,7 +30,7 @@ const at = (addr: string) => `hrn:node:${addr}:docs`;
 const mcp = () => createTestableMcpServer({ appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
 async function batch(refs: string[]): Promise<string> {
   try {
-    return JSON.stringify(await mcp().callToolText('hadron_get_nodes', { refs }));
+    return JSON.stringify(await mcp().callToolText('amalit_get_nodes', { refs }));
   } catch (e) {
     return `thrown ${(e as Error).name}: ${(e as Error).message}`;
   }
@@ -73,7 +73,7 @@ beforeEach(async () => {
   names = [branch, deleted, u0!, u1!].flatMap((m) => [m.id, m.urn]);
 });
 
-describe('#6059: hadron_get_nodes, the branch arm and the liveness of a claimant', () => {
+describe('#6059: amalit_get_nodes, the branch arm and the liveness of a claimant', () => {
   it('a claimant read only through a branch grant counts as read: the whole batch is refused', async () => {
     const out = await batch([at(BRANCH), readableUrn]);
     expect(out).toMatch(AMBIGUOUS);

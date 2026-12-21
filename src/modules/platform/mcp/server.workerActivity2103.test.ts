@@ -35,7 +35,7 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllEnvs());
 
 /**
- * #3082: hadron_list_workers no longer registers over MCP, so the roster's activity facts are read from the resolvers it
+ * #3082: amalit_list_workers no longer registers over MCP, so the roster's activity facts are read from the resolvers it
  * folded (Worker.hasLiveSession, Worker.lastActiveAt), with the same expectations as the rendered roster line had.
  */
 async function facts() {

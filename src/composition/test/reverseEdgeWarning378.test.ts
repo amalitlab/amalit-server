@@ -56,10 +56,10 @@ describe('#378 reciprocal edge warnings', () => {
     const c = await ownerCtx();
     await M.createEdge({}, { sourceRef: aId, targetRef: bId, name: 'depends-on' }, c);
     const client = createTestableMcpServer({ userId: ownerId, roles: ['READER'], clientId: `user:${ownerId}` });
-    const result = await client.callToolText('hadron_create_edge', { sourceUrn: bId, targetUrn: aId, name: 'depends-on' });
+    const result = await client.callToolText('amalit_create_edge', { sourceUrn: bId, targetUrn: aId, name: 'depends-on' });
     expect(result).toContain('Edge saved:');
     expect(result).toContain('Warning [edge.create.reverse-exists]');
-    const replay = await client.callToolText('hadron_create_edge', { sourceUrn: bId, targetUrn: aId, name: 'depends-on' });
+    const replay = await client.callToolText('amalit_create_edge', { sourceUrn: bId, targetUrn: aId, name: 'depends-on' });
     expect(replay).toContain('Warning [edge.create.reverse-exists]');
     expect(await db.edge.count({ where: { sourceId: bId, targetId: aId } })).toBe(1);
   });
@@ -126,7 +126,7 @@ it('#378 withholds a reverse edge whose own memory the caller cannot read on bot
     expect(result.body.singleResult.errors).toBeUndefined();
     expect(result.body.singleResult.extensions?.warnings).toBeUndefined();
     const client = createTestableMcpServer({ userId: ownerId, roles: ['READER'], clientId: `user:${ownerId}` });
-    const output = await client.callToolText('hadron_create_edge', { sourceUrn: bId, targetUrn: aId, name: 'relates' });
+    const output = await client.callToolText('amalit_create_edge', { sourceUrn: bId, targetUrn: aId, name: 'relates' });
     expect(output).toContain('Edge saved:');
     expect(output).not.toContain('edge.create.reverse-exists');
     expect(output).not.toContain('hidden-edge');
@@ -145,7 +145,7 @@ it('#378 an unreadable first match does not hide a later readable reverse edge',
     expect(result.body.singleResult.errors).toBeUndefined();
     expect(result.body.singleResult.extensions?.warnings).toEqual([expect.objectContaining({ code: 'edge.create.reverse-exists', edgeUrn: `hrn:edge:${memoryUrn.replace(/^hrn:mem:/, '')}:${visible.loc}` })]);
     const client = createTestableMcpServer({ userId: ownerId, roles: ['READER'], clientId: `user:${ownerId}` });
-    const output = await client.callToolText('hadron_create_edge', { sourceUrn: bId, targetUrn: aId, name: 'relates' });
+    const output = await client.callToolText('amalit_create_edge', { sourceUrn: bId, targetUrn: aId, name: 'relates' });
     expect(output).toContain(visible.loc);
     expect(output).toContain('Warning [edge.create.reverse-exists]');
     expect(output).not.toContain('0-hidden');
@@ -183,7 +183,7 @@ it('#378 warns a non-owner contributor about a readable cross-memory reverse on 
     expect(result.body.singleResult.errors).toBeUndefined();
     expect(result.body.singleResult.extensions?.warnings).toEqual([expect.objectContaining({ edgeUrn: `hrn:edge:${memoryUrn.replace(/^hrn:mem:/, '')}:${reverse.loc}` })]);
     const client = createTestableMcpServer({ userId: contributor.id, roles: ['READER'], clientId: `user:${contributor.id}` });
-    const output = await client.callToolText('hadron_create_edge', { sourceUrn: otherNode.id, targetUrn: aId, name: 'relates' });
+    const output = await client.callToolText('amalit_create_edge', { sourceUrn: otherNode.id, targetUrn: aId, name: 'relates' });
     expect(output).toContain('Warning [edge.create.reverse-exists]');
     expect(output).toContain(reverse.loc);
   } finally { await server.stop(); }
@@ -367,7 +367,7 @@ describe('#6775 reverse-edge warning pins', () => {
     const gate = vi.spyOn(edgeQueries, 'edge').mockResolvedValue({ id: 'allowed' } as never);
     try {
       const client = createTestableMcpServer({ userId: ownerId, roles: ['READER'], clientId: `user:${ownerId}` });
-      const output = await client.callToolText('hadron_create_edge', { sourceUrn: bId, targetUrn: aId, name: 'relates' });
+      const output = await client.callToolText('amalit_create_edge', { sourceUrn: bId, targetUrn: aId, name: 'relates' });
       expect(output).toContain('Edge saved:');
       expect(output).not.toContain('edge.create.reverse-exists');
       expect(output).not.toContain('third-edge');

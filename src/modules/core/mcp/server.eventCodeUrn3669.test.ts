@@ -3,7 +3,7 @@
  * links name nothing, ruling 0251; hrn:node:hadronmemory.com:specs:cor:urn:010:01). The GraphQL side is pinned in
  * resolvers.eventCodeUrn3669.test.ts.
  *
- *   - `hadron_get_node` and `hadron_run_action` accept `hrn:eventcode:<root>:<agent-slug>:<code>` as the entry's
+ *   - `amalit_get_node` and `amalit_run_action` accept `hrn:eventcode:<root>:<agent-slug>:<code>` as the entry's
  *     second address, exactly as they accepted the `hrn:action` spelling.
  *   - The read's discovery line names the new address under user-facing text that says event code (gate decision
  *     4): `Event code URN: hrn:eventcode:…`, and no `Action URN:` line remains.
@@ -36,9 +36,9 @@ const auth = (userId: string): AuthContext => ({ userId, roles: ['READER'], clie
 const eventCodeUrn = (code = CODE) => `hrn:eventcode:${agent.urn}:${code}`;
 const oldActionUrn = (code = CODE) => `hrn:action:${agent.urn}:${code}`;
 const mcp = () => createTestableMcpServer(auth(admin.id));
-const getNode = (urn: string) => mcp().callToolText('hadron_get_node', { urn });
-const getNodes = (urns: string[]) => mcp().callToolText('hadron_get_nodes', { refs: urns });
-const run = (urn: string) => mcp().callToolText('hadron_run_action', { urn, args: { who: 'W' } });
+const getNode = (urn: string) => mcp().callToolText('amalit_get_node', { urn });
+const getNodes = (urns: string[]) => mcp().callToolText('amalit_get_nodes', { refs: urns });
+const run = (urn: string) => mcp().callToolText('amalit_run_action', { urn, args: { who: 'W' } });
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -61,7 +61,7 @@ beforeEach(async () => {
 
 afterEach(() => { process.env.FRONTEND_URL = ''; });
 
-describe('#3669 hadron_get_node', () => {
+describe('#3669 amalit_get_node', () => {
   it('serves the entry by its eventcode address, byte-identical to its node address', async () => {
     const byEventCode = await getNode(eventCodeUrn());
     expect(byEventCode).toContain(`ID: ${entry.id}`);
@@ -88,7 +88,7 @@ describe('#3669 hadron_get_node', () => {
   });
 });
 
-describe('#3669 hadron_run_action', () => {
+describe('#3669 amalit_run_action', () => {
   it('runs the entry by its eventcode address, byte-identical to its node address', async () => {
     const byNode = await run(emitNodeUrnV2(memoryUrn, `register:${CODE}`));
     expect(byNode).toContain('RUN-BODY-3669 W');

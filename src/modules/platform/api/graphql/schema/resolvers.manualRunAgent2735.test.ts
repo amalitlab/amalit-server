@@ -1,7 +1,7 @@
 /**
  * #2735 / cor:agt:040:10 (Holger R1): which Agent a MANUAL run is served as.
  * Every manual-run surface (runTask(appRef:), importNode(taskRef:),
- * triggerAppRun, MCP hadron_run_task) takes an optional agentRef: a named Agent
+ * triggerAppRun, MCP amalit_run_task) takes an optional agentRef: a named Agent
  * must be installed in the App; omitted means the App's single installed Agent;
  * several installed and none named is RUN_AGENT_REQUIRED, identical on GraphQL
  * and MCP and raised before any write; none installed is unchanged.
@@ -76,8 +76,8 @@ describe('#2735 single installed Agent is the default', () => {
     }
   });
 
-  it('hadron_run_task serves the run as the installed Agent', async () => {
-    const text = await mcp().callToolText('hadron_run_task', { urn: taskUrn, appRef: appId });
+  it('amalit_run_task serves the run as the installed Agent', async () => {
+    const text = await mcp().callToolText('amalit_run_task', { urn: taskUrn, appRef: appId });
     expect(text).toContain('Run started');
     expect((await runs()).map((r) => r.agentId)).toEqual([agentA]);
   });
@@ -104,7 +104,7 @@ describe('#2850 (follow-up to #2849) not-installed refusals: same-org, URN and o
     expect(await code(M.runTask({}, { nodeRef: taskUrn, appRef: appId, agentRef: agentB }, ctx()))).toBe('BAD_USER_INPUT');
     expect(await code(M.triggerAppRun({}, { input: { appRef: appId, entryNodeUrn: entryUrn, agentRef: agentB } }, ctx()))).toBe('BAD_USER_INPUT');
     expect(await code(M.importNode({}, { input: importInput({ agentRef: agentB }) }, ctx()))).toBe('BAD_USER_INPUT');
-    const text = await mcp().callToolText('hadron_run_task', { urn: taskUrn, appRef: appId, agentRef: agentB });
+    const text = await mcp().callToolText('amalit_run_task', { urn: taskUrn, appRef: appId, agentRef: agentB });
     expect(text).toContain('agentRef does not name an agent installed in this App.');
     expect(text).not.toContain('Run started');
     expect(await runs()).toHaveLength(0);
@@ -119,7 +119,7 @@ describe('#2850 (follow-up to #2849) not-installed refusals: same-org, URN and o
     const viaTask = await M.runTask({}, { nodeRef: taskUrn, appRef: appId, agentRef: ref }, ctx());
     const viaTrigger = await M.triggerAppRun({}, { input: { appRef: appId, entryNodeUrn: entryUrn, agentRef: ref } }, ctx());
     const viaImport = await M.importNode({}, { input: importInput({ agentRef: ref }) }, ctx());
-    expect(await mcp().callToolText('hadron_run_task', { urn: taskUrn, appRef: appId, agentRef: ref })).toContain('Run started');
+    expect(await mcp().callToolText('amalit_run_task', { urn: taskUrn, appRef: appId, agentRef: ref })).toContain('Run started');
     const all = await runs();
     expect(all).toHaveLength(4);
     expect(all.every((r) => r.agentId === agentB)).toBe(true);
@@ -153,7 +153,7 @@ describe('#2735 several installed Agents', () => {
     expect(await code(M.runTask({}, { nodeRef: taskUrn, appRef: appId }, ctx()))).toBe('RUN_AGENT_REQUIRED');
     expect(await code(M.triggerAppRun({}, { input: { appRef: appId, entryNodeUrn: entryUrn } }, ctx()))).toBe('RUN_AGENT_REQUIRED');
     expect(await code(M.importNode({}, { input: importInput() }, ctx()))).toBe('RUN_AGENT_REQUIRED');
-    expect(await mcp().callToolText('hadron_run_task', { urn: taskUrn, appRef: appId })).toContain('RUN_AGENT_REQUIRED');
+    expect(await mcp().callToolText('amalit_run_task', { urn: taskUrn, appRef: appId })).toContain('RUN_AGENT_REQUIRED');
     expect(await runs()).toHaveLength(0);
     expect(await importedNodes()).toBe(0);
   });
@@ -166,7 +166,7 @@ describe('#2735 several installed Agents', () => {
     const viaTask = await M.runTask({}, { nodeRef: taskUrn, appRef: appId, agentRef: agentB }, ctx());
     const viaTrigger = await M.triggerAppRun({}, { input: { appRef: appId, entryNodeUrn: entryUrn, agentRef: agentB } }, ctx());
     const viaImport = await M.importNode({}, { input: importInput({ agentRef: agentB }) }, ctx());
-    await mcp().callToolText('hadron_run_task', { urn: taskUrn, appRef: appId, agentRef: agentB });
+    await mcp().callToolText('amalit_run_task', { urn: taskUrn, appRef: appId, agentRef: agentB });
     const all = await runs();
     expect(all).toHaveLength(4);
     expect(all.every((r) => r.agentId === agentB)).toBe(true);

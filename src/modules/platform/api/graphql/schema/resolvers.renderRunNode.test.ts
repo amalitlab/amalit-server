@@ -1,5 +1,5 @@
 /**
- * #818 — `renderRunNode`, the GraphQL twin of `hadron_run_action` (which,
+ * #818 — `renderRunNode`, the GraphQL twin of `amalit_run_action` (which,
  * despite the name, executes nothing — it loads, resolves dependency edges,
  * and renders).
  *
@@ -113,7 +113,7 @@ it('#1189 drains the MCP action-run writer before cleanDb deletes its FK parents
   const firstDelete = vi.spyOn(db.pendingLoginState, 'deleteMany');
   try {
     const server = createTestableMcpServer({ userId: member.id, roles: ['READER'], clientId: `user:${member.id}` });
-    await server.callToolText('hadron_run_action', { urn: `hrn:node:${mem.urn}:${action.loc}`, args: { subject: 'cleanup boundary' } });
+    await server.callToolText('amalit_run_action', { urn: `hrn:node:${mem.urn}:${action.loc}`, args: { subject: 'cleanup boundary' } });
     await entered;
     await waitForReads([action.id, dep.id]);
     cleanup = cleanDb(db).then(() => { done = true; });

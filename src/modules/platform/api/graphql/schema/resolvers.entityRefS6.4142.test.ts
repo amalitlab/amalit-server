@@ -24,7 +24,7 @@
  * 6. `leaveApp`'s worker self-leave still threads through the internal
  *    `removeAppMemberWithAdmission` after the internal caller was re-pointed
  *    at `appRef`/`userRef`.
- * 7. `hadron_create_memory` (MCP) still maps its `org` input onto the renamed
+ * 7. `amalit_create_memory` (MCP) still maps its `org` input onto the renamed
  *    `orgRef` and emits its two prose fragments byte-identically.
  *
  * Chunk A (the memory reads) is pinned in resolvers.entityRefS6A.4142.test.ts.
@@ -952,19 +952,19 @@ describe('#4142 S6 chunk F — required survivor refs', () => {
 });
 
 // ---------------------------------------------------------------------------
-// 7. MCP: hadron_create_memory still maps `org` onto the renamed orgRef
+// 7. MCP: amalit_create_memory still maps `org` onto the renamed orgRef
 // ---------------------------------------------------------------------------
 
-describe('#4142 S6 — MCP hadron_create_memory', () => {
+describe('#4142 S6 — MCP amalit_create_memory', () => {
   it('maps its org input onto createMemory(orgRef) and emits the same prose', async () => {
     const auth: AuthContext = { userId: adminUser.id, roles: [], clientId: `user:${adminUser.id}` };
-    const text = await createTestableMcpServer(auth).callToolText('hadron_create_memory', {
+    const text = await createTestableMcpServer(auth).callToolText('amalit_create_memory', {
       name: 's6-mcp-memory', class: 'knowledge', org: org.urn,
     });
     // The two prose fragments are pinned byte-for-byte: clients parse them.
     expect(text).toMatch(/^Memory created: /);
     expect(text).toContain(' (class: knowledge, id: ');
-    expect(text.endsWith('). Use hadron_set_active_memory to work in it.')).toBe(true);
+    expect(text.endsWith('). Use amalit_set_active_memory to work in it.')).toBe(true);
 
     const row = await db.memory.findFirstOrThrow({ where: { name: 's6-mcp-memory' } });
     expect(row.organizationId).toBe(org.id); // the org input reached createMemory as orgRef

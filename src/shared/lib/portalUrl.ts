@@ -27,7 +27,7 @@
  *
  * A node's immutable primary key stays on the adjacent `ID:` line, for callers
  * that need a reference which survives a move (a URN carries the node's `loc`,
- * and `hadron_move_node` changes it).
+ * and `amalit_move_node` changes it).
  *
  * ## Base URL
  *

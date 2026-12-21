@@ -1,5 +1,5 @@
 /**
- * #5223 door 5: MCP `hadron_create_parent_node`'s re-save of a live section measures size only
+ * #5223 door 5: MCP `amalit_create_parent_node`'s re-save of a live section measures size only
  * AFTER the role and authoring gates (#5160 item 10 already ordered the create/revive branch;
  * the re-save branch was left measuring first). A size refusal counts stored fields, so a writer
  * the authoring gate refuses must not learn the over/under bit. RED on main: the "authoring
@@ -47,14 +47,14 @@ beforeEach(async () => {
 });
 afterEach(async () => { vi.unstubAllEnvs(); await client.close(); });
 
-describe('#5223 door 5 — hadron_create_parent_node re-save: authoring before the ceiling', () => {
+describe('#5223 door 5 — amalit_create_parent_node re-save: authoring before the ceiling', () => {
   it('a re-save the authoring gate refuses answers authoring, not the size bit, and writes nothing', async () => {
     const task = await node('author-task', { isRunnable: true, content: 'instructions' });
     const config = await db.memoryConfig.create({ data: { id: generateId(), memoryId: mem } });
     await db.nodeRoleRule.create({ data: { id: generateId(), configId: config.id, role: 'guide', authorTaskId: task.id, authorTaskRequired: true } });
     const section = await node('s', { role: 'guide', content: 'Section: s' });
     const before = await row(section.id);
-    const r = await call('hadron_create_parent_node', { urn: urn('s'), name: 's', description: a(501) });
+    const r = await call('amalit_create_parent_node', { urn: urn('s'), name: 's', description: a(501) });
     expect([r.isError, r.text]).toEqual([true, expect.stringMatching(/author/i)]);
     expect(r.text).not.toContain('node_content_too_large');
     expect(await row(section.id)).toEqual(before);
@@ -64,7 +64,7 @@ describe('#5223 door 5 — hadron_create_parent_node re-save: authoring before t
   it('an admitted writer\'s over-size re-save is still refused for size and writes nothing', async () => {
     const section = await node('s', { content: 'Section: s' });
     const before = await row(section.id);
-    const r = await call('hadron_create_parent_node', { urn: urn('s'), name: 's', description: a(501) });
+    const r = await call('amalit_create_parent_node', { urn: urn('s'), name: 's', description: a(501) });
     expect([r.isError, r.text]).toEqual([true, '[node_content_too_large] A node can hold at most 1000 bytes.']);
     expect(await row(section.id)).toEqual(before);
   });

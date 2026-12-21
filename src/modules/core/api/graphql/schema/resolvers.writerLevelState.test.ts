@@ -91,13 +91,13 @@ describe('writer levels: node state judged before and after', () => {
 
   it('MCP kind writers', async () => {
     await node('task', { isRunnable: true });
-    const created = await mcp(contrib).callToolText('hadron_create_task', { urn: urn('mt1'), name: 'mt1', content: 'x' });
+    const created = await mcp(contrib).callToolText('amalit_create_task', { urn: urn('mt1'), name: 'mt1', content: 'x' });
     expect(created).toContain('role_writer_level_required');
     expect(await state('mt1')).toBeNull();
-    const updated = await mcp(contrib).callToolText('hadron_update_task', { urn: urn('task'), content: 'mcp edit' });
+    const updated = await mcp(contrib).callToolText('amalit_update_task', { urn: urn('task'), content: 'mcp edit' });
     expect(updated).toContain('role_writer_level_required');
     expect((await state('task'))!.content).toBe('body');
-    expect(await mcp(admin).callToolText('hadron_update_task', { urn: urn('task'), content: 'admin edit' })).not.toContain('role_writer_level_required');
+    expect(await mcp(admin).callToolText('amalit_update_task', { urn: urn('task'), content: 'admin edit' })).not.toContain('role_writer_level_required');
   });
 
   it('combined rules', async () => {
@@ -194,12 +194,12 @@ describe('writer levels: dependent edge writes', () => {
 
   it('MCP edge tools', async () => {
     const existing = await mkEdge(task.id, 'task:e1');
-    const created = await mcp(contrib).callToolText('hadron_create_edge', { sourceUrn: urn('task'), targetUrn: urn('other'), name: 'via-mcp' });
+    const created = await mcp(contrib).callToolText('amalit_create_edge', { sourceUrn: urn('task'), targetUrn: urn('other'), name: 'via-mcp' });
     expect(created).toContain('role_writer_level_required');
-    expect(await mcp(contrib).callToolText('hadron_update_edge', { edgeRef: existing.id, name: 'renamed' })).toContain('role_writer_level_required');
-    expect(await mcp(contrib).callToolText('hadron_delete_edge', { edgeRef: existing.id })).toContain('role_writer_level_required');
+    expect(await mcp(contrib).callToolText('amalit_update_edge', { edgeRef: existing.id, name: 'renamed' })).toContain('role_writer_level_required');
+    expect(await mcp(contrib).callToolText('amalit_delete_edge', { edgeRef: existing.id })).toContain('role_writer_level_required');
     expect(await edgeCount()).toBe(1);
-    expect(await mcp(admin).callToolText('hadron_create_edge', { sourceUrn: urn('task'), targetUrn: urn('other'), name: 'via-mcp' })).not.toContain('role_writer_level_required');
+    expect(await mcp(admin).callToolText('amalit_create_edge', { sourceUrn: urn('task'), targetUrn: urn('other'), name: 'via-mcp' })).not.toContain('role_writer_level_required');
     expect(await edgeCount()).toBe(2);
   });
 });
@@ -335,7 +335,7 @@ describe('writer levels: lock order and locked rows', () => {
       await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${sec.id} FOR UPDATE`;
       await tx.node.update({ where: { id: sec.id }, data: { isRunnable: true } });
     });
-    const pending = mcp(contrib).callToolText('hadron_create_parent_node', { urn: urn('sec') });
+    const pending = mcp(contrib).callToolText('amalit_create_parent_node', { urn: urn('sec') });
     await waitForLockWaiters(db);
     held.release();
     await held.done;
@@ -351,7 +351,7 @@ describe('writer levels: lock order and locked rows', () => {
       await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${sec.id} FOR UPDATE`;
       await tx.node.update({ where: { id: sec.id }, data: { role: 'policy' } });
     });
-    const pending = mcp(contrib).callToolText('hadron_create_parent_node', { urn: urn('sec') });
+    const pending = mcp(contrib).callToolText('amalit_create_parent_node', { urn: urn('sec') });
     await waitForLockWaiters(db);
     held.release();
     await held.done;
@@ -362,8 +362,8 @@ describe('writer levels: lock order and locked rows', () => {
   it('MCP section writer: controls', async () => {
     await rule('task', { writers: 'ADMIN' });
     await node('plain', { nodeType: 'info', content: 'body' });
-    expect(await mcp(contrib).callToolText('hadron_create_parent_node', { urn: urn('plain') })).toContain('Node saved');
+    expect(await mcp(contrib).callToolText('amalit_create_parent_node', { urn: urn('plain') })).toContain('Node saved');
     await node('run', { nodeType: 'info', isRunnable: true });
-    expect(await mcp(contrib).callToolText('hadron_create_parent_node', { urn: urn('run') })).toMatch(/role_governed|role_writer_level_required/);
+    expect(await mcp(contrib).callToolText('amalit_create_parent_node', { urn: urn('run') })).toMatch(/role_governed|role_writer_level_required/);
   });
 });

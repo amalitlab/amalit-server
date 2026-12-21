@@ -226,7 +226,7 @@ describe('R57 own-live-session batches', () => {
     expect(await code(selfAck(s, [b.id]))).toBe('SESSION_NOT_LIVE');
     expect(await db.workerDeliveryChannel.count()).toBe(0);
   });
-  // #3082: 'MCP own-session selector' removed with hadron_team_chat_inbox(_ack); the resolver twin is 'acks self with worker
+  // #3082: 'MCP own-session selector' removed with amalit_team_chat_inbox(_ack); the resolver twin is 'acks self with worker
   // provenance...' and 'executes the same read and acknowledgement through the GraphQL SDL'.
   it('a committed membership revocation denies even the same owned session', async () => {
     const s = await ownSession(); await postForBoth();
@@ -413,7 +413,7 @@ describe('R57 own-live-session batches', () => {
     expect(await db.appLogEntry.count()).toBe(0);
   });
 
-  // #3082: 'MCP explicit validated session replaces a refused ambient binding' removed. It pinned the hadron_team_chat_inbox
+  // #3082: 'MCP explicit validated session replaces a refused ambient binding' removed. It pinned the amalit_team_chat_inbox
   // wrapper's own session-argument settlement (resolved through the SDK gate, not a resolver rule); the resolver keeps the
   // refusal in 'keeps the session refusal when middleware removed an invalid named binding' above.
 });

@@ -94,9 +94,9 @@ async function call(mcpSession: string, key: string, name: string, args: Record<
   const data = raw.split('\n').find((l) => l.startsWith('data:'))?.slice(5) ?? raw;
   return { status: 200, text: (JSON.parse(data).result?.content?.[0]?.text ?? '') as string };
 }
-const whoami = (m: string, key: string) => call(m, key, 'hadron_whoami', {});
+const whoami = (m: string, key: string) => call(m, key, 'amalit_whoami', {});
 
-// #3082: the wake tools (hadron_due_wakes / hadron_ack_wakes) are disabled on MCP, so the wake-scope, proof-requester
+// #3082: the wake tools (amalit_due_wakes / amalit_ack_wakes) are disabled on MCP, so the wake-scope, proof-requester
 // and N5 assertions that rode them here are pinned at the lib/resolver level instead (src/lib/appKeyScopes/appKeyScopes.test.ts,
 // src/lib/tickers/dueWakes.test.ts, src/lib/tickers/batchAck.test.ts). What is transport-level survives on a core tool.
 describe('the exact key: a transport belongs to the key that initialized it', () => {

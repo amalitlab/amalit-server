@@ -1,7 +1,7 @@
 /**
  * #6902 (QPF A, Holger 2026-12-16): the five doors that shape what an Agent's served instructions are made of refuse a
  * caller whose only claim is the platform ADMIN/OWNER role, as #6715's revision surface does (`requireAgentDefinitionAccess`):
- *   setAgentBase / hadron_agent_set_base, setAgentIndexRefs / hadron_agent_set_index_refs, publishAgentImport,
+ *   setAgentBase / amalit_agent_set_base, setAgentIndexRefs / amalit_agent_set_index_refs, publishAgentImport,
  *   removeAgentImport (no MCP twin), and cloneAgent's exemption for a non-PUBLIC source (no MCP twin).
  * The Agent's managers keep all five: the owning organization's ADMINs and OWNERs, and a person-owned Agent's owner.
  * Anyone may still clone a PUBLIC Agent wherever they may create one. `requireAgentAccess` itself is unchanged (Agent
@@ -76,26 +76,26 @@ beforeEach(async () => {
   await createDbAgentOrgGrant(db, acme.id, agentR2.id);
 });
 
-describe('#6902 setAgentBase and hadron_agent_set_base', () => {
+describe('#6902 setAgentBase and amalit_agent_set_base', () => {
   it('refuse the platform role alone on both kinds and change nothing; the Agent\'s managers set and clear the base', async () => {
     for (const [kind, agent, base, managers] of kinds()) {
       for (const [who, caller] of platformCallers()) {
         const at = `${kind}, ${who}`;
         expect(await codeOf(M.setAgentBase({}, { ref: agent.id, baseRef: base.id }, ctxOf(caller))), at).toBe('FORBIDDEN');
-        expect(await mcp(caller).callToolText('hadron_agent_set_base', { agentRef: agent.id, baseRef: base.id }), at).toMatch(/FORBIDDEN/);
+        expect(await mcp(caller).callToolText('amalit_agent_set_base', { agentRef: agent.id, baseRef: base.id }), at).toMatch(/FORBIDDEN/);
         expect((await row(agent)).extendsAgentId, at).toBeNull();
       }
       for (const [who, manager] of managers) {
         const at = `${kind}, ${who}`;
         expect((await M.setAgentBase({}, { ref: agent.id, baseRef: base.id }, ctxOf(manager))).extendsAgentId, at).toBe(base.id);
-        expect(await mcp(manager).callToolText('hadron_agent_set_base', { agentRef: agent.id, baseRef: null }), at).not.toMatch(/FORBIDDEN/);
+        expect(await mcp(manager).callToolText('amalit_agent_set_base', { agentRef: agent.id, baseRef: null }), at).not.toMatch(/FORBIDDEN/);
         expect((await row(agent)).extendsAgentId, at).toBeNull();
       }
     }
   });
 });
 
-describe('#6902 setAgentIndexRefs and hadron_agent_set_index_refs', () => {
+describe('#6902 setAgentIndexRefs and amalit_agent_set_index_refs', () => {
   it('refuse the platform role alone on both kinds and change nothing; the Agent\'s managers set the pointer', async () => {
     for (const [kind, agent, , managers] of kinds()) {
       const target = await indexNode(agent);
@@ -103,14 +103,14 @@ describe('#6902 setAgentIndexRefs and hadron_agent_set_index_refs', () => {
         const at = `${kind}, ${who}`;
         const own = await ownIndexNode(caller);
         expect(await codeOf(M.setAgentIndexRefs({}, { ref: agent.id, tasksIndexRef: own.id }, ctxOf(caller))), at).toBe('FORBIDDEN');
-        expect(await mcp(caller).callToolText('hadron_agent_set_index_refs', { agentRef: agent.id, tasksIndexRef: own.id }), at).toMatch(/FORBIDDEN/);
+        expect(await mcp(caller).callToolText('amalit_agent_set_index_refs', { agentRef: agent.id, tasksIndexRef: own.id }), at).toMatch(/FORBIDDEN/);
         expect((await row(agent)).tasksIndexRef, at).toBeNull();
       }
       for (const [who, manager] of managers) {
         const at = `${kind}, ${who}`;
         await M.setAgentIndexRefs({}, { ref: agent.id, tasksIndexRef: target.id }, ctxOf(manager));
         expect((await row(agent)).tasksIndexRef, at).toBe(target.id);
-        expect(await mcp(manager).callToolText('hadron_agent_set_index_refs', { agentRef: agent.id, tasksIndexRef: null }), at).not.toMatch(/FORBIDDEN/);
+        expect(await mcp(manager).callToolText('amalit_agent_set_index_refs', { agentRef: agent.id, tasksIndexRef: null }), at).not.toMatch(/FORBIDDEN/);
         expect((await row(agent)).tasksIndexRef, at).toBeNull();
       }
     }

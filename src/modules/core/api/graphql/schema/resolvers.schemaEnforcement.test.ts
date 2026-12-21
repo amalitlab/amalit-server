@@ -153,8 +153,8 @@ describe('replaceSubtree — retired bulk path', () => {
   });
 });
 
-describe('hadron_create_node — schema enforcement (MCP)', () => {
-  const call = (args: Record<string, unknown>) => createTestableMcpServer(adminAuth()).callToolText('hadron_create_node', args);
+describe('amalit_create_node — schema enforcement (MCP)', () => {
+  const call = (args: Record<string, unknown>) => createTestableMcpServer(adminAuth()).callToolText('amalit_create_node', args);
 
   it('accepts a valid collection member', async () => {
     const text = await call({ urn: emitNodeUrnV2(memUrn, 'c.mcp'), name: 'C', objectType: 'competitor', properties: { name: 'C', stage: 'seed' } });
@@ -174,9 +174,9 @@ describe('hadron_create_node — schema enforcement (MCP)', () => {
     expect(await call({ urn, name: 'C', objectType: 'competitor', properties: { name: 'C', exports: skillExports } }))
       .not.toContain('Schema violation');
     const server = createTestableMcpServer(adminAuth());
-    expect(await server.callToolText('hadron_update_node', { urn, properties: { name: 'C', exports: { claudeSkill: [] } } }))
+    expect(await server.callToolText('amalit_update_node', { urn, properties: { name: 'C', exports: { claudeSkill: [] } } }))
       .not.toContain('Schema violation');
-    expect(await server.callToolText('hadron_update_node', { urn, properties: { name: 'C', exports: skillExports, extra: 1 } }))
+    expect(await server.callToolText('amalit_update_node', { urn, properties: { name: 'C', exports: skillExports, extra: 1 } }))
       .toContain('Schema violation');
   });
 });

@@ -1,6 +1,6 @@
 /**
- * #1561 — `hadron_get_run`: the MCP read of an app run, the counterpart of
- * hadron_run_task. Delegates to GraphQL `appRun(ref:)`, so its gate is that
+ * #1561 — `amalit_get_run`: the MCP read of an app run, the counterpart of
+ * amalit_run_task. Delegates to GraphQL `appRun(ref:)`, so its gate is that
  * resolver's: platform admin, org READER, the run's own App key, or a user
  * with a live App relationship for a run on their behalf or a MANUAL run they
  * started (`mayReadAppRunWithoutOrgRole`). A run the caller cannot read
@@ -23,7 +23,7 @@ let app: { id: string };
 
 const auth = (userId: string): AuthContext => ({ userId, roles: ['READER'], clientId: `user:${userId}` });
 const getRun = (userId: string, ref: string) =>
-  createTestableMcpServer(auth(userId)).callToolText('hadron_get_run', { ref });
+  createTestableMcpServer(auth(userId)).callToolText('amalit_get_run', { ref });
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -46,7 +46,7 @@ async function run(extra: Record<string, unknown> = {}) {
   });
 }
 
-describe('#1561 — hadron_get_run', () => {
+describe('#1561 — amalit_get_run', () => {
   it('returns status, current node, failure, the run envelope and the hop trail', async () => {
     const r = await run({
       status: 'FAILED',
@@ -123,15 +123,15 @@ describe('#1565 review — run starters read their own run; foreign runs stay ma
     const otherApp = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Other', urn: `${org.urn}:other` } });
     const r = await run({ createdBy: null });
     const foreignKey = createTestableMcpServer({ appId: otherApp.id, roles: [], clientId: `app:${otherApp.id}` } as AuthContext);
-    expect(await foreignKey.callToolText('hadron_get_run', { ref: r.id })).toBe('Run not found.');
+    expect(await foreignKey.callToolText('amalit_get_run', { ref: r.id })).toBe('Run not found.');
   });
 
   it("a pure App key reads its own App's run; a user's App SELECTION is not that credential", async () => {
     const r = await run({ createdBy: null });
     const appKey = createTestableMcpServer({ appId: app.id, roles: [], clientId: `app:${app.id}` } as AuthContext);
-    expect(await appKey.callToolText('hadron_get_run', { ref: r.id })).toContain(`Run ${r.id}`);
+    expect(await appKey.callToolText('amalit_get_run', { ref: r.id })).toContain(`Run ${r.id}`);
     const selecting = createTestableMcpServer({ userId: outsider.id, appId: app.id, roles: ['READER'], clientId: `user:${outsider.id}` } as AuthContext);
-    expect(await selecting.callToolText('hadron_get_run', { ref: r.id })).toBe('Run not found.');
+    expect(await selecting.callToolText('amalit_get_run', { ref: r.id })).toBe('Run not found.');
   });
 });
 
@@ -166,7 +166,7 @@ describe('#1565 review — Liam P3, Copilot and Jane P2 cases', () => {
   });
 
   it('the registered description advertises the real read rule, not org-READER-only (Jane P2)', () => {
-    const description = createTestableMcpServer(auth(reader.id)).toolDescription('hadron_get_run');
+    const description = createTestableMcpServer(auth(reader.id)).toolDescription('amalit_get_run');
     expect(description).toMatch(/READER in its organization/);
     expect(description).toMatch(/on your behalf or you started it manually, while you keep a live relationship with its App/);
     expect(description).toMatch(/App's own key/);
@@ -189,7 +189,7 @@ describe('#1565 review — spend is reported against the initial budget (Codex-w
 });
 
 /**
- * #5077 F3a-2 (Jill's blind P2 on #5441): `hadron_get_run` and `hadron_run_task` now pass the session's impersonation to
+ * #5077 F3a-2 (Jill's blind P2 on #5441): `amalit_get_run` and `amalit_run_task` now pass the session's impersonation to
  * the GraphQL gates they delegate to. Before, MCP dropped it, so an impersonated MCP session was judged as the target
  * user unbounded, wider than GraphQL judges the same session. On an organization's run the change only removes that
  * drift: each case answers on MCP exactly as GraphQL does with the same principal. Red with the passthrough removed.
@@ -219,15 +219,15 @@ describe('#5077 an impersonated MCP session on an organization run answers as Gr
     const r = await run({ createdBy: member.id });
     expect(await getRun(member.id, r.id)).toContain(`Run ${r.id}`);
     expect(await gqlRead(member.id, r.id)).toMatchObject({ id: r.id });
-    expect(await mcpAs(member.id, imp(org.id)).callToolText('hadron_get_run', { ref: r.id })).toBe('Run not found.');
+    expect(await mcpAs(member.id, imp(org.id)).callToolText('amalit_get_run', { ref: r.id })).toBe('Run not found.');
     expect(await gqlRead(member.id, r.id, imp(org.id))).toBeNull();
   });
 
   it('an org READER under impersonation reads inside the session\'s organization and nowhere else, on both surfaces', async () => {
     const r = await run();
-    expect(await mcpAs(reader.id, imp(org.id)).callToolText('hadron_get_run', { ref: r.id })).toContain(`Run ${r.id}`);
+    expect(await mcpAs(reader.id, imp(org.id)).callToolText('amalit_get_run', { ref: r.id })).toContain(`Run ${r.id}`);
     expect(await gqlRead(reader.id, r.id, imp(org.id))).toMatchObject({ id: r.id });
-    expect(await mcpAs(reader.id, imp(otherOrg.id)).callToolText('hadron_get_run', { ref: r.id })).toBe('Run not found.');
+    expect(await mcpAs(reader.id, imp(otherOrg.id)).callToolText('amalit_get_run', { ref: r.id })).toBe('Run not found.');
     expect(await gqlRead(reader.id, r.id, imp(otherOrg.id))).toBeNull();
   });
 
@@ -241,10 +241,10 @@ describe('#5077 an impersonated MCP session on an organization run answers as Gr
     const M = resolvers.Mutation as Record<string, (...a: unknown[]) => Promise<unknown>>;
     const gqlErr = await M.triggerAppRun({}, { input }, gqlCtx(orgAdmin.id, imp(otherOrg.id))).catch((e: unknown) => e) as { extensions?: { code?: string } };
     expect(gqlErr.extensions?.code).toBe('FORBIDDEN');
-    const text = await mcpAs(orgAdmin.id, imp(otherOrg.id)).callToolText('hadron_run_task', { urn: input.entryNodeUrn, appRef: app.id });
+    const text = await mcpAs(orgAdmin.id, imp(otherOrg.id)).callToolText('amalit_run_task', { urn: input.entryNodeUrn, appRef: app.id });
     expect(text).toBe('Could not start run: Forbidden');
     expect(await db.appRun.count()).toBe(0);
-    expect(await mcpAs(orgAdmin.id).callToolText('hadron_run_task', { urn: input.entryNodeUrn, appRef: app.id })).toMatch(/^Run started/);
+    expect(await mcpAs(orgAdmin.id).callToolText('amalit_run_task', { urn: input.entryNodeUrn, appRef: app.id })).toMatch(/^Run started/);
     expect(await db.appRun.count()).toBe(1);
   });
 });

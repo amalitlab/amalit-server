@@ -1,5 +1,5 @@
 /**
- * #5595 (parity with #5321/#5404, cor:acl:140:02, :05): `hadron_create_grant` names an APP holder for exactly the actions GraphQL
+ * #5595 (parity with #5321/#5404, cor:acl:140:02, :05): `amalit_create_grant` names an APP holder for exactly the actions GraphQL
  * `createGrant` takes one for (memory.read in both forms, memory.write, secret.use), through the same manager arm, so the row is the
  * same and every create-time refusal is the same text. holderRef stays a required string and, for an App holder, is the App's id.
  */
@@ -63,7 +63,7 @@ const appSecret = async () => {
   return id;
 };
 
-describe('hadron_create_grant with an App holder (#5595)', () => {
+describe('amalit_create_grant with an App holder (#5595)', () => {
   it('the input schema (checked before the handler on a real connection; parsed directly here) admits APP and still refuses USER and junk', () => {
     const kind = SHAPE_CREATE_GRANT.holderKind;
     for (const k of ['WORKER', 'AGENT', 'APP']) expect(kind.safeParse(k).success).toBe(true);
@@ -78,7 +78,7 @@ describe('hadron_create_grant with an App holder (#5595)', () => {
       { ...input(), startsAt: '2030-01-01T00:00:00.000Z', expiresAt: '2030-02-01T00:00:00.000Z' },
     ];
     for (const c of cases) {
-      const viaMcp = JSON.parse(await mcp(manager).callToolText('hadron_create_grant', c));
+      const viaMcp = JSON.parse(await mcp(manager).callToolText('amalit_create_grant', c));
       expect(viaMcp).toMatchObject({ holderKind: 'APP', holderId: w.appId, requestedByUserId: manager, requestedByWorkerId: null, activatedAt: null, allows: false });
       const viaGql = await gql(manager, c);
       expect(await row(viaMcp.id)).toEqual(await row(viaGql.id));
@@ -87,7 +87,7 @@ describe('hadron_create_grant with an App holder (#5595)', () => {
 
   it('secret.use is not shut at the door: an App holder reaches the terms check, as on GraphQL', async () => {
     const c = input({ action: 'secret.use', values: { secret: generateId() } });
-    const out = await mcp(manager).callToolText('hadron_create_grant', c);
+    const out = await mcp(manager).callToolText('amalit_create_grant', c);
     expect(out).toBe(await gqlRefusal(manager, c));
     expect(out).toMatch(/^\[grant_values_invalid\]/);
   });
@@ -95,7 +95,7 @@ describe('hadron_create_grant with an App holder (#5595)', () => {
   it('secret.use on a real secret of the App: accepted, and the row equals the one GraphQL makes', async () => {
     const secret = await appSecret();
     const c = input({ action: 'secret.use', values: { secret, 'auto-delete': 'keep', 'binding-prefix': 'https://api.example.test/v1', 'binding-header': 'Authorization' } });
-    const viaMcp = JSON.parse(await mcp(manager).callToolText('hadron_create_grant', c));
+    const viaMcp = JSON.parse(await mcp(manager).callToolText('amalit_create_grant', c));
     expect(viaMcp).toMatchObject({ holderKind: 'APP', holderId: w.appId, activatedAt: null, allows: false });
     const viaGql = await gql(manager, c);
     expect(await row(viaMcp.id)).toEqual(await row(viaGql.id));
@@ -107,7 +107,7 @@ describe('hadron_create_grant with an App holder (#5595)', () => {
       input({ action: 'secret.reveal', values: { secret, 'auto-delete': 'keep' } }),
       input({ action: 'schedule.create', values: { entryNode: generateId() } }),
     ]) {
-      const out = await mcp(manager).callToolText('hadron_create_grant', c);
+      const out = await mcp(manager).callToolText('amalit_create_grant', c);
       expect(out.startsWith('[grant_holder_not_allowed]')).toBe(true);
       expect(out).toBe(await gqlRefusal(manager, c));
     }
@@ -122,7 +122,7 @@ describe('hadron_create_grant with an App holder (#5595)', () => {
       [outsider, input(), 'grant_not_manager'], [manager, wrongId, 'grant_holder_not_allowed'],
       [manager, star, 'grant_values_invalid'], [manager, worker, 'grant_holder_not_allowed'],
     ] as const) {
-      const out = await mcp(who).callToolText('hadron_create_grant', c);
+      const out = await mcp(who).callToolText('amalit_create_grant', c);
       expect(out.startsWith(`[${code}]`)).toBe(true);
       expect(out).toBe(await gqlRefusal(who, c));
     }
@@ -130,7 +130,7 @@ describe('hadron_create_grant with an App holder (#5595)', () => {
   });
 
   it('the tool description names the App holder, its actions, and the signer each memory.read form needs', async () => {
-    const d = mcp(manager).toolDescription('hadron_create_grant');
+    const d = mcp(manager).toolDescription('amalit_create_grant');
     expect(d).toMatch(/APP/);
     expect(d).toMatch(/memory\.read/);
     expect(d).toMatch(/memory\.write/);

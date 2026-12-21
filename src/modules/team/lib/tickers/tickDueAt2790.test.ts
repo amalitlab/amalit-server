@@ -2,7 +2,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature
 /**
  * #2790 — `WakeReason.tickDueAt`: a TICK reason's own oldest unacknowledged tick time (cor:agt:080:23), per reason,
  * computed at read time, null for every other kind; `anchorAt` stays the minimum over all reasons (cor:agt:080:27).
- * The same value is shown by the MCP `hadron_due_wakes`.
+ * The same value is shown by the MCP `amalit_due_wakes`.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -199,5 +199,5 @@ describe('#2790 tickDueAt: a TICK reason carries its own oldest unacknowledged t
   });
 });
 
-// #3082: the 'MCP parity' block (hadron_due_wakes text for tickDueAt) is removed: the tool is disabled on MCP. tickDueAt itself, on a TICK
+// #3082: the 'MCP parity' block (amalit_due_wakes text for tickDueAt) is removed: the tool is disabled on MCP. tickDueAt itself, on a TICK
 // reason and absent on a MENTION-only wake, is pinned on the dueWakes resolver by the two tests above ('a MENTION-only wake has no tickDueAt').

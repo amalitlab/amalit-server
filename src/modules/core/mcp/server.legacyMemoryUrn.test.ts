@@ -11,7 +11,7 @@
  *
  * Found running the #723 backfill on production: re-minting the team memory
  * `micromentor.org:eng-team:eng-team:shared` to `micromentor.org:eng-team-shared`
- * made `hadron_find_nodes memoryUrn:'<the old urn>'` fail immediately, which is
+ * made `amalit_find_nodes memoryUrn:'<the old urn>'` fail immediately, which is
  * the promise #697 makes to every legacy reference ("accept forever", #239).
  */
 
@@ -73,9 +73,9 @@ beforeEach(async () => {
 });
 
 describe('MCP memory-scope resolution honors the #697 legacyUrn alias map', () => {
-  it('hadron_find_nodes resolves a memoryUrn that is now the row LEGACY urn', async () => {
+  it('amalit_find_nodes resolves a memoryUrn that is now the row LEGACY urn', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: '*',
       memoryUrn: LEGACY_URN,
     });
@@ -85,23 +85,23 @@ describe('MCP memory-scope resolution honors the #697 legacyUrn alias map', () =
 
   it('the current v2 urn keeps working (control)', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: '*',
       memoryUrn: V2_URN,
     });
     expect(text).toContain('chats:team');
   });
 
-  it('hadron_list_nodes resolves the legacy urn too (same helper, 22 call sites)', async () => {
+  it('amalit_list_nodes resolves the legacy urn too (same helper, 22 call sites)', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_list_nodes', { memoryUrn: LEGACY_URN });
+    const text = await srv.callToolText('amalit_list_nodes', { memoryUrn: LEGACY_URN });
     expect(text).not.toContain('Memory not found');
     expect(text).toContain('chats');
   });
 
   it('a node URN under the CURRENT memory urn reads', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_get_node', {
+    const text = await srv.callToolText('amalit_get_node', {
       urn: `hrn:node:${V2_URN}:chats:team`,
     });
     expect(text).toContain('Team chat');
@@ -116,7 +116,7 @@ describe('MCP memory-scope resolution honors the #697 legacyUrn alias map', () =
   // resolving. Pinned so nobody reads the alias map as a promise it can't keep.
   it('a legacy COMPOUND node urn still does not resolve — unchanged, and unfixable by aliasing', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_get_node', {
+    const text = await srv.callToolText('amalit_get_node', {
       urn: `hrn:node:${LEGACY_URN}:chats:team`,
     });
     expect(text).toContain('Memory not found');
@@ -124,7 +124,7 @@ describe('MCP memory-scope resolution honors the #697 legacyUrn alias map', () =
 
   it('an unknown urn is still not found (the fallback widens nothing else)', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: '*',
       memoryUrn: 'legacy-org.com:no-such-memory',
     });
@@ -150,7 +150,7 @@ describe('MCP memory-scope resolution honors the #697 legacyUrn alias map', () =
     it('on the memoryUrn scope path', async () => {
       const srv = createTestableMcpServer(adminAuth());
       await expect(
-        srv.callToolText('hadron_find_nodes', { query: '*', memoryUrn: LEGACY_URN }),
+        srv.callToolText('amalit_find_nodes', { query: '*', memoryUrn: LEGACY_URN }),
       ).rejects.toThrow(/ambiguous/i);
       // …and the unambiguous row is untouched by the ambiguity.
       expect(await db.memory.count({ where: { id: memoryId } })).toBe(1);
@@ -177,7 +177,7 @@ describe('MCP memory-scope resolution honors the #697 legacyUrn alias map', () =
         data: { legacyUrn: FLAT_LEGACY },
       });
       await expect(
-        srv.callToolText('hadron_find_nodes', { query: '*', parentRel: `hrn:node:${FLAT_LEGACY}:chats` }),
+        srv.callToolText('amalit_find_nodes', { query: '*', parentRel: `hrn:node:${FLAT_LEGACY}:chats` }),
       ).resolves.toContain('chats:team');
 
       // Two claimants: must fail loudly rather than fall through.
@@ -193,7 +193,7 @@ describe('MCP memory-scope resolution honors the #697 legacyUrn alias map', () =
         },
       });
       await expect(
-        srv.callToolText('hadron_find_nodes', { query: '*', parentRel: `hrn:node:${FLAT_LEGACY}:chats` }),
+        srv.callToolText('amalit_find_nodes', { query: '*', parentRel: `hrn:node:${FLAT_LEGACY}:chats` }),
       ).rejects.toThrow(/ambiguous/i);
     });
   });

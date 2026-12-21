@@ -1,6 +1,6 @@
 /**
  * #5223: the five remaining content-ceiling doors measure size only AFTER the role-writer and
- * authoring gates (#5160 item 10 closed writeNodeCore's create branch and MCP hadron_create_node;
+ * authoring gates (#5160 item 10 closed writeNodeCore's create branch and MCP amalit_create_node;
  * these are the doors it left). A size refusal counts stored fields, so a writer those gates
  * refuse must not learn the over/under bit. RED on main: every "gate's own refusal" case below
  * answers NODE_CONTENT_TOO_LARGE there. The refusals keep carrying only `maxBytes`, never the

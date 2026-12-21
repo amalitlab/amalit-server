@@ -59,7 +59,7 @@ async function rawAbstract() {
 }
 async function call(patch: Record<string, unknown>) {
   const client = createTestableMcpServer({ userId: owner, roles: ['READER'], clientId: `user:${owner}` });
-  const text = await client.callToolText('hadron_update_node', { urn: emitNodeUrnV2(memory.urn, node.loc), ...patch });
+  const text = await client.callToolText('amalit_update_node', { urn: emitNodeUrnV2(memory.urn, node.loc), ...patch });
   expect(text).toContain('Node updated:');
   return text;
 }

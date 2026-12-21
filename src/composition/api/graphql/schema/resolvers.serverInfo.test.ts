@@ -1,6 +1,6 @@
 /**
  * Unit tests for the public `Query.serverInfo` field — the GraphQL
- * counterpart to the hadron_server_info MCP tool. Reuses getDeploymentInfo(),
+ * counterpart to the amalit_server_info MCP tool. Reuses getDeploymentInfo(),
  * so it reports HADRON_SERVER_VERSION as `version` and the deployment's
  * canonical base URL. Public: needs no auth (empty context).
  */

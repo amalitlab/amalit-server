@@ -66,13 +66,13 @@ describe.each([false, true])('#3305 session selected=%s', selected => {
     expect((await getMemoryAccess(db, user)).has(fixtureState.write.id)).toBe(false);
     expect(await getAccessibleMemoryIds(user)).not.toContain(fixtureState.write.id);
   });
-  it.each(['hadron_get_node', 'hadron_list_nodes', 'hadron_find_nodes', 'hadron_list_memories', 'hadron_create_node', 'hadron_update_node'] as const)('MCP %s matches item deletion and publishes nothing', async tool => {
+  it.each(['amalit_get_node', 'amalit_list_nodes', 'amalit_find_nodes', 'amalit_list_memories', 'amalit_create_node', 'amalit_update_node'] as const)('MCP %s matches item deletion and publishes nothing', async tool => {
     const mcp = createTestableMcpServer(session(selected));
-    const args = tool === 'hadron_get_node' ? { urn: urn(fixtureState.write) }
-      : tool === 'hadron_update_node' ? { urn: urn(fixtureState.write), content: 'unauthorized' }
-      : tool === 'hadron_create_node' ? { urn: urn(fixtureState.write, 'docs:new'), name: 'unauthorized' }
-      : tool === 'hadron_list_memories' ? {}
-      : { memoryUrn: `hrn:mem:${fixtureState.write.urn}`, ...(tool === 'hadron_find_nodes' ? { query: 'needle3305', mode: 'keyword' } : {}) };
+    const args = tool === 'amalit_get_node' ? { urn: urn(fixtureState.write) }
+      : tool === 'amalit_update_node' ? { urn: urn(fixtureState.write), content: 'unauthorized' }
+      : tool === 'amalit_create_node' ? { urn: urn(fixtureState.write, 'docs:new'), name: 'unauthorized' }
+      : tool === 'amalit_list_memories' ? {}
+      : { memoryUrn: `hrn:mem:${fixtureState.write.urn}`, ...(tool === 'amalit_find_nodes' ? { query: 'needle3305', mode: 'keyword' } : {}) };
     const linked = await mcp.callToolText(tool, args);
     await db.agentMemoryItem.delete({ where: { agentId_memoryId: { agentId: fixtureState.agent.id, memoryId: fixtureState.write.id } } });
     expect(linked).toBe(await mcp.callToolText(tool, args));

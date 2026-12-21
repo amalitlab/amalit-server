@@ -68,8 +68,8 @@ describe('outer-fenced reconciliation read callers', () => {
       if (surface === 'batch') return resolvers.Query.nodeBatch(null, { refs: [n.id] }, ctx());
       const mcp = createTestableMcpServer({ userId, roles: ['ADMIN'], clientId: `user:${userId}` });
       return surface === 'mcp'
-        ? mcp.callToolText('hadron_get_node', { urn: 'hrn:node:read-fence.example:mem:steady' })
-        : mcp.callToolText('hadron_get_nodes', { refs: ['hrn:node:read-fence.example:mem:steady'] });
+        ? mcp.callToolText('amalit_get_node', { urn: 'hrn:node:read-fence.example:mem:steady' })
+        : mcp.callToolText('amalit_get_nodes', { refs: ['hrn:node:read-fence.example:mem:steady'] });
     })();
     const settled = pending.then((value) => ({ value }), (error: unknown) => ({ error }));
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -96,8 +96,8 @@ describe('outer-fenced reconciliation read callers', () => {
         if (surface === 'batch') return resolvers.Query.nodeBatch(null, { refs: [n.id] }, ctx());
         const mcp = createTestableMcpServer({ userId, roles: ['ADMIN'], clientId: `user:${userId}` });
         return surface === 'mcp'
-          ? mcp.callToolText('hadron_get_node', { urn: 'hrn:node:read-fence.example:mem:drift' })
-          : mcp.callToolText('hadron_get_nodes', { refs: ['hrn:node:read-fence.example:mem:drift'] });
+          ? mcp.callToolText('amalit_get_node', { urn: 'hrn:node:read-fence.example:mem:drift' })
+          : mcp.callToolText('amalit_get_nodes', { refs: ['hrn:node:read-fence.example:mem:drift'] });
       },
       async () => {
         expect((await db.node.findUniqueOrThrow({ where: { id: n.id } })).revSeq).toBe(1);
@@ -160,7 +160,7 @@ describe('outer-fenced reconciliation read callers', () => {
     const result = await underHeldFence(
       async () => surface === 'node'
         ? resolvers.Query.node(null, { ref: n.id, raw: true }, ctx())
-        : createTestableMcpServer({ userId, roles: ['ADMIN'], clientId: `user:${userId}` }).callToolText('hadron_get_node', { urn: 'hrn:node:read-fence.example:mem:drift' }),
+        : createTestableMcpServer({ userId, roles: ['ADMIN'], clientId: `user:${userId}` }).callToolText('amalit_get_node', { urn: 'hrn:node:read-fence.example:mem:drift' }),
       async () => {
         await db.user.update({ where: { id: userId }, data: { roles: [] } });
         await db.orgMember.deleteMany({ where: { userId } });
@@ -195,7 +195,7 @@ describe('outer-fenced reconciliation read callers', () => {
         try {
           return surface === 'node'
             ? await resolvers.Query.node(null, { ref: n.id, raw: true }, ctx())
-            : await createTestableMcpServer({ userId, roles: ['ADMIN'], clientId: `user:${userId}` }).callToolText('hadron_get_node', { urn: 'hrn:node:read-fence.example:mem:drift' });
+            : await createTestableMcpServer({ userId, roles: ['ADMIN'], clientId: `user:${userId}` }).callToolText('amalit_get_node', { urn: 'hrn:node:read-fence.example:mem:drift' });
         } catch (error) { return error; }
       },
       async () => {
@@ -236,7 +236,7 @@ describe('outer-fenced reconciliation read callers', () => {
       sessionId: generateId(), actorUserId: generateId(), orgId: memory.organizationId!, expiresAt: new Date(Date.now() + 60_000),
     } };
     const result = await underHeldFence(
-      () => createTestableMcpServer(auth).callToolText('hadron_get_node', { urn: 'hrn:node:read-fence.example:mem:drift' }),
+      () => createTestableMcpServer(auth).callToolText('amalit_get_node', { urn: 'hrn:node:read-fence.example:mem:drift' }),
       async () => { await db.orgMember.deleteMany({ where: { userId } }); },
     );
     expect(result).not.toContain('raw change');
@@ -265,7 +265,7 @@ describe('outer-fenced reconciliation read callers', () => {
     const result = await underHeldFence(
       async () => {
         if (selection === 'node') return resolvers.Query.node(null, { ref: 'hrn:node:read-fence.example:mem:inherited', raw: true }, { db, userId, roles: [] });
-        if (selection.startsWith('mcp-')) return createTestableMcpServer({ userId, roles: [], clientId: `user:${userId}` }).callToolText('hadron_get_nodes', selection === 'mcp-explicit' ? { refs: ['hrn:node:read-fence.example:mem:inherited'] } : { memoryUrn: 'hrn:mem:read-fence.example:mem', locPrefix: 'inherited' });
+        if (selection.startsWith('mcp-')) return createTestableMcpServer({ userId, roles: [], clientId: `user:${userId}` }).callToolText('amalit_get_nodes', selection === 'mcp-explicit' ? { refs: ['hrn:node:read-fence.example:mem:inherited'] } : { memoryUrn: 'hrn:mem:read-fence.example:mem', locPrefix: 'inherited' });
         return resolvers.Query.nodeBatch(null, args, { db, userId, roles: [] });
       },
       async () => {
@@ -386,8 +386,8 @@ describe('outer-fenced reconciliation read callers', () => {
         ? resolvers.Query.nodeBatch(null, { refs: [n.id] }, { ...c })
         : surface === 'revision' ? resolvers.Node.revision(n as never, {}, { ...c })
           : surface === 'mcp'
-            ? createTestableMcpServer(c).callToolText('hadron_get_node', { urn: 'hrn:node:read-fence.example:mem:credential' })
-            : createTestableMcpServer(c).callToolText('hadron_get_nodes', { refs: ['hrn:node:read-fence.example:mem:credential'] });
+            ? createTestableMcpServer(c).callToolText('amalit_get_node', { urn: 'hrn:node:read-fence.example:mem:credential' })
+            : createTestableMcpServer(c).callToolText('amalit_get_nodes', { refs: ['hrn:node:read-fence.example:mem:credential'] });
     const allowed = await read();
     if (surface === 'mcp' || surface === 'mcp-batch') expect(allowed).toContain(body);
     else expect(allowed).not.toBeNull();
@@ -425,7 +425,7 @@ describe('outer-fenced reconciliation read callers', () => {
     }
     const result = underHeldFence<unknown>(
       () => surface === 'node' ? resolvers.Query.node(null, { ref: n.id, raw: true }, c)
-        : createTestableMcpServer(c).callToolText(surface === 'mcp' ? 'hadron_get_node' : 'hadron_get_nodes', surface === 'mcp' ? { urn: 'hrn:node:read-fence.example:mem:drift' } : { refs: ['hrn:node:read-fence.example:mem:drift'] }),
+        : createTestableMcpServer(c).callToolText(surface === 'mcp' ? 'amalit_get_node' : 'amalit_get_nodes', surface === 'mcp' ? { urn: 'hrn:node:read-fence.example:mem:drift' } : { refs: ['hrn:node:read-fence.example:mem:drift'] }),
       async () => { await revoke(); },
     );
     if (surface === 'node') await expect(result).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
@@ -441,7 +441,7 @@ describe('outer-fenced reconciliation read callers', () => {
       : await db.node.create({ data: { memoryId, loc: 'fault', name: 'Fault', content: 'UNCHANGED-FAULT-CONTROL-2063' } });
     const urn = `hrn:node:read-fence.example:mem:${n.loc}`;
     const mcp = createTestableMcpServer(ctx());
-    const tool = surface === 'mcp' ? 'hadron_get_node' : 'hadron_get_nodes';
+    const tool = surface === 'mcp' ? 'amalit_get_node' : 'amalit_get_nodes';
     const args = surface === 'mcp' ? { urn } : { refs: [urn] };
     const fault = new Error('synthetic private database fault 2063');
     const authority = vi.spyOn(liveAuthority, phase === 'fast' ? 'liveReadSnapshotContext' : 'liveTxContext')

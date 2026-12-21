@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
  * #1345 review (@codex P2, echoed by Copilot) — chunk-granularity passages honor
  * every structured node filter, not just #719's `where`.
  *
- * `hadron_find_nodes` promises `role` (#1322) and `isRunnable` "in every mode";
+ * `amalit_find_nodes` promises `role` (#1322) and `isRunnable` "in every mode";
  * the chunk branch applied neither, so `role: "spec"` returned passages from
  * parents of any role. The fix applies the node path's own `structuredWhere`
  * to each passage's PARENT, and does it BEFORE paging, so a filtered-out

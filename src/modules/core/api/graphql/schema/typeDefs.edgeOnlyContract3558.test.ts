@@ -17,9 +17,9 @@ const approved = (schema.getType('NodeApprovalState') as GraphQLEnumType).getVal
 const flat = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
 
 const EXPECTED_REVISION_SDL = 'Optional optimistic-concurrency precondition (#937). When supplied, the update is applied only while the node\'s current live revision still equals this positive 32-bit integer. A stale token is refused atomically with NODE_WRITE_CONFLICT and no edges are applied. An inline-edge-only write checks a current token without consuming it: the node\'s revision does not advance and the same token remains valid. Omitting it or passing null preserves last-write-wins compatibility. Read the baseline from Node.revision.';
-const REASON_SDL = 'Why this change was made — recorded on the revision-history snapshot (NodeRevision.revLabel, #620; historically it squatted in editedBy), mirroring hadron_update_node\'s reason arg. An inline-edge-only write appends no revision, so it creates no history row on which to record this reason.';
+const REASON_SDL = 'Why this change was made — recorded on the revision-history snapshot (NodeRevision.revLabel, #620; historically it squatted in editedBy), mirroring amalit_update_node\'s reason arg. An inline-edge-only write appends no revision, so it creates no history row on which to record this reason.';
 const APPROVED_SDL = 'The approval covers the current text: it was recorded at the revision in NodeApproval.revision, which can be older than Node.revision when only metadata (tags, properties, role, description, alias, loc) changed since.';
-const EXPECTED_REVISION_MCP = 'Optional positive Revision value from hadron_get_node. A stale token is refused atomically with [node_write_conflict] and no edges are applied. An inline-edge-only write checks a current token without consuming it: the node\'s revision does not advance and the same token remains valid. Omit for backward-compatible last-write-wins behavior.';
+const EXPECTED_REVISION_MCP = 'Optional positive Revision value from amalit_get_node. A stale token is refused atomically with [node_write_conflict] and no edges are applied. An inline-edge-only write checks a current token without consuming it: the node\'s revision does not advance and the same token remains valid. Omit for backward-compatible last-write-wins behavior.';
 const REASON_MCP = 'Why this change was made (stored in revision history). An inline-edge-only write appends no revision, so it creates no history row on which to record this reason.';
 
 describe('#3558 edge-only revision contract descriptions', () => {
@@ -30,7 +30,7 @@ describe('#3558 edge-only revision contract descriptions', () => {
     expect(flat(updateInput.getFields().expectedRevision!.description)).toBe(EXPECTED_REVISION_SDL);
     expect(flat(updateInput.getFields().reason!.description)).toBe(REASON_SDL);
   });
-  it('hadron_update_node expectedRevision and reason say the same, with no null phrase (the MCP input is not nullable)', () => {
+  it('amalit_update_node expectedRevision and reason say the same, with no null phrase (the MCP input is not nullable)', () => {
     expect(SHAPE_HADRON_UPDATE_NODE.expectedRevision.description).toBe(EXPECTED_REVISION_MCP);
     expect(SHAPE_HADRON_UPDATE_NODE.reason.description).toBe(REASON_MCP);
     expect(SHAPE_HADRON_UPDATE_NODE.expectedRevision.description).not.toContain('null');

@@ -32,17 +32,17 @@ beforeEach(async () => {
 });
 
 it.each([
-  ['hadron_get_node', { urn: urn('p:near') }, ['live-out', 'live-in']],
-  ['hadron_get_nodes', { refs: [urn('p:near')] }, ['live-out', 'live-in']],
+  ['amalit_get_node', { urn: urn('p:near') }, ['live-out', 'live-in']],
+  ['amalit_get_nodes', { refs: [urn('p:near')] }, ['live-out', 'live-in']],
   // These two print outgoing edges only.
-  ['hadron_get_next_node', { parent: urn('p') }, ['live-out']],
-  ['hadron_find_nodes', { query: 'nearprobe', brief: true, memoryUrn: 'hrn:mem:sd6635m:m' }, ['live-out']],
+  ['amalit_get_next_node', { parent: urn('p') }, ['live-out']],
+  ['amalit_find_nodes', { query: 'nearprobe', brief: true, memoryUrn: 'hrn:mem:sd6635m:m' }, ['live-out']],
 ] as const)('#6635 %s prints live edges only', async (tool, args, live) => {
   const text = await call(tool, args);
   for (const name of live) expect(text).toContain(name);
   expect(text).not.toContain('dead-');
 });
 
-it('#6635 hadron_move_node counts live edges only', async () => {
-  expect(await call('hadron_move_node', { urn: urn('p:near'), targetUrn: urn('p:moved') })).toContain('Edges: 1 outgoing, 1 incoming.');
+it('#6635 amalit_move_node counts live edges only', async () => {
+  expect(await call('amalit_move_node', { urn: urn('p:near'), targetUrn: urn('p:moved') })).toContain('Edges: 1 outgoing, 1 incoming.');
 });

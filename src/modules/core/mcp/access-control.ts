@@ -327,7 +327,7 @@ async function loadKnownShares(
 
 /**
  * #6352: the personal memories shared with the caller that the canonical row gate admits, for enumeration
- * (`getAccessibleMemoryIds`, `hadron_list_memories`). Empty for every caller the share arm refuses, without a query.
+ * (`getAccessibleMemoryIds`, `amalit_list_memories`). Empty for every caller the share arm refuses, without a query.
  * Candidates are the caller's live shares on live personal memories, read once; the decision is
  * {@link filterReadableMemoryIds}', handed those shares (#6958), so a listing never shows a share the point gate would
  * refuse (App scope included). `opts.access` and `opts.personalAppKeyIds` are the caller's own, when it has read them.
@@ -1026,7 +1026,7 @@ export async function explainWriteRefusal(
     if (auth.userId && (await memoryAccessRules().appIdReach.participatingAppIds({ db, caller: auth })).includes(memory.appId)) {
       return ' You participate in this memory\'s App but hold only a read grant on it; writing needs a write grant (a read-write item role or the App\'s write access).';
     }
-    return ' This memory belongs to an App: writing it needs participation in that App (hadron_list_apps, then hadron_set_active_app).';
+    return ' This memory belongs to an App: writing it needs participation in that App (amalit_list_apps, then amalit_set_active_app).';
   }
   if (memory.class === 'group') {
     return ' Writing a group memory needs a MemoryMember writer or owner grant on it.';

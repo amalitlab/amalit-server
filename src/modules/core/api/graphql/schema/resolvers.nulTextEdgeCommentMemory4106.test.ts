@@ -72,7 +72,7 @@ describe('#4106 createEdge / updateEdge', () => {
     expect(await edges()).toBe(0);
     const e = await create({ name: 'okc', condition: cond('fine') });
     await refused(M.updateEdge({}, { edgeRef: e.id, condition: cond(nul) }, ctx(admin.id)), 'condition');
-    const text = await mcp().callToolText('hadron_update_edge', { edgeRef: e.id, condition: cond(nul) });
+    const text = await mcp().callToolText('amalit_update_edge', { edgeRef: e.id, condition: cond(nul) });
     shape(text, 'condition');
   });
   it('searchReplaceInNodes refuses a lone-surrogate oldText typed and leaves the node untouched', async () => {
@@ -85,7 +85,7 @@ describe('#4106 createEdge / updateEdge', () => {
     const n = await M.createNode({}, { input: { memoryRef: memory.id, loc: 'emoji', name: 'E', content: 'a😀b' } }, ctx(admin.id));
     await refused(M.searchReplaceInNodes({}, { input: { oldText: '\\ud83d', regex: true, newText: 'X', memoryRefs: [memory.id], fields: ['content'], dryRun: false } }, ctx(admin.id)), 'oldText');
     expect((await db.node.findUniqueOrThrow({ where: { id: n.id } })).content).toBe('a😀b');
-    const text = await mcp().callToolText('hadron_replace_text', { oldText: '\\ud83d', regex: true, newText: 'X', memoryUrns: [`hrn:mem:${memoryUrn}`], fields: ['content'] });
+    const text = await mcp().callToolText('amalit_replace_text', { oldText: '\\ud83d', regex: true, newText: 'X', memoryUrns: [`hrn:mem:${memoryUrn}`], fields: ['content'] });
     shape(text, 'oldText');
   });
   it('condition already refuses with its own typed code, never a server fault (existing behaviour)', async () => {
@@ -105,15 +105,15 @@ describe('#4106 createEdge / updateEdge', () => {
     }
     expect(await db.edge.findUniqueOrThrow({ where: { id: e.id } })).toEqual(snap);
   });
-  it('hadron_create_edge refuses it typed with the code, writing no edge', async () => {
+  it('amalit_create_edge refuses it typed with the code, writing no edge', async () => {
     for (const [field, patch] of [['name', { name: nul }], ['description', { description: nul }], ['loc', { loc: nul }]] as [string, any][]) {
-      shape(await mcp().callToolText('hadron_create_edge', { sourceUrn: urn('n1'), targetUrn: urn('n2'), ...patch }), field);
+      shape(await mcp().callToolText('amalit_create_edge', { sourceUrn: urn('n1'), targetUrn: urn('n2'), ...patch }), field);
     }
     expect(await edges()).toBe(0);
   });
-  it('hadron_update_edge refuses it typed with the code', async () => {
+  it('amalit_update_edge refuses it typed with the code', async () => {
     const e = await create({ name: 'ok' });
-    shape(await mcp().callToolText('hadron_update_edge', { edgeRef: e.id, name: nul }), 'name');
+    shape(await mcp().callToolText('amalit_update_edge', { edgeRef: e.id, name: nul }), 'name');
     expect((await db.edge.findUniqueOrThrow({ where: { id: e.id } })).name).toBe('ok');
   });
   it('still stores ordinary text, a non-BMP pair and U+0001 (controls)', async () => {
@@ -143,12 +143,12 @@ describe('#4106 comments', () => {
     expect(await comments()).toBe(1);
   });
   it('the MCP comment tools refuse it typed with the code', async () => {
-    shape(await mcp().callToolText('hadron_create_comment', { targetRef: n1.id, body: nul }), 'body');
+    shape(await mcp().callToolText('amalit_create_comment', { targetRef: n1.id, body: nul }), 'body');
     expect(await comments()).toBe(0);
     const c = await M.createComment({}, { targetRef: n1.id, body: 'first' }, ctx(admin.id));
-    shape(await mcp().callToolText('hadron_reply_to_comment', { commentRef: c.id, body: nul }), 'body');
+    shape(await mcp().callToolText('amalit_reply_to_comment', { commentRef: c.id, body: nul }), 'body');
     const expectedRevision = (await db.node.findUniqueOrThrow({ where: { id: c.id } })).revSeq;
-    shape(await mcp().callToolText('hadron_edit_comment', { commentRef: c.id, body: nul, expectedRevision }), 'body');
+    shape(await mcp().callToolText('amalit_edit_comment', { commentRef: c.id, body: nul, expectedRevision }), 'body');
     expect(await comments()).toBe(1);
   });
   it('still stores ordinary and non-BMP comment text (control)', async () => {
@@ -188,8 +188,8 @@ describe('#4106 memory-level text', () => {
   }
   it('the MCP memory-create tools refuse it typed with the code', async () => {
     const before = await base();
-    shape(await mcp().callToolText('hadron_create_memory', { name: 'Notes', org: org.id, description: nul }), 'description');
-    shape(await mcp().callToolText('hadron_create_app_memory', { app: app.id, name: 'Notes', shortDescription: nul }), 'shortDescription');
+    shape(await mcp().callToolText('amalit_create_memory', { name: 'Notes', org: org.id, description: nul }), 'description');
+    shape(await mcp().callToolText('amalit_create_app_memory', { app: app.id, name: 'Notes', shortDescription: nul }), 'shortDescription');
     expect(await memories()).toBe(before);
   });
   it('still creates with ordinary text (control)', async () => {

@@ -193,10 +193,10 @@ describe('revision and MCP reads (#1610)', () => {
     expect(await resolvers.NodeRevision.editedByAgent(rev, {}, as())).toMatchObject({ id: agent.id });
   });
 
-  it('hadron_get_node prints who created and last edited the node, and nothing when no actor was behind it', async () => {
+  it('amalit_get_node prints who created and last edited the node, and nothing when no actor was behind it', async () => {
     const lines = async (loc: string) => {
       const mcp = createTestableMcpServer({ userId: user.id, roles: [], clientId: `user:${user.id}` });
-      const text = await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${memory.urn}:${loc}` });
+      const text = await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${memory.urn}:${loc}` });
       return text.split('\n').filter((line) => line.startsWith('Created by:') || line.startsWith('Last edited by:'));
     };
     const n = await runAsActor(W(), () => makeNode('m:1'));

@@ -46,7 +46,7 @@ describe('#1599 bound identity labels', () => {
     const sessionId = await startWorkerSessionGql({ workerRef: workerId, force: true, userId, appId });
     expect(sessionId).not.toBe(workerId);
     const srv = createTestableMcpServer({ userId, appId, roles: ['READER'], clientId: `user:${userId}`, sessionId } as never, { sessionId: generateId() });
-    const text = await srv.callToolText('hadron_whoami', {});
+    const text = await srv.callToolText('amalit_whoami', {});
     expect(text).toContain(`- session ${sessionId} (worker session id; pass as \`session\``);
     expect(text).toContain(`worker id: ${workerId}`);
     expect(text).not.toContain(`worker id: ${sessionId}`);
@@ -54,12 +54,12 @@ describe('#1599 bound identity labels', () => {
 
   it('a plain session labels its session id without inventing a worker identity', async () => {
     const srv = server();
-    const text = await srv.callToolText('hadron_start_session', { description: 'plain work' });
+    const text = await srv.callToolText('amalit_start_session', { description: 'plain work' });
     const session = await db.session.findFirstOrThrow({ where: { userId, workerId: null } });
     expect(text).toContain(`Session started: ${session.id}`);
     expect(text).toContain(`Session id: ${session.id} (pass as \`session\``);
     expect(text).not.toContain('Worker session id:');
     expect(text).not.toContain('worker id:');
-    expect((await srv.callToolText('hadron_whoami', {}))).toContain('working as: nobody');
+    expect((await srv.callToolText('amalit_whoami', {}))).toContain('working as: nobody');
   });
 });

@@ -52,7 +52,7 @@ async function open() {
   return transport!;
 }
 async function update(transport: string, value: string, namedSession?: string) {
-  const response = await post({ jsonrpc: '2.0', id: rpc++, method: 'tools/call', params: { name: 'hadron_update_node_data', arguments: { nodeUrn: urn, data: { k: value } } } }, transport, namedSession);
+  const response = await post({ jsonrpc: '2.0', id: rpc++, method: 'tools/call', params: { name: 'amalit_update_node_data', arguments: { nodeUrn: urn, data: { k: value } } } }, transport, namedSession);
   const raw = await response.text();
   const body = JSON.parse(raw.split('\n').find(line => line.startsWith('data:'))?.slice(5) ?? raw);
   return { status: response.status, text: body.result?.content?.[0]?.text ?? '', error: body.error };

@@ -93,7 +93,7 @@ it('a non-participant gets APP_NOT_FOUND with text, valid or not', async () => {
     await expect(list({ text }, outsider())).rejects.toMatchObject({ extensions: { code: 'APP_NOT_FOUND' } });
 });
 
-it('GraphQL and the resolver agree on the match and the refusal (MCP leg removed with hadron_task_list, #3082)', async () => {
+it('GraphQL and the resolver agree on the match and the refusal (MCP leg removed with amalit_task_list, #3082)', async () => {
   await task('Fix the Login Page');
   await task('Other', { description: 'login again' });
   await task('Unrelated');

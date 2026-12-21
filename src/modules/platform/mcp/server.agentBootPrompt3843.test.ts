@@ -2,7 +2,7 @@
  * #3843 (cor:agt:040:05, :10; cor:dmo:150:08; cor:agt:020:03): an MCP-only agent reads its compiled boot prompt as
  * served, with no worker binding and no serving record.
  *
- * GraphQL `agentServedBootPrompt(agentRef, appRef, llmModel)` and MCP `hadron_agent_boot_prompt` are one read: the serve
+ * GraphQL `agentServedBootPrompt(agentRef, appRef, llmModel)` and MCP `amalit_agent_boot_prompt` are one read: the serve
  * resolver every surface uses (`resolveServedBootPrompt`), filled the way a chat fills it (`agentPlatformValues` plus the
  * client-reported model, no derived blocks). Every assertion goes through the REAL wire: an HTTP POST to `/graphql`
  * selecting the real SDL field, and the MCP tool over real Streamable HTTP `/mcp`
@@ -36,7 +36,7 @@ import { runAuthContext } from '../../auth/lib/auth/runPrincipal.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 
-const TOOL = 'hadron_agent_boot_prompt';
+const TOOL = 'amalit_agent_boot_prompt';
 const PROMPT = 'You are {{worker.name}} ({{worker.role}}). Model: [{{session.llmModel}}]. Signature: [{{worker.signature}}].';
 const rendered = (model = '') => `You are Role (tester). Model: [${model}]. Signature: [].`;
 const QUERY = `query($a: String!, $p: String, $m: String) {

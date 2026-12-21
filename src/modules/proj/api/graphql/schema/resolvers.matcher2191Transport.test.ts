@@ -53,7 +53,7 @@ it('GraphQL refuses invalid syntax and both family lists without creating a task
   }
   expect(await db.agentTask.count()).toBe(0);
 });
-it('GraphQL createAgentTask stores familyIn canonically (moved from the hadron_task_create MCP handler, #3082)', async () => {
+it('GraphQL createAgentTask stores familyIn canonically (moved from the amalit_task_create MCP handler, #3082)', async () => {
   const result = await post(CREATE, { i: { appRef: appId, title: 'SDK', requirements: { familyIn: [' OPENAI ', 'custom-7'] } } });
   expect(result.errors).toBeUndefined();
   expect((await db.agentTask.findFirstOrThrow({ where: { title: 'SDK' } })).requirements).toEqual({ familyIn: ['codex', 'custom-7'] });

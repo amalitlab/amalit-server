@@ -3,7 +3,7 @@
  * https://github.com/amalitlab/hadron-server/issues/6413#issuecomment-7685837766):
  * the owner calling as themselves (a sign-in or a user key; no bound session, impersonation, run or App key)
  * switches the public link of an asset in their own `personal` or `private` memory made in App A ON and OFF
- * while App B is selected, over MCP `hadron_set_asset_public_link` and GraphQL `setAssetPublicLink` alike.
+ * while App B is selected, over MCP `amalit_set_asset_public_link` and GraphQL `setAssetPublicLink` alike.
  * The asset named in the call is an explicit reference to its memory, so the selected App no longer folds the
  * owner out. Every other caller keeps today's answer: another user, an impersonation, a bound or refused worker
  * session on App B, an App key (with or without a user) and a run. Each refusal changes neither the flag nor
@@ -66,7 +66,7 @@ const OWNER_CREDENTIALS = {
 } as const;
 
 const viaMcp = (auth: AuthContext, asset: string, enabled: boolean) =>
-  createTestableMcpServer(auth).callToolText('hadron_set_asset_public_link', { asset, enabled });
+  createTestableMcpServer(auth).callToolText('amalit_set_asset_public_link', { asset, enabled });
 const viaGraphql = (auth: AuthContext, assetRef: string, enabled: boolean) =>
   M.setAssetPublicLink({}, { assetRef, enabled }, { db, ...auth } as Context);
 

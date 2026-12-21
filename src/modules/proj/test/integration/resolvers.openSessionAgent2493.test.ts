@@ -236,7 +236,7 @@ describe('#2493 context reset reads the open session\'s agent (c)', () => {
 });
 
 describe('#2493 worker recovery read: the presented session selects the placement', () => {
-  // #3082: hadron_get_worker is off over MCP. The session binding rule it applied (the one check behind X-Hadron-Session,
+  // #3082: amalit_get_worker is off over MCP. The session binding rule it applied (the one check behind X-Hadron-Session,
   // `validateSessionBinding`) and the briefing composition (`composeWorkerPrompt`, what the resolver served) are called directly.
   const asAuth = (u: { id: string }) => ({ userId: u.id, appId: app.id, roles: ['READER'], clientId: `user:${u.id}` } as any);
   const readAs = async (auth: any, session: string) => {

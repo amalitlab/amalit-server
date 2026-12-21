@@ -58,7 +58,7 @@ describe('#3543 no attempt', () => {
     const result = await graphQL();
     expect(result.errors?.[0]?.extensions).toMatchObject({ code: 'SYNC_NOT_ATTEMPTED', reason });
     expect(result.data).toBeNull();
-    const tool = await mcp().callTool('hadron_sync_graph', { memoryUrn: `hrn:mem:${memory.urn}` });
+    const tool = await mcp().callTool('amalit_sync_graph', { memoryUrn: `hrn:mem:${memory.urn}` });
     expect(tool).toMatchObject({ isError: true });
     const text = tool.content.map(c => c.text).join('\n');
     expect(text).toContain('[SYNC_NOT_ATTEMPTED]');
@@ -74,7 +74,7 @@ describe('#3543 no attempt', () => {
     const result = await graphQL(readerId);
     expect(result.errors).toHaveLength(1);
     expect(JSON.stringify(result.errors)).not.toContain('SYNC_NOT_ATTEMPTED');
-    expect(await mcp(readerId).callToolText('hadron_sync_graph', { memoryUrn: `hrn:mem:${memory.urn}` })).not.toContain('SYNC_NOT_ATTEMPTED');
+    expect(await mcp(readerId).callToolText('amalit_sync_graph', { memoryUrn: `hrn:mem:${memory.urn}` })).not.toContain('SYNC_NOT_ATTEMPTED');
     expect(await snapshot()).toEqual(before);
   });
   it.each(reasons)('encrypted refusal precedes %s unchanged', async reason => {
@@ -82,7 +82,7 @@ describe('#3543 no attempt', () => {
     memory = await db.memory.update({ where: { id: memory.id }, data: { isEncrypted: true }, include: { organization: true } });
     before = await snapshot();
     expect((await graphQL()).errors?.[0]?.extensions?.code).toBe('ENCRYPTED_GIT_SYNC_UNAVAILABLE');
-    expect(await mcp().callToolText('hadron_sync_graph', { memoryUrn: `hrn:mem:${memory.urn}` })).toContain('[ENCRYPTED_GIT_SYNC_UNAVAILABLE]');
+    expect(await mcp().callToolText('amalit_sync_graph', { memoryUrn: `hrn:mem:${memory.urn}` })).toContain('[ENCRYPTED_GIT_SYNC_UNAVAILABLE]');
     expect(await snapshot()).toEqual(before);
   });
   it('startup treats no installation as nothing to do, not success or failure', async () => {

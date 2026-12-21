@@ -2,7 +2,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignat
 /**
  * #3078 (cor:agt:020:11, cor:agt:020:05, cor:api:240): a worker's `recordTeamWork` of ANY kind, through a session its
  * caller drives, counts as driving that session — through the same heartbeat the roster, `worker get` and the bind
- * gate read (`touchSessionIfLive`), exactly as MCP `hadron_record_work` already does via `heartbeatSession`. Before
+ * gate read (`touchSessionIfLive`), exactly as MCP `amalit_record_work` already does via `heartbeatSession`. Before
  * this, GraphQL touched the Session row only for `kind: "pr"` (the `prNumber` denormalization), so a worker whose only
  * activity was CLI `session log` of non-PR work read NO_SESSION after one idle window (part of #2694).
  *
@@ -137,7 +137,7 @@ describe('#3078 acceptance 2: no revival, never another worker\'s session', () =
  * is a worker's own work through its own live, BOUND session. The two arms of the `recordTeamWork` guard the #3078
  * fixtures above never reach.
  *
- * DOCUMENTED DIVERGENCE (gate pin 3): MCP `hadron_record_work` drove an unbound session the caller owned (through
+ * DOCUMENTED DIVERGENCE (gate pin 3): MCP `amalit_record_work` drove an unbound session the caller owned (through
  * `heartbeatSession`); GraphQL does not, and the spec says it must not. The tool is off over MCP and not planned to
  * build (#3082, #3208), so the differential names this as a divergence on a disabled tool: GraphQL is never converged
  * towards MCP, and any convergence (#3211) can only move MCP towards GraphQL.
@@ -229,7 +229,7 @@ const FIXTURES: [string, () => Promise<Fixture>, boolean][] = [
   }, false],
 ];
 
-// #3082: hadron_record_work is off over MCP, so the GraphQL arm is the whole contract; the MCP arm is gone with the tool.
+// #3082: amalit_record_work is off over MCP, so the GraphQL arm is the whole contract; the MCP arm is gone with the tool.
 describe('#3078 acceptance 4: GraphQL recordTeamWork drives (or refuses to drive) the session on every fixture', () => {
   it.each(FIXTURES)('%s', async (_name, build, drives) => {
     const g = await build();

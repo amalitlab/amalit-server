@@ -205,7 +205,7 @@ describe('#1092 memory read gates agree per principal shape', () => {
   });
 
   describe('org member with an ACTIVE APP SELECTION (the hybrid MCP shape)', () => {
-    // hadron_find_nodes builds a GraphQL Context carrying BOTH userId and the
+    // amalit_find_nodes builds a GraphQL Context carrying BOTH userId and the
     // selected appId (mcp/server.ts), then delegates to Query.findNodes. So
     // this ctx shape is what every MCP search by a user who has selected an App
     // actually runs as — not a hypothetical.
@@ -219,7 +219,7 @@ describe('#1092 memory read gates agree per principal shape', () => {
       // The MCP gate unions the App fold with getOrgReadableMemoryIds; the
       // GraphQL gate returned early on ctx.appId and dropped the org half, so
       // selecting an App made a user's own org memories unfindable while
-      // hadron_get_node on the same node still succeeded.
+      // amalit_get_node on the same node still succeeded.
       expect(await mcpGate(authOf(), fx.orgOnlyMemoryId)).toBe(true);
       expect(await enumerateGate(ctxOf(), fx.orgOnlyMemoryId)).toBe(true);
     });

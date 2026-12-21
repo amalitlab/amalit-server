@@ -116,7 +116,7 @@ describe('a legacy strict owner\'s row (no app_id) under a run of its App', () =
 });
 
 describe('a legacy strict owner\'s row under the owner\'s own App selection (a direct owner: no subscription asked)', () => {
-  // A user key with a selected App, as `hadron_set_active_app` pins it: the owner themself, so only the install is asked.
+  // A user key with a selected App, as `amalit_set_active_app` pins it: the owner themself, so only the install is asked.
   const selected = () => ({ ...userAuth(w.owner!), apiKeyId: generateId(), appId: w.app! }) as AuthContext;
   const expected = { legacy: true, 'legacy:not-installed': false, 'legacy:no-sub': true };
 

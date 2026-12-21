@@ -113,7 +113,7 @@ describe('#2843 committed competing writes under real authority anchor waits', (
 });
 
 describe('#2843 real MCP tool delegation', () => {
-  const tool = (auth: any, name = 'MCP Owner') => createTestableMcpServer(auth).callToolText('hadron_create_app_memory', { app: app.id, name });
+  const tool = (auth: any, name = 'MCP Owner') => createTestableMcpServer(auth).callToolText('amalit_create_app_memory', { app: app.id, name });
   it('owner success persists the same tenant row and no root (#3952)', async () => {
     expect(await tool(ctx())).toContain('Memory created:');
     const row = await db.memory.findFirstOrThrow({ where: {appId:app.id} });

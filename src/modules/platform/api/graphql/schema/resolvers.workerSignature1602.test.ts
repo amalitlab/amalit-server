@@ -172,7 +172,7 @@ it('GraphQL exposes both fields, preserves omissions, and atomically refuses nul
   await server.stop();
 });
 
-// #3082: the MCP tests of hadron_update_worker / hadron_get_worker (SDK update + omitted-field preserve, signature-/trailer-only
+// #3082: the MCP tests of amalit_update_worker / amalit_get_worker (SDK update + omitted-field preserve, signature-/trailer-only
 // echo, invalid named-session refusal, refused session header) are removed: both tools are disabled on MCP. What they pinned is
 // the updateWorker resolver's: partial edits and null refusal ('omission preserves', 'GraphQL exposes both fields' above) and the
 // H26 bound-edit refusal ('H26 independently refuses ...' below, incl. a context-bound session and sessionBindingRefused).

@@ -337,7 +337,7 @@ describe('#1787 — a platform admin manages a user-owned Agent (cor:dmo:050:13,
   it('MCP node content of the definition stays CLOSED to the platform admin, and so does the write (#1818 review; #6715)', async () => {
     const agent = await rogueAgent();
     const memId = agent.systemMemoryId!;
-    // hadron_get_node / hadron_list_nodes gate through canReadMemory ->
+    // amalit_get_node / amalit_list_nodes gate through canReadMemory ->
     // canReadMemoryRow; the admin's definition reach is the RECORD read
     // (Query.memory) plus the audit surfaces, NOT node content — on either
     // surface. GraphQL's node gate was never widened; MCP's now matches.

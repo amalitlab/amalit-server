@@ -7,7 +7,7 @@
  * `Node.role` is an OPEN string an agent builder may set to anything; a small
  * CLOSED subset is *governed*, and a write that would PRODUCE a governed node
  * must come through that kind's own door. The generic node surface — the one
- * `hadron_create_node` and `hadron_update_node` reach — is refused.
+ * `amalit_create_node` and `amalit_update_node` reach — is refused.
  *
  * The field is open so it stays useful; the governed subset is closed so the
  * gate is never caller-defined. `role: 'weather-widget'` does nothing at all.
@@ -158,14 +158,14 @@ export const GOVERNED_KINDS: readonly GovernedKindEntry[] = [
     signal: { field: 'isRunnable' },
     strength: 'capability',
     doors: { create: 'createTaskNode', update: 'updateTaskNode' },
-    mcpDoors: { create: 'hadron_create_task', update: 'hadron_update_task' },
+    mcpDoors: { create: 'amalit_create_task', update: 'amalit_update_task' },
   },
   {
     kind: 'review',
     signal: { field: 'role', value: 'review' },
     strength: 'security',
     doors: { create: 'createReviewNode', update: 'updateReviewNode' },
-    mcpDoors: { create: 'hadron_create_review', update: 'hadron_update_review' },
+    mcpDoors: { create: 'amalit_create_review', update: 'amalit_update_review' },
   },
   {
     kind: 'spec',
@@ -187,8 +187,8 @@ export const GOVERNED_KINDS: readonly GovernedKindEntry[] = [
     strength: 'authority',
     doors: { create: 'askQuestion', update: 'amendQuestion' },
     // #4430: the MCP question tools (cor:dmo:140:09); MCP offers no approval.
-    mcpDoors: { create: 'hadron_ask_question', update: 'hadron_amend_question' },
-    cliNote: 'questions are written only through the question operations (askQuestion, amendQuestion, withdrawQuestion, answerQuestion; MCP: hadron_ask_question and the other question tools)',
+    mcpDoors: { create: 'amalit_ask_question', update: 'amalit_amend_question' },
+    cliNote: 'questions are written only through the question operations (askQuestion, amendQuestion, withdrawQuestion, answerQuestion; MCP: amalit_ask_question and the other question tools)',
     operationsOnly: true,
   },
 ] as const;

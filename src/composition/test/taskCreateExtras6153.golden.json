@@ -127,7 +127,7 @@
       }
     },
     "mcp": {
-      "refused": "hadron_create_task: \"agent\" and \"trigger\" go together: name the Agent whose tasks index lists this task and the trigger label for it."
+      "refused": "amalit_create_task: \"agent\" and \"trigger\" go together: name the Agent whose tasks index lists this task and the trigger label for it."
     }
   },
   "index: a trigger of 201 characters": {
@@ -243,11 +243,11 @@
     "graphql": {
       "refused": {
         "code": "NodeLocConflictError",
-        "message": "A node already exists at loc \"tasks:c14g\" in this memory. Extend that task (updateTaskNode, or hadron_update_task) instead of creating it again."
+        "message": "A node already exists at loc \"tasks:c14g\" in this memory. Extend that task (updateTaskNode, or amalit_update_task) instead of creating it again."
       }
     },
     "mcp": {
-      "refused": "[nodelocconflicterror] A node already exists at loc \"tasks:c14m\" in this memory. Extend that task (updateTaskNode, or hadron_update_task) instead of creating it again."
+      "refused": "[nodelocconflicterror] A node already exists at loc \"tasks:c14m\" in this memory. Extend that task (updateTaskNode, or amalit_update_task) instead of creating it again."
     }
   },
   "index: a caller who cannot read the memory": {

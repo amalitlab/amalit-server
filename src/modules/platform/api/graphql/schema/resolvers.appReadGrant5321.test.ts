@@ -123,12 +123,12 @@ describe('an attachment gives no access (cor:dmo:060:22; the #5258 interim ends)
     expect(await reachFor(runAuth(app.id), m.id)).toEqual(NONE);
   });
 
-  it('hadron_get_node through the key does not read a node of an attached memory', async () => {
+  it('amalit_get_node through the key does not read a node of an attached memory', async () => {
     const m = await alicesMemory();
     await db.node.create({ data: { id: generateId(), memoryId: m.id, loc: 'note', name: 'N', content: 'attached-body-5321' } });
     await M.attachMemoryToApp(null, { memoryRef: m.id, appRef: app.id }, asUser(alice));
     const urn = `hrn:node:${m.urn}:note`;
-    expect(await createTestableMcpServer(keyAuth(app.id, keyId)).callToolText('hadron_get_node', { urn })).not.toContain('attached-body-5321');
+    expect(await createTestableMcpServer(keyAuth(app.id, keyId)).callToolText('amalit_get_node', { urn })).not.toContain('attached-body-5321');
   });
 });
 
@@ -163,13 +163,13 @@ describe('memory.read: the App reads through its grant', () => {
     expect(await canWriteToMemory(db as never, keyAuth(app.id, keyId), m.id)).toBe(false);
   });
 
-  it('hadron_get_node through a scoped key reads a node of the granted memory', async () => {
+  it('amalit_get_node through a scoped key reads a node of the granted memory', async () => {
     const m = await alicesMemory();
     await db.node.create({ data: { id: generateId(), memoryId: m.id, loc: 'note', name: 'N', content: 'granted-body-5321' } });
     await activeGrant(app.id, 'memory.read', { memory: m.id });
     await grantScope(keyId);
     const urn = `hrn:node:${m.urn}:note`;
-    expect(await createTestableMcpServer(keyAuth(app.id, keyId)).callToolText('hadron_get_node', { urn })).toContain('granted-body-5321');
+    expect(await createTestableMcpServer(keyAuth(app.id, keyId)).callToolText('amalit_get_node', { urn })).toContain('granted-body-5321');
   });
 
   it('names one or more memories: a list opens each, and only those', async () => {

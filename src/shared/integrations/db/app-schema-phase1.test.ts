@@ -46,7 +46,7 @@ describe('Phase 1 — App schema absorbs Station fields', () => {
         appType: 'CHATBOT',
         role: 'CONTRIBUTOR',
         description: 'a chatbot app',
-        agentTools: ['hadron_find_nodes', 'hadron_get_node'],
+        agentTools: ['amalit_find_nodes', 'amalit_get_node'],
         // 036-ai-service-config: AI settings live in AiServiceConfig rows
         // now (the legacy ai_* columns were dropped).
         aiServiceConfigs: {
@@ -65,7 +65,7 @@ describe('Phase 1 — App schema absorbs Station fields', () => {
     expect(app.appType).toBe('CHATBOT');
     expect(app.role).toBe('CONTRIBUTOR');
     expect(app.description).toBe('a chatbot app');
-    expect(app.agentTools).toEqual(['hadron_find_nodes', 'hadron_get_node']);
+    expect(app.agentTools).toEqual(['amalit_find_nodes', 'amalit_get_node']);
     expect(app.aiServiceConfigs[0]?.provider).toBe('anthropic');
     expect(app.aiServiceConfigs[0]?.model).toBe('claude-sonnet-4-20250514');
     expect(app.aiServiceConfigs[0]?.apiKeyEncrypted).toBe('opaque-blob');

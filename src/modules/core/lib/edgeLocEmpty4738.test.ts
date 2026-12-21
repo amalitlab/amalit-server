@@ -25,7 +25,7 @@ const gql = async (op: 'createNode' | 'updateNode', input: Record<string, unknow
   return written;
 };
 /** An MCP node write must say it wrote; an error payload is returned as text, not thrown. */
-const mcpWrite = async (mcp: ReturnType<typeof mcpServer>, tool: 'hadron_create_node' | 'hadron_update_node', args: Record<string, unknown>) => {
+const mcpWrite = async (mcp: ReturnType<typeof mcpServer>, tool: 'amalit_create_node' | 'amalit_update_node', args: Record<string, unknown>) => {
   const text = await mcp.callToolText(tool, args);
   expect(text).toMatch(/^Node (saved|updated): /);
 };
@@ -48,20 +48,20 @@ describe('#4738 an inline edge with loc "" derives its loc', () => {
     expect(e.locAuthored).toBe(false);
   });
 
-  it('MCP hadron_update_node', async () => {
+  it('MCP amalit_update_node', async () => {
     const a = await node('a');
     await node('c');
     const mcp = mcpServer();
-    await mcpWrite(mcp, 'hadron_update_node', { urn: urn('a'), edges: [{ targetUrn: urn('c'), name: 'uses', loc: '' }] });
+    await mcpWrite(mcp, 'amalit_update_node', { urn: urn('a'), edges: [{ targetUrn: urn('c'), name: 'uses', loc: '' }] });
     const e = await db.edge.findFirstOrThrow({ where: { sourceId: a.id } });
     expect(e.loc).toBe('a:uses:c');
     expect(e.locAuthored).toBe(false);
   });
 
-  it('MCP hadron_create_node', async () => {
+  it('MCP amalit_create_node', async () => {
     const c = await node('c');
     const mcp = mcpServer();
-    await mcpWrite(mcp, 'hadron_create_node', { urn: urn('n'), name: 'n', edges: [{ targetUrn: urn('c'), name: 'uses', loc: '' }] });
+    await mcpWrite(mcp, 'amalit_create_node', { urn: urn('n'), name: 'n', edges: [{ targetUrn: urn('c'), name: 'uses', loc: '' }] });
     const e = await db.edge.findFirstOrThrow({ where: { targetId: c.id } });
     expect(e.loc).toBe('n:uses:c');
     expect(e.locAuthored).toBe(false);
@@ -90,7 +90,7 @@ describe('#4738 an inline edge with loc "" derives its loc', () => {
     const a = await node('a');
     await node('c');
     const mcp = mcpServer();
-    await mcpWrite(mcp, 'hadron_update_node', { urn: urn('a'), edges: [{ targetUrn: urn('c'), name: 'uses', loc: 'custom' }] });
+    await mcpWrite(mcp, 'amalit_update_node', { urn: urn('a'), edges: [{ targetUrn: urn('c'), name: 'uses', loc: 'custom' }] });
     const e = await db.edge.findFirstOrThrow({ where: { sourceId: a.id, deletedAt: null } });
     expect(e.loc).toBe('custom');
     expect(e.locAuthored).toBe(true);
@@ -109,8 +109,8 @@ describe('#4738 an inline edge with loc "" derives its loc', () => {
     const a = await node('a');
     await node('c');
     const mcp = mcpServer();
-    await mcpWrite(mcp, 'hadron_update_node', { urn: urn('a'), edges: [{ targetUrn: urn('c'), name: 'uses', loc: 'custom' }] });
-    await mcpWrite(mcp, 'hadron_update_node', { urn: urn('a'), edges: [{ targetUrn: urn('c'), name: 'uses', loc: '' }] });
+    await mcpWrite(mcp, 'amalit_update_node', { urn: urn('a'), edges: [{ targetUrn: urn('c'), name: 'uses', loc: 'custom' }] });
+    await mcpWrite(mcp, 'amalit_update_node', { urn: urn('a'), edges: [{ targetUrn: urn('c'), name: 'uses', loc: '' }] });
     const edges = await db.edge.findMany({ where: { sourceId: a.id, deletedAt: null } });
     expect(edges.map((e) => [e.loc, e.locAuthored])).toEqual([['a:uses:c', false]]);
   });

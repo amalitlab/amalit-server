@@ -1,7 +1,7 @@
 /**
  * #6153 — what the task door's create answers when it is asked, in the same call, to list the new task in an Agent's
  * task list (`index`: the Agent and the trigger) and to switch on its skill export (`skill`: a name and a description),
- * at both doors that take them: GraphQL `createTaskNode(input, index, skill)` and MCP `hadron_create_task` (`agent`,
+ * at both doors that take them: GraphQL `createTaskNode(input, index, skill)` and MCP `amalit_create_task` (`agent`,
  * `trigger`, `skill`).
  *
  * The two extras are the Agent side's (#4864): the edge to the Agent's tasks index (cor:dmo:050:15), and the enabled
@@ -180,7 +180,7 @@ async function mcp(c: Case, loc: string): Promise<unknown> {
   if (c.skill !== undefined) params.skill = c.skill;
   const u = users[c.who ?? 'admin'];
   const before = await totals();
-  const text = await createTestableMcpServer({ userId: u.id, roles: [], clientId: `user:${u.id}` }).callToolText('hadron_create_task', params);
+  const text = await createTestableMcpServer({ userId: u.id, roles: [], clientId: `user:${u.id}` }).callToolText('amalit_create_task', params);
   // The tool answers in text either way: it wrote when the counts moved (a node already at the loc is not its write).
   const after = await totals();
   if (after.nodes !== before.nodes || after.edges !== before.edges) return { wrote: await written(mem.id, loc) };
@@ -239,7 +239,7 @@ async function askAll(names: string[] = Object.keys(CASES)): Promise<Record<stri
 
 describe('#6153 the task create\'s two Agent extras: what each door answers', () => {
   // About sixty creates through the two doors: far more than vitest's 5 s on a slow runner.
-  it('createTaskNode and hadron_create_task answer every case as recorded', async () => {
+  it('createTaskNode and amalit_create_task answer every case as recorded', async () => {
     const seen = await askAll();
     if (readRenamedEnv('6153_RECORD') === '1' && !process.env.CI) {
       const { writeFileSync } = await import('node:fs');

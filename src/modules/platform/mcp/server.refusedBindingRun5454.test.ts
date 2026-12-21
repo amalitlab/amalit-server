@@ -113,24 +113,24 @@ async function call(mcpSession: string, name: string, args: Record<string, unkno
 const refusedCauses = (): Array<[string, string]> => [['another user\'s session', foreignSession], ['a session id that names nothing', generateId()]];
 
 describe('#5454 item 5: real MCP auth refuses a session binding, and the person\'s-run gates see it', () => {
-  it('hadron_get_run: the owner reads the run, and with a refused session header on that request reads nothing', async () => {
+  it('amalit_get_run: the owner reads the run, and with a refused session header on that request reads nothing', async () => {
     const m = await open();
-    expect(await call(m, 'hadron_get_run', { ref: runId })).toContain(`Run ${runId}`);
+    expect(await call(m, 'amalit_get_run', { ref: runId })).toContain(`Run ${runId}`);
     for (const [cause, header] of refusedCauses()) {
-      expect(await call(m, 'hadron_get_run', { ref: runId }, header), cause).toBe('Run not found.');
+      expect(await call(m, 'amalit_get_run', { ref: runId }, header), cause).toBe('Run not found.');
     }
     // The refusal is request-local: the next request without the header reads again, and the owner's own session binds.
-    expect(await call(m, 'hadron_get_run', { ref: runId })).toContain(`Run ${runId}`);
-    expect(await call(m, 'hadron_get_run', { ref: runId }, ownSession)).toContain(`Run ${runId}`);
+    expect(await call(m, 'amalit_get_run', { ref: runId })).toContain(`Run ${runId}`);
+    expect(await call(m, 'amalit_get_run', { ref: runId }, ownSession)).toContain(`Run ${runId}`);
   });
 
-  it('hadron_run_task: the refused binding starts no run; the owner\'s own session launches', async () => {
+  it('amalit_run_task: the refused binding starts no run; the owner\'s own session launches', async () => {
     const m = await open();
     for (const [cause, header] of refusedCauses()) {
-      expect(await call(m, 'hadron_run_task', { urn: entryUrn, appRef: appId }, header), cause).toBe('Could not start run: Forbidden');
+      expect(await call(m, 'amalit_run_task', { urn: entryUrn, appRef: appId }, header), cause).toBe('Could not start run: Forbidden');
     }
     expect(await db.appRun.count()).toBe(1);
-    expect(await call(m, 'hadron_run_task', { urn: entryUrn, appRef: appId }, ownSession)).toMatch(/^Run started: /);
+    expect(await call(m, 'amalit_run_task', { urn: entryUrn, appRef: appId }, ownSession)).toMatch(/^Run started: /);
     expect(await db.appRun.count()).toBe(2);
   });
 });

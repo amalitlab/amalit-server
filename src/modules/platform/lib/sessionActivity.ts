@@ -68,7 +68,7 @@ export function sessionActivityAt(
   // Activity cannot POSTDATE the end. `updateSession` deliberately permits
   // writes after `endedAt` — a merge lands days after the stint that produced
   // it — and usage events can be attributed late for the same reason
-  // (`hadron_record_work` takes an ended session on purpose). Both advance
+  // (`amalit_record_work` takes an ended session on purpose). Both advance
   // timestamps on a session nobody is driving.
   const end = session.endedAt?.getTime();
   return new Date(end !== undefined && end < at ? end : at);
@@ -240,7 +240,7 @@ export async function isSessionLiveNow(
  * but never its promised expiry.
  *
  * {@link isSessionLive} also checks the expiry's exclusive boundary, so the deadline a reader
- * is SHOWN (`Session.lapsesAt`, `hadron_whoami`) and the predicate the post and
+ * is SHOWN (`Session.lapsesAt`, `amalit_whoami`) and the predicate the post and
  * bind gates ENFORCE are one computation (`cor:agt:020:11`). A value in the
  * past means the session has already lapsed.
  */

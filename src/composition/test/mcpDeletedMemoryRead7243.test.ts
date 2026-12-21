@@ -5,7 +5,7 @@
  * through the access map (which already drops deleted rows) admitted a deleted memory: the owner arm of a user-owned
  * memory, the strict owner of a free-standing personal memory, and the platform role's shortcut.
  *
- * The first door this reaches is `hadron_create_edge`'s TARGET: a node of a deleted memory stays addressable by id
+ * The first door this reaches is `amalit_create_edge`'s TARGET: a node of a deleted memory stays addressable by id
  * (`deleteMemory` tombstones only the Memory row), and the target check is the read gate. It must answer exactly as a
  * target id that does not exist. The write half (the source) is #6778.
  */
@@ -109,7 +109,7 @@ describe('#7243 filterReadableMemoryIds decides as canReadMemory does', () => {
   }
 });
 
-describe('#7243 hadron_create_edge: a target in a soft-deleted memory answers as a target id that does not exist', () => {
+describe('#7243 amalit_create_edge: a target in a soft-deleted memory answers as a target id that does not exist', () => {
   const run = (caller: AuthContext, sourceUrn: string, targetUrn: string) => addEdge({ sourceUrn, targetUrn, name: 'rel', auth: caller });
 
   for (const pair of pairs) {

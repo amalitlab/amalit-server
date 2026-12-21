@@ -1,5 +1,5 @@
 /**
- * #6233 — `hadron_unlock_memory` / `hadron_lock_memory` on sessionless `/mcp`, the key held under the NAMED session's
+ * #6233 — `amalit_unlock_memory` / `amalit_lock_memory` on sessionless `/mcp`, the key held under the NAMED session's
  * record (cor:sec:040:04, cor:acl:020:01), before T7 (#5472) makes sessionless the only path.
  *
  * Over the real HTTP boundary. What is pinned is only what this slice builds (the gate on #6233):
@@ -89,11 +89,11 @@ const mkSession = (over: Record<string, unknown> = {}) =>
   db.session.create({ data: { id: generateId(), userId: user.id, appId: app.id, type: 'DEVELOPER', ...over } as never });
 
 const unlock = (key: string, session?: string, headers?: Record<string, string>) =>
-  post(call('hadron_unlock_memory', { memoryUrn, passphrase: PASS, ...(session ? { session } : {}) }), { key, headers });
+  post(call('amalit_unlock_memory', { memoryUrn, passphrase: PASS, ...(session ? { session } : {}) }), { key, headers });
 const lock = (key: string, session?: string) =>
-  post(call('hadron_lock_memory', { memoryUrn, ...(session ? { session } : {}) }), { key });
+  post(call('amalit_lock_memory', { memoryUrn, ...(session ? { session } : {}) }), { key });
 const read = async (key: string, session: string) =>
-  toolText(await post(call('hadron_get_node', { urn: nodeUrn, contentScope: 'all', session }), { key }));
+  toolText(await post(call('amalit_get_node', { urn: nodeUrn, contentScope: 'all', session }), { key }));
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -183,7 +183,7 @@ describe('#6233 every release path leaves no key resident', () => {
     expect(await read(key, witness.id)).toContain('Locked: encrypted memory');
   };
 
-  it('hadron_lock_memory', async () => {
+  it('amalit_lock_memory', async () => {
     sessionless();
     const key = await mintKey();
     const s = await mkSession();
@@ -192,12 +192,12 @@ describe('#6233 every release path leaves no key resident', () => {
     await releasedFor(key, witness);
   });
 
-  it('an explicit end of the session (hadron_end_session)', async () => {
+  it('an explicit end of the session (amalit_end_session)', async () => {
     sessionless();
     const key = await mintKey();
     const s = await mkSession();
     const witness = await unlockedUnder(key, s);
-    const end = await post(call('hadron_end_session', { id: s.id }), { key });
+    const end = await post(call('amalit_end_session', { id: s.id }), { key });
     expect(isToolError(end), toolText(end)).toBe(false);
     expect((await db.session.findUniqueOrThrow({ where: { id: s.id } })).endedAt).not.toBeNull();
     await releasedFor(key, witness);
@@ -307,7 +307,7 @@ describe('#6233 whose session: the shared gate, and the owner-only rule', () => 
     expect(isToolError(refused), toolText(refused)).toBe(true);
     expect(toolText(refused)).toContain('Memory not found.');
     // No existence oracle (cor:api:140:03): a memory that does not exist answers identically, error flag included.
-    const missing = await post(call('hadron_lock_memory', { memoryUrn: `${org.urn}:no-such-vault`, session: theirs.id }), { key });
+    const missing = await post(call('amalit_lock_memory', { memoryUrn: `${org.urn}:no-such-vault`, session: theirs.id }), { key });
     expect(refused.json.result).toEqual(missing.json.result);
     expect(sessionKeyCache.refCount(memoryId)).toBe(1);
   });
@@ -315,7 +315,7 @@ describe('#6233 whose session: the shared gate, and the owner-only rule', () => 
   it('a pure App key stays refused under the owner-only rule', async () => {
     sessionless();
     const { rawKey } = await createDbAppWithKey(db, 'App key 6233', org.id);
-    const r = await post(call('hadron_unlock_memory', { memoryUrn, passphrase: PASS }), { key: rawKey });
+    const r = await post(call('amalit_unlock_memory', { memoryUrn, passphrase: PASS }), { key: rawKey });
     expect(isToolError(r)).toBe(true);
     expect(toolText(r)).toContain('requires a user-authenticated MCP connection');
     expect(sessionKeyCache.refCount(memoryId)).toBe(0);
@@ -326,7 +326,7 @@ describe('#6233 no named session (replaces #5480 pin 4c)', () => {
   it('lock and unlock refuse with a typed answer saying a named session is needed, and hold nothing', async () => {
     sessionless();
     const key = await mintKey();
-    for (const name of ['hadron_unlock_memory', 'hadron_lock_memory']) {
+    for (const name of ['amalit_unlock_memory', 'amalit_lock_memory']) {
       const r = await post(call(name, { memoryUrn, passphrase: PASS }), { key });
       expect(isToolError(r), name).toBe(true);
       expect(toolText(r)).toMatch(new RegExp(`^\\[session_required\\] ${name}:`));
@@ -340,7 +340,7 @@ describe('#6233 no named session (replaces #5480 pin 4c)', () => {
     const key = await mintKey();
     const tools: Array<{ name: string; inputSchema: { properties?: Record<string, unknown> } }> =
       (await post(rpc('tools/list'), { key })).json.result.tools;
-    for (const name of ['hadron_unlock_memory', 'hadron_lock_memory']) {
+    for (const name of ['amalit_unlock_memory', 'amalit_lock_memory']) {
       const t = tools.find((x) => x.name === name)!;
       expect((t.inputSchema.properties?.session as { type?: string } | undefined)?.type, name).toBe('string');
     }
@@ -364,7 +364,7 @@ describe('#6233 control: sessionful serving keeps today\'s behaviour, in a names
   it('the key is held under mcp:<transport id> and dropped when the transport closes', async () => {
     const key = await mintKey();
     const { sid, headers } = await connect(key);
-    const u = await post(call('hadron_unlock_memory', { memoryUrn, passphrase: PASS }), { key, headers });
+    const u = await post(call('amalit_unlock_memory', { memoryUrn, passphrase: PASS }), { key, headers });
     expect(isToolError(u), toolText(u)).toBe(false);
     expect(sessionKeyCache.hasForSession(memoryId, `mcp:${sid}`)).toBe(true);
     expect(sessionKeyCache.refCount(memoryId)).toBe(1);
@@ -376,18 +376,18 @@ describe('#6233 control: sessionful serving keeps today\'s behaviour, in a names
   it('a sessionful lock and a named-session lock each release only their own holding', async () => {
     const key = await mintKey();
     const { sid, headers } = await connect(key);
-    expect(isToolError(await post(call('hadron_unlock_memory', { memoryUrn, passphrase: PASS }), { key, headers }))).toBe(false);
+    expect(isToolError(await post(call('amalit_unlock_memory', { memoryUrn, passphrase: PASS }), { key, headers }))).toBe(false);
     sessionless();
     const s = await mkSession();
     expect(isToolError(await unlock(key, s.id))).toBe(false);
     expect(sessionKeyCache.refCount(memoryId)).toBe(2);
 
     delete process.env.MCP_SERVING_MODE;
-    expect(isToolError(await post(call('hadron_lock_memory', { memoryUrn }), { key, headers }))).toBe(false);
+    expect(isToolError(await post(call('amalit_lock_memory', { memoryUrn }), { key, headers }))).toBe(false);
     expect(sessionKeyCache.hasForSession(memoryId, `mcp:${sid}`)).toBe(false);
     expect(sessionKeyCache.hasForSession(memoryId, s.id)).toBe(true);
 
-    expect(isToolError(await post(call('hadron_unlock_memory', { memoryUrn, passphrase: PASS }), { key, headers }))).toBe(false);
+    expect(isToolError(await post(call('amalit_unlock_memory', { memoryUrn, passphrase: PASS }), { key, headers }))).toBe(false);
     sessionless();
     expect(isToolError(await lock(key, s.id))).toBe(false);
     expect(sessionKeyCache.hasForSession(memoryId, s.id)).toBe(false);

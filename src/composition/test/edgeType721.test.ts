@@ -72,7 +72,7 @@ describe('#721 default, omitted and explicit type (pin 2)', () => {
       .rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
   });
 
-  it('the MCP hadron_create_edge writer stores the type, refuses an empty one, and a replay with another type is a conflict', async () => {
+  it('the MCP amalit_create_edge writer stores the type, refuses an empty one, and a replay with another type is a conflict', async () => {
     const auth = { userId, roles: ['ADMIN'], clientId: null } as any;
     const ok = await addEdge({ sourceUrn: a.id, targetUrn: b.id, name: 'uses', type: ' mentions ', auth });
     expect('error' in ok).toBe(false);

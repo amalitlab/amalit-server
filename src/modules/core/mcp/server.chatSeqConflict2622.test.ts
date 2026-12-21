@@ -1,5 +1,5 @@
 /**
- * #2622 (Gizelle LOCAL P2): MCP `hadron_create_node` / `hadron_update_node`
+ * #2622 (Gizelle LOCAL P2): MCP `amalit_create_node` / `amalit_update_node`
  * write through INLINE Prisma calls, not `writeNodeCore` — so the first #992
  * head mapped the typed refusal at the GraphQL doors and left these two
  * surfaces raising the raw P2002 (surfacing as an internal error). A caller
@@ -64,10 +64,10 @@ beforeEach(async () => {
 // CHAT_MESSAGE_SEQ_CONFLICT is pinned at the doors V13 leaves open (clone, move) in
 // src/lib/chatSeqUnique.test.ts. What this file still pins: no raw P2002 and no write.
 describe('MCP node tools — the #992 typed refusal reaches the real writers (#2622)', () => {
-  it('hadron_create_node refuses a colliding (chat, seq) as [seq_protected], writing nothing', async () => {
+  it('amalit_create_node refuses a colliding (chat, seq) as [seq_protected], writing nothing', async () => {
     await seedChatMessage('qa:messages:001-first', 1);
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_create_node', {
+    const text = await srv.callToolText('amalit_create_node', {
       urn: `urn:node:${memory.urn}:qa:messages:001-collide`,
       name: 'collide',
       nodeType: 'chat-message',
@@ -80,11 +80,11 @@ describe('MCP node tools — the #992 typed refusal reaches the real writers (#2
     expect(await db.node.findFirst({ where: { memoryId: memory.id, loc: 'qa:messages:001-collide' } })).toBeNull();
   });
 
-  it('hadron_update_node refuses a seq-naming update of an existing message pre-write, leaving the row untouched', async () => {
+  it('amalit_update_node refuses a seq-naming update of an existing message pre-write, leaving the row untouched', async () => {
     await seedChatMessage('qa:messages:001-first', 1);
     const victim = await seedChatMessage('qa:messages:002-second', 2);
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_update_node', {
+    const text = await srv.callToolText('amalit_update_node', {
       urn: `urn:node:${memory.urn}:qa:messages:002-second`,
       seq: 1,
       content: 'now colliding',
@@ -111,12 +111,12 @@ describe('MCP node tools — the #992 typed refusal reaches the real writers (#2
     throw new Error('the #992 constraint did not fire');
   }
 
-  it('hadron_create_node maps the real constraint error to [chat_message_seq_conflict] (catch branch)', async () => {
+  it('amalit_create_node maps the real constraint error to [chat_message_seq_conflict] (catch branch)', async () => {
     const err = await realConstraintError();
     const spy = vi.spyOn(db, '$transaction').mockRejectedValueOnce(err as Error);
     try {
       const srv = createTestableMcpServer(adminAuth());
-      const text = await srv.callToolText('hadron_create_node', {
+      const text = await srv.callToolText('amalit_create_node', {
         urn: `urn:node:${memory.urn}:qa:messages:003-x`,
         name: 'x', nodeType: 'note', content: 'c',
       });
@@ -128,13 +128,13 @@ describe('MCP node tools — the #992 typed refusal reaches the real writers (#2
     expect(await db.node.findFirst({ where: { memoryId: memory.id, loc: 'qa:messages:003-x' } })).toBeNull();
   });
 
-  it('hadron_update_node maps the real constraint error to [chat_message_seq_conflict] (catch branch), row untouched', async () => {
+  it('amalit_update_node maps the real constraint error to [chat_message_seq_conflict] (catch branch), row untouched', async () => {
     const err = await realConstraintError();
     const victim = await seedChatMessage('qa:messages:002-second', 2);
     const spy = vi.spyOn(db, '$transaction').mockRejectedValueOnce(err as Error);
     try {
       const srv = createTestableMcpServer(adminAuth());
-      const text = await srv.callToolText('hadron_update_node', {
+      const text = await srv.callToolText('amalit_update_node', {
         urn: `urn:node:${memory.urn}:qa:messages:002-second`,
         content: 'edited',
       });
@@ -148,12 +148,12 @@ describe('MCP node tools — the #992 typed refusal reaches the real writers (#2
 
   // Ralion §10 P3-1: the REACHABLE route into the MCP create catch — a seq-less
   // chat-message create is given the soft-deleted top seq by nextSiblingSeq.
-  it('hadron_create_node refuses a seq-less create handed a soft-deleted top seq, as [chat_message_seq_conflict]', async () => {
+  it('amalit_create_node refuses a seq-less create handed a soft-deleted top seq, as [chat_message_seq_conflict]', async () => {
     await seedChatMessage('qa:messages:003-live', 3);
     const id = await seedChatMessage('qa:messages:004-gone', 4);
     await db.node.update({ where: { id }, data: { deletedAt: new Date() } });
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_create_node', {
+    const text = await srv.callToolText('amalit_create_node', {
       urn: `urn:node:${memory.urn}:qa:messages:006-next`,
       name: '006-next', nodeType: 'chat-message', content: 'next',
     });

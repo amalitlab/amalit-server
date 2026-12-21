@@ -1,5 +1,5 @@
 /**
- * #589 — `hadron_match_paths` and the `matchPaths` query: the nodes of one memory whose stored
+ * #589 — `amalit_match_paths` and the `matchPaths` query: the nodes of one memory whose stored
  * `properties.appliesWhen.changedPathGlobs` match any of the caller's paths
  * (hrn:node:hadronmemory.com:specs:cor:api:020:01). Both surfaces, one rule.
  */
@@ -23,7 +23,7 @@ const QUERY = `query($m: ID!, $p: [String!]!, $r: String) {
   }
 }`;
 
-const UNREADABLE = 'Memory not found or invalid. Use hadron_list_memories to see what is available.';
+const UNREADABLE = 'Memory not found or invalid. Use amalit_list_memories to see what is available.';
 const DART = { changedPathGlobs: ['**/*.dart'], diffPredicate: 'removes-enum-value', signals: ['enum\\s+\\w+'] };
 
 let memId: string;
@@ -33,7 +33,7 @@ let outsiderId: string;
 
 const mcpFor = (userId: string) => createTestableMcpServer({ userId, roles: ['READER'], clientId: `user:${userId}` });
 const call = (args: Record<string, unknown>, userId = readerId) =>
-  mcpFor(userId).callTool('hadron_match_paths', { memoryUrn: memUrn, ...args }) as Promise<{
+  mcpFor(userId).callTool('amalit_match_paths', { memoryUrn: memUrn, ...args }) as Promise<{
     content: Array<{ text: string }>;
     isError?: boolean;
   }>;
@@ -131,7 +131,7 @@ describe('#589 matching', () => {
     const out = await text({ paths: ['x.dart'], parentRel: 'review' });
     expect(out).toContain('Found 2 node(s)');
     // The tool's description gives the caller the same boundary.
-    expect(mcpFor(readerId).toolDescription('hadron_match_paths')).toContain('(`review` takes `review:x`, never `reviews:x`)');
+    expect(mcpFor(readerId).toolDescription('amalit_match_paths')).toContain('(`review` takes `review:x`, never `reviews:x`)');
   });
 
   it('reads a parentRel as a literal loc: % and _ are not wildcards', async () => {
@@ -191,7 +191,7 @@ describe('#589 matching', () => {
     const author = await db.user.create({ data: { githubId: 589003, githubUsername: 'mp-author', handle: 'mp-author', roles: [] } });
     await db.orgMember.create({ data: { organizationId: org.id, userId: author.id, role: 'ADMIN' } });
     const made = await createTestableMcpServer({ userId: author.id, roles: ['ADMIN'], clientId: `user:${author.id}` })
-      .callToolText('hadron_create_comment', { targetRef: 'hrn:node:acme.com:gates:review:dart', body: 'Is this right?' });
+      .callToolText('amalit_create_comment', { targetRef: 'hrn:node:acme.com:gates:review:dart', body: 'Is this right?' });
     expect(made).toContain('Commented.');
     const comment = await db.node.findFirstOrThrow({ where: { memoryId: memId, nodeType: 'comment' } });
     await db.node.update({ where: { id: comment.id }, data: { properties: { appliesWhen: DART } } });
@@ -407,10 +407,10 @@ describe('#589 refusals', () => {
 
   it('takes no diff and asks a multi-actor caller for no session', () => {
     const mcp = mcpFor(readerId);
-    expect(mcp.toolParamSchema('hadron_match_paths', 'paths')).toBeDefined();
-    expect(() => mcp.toolParamSchema('hadron_match_paths', 'diff')).toThrow();
+    expect(mcp.toolParamSchema('amalit_match_paths', 'paths')).toBeDefined();
+    expect(() => mcp.toolParamSchema('amalit_match_paths', 'diff')).toThrow();
     // The caller-session gate would add this parameter; server.callerSessionGate1701.test.ts holds the whole list.
-    expect(() => mcp.toolParamSchema('hadron_match_paths', 'session')).toThrow();
+    expect(() => mcp.toolParamSchema('amalit_match_paths', 'session')).toThrow();
   });
 });
 

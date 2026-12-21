@@ -108,7 +108,7 @@ describe('#7190 GET /capabilities lists the configured sign-in providers', () =>
     const client = new Client({ name: 'caps-7190', version: '1' });
     try {
       await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers } }));
-      const info = await client.callTool({ name: 'hadron_server_info', arguments: {} });
+      const info = await client.callTool({ name: 'amalit_server_info', arguments: {} });
       const text = (info.content as Array<{ text: string }>).map((c) => c.text).join('\n');
       const line = /^capabilities: (.*)$/m.exec(text)?.[1];
       expect(line, 'the capabilities line').toBeDefined();

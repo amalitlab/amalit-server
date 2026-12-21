@@ -25,8 +25,8 @@ beforeEach(async () => {
   for (const u of [owner, assignee]) await db.appMember.create({ data: { appId: app.id, userId: u.id, role: 'member' } });
 });
 tools.registerAgentTaskTools({} as never, { db, auth: { roles: [] } as never });
-const createShape = () => z.object(captured.get('hadron_task_create'));
-const updateShape = () => z.object(captured.get('hadron_task_update'));
+const createShape = () => z.object(captured.get('amalit_task_create'));
+const updateShape = () => z.object(captured.get('amalit_task_update'));
 
 describe('#6027 disabled MCP task endConditions', () => {
   it('passes create conditions through the shape and mapping, then renders their canonical names', async () => {

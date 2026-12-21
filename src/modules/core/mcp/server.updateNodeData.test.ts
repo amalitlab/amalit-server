@@ -1,5 +1,5 @@
 /**
- * hadron_update_node_data (issue #366) — MCP tool that shallow-merges a JSON
+ * amalit_update_node_data (issue #366) — MCP tool that shallow-merges a JSON
  * patch into a node's `data`, delegating to the updateNodeData GraphQL
  * resolver. Pins the merge semantics, URN + ID addressing, the object-only
  * guard, and write-auth denial through the real tool closure.
@@ -53,11 +53,11 @@ beforeEach(async () => {
   memory = await resolvers.Mutation.createMemory({}, { orgRef: org.id, name: 'und-mcp-mem' }, ctx);
 });
 
-describe('hadron_update_node_data', () => {
+describe('amalit_update_node_data', () => {
   it('merges a patch into existing data (patch wins, other keys preserved)', async () => {
     const node = await makeNode('cfg', { a: 1, b: 2 });
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_update_node_data', {
+    const text = await srv.callToolText('amalit_update_node_data', {
       nodeUrn: `hrn:node:${memory.urn}:cfg`,
       data: { b: 99, c: 3 },
     });
@@ -69,7 +69,7 @@ describe('hadron_update_node_data', () => {
   it('accepts an ID-shape node ref and seeds data when the node had none', async () => {
     const node = await makeNode('fresh', null);
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_update_node_data', {
+    const text = await srv.callToolText('amalit_update_node_data', {
       nodeUrn: node.id,
       data: { hello: 'world' },
     });
@@ -80,7 +80,7 @@ describe('hadron_update_node_data', () => {
 
   it('reports an error for an unknown node instead of throwing', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_update_node_data', {
+    const text = await srv.callToolText('amalit_update_node_data', {
       nodeUrn: generateId(),
       data: { a: 1 },
     });
@@ -93,7 +93,7 @@ describe('hadron_update_node_data', () => {
     const srv = createTestableMcpServer(adminAuth());
     // createTestableMcpServer bypasses the zod schema, so the resolver's own
     // object-only guard is what protects this path.
-    const text = await srv.callToolText('hadron_update_node_data', {
+    const text = await srv.callToolText('amalit_update_node_data', {
       nodeUrn: `hrn:node:${memory.urn}:arr`,
       data: [1, 2, 3],
     });
@@ -103,7 +103,7 @@ describe('hadron_update_node_data', () => {
   it('denies a caller without write access and leaves data untouched', async () => {
     const node = await makeNode('locked', { a: 1 });
     const srv = createTestableMcpServer(viewerAuth());
-    const text = await srv.callToolText('hadron_update_node_data', {
+    const text = await srv.callToolText('amalit_update_node_data', {
       nodeUrn: `hrn:node:${memory.urn}:locked`,
       data: { b: 2 },
     });

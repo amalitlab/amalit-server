@@ -74,15 +74,15 @@ for (const principal of ['alpha-admin', 'multi-app', 'e2e-alpha:team']) {
     await client.connect(transport);
     assert((await client.listTools()).tools.length > 0);
     if (principal === 'multi-app') {
-      const listed = await client.callTool({ name: 'hadron_list_apps', arguments: {} });
+      const listed = await client.callTool({ name: 'amalit_list_apps', arguments: {} });
       const text = listed.content.filter(item => item.type === 'text').map(item => item.text).join('\n');
       assert(!listed.isError);
       // Match the App URNs, not the tool's prose, so a copy edit is not a failure.
       assert.deepEqual([...new Set(text.match(/hrn:app:[\w.-]+:[\w.-]+/g))].sort(), ['hrn:app:e2e-alpha:team', 'hrn:app:e2e-beta:team']);
       for (const root of ['e2e-alpha', 'e2e-beta']) {
-        const selected = await client.callTool({ name: 'hadron_set_active_app', arguments: { app: `hrn:app:${root}:team` } });
+        const selected = await client.callTool({ name: 'amalit_set_active_app', arguments: { app: `hrn:app:${root}:team` } });
         assert(!selected.isError);
-        const after = await client.callTool({ name: 'hadron_list_memories', arguments: {} });
+        const after = await client.callTool({ name: 'amalit_list_memories', arguments: {} });
         assert(!after.isError);
         const scopeLine = after.content.filter(item => item.type === 'text').map(item => item.text).join('\n').split('\n')[0];
         assert(scopeLine.includes(`active App hrn:app:${root}:team`), scopeLine);

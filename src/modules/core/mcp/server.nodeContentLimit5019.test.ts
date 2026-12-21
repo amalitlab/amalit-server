@@ -52,55 +52,55 @@ beforeEach(async () => {
 afterEach(async () => { vi.unstubAllEnvs(); sessionKeyCache.clear(); await client.close(); });
 
 describe('#5019 MCP content doors', () => {
-  it('hadron_create_node: 1,001 bytes refused, nothing written; 1,000 accepted', async () => {
-    expect(await call('hadron_create_node', { urn: urn('n'), name: 'n', content: a(1001) })).toEqual(REFUSED);
+  it('amalit_create_node: 1,001 bytes refused, nothing written; 1,000 accepted', async () => {
+    expect(await call('amalit_create_node', { urn: urn('n'), name: 'n', content: a(1001) })).toEqual(REFUSED);
     expect(await db.node.count({ where: { memoryId: mem } })).toBe(0);
-    ok(await call('hadron_create_node', { urn: urn('n'), name: 'n', content: a(1000) }));
+    ok(await call('amalit_create_node', { urn: urn('n'), name: 'n', content: a(1000) }));
   });
 
-  it('hadron_create_node counts data, and what a revived tombstone keeps', async () => {
-    expect(await call('hadron_create_node', { urn: urn('n'), name: 'n', content: a(600), data: { k: a(600) } })).toEqual(REFUSED);
+  it('amalit_create_node counts data, and what a revived tombstone keeps', async () => {
+    expect(await call('amalit_create_node', { urn: urn('n'), name: 'n', content: a(600), data: { k: a(600) } })).toEqual(REFUSED);
     const t = await node('t', { data: { k: a(600) }, deletedAt: new Date() });
-    expect(await call('hadron_create_node', { urn: urn('t'), name: 't', content: a(600) })).toEqual(REFUSED);
+    expect(await call('amalit_create_node', { urn: urn('t'), name: 't', content: a(600) })).toEqual(REFUSED);
     expect((await row(t.id)).deletedAt).not.toBeNull();
     expect(await db.nodeRevision.count({ where: { nodeId: t.id } })).toBe(0);
   });
 
-  it('hadron_update_node: the resulting node, full, partial and appended; a refusal leaves the row unchanged', async () => {
+  it('amalit_update_node: the resulting node, full, partial and appended; a refusal leaves the row unchanged', async () => {
     const n = await node('n', { content: a(600) });
     const before = await row(n.id);
-    expect(await call('hadron_update_node', { urn: urn('n'), content: a(1001) })).toEqual(REFUSED);
-    expect(await call('hadron_update_node', { urn: urn('n'), data: { k: a(600) } })).toEqual(REFUSED);
-    expect(await call('hadron_update_node', { urn: urn('n'), appendContent: a(600) })).toEqual(REFUSED);
+    expect(await call('amalit_update_node', { urn: urn('n'), content: a(1001) })).toEqual(REFUSED);
+    expect(await call('amalit_update_node', { urn: urn('n'), data: { k: a(600) } })).toEqual(REFUSED);
+    expect(await call('amalit_update_node', { urn: urn('n'), appendContent: a(600) })).toEqual(REFUSED);
     expect(await row(n.id)).toEqual(before);
-    ok(await call('hadron_update_node', { urn: urn('n'), data: { k: a(300) } }));
+    ok(await call('amalit_update_node', { urn: urn('n'), data: { k: a(300) } }));
   });
 
-  it('hadron_update_node: an over-size node takes an edge-only change, not a tag-only one', async () => {
+  it('amalit_update_node: an over-size node takes an edge-only change, not a tag-only one', async () => {
     await node('n', { content: a(2000) });
     await node('t');
-    ok(await call('hadron_update_node', { urn: urn('n'), addEdges: [{ targetUrn: urn('t'), name: 'to' }] }));
-    expect(await call('hadron_update_node', { urn: urn('n'), tags: ['x'] })).toEqual(REFUSED);
+    ok(await call('amalit_update_node', { urn: urn('n'), addEdges: [{ targetUrn: urn('t'), name: 'to' }] }));
+    expect(await call('amalit_update_node', { urn: urn('n'), tags: ['x'] })).toEqual(REFUSED);
   });
 
-  it('hadron_update_node on an encrypted memory measures plaintext', async () => {
+  it('amalit_update_node on an encrypted memory measures plaintext', async () => {
     const dataKey = Buffer.alloc(32, 9).toString('base64');
     mem = (await db.memory.create({ data: { id: generateId(), name: 'p', urn: 'mcp5019-u:private', class: 'private', userId: u, ownerUserId: u, vectorIndexEnabled: false } })).id;
     await encryptWithSecret(null, { memoryRef: mem, dataKey }, { db, userId: u, roles: ['READER'] } as Context);
     sessionKeyCache.set('mcp5019', mem, parseDataKey(dataKey));
     const p = (loc: string) => `hrn:node:mcp5019-u:private:${loc}`;
-    ok(await call('hadron_create_node', { urn: p('n'), name: 'n', content: a(1000) }));
-    expect(await call('hadron_create_node', { urn: p('n2'), name: 'n2', content: a(1001) })).toEqual(REFUSED);
-    expect(await call('hadron_update_node', { urn: p('n'), description: 'd' })).toEqual(REFUSED);
-    ok(await call('hadron_update_node', { urn: p('n'), content: a(990), description: a(10) }));
+    ok(await call('amalit_create_node', { urn: p('n'), name: 'n', content: a(1000) }));
+    expect(await call('amalit_create_node', { urn: p('n2'), name: 'n2', content: a(1001) })).toEqual(REFUSED);
+    expect(await call('amalit_update_node', { urn: p('n'), description: 'd' })).toEqual(REFUSED);
+    ok(await call('amalit_update_node', { urn: p('n'), content: a(990), description: a(10) }));
   });
 
-  it('hadron_create_parent_node: a new section and a re-save', async () => {
-    expect(await call('hadron_create_parent_node', { urn: urn('s'), name: 's', description: a(1001) })).toEqual(REFUSED);
+  it('amalit_create_parent_node: a new section and a re-save', async () => {
+    expect(await call('amalit_create_parent_node', { urn: urn('s'), name: 's', description: a(1001) })).toEqual(REFUSED);
     expect(await db.node.count({ where: { memoryId: mem, loc: 's' } })).toBe(0);
-    ok(await call('hadron_create_parent_node', { urn: urn('s'), name: 's', description: 'short' }));
+    ok(await call('amalit_create_parent_node', { urn: urn('s'), name: 's', description: 'short' }));
     const before = await db.node.findFirstOrThrow({ where: { memoryId: mem, loc: 's' } });
-    expect(await call('hadron_create_parent_node', { urn: urn('s'), name: 's', description: a(1001) })).toEqual(REFUSED);
+    expect(await call('amalit_create_parent_node', { urn: urn('s'), name: 's', description: a(1001) })).toEqual(REFUSED);
     expect(await row(before.id)).toEqual(before);
   });
 
@@ -113,34 +113,34 @@ describe('#5019 MCP content doors', () => {
       sessionKeyCache.set('mcp5019', mem, parseDataKey(dataKey));
     });
 
-    it('hadron_create_parent_node is measured in plaintext, new and re-saved (the description counts twice)', async () => {
-      expect(await call('hadron_create_parent_node', { urn: p('s'), name: 's', description: a(501) })).toEqual(REFUSED);
+    it('amalit_create_parent_node is measured in plaintext, new and re-saved (the description counts twice)', async () => {
+      expect(await call('amalit_create_parent_node', { urn: p('s'), name: 's', description: a(501) })).toEqual(REFUSED);
       expect(await db.node.count({ where: { memoryId: mem, loc: 's' } })).toBe(0);
-      ok(await call('hadron_create_parent_node', { urn: p('s'), name: 's', description: a(500) }));
+      ok(await call('amalit_create_parent_node', { urn: p('s'), name: 's', description: a(500) }));
       const before = await db.node.findFirstOrThrow({ where: { memoryId: mem, loc: 's' } });
-      expect(await call('hadron_create_parent_node', { urn: p('s'), name: 's', description: a(501) })).toEqual(REFUSED);
+      expect(await call('amalit_create_parent_node', { urn: p('s'), name: 's', description: a(501) })).toEqual(REFUSED);
       expect(await row(before.id)).toEqual(before);
     });
 
     it('a section counts the data it keeps in plaintext, live and deleted', async () => {
-      ok(await call('hadron_create_node', { urn: p('s'), name: 's', data: { k: a(592) } })); // 600 bytes
-      ok(await call('hadron_create_parent_node', { urn: p('s'), name: 's', description: a(200) }));
-      expect(await call('hadron_create_parent_node', { urn: p('s'), name: 's', description: a(201) })).toEqual(REFUSED);
+      ok(await call('amalit_create_node', { urn: p('s'), name: 's', data: { k: a(592) } })); // 600 bytes
+      ok(await call('amalit_create_parent_node', { urn: p('s'), name: 's', description: a(200) }));
+      expect(await call('amalit_create_parent_node', { urn: p('s'), name: 's', description: a(201) })).toEqual(REFUSED);
       await db.node.updateMany({ where: { memoryId: mem, loc: 's' }, data: { deletedAt: new Date() } });
-      expect(await call('hadron_create_parent_node', { urn: p('s'), name: 's', description: a(201) })).toEqual(REFUSED);
-      ok(await call('hadron_create_parent_node', { urn: p('s'), name: 's', description: a(200) }));
+      expect(await call('amalit_create_parent_node', { urn: p('s'), name: 's', description: a(201) })).toEqual(REFUSED);
+      ok(await call('amalit_create_parent_node', { urn: p('s'), name: 's', description: a(200) }));
     });
 
     it('with no ceiling set, a tombstone that does not decrypt is not read for its size', async () => {
       vi.stubEnv('NODE_CONTENT_MAX_BYTES', '');
       await node('t', { data: { __enc: Buffer.alloc(64, 1).toString('base64') }, deletedAt: new Date() });
       await node('s', { data: { __enc: Buffer.alloc(64, 1).toString('base64') }, deletedAt: new Date() });
-      ok(await call('hadron_create_node', { urn: p('t'), name: 't', content: 'x' }));
-      ok(await call('hadron_create_parent_node', { urn: p('s'), name: 's', description: 'x' }));
+      ok(await call('amalit_create_node', { urn: p('t'), name: 't', content: 'x' }));
+      ok(await call('amalit_create_parent_node', { urn: p('s'), name: 's', description: 'x' }));
     });
   });
 
-  it('#5160 hadron_create_node: a revive is judged by the role gates before the ceiling', async () => {
+  it('#5160 amalit_create_node: a revive is judged by the role gates before the ceiling', async () => {
     const config = await db.memoryConfig.create({ data: { id: generateId(), memoryId: mem } });
     const task = await node('author-task', { isRunnable: true, content: 'instructions' });
     await db.nodeRoleRule.createMany({ data: [
@@ -151,18 +151,18 @@ describe('#5019 MCP content doors', () => {
     await db.orgMember.updateMany({ where: { userId: u }, data: { role: 'CONTRIBUTOR' } });
     for (const role of ['policy', 'doc', 'guide']) {
       await node(role, { role, data: { k: a(600) }, deletedAt: new Date() });
-      const r = await call('hadron_create_node', { urn: urn(role), name: role, content: a(600), ...(role === 'doc' ? { role: 'doc.unknown' } : {}) });
+      const r = await call('amalit_create_node', { urn: urn(role), name: role, content: a(600), ...(role === 'doc' ? { role: 'doc.unknown' } : {}) });
       expect(r.isError).toBe(true);
       expect([role, r.text]).toEqual([role, expect.not.stringContaining('node_content_too_large')]);
       expect([role, r.text]).toEqual([role, expect.stringMatching({ policy: /writer|ADMIN/i, doc: /declared/i, guide: /author/i }[role]!)]);
     }
   });
 
-  it('hadron_update_node_data and hadron_replace_text', async () => {
+  it('amalit_update_node_data and amalit_replace_text', async () => {
     const n = await node('n', { content: `cat ${a(600)}`, data: { first: a(300) } });
     const before = await row(n.id);
-    expect(await call('hadron_update_node_data', { nodeUrn: urn('n'), data: { second: a(300) } })).toEqual(REFUSED);
-    expect(await call('hadron_replace_text', { nodeUrns: [urn('n')], oldText: 'cat', newText: a(300), fields: ['content'] })).toEqual(REFUSED);
+    expect(await call('amalit_update_node_data', { nodeUrn: urn('n'), data: { second: a(300) } })).toEqual(REFUSED);
+    expect(await call('amalit_replace_text', { nodeUrns: [urn('n')], oldText: 'cat', newText: a(300), fields: ['content'] })).toEqual(REFUSED);
     expect(await row(n.id)).toEqual(before);
   });
 });

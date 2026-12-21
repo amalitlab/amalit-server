@@ -81,10 +81,10 @@ describe('hadron-internal#92 an organization App', () => {
     expect(((await Q.memories(null, { limit: 100 }, ctxOf(auth))).items as { id: string }[]).map((m) => m.id)).toEqual([own.id]);
     const mcp = createTestableMcpServer(auth);
     // The same calls answer for the App's own row, so the refusals below are not error responses read as absence.
-    expect(await mcp.callToolText('hadron_list_memories', {})).toContain(own.urn);
-    expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${own.urn}:doc` })).toContain('secret own');
-    expect(await mcp.callToolText('hadron_list_memories', {})).not.toContain(other.urn);
-    expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${other.urn}:doc` })).not.toContain('secret other');
+    expect(await mcp.callToolText('amalit_list_memories', {})).toContain(own.urn);
+    expect(await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${own.urn}:doc` })).toContain('secret own');
+    expect(await mcp.callToolText('amalit_list_memories', {})).not.toContain(other.urn);
+    expect(await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${other.urn}:doc` })).not.toContain('secret other');
     expect([...(await ownAppMemoryIds(db as never, auth))]).toEqual([own.id]);
   }, 30_000);
 

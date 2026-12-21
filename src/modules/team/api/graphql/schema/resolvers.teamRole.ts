@@ -265,7 +265,7 @@ async function writeTeamRole(
   // they edited this register here without participating in that App. The
   // reach rule (V58 keys reach on App participation) conceals them on THIS
   // door while the generic node surface — updateNode /
-  // hadron_update_node_data, gated on memory write access alone — stays open
+  // amalit_update_node_data, gated on memory write access alone — stays open
   // to them: the register keeps its writers; this door is what the
   // concealment takes. Both actors pinned in resolvers.appRefDoors4838.test.ts.
   const teamAgent = await locateTeamAgent(ctx, app.id, args.teamAgentRef);
@@ -312,7 +312,7 @@ async function writeTeamRole(
     // (PR #1059 review, Codex P1): reading the node's data and writing it back
     // looks like "passing it through untouched" and is a wholesale
     // last-write-wins overwrite of a pre-write snapshot. Generic writers
-    // (updateNode, hadron_update_node_data) do NOT take withRoleWriteLock, so a
+    // (updateNode, amalit_update_node_data) do NOT take withRoleWriteLock, so a
     // concurrent edit landing in that window would be silently reverted. Legacy
     // `data.names` survives precisely because it is never rewritten.
     //

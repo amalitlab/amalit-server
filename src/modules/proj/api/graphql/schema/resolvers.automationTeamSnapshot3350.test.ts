@@ -279,11 +279,11 @@ it('MCP give/list/revoke delegates the same manager gate and atomic audit, with 
   }
   const triggerId = await schedule(); let id = '';
   await clientAs({ userId: manager, roles: ['READER'] }, async c => {
-    const given = await c.callTool({ name: 'hadron_set_automation_team_snapshot_grant', arguments: { app: appId, triggerKind: 'SCHEDULE', triggerId } });
+    const given = await c.callTool({ name: 'amalit_set_automation_team_snapshot_grant', arguments: { app: appId, triggerKind: 'SCHEDULE', triggerId } });
     expect(given.isError).not.toBe(true); id = JSON.parse(given.content[0].text).id;
-    const list = await c.callTool({ name: 'hadron_list_automation_team_snapshot_grants', arguments: { app: appId, limit: 1 } });
+    const list = await c.callTool({ name: 'amalit_list_automation_team_snapshot_grants', arguments: { app: appId, limit: 1 } });
     expect(JSON.parse(list.content[0].text)).toMatchObject({ total: 1, hasMore: false, items: [{ id }] });
-    const revoked = await c.callTool({ name: 'hadron_revoke_automation_team_snapshot_grant', arguments: { id } });
+    const revoked = await c.callTool({ name: 'amalit_revoke_automation_team_snapshot_grant', arguments: { id } });
     expect(JSON.parse(revoked.content[0].text).revokedBy).toBe(manager);
   });
   const events = await db.appAutomationTeamSnapshotGrantEvent.count();
@@ -291,9 +291,9 @@ it('MCP give/list/revoke delegates the same manager gate and atomic audit, with 
   for (const auth of [{ appId, appKeyId: keyId, roles: [] }, { ...runContext(db, run), db: undefined }]) {
     await clientAs(auth as never, async c => {
       for (const [name, args] of [
-        ['hadron_set_automation_team_snapshot_grant', { app: appId, triggerKind: 'SCHEDULE', triggerId }],
-        ['hadron_revoke_automation_team_snapshot_grant', { id }],
-        ['hadron_list_automation_team_snapshot_grants', { app: appId }],
+        ['amalit_set_automation_team_snapshot_grant', { app: appId, triggerKind: 'SCHEDULE', triggerId }],
+        ['amalit_revoke_automation_team_snapshot_grant', { id }],
+        ['amalit_list_automation_team_snapshot_grants', { app: appId }],
       ] as const) {
         const refused = await c.callTool({ name, arguments: args });
         expect(refused.isError).toBe(true); expect(refused.content[0].text).toContain('[forbidden]');

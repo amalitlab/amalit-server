@@ -381,7 +381,7 @@ describe('approvals on an encrypted memory (#1591)', () => {
         expect(await db.node.findUniqueOrThrow({where: {id: n.id}})).toEqual(stored);
         expect(await resolvers.Node.approvalStatus(stored, {}, as())).toEqual({state: 'NOT_APPLICABLE', approval: null});
         const mcp = createTestableMcpServer({userId:admin.id,roles:[],clientId:`user:${admin.id}`});
-        const text = await mcp.callToolText('hadron_get_node',{urn:`hrn:node:${enc.urn}:e:1`});
+        const text = await mcp.callToolText('amalit_get_node',{urn:`hrn:node:${enc.urn}:e:1`});
         expect(text).toContain('Approval: not applicable (encrypted memory)');
 
       }
@@ -445,7 +445,7 @@ describe('approvals on an encrypted memory (#1591)', () => {
     const row = await db.node.findUniqueOrThrow({where:{id:n.id}});
     expect(await resolvers.Node.approvalStatus(row, {}, as())).toEqual({state:'NOT_APPLICABLE',approval:null});
     const mcp = createTestableMcpServer({userId:admin.id,roles:[],clientId:`user:${admin.id}`});
-    const text = await mcp.callToolText('hadron_get_node', {urn:`hrn:node:${memory.urn}:retained`});
+    const text = await mcp.callToolText('amalit_get_node', {urn:`hrn:node:${memory.urn}:retained`});
     expect(text).toContain('Approval: not applicable (encrypted memory)');
 
     for (const viaSql of [false,true]) {
@@ -458,10 +458,10 @@ describe('approvals on an encrypted memory (#1591)', () => {
 
 });
 
-describe('hadron_get_node Approval line (#1591)', () => {
+describe('amalit_get_node Approval line (#1591)', () => {
   const getNode = async (loc: string) => {
     const mcp = createTestableMcpServer({ userId: admin.id, roles: [], clientId: `user:${admin.id}` });
-    const text = await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${memory.urn}:${loc}` });
+    const text = await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${memory.urn}:${loc}` });
     return text.split('\n').find((line) => line.startsWith('Approval:'));
   };
 

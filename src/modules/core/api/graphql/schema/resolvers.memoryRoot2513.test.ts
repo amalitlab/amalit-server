@@ -39,7 +39,7 @@ describe('createMemory makes no scaffold root (#2513, #3952)', () => {
 
   it('validates a fresh memory as empty, with nothing sparse (#3952)', async () => {
     await createMemory();
-    const result = await server().callToolText('hadron_validate', { memoryUrn });
+    const result = await server().callToolText('amalit_validate', { memoryUrn });
     expect(result).not.toContain('[sparse]');
     expect(result).toContain('Validated 0 nodes. No issues found.');
   });
@@ -49,7 +49,7 @@ describe('createMemory makes no scaffold root (#2513, #3952)', () => {
     await db.node.create({
       data: { id: generateId(), memoryId: memory.id, loc: 'name-only', name: 'Name only' },
     });
-    const result = await server().callToolText('hadron_validate', { memoryUrn });
+    const result = await server().callToolText('amalit_validate', { memoryUrn });
     expect(result).toContain(`[sparse] hrn:node:${orgUrn}:${memoryName}:name-only`);
     expect(result).toContain('no description, content, or abstract');
   });
@@ -57,10 +57,10 @@ describe('createMemory makes no scaffold root (#2513, #3952)', () => {
   it('keeps bare MCP node and parent locs in a memory with no root', async () => {
     const memory = await createMemory();
     const mcp = server();
-    await mcp.callToolText('hadron_create_node', {
+    await mcp.callToolText('amalit_create_node', {
       urn: `hrn:node:${orgUrn}:${memoryName}:facts`, name: 'Facts', content: 'A fact.',
     });
-    await mcp.callToolText('hadron_create_parent_node', {
+    await mcp.callToolText('amalit_create_parent_node', {
       urn: `hrn:node:${orgUrn}:${memoryName}:sections`, name: 'Sections',
     });
     const nodes = await db.node.findMany({ where: { memoryId: memory.id }, orderBy: { loc: 'asc' } });
@@ -79,7 +79,7 @@ describe('createMemory makes no scaffold root (#2513, #3952)', () => {
     });
     await createMemory();
     expect(await db.node.findUniqueOrThrow({ where: { id: root.id } })).toEqual(root);
-    const result = await server().callToolText('hadron_validate', { memoryUrn: `hrn:mem:${orgUrn}:legacy` });
+    const result = await server().callToolText('amalit_validate', { memoryUrn: `hrn:mem:${orgUrn}:legacy` });
     expect(result).toContain(`[sparse] hrn:node:${orgUrn}:legacy:legacy`);
   });
 });

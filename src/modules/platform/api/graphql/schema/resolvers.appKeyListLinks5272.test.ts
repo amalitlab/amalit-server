@@ -1,7 +1,7 @@
 /**
  * #5272 (hrn:node:hadronmemory.com:specs:cor:api:120:03, App-key line, Proposed 2026-11-26): GraphQL `memories` for a pure
  * App key lists, besides its installed Agents' memory items, every memory the key reads outside its App, judged at use by the
- * same judge as the reads. MCP `hadron_list_memories` lists them too (`buildAccessMap`), so the two list surfaces agree.
+ * same judge as the reads. MCP `amalit_list_memories` lists them too (`buildAccessMap`), so the two list surfaces agree.
  *
  * #5321 (cor:dmo:060:22, cor:acl:140:02): that reach is now the App's ACTIVE `memory.read` grants (`grantReadReachFor`), reaching
  * a key only while it holds the `grant:read` scope; a link alone lists nothing. `linked` below is linked AND granted (alice
@@ -54,7 +54,7 @@ const list = async (c: Context, args: MemoriesArgs = {}) => {
   return { ids: page.items.map((m) => m.id).sort(), total: page.total };
 };
 const mcpList = async (appId: string) => {
-  const text = await createTestableMcpServer(keyAuth(appId)).callToolText('hadron_list_memories', {});
+  const text = await createTestableMcpServer(keyAuth(appId)).callToolText('amalit_list_memories', {});
   const rows = await db.memory.findMany({ select: { id: true, urn: true } });
   return rows.filter(row => text.includes(`**hrn:mem:${row.urn.replace(/^hrn:mem:/, '')}**`)).map(row => row.id).sort();
 };
@@ -128,7 +128,7 @@ describe('#5272 GraphQL memories for a pure App key lists what its grants let it
     expect([...(await getMemoryAccess(db as never, auth)).keys()]).toEqual([agentMemory.id]);
   });
 
-  it('agrees with MCP hadron_list_memories for the same key (parity)', async () => {
+  it('agrees with MCP amalit_list_memories for the same key (parity)', async () => {
     expect(await mcpList(app.id)).toEqual(sorted(agentMemory.id, linked.id));
     expect((await list(keyCtx(app.id))).ids).toEqual(await mcpList(app.id));
   });

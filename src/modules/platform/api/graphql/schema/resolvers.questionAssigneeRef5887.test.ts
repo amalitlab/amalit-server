@@ -136,21 +136,21 @@ describe('#5887 questions(assigneeRef:) read side', () => {
 });
 
 describe('#5887 MCP twin passes the ref through', () => {
-  it('hadron_ask_question and hadron_amend_question accept an hrn:user: URN and refuse a bare handle', async () => {
+  it('amalit_ask_question and amalit_amend_question accept an hrn:user: URN and refuse a bare handle', async () => {
     const mcp = createTestableMcpServer({ userId: writer.id, roles: [] as never, clientId: `user:${writer.id}` });
     const args = { logRef: logId, yesno: true, recommendation: { key: 'yes', reason: 'r' } };
-    await mcp.callToolText('hadron_ask_question', { ...args, title: 'Via MCP?', assignee: urn('ar-decider') });
+    await mcp.callToolText('amalit_ask_question', { ...args, title: 'Via MCP?', assignee: urn('ar-decider') });
     const viaMcp = await db.node.findMany({ where: { memoryId: memory.id, loc: { startsWith: 'questions:' } } });
     expect(viaMcp.map((r) => (r.data as any)?.assignee)).toEqual([decider.id]);
-    const bare = await mcp.callToolText('hadron_ask_question', { ...args, title: 'Bare?', assignee: 'ar-decider' });
+    const bare = await mcp.callToolText('amalit_ask_question', { ...args, title: 'Bare?', assignee: 'ar-decider' });
     expect(bare).toMatch(/not a fully qualified URN/);
     expect(await db.node.count({ where: { memoryId: memory.id, loc: { startsWith: 'questions:' } } })).toBe(1);
 
     const id = await askPlain();
     const rev = (await rowOf(id)).revSeq;
-    await mcp.callToolText('hadron_amend_question', { ref: id, expectedRevision: rev, reason: 'reassign', assignee: urn('ar-decider') });
+    await mcp.callToolText('amalit_amend_question', { ref: id, expectedRevision: rev, reason: 'reassign', assignee: urn('ar-decider') });
     expect((await dataOf(id)).assignee).toBe(decider.id);
-    const bareAmend = await mcp.callToolText('hadron_amend_question', { ref: id, expectedRevision: (await rowOf(id)).revSeq, reason: 'x', assignee: 'ar-stranger' });
+    const bareAmend = await mcp.callToolText('amalit_amend_question', { ref: id, expectedRevision: (await rowOf(id)).revSeq, reason: 'x', assignee: 'ar-stranger' });
     expect(bareAmend).toMatch(/not a fully qualified URN/);
     expect((await dataOf(id)).assignee).toBe(decider.id);
   });

@@ -87,9 +87,9 @@ describe('#5466 handshakes 2024-11-05 through 2025-11-25 still connect, sessionf
       const list = await post({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }, onSession);
       expect(list.status).toBe(200);
       const tools = (await message(list)).result?.tools as Array<{ name: string }>;
-      expect(tools.map((t) => t.name)).toContain('hadron_server_info');
+      expect(tools.map((t) => t.name)).toContain('amalit_server_info');
 
-      const call = await post({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'hadron_server_info', arguments: {} } }, onSession);
+      const call = await post({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'amalit_server_info', arguments: {} } }, onSession);
       expect(call.status).toBe(200);
       const callMsg = await message(call);
       expect(callMsg.error).toBeUndefined();

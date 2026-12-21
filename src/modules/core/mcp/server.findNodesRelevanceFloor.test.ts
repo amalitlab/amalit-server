@@ -1,5 +1,5 @@
 /**
- * #497 — hadron_find_nodes relevance-floor + confidence surfacing.
+ * #497 — amalit_find_nodes relevance-floor + confidence surfacing.
  *
  * Covers the MCP-surface behavior added for the dogfood friction issue:
  *   - tighter default page size for a query (10) vs survey mode (50)
@@ -36,7 +36,7 @@ async function seed(loc: string, name: string, content?: string) {
 }
 
 function find(args: Record<string, unknown>) {
-  return createTestableMcpServer(adminAuth()).callToolText('hadron_find_nodes', {
+  return createTestableMcpServer(adminAuth()).callToolText('amalit_find_nodes', {
     memoryUrn: memUrn,
     ...args,
   });

@@ -140,6 +140,6 @@ describe('task edit #2645',()=>{
   expect(operation.body.kind).toBe('single');
   const result=(operation.body as any).singleResult;
   expect(result.errors).toBeUndefined();expect(result.data?.updateAgentTask).toMatchObject({id:task.id,title:'GraphQL'});
- // #3082: the MCP half (hadron_task_update, source refused) is disabled; the forbidden-source refusal stays pinned by the 'refuses invalid or forbidden patch' cases above.
+ // #3082: the MCP half (amalit_task_update, source refused) is disabled; the forbidden-source refusal stays pinned by the 'refuses invalid or forbidden patch' cases above.
 });
 });

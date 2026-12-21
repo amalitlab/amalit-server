@@ -67,7 +67,7 @@ describe('#5453 guard A by role: one pin per generic door', () => {
     expect(await codeOf(resolvers.Mutation.createNode(null, {
       input: { memoryRef: memory.id, loc: 'x:1', name: 'X', nodeType: 'system', role: COMPILED },
     }, ctx()))).toBe('BOOT_PROMPT_COMPILED_WRITE');
-    const viaMcp = await mcp().callToolText('hadron_create_node', { urn: urn('x:2'), name: 'X2', nodeType: 'system', role: COMPILED }).catch((e: Error) => e.message);
+    const viaMcp = await mcp().callToolText('amalit_create_node', { urn: urn('x:2'), name: 'X2', nodeType: 'system', role: COMPILED }).catch((e: Error) => e.message);
     expect(String(viaMcp)).toContain('BOOT_PROMPT_COMPILED_WRITE');
     expect(await db.node.count({ where: { memoryId: memory.id, loc: { in: ['x:1', 'x:2'] } } })).toBe(0);
   });
@@ -95,16 +95,16 @@ describe('#5453 guard A by role: one pin per generic door', () => {
     const plain = await mk(memory.id, 'n:plain', { nodeType: 'system' });
     const before = await snapshot(plain.id);
     expect(await codeOf(resolvers.Mutation.updateNode(null, { input: { ref: plain.id, role: COMPILED } }, ctx()))).toBe('BOOT_PROMPT_COMPILED_WRITE');
-    const viaMcp = await mcp().callToolText('hadron_update_node', { urn: urn('n:plain'), role: COMPILED }).catch((e: Error) => e.message);
+    const viaMcp = await mcp().callToolText('amalit_update_node', { urn: urn('n:plain'), role: COMPILED }).catch((e: Error) => e.message);
     expect(String(viaMcp)).toContain('BOOT_PROMPT_COMPILED_WRITE');
     expect(await snapshot(plain.id)).toEqual(before);
   });
 
   it('door UPDATE and DELETE over MCP: a compiled node is refused', async () => {
     const c = await compiled();
-    const upd = await mcp().callToolText('hadron_update_node', { urn: urn('boot:compiled'), content: 'edited' }).catch((e: Error) => e.message);
+    const upd = await mcp().callToolText('amalit_update_node', { urn: urn('boot:compiled'), content: 'edited' }).catch((e: Error) => e.message);
     expect(String(upd)).toContain('BOOT_PROMPT_COMPILED_WRITE');
-    const del = await mcp().callToolText('hadron_delete_node', { urn: urn('boot:compiled') }).catch((e: Error) => e.message);
+    const del = await mcp().callToolText('amalit_delete_node', { urn: urn('boot:compiled') }).catch((e: Error) => e.message);
     expect(String(del)).toContain('BOOT_PROMPT_COMPILED_WRITE');
     const row = await db.node.findUniqueOrThrow({ where: { id: c.id } });
     expect([row.content, row.deletedAt]).toEqual(['You are Basil.', null]);
@@ -196,9 +196,9 @@ describe('#5453 guard A by role: one pin per generic door', () => {
     expect(await db.edge.findMany({ where: { sourceId: c.id }, select: { id: true, name: true, deletedAt: true } })).toEqual([{ id: kept.id, name: 'compiled-from', deletedAt: null }]);
   });
 
-  it('door CREATE (MCP parent): hadron_create_parent_node at a compiled node\'s address is refused', async () => {
+  it('door CREATE (MCP parent): amalit_create_parent_node at a compiled node\'s address is refused', async () => {
     const c = await compiled();
-    const out = await mcp().callToolText('hadron_create_parent_node', { urn: urn('boot:compiled'), name: 'Hijack' }).catch((e: Error) => e.message);
+    const out = await mcp().callToolText('amalit_create_parent_node', { urn: urn('boot:compiled'), name: 'Hijack' }).catch((e: Error) => e.message);
     expect(String(out)).toContain('BOOT_PROMPT_COMPILED_WRITE');
     expect((await db.node.findUniqueOrThrow({ where: { id: c.id } })).name).toBe('boot:compiled');
   });

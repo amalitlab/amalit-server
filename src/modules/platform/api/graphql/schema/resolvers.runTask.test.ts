@@ -1,6 +1,6 @@
 /**
  * GraphQL runTask resolver tests (spec cor:api:060).
- * Mirrors the behavior of the MCP hadron_run_task tool but through the GraphQL API.
+ * Mirrors the behavior of the MCP amalit_run_task tool but through the GraphQL API.
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';

@@ -99,7 +99,7 @@ async function waitersOn(table: string): Promise<number> {
 const untilWaiters = (table: string, n: number) =>
   vi.waitFor(async () => { expect(await waitersOn(table)).toBe(n); }, { timeout: 10_000, interval: 25 });
 
-const listMemories = (id: number | string = 7) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'hadron_list_memories', arguments: {} } });
+const listMemories = (id: number | string = 7) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'amalit_list_memories', arguments: {} } });
 const listTools = (id: number | string = 2) => ({ jsonrpc: '2.0', id, method: 'tools/list' });
 
 interface Answer { status: number; retryAfter: string | undefined; text: string }

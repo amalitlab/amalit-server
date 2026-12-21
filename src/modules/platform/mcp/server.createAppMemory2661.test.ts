@@ -43,7 +43,7 @@ async function open(session?: string) {
   await (await post({jsonrpc:'2.0',method:'notifications/initialized'},id,session)).text(); return id;
 }
 async function call(id: string, session?: string) {
-  const r=await post({jsonrpc:'2.0',id:rpc++,method:'tools/call',params:{name:'hadron_create_app_memory',arguments:{app:appId,name:`Notes ${rpc}`}}},id,session);
+  const r=await post({jsonrpc:'2.0',id:rpc++,method:'tools/call',params:{name:'amalit_create_app_memory',arguments:{app:appId,name:`Notes ${rpc}`}}},id,session);
   expect(r.status).toBe(200); const raw=await r.text(); const b=JSON.parse(raw.split('\n').find(l=>l.startsWith('data:'))?.slice(5)??raw);
   return b.result;
 }

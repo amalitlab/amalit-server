@@ -58,9 +58,9 @@ afterEach(() => { process.env.FRONTEND_URL = ''; });
 
 describe('#278 fresh MCP memory URNs', () => {
   it('re-renders node, neighbour, edge, portal link, and run dependency after GraphQL rename', async () => {
-    const beforeRead = await render('hadron_get_node', { urn: nodeUrn(oldPrefix, 'tasks:run') });
-    const beforeEdge = await render('hadron_update_edge', { edgeRef: edgeId, description: 'before' });
-    const beforeBundle = await render('hadron_run_action', { urn: nodeUrn(oldPrefix, 'tasks:run') });
+    const beforeRead = await render('amalit_get_node', { urn: nodeUrn(oldPrefix, 'tasks:run') });
+    const beforeEdge = await render('amalit_update_edge', { edgeRef: edgeId, description: 'before' });
+    const beforeBundle = await render('amalit_run_action', { urn: nodeUrn(oldPrefix, 'tasks:run') });
     expect(beforeRead).toContain(nodeUrn(oldPrefix, 'docs:target'));
     expect(beforeEdge).toContain(`hrn:edge:${oldPrefix}:${'tasks:run:depends-on:docs:target'}`);
     expect(beforeBundle).toContain(nodeUrn(oldPrefix, 'docs:target'));
@@ -68,33 +68,33 @@ describe('#278 fresh MCP memory URNs', () => {
     await resolvers.Mutation.updateMemory({}, { ref: memoryId, urn: 'after' }, graphCtx());
     expect((await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).urn).toBe(newPrefix);
 
-    const afterRead = await render('hadron_get_node', { urn: nodeUrn(newPrefix, 'tasks:run') });
+    const afterRead = await render('amalit_get_node', { urn: nodeUrn(newPrefix, 'tasks:run') });
     expect(afterRead).toContain(nodeUrn(newPrefix, 'tasks:run'));
     expect(afterRead).toContain(nodeUrn(newPrefix, 'docs:target'));
     expect(afterRead).toContain(`URL: https://hadronmemory.com/app/u/${nodeUrn(newPrefix, 'tasks:run')}`);
     expect(afterRead).not.toContain(oldPrefix);
-    const batch = await render('hadron_get_nodes', { refs: [nodeUrn(newPrefix, 'tasks:run')] });
+    const batch = await render('amalit_get_nodes', { refs: [nodeUrn(newPrefix, 'tasks:run')] });
     expect(batch).toContain(nodeUrn(newPrefix, 'tasks:run'));
     expect(batch).not.toContain(oldPrefix);
-    const list = await render('hadron_list_nodes', { memoryUrn: `hrn:mem:${newPrefix}`, depth: 2 });
+    const list = await render('amalit_list_nodes', { memoryUrn: `hrn:mem:${newPrefix}`, depth: 2 });
     expect(list).toContain(nodeUrn(newPrefix, 'tasks:run'));
     expect(list).not.toContain(oldPrefix);
-    const search = await render('hadron_find_nodes', { query: '*', memoryUrn: `hrn:mem:${newPrefix}` });
+    const search = await render('amalit_find_nodes', { query: '*', memoryUrn: `hrn:mem:${newPrefix}` });
     expect(search).toContain(nodeUrn(newPrefix, 'tasks:run'));
     expect(search).not.toContain(oldPrefix);
 
-    const afterEdge = await render('hadron_update_edge', { edgeRef: edgeId, description: 'after' });
+    const afterEdge = await render('amalit_update_edge', { edgeRef: edgeId, description: 'after' });
     expect(afterEdge).toContain(`hrn:edge:${newPrefix}:tasks:run:depends-on:docs:target`);
     expect(afterEdge).not.toContain(oldPrefix);
 
-    const afterBundle = await render('hadron_run_action', { urn: nodeUrn(newPrefix, 'tasks:run') });
+    const afterBundle = await render('amalit_run_action', { urn: nodeUrn(newPrefix, 'tasks:run') });
     expect(afterBundle).toContain(nodeUrn(newPrefix, 'docs:target'));
     expect(afterBundle).not.toContain(oldPrefix);
   });
 
   it('keeps unchanged memory URNs and the corrupt-loc portal-link refusal', async () => {
-    const first = await render('hadron_get_node', { urn: nodeUrn(oldPrefix, 'tasks:run') });
-    const second = await render('hadron_get_node', { urn: nodeUrn(oldPrefix, 'tasks:run') });
+    const first = await render('amalit_get_node', { urn: nodeUrn(oldPrefix, 'tasks:run') });
+    const second = await render('amalit_get_node', { urn: nodeUrn(oldPrefix, 'tasks:run') });
     expect(second).toContain(nodeUrn(oldPrefix, 'tasks:run'));
     expect(second).toContain(`URL: https://hadronmemory.com/app/u/${nodeUrn(oldPrefix, 'tasks:run')}`);
     expect(second).toBe(first);
@@ -102,7 +102,7 @@ describe('#278 fresh MCP memory URNs', () => {
     await db.node.create({
       data: { id: generateId(), memoryId, loc: 'broken:', name: 'Broken loc' },
     });
-    const broken = await render('hadron_get_node', { urn: 'rename278.example::before::broken:' });
+    const broken = await render('amalit_get_node', { urn: 'rename278.example::before::broken:' });
     expect(broken).toContain('Broken loc');
     expect(broken).not.toContain('URL:');
   });

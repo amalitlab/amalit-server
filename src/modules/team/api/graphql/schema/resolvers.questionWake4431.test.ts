@@ -457,19 +457,19 @@ describe('#4431 §6: an answer is passive history', () => {
   });
 });
 
-describe('#4431 §4: hadron_ask_question takes taskRef (S6 #4643 merged first)', () => {
+describe('#4431 §4: amalit_ask_question takes taskRef (S6 #4643 merged first)', () => {
   const mcp = () => createTestableMcpServer(
     { userId: holder.id, roles: ['READER'], clientId: `user:${holder.id}` } as AuthContext,
     { sessionId: `q-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } },
   );
   it('a worker session links its own open task through MCP; another worker\'s task is [question_invalid]', async () => {
     const t = await mkTask();
-    const text = await asWorker(asker.id, () => mcp().callToolText('hadron_ask_question', { logRef: logId, ...ASK, taskRef: t.handle }));
+    const text = await asWorker(asker.id, () => mcp().callToolText('amalit_ask_question', { logRef: logId, ...ASK, taskRef: t.handle }));
     expect(text).toMatch(/^Asked /);
     const stored = await db.node.findFirstOrThrow({ where: { memoryId: memory.id, role: 'question' }, orderBy: { seq: 'desc' } });
     expect(questionDataSchema.parse(stored.data).taskId).toBe(t.id);
     const others = await mkTask({ assigneeWorkerId: bea.id });
-    const refused = await asWorker(asker.id, () => mcp().callToolText('hadron_ask_question', { logRef: logId, ...ASK, taskRef: others.id }));
+    const refused = await asWorker(asker.id, () => mcp().callToolText('amalit_ask_question', { logRef: logId, ...ASK, taskRef: others.id }));
     expect(refused).toMatch(/^\[question_invalid\]/);
     expect(refused).toContain(LINK_MESSAGE);
   });

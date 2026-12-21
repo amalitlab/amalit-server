@@ -276,7 +276,7 @@ describe('DY-4: a locked encrypted memory says how to get its key back', () => {
   it('the SESSION_EXPIRED error carries the re-unlock hint', () => {
     expect(() => decryptNodeFields({ content: 'x' }, { id: generateId(), isEncrypted: true } as never))
       .toThrow(sessionKeyReleasedHint());
-    expect(sessionKeyReleasedHint()).toMatch(/released after [\d.]+h unused .* hadron_unlock_memory/);
+    expect(sessionKeyReleasedHint()).toMatch(/released after [\d.]+h unused .* amalit_unlock_memory/);
   });
 });
 

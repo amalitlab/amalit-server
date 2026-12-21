@@ -171,7 +171,7 @@ sleep "${DIAG_SETTLE_S:-60}"
 # itself carries counts, probe latencies and epoch ms only (load.mjs asserts it secret-free); it is
 # captured so DIAG_OUT holds the full record — its stdout previously evaporated.
 credjs="const c=require('/fixtures/credentials.json');process.stdout.write(c.shared||Object.values(c).find(k=>k.startsWith('hdr_user_')))"
-# #5841: the shared key is a READER and the active workload writes (hadron_update_node), so it drives the fixture memory as
+# #5841: the shared key is a READER and the active workload writes (amalit_update_node), so it drives the fixture memory as
 # the stack's org-owner fixture user instead (a disposable stack's synthetic credential, never printed).
 if [ "$workload" = active ]; then credjs="const c=require('/fixtures/credentials.json');process.stdout.write(c['alpha-admin'])"; fi
 # #4453 BLIND review: capture the generator's exit instead of letting set -e abort on the assignment —

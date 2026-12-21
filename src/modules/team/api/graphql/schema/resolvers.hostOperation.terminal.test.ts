@@ -417,7 +417,7 @@ describe('the read path: Worker.terminal and the roster, behind maySeeWorkerInte
       checkedAt: report.checkedAt.toISOString(), lastTurnAt: report.lastTurnAt.toISOString(),
     });
     const visible = { status, reason, prompt: 'menu', checkedAt: report.checkedAt, lastTurnAt: report.lastTurnAt };
-    // #3082: hadron_get_worker / hadron_team_roster are disabled over MCP; the roster line renderer they shared stays pinned here.
+    // #3082: amalit_get_worker / amalit_team_roster are disabled over MCP; the roster line renderer they shared stays pinned here.
     const roster = await Q.teamRoster({}, { appRef: app.id }, ctx(manager.id));
     const text = renderRosterEntry(roster.workers.find((w: any) => w.workerId === kit.id), new Date());
     expect(text).toContain('Kit');
@@ -434,7 +434,7 @@ describe('the read path: Worker.terminal and the roster, behind maySeeWorkerInte
   });
 
   it('#2924 the roster line omits terminal before any report', async () => {
-    // #3082: the hadron_get_worker half of this test (no Worker.terminal resolution) went with the disabled tool.
+    // #3082: the amalit_get_worker half of this test (no Worker.terminal resolution) went with the disabled tool.
     const roster = await Q.teamRoster({}, { appRef: app.id }, ctx(manager.id));
     const text = renderRosterEntry(roster.workers.find((w: any) => w.workerId === kit.id), new Date());
     expect(text).toContain('Kit');

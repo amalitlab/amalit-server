@@ -3,8 +3,8 @@
  *
  * A NodeRevision is a hand-curated subset of Node columns captured at every
  * write site (spec cor:dmo:060:04) — upsertNode, searchReplaceInNodes,
- * moveNode, mergeNodes, restoreNodeRevision, hadron_update_node,
- * hadron_move_node, and mergeMemories. Before #620 each site assembled the
+ * moveNode, mergeNodes, restoreNodeRevision, amalit_update_node,
+ * amalit_move_node, and mergeMemories. Before #620 each site assembled the
  * row literal by hand, which is exactly how new Node columns kept getting
  * silently dropped from history (the spec-031 lesson). Every site now goes
  * through `buildNodeRevisionSnapshot`, so adding a versioned field is a

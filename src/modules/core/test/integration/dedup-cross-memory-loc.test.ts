@@ -152,10 +152,10 @@ describe('Cross-memory same-loc nodes survive deduplication', () => {
     expect(matches[0].name).toBe('canonical');
   });
 
-  it('MCP hadron_find_nodes (no memoryUrn, keyword default) returns all three', async () => {
+  it('MCP amalit_find_nodes (no memoryUrn, keyword default) returns all three', async () => {
     await seedThreeMemoriesEachWithStartHere();
     const srv = createTestableMcpServer(adminAuth());
-    const out = await srv.callToolText('hadron_find_nodes', {
+    const out = await srv.callToolText('amalit_find_nodes', {
       query: 'start-here',
     });
     // The "Found N node(s)" header reflects the un-collapsed count.

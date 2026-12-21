@@ -88,7 +88,7 @@ describe('real caller transports and rolled-back state',()=>{
   it('MCP exhaustion retains exact existing message and ordinary refusal envelope',async()=>{
     const source=await node('source');const target=await node('target',true);
     validation.mockRejectedValue(new ArchivePlanStaleError());
-    const result=await createTestableMcpServer(auth()).callTool('hadron_move_node',{urn:urn('source'),targetUrn:urn('target'),overwrite:true});
+    const result=await createTestableMcpServer(auth()).callTool('amalit_move_node',{urn:urn('source'),targetUrn:urn('target'),overwrite:true});
     expect(validation).toHaveBeenCalledTimes(3);
     expect(result).toHaveProperty('isError',true); // #1789: every refusal is a failed call
     expect(result.content).toEqual([{type:'text',text:'The node was moved concurrently; re-read it and retry.'}]);
@@ -167,7 +167,7 @@ describe('changes after discovery and before the first address set is granted',(
   it.each([2,3])('MCP move succeeds on attempt %s with one successful mirror',async n=>{
     const source=await node('source');const old=await node('target',true);
     for(let i=1;i<n;i++)validation.mockRejectedValueOnce(new ArchivePlanStaleError());
-    const result=await createTestableMcpServer(auth()).callTool('hadron_move_node',{urn:urn('source'),targetUrn:urn('target'),overwrite:true});
+    const result=await createTestableMcpServer(auth()).callTool('amalit_move_node',{urn:urn('source'),targetUrn:urn('target'),overwrite:true});
     expect(result).not.toHaveProperty('isError',true);expect(validation).toHaveBeenCalledTimes(n);
     expect((await db.node.findUniqueOrThrow({where:{id:source.id}})).loc).toBe('target');
     expect((await db.node.findUniqueOrThrow({where:{id:old.id}})).loc).toBe(`target__deleted-${old.id}`);
@@ -218,7 +218,7 @@ describe('MCP source/destination revocation does not become plan conflict',()=>{
       throw new ArchivePlanStaleError();
     });
     const caller={userId:user.id,roles:['READER'],clientId:`user:${user.id}`} as never;
-    const text=await createTestableMcpServer(caller).callToolText('hadron_move_node',{urn:urn('source'),targetUrn:`urn:node:${destination.urn}:target`,overwrite:true});
+    const text=await createTestableMcpServer(caller).callToolText('amalit_move_node',{urn:urn('source'),targetUrn:`urn:node:${destination.urn}:target`,overwrite:true});
     expect(text).toContain('Memory write access changed');expect(text).not.toContain('The node was moved concurrently');
     expect(validation).toHaveBeenCalledTimes(1);
     expect((await db.node.findUniqueOrThrow({where:{id:source.id}})).loc).toBe('source');
@@ -241,7 +241,7 @@ describe('MCP source/destination revocation does not become plan conflict',()=>{
     const observed=observeTransactionBackend(db);
     const spy=vi.spyOn(db,'$transaction').mockImplementation(observed.db.$transaction as never);
     const caller={userId:user.id,roles:['READER'],clientId:`user:${user.id}`} as never;
-    const pending=createTestableMcpServer(caller).callToolText('hadron_move_node',{urn:urn('source'),targetUrn:`urn:node:${destination.urn}:target`,overwrite:true});
+    const pending=createTestableMcpServer(caller).callToolText('amalit_move_node',{urn:urn('source'),targetUrn:`urn:node:${destination.urn}:target`,overwrite:true});
     try {
       const pid=await observed.backendFor(pending);
       await waitForAdvisoryWaiter(db,{pid,key:{form:'int-pair',first:destination.id,second:'target'}});
@@ -289,7 +289,7 @@ describe('MCP move re-reads the caller per attempt (platform-role demotion, soft
   it.each(['demoted','deleted'] as const)('between attempts: a %s caller stops retries and effects',async kind=>{
     const {source,destination}=await setup();
     validation.mockImplementationOnce(async()=>{await revoke[kind](db,user.id);throw new ArchivePlanStaleError();});
-    const text=await createTestableMcpServer(caller()).callToolText('hadron_move_node',{urn:urn('source'),targetUrn:`urn:node:${destination.urn}:target`,overwrite:true});
+    const text=await createTestableMcpServer(caller()).callToolText('amalit_move_node',{urn:urn('source'),targetUrn:`urn:node:${destination.urn}:target`,overwrite:true});
     expect(text).toContain('Memory write access changed');expect(text).not.toContain('The node was moved concurrently');
     expect(validation).toHaveBeenCalledTimes(1);
     expect((await db.node.findUniqueOrThrow({where:{id:source.id}})).loc).toBe('source');
@@ -305,7 +305,7 @@ describe('MCP move re-reads the caller per attempt (platform-role demotion, soft
     await held.promise;
     const observed=observeTransactionBackend(db);
     const spy=vi.spyOn(db,'$transaction').mockImplementation(observed.db.$transaction as never);
-    const pending=createTestableMcpServer(caller()).callToolText('hadron_move_node',{urn:urn('source'),targetUrn:`urn:node:${destination.urn}:target`,overwrite:true});
+    const pending=createTestableMcpServer(caller()).callToolText('amalit_move_node',{urn:urn('source'),targetUrn:`urn:node:${destination.urn}:target`,overwrite:true});
     try {
       const pid=await observed.backendFor(pending);
       await waitForAdvisoryWaiter(db,{pid,key:{form:'int-pair',first:destination.id,second:'target'}});

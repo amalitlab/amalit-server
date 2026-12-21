@@ -149,8 +149,8 @@ describe.each(CASES)('$name', ({ R, expectInverted }) => {
     await mkNode('xsrc1');
     const A = createTestableMcpServer(auth()); const B = createTestableMcpServer(auth());
     const res = await run('S1', R,
-      () => A.callToolText('hadron_create_node', { urn: urn(D), name: 'D', content: 'from create' }),
-      () => B.callToolText('hadron_move_node', { urn: urn('xsrc1'), targetUrn: urn(D) }), D);
+      () => A.callToolText('amalit_create_node', { urn: urn(D), name: 'D', content: 'from create' }),
+      () => B.callToolText('amalit_move_node', { urn: urn('xsrc1'), targetUrn: urn(D) }), D);
     expect(res.hD < res.hR).toBe(expectInverted);
     expect(res.dl, "real callers must not deadlock").toBe(0);
     expect(res.ra.status).toBe("fulfilled");
@@ -161,13 +161,13 @@ describe.each(CASES)('$name', ({ R, expectInverted }) => {
     expect(await db.node.findUniqueOrThrow({ where: { loc_memoryId: { loc: 'xsrc1', memoryId: memory.id } } })).toMatchObject({ deletedAt: null });
   }, 60_000);
 
-  it('S2: MCP hadron_move_node onto tombstone R (archiveTombstone, live descendant D) vs GraphQL moveNode D->q', async () => {
+  it('S2: MCP amalit_move_node onto tombstone R (archiveTombstone, live descendant D) vs GraphQL moveNode D->q', async () => {
     await mkNode(R, { deletedAt: new Date(), deletedBy: admin.id });
     const d = await mkNode(D);
     await mkNode('xsrc2');
     const A = createTestableMcpServer(auth());
     const res = await run('S2', R,
-      () => A.callToolText('hadron_move_node', { urn: urn('xsrc2'), targetUrn: urn(R), overwrite: true }),
+      () => A.callToolText('amalit_move_node', { urn: urn('xsrc2'), targetUrn: urn(R), overwrite: true }),
       () => resolvers.Mutation.moveNode(null, { sourceRef: d.id, targetUrn: urn('qdest') }, ctx()), D);
     expect(res.hD < res.hR).toBe(expectInverted);
     expect(res.dl, "real callers must not deadlock").toBe(0);

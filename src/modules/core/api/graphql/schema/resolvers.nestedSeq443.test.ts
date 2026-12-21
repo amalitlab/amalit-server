@@ -21,7 +21,7 @@ afterEach(() => vi.restoreAllMocks());
 async function create(surface: string, loc: string) {
  if(surface==='graphql') return resolvers.Mutation.createNode(null,{input:{memoryRef: memoryId,loc,name:loc}},ctx());
  const srv=createTestableMcpServer({userId:adminId,roles:['ADMIN'],clientId:`user:${adminId}`} as AuthContext);
- return srv.callToolText('hadron_create_node',{urn:`hrn:node:seq443:seq443:${loc}`,name:loc});
+ return srv.callToolText('amalit_create_node',{urn:`hrn:node:seq443:seq443:${loc}`,name:loc});
 }
 for(const surface of ['graphql','mcp']) {
  it(`${surface}: reads the next seq AFTER its observed parent-lock wait #443`,async()=>{

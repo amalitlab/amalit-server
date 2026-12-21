@@ -88,12 +88,12 @@ async function memberOf(appId: string) {
 const nodeUrn = (target: string) => `hrn:node:${mem[target]!.urn.replace(/^hrn:mem:/, '')}:payroll`;
 
 async function mcpReads(appId: string, target: string, userId?: string) {
-  const text = await mcpFor(appId, userId).callToolText('hadron_get_node', { urn: nodeUrn(target) });
+  const text = await mcpFor(appId, userId).callToolText('amalit_get_node', { urn: nodeUrn(target) });
   return text.includes(mem[target]!.content);
 }
 
 async function mcpWrites(appId: string, target: string, userId?: string) {
-  const text = await mcpFor(appId, userId).callToolText('hadron_update_node', { urn: nodeUrn(target), content: 'mcp-tampered' });
+  const text = await mcpFor(appId, userId).callToolText('amalit_update_node', { urn: nodeUrn(target), content: 'mcp-tampered' });
   const after = await db.node.findUniqueOrThrow({ where: { id: mem[target]!.nodeId } });
   const wrote = after.content === 'mcp-tampered';
   if (wrote) await db.node.update({ where: { id: after.id }, data: { content: mem[target]!.content } });
@@ -402,7 +402,7 @@ describe('#1349 Slice 1 — the folds that read links directly use the same cap'
     expect(await db.node.count({ where: { memoryId: shared.id } })).toBe(0);
   });
 
-  it('listings follow the cap: GraphQL memories and MCP hadron_list_memories (Colin)', async () => {
+  it('listings follow the cap: GraphQL memories and MCP amalit_list_memories (Colin)', async () => {
     for (const [target, want] of [['foreignOrg', false], ['foreignPublic', true], ['homeOrg', false]] as const) {
       const { appId, appKey } = await legacyLink(target, 'read-write');
       const response = await gql(appKey, 'query { memories { items { id } } }', {});
@@ -410,9 +410,9 @@ describe('#1349 Slice 1 — the folds that read links directly use the same cap'
       // #1376: a bare key lists home ORGANIZATION knowledge no longer; an App member's listing follows the cap.
       const bareWant = target === 'homeOrg' ? false : want;
       expect(response.data?.memories.items.some((m: { id: string }) => m.id === mem[target]!.id)).toBe(bareWant);
-      expect((await mcpFor(appId).callToolText('hadron_list_memories', {})).includes(mem[target]!.urn)).toBe(bareWant);
+      expect((await mcpFor(appId).callToolText('amalit_list_memories', {})).includes(mem[target]!.urn)).toBe(bareWant);
       const userId = await memberOf(appId);
-      expect((await mcpFor(appId, userId).callToolText('hadron_list_memories', {})).includes(mem[target]!.urn)).toBe(want);
+      expect((await mcpFor(appId, userId).callToolText('amalit_list_memories', {})).includes(mem[target]!.urn)).toBe(want);
     }
   });
 

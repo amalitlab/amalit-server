@@ -205,7 +205,7 @@ export const amalitUpdateNode: RunToolDef = {
       if (fields.data === null || typeof fields.data !== 'object' || Array.isArray(fields.data)) {
         throw new Error(`hadron_update_node: "data" must be a plain object (got ${Array.isArray(fields.data) ? 'array' : typeof fields.data}).`);
       }
-      // Shallow merge, patch wins — hadron_update_node_data semantics.
+      // Shallow merge, patch wins — amalit_update_node_data semantics.
       const existing =
         node.data !== null && typeof node.data === 'object' && !Array.isArray(node.data)
           ? (node.data as Record<string, unknown>)

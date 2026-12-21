@@ -199,7 +199,7 @@ type Next = {
   nodeType?: string | null; role?: string | null; otherFields: readonly string[];
   /** Whether the write supplies text at all: an edit without any would spend the one-use grant on a no-op. */
   hasContent: boolean;
-  /** Whether the write arrived through a door that could carry the lift: `updateNode` or `hadron_update_node`, and no other (Riana F1). */
+  /** Whether the write arrived through a door that could carry the lift: `updateNode` or `amalit_update_node`, and no other (Riana F1). */
   door: boolean;
   /** Where the write says the node is: it must be where it already is (an edit in place never relocates, V46). */
   memoryId?: string; loc?: string;

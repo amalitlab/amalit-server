@@ -262,7 +262,7 @@ describe('controls', () => {
     }
   });
 
-  it('resumeSession refreshes through the resolver and keeps the stored tool (the former MCP hadron_resume_session pin, #3082)', async () => {
+  it('resumeSession refreshes through the resolver and keeps the stored tool (the former MCP amalit_resume_session pin, #3082)', async () => {
     const s = await start(holder, ada);
     await M.createResumeClaim({}, { sessionId: s.id }, ctx(holder));
     const r = await resume(ctx(holder), { llmModel: 'claude-opus-5-5' });

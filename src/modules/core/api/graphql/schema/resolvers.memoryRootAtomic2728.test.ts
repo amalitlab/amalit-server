@@ -41,10 +41,10 @@ it('createMemory with class group keeps its owner row and rolls it back with the
   expect(await db.memoryMember.count()).toBe(0);
 });
 
-it('the MCP hadron_create_memory door inherits the rollback', async () => {
+it('the MCP amalit_create_memory door inherits the rollback', async () => {
   inject();
   const auth = { userId: admin.id, roles: ['READER'] as any[], clientId: `user:${admin.id}` };
-  const text = await createTestableMcpServer(auth).callToolText('hadron_create_memory', { name: 'Mcp2728', org: org.id });
+  const text = await createTestableMcpServer(auth).callToolText('amalit_create_memory', { name: 'Mcp2728', org: org.id });
   expect(text).toMatch(/internal_server_error/i); // the boundary redacts the message
   expect(await counts()).toEqual({ memories: 0, nodes: 0 });
 });

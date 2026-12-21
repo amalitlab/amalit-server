@@ -5,12 +5,12 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
  * The defect: the reaper measures last activity as the greatest of `startedAt`,
  * `updatedAt`, and the newest attributed UsageEvent. On the desktop track a
  * user-credential caller has no transport binding — the worker session is
- * created by `hadron_start_session` mid-conversation, long after the HTTP
+ * created by `amalit_start_session` mid-conversation, long after the HTTP
  * connection exists, so it can never reach an `X-Hadron-Session` header. With
  * `auth.sessionId` null, usage events are unattributed and nothing bumped
  * `updatedAt`.
  *
- * So the only heartbeat was an ACCIDENT: `hadron_record_work(kind:'pr')`
+ * So the only heartbeat was an ACCIDENT: `amalit_record_work(kind:'pr')`
  * denormalizing `Session.prNumber`. A worker who opened PRs lived; a worker who
  * did not — a coordinator, who reads chat and dispatches — was reaped ~24h after
  * bind regardless of how hard they worked, losing the #1029 handoff each time.

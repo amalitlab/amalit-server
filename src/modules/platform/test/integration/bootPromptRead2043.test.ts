@@ -82,13 +82,13 @@ describe('a direct read of a boot-prompt node (cor:dmo:150:08)', () => {
     expect(out.node.outgoingEdges[0].target.content).toBe(PLATFORM);
   });
 
-  it('MCP hadron_get_node and hadron_get_nodes: same behaviour, raw keeps the tag', async () => {
+  it('MCP amalit_get_node and amalit_get_nodes: same behaviour, raw keeps the tag', async () => {
     await mk('src', `${PLATFORM} [{{> inc}}]`, { role: 'boot-prompt', data: { greeting: 'OWN' } });
     await mk('plain', 'Hi {{greeting}}', { data: { greeting: 'OWN' } });
-    const one = await mcp().callToolText('hadron_get_node', { urn: urn('src') });
+    const one = await mcp().callToolText('amalit_get_node', { urn: urn('src') });
     expect(one).toContain(`${PLATFORM} [INCLUDED {{greeting}}]`);
-    expect(await mcp().callToolText('hadron_get_node', { urn: urn('src'), raw: true })).toContain(`${PLATFORM} [{{> inc}}]`);
-    const batch = await mcp().callToolText('hadron_get_nodes', { refs: [urn('src'), urn('plain')] });
+    expect(await mcp().callToolText('amalit_get_node', { urn: urn('src'), raw: true })).toContain(`${PLATFORM} [{{> inc}}]`);
+    const batch = await mcp().callToolText('amalit_get_nodes', { refs: [urn('src'), urn('plain')] });
     expect(batch).toContain(`${PLATFORM} [INCLUDED {{greeting}}]`);
     expect(batch).toContain('Hi OWN');
   });

@@ -2,7 +2,7 @@
  * #3306 / ruling 0104 (cor:acl:010:01, cor:dmo:050:09): a principal with no user (an App key,
  * session-bound or not, or an AppRun with no on-behalf user) reads PUBLIC knowledge with `app_id` null read-only, with
  * no item. Everything else keeps today's rules. Discovery choice: point reads and node searches admit it; memory
- * listing (`hadron_list_memories`, the access map) never enumerates it.
+ * listing (`amalit_list_memories`, the access map) never enumerates it.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
@@ -126,32 +126,32 @@ describe('#3306 PUBLIC knowledge for a principal with no user', () => {
       expect(out.hits.map((h: { node: { memoryId: string } }) => h.node.memoryId)).toEqual([f.pub.id]);
       expect(await filterReadableMemoryIds(db, f.confined as never, [f.pub.id, f.orgVisible.id])).toEqual(new Set([f.pub.id]));
     });
-    it.each(['hadron_get_node', 'hadron_find_nodes', 'hadron_list_nodes'] as const)('RED 0114B: MCP %s accepts a named PUBLIC target inside a session', async tool => {
+    it.each(['amalit_get_node', 'amalit_find_nodes', 'amalit_list_nodes'] as const)('RED 0114B: MCP %s accepts a named PUBLIC target inside a session', async tool => {
       const mcp = createTestableMcpServer(f.confined as never);
-      const args = tool === 'hadron_get_node' ? { urn: urn(f.pub) }
-        : { memoryUrn: `hrn:mem:${f.pub.urn}`, ...(tool === 'hadron_find_nodes' ? { query: 'needle3306', mode: 'keyword' } : { depth: 2 }) };
-      expect(await mcp.callToolText(tool, args)).toContain(tool === 'hadron_get_node' ? 'secret pub' : 'needle3306 pub');
+      const args = tool === 'amalit_get_node' ? { urn: urn(f.pub) }
+        : { memoryUrn: `hrn:mem:${f.pub.urn}`, ...(tool === 'amalit_find_nodes' ? { query: 'needle3306', mode: 'keyword' } : { depth: 2 }) };
+      expect(await mcp.callToolText(tool, args)).toContain(tool === 'amalit_get_node' ? 'secret pub' : 'needle3306 pub');
     }, 20_000);
-    it.each(['hadron_find_nodes', 'hadron_list_nodes'] as const)('0114B: %s parent selectors use the same named PUBLIC gate', async tool => {
+    it.each(['amalit_find_nodes', 'amalit_list_nodes'] as const)('0114B: %s parent selectors use the same named PUBLIC gate', async tool => {
       const mcp = createTestableMcpServer(f.confined as never);
-      const text = await mcp.callToolText(tool, { parentRel: urn(f.pub, 'docs'), depth: 2, ...(tool === 'hadron_find_nodes' ? { query: 'needle3306', mode: 'keyword' } : {}) });
+      const text = await mcp.callToolText(tool, { parentRel: urn(f.pub, 'docs'), depth: 2, ...(tool === 'amalit_find_nodes' ? { query: 'needle3306', mode: 'keyword' } : {}) });
       expect(text).toContain('needle3306 pub');
     }, 20_000);
     it('0114B: MCP named-memory sets admit PUBLIC targets without relaxing mixed-set refusals', async () => {
       const mcp = createTestableMcpServer(f.confined as never);
       const args = { query: 'needle3306', mode: 'keyword', memoryUrns: [`hrn:mem:${f.pub.urn}`] };
-      expect(await mcp.callToolText('hadron_find_nodes', args)).toContain('needle3306 pub');
-      const refused = await mcp.callToolText('hadron_find_nodes', { ...args, memoryUrns: [...args.memoryUrns, `hrn:mem:${f.orgVisible.urn}`] });
+      expect(await mcp.callToolText('amalit_find_nodes', args)).toContain('needle3306 pub');
+      const refused = await mcp.callToolText('amalit_find_nodes', { ...args, memoryUrns: [...args.memoryUrns, `hrn:mem:${f.orgVisible.urn}`] });
       expect(refused).toContain('Memory not found');
       expect(refused).not.toContain('needle3306 pub');
     }, 20_000);
     it('0114B never permits an MCP write, even with a read-write item', async () => {
       const mcp = createTestableMcpServer(f.confined as never);
-      const before = await mcp.callToolText('hadron_update_node', { urn: urn(f.pub), content: 'changed' });
+      const before = await mcp.callToolText('amalit_update_node', { urn: urn(f.pub), content: 'changed' });
       const agent = await db.agent.create({ data: { id: generateId(), organizationId: f.orgA.id, urn: `${f.orgA.urn}:session-item`, name: 'Session item' } });
       await db.appAgent.create({ data: { appId: f.app.id, agentId: agent.id } });
       await db.agentMemoryItem.create({ data: { agentId: agent.id, memoryId: f.pub.id, role: 'read-write' } });
-      expect(await mcp.callToolText('hadron_update_node', { urn: urn(f.pub), content: 'changed' })).toBe(before);
+      expect(await mcp.callToolText('amalit_update_node', { urn: urn(f.pub), content: 'changed' })).toBe(before);
       expect(await db.node.findFirst({ where: { memoryId: f.pub.id, loc: LOC } })).toMatchObject({ content: 'secret pub' });
     }, 20_000);
     it('RED: a PUBLIC node does not lend the session-less App reach to its cross-memory asset', async () => {
@@ -179,8 +179,8 @@ describe('#3306 PUBLIC knowledge for a principal with no user', () => {
       expect(await canReadMemory(db, f.confined as never, f[name].id)).toBe(false);
       expect(await Q.node({}, { ref: urn(f[name]) }, f.confined)).toBeNull();
       const mcp = createTestableMcpServer(f.confined as never);
-      const hidden = await mcp.callToolText('hadron_get_node', { urn: urn(f[name]) });
-      const missing = await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${f.orgB.urn}:nosuchmemory:${LOC}` });
+      const hidden = await mcp.callToolText('amalit_get_node', { urn: urn(f[name]) });
+      const missing = await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${f.orgB.urn}:nosuchmemory:${LOC}` });
       expect(hidden.replaceAll(f[name].urn, 'X')).toBe(missing.replaceAll(`${f.orgB.urn}:nosuchmemory`, 'X'));
       expect(await canWriteToMemory(db, f.confined as never, f[name].id)).toBe(false);
     }, 20_000);
@@ -189,11 +189,11 @@ describe('#3306 PUBLIC knowledge for a principal with no user', () => {
 
   describe('session selectors retain the canonical negative matrix', () => {
     it.each([
-      ['hadron_find_nodes', 'memoryUrn'],
-      ['hadron_find_nodes', 'memoryUrns'],
-      ['hadron_find_nodes', 'parentRel'],
-      ['hadron_list_nodes', 'memoryUrn'],
-      ['hadron_list_nodes', 'parentRel'],
+      ['amalit_find_nodes', 'memoryUrn'],
+      ['amalit_find_nodes', 'memoryUrns'],
+      ['amalit_find_nodes', 'parentRel'],
+      ['amalit_list_nodes', 'memoryUrn'],
+      ['amalit_list_nodes', 'parentRel'],
     ] as const)('%s via %s conceals every non-PUBLIC exception exactly like a missing memory', async (tool, selector) => {
       const owner = await db.user.create({ data: { id: generateId(), email: `selector-${generateId().toLowerCase()}@example.test` } as never });
       const ownerMemory = await db.memory.create({ data: { name: 'owner', urn: `${f.orgA.urn}:owner`, class: 'private', userId: owner.id, ownerUserId: owner.id } });
@@ -201,7 +201,7 @@ describe('#3306 PUBLIC knowledge for a principal with no user', () => {
       for (const m of [ownerMemory, team]) await db.node.create({ data: { memoryId: m.id, loc: LOC, name: 'needle3306 denied', content: 'hidden', nodeType: 'info' } });
       const mcp = createTestableMcpServer(f.confined as never);
       const args = (memoryUrn: string) => ({
-        ...(tool === 'hadron_find_nodes' ? { query: 'needle3306', mode: 'keyword' } : { depth: 2 }),
+        ...(tool === 'amalit_find_nodes' ? { query: 'needle3306', mode: 'keyword' } : { depth: 2 }),
         ...(selector === 'parentRel' ? { parentRel: `hrn:node:${memoryUrn}:docs` } : selector === 'memoryUrns' ? { memoryUrns: [`hrn:mem:${memoryUrn}`] } : { memoryUrn: `hrn:mem:${memoryUrn}` }),
       });
       const missingUrn = `${f.orgB.urn}:missing-selector`;
@@ -230,12 +230,12 @@ describe('#3306 PUBLIC knowledge for a principal with no user', () => {
       const mcp = createTestableMcpServer(f.confined as never);
       const gql = await Q.findNodes({}, { query: 'needle3306', mode: 'keyword', limit: 50 }, { ...f.confined });
       expect(gql.hits).toEqual([]);
-      const search = await mcp.callToolText('hadron_find_nodes', { query: 'needle3306', mode: 'keyword' });
+      const search = await mcp.callToolText('amalit_find_nodes', { query: 'needle3306', mode: 'keyword' });
       expect(search).not.toContain('needle3306 pub');
-      const listing = await mcp.callToolText('hadron_list_memories', {});
+      const listing = await mcp.callToolText('amalit_list_memories', {});
       expect(listing).not.toContain(f.pub.urn);
       expect((await getMemoryAccess(db, f.confined as never)).has(f.pub.id)).toBe(false);
-      expect(await mcp.callToolText('hadron_find_nodes', { query: 'needle3306', mode: 'keyword', memoryUrn: `hrn:mem:${f.pub.urn}` })).toContain('needle3306 pub');
+      expect(await mcp.callToolText('amalit_find_nodes', { query: 'needle3306', mode: 'keyword', memoryUrn: `hrn:mem:${f.pub.urn}` })).toContain('needle3306 pub');
     }, 20_000);
     it('a user-backed run keeps its identity at a cross-memory private asset gate', async () => {
       const owner = await db.user.create({ data: { id: generateId(), email: `asset-${generateId().toLowerCase()}@example.test` } as never });

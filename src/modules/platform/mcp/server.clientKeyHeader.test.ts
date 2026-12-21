@@ -170,7 +170,7 @@ describe('#1012 — X-Hadron-Client-Id over the real boundary', () => {
     const set = await mcpFetch({
       sessionId: first,
       clientId,
-      body: callBody('hadron_set_active_app', { app: appA.urn }),
+      body: callBody('amalit_set_active_app', { app: appA.urn }),
     });
     expect(await set.text()).toContain('Active App set to');
 
@@ -180,7 +180,7 @@ describe('#1012 — X-Hadron-Client-Id over the real boundary', () => {
     const read = await mcpFetch({
       sessionId: second,
       clientId,
-      body: callBody('hadron_list_memories'),
+      body: callBody('amalit_list_memories'),
     });
     const text = await read.text();
     expect(text).toContain(`active App`);
@@ -190,11 +190,11 @@ describe('#1012 — X-Hadron-Client-Id over the real boundary', () => {
 
   it('#4534: X-Amalit-Client-Id names the same instance, and decides when both names are sent', async () => {
     const first = await connect('instance-4534');
-    await (await mcpFetch({ sessionId: first, clientId: 'instance-4534', body: callBody('hadron_set_active_app', { app: appA.urn }) })).text();
+    await (await mcpFetch({ sessionId: first, clientId: 'instance-4534', body: callBody('amalit_set_active_app', { app: appA.urn }) })).text();
     const memoriesAs = async (send: { clientId?: string; headers?: Record<string, string> }) => {
       const opened = await mcpFetch({ body: initializeBody, ...send });
       await opened.text();
-      return (await mcpFetch({ sessionId: opened.headers.get('mcp-session-id')!, body: callBody('hadron_list_memories'), ...send })).text();
+      return (await mcpFetch({ sessionId: opened.headers.get('mcp-session-id')!, body: callBody('amalit_list_memories'), ...send })).text();
     };
     expect(await memoriesAs({ headers: { 'x-amalit-client-id': 'instance-4534' } })).toContain(appA.urn);
     expect(await memoriesAs({ clientId: 'another-4534', headers: { 'x-amalit-client-id': 'instance-4534' } })).toContain(appA.urn);
@@ -207,14 +207,14 @@ describe('#1012 — X-Hadron-Client-Id over the real boundary', () => {
     await callAndRead({
       sessionId: first,
       clientId,
-      body: callBody('hadron_set_active_app', { app: appA.urn }),
+      body: callBody('amalit_set_active_app', { app: appA.urn }),
     });
 
     // Same user, no client id — the pre-#1012 behaviour, unchanged.
     const anon = await connect();
     const read = await mcpFetch({
       sessionId: anon,
-      body: callBody('hadron_list_memories'),
+      body: callBody('amalit_list_memories'),
     });
     expect(await read.text()).toContain('no active App');
   });
@@ -226,14 +226,14 @@ describe('#1012 — X-Hadron-Client-Id over the real boundary', () => {
     await callAndRead({
       sessionId: first,
       clientId: 'desktop-instance-1',
-      body: callBody('hadron_set_active_app', { app: appA.urn }),
+      body: callBody('amalit_set_active_app', { app: appA.urn }),
     });
 
     const other = await connect('cursor-instance-1');
     const read = await mcpFetch({
       sessionId: other,
       clientId: 'cursor-instance-1',
-      body: callBody('hadron_list_memories'),
+      body: callBody('amalit_list_memories'),
     });
     expect(await read.text()).toContain('no active App');
   });
@@ -249,7 +249,7 @@ describe('#1012 — X-Hadron-Client-Id over the real boundary', () => {
     await callAndRead({
       sessionId: first,
       clientId,
-      body: callBody('hadron_set_active_app', { app: appA.urn }),
+      body: callBody('amalit_set_active_app', { app: appA.urn }),
     });
 
     await db.appMember.delete({ where: { appId_userId: { appId: appA.id, userId: user.id } } });
@@ -264,10 +264,10 @@ describe('#1012 — X-Hadron-Client-Id over the real boundary', () => {
     const info = await mcpFetch({
       sessionId: second,
       clientId,
-      body: callBody('hadron_list_memories'),
+      body: callBody('amalit_list_memories'),
     });
     const text = await info.text();
-    // #3082: the roster tools are disabled; hadron_list_memories names the active App in its Scope line, which is
+    // #3082: the roster tools are disabled; amalit_list_memories names the active App in its Scope line, which is
     // the same observable (which App actually resolved).
     expect(text).toContain(`active App`);
     expect(text).toContain(appA.urn);
@@ -279,7 +279,7 @@ describe('#1012 — X-Hadron-Client-Id over the real boundary', () => {
     const info = await mcpFetch({
       sessionId: sid,
       clientId: 'desktop-instance-1',
-      body: callBody('hadron_server_info'),
+      body: callBody('amalit_server_info'),
     });
     expect(await info.text()).toContain('client-session-state');
   });

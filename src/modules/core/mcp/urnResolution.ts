@@ -116,7 +116,7 @@ export async function edgeUrn(loc: string, memoryId: string): Promise<string> {
   return safeEdgeUrnV2(memUrn, loc);
 }
 
-// The `hadron_find_nodes` tool delegates retrieval to resolvers.Query.findNodes
+// The `amalit_find_nodes` tool delegates retrieval to resolvers.Query.findNodes
 // (PR2 #403), so the keyword/expand search helpers are no longer imported here;
 // they live in src/lib/search.ts, consumed by the findNodes resolver.
 
@@ -197,7 +197,7 @@ export async function resolveLocFromUrn(
   //   - If Memory.urn is canonical (`acme.com::dev`), the input
   //     starts with `acme.com::dev:` (one trailing colon, not two),
   //     so the strip leaves a leading `:` in the returned loc.
-  // Either way, callers (hadron_list_nodes / hadron_find_nodes) end up with a
+  // Either way, callers (amalit_list_nodes / amalit_find_nodes) end up with a
   // bogus prefix that breaks depth math and `startsWith(prefix + ':')`
   // scoping. splitNodeUrn handles both grammars uniformly.
   const parsed = parseUrnInput(rawInput);
@@ -268,7 +268,7 @@ export async function resolveLocFromUrn(
  * sync) funnels through here, so its absence made a re-minted memory
  * unreachable by any stored reference to its old URN — which is exactly what a
  * user hits after #723 flattens their team memory (found running the prod
- * backfill: `hadron_find_nodes memoryUrn:'<old compound urn>'` answered "Memory
+ * backfill: `amalit_find_nodes memoryUrn:'<old compound urn>'` answered "Memory
  * not found" the moment the row was re-minted).
  *
  * Ambiguity (two live rows claiming the same `legacyUrn`) throws
@@ -287,7 +287,7 @@ export async function resolveMemoryByUrn(
   // vice versa. Previously this normalized to legacy only and used an
   // equality lookup — that broke for the canonical-stored case, which
   // the resolveNodeRef tests in this PR already exercise (and the
-  // hadron_create_edge source path inherits the same hazard via splitNodeUrn).
+  // amalit_create_edge source path inherits the same hazard via splitNodeUrn).
   const legacyForm = normalizeUrnForLookup(parsed.value);
   const canonicalForm = legacyForm.includes(':')
     ? legacyForm.split(':').join('::')
@@ -421,7 +421,7 @@ export async function isMemoryHiddenFrom(
   // Both callers hand in a memory the request named (a URN, or a node looked up
   // by a caller-supplied key), so this is an explicit reference (#1503).
   // #6778 (cor:dmo:010:04): a write through a soft-deleted memory is refused "as if the memory did not exist", so for a
-  // write it is hidden from every caller, the owner and a platform admin included. A node-id door (`hadron_create_edge`)
+  // write it is hidden from every caller, the owner and a platform admin included. A node-id door (`amalit_create_edge`)
   // then answers the node of such a memory as the missing node it would answer for an id that does not exist, never as a
   // write refusal that confirms the memory and says why. A read keeps its own gate.
   if (need === 'write') {

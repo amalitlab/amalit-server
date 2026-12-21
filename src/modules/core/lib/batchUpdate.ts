@@ -1,5 +1,5 @@
 /**
- * The request screen of the batch classification update (`updateNodes` / `hadron_update_nodes`, hadron-server#332,
+ * The request screen of the batch classification update (`updateNodes` / `amalit_update_nodes`, hadron-server#332,
  * Holger's QJD answer B).
  *
  * ONE shared patch (`nodeType`, `tags`, `objectType`, `seq`) is applied to an explicit list of nodes. Everything judged

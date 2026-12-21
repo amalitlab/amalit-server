@@ -66,13 +66,13 @@ describe('#1619 — recursive delete transaction timeout', () => {
   it.each([
     ['hard recursive', { hard: true, recursive: true }],
     ['soft recursive', { recursive: true }],
-  ])('MCP hadron_delete_node %s runs under >= 120s', async (_n, args) => {
+  ])('MCP amalit_delete_node %s runs under >= 120s', async (_n, args) => {
     await seedSubtree();
     const spy = vi.spyOn(db, '$transaction');
     try {
       const text = await createTestableMcpServer({
         userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}`,
-      } as AuthContext).callToolText('hadron_delete_node', { urn: 'hrn:node:tx-org:m:big', ...args });
+      } as AuthContext).callToolText('amalit_delete_node', { urn: 'hrn:node:tx-org:m:big', ...args });
       expect(text).not.toMatch(/refused|not found|error/i);
       const t = timeouts(spy);
       expect(t.length).toBeGreaterThan(0);

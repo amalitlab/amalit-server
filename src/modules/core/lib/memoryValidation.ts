@@ -1,5 +1,5 @@
 /**
- * The memory health audit (#819), extracted from `hadron_validate` so the MCP
+ * The memory health audit (#819), extracted from `amalit_validate` so the MCP
  * tool and the GraphQL `validateMemory` query run the SAME checks.
  *
  * Every check here is over server-owned state a client cannot compute:
@@ -69,7 +69,7 @@ export type NodeSchemaVerdict =
 
 /**
  * The ONE per-node schema decision (#5736, cor:api:280:01 "one verdict"): `validateMemoryNodes` records a `SCHEMA` finding
- * from it and `checkNodeSchema` / `hadron_check_node_schema` answer from it, so the memory report and the per-node read
+ * from it and `checkNodeSchema` / `amalit_check_node_schema` answer from it, so the memory report and the per-node read
  * cannot disagree. A check that did not run is named, not folded into conformance: no memory schema, or a node with no
  * object type (blank counts as none, #725 `normalizeObjectType`). Only a schema violation is caught; any other fault
  * propagates.

@@ -131,19 +131,19 @@ describe('the writer can only add an include it can read (cor:dmo:150:04)', () =
   });
 
   it('the MCP writers refuse the same way', async () => {
-    const created = await mcp().callToolText('hadron_create_node', { urn: urn('m'), name: 'm', content: secret() });
+    const created = await mcp().callToolText('amalit_create_node', { urn: urn('m'), name: 'm', content: secret() });
     expect(created).toContain('[include_target_unavailable]');
     expect(await db.node.count({ where: { memoryId, loc: 'm' } })).toBe(0);
-    await mcp().callToolText('hadron_create_node', { urn: urn('m2'), name: 'm2', content: 'plain' });
-    const updated = await mcp().callToolText('hadron_update_node', { urn: urn('m2'), content: `plain ${secret()}` });
+    await mcp().callToolText('amalit_create_node', { urn: urn('m2'), name: 'm2', content: 'plain' });
+    const updated = await mcp().callToolText('amalit_update_node', { urn: urn('m2'), content: `plain ${secret()}` });
     expect(updated).toContain('[include_target_unavailable]');
     expect(await contentOf('m2')).toBe('plain');
   });
 
   it('an MCP section re-save that adds an unreadable tag refuses, storing nothing (Ruth, #2226 P3)', async () => {
-    await mcp().callToolText('hadron_create_parent_node', { urn: urn('sec'), description: 'plain section' });
+    await mcp().callToolText('amalit_create_parent_node', { urn: urn('sec'), description: 'plain section' });
     const before = await db.node.findFirstOrThrow({ where: { memoryId, loc: 'sec' } });
-    const resaved = await mcp().callToolText('hadron_create_parent_node', { urn: urn('sec'), description: `plain section ${secret()}` });
+    const resaved = await mcp().callToolText('amalit_create_parent_node', { urn: urn('sec'), description: `plain section ${secret()}` });
     expect(resaved).toContain('[include_target_unavailable]');
     const after = await db.node.findFirstOrThrow({ where: { memoryId, loc: 'sec' } });
     expect(after.content).toBe('plain section');

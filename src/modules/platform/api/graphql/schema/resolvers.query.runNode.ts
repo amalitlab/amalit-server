@@ -20,7 +20,7 @@ import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/res
 export const runNodeQueries = {
     /**
      * #818 — render a run node WITHOUT executing it: the GraphQL twin of
-     * `hadron_run_action`, which despite the name executes nothing. It loads
+     * `amalit_run_action`, which despite the name executes nothing. It loads
      * the node, resolves its dependency edges, and renders with `args`.
      *
      * `runTask` covers the EXECUTE half; nothing exposed the render half, so

@@ -197,7 +197,7 @@ describe('updateChatRootData — a late write applies to fresh data', () => {
 
 describe('#1141 — an ENCRYPTED chat root round-trips instead of being written past', () => {
   // Ported from `mcp/server.goalStack.test.ts`, deleted with the
-  // `hadron_chatbot_*` tools (#1141). The property is NOT theirs: it belongs to
+  // `amalit_chatbot_*` tools (#1141). The property is NOT theirs: it belongs to
   // `updateChatRootData`, which stays, and which every kept chat write goes
   // through. The removed tools were only the surface it happened to be
   // exercised from — and this file's own fixture is unencrypted throughout, so

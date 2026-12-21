@@ -250,13 +250,13 @@ describe('#6228 node doors: a spec does not arrive in an Agent\'s memory', () =>
     expect(await into('imp2')).toBe('ADMITTED');
   });
 
-  it('MCP hadron_create_node, hadron_update_node and hadron_create_parent_node with the spec tag refuse', async () => {
-    expect(await mcp('hadron_create_node', { urn: nodeUrn(system, 'mc'), name: 'n', content: 'x', tags: ['spec'] })).toBe(CODE);
+  it('MCP amalit_create_node, amalit_update_node and amalit_create_parent_node with the spec tag refuse', async () => {
+    expect(await mcp('amalit_create_node', { urn: nodeUrn(system, 'mc'), name: 'n', content: 'x', tags: ['spec'] })).toBe(CODE);
     await seed(system, 'mu');
-    expect(await mcp('hadron_update_node', { urn: nodeUrn(system, 'mu'), tags: ['spec'] })).toBe(CODE);
-    expect(await mcp('hadron_create_parent_node', { urn: nodeUrn(system, 'mp'), name: 'Section', tags: ['spec'] })).toBe(CODE);
+    expect(await mcp('amalit_update_node', { urn: nodeUrn(system, 'mu'), tags: ['spec'] })).toBe(CODE);
+    expect(await mcp('amalit_create_parent_node', { urn: nodeUrn(system, 'mp'), name: 'Section', tags: ['spec'] })).toBe(CODE);
     await seed(system, 'mp2');
-    expect(await mcp('hadron_create_parent_node', { urn: nodeUrn(system, 'mp2'), name: 'Section', tags: ['spec'] })).toBe(CODE);
+    expect(await mcp('amalit_create_parent_node', { urn: nodeUrn(system, 'mp2'), name: 'Section', tags: ['spec'] })).toBe(CODE);
     expect([await stored(system, 'mc'), (await stored(system, 'mu'))?.tags, await stored(system, 'mp'), (await stored(system, 'mp2'))?.tags]).toEqual([null, [], null, []]);
   });
 
@@ -267,22 +267,22 @@ describe('#6228 node doors: a spec does not arrive in an Agent\'s memory', () =>
     await seed(knowledge, 'm', { tags: ['spec'] });
     const dead = await seed(system, 'dead', { tags: ['spec'], ...gone() });
     for (const [name, args] of [
-      ['hadron_create_node', { urn: nodeUrn(system, 'y'), name: 'n', content: 'x', tags: ['spec'] }],
-      ['hadron_update_node', { urn: nodeUrn(system, 'x'), tags: ['spec'] }],
-      ['hadron_create_parent_node', { urn: nodeUrn(system, 'z'), name: 'n', tags: ['spec'] }],
-      ['hadron_move_node', { urn: nodeUrn(knowledge, 'm'), targetUrn: nodeUrn(system, 'm') }],
-      ['hadron_restore_node', { nodeRef: dead.id }],
-      ['hadron_replace_text', { nodeUrns: [nodeUrn(system, 'rt')], fields: ['tags'], oldText: 'specx', newText: 'spec' }],
+      ['amalit_create_node', { urn: nodeUrn(system, 'y'), name: 'n', content: 'x', tags: ['spec'] }],
+      ['amalit_update_node', { urn: nodeUrn(system, 'x'), tags: ['spec'] }],
+      ['amalit_create_parent_node', { urn: nodeUrn(system, 'z'), name: 'n', tags: ['spec'] }],
+      ['amalit_move_node', { urn: nodeUrn(knowledge, 'm'), targetUrn: nodeUrn(system, 'm') }],
+      ['amalit_restore_node', { nodeRef: dead.id }],
+      ['amalit_replace_text', { nodeUrns: [nodeUrn(system, 'rt')], fields: ['tags'], oldText: 'specx', newText: 'spec' }],
     ] as Array<[string, Record<string, unknown>]>) {
       const r = await server.callTool(name, args).catch((e: Error) => ({ isError: 'THROWN', content: [{ text: e.message }] })) as { isError: unknown; content: Array<{ text: string }> };
       expect([name, r.isError, r.content.map((c) => c.text).join('\n')]).toEqual([name, true, `[spec_not_allowed_in_agent_memory] ${SPEC_NOT_ALLOWED_IN_AGENT_MEMORY_MESSAGE}`]);
     }
   });
 
-  it.each(KINDS)('GraphQL moveNode and MCP hadron_move_node refuse a %s spec, also under a plain parent', async (_k, data) => {
+  it.each(KINDS)('GraphQL moveNode and MCP amalit_move_node refuse a %s spec, also under a plain parent', async (_k, data) => {
     const a = await seed(knowledge, 'a', data);
     expect(await gql(M.moveNode(null, { sourceRef: a.id, targetUrn: nodeUrn(system, 'a') }, ctx()))).toBe(CODE);
-    expect(await mcp('hadron_move_node', { urn: nodeUrn(knowledge, 'a'), targetUrn: nodeUrn(system, 'a') })).toBe(CODE);
+    expect(await mcp('amalit_move_node', { urn: nodeUrn(knowledge, 'a'), targetUrn: nodeUrn(system, 'a') })).toBe(CODE);
     const p = await seed(knowledge, 'tree');
     await seed(knowledge, 'tree:leaf', data);
     expect(await gql(M.moveNode(null, { sourceRef: p.id, targetUrn: nodeUrn(system, 'tree') }, ctx()))).toBe(CODE);
@@ -314,7 +314,7 @@ describe('#6228 node doors: a spec does not arrive in an Agent\'s memory', () =>
     const n = await seed(knowledge, 'd', { tags: ['spec'], ...gone() });
     await M.createAgent(null, { orgRef: orgId, name: 'New', systemMemoryRef: knowledge.id }, ctx());
     expect(await gql(M.restoreNode(null, { nodeRef: n.id }, ctx()))).toBe(CODE);
-    expect(await mcp('hadron_restore_node', { nodeRef: n.id })).toBe(CODE);
+    expect(await mcp('amalit_restore_node', { nodeRef: n.id })).toBe(CODE);
     expect((await stored(knowledge, 'd'))?.deletedAt).toEqual(expect.any(Date));
   });
 
@@ -386,10 +386,10 @@ describe('#6228 doors that already cannot reach an Agent\'s memory keep their ow
   });
   it('a generic door naming the spec role keeps answering ROLE_GOVERNED', async () => {
     expect(await gql(M.createNode(null, { input: { memoryRef: system.id, loc: 'g', name: 'n', role: 'spec' } }, ctx()))).toBe('ROLE_GOVERNED');
-    expect(await mcp('hadron_create_node', { urn: nodeUrn(system, 'g'), name: 'n', content: 'x', role: 'spec' })).toBe('ROLE_GOVERNED');
+    expect(await mcp('amalit_create_node', { urn: nodeUrn(system, 'g'), name: 'n', content: 'x', role: 'spec' })).toBe('ROLE_GOVERNED');
     const n = await seed(system, 'g2');
     for (const role of ['spec', 'spec.law']) expect(await gql(M.updateNode(null, { input: { ref: n.id, role } }, ctx()))).toBe('ROLE_GOVERNED');
-    expect(await mcp('hadron_update_node', { urn: nodeUrn(system, 'g2'), role: 'spec' })).toBe('ROLE_GOVERNED');
+    expect(await mcp('amalit_update_node', { urn: nodeUrn(system, 'g2'), role: 'spec' })).toBe('ROLE_GOVERNED');
     expect((await stored(system, 'g2'))?.role).toBeNull();
   });
 });
@@ -421,8 +421,8 @@ describe('#6228 what stays as it was', () => {
     expect(await gql(M.moveNode(null, { sourceRef: held.id, targetUrn: nodeUrn(system, 'h2') }, ctx()))).toBe('ADMITTED');
     const t = await seed(system, 'tg', { tags: ['spec'] });
     expect(await gql(M.updateNode(null, { input: { ref: t.id, content: 'edited', tags: ['spec', 'more'] } }, ctx()))).toBe('ADMITTED');
-    expect(await mcp('hadron_update_node', { urn: nodeUrn(system, 'tg'), content: 'again' })).toBe('ADMITTED');
-    expect(await mcp('hadron_create_parent_node', { urn: nodeUrn(system, 'tg'), name: 'Section', tags: ['spec'] })).toBe('ADMITTED');
+    expect(await mcp('amalit_update_node', { urn: nodeUrn(system, 'tg'), content: 'again' })).toBe('ADMITTED');
+    expect(await mcp('amalit_create_parent_node', { urn: nodeUrn(system, 'tg'), name: 'Section', tags: ['spec'] })).toBe('ADMITTED');
     expect(await gql(M.updateNode(null, { input: { ref: t.id, tags: [] } }, ctx()))).toBe('ADMITTED');
     expect(await gql(M.moveNode(null, { sourceRef: held.id, targetUrn: nodeUrn(knowledge, 'h') }, ctx()))).toBe('ADMITTED');
   });

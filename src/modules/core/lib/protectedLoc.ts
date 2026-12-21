@@ -215,7 +215,7 @@ export function protectedCoversForOp(entry: ProtectedLoc, loc: string, op: strin
  * The remedy sentence — what a refused caller should use INSTEAD, when anything can.
  *
  * `live` matters, and getting it wrong is the defect #1226 was filed for.
- * `createTeamChatMessage` / `hadron_team_chat_post` resolve only LIVE Channels,
+ * `createTeamChatMessage` / `amalit_team_chat_post` resolve only LIVE Channels,
  * so offering them for a TOMBSTONED one names an operation the caller cannot
  * reach — the original complaint, which survived the op carve-out because a
  * dead Channel still refuses `create` (@copilot, PR #1257). A dead address has

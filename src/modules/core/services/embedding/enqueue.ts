@@ -3,7 +3,7 @@ import { embeddingEligibleSql } from './rawChat.js';
  * 033-rag-vector-retrieval — write-path embedding enqueue + prompt-drain.
  *
  * Called from every node write surface (GraphQL upsertNode, MCP
- * hadron_create_node/hadron_update_node, importer, restoreNodeRevision). When the memory is
+ * amalit_create_node/amalit_update_node, importer, restoreNodeRevision). When the memory is
  * vector-indexed the writer has already stamped a durable obligation in its
  * transaction. After commit, a free dispatcher slot may use the writer's plaintext.
  * Saturation retains no plaintext job: ordinary work recovers via the sweep;

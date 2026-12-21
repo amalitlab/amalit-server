@@ -250,7 +250,7 @@ describe('#3797 the durable session survives a shutdown-closed transport', () =>
     expect(beforeSession.endedAt).toBeNull();
 
     // A reconnecting client (the next listener, a fresh transport) re-attributes through X-Hadron-Session, never
-    // through hadron_resume_session (off on MCP, #3082).
+    // through amalit_resume_session (off on MCP, #3082).
     const next = createHttpServer(expressApp);
     await new Promise<void>((resolve) => next.listen(0, '127.0.0.1', resolve));
     try {
@@ -263,7 +263,7 @@ describe('#3797 the durable session survives a shutdown-closed transport', () =>
       const call = await fetch(nextUrl, {
         method: 'POST',
         headers: { ...headers, 'mcp-session-id': sid2, 'x-hadron-session': sessionId },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'hadron_whoami', arguments: {} } }),
+        body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'amalit_whoami', arguments: {} } }),
       });
       expect(call.status).toBe(200);
       expect(await call.text()).toContain(sessionId);

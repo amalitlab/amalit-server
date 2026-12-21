@@ -1,5 +1,5 @@
 /**
- * hadron-server#2854 (cor:api:040:02, cor:api:140:03): the links `hadron_get_nodes` counts against its cap are the links it
+ * hadron-server#2854 (cor:api:040:02, cor:api:140:03): the links `amalit_get_nodes` counts against its cap are the links it
  * SHOWS, for the two shapes a stored-edge fixture does not reach.
  *  - An inherited node (#1885): its edges come through the child it is read through. Links into a memory the caller cannot
  *    read are neither shown nor counted, so the cap refusal says nothing of them; readable ones are counted and refuse.
@@ -26,7 +26,7 @@ async function links(memoryId: string, from: string, to: string, count: number, 
     ({ id: generateId(), loc: `${from}:${tag}-${i}`, name: `${tag}-${i}`, memoryId, sourceId: from, targetId: to })) as never });
 }
 
-describe('hadron_get_nodes link cap, an inherited node (#2854)', () => {
+describe('amalit_get_nodes link cap, an inherited node (#2854)', () => {
   let reader: string;
   let engineerMem: string;
   let release: string;
@@ -34,7 +34,7 @@ describe('hadron_get_nodes link cap, an inherited node (#2854)', () => {
   let closedDoc: string;
   let childUrn: string;
   const call = (refs: string[]) => createTestableMcpServer({ userId: reader, roles: ['READER'], clientId: `user:${reader}` })
-    .callTool('hadron_get_nodes', { refs }) as Promise<ToolResult>;
+    .callTool('amalit_get_nodes', { refs }) as Promise<ToolResult>;
 
   beforeEach(async () => {
     await cleanDb(db);
@@ -82,7 +82,7 @@ describe('hadron_get_nodes link cap, an inherited node (#2854)', () => {
   }, 170_000);
 });
 
-describe('hadron_get_nodes link cap, a branch-only read (#5412, #2854)', () => {
+describe('amalit_get_nodes link cap, a branch-only read (#5412, #2854)', () => {
   it('serves no edges, so it is never refused for links; a whole-memory grant on the same shape is refused', async () => {
     await cleanDb(db);
     await upsertPlatformActions(db);
@@ -111,11 +111,11 @@ describe('hadron_get_nodes link cap, a branch-only read (#5412, #2854)', () => {
     await grant({ memory: branch.m.id, branch: 'docs' });
     await grant({ memory: whole.m.id });
     const mcp = () => createTestableMcpServer({ appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
-    const viaBranch = await mcp().callTool('hadron_get_nodes', { refs: [emitNodeUrnV2(branch.m.urn, 'docs')] }) as ToolResult;
+    const viaBranch = await mcp().callTool('amalit_get_nodes', { refs: [emitNodeUrnV2(branch.m.urn, 'docs')] }) as ToolResult;
     expect(viaBranch.isError).toBeFalsy();
     expect(text(viaBranch)).toContain('returned 1 node(s)');
     expect(tagCount(text(viaBranch), 'bl')).toBe(0);
-    const viaWhole = await mcp().callTool('hadron_get_nodes', { refs: [emitNodeUrnV2(whole.m.urn, 'docs')] }) as ToolResult;
+    const viaWhole = await mcp().callTool('amalit_get_nodes', { refs: [emitNodeUrnV2(whole.m.urn, 'docs')] }) as ToolResult;
     expect(viaWhole.isError).toBe(true);
   }, 170_000);
 });

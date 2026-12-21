@@ -68,22 +68,22 @@ describe('SigningRequest.ceremonyUrl', () => {
 describe('MCP hands over the link and still signs nothing', () => {
   const mcpAs = (userId: string) => createTestableMcpServer({ userId, roles: [], clientId: `user:${userId}` });
 
-  it('hadron_request_signature and hadron_get_signing_request print the link of an open request', async () => {
+  it('amalit_request_signature and amalit_get_signing_request print the link of an open request', async () => {
     const mcp = mcpAs(reader.id);
-    const created = await mcp.callToolText('hadron_request_signature', { nodeRef: `hrn:node:${memory.urn}:l:1` });
+    const created = await mcp.callToolText('amalit_request_signature', { nodeRef: `hrn:node:${memory.urn}:l:1` });
     const id = /Signing request (\S+)/.exec(created)![1];
     expect(created).toContain(`Ceremony link: https://hadron.example.test/signing/${id}`);
     expect(created).toMatch(/no agent can complete this request/);
-    expect(await mcp.callToolText('hadron_get_signing_request', { id })).toContain(`Ceremony link: https://hadron.example.test/signing/${id}`);
+    expect(await mcp.callToolText('amalit_get_signing_request', { id })).toContain(`Ceremony link: https://hadron.example.test/signing/${id}`);
   });
 
   it('prints no link once the request has ended: there is nothing to open', async () => {
     const mcp = mcpAs(reader.id);
-    const id = /Signing request (\S+)/.exec(await mcp.callToolText('hadron_request_signature', { nodeRef: `hrn:node:${memory.urn}:l:1` }))![1];
-    const withdrawn = await mcp.callToolText('hadron_withdraw_signing_request', { id });
+    const id = /Signing request (\S+)/.exec(await mcp.callToolText('amalit_request_signature', { nodeRef: `hrn:node:${memory.urn}:l:1` }))![1];
+    const withdrawn = await mcp.callToolText('amalit_withdraw_signing_request', { id });
     expect(withdrawn).toMatch(/State: withdrawn/);
     expect(withdrawn).not.toMatch(/Ceremony link/);
-    expect(await mcp.callToolText('hadron_get_signing_request', { id })).not.toMatch(/Ceremony link/);
+    expect(await mcp.callToolText('amalit_get_signing_request', { id })).not.toMatch(/Ceremony link/);
   });
 });
 
@@ -120,11 +120,11 @@ describe('no GraphQL or MCP call takes an assertion or a signature record (cor:d
   it('the MCP signing tools take no assertion either', () => {
     const srv = createTestableMcpServer({ userId: reader.id, roles: [], clientId: `user:${reader.id}` });
     const tools = srv.toolNames().filter((n) => /signature|signing/.test(n));
-    expect(tools.sort()).toEqual(['hadron_get_signing_request', 'hadron_request_signature', 'hadron_withdraw_signing_request']);
+    expect(tools.sort()).toEqual(['amalit_get_signing_request', 'amalit_request_signature', 'amalit_withdraw_signing_request']);
     // Probe by name: a parameter that could carry an assertion or a record must not exist on any of them.
     const forbidden = ['assertion', 'signature', 'authenticatorData', 'clientDataJson', 'clientDataJSON', 'credentialId', 'credential', 'response', 'record', 'webauthn', 'passkey'];
     for (const t of tools) for (const k of forbidden) expect(() => srv.toolParamSchema(t, k), `${t}.${k}`).toThrow(/no parameter/);
     // The probe can fail: a real parameter is found.
-    expect(() => srv.toolParamSchema('hadron_request_signature', 'nodeRef')).not.toThrow();
+    expect(() => srv.toolParamSchema('amalit_request_signature', 'nodeRef')).not.toThrow();
   });
 });

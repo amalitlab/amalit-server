@@ -288,7 +288,7 @@ describe('#1328 merges and bulk edits', () => {
 });
 
 describe('#1328 runner tools', () => {
-  it('hadron_update_node attests through ctx.principal and ignores the portal signal', async () => {
+  it('amalit_update_node attests through ctx.principal and ignores the portal signal', async () => {
     await create('a', { authoredWith: claim() });
     const org = await db.memory.findUniqueOrThrow({ where: { id: memoryId }, select: { organizationId: true } });
     const run = { principal: portal(), db, run: { id: 'run', organizationId: org.organizationId } } as never;

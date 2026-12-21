@@ -1,5 +1,5 @@
 /**
- * PR #1339 review — hadron_update_node takes the row lock BEFORE its
+ * PR #1339 review — amalit_update_node takes the row lock BEFORE its
  * authoritative read and reconciles unrevisioned drift as its own revision
  * (@codex P1). The abstract fingerprint deliberately still binds to the
  * content the CALLER read, so a concurrent content change leaves the
@@ -50,11 +50,11 @@ function writeJustBeforeNextTransaction(raw: () => Promise<unknown>) {
   }) as never);
 }
 
-describe('#1339 review — hadron_update_node reads under the row lock', () => {
+describe('#1339 review — amalit_update_node reads under the row lock', () => {
   it('a raw write in the read→transaction window is reconciled, never folded or hidden', async () => {
     const node = await seed('drift:window');
     writeJustBeforeNextTransaction(() => db.node.update({ where: { id: node.id }, data: { content: 'B' } }));
-    await createTestableMcpServer(auth()).callToolText('hadron_update_node', {
+    await createTestableMcpServer(auth()).callToolText('amalit_update_node', {
       urn: `hrn:node:${memory.urn}:${node.loc}`,
       name: 'renamed',
     });
@@ -70,10 +70,10 @@ describe('#1339 review — hadron_update_node reads under the row lock', () => {
   });
 });
 
-describe('#1339 review — hadron_create_parent_node re-save is a revisioned write', () => {
+describe('#1339 review — amalit_create_parent_node re-save is a revisioned write', () => {
   it('re-saving a live section snapshots its real predecessor; a later read mints nothing', async () => {
     const node = await seed('section:docs', { description: 'old description' });
-    await createTestableMcpServer(auth()).callToolText('hadron_create_parent_node', {
+    await createTestableMcpServer(auth()).callToolText('amalit_create_parent_node', {
       urn: `hrn:node:${memory.urn}:${node.loc}`,
       description: 'new description',
     });
@@ -91,11 +91,11 @@ describe('#1339 review — hadron_create_parent_node re-save is a revisioned wri
   });
 });
 
-describe('#1339 review — hadron_create_node over a drifted tombstone', () => {
+describe('#1339 review — amalit_create_node over a drifted tombstone', () => {
   it('reconciles the drift as its own revision before snapshotting the overwritten tombstone', async () => {
     const node = await seed('drift:tombstone', { deletedAt: new Date() });
     await db.node.update({ where: { id: node.id }, data: { content: 'changed by a raw writer' } });
-    await createTestableMcpServer(auth()).callToolText('hadron_create_node', {
+    await createTestableMcpServer(auth()).callToolText('amalit_create_node', {
       urn: `hrn:node:${memory.urn}:${node.loc}`,
       name: 'resurrected',
       content: 'new',
@@ -108,12 +108,12 @@ describe('#1339 review — hadron_create_node over a drifted tombstone', () => {
   });
 });
 
-describe('#1339 review — hadron_move_node same-slot rename over drift', () => {
+describe('#1339 review — amalit_move_node same-slot rename over drift', () => {
   it('reconciles the drift before snapshotting the rename', async () => {
     const node = await seed('drift:rename-me', { name: 'Old Name' });
     await db.node.update({ where: { id: node.id }, data: { content: 'changed by a raw writer' } });
     const urn = `hrn:node:${memory.urn}:${node.loc}`;
-    await createTestableMcpServer(auth()).callToolText('hadron_move_node', {
+    await createTestableMcpServer(auth()).callToolText('amalit_move_node', {
       urn, targetUrn: urn, renameToLeaf: true,
     });
     const after = await db.node.findUniqueOrThrow({ where: { id: node.id } });
@@ -126,11 +126,11 @@ describe('#1339 review — hadron_move_node same-slot rename over drift', () => 
   });
 });
 
-describe('#1339 review — hadron_update_node re-checks the address after its row lock', () => {
+describe('#1339 review — amalit_update_node re-checks the address after its row lock', () => {
   it('a row moved in the read→lock window is refused, not written by id', async () => {
     const node = await seed('drift:about-to-move');
     writeJustBeforeNextTransaction(() => db.node.update({ where: { id: node.id }, data: { loc: 'drift:elsewhere' } }));
-    const text = await createTestableMcpServer(auth()).callToolText('hadron_update_node', {
+    const text = await createTestableMcpServer(auth()).callToolText('amalit_update_node', {
       urn: `hrn:node:${memory.urn}:${node.loc}`,
       content: 'must not land',
     });
@@ -143,7 +143,7 @@ describe('#1339 review — hadron_update_node re-checks the address after its ro
 });
 
 describe('#1339 review round 5 — MCP reads never reconcile into another memory', () => {
-  it('hadron_get_node on a row relocated in its window writes nothing and reads as not found', async () => {
+  it('amalit_get_node on a row relocated in its window writes nothing and reads as not found', async () => {
     const other = await resolvers.Mutation.createMemory({}, { orgRef: (await db.memory.findUniqueOrThrow({ where: { id: memory.id } })).organizationId!, name: 'other-tenant' }, {
       db, roles: ['ADMIN'], userId: admin.id,
     } as Context);
@@ -151,7 +151,7 @@ describe('#1339 review round 5 — MCP reads never reconcile into another memory
     writeJustBeforeNextTransaction(() =>
       db.node.update({ where: { id: node.id }, data: { memoryId: other.id, content: 'drifted elsewhere' } }),
     );
-    const text = await createTestableMcpServer(auth()).callToolText('hadron_get_node', {
+    const text = await createTestableMcpServer(auth()).callToolText('amalit_get_node', {
       urn: `hrn:node:${memory.urn}:${node.loc}`,
     });
     expect(text).not.toContain('drifted elsewhere');

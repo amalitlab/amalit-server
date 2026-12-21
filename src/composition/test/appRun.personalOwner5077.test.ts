@@ -478,7 +478,7 @@ describe('#5077 F3a-2 (replaces the F3a-1 interim): reads and cancel of a person
     const appKey = { db, appId: a.app.id, roles: [] } as unknown as Context;
     expect(await resolvers.Query.appRun({}, { ref: started.id }, appKey)).toMatchObject({ id: started.id });
     const text = await createTestableMcpServer({ userId: a.user.id, roles: ['READER'], clientId: `user:${a.user.id}` } as AuthContext)
-      .callToolText('hadron_get_run', { ref: onBehalf.id });
+      .callToolText('amalit_get_run', { ref: onBehalf.id });
     expect(text).toContain(onBehalf.id);
   });
 

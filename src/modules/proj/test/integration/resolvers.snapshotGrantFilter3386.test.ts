@@ -158,7 +158,7 @@ it('GraphQL and MCP expose the same filters and page, for person and instructed 
     const [a, b] = InMemoryTransport.createLinkedPair();
     try {
       await mcp.connect(a); await client.connect(b);
-      const response: any = await client.callTool({ name: 'hadron_list_automation_team_snapshot_grants', arguments: { app: f.app.id, triggerKind: 'SCHEDULE', triggerId: f.one.id, includeRevoked: true, ...(worker ? { instruction } : {}) } });
+      const response: any = await client.callTool({ name: 'amalit_list_automation_team_snapshot_grants', arguments: { app: f.app.id, triggerKind: 'SCHEDULE', triggerId: f.one.id, includeRevoked: true, ...(worker ? { instruction } : {}) } });
       expect(response.isError).not.toBe(true);
       expect(JSON.parse(response.content[0].text)).toEqual(JSON.parse(JSON.stringify(result.body.singleResult.data!.automationTeamSnapshotGrants)));
     } finally { await client.close(); await mcp.close(); }

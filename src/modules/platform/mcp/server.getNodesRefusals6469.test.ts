@@ -1,5 +1,5 @@
 /**
- * hadron-server#6469: every refusal of `hadron_get_nodes` is a tool error (`isError`), including the three node-cap paths
+ * hadron-server#6469: every refusal of `amalit_get_nodes` is a tool error (`isError`), including the three node-cap paths
  * (explicit refs, a prefix over a whole memory, and a prefix read only under a branch grant), and the wrong-type refusal
  * spells the memory kind `hrn:mem:`. A success, even one with an Unavailable list, is not an error.
  */
@@ -15,7 +15,7 @@ vi.setConfig({ testTimeout: 30_000 });
 beforeEach(() => seedBranchRig('get6469'));
 
 const call = async (args: Record<string, unknown>) =>
-  (await createTestableMcpServer(keyAuth()).callTool('hadron_get_nodes', args)) as {
+  (await createTestableMcpServer(keyAuth()).callTool('amalit_get_nodes', args)) as {
     isError?: boolean;
     content: Array<{ type: string; text: string }>;
   };
@@ -36,7 +36,7 @@ async function overCap(grant: { branch?: string }) {
   return `hrn:mem:${memory.urn}`;
 }
 
-describe('#6469: hadron_get_nodes refusals are tool errors', () => {
+describe('#6469: amalit_get_nodes refusals are tool errors', () => {
   it.each<[string, Record<string, unknown>]>([
     ['neither form', {}],
     ['an empty refs list', { refs: [] }],
@@ -63,7 +63,7 @@ describe('#6469: hadron_get_nodes refusals are tool errors', () => {
   it('a wrong-type ref is named hrn:mem:, not hrn:memory:', async () => {
     const result = await call({ refs: ['hrn:mem:a:b'] });
     expect(result.content[0]).toMatchObject({
-      text: 'hadron_get_nodes: Expected node URN (hrn:node:...), got hrn:mem:... (the ref at index 0)',
+      text: 'amalit_get_nodes: Expected node URN (hrn:node:...), got hrn:mem:... (the ref at index 0)',
     });
     expect(result.isError).toBe(true);
   });

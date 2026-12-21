@@ -2,8 +2,8 @@
  * #2987 (ruling V13) — a message node (`chat-message` / `record`) outside any
  * Channel is protected history: no generic door rewrites or sets its `seq`.
  *
- * Doors: GraphQL createNode/updateNode and MCP hadron_create_node /
- * hadron_update_node (the MCP tools carry their own inline copy of the write
+ * Doors: GraphQL createNode/updateNode and MCP amalit_create_node /
+ * amalit_update_node (the MCP tools carry their own inline copy of the write
  * gates, so each is pinned on its own). Scope is `seq` only: a content edit, an
  * ordinary node's seq, and every allocator path stay allowed.
  */
@@ -91,10 +91,10 @@ describe('GraphQL doors refuse a generic seq write on a legacy message (V13)', (
 });
 
 describe('changing the type away from a message does not escape the gate (Bruno BLIND P2)', () => {
-  it('updateNode and hadron_update_node refuse seq + nodeType: info on a legacy message, changing neither field nor history', async () => {
+  it('updateNode and amalit_update_node refuse seq + nodeType: info on a legacy message, changing neither field nor history', async () => {
     const row = await db.node.findFirstOrThrow({ where: { loc: 'chats:legacy:messages:002', memoryId: memory.id } });
     expect((await errorOf(M.updateNode(null, { input: { ref: row.id, nodeType: 'info', seq: 99 } }, as()))).extensions.code).toBe('SEQ_PROTECTED');
-    expect(await mcpFor(member.id).callToolText('hadron_update_node', { urn: urn(row.loc), nodeType: 'info', seq: 99 })).toMatch(/^\[seq_protected\]/);
+    expect(await mcpFor(member.id).callToolText('amalit_update_node', { urn: urn(row.loc), nodeType: 'info', seq: 99 })).toMatch(/^\[seq_protected\]/);
     const after = await db.node.findUniqueOrThrow({ where: { id: row.id } });
     expect([after.nodeType, after.seq, after.revSeq]).toEqual([row.nodeType, row.seq, row.revSeq]);
     expect(await revisions(row.id)).toBe(0);
@@ -105,7 +105,7 @@ describe('changing the type away from a message does not escape the gate (Bruno 
       await db.node.updateMany({ where: { loc, memoryId: memory.id }, data: { deletedAt: new Date() } });
     }
     expect((await errorOf(M.createNode(null, { input: { memoryRef: memory.id, loc: 'chats:legacy:messages:001', name: 'x', nodeType: 'info', seq: 55 } }, as()))).extensions.code).toBe('SEQ_PROTECTED');
-    expect(await mcpFor(member.id).callToolText('hadron_create_node', { urn: urn('chats:legacy:messages:002'), name: 'x', nodeType: 'info', seq: 56 })).toMatch(/^\[seq_protected\]/);
+    expect(await mcpFor(member.id).callToolText('amalit_create_node', { urn: urn('chats:legacy:messages:002'), name: 'x', nodeType: 'info', seq: 56 })).toMatch(/^\[seq_protected\]/);
     for (const loc of ['chats:legacy:messages:001', 'chats:legacy:messages:002']) {
       const r = await db.node.findFirstOrThrow({ where: { loc, memoryId: memory.id } });
       expect([r.nodeType, r.deletedAt !== null]).toEqual(['chat-message', true]);
@@ -114,24 +114,24 @@ describe('changing the type away from a message does not escape the gate (Bruno 
 });
 
 describe('MCP doors refuse the same, with the same message (V13)', () => {
-  it('hadron_update_node and hadron_create_node carry the GraphQL refusal verbatim', async () => {
+  it('amalit_update_node and amalit_create_node carry the GraphQL refusal verbatim', async () => {
     const mcp = mcpFor(member.id);
     const row = await db.node.findFirstOrThrow({ where: { loc: 'chats:legacy:messages:001', memoryId: memory.id } });
     const gql = await errorOf(M.updateNode(null, { input: { ref: row.id, seq: 99 } }, as()));
-    const updated = await mcp.callToolText('hadron_update_node', { urn: urn(row.loc), seq: 99 });
+    const updated = await mcp.callToolText('amalit_update_node', { urn: urn(row.loc), seq: 99 });
     expect(updated).toBe(`[seq_protected] ${gql.message}`);
     expect((await db.node.findUniqueOrThrow({ where: { id: row.id } })).seq).toBe(1);
     expect(await revisions(row.id)).toBe(0);
 
     const loc = 'chats:legacy:messages:mcp-new';
-    const created = await mcp.callToolText('hadron_create_node', { urn: urn(loc), name: 'x', nodeType: 'chat-message', seq: 8 });
+    const created = await mcp.callToolText('amalit_create_node', { urn: urn(loc), name: 'x', nodeType: 'chat-message', seq: 8 });
     expect(created).toMatch(/^\[seq_protected\]/);
     expect(await db.node.count({ where: { memoryId: memory.id, loc } })).toBe(0);
   });
 
   it('a platform admin over MCP is refused too', async () => {
     const mcp = mcpFor(admin.id, ['ADMIN']);
-    expect(await mcp.callToolText('hadron_update_node', { urn: urn('chats:legacy:messages:002'), seq: 50 })).toMatch(/^\[seq_protected\]/);
+    expect(await mcp.callToolText('amalit_update_node', { urn: urn('chats:legacy:messages:002'), seq: 50 })).toMatch(/^\[seq_protected\]/);
   });
 });
 
@@ -143,8 +143,8 @@ describe('no over-reach', () => {
     await M.createNode(null, { input: { memoryRef: memory.id, loc: 'notes:ord2', name: 'o', nodeType: 'info', seq: 5 } }, as());
     expect((await db.node.findFirstOrThrow({ where: { loc: 'notes:ord2', memoryId: memory.id } })).seq).toBe(5);
     const mcp = mcpFor(member.id);
-    expect(await mcp.callToolText('hadron_update_node', { urn: urn('notes:ord'), seq: 43 })).not.toMatch(/seq_protected/);
-    expect(await mcp.callToolText('hadron_create_node', { urn: urn('notes:ord3'), name: 'o', nodeType: 'info', seq: 6 })).not.toMatch(/seq_protected/);
+    expect(await mcp.callToolText('amalit_update_node', { urn: urn('notes:ord'), seq: 43 })).not.toMatch(/seq_protected/);
+    expect(await mcp.callToolText('amalit_create_node', { urn: urn('notes:ord3'), name: 'o', nodeType: 'info', seq: 6 })).not.toMatch(/seq_protected/);
     expect((await db.node.findFirstOrThrow({ where: { loc: 'notes:ord' , memoryId: memory.id } })).seq).toBe(43);
     expect((await db.node.findFirstOrThrow({ where: { loc: 'notes:ord3', memoryId: memory.id } })).seq).toBe(6);
   });
@@ -155,7 +155,7 @@ describe('no over-reach', () => {
     await M.updateNode(null, { input: { ref: row.id, content: 'edited again', seq: 1 } }, as());
     const after = await db.node.findUniqueOrThrow({ where: { id: row.id } });
     expect([after.content, after.seq]).toEqual(['edited again', 1]);
-    expect(await mcpFor(member.id).callToolText('hadron_update_node', { urn: urn(row.loc), content: 'via mcp', seq: 1 })).not.toMatch(/seq_protected/);
+    expect(await mcpFor(member.id).callToolText('amalit_update_node', { urn: urn(row.loc), content: 'via mcp', seq: 1 })).not.toMatch(/seq_protected/);
   });
 
   it('a message created without a seq outside a Channel is still allowed', async () => {
@@ -168,7 +168,7 @@ describe('no over-reach', () => {
     await M.createChannelMessage(null, { channelRef: channel.id, body: 'hello' }, as());
     const msg = await db.node.findFirstOrThrow({ where: { memoryId: memory.id, loc: { startsWith: 'chats:room:' }, nodeType: { in: ['chat-message', 'record'] }, seq: { not: null } } });
     expect((await errorOf(M.updateNode(null, { input: { ref: msg.id, seq: 77 } }, as()))).extensions.code).toBe('LOC_PROTECTED');
-    expect(await mcpFor(member.id).callToolText('hadron_update_node', { urn: urn(msg.loc), seq: 77 })).toMatch(/^\[loc_protected\]/);
+    expect(await mcpFor(member.id).callToolText('amalit_update_node', { urn: urn(msg.loc), seq: 77 })).toMatch(/^\[loc_protected\]/);
   });
 });
 
@@ -180,7 +180,7 @@ describe('LOCAL review P2s on 0f581af6 (Beckett)', () => {
     expect(gql.extensions.code).toBe('LOC_PROTECTED');
     // The create door's tx catch has no LocProtectedError mapping (unchanged by #2987), so the Channel refusal
     // surfaces as the thrown LocProtectedError; what is pinned is WHICH refusal wins, not its envelope.
-    const text = await mcpFor(member.id).callToolText('hadron_create_node', { urn: urn(loc), name: 'x', nodeType: 'chat-message', seq: 9 })
+    const text = await mcpFor(member.id).callToolText('amalit_create_node', { urn: urn(loc), name: 'x', nodeType: 'chat-message', seq: 9 })
       .catch((e: Error) => `${e.name}: ${e.message}`);
     expect(text).toMatch(/LocProtectedError|loc_protected/i);
     expect(text).not.toMatch(/seq_protected/i);
@@ -194,7 +194,7 @@ describe('LOCAL review P2s on 0f581af6 (Beckett)', () => {
       await db.node.updateMany({ where: { loc, memoryId: memory.id }, data: { deletedAt: new Date() } });
       const out = loc.endsWith('001')
         ? await M.createNode(null, { input: { memoryRef: memory.id, loc, name: 'back', nodeType: 'chat-message', seq } }, as()).then(() => 'ok')
-        : await mcp.callToolText('hadron_create_node', { urn: urn(loc), name: 'back', nodeType: 'chat-message', seq });
+        : await mcp.callToolText('amalit_create_node', { urn: urn(loc), name: 'back', nodeType: 'chat-message', seq });
       expect(out).not.toMatch(/seq_protected/);
       const r = await db.node.findFirstOrThrow({ where: { loc, memoryId: memory.id } });
       expect([r.deletedAt, r.seq]).toEqual([null, seq]);
@@ -213,9 +213,9 @@ describe('SECURITY §10 P2s on 7b2276e1 (Rico)', () => {
     expect((await db.node.findUniqueOrThrow({ where: { id: g.id } })).nodeType).toBe('info');
 
     const m = await db.node.findFirstOrThrow({ where: { loc: 'chats:legacy:messages:002', memoryId: memory.id } });
-    await mcp.callToolText('hadron_update_node', { urn: urn(m.loc), nodeType: 'info' });
-    await mcp.callToolText('hadron_update_node', { urn: urn(m.loc), seq: 77 });
-    expect(await mcp.callToolText('hadron_update_node', { urn: urn(m.loc), nodeType: 'chat-message' })).toMatch(/^\[seq_protected\]/);
+    await mcp.callToolText('amalit_update_node', { urn: urn(m.loc), nodeType: 'info' });
+    await mcp.callToolText('amalit_update_node', { urn: urn(m.loc), seq: 77 });
+    expect(await mcp.callToolText('amalit_update_node', { urn: urn(m.loc), nodeType: 'chat-message' })).toMatch(/^\[seq_protected\]/);
     expect((await db.node.findUniqueOrThrow({ where: { id: m.id } })).nodeType).toBe('info');
   });
 
@@ -223,7 +223,7 @@ describe('SECURITY §10 P2s on 7b2276e1 (Rico)', () => {
     const a = await mk('chats:legacy:messages:ins-a', 'info', 1);
     const b = await mk('chats:legacy:messages:ins-b', 'info', 2);
     expect((await errorOf(M.updateNode(null, { input: { ref: a.id, nodeType: 'chat-message' } }, as()))).extensions.code).toBe('SEQ_PROTECTED');
-    expect(await mcpFor(member.id).callToolText('hadron_update_node', { urn: urn(b.loc), nodeType: 'record' })).toMatch(/^\[seq_protected\]/);
+    expect(await mcpFor(member.id).callToolText('amalit_update_node', { urn: urn(b.loc), nodeType: 'record' })).toMatch(/^\[seq_protected\]/);
     expect(await db.node.count({ where: { id: { in: [a.id, b.id] }, nodeType: 'info' } })).toBe(2);
     // a seq-less node may become a message: only an allocator-less message is unordered
     const c = await mk('chats:legacy:messages:ins-c', 'info', null);

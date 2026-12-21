@@ -309,11 +309,11 @@ describe('#3917 — the engine holds without the surface\'s narrowing', () => {
 
 // Rodolfo's §10 findings: the MCP surface must bound an impersonated session like GraphQL; a deleted org's configs
 // are absent to the id read; another server's config has no URN here.
-describe('#3917 — MCP hadron_search equals the id read under impersonation', () => {
+describe('#3917 — MCP amalit_search equals the id read under impersonation', () => {
   const mcp = (who: string, q: string) => {
     const c = ctxOf(who);
     const auth = { userId: c.userId, roles: c.roles, clientId: `user:${c.userId}`, impersonation: c.impersonation } as never;
-    return createTestableMcpServer(auth).callToolText('hadron_search', { query: q, entityTypes: ['aiServiceConfig'], fields: ['name'] });
+    return createTestableMcpServer(auth).callToolText('amalit_search', { query: q, entityTypes: ['aiServiceConfig'], fields: ['name'] });
   };
   it('an impersonated org admin sees its one org\'s configs and never a user-owned one or another org\'s', async () => {
     const text = await mcp('impOrgAdmin', 'gsdefault');

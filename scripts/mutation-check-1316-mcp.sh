@@ -118,30 +118,30 @@ run "4 writer short-circuit removed (expected survivor)" "$S" \
 run "5 set_active_memory" "$S" "resolveVisibleMemoryByUrn(auth, memoryUrn, 'read');
       if (!mem)" "resolveMemoryByUrn(memoryUrn);
       if (!mem)"
-run "6 hadron_validate" "$S" "resolveVisibleMemoryByUrn(auth, memoryUrn, 'read');
+run "6 amalit_validate" "$S" "resolveVisibleMemoryByUrn(auth, memoryUrn, 'read');
       if (!memory)" "resolveMemoryByUrn(memoryUrn);
       if (!memory)"
-run "7 hadron_create_parent_node" "$S" "$VIS_W;
+run "7 amalit_create_parent_node" "$S" "$VIS_W;
       if (!memory) {" "$RAW;
       if (!memory) {" 1
-run "8 hadron_create_node" "$S" "$VIS_W;
+run "8 amalit_create_node" "$S" "$VIS_W;
       if (!memory) {" "$RAW;
       if (!memory) {" 2
-run "9 hadron_update_node" "$S" "$VIS_W;
+run "9 amalit_update_node" "$S" "$VIS_W;
       if (!memory) {" "$RAW;
       if (!memory) {" 3
 run "10 governed task/review doors" "$S" "$VIS_W;
     if (!memory)" "$RAW;
     if (!memory)"
-run "11 hadron_move_node source" "$S" \
+run "11 amalit_move_node source" "$S" \
   "resolveVisibleMemoryByUrn(auth, fromMemoryUrn, 'write')" "resolveMemoryByUrn(fromMemoryUrn)"
-run "12 hadron_move_node target" "$S" \
+run "12 amalit_move_node target" "$S" \
   "resolveVisibleMemoryByUrn(auth, toMemoryUrn, 'write')" "resolveMemoryByUrn(toMemoryUrn)"
-run "13 hadron_sync_graph" "$S" \
+run "13 amalit_sync_graph" "$S" \
   "const memoryRef = await $VIS_W;" "const memoryRef = await $RAW;"
-run "14 hadron_create_edge source by URN" "$S" \
+run "14 amalit_create_edge source by URN" "$S" \
   "resolveVisibleMemoryByUrn(auth, sourceMemoryUrn, 'write')" "resolveMemoryByUrn(sourceMemoryUrn)"
-run "15 hadron_create_edge source by id" "$S" \
+run "15 amalit_create_edge source by id" "$S" \
   " || (await isMemoryHiddenFrom(auth, found.memoryId, 'write'))" ""
 
 # ── GraphQL: the node-addressed helper ────────────────────────────────────

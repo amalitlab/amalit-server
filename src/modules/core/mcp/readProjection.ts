@@ -43,7 +43,7 @@ import { memoizedMemoryUrnLookup, nodeUrn, nodeUrnResult } from './urnResolution
  * #696: the fragment addresses a resource OF the node, and neither read tool
  * projects one separately — so returning the parent's projection unannotated
  * answers a question the caller did not ask (hadron-server#994's harm on a read
- * surface). ONE spelling, shared by hadron_get_node and hadron_get_nodes,
+ * surface). ONE spelling, shared by amalit_get_node and amalit_get_nodes,
  * because cor:api:040:01 makes their per-node output the same thing and two
  * copies of a notice drift (PR #1088 review, Codex P2 — the batch dropped it).
  */
@@ -57,7 +57,7 @@ export function noteFragment(projection: string, fragment: string | undefined): 
 
 /**
  * Shared single-node read projection — the meta block + contentScope-driven
- * body that `hadron_get_node` returns. Extracted so `hadron_get_nodes` (batch) emits
+ * body that `amalit_get_node` returns. Extracted so `amalit_get_nodes` (batch) emits
  * the *identical* per-node projection (spec cor:api:040:01 — "the per-node
  * projection is identical to the single-node read"); the two surfaces share
  * one renderer and cannot drift. Pure formatting — the caller fetches the
@@ -692,13 +692,13 @@ export async function renderNodeReadProjection(
   if (inheritedFrom) {
     // The base's comment threads are the base tenant's; none are shown.
   } else if (node.nodeType === COMMENT_NODE_TYPE) {
-    feedbackLine = 'Feedback: this node is a comment — reader feedback on another node, not authoritative content (read it with hadron_get_comment)';
+    feedbackLine = 'Feedback: this node is a comment — reader feedback on another node, not authoritative content (read it with amalit_get_comment)';
   } else {
     const counts = opts.batch ? opts.batch.feedback.get(node.id) : (await openThreadCounts(db, [node.id])).get(node.id);
     if (counts && counts.comments > 0) {
       feedbackLine = `Feedback: ${counts.openThreads} open thread${counts.openThreads === 1 ? '' : 's'}, `
         + `${counts.resolvedThreads} resolved, ${counts.comments} comment${counts.comments === 1 ? '' : 's'} — `
-        + 'reader feedback beside this node, not part of its content (read with hadron_list_comments)';
+        + 'reader feedback beside this node, not part of its content (read with amalit_list_comments)';
     }
   }
 
@@ -748,7 +748,7 @@ export async function renderNodeReadProjection(
     node.role ? `Role: ${node.role}` : '',
     node.isRunnable ? 'Runnable: true' : '',
     opts.locked
-      ? 'Locked: encrypted memory — call hadron_unlock_memory to read/write its content (spec 041)'
+      ? 'Locked: encrypted memory — call amalit_unlock_memory to read/write its content (spec 041)'
       : '',
     isFallback ? 'Source: abstract-fallback' : '',
     includeStaleMarker ? 'Source: abstract-stale' : '',
@@ -822,7 +822,7 @@ export async function renderBranchOnlyProjection(
     `Type: ${node.nodeType}`,
     node.role ? `Role: ${node.role}` : '',
     node.isRunnable ? 'Runnable: true' : '',
-    opts.locked ? 'Locked: encrypted memory — call hadron_unlock_memory to read/write its content (spec 041)' : '',
+    opts.locked ? 'Locked: encrypted memory — call amalit_unlock_memory to read/write its content (spec 041)' : '',
     isFallback ? 'Source: abstract-fallback' : '',
     includeStaleMarker ? 'Source: abstract-stale' : '',
     node.tags.length ? `Tags: ${node.tags.join(', ')}` : '',

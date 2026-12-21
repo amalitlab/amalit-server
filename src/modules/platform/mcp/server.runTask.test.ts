@@ -1,5 +1,5 @@
 /**
- * Behavioral coverage for hadron_run_task — run a task by loose name (spec
+ * Behavioral coverage for amalit_run_task — run a task by loose name (spec
  * cor:api:060). Drives the real production closure via createTestableMcpServer,
  * which never connects a transport, so getClientCapabilities() is undefined and
  * the tool takes the FALLBACK (list-relay) path — exactly the surface these
@@ -16,7 +16,7 @@
  *   - Disambiguation (cor:api:060:03): ambiguous / absent hint returns the
  *     candidate list for re-invocation by `urn`.
  *   - URN bypass + shared core: a fully-qualified `urn` runs directly and is
- *     byte-identical to hadron_run_action (the extracted run core).
+ *     byte-identical to amalit_run_action (the extracted run core).
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
@@ -155,9 +155,9 @@ beforeEach(async () => {
   fx = { admin, viewer, alpha, beta, gamma };
 });
 
-describe('hadron_run_task — runnable predicate (cor:api:060:01)', () => {
+describe('amalit_run_task — runnable predicate (cor:api:060:01)', () => {
   it('runs a unique match, substitutes args, and inlines edge dependencies', async () => {
-    const text = await createTestableMcpServer(adminAuth()).callToolText('hadron_run_task', {
+    const text = await createTestableMcpServer(adminAuth()).callToolText('amalit_run_task', {
       task: 'Add review',
       memory: 'Alpha',
       args: { who: 'Alice' },
@@ -169,7 +169,7 @@ describe('hadron_run_task — runnable predicate (cor:api:060:01)', () => {
   });
 
   it('never offers or runs a nodeType:"task" node that is not isRunnable', async () => {
-    const text = await createTestableMcpServer(adminAuth()).callToolText('hadron_run_task', {
+    const text = await createTestableMcpServer(adminAuth()).callToolText('amalit_run_task', {
       task: 'draft',
       memory: 'Alpha',
     });
@@ -179,22 +179,22 @@ describe('hadron_run_task — runnable predicate (cor:api:060:01)', () => {
   });
 });
 
-describe('hadron_run_task — disambiguation (cor:api:060:03, fallback/list path)', () => {
+describe('amalit_run_task — disambiguation (cor:api:060:03, fallback/list path)', () => {
   it('returns the candidate list when a task hint is ambiguous', async () => {
-    const text = await createTestableMcpServer(adminAuth()).callToolText('hadron_run_task', {
+    const text = await createTestableMcpServer(adminAuth()).callToolText('amalit_run_task', {
       task: 'add',
       memory: 'Alpha',
     });
     expect(text).toContain('Multiple tasks match "add" in Alpha');
     expect(text).toContain('Add review');
     expect(text).toContain('Add note');
-    expect(text).toContain('Re-run hadron_run_task with `urn`');
+    expect(text).toContain('Re-run amalit_run_task with `urn`');
     // The non-runnable "Add review draft" must not appear.
     expect(text).not.toContain('notes:draft');
   });
 
   it('lists the runnable tasks when no task hint is given', async () => {
-    const text = await createTestableMcpServer(adminAuth()).callToolText('hadron_run_task', {
+    const text = await createTestableMcpServer(adminAuth()).callToolText('amalit_run_task', {
       memory: 'Alpha',
     });
     expect(text).toContain('Tasks in Alpha — pick one to run');
@@ -205,7 +205,7 @@ describe('hadron_run_task — disambiguation (cor:api:060:03, fallback/list path
   });
 
   it('reports cleanly when a memory has no runnable tasks', async () => {
-    const text = await createTestableMcpServer(adminAuth()).callToolText('hadron_run_task', {
+    const text = await createTestableMcpServer(adminAuth()).callToolText('amalit_run_task', {
       memory: 'Gamma',
     });
     expect(text).toContain('No runnable tasks in Gamma');
@@ -230,7 +230,7 @@ describe('hadron_run_task — disambiguation (cor:api:060:03, fallback/list path
       },
     });
 
-    const text = await createTestableMcpServer(adminAuth()).callToolText('hadron_run_task', {
+    const text = await createTestableMcpServer(adminAuth()).callToolText('amalit_run_task', {
       task: 'add',
       memory: 'Alpha',
     });
@@ -258,7 +258,7 @@ describe('hadron_run_task — disambiguation (cor:api:060:03, fallback/list path
         },
       });
     }
-    const text = await createTestableMcpServer(adminAuth()).callToolText('hadron_run_task', {
+    const text = await createTestableMcpServer(adminAuth()).callToolText('amalit_run_task', {
       task: 'zed',
       memory: 'Alpha',
     });
@@ -266,19 +266,19 @@ describe('hadron_run_task — disambiguation (cor:api:060:03, fallback/list path
   });
 });
 
-describe('hadron_run_task — resolution by name (cor:api:060:02)', () => {
+describe('amalit_run_task — resolution by name (cor:api:060:02)', () => {
   it('defaults to the session active memory when no memory hint is given', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    await srv.callToolText('hadron_set_active_memory', { memoryUrn: fx.alpha.urn });
+    await srv.callToolText('amalit_set_active_memory', { memoryUrn: fx.alpha.urn });
     // Three memories exist; without the active-memory default this would prompt
     // for a memory pick. With it set, the task resolves inside Alpha and runs.
-    const text = await srv.callToolText('hadron_run_task', { task: 'Add note' });
+    const text = await srv.callToolText('amalit_run_task', { task: 'Add note' });
     expect(text).toContain('# Node: Add note');
     expect(text).toContain('Add a note here');
   });
 
   it('widens to other readable memories on a miss but never auto-runs', async () => {
-    const text = await createTestableMcpServer(adminAuth()).callToolText('hadron_run_task', {
+    const text = await createTestableMcpServer(adminAuth()).callToolText('amalit_run_task', {
       task: 'Deploy',
       memory: 'Alpha',
     });
@@ -291,7 +291,7 @@ describe('hadron_run_task — resolution by name (cor:api:060:02)', () => {
   });
 
   it('never discloses memories the caller cannot read', async () => {
-    const text = await createTestableMcpServer(viewerAuth()).callToolText('hadron_run_task', {
+    const text = await createTestableMcpServer(viewerAuth()).callToolText('amalit_run_task', {
       task: 'add',
     });
     expect(text).toContain('No memories you can read');
@@ -315,7 +315,7 @@ describe('hadron_run_task — resolution by name (cor:api:060:02)', () => {
       isRunnable: true,
     });
 
-    const text = await createTestableMcpServer(adminAuth()).callToolText('hadron_run_task', {
+    const text = await createTestableMcpServer(adminAuth()).callToolText('amalit_run_task', {
       task: 'Strict owner task',
       memory: 'Strict Tasks',
     });
@@ -370,7 +370,7 @@ describe('hadron_run_task — resolution by name (cor:api:060:02)', () => {
     const text = await createTestableMcpServer({
       ...adminAuth(),
       appId: appA.id,
-    }).callToolText('hadron_run_task', { task: 'Cross App Secret' });
+    }).callToolText('amalit_run_task', { task: 'Cross App Secret' });
 
     expect(text).not.toContain('App B secret task memory');
     expect(text).not.toContain('Cross App Secret');
@@ -378,18 +378,18 @@ describe('hadron_run_task — resolution by name (cor:api:060:02)', () => {
   });
 });
 
-describe('hadron_run_task — URN bypass + shared run core', () => {
-  it('runs a fully-qualified URN directly, identical to hadron_run_action', async () => {
+describe('amalit_run_task — URN bypass + shared run core', () => {
+  it('runs a fully-qualified URN directly, identical to amalit_run_action', async () => {
     const srv = createTestableMcpServer(adminAuth());
     const urn = nodeUrnOf(fx.alpha, 'tasks:add-note');
-    const viaTask = await srv.callToolText('hadron_run_task', { urn });
-    const viaAction = await srv.callToolText('hadron_run_action', { urn });
+    const viaTask = await srv.callToolText('amalit_run_task', { urn });
+    const viaAction = await srv.callToolText('amalit_run_action', { urn });
     expect(viaTask).toContain('# Node: Add note');
     expect(viaTask).toEqual(viaAction); // byte-identical via the extracted core
   });
 
   it('URN bypass ignores the runnable predicate (runs any readable node)', async () => {
-    const text = await createTestableMcpServer(adminAuth()).callToolText('hadron_run_task', {
+    const text = await createTestableMcpServer(adminAuth()).callToolText('amalit_run_task', {
       urn: nodeUrnOf(fx.alpha, 'notes:draft'),
     });
     expect(text).toContain('# Node: Add review draft');
@@ -397,9 +397,9 @@ describe('hadron_run_task — URN bypass + shared run core', () => {
   });
 });
 
-describe('isRunnable write path (hadron_create_node / hadron_update_node / GraphQL createNode)', () => {
-  it('hadron_create_task creates a runnable node that hadron_run_task then finds and runs', async () => {
-    // #1201 moved this off hadron_create_node, which now REFUSES a write that
+describe('isRunnable write path (amalit_create_node / amalit_update_node / GraphQL createNode)', () => {
+  it('amalit_create_task creates a runnable node that amalit_run_task then finds and runs', async () => {
+    // #1201 moved this off amalit_create_node, which now REFUSES a write that
     // would produce a runnable node — authoring something the platform will
     // EXECUTE is not the same act as writing prose. The end-to-end contract is
     // unchanged and is what this asserts: the tool that authors a task and the
@@ -409,7 +409,7 @@ describe('isRunnable write path (hadron_create_node / hadron_update_node / Graph
     // statement of intent, so it sets the signal; a caller that could also pass
     // it could disagree with the tool it chose.
     const srv = createTestableMcpServer(adminAuth());
-    await srv.callToolText('hadron_create_task', {
+    await srv.callToolText('amalit_create_task', {
       urn: nodeUrnOf(fx.alpha, 'tasks:brand-new'),
       name: 'Brand new task',
       nodeType: 'info',
@@ -421,18 +421,18 @@ describe('isRunnable write path (hadron_create_node / hadron_update_node / Graph
     });
     expect(row?.isRunnable).toBe(true);
 
-    const text = await srv.callToolText('hadron_run_task', { task: 'Brand new', memory: 'Alpha' });
+    const text = await srv.callToolText('amalit_run_task', { task: 'Brand new', memory: 'Alpha' });
     expect(text).toContain('# Node: Brand new task');
     expect(text).toContain('do the new thing');
   });
 
-  it('hadron_update_task can clear isRunnable, removing the node from the task list', async () => {
+  it('amalit_update_task can clear isRunnable, removing the node from the task list', async () => {
     // #1201 — moved off the generic tool, and this test WAS the hole: clearing
-    // `isRunnable` un-governs a node, so allowing it on `hadron_update_node`
+    // `isRunnable` un-governs a node, so allowing it on `amalit_update_node`
     // meant the safety gate could be removed by the surface it protects
     // against. Retiring a task is legitimate; it just needs the task door.
     const srv = createTestableMcpServer(adminAuth());
-    await srv.callToolText('hadron_update_task', {
+    await srv.callToolText('amalit_update_task', {
       urn: nodeUrnOf(fx.alpha, 'tasks:add-note'),
       isRunnable: false,
     });
@@ -442,17 +442,17 @@ describe('isRunnable write path (hadron_create_node / hadron_update_node / Graph
     });
     expect(row?.isRunnable).toBe(false);
 
-    const text = await srv.callToolText('hadron_run_task', { task: 'Add note', memory: 'Alpha' });
+    const text = await srv.callToolText('amalit_run_task', { task: 'Add note', memory: 'Alpha' });
     expect(text).toContain('No runnable task matching "Add note" in Alpha');
   });
 
-  it('hadron_update_task edits a runnable node, preserving what is omitted', async () => {
+  it('amalit_update_task edits a runnable node, preserving what is omitted', async () => {
     // Also moved off the generic tool, and for a sharper reason than the create
-    // case: the gate reads the RESULTING state, so hadron_update_node refuses
+    // case: the gate reads the RESULTING state, so amalit_update_node refuses
     // even an edit that touches neither signal. A procedure the platform
     // executes must not be rewritable through the generic surface.
     const srv = createTestableMcpServer(adminAuth());
-    await srv.callToolText('hadron_update_task', {
+    await srv.callToolText('amalit_update_task', {
       urn: nodeUrnOf(fx.alpha, 'tasks:add-review'),
       description: 'touched',
     });
@@ -487,7 +487,7 @@ describe('isRunnable write path (hadron_create_node / hadron_update_node / Graph
 
 // #2712: serving is always on, and a manual run names no Agent, so it is refused BOOT_PROMPT_NOT_SET (cor:agt:040:07,
 // R74), as production already does. These pin the refusal; a manual run that can name its Agent is a separate change.
-describe('hadron_run_task — execute mode (#529, appRef)', () => {
+describe('amalit_run_task — execute mode (#529, appRef)', () => {
   it('a MANUAL app run with no Agent is refused BOOT_PROMPT_NOT_SET and writes no run (R74)', async () => {
     const org = await db.organization.findFirstOrThrow({ where: { urn: 'run-task-org' } });
     const app = await db.app.create({
@@ -495,7 +495,7 @@ describe('hadron_run_task — execute mode (#529, appRef)', () => {
     });
     const urn = nodeUrnOf(fx.alpha, 'tasks:add-note');
 
-    const text = await createTestableMcpServer(adminAuth()).callToolText('hadron_run_task', {
+    const text = await createTestableMcpServer(adminAuth()).callToolText('amalit_run_task', {
       urn,
       appRef: app.id,
     });
@@ -526,7 +526,7 @@ describe('hadron_run_task — execute mode (#529, appRef)', () => {
       data: { id: generateId(), organizationId: org.id, name: 'canon-app', urn: 'run-task-org::canon-app' },
     });
 
-    const text = await createTestableMcpServer(adminAuth()).callToolText('hadron_run_task', {
+    const text = await createTestableMcpServer(adminAuth()).callToolText('amalit_run_task', {
       task: 'Ship it',
       memory: 'Canon',
       appRef: app.id,

@@ -1,10 +1,10 @@
 /**
  * #5015 (Billing A7b, cor:acl:150:04): the MCP doors that add a live node refuse at the owner's `nodes` limit, over the real
  * Streamable HTTP transport (the envelope a client reads, not the handler's return value). One case per door the issue names
- * for MCP: hadron_create_node (plain and the tombstone revive), hadron_create_parent_node, hadron_create_task (a governed
- * kind door), hadron_move_node (one node, and a subtree), hadron_restore_node and hadron_sync_graph. Each refusal writes nothing and its text carries the code.
+ * for MCP: amalit_create_node (plain and the tombstone revive), amalit_create_parent_node, amalit_create_task (a governed
+ * kind door), amalit_move_node (one node, and a subtree), amalit_restore_node and amalit_sync_graph. Each refusal writes nothing and its text carries the code.
  *
- * RED on main: every "refuses" case wrote the node (no MCP door called `requireNodeHeadroom`), and hadron_sync_graph had no
+ * RED on main: every "refuses" case wrote the node (no MCP door called `requireNodeHeadroom`), and amalit_sync_graph had no
  * owner-limit branch.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -81,15 +81,15 @@ afterEach(async () => {
 });
 
 describe('#5015 MCP node doors at the owner\'s nodes limit', () => {
-  it('control: below the cap, hadron_create_node writes the node', async () => {
-    const r = await call('hadron_create_node', { urn: urnO('c'), name: 'c' });
+  it('control: below the cap, amalit_create_node writes the node', async () => {
+    const r = await call('amalit_create_node', { urn: urnO('c'), name: 'c' });
     expect(r.isError, r.text).toBe(false);
     expect(await db.node.count({ where: { memoryId: mO, loc: 'c', deletedAt: null } })).toBe(1);
   });
 
-  it('hadron_create_node refuses a new node and writes nothing', async () => {
+  it('amalit_create_node refuses a new node and writes nothing', async () => {
     await capAtCurrent({ organizationId: orgId });
-    const r = await call('hadron_create_node', { urn: urnO('c'), name: 'c' });
+    const r = await call('amalit_create_node', { urn: urnO('c'), name: 'c' });
     expect(r).toMatchObject({ isError: true });
     expect(r.text).toMatch(REFUSAL);
     expect(await db.node.count({ where: { memoryId: mO, loc: 'c' } })).toBe(0);
@@ -103,7 +103,7 @@ describe('#5015 MCP node doors at the owner\'s nodes limit', () => {
     await other.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`),
       { requestInit: { headers: { authorization: `Bearer ${await signJwt({ sub: c, roles: ['READER'] })}` } } }));
     try {
-      const r = await other.callTool({ name: 'hadron_create_node', arguments: { urn: urnO('c'), name: 'c' } });
+      const r = await other.callTool({ name: 'amalit_create_node', arguments: { urn: urnO('c'), name: 'c' } });
       expect(r.isError).toBe(true);
       expect((r.content as Array<{ text: string }>).map(x => x.text).join('\n'))
         .toBe(`[owner_limit_reached] ${OWNER_LIMIT_NO_NUMBER_MESSAGE}`);
@@ -111,44 +111,44 @@ describe('#5015 MCP node doors at the owner\'s nodes limit', () => {
     expect(await db.node.count({ where: { memoryId: mO, loc: 'c' } })).toBe(0);
   });
 
-  it('hadron_create_node refuses the tombstone revive and leaves the tombstone deleted', async () => {
+  it('amalit_create_node refuses the tombstone revive and leaves the tombstone deleted', async () => {
     const t = await node(mO, 't', { deletedAt: new Date() });
     await capAtCurrent({ organizationId: orgId });
-    const r = await call('hadron_create_node', { urn: urnO('t'), name: 't again' });
+    const r = await call('amalit_create_node', { urn: urnO('t'), name: 't again' });
     expect(r.isError).toBe(true);
     expect(r.text).toMatch(REFUSAL);
     expect((await db.node.findUniqueOrThrow({ where: { id: t.id } })).deletedAt).not.toBeNull();
   });
 
-  it('hadron_create_parent_node refuses a new parent and writes nothing', async () => {
+  it('amalit_create_parent_node refuses a new parent and writes nothing', async () => {
     await capAtCurrent({ organizationId: orgId });
-    const r = await call('hadron_create_parent_node', { urn: urnO('section'), name: 'Section' });
+    const r = await call('amalit_create_parent_node', { urn: urnO('section'), name: 'Section' });
     expect(r.isError).toBe(true);
     expect(r.text).toMatch(REFUSAL);
     expect(await db.node.count({ where: { memoryId: mO, loc: 'section' } })).toBe(0);
   });
 
-  it('hadron_create_task (a governed kind door) refuses a new task and writes nothing', async () => {
+  it('amalit_create_task (a governed kind door) refuses a new task and writes nothing', async () => {
     await capAtCurrent({ organizationId: orgId });
-    const r = await call('hadron_create_task', { urn: urnO('tasks:t1'), name: 't1' });
+    const r = await call('amalit_create_task', { urn: urnO('tasks:t1'), name: 't1' });
     expect(r.isError).toBe(true);
     expect(r.text).toMatch(REFUSAL);
     expect(await db.node.count({ where: { memoryId: mO, loc: 'tasks:t1' } })).toBe(0);
   });
 
-  it('hadron_move_node refuses one node moved into a capped person\'s memory and leaves it where it was', async () => {
+  it('amalit_move_node refuses one node moved into a capped person\'s memory and leaves it where it was', async () => {
     await capAtCurrent({ userId: u });
     const a = await db.node.findFirstOrThrow({ where: { memoryId: mO, loc: 'a' } });
-    const r = await call('hadron_move_node', { urn: urnO('a'), targetUrn: urnU('a') });
+    const r = await call('amalit_move_node', { urn: urnO('a'), targetUrn: urnU('a') });
     expect(r.isError).toBe(true);
     expect(r.text).toMatch(REFUSAL_USER);
     expect(await db.node.findUniqueOrThrow({ where: { id: a.id } })).toMatchObject({ memoryId: mO, loc: 'a', deletedAt: null });
   });
 
-  it('hadron_move_node refuses a subtree moved into a capped person\'s memory and moves none of it', async () => {
+  it('amalit_move_node refuses a subtree moved into a capped person\'s memory and moves none of it', async () => {
     await node(mO, 'a:child');
     await capAtCurrent({ userId: u });
-    const r = await call('hadron_move_node', { urn: urnO('a'), targetUrn: urnU('a') });
+    const r = await call('amalit_move_node', { urn: urnO('a'), targetUrn: urnU('a') });
     expect(r.isError).toBe(true);
     expect(r.text).toMatch(REFUSAL_USER);
     expect(await db.node.count({ where: { memoryId: mO, loc: { in: ['a', 'a:child'] }, deletedAt: null } })).toBe(2);
@@ -157,23 +157,23 @@ describe('#5015 MCP node doors at the owner\'s nodes limit', () => {
 
   it('control: a move inside one owner adds nothing and succeeds at the cap', async () => {
     await capAtCurrent({ organizationId: orgId });
-    const r = await call('hadron_move_node', { urn: urnO('a'), targetUrn: urnO('renamed') });
+    const r = await call('amalit_move_node', { urn: urnO('a'), targetUrn: urnO('renamed') });
     expect(r.isError, r.text).toBe(false);
   });
 
-  it('hadron_restore_node refuses to restore a node and leaves it deleted', async () => {
+  it('amalit_restore_node refuses to restore a node and leaves it deleted', async () => {
     const t = await node(mO, 'gone', { deletedAt: new Date() });
     await capAtCurrent({ organizationId: orgId });
-    const r = await call('hadron_restore_node', { nodeRef: t.id });
+    const r = await call('amalit_restore_node', { nodeRef: t.id });
     expect(r.isError).toBe(true);
     expect(r.text).toMatch(REFUSAL);
     expect((await db.node.findUniqueOrThrow({ where: { id: t.id } })).deletedAt).not.toBeNull();
   });
 
-  it('hadron_sync_graph returns the sync\'s owner-limit refusal in the caller\'s form, judged for this caller', async () => {
+  it('amalit_sync_graph returns the sync\'s owner-limit refusal in the caller\'s form, judged for this caller', async () => {
     const limited = new OwnerLimitReachedError({ key: 'nodes', owner: { organizationId: orgId }, limit: 1n, callerCanManageOwner: true });
     sync.fn.mockResolvedValue({ error: limited.message, errorCode: 'OWNER_LIMIT_REACHED', ownerLimitError: limited });
-    const r = await call('hadron_sync_graph', { memoryUrn: `hrn:mem:${ORG}:o` });
+    const r = await call('amalit_sync_graph', { memoryUrn: `hrn:mem:${ORG}:o` });
     expect(r).toEqual({ isError: true, text: '[owner_limit_reached] This organization has reached its limit of 1 node.' });
     expect(sync.fn.mock.calls[0][1]).toEqual({ ownerLimitCaller: { userId: u } });
   });

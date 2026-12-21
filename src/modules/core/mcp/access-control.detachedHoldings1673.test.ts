@@ -6,7 +6,7 @@
  * admitted any App installing the same Agent.
  *
  * Exercised after an App URN reclaim and after an account deletion, through
- * canReadMemory / canWriteToMemory and the real hadron_list_memories closure.
+ * canReadMemory / canWriteToMemory and the real amalit_list_memories closure.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
@@ -95,7 +95,7 @@ async function detached(path: Path) {
 const user = (userId: string, extra: Partial<AuthContext> = {}): AuthContext => ({ userId, roles: [], clientId: `user:${userId}`, ...extra });
 
 async function reach(auth: AuthContext, memoryId: string, name: string) {
-  const listing = await createTestableMcpServer(auth).callToolText('hadron_list_memories', {}).catch((e: Error) => e.message);
+  const listing = await createTestableMcpServer(auth).callToolText('amalit_list_memories', {}).catch((e: Error) => e.message);
   return {
     read: await canReadMemory(db, auth, memoryId),
     write: await canWriteToMemory(db, auth, memoryId),

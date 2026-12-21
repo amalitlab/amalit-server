@@ -59,39 +59,39 @@ const endpointOrder = (text: string, side: 'out' | 'in') =>
   lines(text).filter((l) => l.includes(side === 'out' ? ':ord:t:' : ':ord:i:')).map((l) => l.match(/:ord:[ti]:(\w)/)![1]);
 const referencedOrder = (text: string) => [...text.matchAll(/CONTENT-ord:t:(\w)/g)].map((m) => m[1]);
 
-it.each(['sorted', 'reversed'] as const)('hadron_get_node / hadron_get_nodes list edges by loc then id (inserted %s)', async (order) => {
+it.each(['sorted', 'reversed'] as const)('amalit_get_node / amalit_get_nodes list edges by loc then id (inserted %s)', async (order) => {
   await seedEdges(order);
   const server = createTestableMcpServer(auth());
-  const single = await server.callToolText('hadron_get_node', { urn: urnOf('ord:s'), contentScope: 'abstract' });
-  const batch = await server.callToolText('hadron_get_nodes', { refs: [ids.s], contentScope: 'abstract' });
+  const single = await server.callToolText('amalit_get_node', { urn: urnOf('ord:s'), contentScope: 'abstract' });
+  const batch = await server.callToolText('amalit_get_nodes', { refs: [ids.s], contentScope: 'abstract' });
   for (const text of [single, batch]) {
     expect(endpointOrder(text, 'out')).toEqual([...LETTERS]);
     expect(endpointOrder(text, 'in')).toEqual([...LETTERS]);
   }
 });
 
-it.each(['sorted', 'reversed'] as const)('hadron_get_next_node lists edges by loc then id (inserted %s)', async (order) => {
+it.each(['sorted', 'reversed'] as const)('amalit_get_next_node lists edges by loc then id (inserted %s)', async (order) => {
   await seedEdges(order);
-  const text = await createTestableMcpServer(auth()).callToolText('hadron_get_next_node', { parent: urnOf('ord') });
+  const text = await createTestableMcpServer(auth()).callToolText('amalit_get_next_node', { parent: urnOf('ord') });
   expect(text).toContain('Run body.');
   // The next-node projection renders only the outgoing "Related:" lines.
   expect(endpointOrder(text, 'out')).toEqual([...LETTERS]);
 });
 
-it('hadron_get_nodes output is byte-identical across the two physical insert orders', async () => {
+it('amalit_get_nodes output is byte-identical across the two physical insert orders', async () => {
   const server = createTestableMcpServer(auth());
   await seedEdges('sorted');
-  const a = await server.callToolText('hadron_get_nodes', { refs: [ids.s], contentScope: 'all', raw: true });
+  const a = await server.callToolText('amalit_get_nodes', { refs: [ids.s], contentScope: 'all', raw: true });
   await seedEdges('reversed');
-  const b = await server.callToolText('hadron_get_nodes', { refs: [ids.s], contentScope: 'all', raw: true });
+  const b = await server.callToolText('amalit_get_nodes', { refs: [ids.s], contentScope: 'all', raw: true });
   // Edge ids are fresh per seed, so compare with them masked; every other byte must match. The #6049 edge-set marker counts
   // the edge writes on the node, and the second seed rewrites the same node's edges, so its line is masked too.
   const mask = (t: string) => t.replace(/[0-9a-f]{32}/g, '<id>').replace(/^Edge set: \d+$/m, 'Edge set: <n>');
   expect(mask(b)).toBe(mask(a));
 });
 
-it.each(['sorted', 'reversed'] as const)('hadron_run_action resolves referenced nodes by priority, loc, id (inserted %s)', async (order) => {
+it.each(['sorted', 'reversed'] as const)('amalit_run_action resolves referenced nodes by priority, loc, id (inserted %s)', async (order) => {
   await seedEdges(order);
-  const text = await createTestableMcpServer(auth()).callToolText('hadron_run_action', { urn: urnOf('ord:s') });
+  const text = await createTestableMcpServer(auth()).callToolText('amalit_run_action', { urn: urnOf('ord:s') });
   expect(referencedOrder(text)).toEqual(PRIORITY_ORDER);
 });

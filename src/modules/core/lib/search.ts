@@ -1,6 +1,6 @@
 /**
  * Graph-neighbour expansion for node search — the `expand` (BFS) helper shared
- * by the GraphQL `findNodes` resolver and the MCP `hadron_find_nodes` surface.
+ * by the GraphQL `findNodes` resolver and the MCP `amalit_find_nodes` surface.
  *
  * Lives in `src/lib/` (no MCP / GraphQL deps) so both consumers can import
  * from a leaf module — extracted in PR-223 review to break the circular

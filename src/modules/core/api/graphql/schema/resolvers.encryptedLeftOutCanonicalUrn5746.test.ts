@@ -2,7 +2,7 @@
  * #5746 (cor:urn:010:01, cor:sec:040:05): `encryptedLeftOut` names each left-out memory by its canonical EMITTED URN (`hrn:mem:…`),
  * composed through the same path as `Memory.urn`, never by the stored bare identifier. Covers a stored short form, a stored v1 (`::`)
  * form and a handle-rooted private memory (`@handle:…`), on `findNodes` (a `data` where and a `data` sort), `findObjects`, and the MCP
- * `hadron_find_nodes` note and `hadron_find_objects` output. A memory whose stored identifier cannot be composed is still NAMED (as
+ * `amalit_find_nodes` note and `amalit_find_objects` output. A memory whose stored identifier cannot be composed is still NAMED (as
  * stored), never dropped (gate condition 2). Which memories are named, and when the notice fires, are unchanged.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -132,13 +132,13 @@ describe('#5746 findObjects names the memory by the canonical emitted URN', () =
 });
 
 describe('#5746 MCP projections carry the canonical form', () => {
-  it('hadron_find_objects output names the v1-stored memory as hrn:mem:…', async () => {
-    const out = JSON.parse(await createTestableMcpServer(auth()).callToolText('hadron_find_objects', { memoryUrn: `hrn:mem:${org.urn}:legacy`, type: 'rec', where: dataWhere }));
+  it('amalit_find_objects output names the v1-stored memory as hrn:mem:…', async () => {
+    const out = JSON.parse(await createTestableMcpServer(auth()).callToolText('amalit_find_objects', { memoryUrn: `hrn:mem:${org.urn}:legacy`, type: 'rec', where: dataWhere }));
     expect(out.encryptedLeftOut).toEqual([`hrn:mem:${org.urn}:legacy`]);
   });
 
-  it('hadron_find_nodes note names the memory as hrn:mem:…, not the stored identifier', async () => {
-    const text = await createTestableMcpServer(auth()).callToolText('hadron_find_nodes', { memoryUrn: `hrn:mem:${org.urn}:legacy`, query: '*', where: dataWhere });
+  it('amalit_find_nodes note names the memory as hrn:mem:…, not the stored identifier', async () => {
+    const text = await createTestableMcpServer(auth()).callToolText('amalit_find_nodes', { memoryUrn: `hrn:mem:${org.urn}:legacy`, query: '*', where: dataWhere });
     expect(text).toContain('[degraded:encrypted_data_left_out]');
     expect(text).toContain(`so hrn:mem:${org.urn}:legacy was left out of this search`);
     expect(text).not.toContain(`${org.urn}::legacy`);

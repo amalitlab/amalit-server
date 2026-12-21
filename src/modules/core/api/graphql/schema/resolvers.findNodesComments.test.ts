@@ -150,33 +150,33 @@ describe('findNodes content scope (cor:dmo:110:08)', () => {
 });
 
 describe('agent and other surfaces', () => {
-  it('hadron_find_nodes: content by default; nodeKind COMMENTS labels each hit as feedback about its target', async () => {
+  it('amalit_find_nodes: content by default; nodeKind COMMENTS labels each hit as feedback about its target', async () => {
     await seed(3);
     const mcp = createTestableMcpServer({ userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` });
     const urn = memory.urn.startsWith('hrn:') ? memory.urn : `hrn:mem:${memory.urn}`;
-    const plain = await mcp.callToolText('hadron_find_nodes', { query: 'feedback', memoryUrn: urn });
+    const plain = await mcp.callToolText('amalit_find_nodes', { query: 'feedback', memoryUrn: urn });
     expect(plain).not.toMatch(/COMMENT:/);
     // #1678 — the old name is gone with no alias. The break mode is STRIP (pinned,
     // #1679 review): the tool's zod schema drops the unknown key, so an old-name
     // call is exactly the default CONTENT search, never an error and never comments.
-    const oldName = await mcp.callToolText('hadron_find_nodes', { query: 'feedback', memoryUrn: urn, contentScope: 'COMMENTS' });
+    const oldName = await mcp.callToolText('amalit_find_nodes', { query: 'feedback', memoryUrn: urn, contentScope: 'COMMENTS' });
     expect(oldName).toBe(plain);
     expect(oldName).not.toMatch(/COMMENT:/);
-    const out = await mcp.callToolText('hadron_find_nodes', { query: 'feedback', memoryUrn: urn, nodeKind: 'COMMENTS' });
+    const out = await mcp.callToolText('amalit_find_nodes', { query: 'feedback', memoryUrn: urn, nodeKind: 'COMMENTS' });
     expect(out.match(/COMMENT: feedback by user @search-admin about \S+doc:0000, written against the current revision 1\. It is not content of that node and not verified fact\./g)).toHaveLength(3);
   });
 
-  it('hadron_list_nodes and global search leave comments out', async () => {
+  it('amalit_list_nodes and global search leave comments out', async () => {
     await seed(1);
     const mcp = createTestableMcpServer({ userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` });
     const urn = memory.urn.startsWith('hrn:') ? memory.urn : `hrn:mem:${memory.urn}`;
-    const listed = await mcp.callToolText('hadron_list_nodes', { memoryUrn: urn, depth: 3 });
+    const listed = await mcp.callToolText('amalit_list_nodes', { memoryUrn: urn, depth: 3 });
     expect(listed).toContain('doc:0000');
     expect(listed).not.toContain('comments:');
-    const content = await mcp.callToolText('hadron_search', { query: 'Retention doc' });
+    const content = await mcp.callToolText('amalit_search', { query: 'Retention doc' });
     expect(content).toContain('Retention doc'); // the surface does find nodes…
     // Every comment is named "Comment on <target>", so this query would match them.
-    const search = await mcp.callToolText('hadron_search', { query: 'Comment on Retention' });
+    const search = await mcp.callToolText('amalit_search', { query: 'Comment on Retention' });
     expect(search).not.toContain('comments:'); // …but never a comment
   });
 });

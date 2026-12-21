@@ -37,11 +37,11 @@ beforeEach(async () => {
   await db.session.create({ data: { id: generateId(), userId: user.id, type: 'DEVELOPER', startedAt: new Date() } });
 });
 
-describe('hadron_whoami — snapshot contract (#2314)', () => {
+describe('amalit_whoami — snapshot contract (#2314)', () => {
   it('opens a callback transaction at RepeatableRead', async () => {
     const spy = vi.spyOn(db, '$transaction');
     try {
-      await createTestableMcpServer(auth()).callToolText('hadron_whoami', {});
+      await createTestableMcpServer(auth()).callToolText('amalit_whoami', {});
       expect(spy).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ isolationLevel: 'RepeatableRead' }));
     } finally {
       spy.mockRestore();
@@ -49,7 +49,7 @@ describe('hadron_whoami — snapshot contract (#2314)', () => {
   });
 
   it('hands the selection filter the repeatable-read transaction client, not the pool', async () => {
-    await createTestableMcpServer(auth()).callToolText('hadron_whoami', {});
+    await createTestableMcpServer(auth()).callToolText('amalit_whoami', {});
     expect(seen.isolation).toEqual(['repeatable read']);
   });
 
@@ -79,7 +79,7 @@ describe('hadron_whoami — snapshot contract (#2314)', () => {
       ((fn: (tx: unknown) => unknown, opts?: unknown) => original((tx) => fn(record(tx as Record<string, unknown>)), opts)) as never,
     );
     try {
-      const out = await createTestableMcpServer(auth()).callToolText('hadron_whoami', {});
+      const out = await createTestableMcpServer(auth()).callToolText('amalit_whoami', {});
       expect(out).toContain('1 session(s):');
     } finally {
       spy.mockRestore();

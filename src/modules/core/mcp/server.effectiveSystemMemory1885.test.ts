@@ -5,8 +5,8 @@
  * `backend-engineer` reads its system memory and holds no access to
  * `engineer`'s, so every engineer node they see came through the child.
  *
- * Pinned: hadron_get_node, hadron_get_nodes (both forms), hadron_list_nodes and
- * hadron_find_nodes return the effective memory; inherited nodes keep their own
+ * Pinned: amalit_get_node, amalit_get_nodes (both forms), amalit_list_nodes and
+ * amalit_find_nodes return the effective memory; inherited nodes keep their own
  * URN, say `Inherited from`, and show none of the base's edges or records; the
  * child's own node wins; a base's boot prompt and overridden nodes never come
  * through, by any address.
@@ -77,9 +77,9 @@ beforeEach(async () => {
   await db.edge.create({ data: { memoryId: engineer.mem, sourceId: engRelease, targetId: engOpenPr, name: 'stage', loc: 'processes:release:stage:tasks:open-pr' } });
 });
 
-describe('hadron_get_node through the child', () => {
+describe('amalit_get_node through the child', () => {
   it('reads engineer\'s release process under its own URN, marked, its edge resolved to the child\'s override', async () => {
-    const out = await call('hadron_get_node', { urn: childUrn('processes:release') });
+    const out = await call('amalit_get_node', { urn: childUrn('processes:release') });
     expect(out).toContain('EngRelease body');
     expect(out).toContain(baseUrn('processes:release'));
     expect(out).toContain(`Inherited from: hrn:agent:${engineer.urn}`);
@@ -90,19 +90,19 @@ describe('hadron_get_node through the child', () => {
   });
 
   it('the child\'s own node wins; a base boot prompt and an overridden node are not reachable', async () => {
-    const own = await call('hadron_get_node', { urn: childUrn('tasks:open-pr') });
+    const own = await call('amalit_get_node', { urn: childUrn('tasks:open-pr') });
     expect(own).toContain('BackOpenPr body');
     expect(own).not.toContain('Inherited from');
-    expect(await call('hadron_get_node', { urn: childUrn('prompts:boot') })).toMatch(/not found/);
+    expect(await call('amalit_get_node', { urn: childUrn('prompts:boot') })).toMatch(/not found/);
     // S7: by its own URN, the overridden node, and (until the A/B ruling) every base node.
-    expect(await call('hadron_get_node', { urn: baseUrn('tasks:open-pr') })).toMatch(/not found/i);
-    expect(await call('hadron_get_node', { urn: baseUrn('processes:release') })).toMatch(/not found/i);
+    expect(await call('amalit_get_node', { urn: baseUrn('tasks:open-pr') })).toMatch(/not found/i);
+    expect(await call('amalit_get_node', { urn: baseUrn('processes:release') })).toMatch(/not found/i);
   });
 });
 
-describe('hadron_get_nodes matches the single read', () => {
+describe('amalit_get_nodes matches the single read', () => {
   it('an explicit set through the child returns the inherited node marked, the own node, and lists the rest unavailable', async () => {
-    const out = await call('hadron_get_nodes', {
+    const out = await call('amalit_get_nodes', {
       refs: [childUrn('processes:release'), childUrn('tasks:open-pr'), childUrn('prompts:boot'), baseUrn('tasks:open-pr')],
     });
     expect(out).toContain('EngRelease body');
@@ -114,16 +114,16 @@ describe('hadron_get_nodes matches the single read', () => {
   });
 
   it('a prefix read of the child\'s tasks is its effective tasks', async () => {
-    const out = await call('hadron_get_nodes', { memoryUrn: `hrn:mem:${backend.memUrn}`, locPrefix: 'tasks:' });
+    const out = await call('amalit_get_nodes', { memoryUrn: `hrn:mem:${backend.memUrn}`, locPrefix: 'tasks:' });
     expect(out).toContain('BackOpenPr body');
     expect(out).toContain('EngShip body');
     expect(out).not.toContain('EngOpenPr body');
   });
 });
 
-describe('hadron_list_nodes and hadron_find_nodes over the child', () => {
+describe('amalit_list_nodes and amalit_find_nodes over the child', () => {
   it('lists the effective tree, inherited rows under their own URN and marked', async () => {
-    const out = await call('hadron_list_nodes', { memoryUrn: `hrn:mem:${backend.memUrn}`, depth: 3 });
+    const out = await call('amalit_list_nodes', { memoryUrn: `hrn:mem:${backend.memUrn}`, depth: 3 });
     expect(out).toContain(`${baseUrn('processes:release')} — EngRelease [info] (inherited from hrn:agent:${engineer.urn})`);
     expect(out).toContain(`${baseUrn('tasks:ship')} — EngShip [info] (inherited`);
     expect(out).toContain(`${childUrn('tasks:open-pr')} — BackOpenPr`);
@@ -132,7 +132,7 @@ describe('hadron_list_nodes and hadron_find_nodes over the child', () => {
   });
 
   it('finds runnable tasks across the effective memory', async () => {
-    const out = await call('hadron_find_nodes', { query: '*', memoryUrn: `hrn:mem:${backend.memUrn}`, isRunnable: true });
+    const out = await call('amalit_find_nodes', { query: '*', memoryUrn: `hrn:mem:${backend.memUrn}`, isRunnable: true });
     expect(out).toContain('BackOpenPr');
     expect(out).toContain('EngShip');
     expect(out).toContain(`Inherited from: hrn:agent:${engineer.urn}`);
@@ -149,13 +149,13 @@ describe('ruling 6 — a write at an inherited loc through the child never write
     await db.orgMember.create({ data: { organizationId: org.id, userId: adminId, role: 'ADMIN' } });
     const admin = createTestableMcpServer({ userId: adminId, roles: ['READER'], clientId: `user:${adminId}` });
     // An update through the child names no node of the child's own: nothing to update, and never the base.
-    expect(await admin.callToolText('hadron_update_node', { urn: childUrn('processes:release'), content: 'CHILD EDIT' })).toMatch(/not found/i);
+    expect(await admin.callToolText('amalit_update_node', { urn: childUrn('processes:release'), content: 'CHILD EDIT' })).toMatch(/not found/i);
     // Creating the loc in the child writes the child's own node.
-    expect(await admin.callToolText('hadron_create_node', { urn: childUrn('processes:release'), name: 'BackRelease', content: 'BackRelease body' })).toMatch(/saved|created/i);
+    expect(await admin.callToolText('amalit_create_node', { urn: childUrn('processes:release'), name: 'BackRelease', content: 'BackRelease body' })).toMatch(/saved|created/i);
     const after = await db.node.findFirstOrThrow({ where: { id: before.id } });
     expect(after.content).toBe(before.content);
     expect(after.revSeq).toBe(before.revSeq);
-    const out = await call('hadron_get_node', { urn: childUrn('processes:release') });
+    const out = await call('amalit_get_node', { urn: childUrn('processes:release') });
     expect(out).toContain('BackRelease body');
     expect(out).not.toContain('Inherited from');
   });
@@ -170,9 +170,9 @@ describe('P2-2 (Diego, #1891) — an inherited node\'s validation shows state on
       data: { nodeId: release.id, memoryId: engineer.mem, nodeRevSeq: release.revSeq, validationTaskId: validator.id, validationTaskRevSeq: validator.revSeq, outcome: 'PASS' },
     });
     for (const out of [
-      await call('hadron_get_node', { urn: childUrn('processes:release') }),
-      await call('hadron_get_nodes', { refs: [childUrn('processes:release')] }),
-      await call('hadron_get_nodes', { memoryUrn: `hrn:mem:${backend.memUrn}`, locPrefix: 'processes:' }),
+      await call('amalit_get_node', { urn: childUrn('processes:release') }),
+      await call('amalit_get_nodes', { refs: [childUrn('processes:release')] }),
+      await call('amalit_get_nodes', { memoryUrn: `hrn:mem:${backend.memUrn}`, locPrefix: 'processes:' }),
     ]) {
       expect(out).toContain('EngRelease body');
       const line = out.split('\n').find((l) => l.startsWith('Validation:'))!;
@@ -196,23 +196,23 @@ describe('the Signatures line: inherited sanitization and the #1902 switch, comb
     const inheritedId = await idAt(engineer.mem, 'processes:release');
     const ownId = await idAt(backend.mem, 'notes:own');
 
-    const inherited = await call('hadron_get_node', { urn: childUrn('processes:release') });
+    const inherited = await call('amalit_get_node', { urn: childUrn('processes:release') });
     expect(inherited).toContain('Inherited from');
     expect(lines(inherited)).toEqual([]);
 
-    const own = await call('hadron_get_node', { urn: childUrn('notes:own') });
+    const own = await call('amalit_get_node', { urn: childUrn('notes:own') });
     expect(lines(own)).toEqual(['Signatures: none']);
 
     expect(loaded()).toContain(ownId);
     expect(loaded()).not.toContain(inheritedId);
   });
 
-  it('switch on, batch read: the same, in one hadron_get_nodes', async () => {
+  it('switch on, batch read: the same, in one amalit_get_nodes', async () => {
     vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true');
     const inheritedId = await idAt(engineer.mem, 'processes:release');
     const ownId = await idAt(backend.mem, 'notes:own');
 
-    const out = await call('hadron_get_nodes', { refs: [childUrn('processes:release'), childUrn('notes:own')] });
+    const out = await call('amalit_get_nodes', { refs: [childUrn('processes:release'), childUrn('notes:own')] });
     expect(out).toContain('EngRelease body');
     expect(out).toContain('BackOwn body');
     expect(lines(out)).toEqual(['Signatures: none']);
@@ -223,10 +223,10 @@ describe('the Signatures line: inherited sanitization and the #1902 switch, comb
   it('switch off: neither node shows a line, and nothing is loaded', async () => {
     vi.stubEnv('PASSKEY_SIGNING_ENABLED', '');
     const single = [
-      await call('hadron_get_node', { urn: childUrn('processes:release') }),
-      await call('hadron_get_node', { urn: childUrn('notes:own') }),
+      await call('amalit_get_node', { urn: childUrn('processes:release') }),
+      await call('amalit_get_node', { urn: childUrn('notes:own') }),
     ];
-    const batch = await call('hadron_get_nodes', { refs: [childUrn('processes:release'), childUrn('notes:own')] });
+    const batch = await call('amalit_get_nodes', { refs: [childUrn('processes:release'), childUrn('notes:own')] });
     for (const out of [...single, batch]) expect(lines(out)).toEqual([]);
     expect(loaded()).toEqual([]);
   });
@@ -240,7 +240,7 @@ it('#2774 renders inherited edge endpoint metadata without loading their bodies'
   await db.node.update({ where: { id: release.id }, data: { abstract: 'Inherited summary' } });
   await db.node.updateMany({ where: { id: { in: [...endpointIds] } }, data: { content: 'UNSELECTED'.repeat(16_384) } });
   await db.edge.create({ data: { memoryId: engineer.mem, sourceId: ship.id, targetId: release.id, name: 'before', loc: 'ship-before-release' } });
-  const single = await call('hadron_get_node', { urn: childUrn('processes:release'), contentScope: 'abstract', raw: true });
+  const single = await call('amalit_get_node', { urn: childUrn('processes:release'), contentScope: 'abstract', raw: true });
   let bytes = 0;
   const edges = db.edge.findMany.bind(db.edge);
   const edgeSpy = vi.spyOn(db.edge, 'findMany').mockImplementation((async (args: any) => {
@@ -255,7 +255,7 @@ it('#2774 renders inherited edge endpoint metadata without loading their bodies'
     return row;
   }) as typeof db.node.findUnique);
   try {
-    const batch = await call('hadron_get_nodes', { refs: [childUrn('processes:release')], contentScope: 'abstract', raw: true });
+    const batch = await call('amalit_get_nodes', { refs: [childUrn('processes:release')], contentScope: 'abstract', raw: true });
     expect(batch).toContain(single);
     expect(batch).toContain(childUrn('tasks:open-pr'));
     expect(batch).toContain(baseUrn('tasks:ship'));
@@ -290,7 +290,7 @@ function beforeRenderSnapshot(change: () => Promise<unknown>) {
 it.each(['refs', 'prefix'] as const)('#2774 withholds inherited bodies when inheritance ends between passes (%s)', async (form) => {
   const race = beforeRenderSnapshot(() => db.agent.update({ where: { id: backend.id }, data: { extendsAgentId: null } }));
   try {
-    const output = await call('hadron_get_nodes', {
+    const output = await call('amalit_get_nodes', {
       ...(form === 'refs' ? { refs: [childUrn('processes:release')] }
         : { memoryUrn: `hrn:mem:${backend.memUrn}`, locPrefix: 'processes:release' }),
       contentScope: 'all', raw: true,
@@ -305,7 +305,7 @@ it('#2774 withholds an old loc renamed between metadata and render', async () =>
   const own = await db.node.findFirstOrThrow({ where: { memoryId: backend.mem, loc: 'notes:own' } });
   const race = beforeRenderSnapshot(() => db.node.update({ where: { id: own.id }, data: { loc: 'notes:renamed' } }));
   try {
-    const output = await call('hadron_get_nodes', { refs: [childUrn('notes:own')], contentScope: 'all', raw: true });
+    const output = await call('amalit_get_nodes', { refs: [childUrn('notes:own')], contentScope: 'all', raw: true });
     expect(race.changed(), output).toBe(true);
     expect(output).toContain('1 unavailable');
     expect(output).toContain(childUrn('notes:own'));
@@ -317,7 +317,7 @@ it('#2774 withholds an old loc renamed between metadata and render', async () =>
 it('#2774 reauthorizes before reading a body after access is revoked between passes', async () => {
   const race = beforeRenderSnapshot(() => db.appMember.deleteMany({ where: { userId: reader } }));
   try {
-    const output = await call('hadron_get_nodes', { refs: [childUrn('notes:own')], contentScope: 'all', raw: true });
+    const output = await call('amalit_get_nodes', { refs: [childUrn('notes:own')], contentScope: 'all', raw: true });
     expect(race.changed(), output).toBe(true);
     expect(output).toContain('1 unavailable');
     expect(output).not.toContain('BackOwn body');

@@ -1,5 +1,5 @@
 /**
- * #5268 — the wrong-type (shape) refusal of `hadron_get_nodes` names the
+ * #5268 — the wrong-type (shape) refusal of `amalit_get_nodes` names the
  * failing ref by its POSITION in the caller's `refs`, never by its text.
  *
  * Mirrors the GraphQL pin file (resolvers.batchRefIndex5268.test.ts): the two
@@ -62,18 +62,18 @@ const nodeUrn = (loc: string) => `${MEM_URN}::${loc}`;
 const wrongType = () => `hrn:mem:${MEM_URN}`;
 
 function batchRead(params: Record<string, unknown>) {
-  return createTestableMcpServer(adminAuth()).callToolText('hadron_get_nodes', params);
+  return createTestableMcpServer(adminAuth()).callToolText('amalit_get_nodes', params);
 }
 
 async function addNode(loc: string) {
-  await createTestableMcpServer(adminAuth()).callToolText('hadron_create_node', {
+  await createTestableMcpServer(adminAuth()).callToolText('amalit_create_node', {
     urn: nodeUrn(loc),
     name: `Node-${loc}`,
     content: `${loc} body`,
   });
 }
 
-describe('hadron_get_nodes — wrong-type refusal names the failing ref by position (#5268)', () => {
+describe('amalit_get_nodes — wrong-type refusal names the failing ref by position (#5268)', () => {
   it('answers text ending (the ref at index N) for the bad ref among good ones', async () => {
     await addNode('one');
     await addNode('two');
@@ -140,7 +140,7 @@ describe('hadron_get_nodes — wrong-type refusal names the failing ref by posit
   });
 });
 
-describe('hadron_get_nodes — the quiet path is untouched by the position (#5268 FIT condition 1)', () => {
+describe('amalit_get_nodes — the quiet path is untouched by the position (#5268 FIT condition 1)', () => {
   it('a well-formed ref that names nothing readable stays in Unavailable, no position', async () => {
     await addNode('one');
 

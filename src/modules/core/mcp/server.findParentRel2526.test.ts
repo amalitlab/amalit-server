@@ -22,20 +22,20 @@ function parentArgs(memory: { urn: string }, mode: 'qualified' | 'scoped') {
 
 it.each(['qualified', 'scoped'] as const)('finds all children for a private owner via %s parent', async mode => {
   const {srv, memory} = await fixture();
-  expect(await srv.callToolText('hadron_find_nodes', {query:'*', memoryUrn:`hrn:mem:${memory.urn}`})).toContain('alpha-note');
-  const text = await srv.callToolText('hadron_find_nodes', {query:'*', ...parentArgs(memory,mode)});
+  expect(await srv.callToolText('amalit_find_nodes', {query:'*', memoryUrn:`hrn:mem:${memory.urn}`})).toContain('alpha-note');
+  const text = await srv.callToolText('amalit_find_nodes', {query:'*', ...parentArgs(memory,mode)});
   for (const name of children) expect(text).toContain(name);
 });
 it('keeps the knowledge ADMIN and unscoped private discovery controls', async () => {
   const {srv} = await fixture('knowledge');
-  expect(await srv.callToolText('hadron_find_nodes', {query:'*', parentRel:'qa-facts'})).toContain('alpha-note');
+  expect(await srv.callToolText('amalit_find_nodes', {query:'*', parentRel:'qa-facts'})).toContain('alpha-note');
 });
 it('makes unknown and foreign private qualified parents indistinguishable', async () => {
   const {memory} = await fixture();
   const other = await db.user.create({data:{handle:'foreign',roles:['ADMIN']}});
   const srv=createTestableMcpServer({userId:other.id,roles:['ADMIN'],clientId:`user:${other.id}`});
   for(const urn of [memory.urn,'parent2526.example:missing']) {
-    expect(await srv.callToolText('hadron_find_nodes',{query:'*',parentRel:`hrn:node:${urn}:qa-facts`})).toBe('No nodes found matching "*".');
+    expect(await srv.callToolText('amalit_find_nodes',{query:'*',parentRel:`hrn:node:${urn}:qa-facts`})).toBe('No nodes found matching "*".');
   }
 });
 it.each(['qualified', 'scoped'] as const)('keeps explicit owner access after participation is removed for a %s parent (#5669)', async mode => {
@@ -50,13 +50,13 @@ it.each(['qualified', 'scoped'] as const)('keeps explicit owner access after par
   const srv = createTestableMcpServer({ ...auth, appId: otherApp.id });
   await db.appMember.create({ data: { appId: app.id, userId: user.id, role: 'owner' } });
   const args = {query:'*', ...parentArgs(memory, mode)};
-  expect(await srv.callToolText('hadron_find_nodes', args)).toContain('alpha-note');
+  expect(await srv.callToolText('amalit_find_nodes', args)).toContain('alpha-note');
   await db.appMember.delete({ where: { appId_userId: { appId: app.id, userId: user.id } } });
-  const reached = await srv.callToolText('hadron_find_nodes', args);
+  const reached = await srv.callToolText('amalit_find_nodes', args);
   for (const name of children) expect(reached).toContain(name);
 });
 
-it.each(['hadron_find_nodes','hadron_list_nodes'])('keeps a colon loc scoped to the supplied memory on %s', async tool => {
+it.each(['amalit_find_nodes','amalit_list_nodes'])('keeps a colon loc scoped to the supplied memory on %s', async tool => {
  const {srv,memory,org,user}=await fixture('knowledge');
  const other=await db.memory.create({data:{urn:'parent2526.example:private',name:'private',class:'private',userId:user.id,organizationId:org.id}});
  for(const [memoryId,name] of [[memory.id,'discovery-only'],[other.id,'scoped-only']])
@@ -66,16 +66,16 @@ it.each(['hadron_find_nodes','hadron_list_nodes'])('keeps a colon loc scoped to 
 });
 it.each(['hrn:node:foo', 'urn:node:foo:bar', 'hrn:node:parent2526.example:tree', 'hrn:memory:parent2526.example:tree'])('refuses malformed/wrong-kind parent %s', async parentRel => {
  const {srv}=await fixture();
- expect(await srv.callTool('hadron_find_nodes',{query:'*',parentRel})).toMatchObject({isError:true});
+ expect(await srv.callTool('amalit_find_nodes',{query:'*',parentRel})).toMatchObject({isError:true});
 });
 it('authorizes dual references before diagnosing a mismatch', async () => {
  const {srv,memory,org,user}=await fixture();
  const parentRel=`hrn:node:${memory.urn}:qa-facts`;
- expect(await srv.callToolText('hadron_find_nodes',{query:'*',parentRel,memoryUrn:`hrn:mem:${memory.urn}`})).toContain('alpha-note');
+ expect(await srv.callToolText('amalit_find_nodes',{query:'*',parentRel,memoryUrn:`hrn:mem:${memory.urn}`})).toContain('alpha-note');
  const other=await db.memory.create({data:{urn:'parent2526.example:other',name:'other',class:'private',userId:user.id,organizationId:org.id}});
- expect(await srv.callTool('hadron_find_nodes',{query:'*',parentRel,memoryUrn:`hrn:mem:${other.urn}`})).toMatchObject({isError:true,content:[{type:'text',text:'parentRel and memoryUrn must name the same memory.'}]});
+ expect(await srv.callTool('amalit_find_nodes',{query:'*',parentRel,memoryUrn:`hrn:mem:${other.urn}`})).toMatchObject({isError:true,content:[{type:'text',text:'parentRel and memoryUrn must name the same memory.'}]});
  const foreign=await db.user.create({data:{handle:'foreign-scope'}});
  await db.memory.update({where:{id:other.id},data:{userId:foreign.id}});
- const denied=await srv.callToolText('hadron_find_nodes',{query:'*',parentRel,memoryUrn:`hrn:mem:${other.urn}`});
- expect(denied).toBe('Memory not found or invalid. Use hadron_list_memories to see what is available.');
+ const denied=await srv.callToolText('amalit_find_nodes',{query:'*',parentRel,memoryUrn:`hrn:mem:${other.urn}`});
+ expect(denied).toBe('Memory not found or invalid. Use amalit_list_memories to see what is available.');
 });

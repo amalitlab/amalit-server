@@ -1,5 +1,5 @@
 /**
- * #589 — the path-pattern dialect of `hadron_match_paths`
+ * #589 — the path-pattern dialect of `amalit_match_paths`
  * (hrn:node:hadronmemory.com:specs:cor:api:020:01): `*` matches any run of characters within one `/` segment, `**` as a
  * whole segment matches zero or more segments, `?` matches one character other than `/`; every other character matches
  * itself, case-sensitive, over the whole path. No braces, character classes or negation.

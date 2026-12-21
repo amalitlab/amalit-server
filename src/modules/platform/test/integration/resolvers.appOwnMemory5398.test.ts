@@ -105,8 +105,8 @@ describe('#5398 a pure App key reads and lists its own App\'s shared app-class m
     expect(await canReadMemory(db as never, auth, own.id)).toBe(true);
     expect([...(await filterReadableMemoryIds(db as never, auth, [own.id]))]).toEqual([own.id]);
     const mcp = createTestableMcpServer(auth);
-    expect(await mcp.callToolText('hadron_list_memories', {})).toContain(own.urn);
-    expect(await mcp.callToolText('hadron_get_node', { urn: nodeUrn(own) })).toContain('secret own');
+    expect(await mcp.callToolText('amalit_list_memories', {})).toContain(own.urn);
+    expect(await mcp.callToolText('amalit_get_node', { urn: nodeUrn(own) })).toContain('secret own');
   }, 30_000);
 
   it('the list equals the reads for the key (one parity pin over every shape in play)', async () => {
@@ -138,8 +138,8 @@ describe('#5398 controls (green on main, stay green)', () => {
     expect(await canReadMemory(db as never, auth, m.id)).toBe(false);
     expect((await getMemoryAccess(db as never, auth)).has(m.id)).toBe(false);
     const mcp = createTestableMcpServer(auth);
-    const hidden = await mcp.callToolText('hadron_get_node', { urn: nodeUrn(m) });
-    const absent = await mcp.callToolText('hadron_get_node', { urn: nodeUrn(missing) });
+    const hidden = await mcp.callToolText('amalit_get_node', { urn: nodeUrn(m) });
+    const absent = await mcp.callToolText('amalit_get_node', { urn: nodeUrn(missing) });
     expect(hidden).not.toContain('secret');
     expect(hidden.replaceAll(m.urn, 'X')).toBe(absent.replaceAll(missing.urn, 'X'));
   };

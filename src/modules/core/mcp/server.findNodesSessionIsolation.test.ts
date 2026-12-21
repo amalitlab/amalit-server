@@ -1,8 +1,8 @@
 /**
- * #403 (PR2) — session-isolation of hadron_find_nodes for App-Key + active-session
+ * #403 (PR2) — session-isolation of amalit_find_nodes for App-Key + active-session
  * callers.
  *
- * hadron_find_nodes now delegates to resolvers.Query.findNodes, whose
+ * amalit_find_nodes now delegates to resolvers.Query.findNodes, whose
  * getAccessibleMemoryIds hard-isolates an App-Key + active-session caller to the
  * session's memory (+ the agent's system memory) — THE security boundary for
  * multi-user agents (checked ahead of any role). The MCP pre-scope memoryUrn /
@@ -123,7 +123,7 @@ beforeEach(async () => {
   };
 });
 
-describe('#403 — hadron_find_nodes session isolation (App-Key + active session)', () => {
+describe('#403 — amalit_find_nodes session isolation (App-Key + active session)', () => {
   it('memoryUrn scoped to a sibling (App-readable but out-of-session) returns "Memory not found"', async () => {
     expect(await canReadMemory(db, appSessionAuth(), fx.sessionMemory.id)).toBe(true);
     expect(await canReadMemory(db, appSessionAuth(), fx.siblingMemory.id)).toBe(false);
@@ -136,7 +136,7 @@ describe('#403 — hadron_find_nodes session isolation (App-Key + active session
       [fx.sessionMemory.id, fx.siblingMemory.id], { access: appFold }))
       .toEqual(new Set([fx.sessionMemory.id]));
     const srv = createTestableMcpServer(appSessionAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: 'alpha',
       memoryUrn: fx.siblingMemory.urn,
     });
@@ -148,7 +148,7 @@ describe('#403 — hadron_find_nodes session isolation (App-Key + active session
 
   it('memoryUrn scoped to the session memory resolves and returns its nodes (control)', async () => {
     const srv = createTestableMcpServer(appSessionAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: 'alpha',
       memoryUrn: fx.sessionMemory.urn,
     });
@@ -158,7 +158,7 @@ describe('#403 — hadron_find_nodes session isolation (App-Key + active session
 
   it('parentRel resolving into a sibling memory returns the "not found" envelope', async () => {
     const srv = createTestableMcpServer(appSessionAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: 'alpha',
       parentRel: `urn:node:${fx.siblingMemory.urn}::alpha-sibling`,
     });
@@ -168,7 +168,7 @@ describe('#403 — hadron_find_nodes session isolation (App-Key + active session
 
   it('a broad (unscoped) search only surfaces the session memory, never the sibling', async () => {
     const srv = createTestableMcpServer(appSessionAuth());
-    const text = await srv.callToolText('hadron_find_nodes', { query: 'alpha' });
+    const text = await srv.callToolText('amalit_find_nodes', { query: 'alpha' });
     expect(text).toContain('alpha-session');
     expect(text).not.toContain('alpha-sibling');
   });

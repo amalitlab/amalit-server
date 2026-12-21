@@ -356,7 +356,7 @@ describe('#4838 — a foreign org\'s PUBLIC Team Agent in a user-owned App (the 
   // system memory (the org arm of canManageAgentSystemMemory), so on MAIN this
   // door served them on an App they hold no participation in; the reach rule
   // (V58 keys reach on App participation) conceals them HERE while the generic
-  // node surface — updateNode / hadron_update_node_data, gated on memory write
+  // node surface — updateNode / amalit_update_node_data, gated on memory write
   // access alone — stays open to them: the register keeps its writers, this
   // door is what the concealment takes.
   let soloOwner: { id: string };

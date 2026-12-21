@@ -21,7 +21,7 @@ let memoryId: string;
 let orgId: string;
 const auth = (userId: string): AuthContext => ({ userId, roles: ['ADMIN'], clientId: `user:${userId}` });
 const mcp = (userId = ownerId, sessionId = 'key2122-a') => createTestableMcpServer(auth(userId), { sessionId });
-const read = (server: ReturnType<typeof mcp>) => server.callToolText('hadron_get_node', { urn: 'hrn:node:key2122.example:vault:secret' });
+const read = (server: ReturnType<typeof mcp>) => server.callToolText('amalit_get_node', { urn: 'hrn:node:key2122.example:vault:secret' });
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -42,28 +42,28 @@ describe('#2122 lock/unlock documented memory IDs', () => {
   it('owner unlocks by 32-hex ID, names the stored URN and reads plaintext', async () => {
     const server = mcp();
     expect(memoryId).toMatch(/^[a-f0-9]{32}$/);
-    const out = await server.callToolText('hadron_unlock_memory', { memoryUrn: memoryId, passphrase: PASS });
+    const out = await server.callToolText('amalit_unlock_memory', { memoryUrn: memoryId, passphrase: PASS });
     expect(out).toContain(`Memory unlocked for this session: ${URN}.`);
     expect(await read(server)).toContain('key2122 plaintext');
   });
 
   it('owner locks by ID after a URN unlock, dropping the actual cached key', async () => {
     const server = mcp();
-    expect(await server.callToolText('hadron_unlock_memory', { memoryUrn: FULL_URN, passphrase: PASS })).toContain('unlocked');
-    expect(await server.callToolText('hadron_lock_memory', { memoryUrn: memoryId })).toBe(`Memory locked for this session: ${memoryId}.`);
+    expect(await server.callToolText('amalit_unlock_memory', { memoryUrn: FULL_URN, passphrase: PASS })).toContain('unlocked');
+    expect(await server.callToolText('amalit_lock_memory', { memoryUrn: memoryId })).toBe(`Memory locked for this session: ${memoryId}.`);
     expect(sessionKeyCache.getByMemoryId(memoryId)).toBeNull();
     expect(await read(server)).toContain('Locked: encrypted memory');
   });
 
-  it.each(['hadron_unlock_memory', 'hadron_lock_memory'])('%s preserves exact missing text for non-owner, missing and deleted IDs/URNs', async (tool) => {
+  it.each(['amalit_unlock_memory', 'amalit_lock_memory'])('%s preserves exact missing text for non-owner, missing and deleted IDs/URNs', async (tool) => {
     const ownerSession = 'key2122-owner';
     const owner = mcp(ownerId, ownerSession);
-    expect(await owner.callToolText('hadron_unlock_memory', { memoryUrn: FULL_URN, passphrase: PASS })).toContain(`Memory unlocked for this session: ${URN}.`);
+    expect(await owner.callToolText('amalit_unlock_memory', { memoryUrn: FULL_URN, passphrase: PASS })).toContain(`Memory unlocked for this session: ${URN}.`);
     const ownerKey = sessionKeyCache.getByMemoryId(memoryId);
     expect(ownerKey).not.toBeNull();
     expect(sessionKeyCache.refCount(memoryId)).toBe(1);
     const foreign = mcp(strangerId, 'key2122-stranger');
-    const call = (server: ReturnType<typeof mcp>, input: string) => server.callToolText(tool, { memoryUrn: input, ...(tool === 'hadron_unlock_memory' ? { passphrase: PASS } : {}) });
+    const call = (server: ReturnType<typeof mcp>, input: string) => server.callToolText(tool, { memoryUrn: input, ...(tool === 'amalit_unlock_memory' ? { passphrase: PASS } : {}) });
     for (const input of [memoryId, FULL_URN, generateId(), 'hrn:mem:key2122.example:absent']) {
       expect(await call(foreign, input)).toBe('Memory not found.');
       expect(sessionKeyCache.getByMemoryId(memoryId)).toBe(ownerKey);
@@ -85,19 +85,19 @@ describe('#2122 lock/unlock documented memory IDs', () => {
     const plain = await db.memory.create({ data: { id: generateId(), organizationId: orgId, name: 'Plain', urn: 'key2122.example:plain', class: 'private', userId: ownerId } });
     const server = mcp();
     for (const input of [plain.id, 'hrn:mem:key2122.example:plain']) {
-      expect(await server.callToolText('hadron_unlock_memory', { memoryUrn: input, passphrase: PASS })).toBe(`Memory "${plain.urn}" is not encrypted.`);
+      expect(await server.callToolText('amalit_unlock_memory', { memoryUrn: input, passphrase: PASS })).toBe(`Memory "${plain.urn}" is not encrypted.`);
     }
   });
 
   it('wrong passphrases by ID are still refused without holding a key', async () => {
-    expect(await mcp().callToolText('hadron_unlock_memory', { memoryUrn: memoryId, passphrase: 'wrong' })).toContain('Wrong passphrase');
+    expect(await mcp().callToolText('amalit_unlock_memory', { memoryUrn: memoryId, passphrase: 'wrong' })).toContain('Wrong passphrase');
     expect(sessionKeyCache.getByMemoryId(memoryId)).toBeNull();
   });
 
-  it.each(['hadron_unlock_memory', 'hadron_lock_memory'])('%s still requires user authentication for both reference forms', async (tool) => {
+  it.each(['amalit_unlock_memory', 'amalit_lock_memory'])('%s still requires user authentication for both reference forms', async (tool) => {
     const server = createTestableMcpServer({ roles: [], clientId: 'app:synthetic-key2122' } as AuthContext, { sessionId: 'key2122-app' });
     for (const input of [memoryId, FULL_URN]) {
-      expect(await server.callToolText(tool, { memoryUrn: input, ...(tool === 'hadron_unlock_memory' ? { passphrase: PASS } : {}) })).toBe(`${tool} requires a user-authenticated MCP connection.`);
+      expect(await server.callToolText(tool, { memoryUrn: input, ...(tool === 'amalit_unlock_memory' ? { passphrase: PASS } : {}) })).toBe(`${tool} requires a user-authenticated MCP connection.`);
     }
   });
 
@@ -110,8 +110,8 @@ describe('#2122 lock/unlock documented memory IDs', () => {
     }
     const input = `hrn:mem:key2122.example:${kind}`;
     const server = mcp();
-    expect(await server.callToolText('hadron_unlock_memory', { memoryUrn: input, passphrase: PASS })).toContain(`Memory unlocked for this session: ${URN}.`);
-    expect(await server.callToolText('hadron_lock_memory', { memoryUrn: input })).toBe(`Memory locked for this session: ${input}.`);
+    expect(await server.callToolText('amalit_unlock_memory', { memoryUrn: input, passphrase: PASS })).toContain(`Memory unlocked for this session: ${URN}.`);
+    expect(await server.callToolText('amalit_lock_memory', { memoryUrn: input })).toBe(`Memory locked for this session: ${input}.`);
     expect(sessionKeyCache.getByMemoryId(memoryId)).toBeNull();
   });
 });

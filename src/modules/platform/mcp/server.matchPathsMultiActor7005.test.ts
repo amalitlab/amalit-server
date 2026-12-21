@@ -1,5 +1,5 @@
 /**
- * #7005 item 11 — `hadron_match_paths` is actor-neutral (cor:api:020:01): a connection that carries two workers' sessions
+ * #7005 item 11 — `amalit_match_paths` is actor-neutral (cor:api:020:01): a connection that carries two workers' sessions
  * is not asked which of them is calling. The call names no `session` and gets an answer, over the real Streamable HTTP
  * transport, where the shared-connection registry lives.
  *
@@ -63,7 +63,7 @@ beforeEach(async () => {
   await serveEveryAgent(db);
 });
 
-describe('#7005 hadron_match_paths on a connection carrying two workers', () => {
+describe('#7005 amalit_match_paths on a connection carrying two workers', () => {
   it('asks for no session and answers', async () => {
     const h = { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
     const init = await fetch(`${baseUrl}/mcp`, {
@@ -100,11 +100,11 @@ describe('#7005 hadron_match_paths on a connection carrying two workers', () => 
         rememberConnectionBinding(sid, session, { workerId, agentId });
       }
       // Control: the connection really is ambiguous, so a tool that acts for someone refuses a call naming no session.
-      const write = await call('hadron_create_node', { urn: `hrn:node:${MEMORY_URN}:note`, name: 'Note' });
+      const write = await call('amalit_create_node', { urn: `hrn:node:${MEMORY_URN}:note`, name: 'Note' });
       expect(write.isError).toBe(true);
       expect(write.text).toContain('[session_ambiguous]');
 
-      const out = await call('hadron_match_paths', { memoryUrn: `hrn:mem:${MEMORY_URN}`, paths: ['lib/a.dart'] });
+      const out = await call('amalit_match_paths', { memoryUrn: `hrn:mem:${MEMORY_URN}`, paths: ['lib/a.dart'] });
       expect(out.isError).toBe(false);
       expect(out.text).toContain('Found 1 node(s)');
       expect(out.text).toContain('Dart gate');

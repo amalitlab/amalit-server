@@ -124,8 +124,8 @@ const ASKS_NODES = /requireNodeHeadroom\(|requireOwnerHeadroomMany\(/;
 /** Node inserts, by `file#function`. A `refuses` site's file must ask (`ASKS_NODES`). */
 const INSERTS: Record<string, InsertVerdict> = {
   [`src/modules/core/api/graphql/schema/resolvers.mutation.node.ts#writeNodeCoreRaw`]: { n: 1, kind: 'per-caller', because: 'the node writer core: each caller states `ownerLimit` (WRITE_NODE_CORE below); the create and revive branches check under the loc lock' },
-  'src/composition/mcp/server.ts#createMcpServerInstance.tool(hadron_create_node)': { n: 1, kind: 'refuses', because: 'MCP inline create (plain or revive), checked after the loc lock and the authoritative collision read' },
-  'src/composition/mcp/server.ts#createMcpServerInstance.tool(hadron_create_parent_node)': { n: 1, kind: 'refuses', because: 'MCP inline parent create, checked only when no row exists (the upsert leaves a tombstone deleted)' },
+  'src/composition/mcp/server.ts#createMcpServerInstance.tool(amalit_create_node)': { n: 1, kind: 'refuses', because: 'MCP inline create (plain or revive), checked after the loc lock and the authoritative collision read' },
+  'src/composition/mcp/server.ts#createMcpServerInstance.tool(amalit_create_parent_node)': { n: 1, kind: 'refuses', because: 'MCP inline parent create, checked only when no row exists (the upsert leaves a tombstone deleted)' },
   'src/modules/core/controller/operations/cloneMemory.ts#cloneMemoryGraphInTx': { n: 1, kind: 'refuses', because: 'the whole clone batch against the new memory\'s owner, before the createMany (also reached by cloneAgent)' },
   'src/modules/core/controller/operations/extractParentNode.ts#extractParentNodeGraph': { n: 1, kind: 'refuses', because: 'the copied rows against the new memory\'s owner; asked with amount 0 when it is a move within one owner (net zero), which the call skips' },
   'src/tools/gh/integrations/github/syncGraphFromGithub.ts#syncGraphFromGithubAsSystem': { n: 1, kind: 'refuses', because: 'the sync\'s net new live nodes, judged once at the end of its one transaction (alreadyWritten)' },
@@ -143,7 +143,7 @@ const INSERTS: Record<string, InsertVerdict> = {
   [`src/modules/team/api/graphql/schema/resolvers.teamWork.ts#teamWorkMutations.recordTeamWork`]: { n: 1, kind: 'counts-not-refused', because: 'a worklog record; never refused' },
   'src/modules/team/lib/contextReset/contextReset.ts#registerContextResetRecovery': { n: 1, kind: 'counts-not-refused', because: 'a context-reset checkpoint (a session handoff); never refused' },
   'src/modules/platform/lib/agentSkeleton.ts#seedAgentSkeleton': { n: 1, kind: 'counts-not-refused', because: 'an Agent\'s skeleton parents, part of creating the Agent (its own `agents` key is A7c)' },
-  'src/modules/chatbot/lib/chatbotAncestors.ts#createChatbotContainers': { n: 1, kind: 'counts-not-refused', because: '#5390: the empty container parents of a conversation, stage or prompt node. A door that refuses (writeNodeCore, hadron_create_node, hadron_create_parent_node) counts them in its own `amount` first; the Git sync in its net; the retrofit is a platform write, never refused' },
+  'src/modules/chatbot/lib/chatbotAncestors.ts#createChatbotContainers': { n: 1, kind: 'counts-not-refused', because: '#5390: the empty container parents of a conversation, stage or prompt node. A door that refuses (writeNodeCore, amalit_create_node, amalit_create_parent_node) counts them in its own `amount` first; the Git sync in its net; the retrofit is a platform write, never refused' },
 };
 
 /**
@@ -188,9 +188,9 @@ const WRITE_NODE_CORE: Record<string, { limits: string[]; size?: string[]; becau
  * marker that must be present. `refuses` also requires the file to ask (`ASKS_NODES`).
  */
 const NON_INSERT: Array<{ door: string; file: string; marker: string; kind: 'refuses' | 'counts-not-refused' | 'disabled'; because: string }> = [
-  { door: 'restoreNode (MCP hadron_restore_node delegates)', file: `src/modules/core/api/graphql/schema/resolvers.recovery.ts`, marker: 'requireNodeHeadroom(tx, { memoryId: memory.id', kind: 'refuses', because: 'un-deleting a node; the threads restored with it are counted, not refused' },
-  { door: 'moveNodeSubtree (GraphQL moveNode, MCP hadron_move_node)', file: 'src/modules/core/lib/nodeSubtreeMove.ts', marker: 'sameMemoryOwner', kind: 'refuses', because: 'a move into another owner: the subtree plus the carried comment threads' },
-  { door: 'MCP hadron_move_node', file: 'src/composition/mcp/server.ts', marker: 'ownerLimitCaller: ownerLimitCaller(auth)', kind: 'refuses', because: 'every memory-changing branch goes through moveNodeSubtree with the caller; the same-slot branch never changes memory' },
+  { door: 'restoreNode (MCP amalit_restore_node delegates)', file: `src/modules/core/api/graphql/schema/resolvers.recovery.ts`, marker: 'requireNodeHeadroom(tx, { memoryId: memory.id', kind: 'refuses', because: 'un-deleting a node; the threads restored with it are counted, not refused' },
+  { door: 'moveNodeSubtree (GraphQL moveNode, MCP amalit_move_node)', file: 'src/modules/core/lib/nodeSubtreeMove.ts', marker: 'sameMemoryOwner', kind: 'refuses', because: 'a move into another owner: the subtree plus the carried comment threads' },
+  { door: 'MCP amalit_move_node', file: 'src/composition/mcp/server.ts', marker: 'ownerLimitCaller: ownerLimitCaller(auth)', kind: 'refuses', because: 'every memory-changing branch goes through moveNodeSubtree with the caller; the same-slot branch never changes memory' },
   { door: 'mergeMemories', file: 'src/modules/core/controller/operations/mergeMemories.ts', marker: 'sameMemoryOwner', kind: 'refuses', because: 'a merge into another owner: a whole-relocation preflight plus the authoritative per-batch check' },
   { door: 'replaceSubtree', file: `src/modules/core/api/graphql/schema/resolvers.mutation.node.ts`, marker: 'replaceSubtree is unavailable', kind: 'disabled', because: 'disabled and throws today; a re-enable must classify it' },
   { door: 'account merge', file: 'src/modules/platform/lib/mergeOwnerNamespacedUrns.ts', marker: 'ownerUserId: targetUserId', kind: 'counts-not-refused', because: 'an account merge re-owns everything; the survivor may end over a cap (gate ruling 13-r)' },
@@ -308,7 +308,7 @@ const CONTENT_WRITES: Record<string, { n: number; checks: number; calls?: number
   'src/modules/core/lib/nodeRevisionSnapshot.ts': { n: 3, checks: 0, because: 'revision counters and fingerprints only' },
   'src/modules/core/lib/nodeSubtreeMove.ts': { n: 3, checks: 0, because: 'a move changes the address, not the content' },
   'src/modules/core/lib/tombstoneArchive.ts': { n: 1, checks: 0, because: 're-addresses a tombstone: no content' },
-  'src/composition/mcp/server.ts': { n: 8, checks: 4, calls: 4, because: 'hadron_create_node, hadron_update_node and both hadron_create_parent_node branches check; the rest are deletes, moves and vector bookkeeping' },
+  'src/composition/mcp/server.ts': { n: 8, checks: 4, calls: 4, because: 'amalit_create_node, amalit_update_node and both amalit_create_parent_node branches check; the rest are deletes, moves and vector bookkeeping' },
   'src/modules/core/services/embedding/obligation.ts': { n: 1, checks: 0, because: 'embedding bookkeeping columns only' },
   'src/modules/core/services/embedding/vectors.ts': { n: 1, checks: 0, because: 'embedding bookkeeping columns only' },
 };

@@ -2,7 +2,7 @@
  * #4813: an inline edge whose loc is whitespace-only or padded (`'  '`, `' a'`, `'a '`) is REFUSED with the existing
  * loc validation error at BOTH node-write doors, and nothing is written. The GraphQL door already refused (its
  * `validateLocOrThrow` probe was confirmed in the issue); the MCP inline-edge path (`resolveEdgeRefs`, shared by
- * `hadron_create_node` and `hadron_update_node`) stored all three as AUTHORED locs — those pins are red on main.
+ * `amalit_create_node` and `amalit_update_node`) stored all three as AUTHORED locs — those pins are red on main.
  * The refusal text must be byte-identical between the doors: the GraphQL `GraphQLError.message` and the MCP refusal
  * text are the same `validateLocOrThrow('loc')` string.
  *
@@ -46,7 +46,7 @@ const gqlRefusal = async (op: 'createNode' | 'updateNode', input: Record<string,
 /** An MCP refusal: isError set (#1789) and the text is the refusal string, not a success that says no. */
 const mcpRefusal = async (
   mcp: ReturnType<typeof mcpServer>,
-  tool: 'hadron_create_node' | 'hadron_update_node',
+  tool: 'amalit_create_node' | 'amalit_update_node',
   args: Record<string, unknown>,
 ): Promise<string> => {
   const res = (await mcp.callTool(tool, args)) as unknown as {
@@ -58,7 +58,7 @@ const mcpRefusal = async (
 };
 
 /** An MCP node write must say it wrote; reused to stage an existing authored edge before the refused replacement. */
-const mcpWrite = async (mcp: ReturnType<typeof mcpServer>, tool: 'hadron_create_node' | 'hadron_update_node', args: Record<string, unknown>) => {
+const mcpWrite = async (mcp: ReturnType<typeof mcpServer>, tool: 'amalit_create_node' | 'amalit_update_node', args: Record<string, unknown>) => {
   const text = await mcp.callToolText(tool, args);
   expect(text).toMatch(/^Node (saved|updated): /);
 };
@@ -73,22 +73,22 @@ beforeEach(async () => {
 
 // Tuple rows: a bare string row is one argument, and an empty-looking row must never collapse to zero arguments.
 describe.each([['  '], [' a'], ['a ']])('#4813 inline-edge loc %j is refused at both doors', (form) => {
-  it('MCP hadron_update_node: refused byte-identically, the outgoing set untouched (RED on main: it saved the loc)', async () => {
+  it('MCP amalit_update_node: refused byte-identically, the outgoing set untouched (RED on main: it saved the loc)', async () => {
     const a = await node('a');
     await node('c');
     const mcp = mcpServer();
-    await mcpWrite(mcp, 'hadron_update_node', { urn: urn('a'), edges: [{ targetUrn: urn('c'), name: 'uses', loc: 'custom' }] });
-    const text = await mcpRefusal(mcp, 'hadron_update_node', { urn: urn('a'), edges: [{ targetUrn: urn('c'), name: 'uses', loc: form }] });
+    await mcpWrite(mcp, 'amalit_update_node', { urn: urn('a'), edges: [{ targetUrn: urn('c'), name: 'uses', loc: 'custom' }] });
+    const text = await mcpRefusal(mcp, 'amalit_update_node', { urn: urn('a'), edges: [{ targetUrn: urn('c'), name: 'uses', loc: form }] });
     expect(text).toBe(INVALID_LOC);
     // No partial write: the replacement that was refused left the existing authored edge exactly as it was.
     const edges = await db.edge.findMany({ where: { sourceId: a.id, deletedAt: null } });
     expect(edges.map((e) => [e.loc, e.locAuthored])).toEqual([['custom', true]]);
   });
 
-  it('MCP hadron_create_node: refused byte-identically, no node and no edge written (RED on main: it saved the loc)', async () => {
+  it('MCP amalit_create_node: refused byte-identically, no node and no edge written (RED on main: it saved the loc)', async () => {
     await node('c');
     const mcp = mcpServer();
-    const text = await mcpRefusal(mcp, 'hadron_create_node', { urn: urn('n'), name: 'n', edges: [{ targetUrn: urn('c'), name: 'uses', loc: form }] });
+    const text = await mcpRefusal(mcp, 'amalit_create_node', { urn: urn('n'), name: 'n', edges: [{ targetUrn: urn('c'), name: 'uses', loc: form }] });
     expect(text).toBe(INVALID_LOC);
     expect(await db.node.findFirst({ where: { memoryId: mem.id, loc: 'n' } })).toBeNull();
     expect(await db.edge.count({ where: { memoryId: mem.id } })).toBe(0);
@@ -113,31 +113,31 @@ describe.each([['  '], [' a'], ['a ']])('#4813 inline-edge loc %j is refused at 
 // one non-whitespace charset form and one over-length atom — and a list holding ANY invalid loc is refused atomically:
 // no edge of the list is written (validation loops the whole list before any write).
 describe('#4813 MCP inline-edge loc: the full refusal surface, atomically', () => {
-  it('hadron_update_node: a bad-charset loc that is not whitespace is refused with the same text (F1)', async () => {
+  it('amalit_update_node: a bad-charset loc that is not whitespace is refused with the same text (F1)', async () => {
     const a = await node('a');
     await node('c');
     const mcp = mcpServer();
-    const text = await mcpRefusal(mcp, 'hadron_update_node', { urn: urn('a'), edges: [{ targetUrn: urn('c'), name: 'uses', loc: 'a!b' }] });
+    const text = await mcpRefusal(mcp, 'amalit_update_node', { urn: urn('a'), edges: [{ targetUrn: urn('c'), name: 'uses', loc: 'a!b' }] });
     expect(text).toBe(INVALID_LOC);
     expect(await db.edge.count({ where: { sourceId: a.id } })).toBe(0);
   });
 
-  it('hadron_create_node: an over-64-char atom is refused with the too-long text, nothing written (F1)', async () => {
+  it('amalit_create_node: an over-64-char atom is refused with the too-long text, nothing written (F1)', async () => {
     await node('c');
     const mcp = mcpServer();
-    const text = await mcpRefusal(mcp, 'hadron_create_node', { urn: urn('n'), name: 'n', edges: [{ targetUrn: urn('c'), name: 'uses', loc: 'a'.repeat(65) }] });
+    const text = await mcpRefusal(mcp, 'amalit_create_node', { urn: urn('n'), name: 'n', edges: [{ targetUrn: urn('c'), name: 'uses', loc: 'a'.repeat(65) }] });
     expect(text).toBe(TOO_LONG_LOC);
     expect(await db.node.findFirst({ where: { memoryId: mem.id, loc: 'n' } })).toBeNull();
     expect(await db.edge.count({ where: { memoryId: mem.id } })).toBe(0);
   });
 
-  it('hadron_update_node: a list [valid, invalid] is refused whole — not even the valid edge is written (F3)', async () => {
+  it('amalit_update_node: a list [valid, invalid] is refused whole — not even the valid edge is written (F3)', async () => {
     const a = await node('a');
     await node('c');
     await node('d');
     const mcp = mcpServer();
-    await mcpWrite(mcp, 'hadron_update_node', { urn: urn('a'), edges: [{ targetUrn: urn('c'), name: 'uses', loc: 'custom' }] });
-    const text = await mcpRefusal(mcp, 'hadron_update_node', {
+    await mcpWrite(mcp, 'amalit_update_node', { urn: urn('a'), edges: [{ targetUrn: urn('c'), name: 'uses', loc: 'custom' }] });
+    const text = await mcpRefusal(mcp, 'amalit_update_node', {
       urn: urn('a'),
       edges: [
         { targetUrn: urn('d'), name: 'uses', loc: 'validname' },
@@ -157,9 +157,9 @@ describe('#4813 MCP inline-edge loc: the full refusal surface, atomically', () =
 describe('#4813 the loc check precedes target resolution at both doors', () => {
   const MISSING = () => `hrn:node:${mem.urn}:does-not-exist`;
 
-  it('MCP hadron_create_node: invalid loc + missing target refuses with the loc error, not a target error', async () => {
+  it('MCP amalit_create_node: invalid loc + missing target refuses with the loc error, not a target error', async () => {
     const mcp = mcpServer();
-    const text = await mcpRefusal(mcp, 'hadron_create_node', { urn: urn('n'), name: 'n', edges: [{ targetUrn: MISSING(), name: 'uses', loc: '  ' }] });
+    const text = await mcpRefusal(mcp, 'amalit_create_node', { urn: urn('n'), name: 'n', edges: [{ targetUrn: MISSING(), name: 'uses', loc: '  ' }] });
     expect(text).toBe(INVALID_LOC);
   });
 

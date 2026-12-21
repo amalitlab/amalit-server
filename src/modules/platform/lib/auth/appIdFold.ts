@@ -236,7 +236,7 @@ type AppAccessRow = {
  * `chk_memory_class_app_id` makes REQUIRED for `class='app'`. The team space is
  * exactly such a row, so a team's own App members could not read the memory
  * hosting their team chat: `canReadMemory` fell through to this map and
- * `hadron_get_node` answered the no-existence-oracle `Memory not found`. Only a
+ * `amalit_get_node` answered the no-existence-oracle `Memory not found`. Only a
  * global ADMIN got through, via the bypass that sits above the map check — which
  * is why the gap first read as enumeration-only (#990 item 3).
  *
@@ -324,7 +324,7 @@ async function getAppTeamSpaceAccess(
     //   1. blocker 2 (#676 review) — a row owned by someone other than this
     //      App's owner never folds into the App's map at all.
     //   2. Copilot on PR #1004 — nor does the App's OWN owner's row fold into a
-    //      CO-MEMBER's map. This map IS the listing surface: hadron_list_memories
+    //      CO-MEMBER's map. This map IS the listing surface: amalit_list_memories
     //      re-checks canReadMemory only for the personal rows it folds in
     //      separately, so a map entry is listed as-is. Leaving it in would
     //      disclose the owner's memory name + urn to every co-member, even
@@ -656,7 +656,7 @@ async function participantTeamSpaceFolds(
 
 /**
  * #6715 (QMT A, QMX A; cor:dmo:050:13; ruling on #7039, comment 7782280237): is this a platform ADMIN/OWNER, acting as a
- * user, whose selected App they take no part in as the person they are? The MCP pins (`hadron_start_session`'s `app`
+ * user, whose selected App they take no part in as the person they are? The MCP pins (`amalit_start_session`'s `app`
  * and worker bind, `adoptAppFromSession`, `adoptAppFromWorker`) admit a caller `isAppParticipant` admits, which counts
  * the platform role as a participant of every organization's App; the role opens no Agent's instructions, so for such
  * a caller the selected App's fold carries no system memory. Participation is the shared set
@@ -787,7 +787,7 @@ async function installedSystemMemoryFolds(
  * **4. Strict-owner classes.** `personal`/`private` never enter an App-derived
  * map. Their identity, selected-App and subscription checks live in the
  * canonical per-memory gate; discovery callers consume this map directly and
- * cannot safely reproduce those checks. `hadron_list_memories` folds the
+ * cannot safely reproduce those checks. `amalit_list_memories` folds the
  * caller's own strict-owner rows in separately through that gate.
  */
 async function admissibleFoldRows(

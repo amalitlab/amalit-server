@@ -86,11 +86,11 @@ describe('#449 — node-level hard deletes remove PendingEdges aimed at the eras
     expect(await remainingTargets()).toEqual([rows.loc]);
   });
 
-  it('MCP hadron_delete_node(hard) removes both forms too', async () => {
+  it('MCP amalit_delete_node(hard) removes both forms too', async () => {
     const target = await node(mem.id, 'pas:030');
     const rows = await pendingAimedAt(target);
 
-    const text = await createTestableMcpServer(auth()).callToolText('hadron_delete_node', {
+    const text = await createTestableMcpServer(auth()).callToolText('amalit_delete_node', {
       urn: `hrn:node:${mem.urn}:pas:030`, hard: true,
     });
     expect(text).not.toMatch(/refused|not found/i);

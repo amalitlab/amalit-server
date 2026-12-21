@@ -1,5 +1,5 @@
 /**
- * #5284 (S4 of #4360) — `Query.agentInstructions` and `hadron_get_instructions`: one call that answers the role task
+ * #5284 (S4 of #4360) — `Query.agentInstructions` and `amalit_get_instructions`: one call that answers the role task
  * to follow, with its body, or that no task fits (Proposed cor:dmo:050:24; cor:dmo:050:15's "Finding a task by
  * phrase"; the `instructions.no-match` reservation under cor:agt:110:01).
  *
@@ -161,9 +161,9 @@ describe('#5284 the ranked list: score, phrase, cap', () => {
     expect(r.errors?.[0]?.message).toContain('symptom');
   });
 
-  it('MCP hadron_agent_tasks takes phrase and prints the score', async () => {
+  it('MCP amalit_agent_tasks takes phrase and prints the score', async () => {
     const srv = createTestableMcpServer({ ...ctx(admin.id), clientId: `user:${admin.id}` } as never);
-    const text = await srv.callToolText('hadron_agent_tasks', { agentRef: coder.id, phrase: 'deploy failed', limit: 1 });
+    const text = await srv.callToolText('amalit_agent_tasks', { agentRef: coder.id, phrase: 'deploy failed', limit: 1 });
     expect(text).toContain('tasks:deploy');
     expect(text).toContain('Score: 1.00');
   });
@@ -497,7 +497,7 @@ describe('#5284 nothing logged, surfaces agree', () => {
     const srv = createTestableMcpServer({ ...ctx(admin.id), clientId: `user:${admin.id}` } as never);
     const urnOf = async (t: T) => `hrn:node:${(await db.memory.findUniqueOrThrow({ where: { id: t.memoryId } })).urn}:${t.loc}`;
     const r = await ask({ a: coder.id, ph: 'deploy or review' });
-    const text = await srv.callToolText('hadron_get_instructions', { agentRef: coder.id, phrase: 'deploy or review' });
+    const text = await srv.callToolText('amalit_get_instructions', { agentRef: coder.id, phrase: 'deploy or review' });
     const order = await Promise.all(r.candidates.map((c: any) => urnOf([deploy, review].find((t) => t.id === c.node.id)!)));
     const positions = order.map((u) => text.indexOf(u));
     expect(positions.every((p) => p >= 0)).toBe(true);
@@ -506,7 +506,7 @@ describe('#5284 nothing logged, surfaces agree', () => {
     expect(text).toContain(r.instructions);
     expect(text).toContain('Other candidates:');
 
-    const none = await srv.callToolText('hadron_get_instructions', { agentRef: coder.id, phrase: 'something weak' });
+    const none = await srv.callToolText('amalit_get_instructions', { agentRef: coder.id, phrase: 'something weak' });
     expect(none.startsWith('No task matches this phrase.')).toBe(true);
     expect(none).toContain('Nearest, under the match floor (not instructions):');
     expect(none).toContain(await urnOf(weak));
@@ -515,7 +515,7 @@ describe('#5284 nothing logged, surfaces agree', () => {
 
   it('MCP refuses as GraphQL does', async () => {
     const srv = createTestableMcpServer({ ...ctx(outsider.id), clientId: `user:${outsider.id}` } as never);
-    const text = await srv.callToolText('hadron_get_instructions', { agentRef: coder.id, phrase: 'deploy failed' });
+    const text = await srv.callToolText('amalit_get_instructions', { agentRef: coder.id, phrase: 'deploy failed' });
     expect(text).toContain('[AGENT_NOT_FOUND]');
     expect(emitEntityUrnV2('agent', coder.urn)).toBeTruthy();
   });

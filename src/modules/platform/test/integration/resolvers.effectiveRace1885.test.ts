@@ -129,14 +129,14 @@ describe('listings re-check what they read against the effective set now', () =>
     expect(got).not.toContain(ids.engShip);
   });
 
-  it('MCP hadron_list_nodes and hadron_get_nodes prefix, the same', async () => {
+  it('MCP amalit_list_nodes and amalit_get_nodes prefix, the same', async () => {
     hooks.afterScope = async () => { await insertBootPrompt(); await turnReleaseIntoBootPrompt(); };
-    const listed = await mcp('hadron_list_nodes', { memoryUrn: `hrn:mem:${backend.memUrn}`, depth: 3 });
+    const listed = await mcp('amalit_list_nodes', { memoryUrn: `hrn:mem:${backend.memUrn}`, depth: 3 });
     expect(listed).toContain('EngKeep');
     expect(listed).not.toContain('LateBoot');
     expect(listed).not.toContain('EngRelease');
     hooks.afterScope = async () => { await overrideShip(); };
-    const batch = await mcp('hadron_get_nodes', { memoryUrn: `hrn:mem:${backend.memUrn}`, locPrefix: 'tasks:' });
+    const batch = await mcp('amalit_get_nodes', { memoryUrn: `hrn:mem:${backend.memUrn}`, locPrefix: 'tasks:' });
     expect(batch).toContain('EngKeep body');
     expect(batch).not.toContain('EngShip body');
   });
@@ -158,11 +158,11 @@ describe('single reads re-check the version they serve against the child they ca
     expect(r.nodes).toEqual([]);
   });
 
-  it('MCP hadron_get_node and hadron_get_nodes explicit: the same', async () => {
+  it('MCP amalit_get_node and amalit_get_nodes explicit: the same', async () => {
     hooks.afterLoc = turnReleaseIntoBootPrompt;
-    expect(await mcp('hadron_get_node', { urn: `hrn:node:${backend.memUrn}:tasks:release` })).toMatch(/not found/);
+    expect(await mcp('amalit_get_node', { urn: `hrn:node:${backend.memUrn}:tasks:release` })).toMatch(/not found/);
     hooks.afterLoc = overrideShip;
-    const out = await mcp('hadron_get_nodes', { refs: [`hrn:node:${backend.memUrn}:tasks:ship`] });
+    const out = await mcp('amalit_get_nodes', { refs: [`hrn:node:${backend.memUrn}:tasks:ship`] });
     expect(out).not.toContain('EngShip body');
     expect(out).not.toContain('TURNED body');
   });
@@ -206,9 +206,9 @@ describe('P2-1 in chunk mode (Diego, #1891 at 65d3ce85): passages re-check their
     expect(got).not.toContain(ids.engShip);
   });
 
-  it('MCP hadron_find_nodes granularity:chunk, the same', async () => {
+  it('MCP amalit_find_nodes granularity:chunk, the same', async () => {
     hooks.afterScope = async () => { await turnReleaseIntoBootPrompt(); await overrideShip(); };
-    const out = await mcp('hadron_find_nodes', { query: 'q', mode: 'vector', granularity: 'chunk', memoryUrn: backend.memUrn });
+    const out = await mcp('amalit_find_nodes', { query: 'q', mode: 'vector', granularity: 'chunk', memoryUrn: backend.memUrn });
     expect(out).toContain('EngKeep body');
     expect(out).not.toContain('EngRelease body');
     expect(out).not.toContain('EngShip body');

@@ -16,7 +16,7 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
  * protocol-level server identity. Used both as the `version` field in
  * the McpServer constructor (the MCP initialize response's server
  * identity) and in the deployment-info diagnostics surface
- * (hadron_server_info / hadron_set_active_memory success message); also
+ * (amalit_server_info / amalit_set_active_memory success message); also
  * surfaced over GraphQL via Query.serverInfo.
  *
  * Bump when the MCP/API surface changes in a way callers should be
@@ -681,7 +681,7 @@ export const HADRON_SERVER_VERSION = '0.115.0';
  * stated rather than inferred.
  *
  * The motivating failure was silent. A deployment lagging behind `main` served
- * a `hadron_start_session` schema with no `workerRef`, and MCP drops unknown
+ * an `amalit_start_session` schema with no `workerRef`, and MCP drops unknown
  * arguments — so a client following current instructions called it, got a
  * healthy-looking session back, and was never told the worker binding had not
  * happened. Every such session is unattributable, which quietly breaks the
@@ -713,7 +713,7 @@ export const HADRON_SERVER_VERSION = '0.115.0';
  * exception, recorded here.
  */
 export const MCP_SURFACE_CAPABILITIES = [
-  /** Spec 026 — hadron_list_apps / hadron_set_active_app selection regimes. */
+  /** Spec 026 — amalit_list_apps / amalit_set_active_app selection regimes. */
   'app-selection',
   /** #1009 — refusals caused by a reconnect say so instead of reading as a client limit. */
   'reconnect-notice',
@@ -724,7 +724,7 @@ export const MCP_SURFACE_CAPABILITIES = [
    */
   'client-session-state',
   /**
-   * Spec 049 Phase 1 — `hadron_set_active_org` and the active-organization
+   * Spec 049 Phase 1 — `amalit_set_active_org` and the active-organization
    * ladder (D-2026-09-13-003). Absent ⇒ the org view is portal-only on this
    * build; name the org per call instead.
    */
@@ -733,9 +733,9 @@ export const MCP_SURFACE_CAPABILITIES = [
 
 /**
  * Diagnostics surface — answers "which hadron-server am I talking to?"
- * from the agent side. Agents can call hadron_server_info (this exact object,
+ * from the agent side. Agents can call amalit_server_info (this exact object,
  * formatted) to see the bound deployment URL + version;
- * hadron_set_active_memory's success message also includes it inline.
+ * amalit_set_active_memory's success message also includes it inline.
  *
  * Motivated by #187 / #190 (dual-MCP-namespace divergence): when
  * `mcp__hadron__*` and `mcp__claude_ai_Hadron__*` are bound to different
@@ -790,7 +790,7 @@ export function getDeploymentInfo(): DeploymentInfo {
   // pattern in src/auth/oauth.ts which special-cases `BASE_URL === '/'`
   // (a known sentinel left by Vitest's globalSetup when no explicit
   // value is configured). Without this guard a single empty/`"/"`
-  // value silently propagates into `server: ` lines and hadron_server_info
+  // value silently propagates into `server: ` lines and amalit_server_info
   // output — exactly the wrong-server-but-no-way-to-tell symptom this
   // surface exists to fix. Gemini review caught this on PR-191.
   const raw = process.env.BASE_URL;

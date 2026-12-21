@@ -93,7 +93,7 @@ describe('#4051 passkeyRevokeUrl', () => {
   });
 
   // pin 5: old consumers
-  it('old consumers are unchanged: /capabilities, hadron_server_info, plain serverInfo', async () => {
+  it('old consumers are unchanged: /capabilities, amalit_server_info, plain serverInfo', async () => {
     const { base } = await boot('true', 'true');
     const caps = await (await fetch(`${base}/capabilities`)).text();
     expect(caps).not.toContain('revoke');
@@ -105,7 +105,7 @@ describe('#4051 passkeyRevokeUrl', () => {
     const client = new Client({ name: 'revoke-url-probe', version: '1' });
     try {
       await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers } }));
-      const text = ((await client.callTool({ name: 'hadron_server_info', arguments: {} })).content as Array<{ text: string }>).map(c => c.text).join('\n');
+      const text = ((await client.callTool({ name: 'amalit_server_info', arguments: {} })).content as Array<{ text: string }>).map(c => c.text).join('\n');
       expect(text).not.toContain('revoke');
     } finally { await client.close(); }
   });

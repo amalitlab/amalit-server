@@ -7,7 +7,7 @@ export const ENCRYPTED_DATA_LEFT_OUT = 'encrypted_data_left_out';
 
 /**
  * #5650: the encrypted-data notice a search answer carries, read once for the surfaces that project node search (findObjects and
- * hadron_find_objects). `findNodes`' inferred return type does not declare the two fields, so this reads them by narrowing and
+ * amalit_find_objects). `findNodes`' inferred return type does not declare the two fields, so this reads them by narrowing and
  * keys on EITHER the code in `degraded` or a non-empty list: an answer with one and not the other still reports, never a silent
  * empty. Null when the answer carries neither. A rename of the fields is caught by the #5650 and #5198 pins, which go red.
  */

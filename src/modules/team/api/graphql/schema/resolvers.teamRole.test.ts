@@ -352,7 +352,7 @@ describe('#960 — updateTeamRole (#1050: description only)', () => {
     // The defect: reading the node's `data` and writing it back looks like
     // "passing it through untouched" and is really a wholesale
     // last-write-wins overwrite of a snapshot taken before the write. Generic
-    // writers (updateNode, hadron_update_node_data) do NOT take
+    // writers (updateNode, amalit_update_node_data) do NOT take
     // withRoleWriteLock and this change removed the revision guard, so an edit
     // landing between the role surface's read and its write would be silently
     // reverted — by a surface that claims to edit only the description.

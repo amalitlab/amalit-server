@@ -8,7 +8,7 @@
  *
  *   GraphQL (map to the existing typed conflict):  createNode reviving a tombstone, mergeNodes deleting its source,
  *                                                  moveNode onto the slug loc, restoreNode.
- *   MCP (retry the whole transaction):             hadron_move_node overwriting the root page, hadron_create_node reviving it.
+ *   MCP (retry the whole transaction):             amalit_move_node overwriting the root page, amalit_create_node reviving it.
  *
  * The cycle is #5798's, forced, not hoped for: holder B (its own connection) takes the memory row FOR SHARE and keeps
  * its transaction open; the door writes the slug-loc row and its trigger's `UPDATE memories` waits on B (observed through
@@ -168,11 +168,11 @@ function expectToolSucceeded(answer: PromiseSettledResult<unknown>): void {
 }
 
 describe('#5855 MCP doors retry a trigger deadlock; both writers complete', () => {
-  it('hadron_move_node overwriting the root page: the mover lands at the slug loc, the occupant is evicted, the flag ends clear', async () => {
+  it('amalit_move_node overwriting the root page: the mover lands at the slug loc, the occupant is evicted, the flag ends clear', async () => {
     const rootId = await liveRoot();
     const mover = await createDbNode(db, { id: generateId(), loc: 'elsewhere', memoryId, name: 'elsewhere' });
     const answer = await raceDoor(rootId, () =>
-      mcp().callTool('hadron_move_node', { urn: `${memoryUrn}:elsewhere`, targetUrn: `${memoryUrn}:${SLUG}`, overwrite: true }));
+      mcp().callTool('amalit_move_node', { urn: `${memoryUrn}:elsewhere`, targetUrn: `${memoryUrn}:${SLUG}`, overwrite: true }));
     expectToolSucceeded(answer);
     expect((await db.node.findUniqueOrThrow({ where: { id: mover.id } })).loc).toBe(SLUG);
     const evicted = await db.node.findUniqueOrThrow({ where: { id: rootId } });
@@ -181,10 +181,10 @@ describe('#5855 MCP doors retry a trigger deadlock; both writers complete', () =
     expect(await flagOf()).toBeNull(); // captured by the eviction, cleared by the mover landing, in one transaction
   });
 
-  it('hadron_create_node reviving the root page tombstone: the root page is live and the flag cleared', async () => {
+  it('amalit_create_node reviving the root page tombstone: the root page is live and the flag cleared', async () => {
     const rootId = await tombstonedRoot();
     const answer = await raceDoor(rootId, () =>
-      mcp().callTool('hadron_create_node', { urn: `${memoryUrn}:${SLUG}`, name: 'root' }));
+      mcp().callTool('amalit_create_node', { urn: `${memoryUrn}:${SLUG}`, name: 'root' }));
     expectToolSucceeded(answer);
     expect((await db.node.findUniqueOrThrow({ where: { id: rootId } })).deletedAt).toBeNull();
     expect(await flagOf()).toBeNull();

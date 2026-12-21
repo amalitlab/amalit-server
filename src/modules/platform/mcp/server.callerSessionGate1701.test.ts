@@ -12,19 +12,19 @@ import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 /** Mirror of ACTOR_NEUTRAL_TOOLS in createMcpServerInstance — keep in step on purpose. */
 const ACTOR_NEUTRAL = new Set([
   // Recovery reads select existing data; restore remains an attributed write.
-  'hadron_list_recovery_nodes', 'hadron_list_recovery_edges', 'hadron_get_recovery_node',
-  'hadron_search', 'hadron_list_memories', 'hadron_server_info', 'hadron_list_apps', 'hadron_list_scopes',
-  'hadron_scope_explain', 'hadron_find_nodes', 'hadron_get_node',
+  'amalit_list_recovery_nodes', 'amalit_list_recovery_edges', 'amalit_get_recovery_node',
+  'amalit_search', 'amalit_list_memories', 'amalit_server_info', 'amalit_list_apps', 'amalit_list_scopes',
+  'amalit_scope_explain', 'amalit_find_nodes', 'amalit_get_node',
   // #3843 — the served boot-prompt read: a pure read, no record written.
-  'hadron_get_nodes', 'hadron_get_next_node', 'hadron_match_paths', 'hadron_agent_boot_prompt', 'hadron_list_nodes', 'hadron_get_object', 'hadron_find_objects',
-  'hadron_get_run', 'hadron_whoami',
-  'hadron_list_comments', 'hadron_get_comment',
-  'hadron_set_active_memory', 'hadron_set_active_app', 'hadron_set_active_org', 'hadron_set_active_scope',
-  'hadron_unlock_memory', 'hadron_lock_memory',
-  'hadron_start_session',
+  'amalit_get_nodes', 'amalit_get_next_node', 'amalit_match_paths', 'amalit_agent_boot_prompt', 'amalit_list_nodes', 'amalit_get_object', 'amalit_find_objects',
+  'amalit_get_run', 'amalit_whoami',
+  'amalit_list_comments', 'amalit_get_comment',
+  'amalit_set_active_memory', 'amalit_set_active_app', 'amalit_set_active_org', 'amalit_set_active_scope',
+  'amalit_unlock_memory', 'amalit_lock_memory',
+  'amalit_start_session',
   // #1562 — the watch list acts as the connection's user and writes nothing.
-  'hadron_web_poll_list',
-  'hadron_list_secrets', 'hadron_get_secret', // #3998: metadata-only reads.
+  'amalit_web_poll_list',
+  'amalit_list_secrets', 'amalit_get_secret', // #3998: metadata-only reads.
 ]);
 
 /** Neutral tools that define their own `session` parameter (it is not the gate's). */
@@ -46,7 +46,7 @@ describe('#1701 caller-session gate: manifest coverage', () => {
     const missing = server
       .toolNames()
       .filter((t) => !ACTOR_NEUTRAL.has(t))
-      .filter((t) => !hasParam(server, t, t === 'hadron_end_session' ? 'id' : 'session'));
+      .filter((t) => !hasParam(server, t, t === 'amalit_end_session' ? 'id' : 'session'));
     expect(missing).toEqual([]);
   });
 
@@ -63,6 +63,6 @@ describe('#1701 caller-session gate: manifest coverage', () => {
   });
 
   it('the injected parameter tells the caller when it is required', () => {
-    expect(server.toolParamDescription('hadron_create_node', 'session')).toMatch(/SESSION_AMBIGUOUS/);
+    expect(server.toolParamDescription('amalit_create_node', 'session')).toMatch(/SESSION_AMBIGUOUS/);
   });
 });

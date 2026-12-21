@@ -206,7 +206,7 @@ describe('#4921 slice A: the App role lists, one per purpose, empty by default, 
 describe('#4921 slice A: the MCP door is registered disabled, as the team cut requires (#3082 R1)', () => {
   it('the set and read tools are registered through the team cut, never listed', () => {
     registerAgentTaskTools({} as never, { db, auth: {} } as never);
-    expect(DISABLED_TEAM_TOOLS).toEqual(expect.arrayContaining(['hadron_role_lists', 'hadron_role_list_set']));
+    expect(DISABLED_TEAM_TOOLS).toEqual(expect.arrayContaining(['amalit_role_lists', 'amalit_role_list_set']));
   });
 
   it('the set tool forwards appRef, purpose and roles unchanged and drops its own session argument', () => {

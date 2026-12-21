@@ -1,7 +1,7 @@
 /**
  * #5390 — a chatbot Agent's conversation, stage and prompt nodes get their missing container parents (`conversations`,
  * `prompts`, `prompts:<name>`) in the same write, through every server write path (GraphQL createNode, MCP
- * hadron_create_node and hadron_create_parent_node; the Git sync has its own file), the skeleton gains the two roots, and
+ * amalit_create_node and amalit_create_parent_node; the Git sync has its own file), the skeleton gains the two roots, and
  * the retrofit adds only what is missing. Pins: families only, Agent system memories only, option B, never overwrite or
  * revive, idempotent, counted at the owner limit, and a depth-1 parent never becomes a conversation.
  */
@@ -163,24 +163,24 @@ describe('#5390 GraphQL createNode (the portal\'s Conversation Editor and wizard
 });
 
 describe('#5390 MCP writers', () => {
-  it('hadron_create_node adds the parents, as GraphQL does', async () => {
+  it('amalit_create_node adds the parents, as GraphQL does', async () => {
     const a = await bareAgent('mcp');
-    const out = await mcp().callToolText('hadron_create_node', { urn: `hrn:node:${a.urn}:prompts:welcome:greet`, name: 'greet', nodeType: 'system', content: 'hi' });
+    const out = await mcp().callToolText('amalit_create_node', { urn: `hrn:node:${a.urn}:prompts:welcome:greet`, name: 'greet', nodeType: 'system', content: 'hi' });
     expect(out).not.toMatch(/denied|refus|error/i);
-    await mcp().callToolText('hadron_create_node', { urn: `hrn:node:${a.urn}:conversations:welcome`, name: 'welcome', nodeType: 'system' });
+    await mcp().callToolText('amalit_create_node', { urn: `hrn:node:${a.urn}:conversations:welcome`, name: 'welcome', nodeType: 'system' });
     expect(await liveLocs(a.memoryId)).toEqual(['conversations', 'conversations:welcome', 'prompts', 'prompts:welcome', 'prompts:welcome:greet']);
   });
 
-  it('hadron_create_parent_node at `prompts:<name>` adds `prompts`', async () => {
+  it('amalit_create_parent_node at `prompts:<name>` adds `prompts`', async () => {
     const a = await bareAgent('mcp-parent');
-    const out = await mcp().callToolText('hadron_create_parent_node', { urn: `hrn:node:${a.urn}:prompts:welcome`, name: 'welcome' });
+    const out = await mcp().callToolText('amalit_create_parent_node', { urn: `hrn:node:${a.urn}:prompts:welcome`, name: 'welcome' });
     expect(out).not.toMatch(/denied|refus|error/i);
     expect(await liveLocs(a.memoryId)).toEqual(['prompts', 'prompts:welcome']);
   });
 
   it('a container another write is inserting without its key does not fail this write (LOCAL P3 at e7219623)', async () => {
     const a = await bareAgent('race');
-    // hadron_create_parent_node at a root loc takes no key of its own, so its insert of `prompts` can be in flight while
+    // amalit_create_parent_node at a root loc takes no key of its own, so its insert of `prompts` can be in flight while
     // a prompt write (holding `prompts` as an ancestor key) decides that container is missing.
     let commit!: () => void;
     const gate = new Promise<void>((r) => { commit = r; });

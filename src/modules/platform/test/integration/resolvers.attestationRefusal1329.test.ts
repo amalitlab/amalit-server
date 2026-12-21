@@ -70,7 +70,7 @@ describe('#1329 a task whose URN would not resolve back (#697)', () => {
     });
     expect(e.message).toContain(taskId);
     expect(e.proseFor('mcp')).toContain(taskId);
-    expect(e.proseFor('mcp')).not.toContain('Load it with hadron_get_node');
+    expect(e.proseFor('mcp')).not.toContain('Load it with amalit_get_node');
   });
 });
 

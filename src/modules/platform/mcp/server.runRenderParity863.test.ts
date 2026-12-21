@@ -1,7 +1,7 @@
 /**
  * #863 (cor:api:060:05, render vs execute) — the MCP run tools render the prompt `runTask` executes.
  *
- * `hadron_run_action` and `hadron_run_task`'s render path used an assembler of their own (now deleted): a literal
+ * `amalit_run_action` and `amalit_run_task`'s render path used an assembler of their own (now deleted): a literal
  * `replaceAll` per argument, with every outgoing edge inlined. `runTask` and the GraphQL `renderRunNode` preview use
  * `assembleRunNodePrompt`: a Mustache compile (the memory's default data, an unsupplied variable renders empty) and
  * no flow-routing (`next*`) edge inlined (D-MN-4: rails, not references). So a preview through MCP showed a prompt
@@ -50,10 +50,10 @@ async function executed(loc: string, args?: Record<string, string>, memoryUrn: s
   return (await resolvers.Mutation.runTask({}, { nodeRef: `hrn:node:${memoryUrn}:${loc}`, ...(args ? { args } : {}) }, ctx)) as string;
 }
 const viaAction = (loc: string, args?: Record<string, string>) =>
-  createTestableMcpServer(auth()).callToolText('hadron_run_action', { urn: nodeUrn(loc), ...(args ? { args } : {}) });
+  createTestableMcpServer(auth()).callToolText('amalit_run_action', { urn: nodeUrn(loc), ...(args ? { args } : {}) });
 const viaTask = (loc: string, args?: Record<string, string>) =>
-  createTestableMcpServer(auth()).callToolText('hadron_run_task', { urn: nodeUrn(loc), ...(args ? { args } : {}) });
-const tools = [['hadron_run_action', viaAction], ['hadron_run_task (render path)', viaTask]] as const;
+  createTestableMcpServer(auth()).callToolText('amalit_run_task', { urn: nodeUrn(loc), ...(args ? { args } : {}) });
+const tools = [['amalit_run_action', viaAction], ['amalit_run_task (render path)', viaTask]] as const;
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -251,7 +251,7 @@ describe('#4341: a memory the caller cannot read, and a loc that also exists in 
     const bareUrn = (await db.memory.findUniqueOrThrow({ where: { id: bare.id }, select: { urn: true } })).urn;
     await db.node.create({ data: { id: generateId(), memoryId: bare.id, loc: 'tasks:owner', name: 'Owner', nodeType: 'info', content: 'Owner: [{{owner}}] [{{data.owner}}].', tags: [], isRunnable: true } as never });
     const ref = `hrn:node:${bareUrn}:tasks:owner`;
-    for (const tool of ['hadron_run_action', 'hadron_run_task']) {
+    for (const tool of ['amalit_run_action', 'amalit_run_task']) {
       const text = await createTestableMcpServer(auth()).callToolText(tool, { urn: ref });
       expect(text).not.toContain(HIDDEN);
       expect(text).toContain('Owner: [] [].');

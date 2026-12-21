@@ -1,18 +1,18 @@
 /**
- * App-Key WITHOUT an active session — hadron_find_nodes must return the App's
+ * App-Key WITHOUT an active session — amalit_find_nodes must return the App's
  * agent-linked nodes, not an empty envelope.
  *
  * Regression (2026-08-14): resolvers' getAccessibleMemoryIds kept a
  * Station-era "management-only context, no memory access" branch that
  * returned [] for an App key with no session. The MCP pre-scope gates
  * (canReadMemory / getAppMemoryAccess) DO grant that key its agent's
- * memories, so hadron_get_node / hadron_list_nodes / hadron_search all
+ * memories, so amalit_get_node / amalit_list_nodes / amalit_search all
  * worked while every findNodes-delegating search (#403) intersected its
- * scope to empty: hadron_find_nodes answered "No nodes found" for EVERY
+ * scope to empty: amalit_find_nodes answered "No nodes found" for EVERY
  * query — keyword, survey mode ("*"), memoryUrn-scoped, allMemories.
  *
- * This file pins the parity: the same key that can hadron_get_node a node
- * can find it via hadron_find_nodes, in every scope shape — and still never
+ * This file pins the parity: the same key that can amalit_get_node a node
+ * can find it via amalit_find_nodes, in every scope shape — and still never
  * sees a memory outside its agent's reach.
  */
 
@@ -112,10 +112,10 @@ beforeEach(async () => {
   };
 });
 
-describe('hadron_find_nodes — App-Key without a session sees its agent-linked memories', () => {
+describe('amalit_find_nodes — App-Key without a session sees its agent-linked memories', () => {
   it('keyword query scoped to the linked memory finds its nodes', async () => {
     const srv = createTestableMcpServer(memberAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: 'alpha',
       memoryUrn: fx.linkedMemory.urn,
     });
@@ -125,7 +125,7 @@ describe('hadron_find_nodes — App-Key without a session sees its agent-linked 
 
   it('survey mode ("*") scoped to the linked memory lists its nodes', async () => {
     const srv = createTestableMcpServer(memberAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: '*',
       memoryUrn: fx.linkedMemory.urn,
     });
@@ -134,14 +134,14 @@ describe('hadron_find_nodes — App-Key without a session sees its agent-linked 
 
   it('a broad (unscoped) keyword search surfaces linked nodes and never foreign ones', async () => {
     const srv = createTestableMcpServer(memberAuth());
-    const text = await srv.callToolText('hadron_find_nodes', { query: 'alpha' });
+    const text = await srv.callToolText('amalit_find_nodes', { query: 'alpha' });
     expect(text).toContain('alpha-linked');
     expect(text).not.toContain('alpha-foreign');
   });
 
   it('allMemories surfaces linked nodes and never foreign ones', async () => {
     const srv = createTestableMcpServer(memberAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: 'alpha',
       allMemories: true,
     });
@@ -151,7 +151,7 @@ describe('hadron_find_nodes — App-Key without a session sees its agent-linked 
 
   it('a bare App key (no user) is refused the item-linked ORGANIZATION memory (#1376)', async () => {
     const srv = createTestableMcpServer(appKeyAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: 'alpha',
       memoryUrn: fx.linkedMemory.urn,
     });
@@ -161,7 +161,7 @@ describe('hadron_find_nodes — App-Key without a session sees its agent-linked 
 
   it('memoryUrn scoped to a foreign memory returns "Memory not found" (no oracle)', async () => {
     const srv = createTestableMcpServer(appKeyAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: 'alpha',
       memoryUrn: fx.foreignMemory.urn,
     });

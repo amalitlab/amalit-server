@@ -33,12 +33,12 @@ describe('#1900 on-state-only disclosure', () => {
     vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', undefined);
     const baseline = getDeploymentInfo();
     expect(Object.keys(baseline)).toEqual(['baseUrl', 'version']);
-    const baselineText = await createTestableMcpServer({ roles: [] }).callToolText('hadron_server_info');
+    const baselineText = await createTestableMcpServer({ roles: [] }).callToolText('amalit_server_info');
     vi.stubEnv('PASSKEY_SIGNING_ENABLED', general);
     vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', registration);
     const expected = { ...baseline, ...(signingOn ? { signing: true } : {}), ...(registrationOn ? { passkeyRegistration: true } : {}) };
     expect(getDeploymentInfo()).toEqual(expected);
-    const text = await createTestableMcpServer({ roles: [] }).callToolText('hadron_server_info');
+    const text = await createTestableMcpServer({ roles: [] }).callToolText('amalit_server_info');
     const tokens = /^capabilities: (.*)$/m.exec(text)![1].split(', ');
     expect(tokens.includes('node-signing')).toBe(signingOn);
     expect(tokens.includes('passkey-registration')).toBe(registrationOn);

@@ -2,7 +2,7 @@
  * #5647 (cor:agt:040:05, Holger's rulings of 2026-11-27, section 3: "Yes, they should all be system.") — a boot-prompt
  * SOURCE or RULE is type `system` however it is created or written. #5453 retyped the rows that existed; this pins the
  * writes that come after it, on every surface that writes a node: GraphQL `createNode` / `updateNode`, MCP
- * `hadron_create_node`, and a Git sync (create and update) of a file that carries another type or none.
+ * `amalit_create_node`, and a Git sync (create and update) of a file that carries another type or none.
  *
  * Controls: a node outside the family (no role, the bare `prompt`, an ordinary role) keeps the type it was given, on the
  * same surfaces. The compiled role is not touched here: its own CHECK (`chk_nodes_compiled_boot_prompt_kind`) already
@@ -136,12 +136,12 @@ describe('#5647 GraphQL updateNode: a later write keeps it system', () => {
   });
 });
 
-describe('#5647 MCP hadron_create_node: a source or rule is created as system', () => {
+describe('#5647 MCP amalit_create_node: a source or rule is created as system', () => {
   it('another type becomes system; an ordinary node keeps its type', async () => {
     const srv = createTestableMcpServer({ userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
-    await srv.callToolText('hadron_create_node', { urn: `hrn:node:${memoryUrn}:m:rule`, name: 'R', content: 'x', nodeType: 'info', role: 'prompt.boot.rule' });
-    await srv.callToolText('hadron_create_node', { urn: `hrn:node:${memoryUrn}:m:src`, name: 'S', content: 'x', role: 'prompt.boot.source' });
-    await srv.callToolText('hadron_create_node', { urn: `hrn:node:${memoryUrn}:m:plain`, name: 'P', content: 'x', nodeType: 'reference', role: 'guide' });
+    await srv.callToolText('amalit_create_node', { urn: `hrn:node:${memoryUrn}:m:rule`, name: 'R', content: 'x', nodeType: 'info', role: 'prompt.boot.rule' });
+    await srv.callToolText('amalit_create_node', { urn: `hrn:node:${memoryUrn}:m:src`, name: 'S', content: 'x', role: 'prompt.boot.source' });
+    await srv.callToolText('amalit_create_node', { urn: `hrn:node:${memoryUrn}:m:plain`, name: 'P', content: 'x', nodeType: 'reference', role: 'guide' });
     expect((await stored('m:rule')).nodeType).toBe('system');
     expect((await stored('m:src')).nodeType).toBe('system');
     expect((await stored('m:plain')).nodeType).toBe('reference');

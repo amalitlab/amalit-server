@@ -68,7 +68,7 @@ async function fixture(root: string) {
   if (!memory) throw new Error(`Missing personal fixture for ${root}`);
   expect(memory.userId).toBe(mike.id);
   const client = createTestableMcpServer({ userId: mike.id, roles: mike.roles as NonNullable<AuthContext['roles']>, clientId: `user:${mike.id}` });
-  expect(await client.callToolText('hadron_set_active_app', { app: `hrn:app:${app.urn}` })).toContain(`Active App set to: **hrn:app:${app.urn}**`);
+  expect(await client.callToolText('amalit_set_active_app', { app: `hrn:app:${app.urn}` })).toContain(`Active App set to: **hrn:app:${app.urn}**`);
   return { memory, client };
 }
 function savedUrn(text: string) {
@@ -109,18 +109,18 @@ describe('#1587 seeded memory addresses', () => {
       const { memory, client } = await fixture(root);
       const loc = `plans:canonical:${generateId()}`;
       const urn = emitNodeUrnV2(memory.urn, loc);
-      expect(savedUrn(await client.callToolText('hadron_create_node', { urn, name: 'Canonical fixture', content: 'seed canonical payload' }))).toBe(urn);
+      expect(savedUrn(await client.callToolText('amalit_create_node', { urn, name: 'Canonical fixture', content: 'seed canonical payload' }))).toBe(urn);
       expect(splitNodeUrn(urn)).toMatchObject({ memoryUrn: memory.urn, loc });
-      expect(await client.callToolText('hadron_get_node', { urn })).toContain('seed canonical payload');
-      expect(await client.callToolText('hadron_get_node', { urn: legacy(memory.urn, loc) })).toContain('seed canonical payload');
+      expect(await client.callToolText('amalit_get_node', { urn })).toContain('seed canonical payload');
+      expect(await client.callToolText('amalit_get_node', { urn: legacy(memory.urn, loc) })).toContain('seed canonical payload');
       expect(await db.node.count({ where: { memoryId: memory.id, loc } })).toBe(1);
     });
 
     it('reads exactly the canonical reference emitted from a legacy-input create', async () => {
       const { memory, client } = await fixture(root);
       const loc = `plans:emitted:${generateId()}`;
-      const urn = savedUrn(await client.callToolText('hadron_create_node', { urn: legacy(memory.urn, loc), name: 'Emitted fixture', content: 'copied reference payload' }));
-      expect(await client.callToolText('hadron_get_node', { urn })).toContain('copied reference payload');
+      const urn = savedUrn(await client.callToolText('amalit_create_node', { urn: legacy(memory.urn, loc), name: 'Emitted fixture', content: 'copied reference payload' }));
+      expect(await client.callToolText('amalit_get_node', { urn })).toContain('copied reference payload');
     });
 
     it('uses exactly that emitted reference as an edge target in the same intended memory', async () => {
@@ -128,9 +128,9 @@ describe('#1587 seeded memory addresses', () => {
       const sourceLoc = `plans:source:${generateId()}`;
       const targetLoc = `plans:target:${generateId()}`;
       const source = legacy(memory.urn, sourceLoc);
-      savedUrn(await client.callToolText('hadron_create_node', { urn: source, name: 'Source' }));
-      const target = savedUrn(await client.callToolText('hadron_create_node', { urn: legacy(memory.urn, targetLoc), name: 'Target' }));
-      expect(await client.callToolText('hadron_create_edge', { sourceUrn: source, targetUrn: target, name: 'uses' })).toContain('Edge saved:');
+      savedUrn(await client.callToolText('amalit_create_node', { urn: source, name: 'Source' }));
+      const target = savedUrn(await client.callToolText('amalit_create_node', { urn: legacy(memory.urn, targetLoc), name: 'Target' }));
+      expect(await client.callToolText('amalit_create_edge', { sourceUrn: source, targetUrn: target, name: 'uses' })).toContain('Edge saved:');
       const sourceNode = await db.node.findFirstOrThrow({ where: { memoryId: memory.id, loc: sourceLoc, deletedAt: null } });
       const targetNode = await db.node.findFirstOrThrow({ where: { memoryId: memory.id, loc: targetLoc, deletedAt: null } });
       expect(await db.edge.findMany({ where: { sourceId: sourceNode.id, deletedAt: null }, select: { targetId: true, name: true } })).toEqual([{ targetId: targetNode.id, name: 'uses' }]);
@@ -139,8 +139,8 @@ describe('#1587 seeded memory addresses', () => {
     it('retains accepted legacy create/read as an independent input control', async () => {
       const { memory, client } = await fixture(root);
       const urn = legacy(memory.urn, `plans:legacy:${generateId()}`);
-      savedUrn(await client.callToolText('hadron_create_node', { urn, name: 'Legacy fixture', content: 'legacy payload' }));
-      expect(await client.callToolText('hadron_get_node', { urn })).toContain('legacy payload');
+      savedUrn(await client.callToolText('amalit_create_node', { urn, name: 'Legacy fixture', content: 'legacy payload' }));
+      expect(await client.callToolText('amalit_get_node', { urn })).toContain('legacy payload');
     });
   });
 

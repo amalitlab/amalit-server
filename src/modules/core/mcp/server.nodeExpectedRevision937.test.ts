@@ -55,15 +55,15 @@ describe('MCP expectedRevision (#937)', () => {
     const node = await seed('occ:content');
     const clientA = createTestableMcpServer(auth());
     const clientB = createTestableMcpServer(auth());
-    expect(await clientA.callToolText('hadron_get_node', { urn: urnFor(node.loc) })).toContain('Revision: 1');
-    expect(await clientB.callToolText('hadron_get_node', { urn: urnFor(node.loc) })).toContain('Revision: 1');
+    expect(await clientA.callToolText('amalit_get_node', { urn: urnFor(node.loc) })).toContain('Revision: 1');
+    expect(await clientB.callToolText('amalit_get_node', { urn: urnFor(node.loc) })).toContain('Revision: 1');
 
-    expect(await clientB.callToolText('hadron_update_node', {
+    expect(await clientB.callToolText('amalit_update_node', {
       urn: urnFor(node.loc),
       expectedRevision: 1,
       content: 'writer B',
     })).toContain('Node updated:');
-    expect(await clientA.callToolText('hadron_update_node', {
+    expect(await clientA.callToolText('amalit_update_node', {
       urn: urnFor(node.loc),
       expectedRevision: 1,
       content: 'stale writer A',
@@ -77,8 +77,8 @@ describe('MCP expectedRevision (#937)', () => {
   });
 
   it.each([
-    ['hadron_update_task', { isRunnable: true }],
-    ['hadron_update_review', { role: 'review' }],
+    ['amalit_update_task', { isRunnable: true }],
+    ['amalit_update_review', { role: 'review' }],
   ] as const)('%s enforces the same baseline for abstract replacement', async (tool, kind) => {
     const node = await seed(`occ:${tool}`, kind);
     const mcp = createTestableMcpServer(auth());
@@ -105,7 +105,7 @@ describe('MCP expectedRevision (#937)', () => {
   it('refuses a pre-drift baseline and rolls reconciliation back', async () => {
     const node = await seed('occ:drift');
     await db.node.update({ where: { id: node.id }, data: { content: 'raw drift' } });
-    const text = await createTestableMcpServer(auth()).callToolText('hadron_update_node', {
+    const text = await createTestableMcpServer(auth()).callToolText('amalit_update_node', {
       urn: urnFor(node.loc),
       expectedRevision: 1,
       content: 'must not overwrite drift',
@@ -121,12 +121,12 @@ describe('MCP expectedRevision (#937)', () => {
   it('refuses a stale no-op and keeps omission backward-compatible', async () => {
     const guarded = await seed('occ:no-op');
     const mcp = createTestableMcpServer(auth());
-    await mcp.callToolText('hadron_update_node', {
+    await mcp.callToolText('amalit_update_node', {
       urn: urnFor(guarded.loc),
       expectedRevision: 1,
       content: 'version two',
     });
-    expect(await mcp.callToolText('hadron_update_node', {
+    expect(await mcp.callToolText('amalit_update_node', {
       urn: urnFor(guarded.loc),
       expectedRevision: 1,
       content: 'version two',
@@ -134,7 +134,7 @@ describe('MCP expectedRevision (#937)', () => {
     expect(await db.nodeRevision.count({ where: { nodeId: guarded.id } })).toBe(1);
 
     const unguarded = await seed('occ:omitted');
-    expect(await mcp.callToolText('hadron_update_node', {
+    expect(await mcp.callToolText('amalit_update_node', {
       urn: urnFor(unguarded.loc),
       content: 'unguarded edit',
     })).toContain('Node updated:');
@@ -155,11 +155,11 @@ describe('MCP expectedRevision (#937)', () => {
       const node = await seed('occ:guard-only-stale');
       const mcp = createTestableMcpServer(auth());
       // Advance the node so revision 1 is stale.
-      await mcp.callToolText('hadron_update_node', { urn: urnFor(node.loc), content: 'version two' });
+      await mcp.callToolText('amalit_update_node', { urn: urnFor(node.loc), content: 'version two' });
       const before = await db.node.findUniqueOrThrow({ where: { id: node.id } });
 
       expect(
-        await mcp.callToolText('hadron_update_node', { urn: urnFor(node.loc), expectedRevision: 1 }),
+        await mcp.callToolText('amalit_update_node', { urn: urnFor(node.loc), expectedRevision: 1 }),
       ).toMatch(/^\[node_write_conflict\]/);
       // And nothing moved: not the revision, not the history, not the content.
       const after = await db.node.findUniqueOrThrow({ where: { id: node.id } });
@@ -173,7 +173,7 @@ describe('MCP expectedRevision (#937)', () => {
       const mcp = createTestableMcpServer(auth());
       const before = await db.node.findUniqueOrThrow({ where: { id: node.id } });
 
-      const result = await mcp.callToolText('hadron_update_node', {
+      const result = await mcp.callToolText('amalit_update_node', {
         urn: urnFor(node.loc),
         expectedRevision: before.revSeq,
       });
@@ -200,7 +200,7 @@ describe('MCP expectedRevision (#937)', () => {
     expect(mcpDoorCanReplay({ name: 'n', isRunnable: true }, 'task', 'create')).toBe(true);
   });
 
-  it.each(['hadron_update_node', 'hadron_update_task', 'hadron_update_review'])(
+  it.each(['amalit_update_node', 'amalit_update_task', 'amalit_update_review'])(
     '%s publishes a positive 32-bit revision schema',
     (tool) => {
       const schema = createTestableMcpServer(auth()).toolParamSchema(tool, 'expectedRevision');

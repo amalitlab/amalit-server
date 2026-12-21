@@ -1,5 +1,5 @@
 /**
- * Spec cor:api:040 — batch node read (hadron_get_nodes). Behavioral coverage for
+ * Spec cor:api:040 — batch node read (amalit_get_nodes). Behavioral coverage for
  * the MCP surface, driving the production closure via createTestableMcpServer.
  *
  * What this file pins:
@@ -10,8 +10,8 @@
  *     RESOLVED node so one node named two ways renders (and bills) once, and a
  *     ref whose SHAPE is wrong is a loud error rather than an Unavailable entry.
  *   - Prefix-subtree form: every readable node under a loc-prefix, in LOC order.
- *   - Per-node projection parity with hadron_get_node — the batch block for a node
- *     is byte-identical to a single hadron_get_node of that node (the shared
+ *   - Per-node projection parity with amalit_get_node — the batch block for a node
+ *     is byte-identical to a single amalit_get_node of that node (the shared
  *     renderNodeReadProjection contract).
  *   - contentScope: 'abstract' returns abstracts, omits bodies.
  *   - Per-node authorization + partial success (cor:api:040:03): a mix of
@@ -110,20 +110,20 @@ async function addNode(args: {
   if (args.content !== undefined) params.content = args.content;
   if (args.abstract !== undefined) params.abstract = args.abstract;
   if (args.edges !== undefined) params.edges = args.edges;
-  return srv.callToolText('hadron_create_node', params);
+  return srv.callToolText('amalit_create_node', params);
 }
 
 function batchRead(params: Record<string, unknown>, auth: AuthContext = adminAuth()) {
-  return createTestableMcpServer(auth).callToolText('hadron_get_nodes', params);
+  return createTestableMcpServer(auth).callToolText('amalit_get_nodes', params);
 }
 
 function readNode(urn: string, contentScope: 'content' | 'abstract' | 'all') {
-  return createTestableMcpServer(adminAuth()).callToolText('hadron_get_node', { urn, contentScope });
+  return createTestableMcpServer(adminAuth()).callToolText('amalit_get_node', { urn, contentScope });
 }
 
 // ───── explicit-set form ──────────────────────────────────────────────────
 
-describe('hadron_get_nodes — explicit set', () => {
+describe('amalit_get_nodes — explicit set', () => {
   it('shows revision-bound validation without disclosing a task in an unreadable memory (#1326)', async () => {
     const task = await db.node.create({
       data: { id: generateId(), memoryId: fx.pmem.id, loc: 'hidden-task', name: 'Hidden task', nodeType: 'task' },
@@ -202,7 +202,7 @@ describe('hadron_get_nodes — explicit set', () => {
     expect(iA).toBeLessThan(iB);
   });
 
-  it('per-node projection is byte-identical to a single hadron_get_node', async () => {
+  it('per-node projection is byte-identical to a single amalit_get_node', async () => {
     await addNode({ loc: 'leaf', name: 'NodeLeaf', content: 'leaf body' });
     await addNode({
       loc: 'par',
@@ -253,7 +253,7 @@ async function pkOf(loc: string, memoryId: string = fx.memory.id): Promise<strin
   return n.id;
 }
 
-describe('hadron_get_nodes — refs are PK-or-URN', () => {
+describe('amalit_get_nodes — refs are PK-or-URN', () => {
   it('reads a node by primary key, with the same projection its URN gives', async () => {
     await addNode({ loc: 'bypk', name: 'NodeByPk', content: 'pk body' });
     const pk = await pkOf('bypk');
@@ -292,7 +292,7 @@ describe('hadron_get_nodes — refs are PK-or-URN', () => {
     // string-only dedup would double-bill the same node named two ways.
     //
     // The read events are inserted fire-and-forget (non-blocking, matching
-    // hadron_get_node), so poll for the write to land rather than reading
+    // amalit_get_node), so poll for the write to land rather than reading
     // straight after the call and racing it. Counting is safe once ANY event
     // appears: the tool emits every event for a call in ONE createMany, so a
     // second row for this node would already be visible alongside the first.
@@ -305,7 +305,7 @@ describe('hadron_get_nodes — refs are PK-or-URN', () => {
 
   it('a PK for an unreadable node is denied, indistinguishably from a missing PK', async () => {
     const secretUrn = `${PMEM_URN}::pksecret`;
-    await createTestableMcpServer(user2Auth()).callToolText('hadron_create_node', {
+    await createTestableMcpServer(user2Auth()).callToolText('amalit_create_node', {
       urn: secretUrn,
       name: 'PkSecret',
       content: 'SECRET pk content',
@@ -339,12 +339,12 @@ describe('hadron_get_nodes — refs are PK-or-URN', () => {
 
 // ───── per-node authorization + partial success (cor:api:040:03) ───────────
 
-describe('hadron_get_nodes — partial success', () => {
+describe('amalit_get_nodes — partial success', () => {
   it('returns the readable subset; lists denied + not-found as Unavailable without leaking content', async () => {
     await addNode({ loc: 'ok', name: 'NodeOk', content: 'readable body' });
     // A node in user2's personal memory — denied for the admin caller.
     const secretUrn = `${PMEM_URN}::secret`;
-    await createTestableMcpServer(user2Auth()).callToolText('hadron_create_node', {
+    await createTestableMcpServer(user2Auth()).callToolText('amalit_create_node', {
       urn: secretUrn,
       name: 'SecretNode',
       content: 'SECRET personal content',
@@ -368,7 +368,7 @@ describe('hadron_get_nodes — partial success', () => {
 
 // ───── prefix-subtree form ─────────────────────────────────────────────────
 
-describe('hadron_get_nodes — prefix subtree', () => {
+describe('amalit_get_nodes — prefix subtree', () => {
   it('returns every node under the prefix in loc order, with content', async () => {
     await addNode({ loc: 'sec:03', name: 'Sec03', content: 'third' });
     await addNode({ loc: 'sec:01', name: 'Sec01', content: 'first' });
@@ -395,7 +395,7 @@ describe('hadron_get_nodes — prefix subtree', () => {
 
 // ───── hard caps (cor:api:040:02) ──────────────────────────────────────────
 
-describe('hadron_get_nodes — hard caps', () => {
+describe('amalit_get_nodes — hard caps', () => {
   it('over the node-count cap is a LOUD error, not a silent short read', async () => {
     const tooMany = Array.from({ length: BATCH_READ_MAX_NODES + 1 }, (_, i) => nodeUrn(`d${i}`));
     const out = await batchRead({ refs: tooMany });
@@ -419,7 +419,7 @@ describe('hadron_get_nodes — hard caps', () => {
 
 // ───── form validation ─────────────────────────────────────────────────────
 
-describe('hadron_get_nodes — form validation', () => {
+describe('amalit_get_nodes — form validation', () => {
   it('rejects neither form', async () => {
     const out = await batchRead({});
     expect(out).toContain('provide EITHER');

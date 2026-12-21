@@ -299,7 +299,7 @@ export async function seedWorld(): Promise<void> {
   ]) {
     callers[name] = await resolveAuthContext(bearer(await userKey(users[name]!)), db);
   }
-  // A person with an active App selection, pinned as hadron_set_active_app pins it.
+  // A person with an active App selection, pinned as amalit_set_active_app pins it.
   const selected = await resolveAuthContext(bearer(await userKey(users['o1-contrib']!)), db);
   const resolved = await resolveAppIdentifier('hrn:app:gp-o1:app1', users['o1-contrib']!, db);
   if (resolved.kind !== 'resolved') throw new Error(`fixture: app1 not selectable by o1-contrib (${resolved.kind})`);

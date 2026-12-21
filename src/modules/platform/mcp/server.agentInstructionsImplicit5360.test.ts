@@ -1,5 +1,5 @@
 /**
- * #5360 B4 — the implicit-Agent MCP path of `hadron_get_instructions`, end to end over the REAL Streamable
+ * #5360 B4 — the implicit-Agent MCP path of `amalit_get_instructions`, end to end over the REAL Streamable
  * HTTP transport: a bound worker omits `agentRef` and the answer comes from ITS OWN Agent (the actor the
  * validated X-Hadron-Session binding publishes), not from anything the client asserts. The render's
  * "Read through" line is the proof the tool resolved the asking Agent implicitly (agentDefinitionTools.ts:
@@ -91,9 +91,9 @@ async function mcpCall(name: string, args: Record<string, unknown>, amalitSessio
   return text;
 }
 
-describe('#5360 B4: hadron_get_instructions with no agentRef, over the real transport', () => {
+describe('#5360 B4: amalit_get_instructions with no agentRef, over the real transport', () => {
   it('a bound worker that omits agentRef gets its OWN Agent\'s answer, with the implicit Read-through address', async () => {
-    const text = await mcpCall('hadron_get_instructions', { phrase: 'deploy' }, workerSessionId);
+    const text = await mcpCall('amalit_get_instructions', { phrase: 'deploy' }, workerSessionId);
     expect(text, text).not.toContain('"isError":true');
     expect(text).toContain('No task matches this phrase.'); // no embeddings: keyword hits are nearest, never a match
     expect(text).toContain(`hrn:node:${engineerMemoryUrn}:tasks:deploy`); // the inherited task, under its own URN
@@ -104,14 +104,14 @@ describe('#5360 B4: hadron_get_instructions with no agentRef, over the real tran
   });
 
   it('the same connection with no session presented and no agentRef is refused as GraphQL refuses it', async () => {
-    const text = await mcpCall('hadron_get_instructions', { phrase: 'deploy' });
+    const text = await mcpCall('amalit_get_instructions', { phrase: 'deploy' });
     expect(text).toContain('[BAD_USER_INPUT]');
   });
 });
 
-describe('#5360 B7 over MCP: hadron_agent_tasks validates before it reads', () => {
+describe('#5360 B7 over MCP: amalit_agent_tasks validates before it reads', () => {
   it('an over-long phrase is the 512 input refusal even for an unknown Agent (the check runs before the ref resolution)', async () => {
-    const text = await mcpCall('hadron_agent_tasks', { agentRef: generateId(), phrase: 'x'.repeat(513) }, workerSessionId);
+    const text = await mcpCall('amalit_agent_tasks', { agentRef: generateId(), phrase: 'x'.repeat(513) }, workerSessionId);
     expect(text, text).toContain('at most 512 characters'); // the input refusal's own text
     expect(text).toContain('"isError":true'); // the refusal itself, not merely the absence of the not-found one
     // The tool renders a refusal's raw message, and the not-found message carries its code — its absence is

@@ -221,14 +221,14 @@ describe('tampering stays TAMPERED, never relabeled (cor:dmo:120:05)', () => {
 });
 
 describe('other supported writers move the boundary exactly when the hashed text changes', () => {
-  it('hadron_update_node: a tags-only update keeps the approval, a content update supersedes', async () => {
+  it('amalit_update_node: a tags-only update keeps the approval, a content update supersedes', async () => {
     const mcp = createTestableMcpServer({ userId: admin.id, roles: [], clientId: `user:${admin.id}` });
     const n = await node('a:1');
     await approve(n.id);
-    await mcp.callToolText('hadron_update_node', { urn: `hrn:node:${memory.urn}:a:1`, tags: ['via-mcp'] });
+    await mcp.callToolText('amalit_update_node', { urn: `hrn:node:${memory.urn}:a:1`, tags: ['via-mcp'] });
     expect((await rowOf(n.id)).revSeq).toBeGreaterThan(1);
     expect((await statusOf(n.id)).state).toBe('APPROVED');
-    await mcp.callToolText('hadron_update_node', { urn: `hrn:node:${memory.urn}:a:1`, content: 'changed over MCP' });
+    await mcp.callToolText('amalit_update_node', { urn: `hrn:node:${memory.urn}:a:1`, content: 'changed over MCP' });
     expect((await statusOf(n.id)).state).toBe('SUPERSEDED');
   });
 

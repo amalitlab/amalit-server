@@ -1,6 +1,6 @@
 /**
  * #3082 — a worker session for a test, started the way the CLI starts one: through the GraphQL `startSession` resolver.
- * MCP no longer binds a worker (`hadron_start_session` refuses `workerRef`, MCP_WORKER_BINDING_UNSUPPORTED), so a suite
+ * MCP no longer binds a worker (`amalit_start_session` refuses `workerRef`, MCP_WORKER_BINDING_UNSUPPORTED), so a suite
  * that needs a worker-attributed MCP connection starts the session here and then PRESENTS it, by the `session`
  * argument or the `X-Amalit-Session` header (#1081). Never add a path that binds through the MCP server instead.
  */

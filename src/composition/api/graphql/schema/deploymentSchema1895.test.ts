@@ -5,7 +5,7 @@ import { signingSurfacePolicy } from '../../../../modules/auth/lib/signing/surfa
 import { createTestableMcpServer } from '../../../mcp/server.js';
 
 const fields = ['requestNodeSignature', 'withdrawSigningRequest', 'signingRequest', 'signatureStatus', 'signingRequests', 'signingRequestsPage'];
-const tools = ['hadron_request_signature', 'hadron_get_signing_request', 'hadron_withdraw_signing_request'];
+const tools = ['amalit_request_signature', 'amalit_get_signing_request', 'amalit_withdraw_signing_request'];
 afterEach(() => vi.unstubAllEnvs());
 
 describe('#1895 off-state discovery and execution', () => {

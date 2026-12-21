@@ -17,8 +17,8 @@
  *   - quickstart.md — manual end-to-end Claude Desktop OAuth replay (T021)
  *
  * Deferred to follow-up: full DB-backed per-tool integration tests that
- * invoke `handleMcpRequest` and assert on response payloads (hadron_list_apps,
- * hadron_set_active_app, hadron_set_active_memory, hadron_find_nodes, hadron_get_node).
+ * invoke `handleMcpRequest` and assert on response payloads (amalit_list_apps,
+ * amalit_set_active_app, amalit_set_active_memory, amalit_find_nodes, amalit_get_node).
  * Rationale: every URN emission in the MCP surface routes through
  * formatCanonicalUrn (verified by the grep audit below). The wrapper's
  * behavior is fully unit-tested. End-to-end behavior is verified by
@@ -262,7 +262,7 @@ describe('spec 027 US2: legacy input → canonical output (composition guarantee
   // response composer using formatCanonicalUrn → canonical output.
   //
   // The full DB-backed per-tool integration tests asserting end-to-end
-  // (input legacy URN to hadron_get_node → response echoes canonical URN)
+  // (input legacy URN to amalit_get_node → response echoes canonical URN)
   // are deferred per the file header — high boilerplate cost relative
   // to the composition-level guarantee.
   //
@@ -270,19 +270,19 @@ describe('spec 027 US2: legacy input → canonical output (composition guarantee
   // for the URN shapes each affected MCP tool emits.
 
   it('legacy single-colon Memory URN input round-trips to canonical output', () => {
-    // hadron_set_active_memory accepts memoryUrn input; response echoes the
+    // amalit_set_active_memory accepts memoryUrn input; response echoes the
     // resolved memory's URN via formatCanonicalUrn('memory', mem.urn).
     // If mem.urn is still legacy in DB, the wrapper canonicalizes.
     expect(formatCanonicalUrn('memory', 'acme.com:dev')).toBe('hrn:memory:acme.com::dev');
   });
 
   it('legacy single-colon App URN input round-trips to canonical output', () => {
-    // hadron_set_active_app and hadron_list_apps emit App URNs via
+    // amalit_set_active_app and amalit_list_apps emit App URNs via
     // formatCanonicalUrn('app', a.urn).
     expect(formatCanonicalUrn('app', 'acme-corp:notes')).toBe('hrn:app:acme-corp::notes');
   });
 
-  it('hadron_list_apps style — multiple bare App URNs canonicalize independently', () => {
+  it('amalit_list_apps style — multiple bare App URNs canonicalize independently', () => {
     const apps = ['acme-corp:mealplan', 'mentor-co:juno', 'startup.io::beta'];
     const canonical = apps.map((u) => formatCanonicalUrn('app', u));
     expect(canonical).toEqual([
@@ -426,8 +426,8 @@ describe('spec 027 US3: error messages quote canonical-form recovery templates',
     expect(thrown!.message).toContain('hrn:<type>:<root>[:<segment>...]');
   });
 
-  it('wrong-prefix error in hadron_set_active_memory quotes grammar-v2 examples', () => {
-    // The error template in hadron_set_active_memory (`Pass
+  it('wrong-prefix error in amalit_set_active_memory quotes grammar-v2 examples', () => {
+    // The error template in amalit_set_active_memory (`Pass
     // 'hadronmemory.com:dev' or 'hrn:mem:hadronmemory.com:dev'.`) is a
     // free-form string built at runtime, so verify it by reading server.ts.
     //

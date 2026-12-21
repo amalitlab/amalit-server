@@ -1,5 +1,5 @@
 /**
- * #3651 (cor:dmo:150:07): `createNode(install:)` and `hadron_create_node` with `install` owe the writer the
+ * #3651 (cor:dmo:150:07): `createNode(install:)` and `amalit_create_node` with `install` owe the writer the
  * `include.pin.unkept` warning on the OUTER request, like the memoryId write path and install update.
  * The install-create writer runs in a held transaction whose context is a copy of the request's; response-only
  * warnings are keyed by the exact request Context, so the create door must hand the outer one through.
@@ -109,21 +109,21 @@ describe('#3651 createNode(install:) delivers include.pin.unkept on the outer re
   });
 });
 
-describe('#3651 hadron_create_node with install renders the warning', () => {
+describe('#3651 amalit_create_node with install renders the warning', () => {
   const mcpAuth = (userId: string, organizationId: string) => ({ userId, organizationId, roles: [], clientId: `user:${userId}` }) as AuthContext;
   it('install create text carries Warning [include.pin.unkept]; the plain-memory create and a no-pin create do not regress', async () => {
     const f = await fixture(true);
     const install = { app: f.app.id, agent: f.target.id };
     const s = createTestableMcpServer(mcpAuth(f.manager.id, f.holder.id));
-    const pinned = await s.callToolText('hadron_create_node', { urn: 'made', name: 'Made', content: PIN, install });
+    const pinned = await s.callToolText('amalit_create_node', { urn: 'made', name: 'Made', content: PIN, install });
     expect(pinned).toContain('Node created in the App\'s install memory');
     expect(pinned).toContain('Warning [include.pin.unkept]');
     const plain = await createTestableMcpServer(mcpAuth(f.manager.id, f.holder.id))
-      .callToolText('hadron_create_node', { urn: 'plain', name: 'Plain', content: 'no pin', install });
+      .callToolText('amalit_create_node', { urn: 'plain', name: 'Plain', content: 'no pin', install });
     expect(plain).toContain('Node created in the App\'s install memory');
     expect(plain).not.toContain('Warning [');
     const update = await createTestableMcpServer(mcpAuth(f.manager.id, f.holder.id))
-      .callToolText('hadron_update_node', { urn: 'source', content: 'again ' + PIN, install });
+      .callToolText('amalit_update_node', { urn: 'source', content: 'again ' + PIN, install });
     expect(update).toContain('Warning [include.pin.unkept]');
   });
 });

@@ -101,12 +101,12 @@ it('MCP create/update/parent and governed doors carry the same warning and suppr
   const urn = (loc: string) => `hrn:node:${memory.urn}:${loc}`;
   await db.node.create({ data: { id: generateId(), memoryId, loc: 'target', name: 'Target', content: 'text' } });
   const client = createTestableMcpServer({ userId, roles: ['READER'], clientId: `user:${userId}` });
-  expect(await client.callToolText('hadron_create_node', { urn: urn('mcp'), name: 'MCP', content: '{{> target rev=1}}' })).toContain('Warning [include.pin.unkept]');
-  expect(await client.callToolText('hadron_update_node', { urn: urn('mcp'), content: '{{> target rev=1}}' })).not.toContain('include.pin.unkept');
-  expect(await client.callToolText('hadron_update_node', { urn: urn('mcp'), description: 'metadata' })).not.toContain('include.pin.unkept');
-  expect(await client.callToolText('hadron_update_node', { urn: urn('mcp'), content: 'changed {{> target rev=1}}' })).not.toContain('include.pin.unkept');
-  expect(await client.callToolText('hadron_create_parent_node', { urn: urn('parent'), name: 'Parent', description: '{{> target rev=1}}' })).toContain('Warning [include.pin.unkept]');
-  expect(await client.callToolText('hadron_create_review', { urn: urn('review'), name: 'Review', content: '{{> target rev=1}}' })).toContain('Warning [include.pin.unkept]');
+  expect(await client.callToolText('amalit_create_node', { urn: urn('mcp'), name: 'MCP', content: '{{> target rev=1}}' })).toContain('Warning [include.pin.unkept]');
+  expect(await client.callToolText('amalit_update_node', { urn: urn('mcp'), content: '{{> target rev=1}}' })).not.toContain('include.pin.unkept');
+  expect(await client.callToolText('amalit_update_node', { urn: urn('mcp'), description: 'metadata' })).not.toContain('include.pin.unkept');
+  expect(await client.callToolText('amalit_update_node', { urn: urn('mcp'), content: 'changed {{> target rev=1}}' })).not.toContain('include.pin.unkept');
+  expect(await client.callToolText('amalit_create_parent_node', { urn: urn('parent'), name: 'Parent', description: '{{> target rev=1}}' })).toContain('Warning [include.pin.unkept]');
+  expect(await client.callToolText('amalit_create_review', { urn: urn('review'), name: 'Review', content: '{{> target rev=1}}' })).toContain('Warning [include.pin.unkept]');
 });
 it('bulk results carry per-item warnings only after committed content replacements, not dry runs', async () => {
   await db.node.create({ data: { id: generateId(), memoryId, loc: 'target', name: 'Target', content: 'text' } });

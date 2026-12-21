@@ -111,7 +111,7 @@ describe('#2047 bind', () => {
     expect(read.text ?? '').not.toContain('v2');
   });
 
-  it('hadron_get_worker describes the pointer level, the served revision and the refusal a bind would get', async () => {
+  it('amalit_get_worker describes the pointer level, the served revision and the refusal a bind would get', async () => {
     const w = await db.worker.findUniqueOrThrow({ where: { id: worker.id } });
     expect(await describeServedWorker(ctx(), w as never)).toContain('NOT SERVEABLE — BOOT_PROMPT_NOT_SET');
     const node = await compiled('x');

@@ -1,6 +1,6 @@
 /**
  * #744 — structured storage (memory schema, `properties`, `where`/`sortProperty`, the
- * `hadron_validate` audit) on an ENCRYPTED memory, through the real doors.
+ * `amalit_validate` audit) on an ENCRYPTED memory, through the real doors.
  *
  * `Memory.schema` and `Node.properties` are plaintext at rest; only `abstract`/`content`/`data`
  * are ciphertext (cor:dmo:020:05). So configuring a schema, querying and auditing need no key,
@@ -328,12 +328,12 @@ describe('#744 items 5 and 7 — findNodes where/sortProperty without a key', ()
       expect(codes(kw)).toContain('encrypted_data_left_out');
     });
 
-    it('MCP hadron_find_nodes prints the note naming the memory, and no note for a properties where', async () => {
+    it('MCP amalit_find_nodes prints the note naming the memory, and no note for a properties where', async () => {
       const server = createTestableMcpServer(auth());
-      const text = await server.callToolText('hadron_find_nodes', { memoryUrn: encUrn, query: '*', where: dataWhere });
+      const text = await server.callToolText('amalit_find_nodes', { memoryUrn: encUrn, query: '*', where: dataWhere });
       expect(text).toContain('[degraded:encrypted_data_left_out]');
       expect(text).toContain(encUrn);
-      const plainText = await server.callToolText('hadron_find_nodes', { memoryUrn: encUrn, query: '*', where: { path: ['rank'], as: 'number', gte: 0 } });
+      const plainText = await server.callToolText('amalit_find_nodes', { memoryUrn: encUrn, query: '*', where: { path: ['rank'], as: 'number', gte: 0 } });
       expect(plainText).not.toContain('encrypted_data_left_out');
     });
 
@@ -380,7 +380,7 @@ describe('#744 items 5 and 7 — findNodes where/sortProperty without a key', ()
   });
 });
 
-describe('#744 item 6 — hadron_validate without a key', () => {
+describe('#744 item 6 — amalit_validate without a key', () => {
   it('reports a directly inserted non-conforming row and not the conforming one', async () => {
     await updateMemory(keyed());
     await createNode(keyed(), { loc: 'c.fine', name: 'Fine', objectType: 'competitor', properties: { name: 'ok' } });
@@ -391,7 +391,7 @@ describe('#744 item 6 — hadron_validate without a key', () => {
     const urn = (await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).urn;
     await evictKey();
 
-    const text = await createTestableMcpServer(auth()).callToolText('hadron_validate', { memoryUrn: urn });
+    const text = await createTestableMcpServer(auth()).callToolText('amalit_validate', { memoryUrn: urn });
     expect(text).toContain('[schema]');
     expect(text).toContain('c.broken');
     expect(text).not.toContain('c.fine');

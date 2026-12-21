@@ -1,7 +1,7 @@
 /**
  * #4864 — the task door writes a role task AND its tasks-index edge in one transaction.
  *
- * `createTaskNode(input, index)` / `hadron_create_task` (agent, trigger) is the SAME door extended, never a second one
+ * `createTaskNode(input, index)` / `amalit_create_task` (agent, trigger) is the SAME door extended, never a second one
  * (cor:acl:130:03). With the index input the door writes the runnable node and one edge from it to the Agent's
  * `tasksIndexRef` node (cor:dmo:050:15), by id, in the door's transaction: either both exist or neither does. The
  * writer level (cor:acl:010:03) judges the node write, and the edge's source is that node, in the same transaction.
@@ -144,7 +144,7 @@ describe('atomicity: a refused step writes nothing (#4864)', () => {
     await db.node.create({ data: { id: generateId(), memoryId: sysMem.id, loc: 'tasks:deploy', name: 'old', content: '' } });
     const r = await code(create(admin, 'tasks:deploy'));
     expect(r.message).toContain('tasks:deploy');
-    expect(r.message).toContain('hadron_update_task');
+    expect(r.message).toContain('amalit_update_task');
   });
 
   it('an Agent the caller cannot read answers as absent, and writes nothing', async () => {
@@ -220,7 +220,7 @@ describe('governed kinds and the role input (#4864)', () => {
   });
 
   it('the MCP door takes no role: a stray one is dropped and the node carries the role task the door writes (#5485)', async () => {
-    await mcp(admin, 'hadron_create_task', { urn: nodeUrn(sysMem, 'tasks:deploy'), name: 'Deploy', content: 'steps', agent: agent.id, trigger: 'when deploying', role: 'role-task' });
+    await mcp(admin, 'amalit_create_task', { urn: nodeUrn(sysMem, 'tasks:deploy'), name: 'Deploy', content: 'steps', agent: agent.id, trigger: 'when deploying', role: 'role-task' });
     expect((await nodesAt('tasks:deploy'))[0].role).toBe('task');
   });
 });
@@ -243,17 +243,17 @@ describe('skill export is opt-in (#4864)', () => {
 
 describe('GraphQL and MCP agree (#4864)', () => {
   it('the skill option on MCP writes the same enabled block, and a lint-refused block writes nothing, as on GraphQL', async () => {
-    await mcp(admin, 'hadron_create_task', { urn: nodeUrn(sysMem, 'tasks:skilled'), name: 'Skilled', content: 'steps', agent: agent.id, trigger: 'when deploying', skill: { name: 'deploy', description: 'Use when deploying the service.' } });
+    await mcp(admin, 'amalit_create_task', { urn: nodeUrn(sysMem, 'tasks:skilled'), name: 'Skilled', content: 'steps', agent: agent.id, trigger: 'when deploying', skill: { name: 'deploy', description: 'Use when deploying the service.' } });
     const props = (await nodesAt('tasks:skilled'))[0].properties as Record<string, any>;
     expect(props.exports.claudeSkill).toEqual({ name: 'deploy', description: 'Use when deploying the service.', enable: true });
     const before = await totals();
-    const out = await mcp(admin, 'hadron_create_task', { urn: nodeUrn(sysMem, 'tasks:badskill'), name: 'Bad', content: 'steps', skill: { name: 'deploy', description: '<b>bad</b> markup' } });
+    const out = await mcp(admin, 'amalit_create_task', { urn: nodeUrn(sysMem, 'tasks:badskill'), name: 'Bad', content: 'steps', skill: { name: 'deploy', description: '<b>bad</b> markup' } });
     expect(out).toContain('[bad_user_input]');
     expect(await totals()).toEqual(before);
   });
 
   it('the same create writes the same shape, and the same refusals carry the same codes', async () => {
-    const out = await mcp(admin, 'hadron_create_task', { urn: nodeUrn(sysMem, 'tasks:viaMcp'), name: 'Via MCP', content: 'steps', agent: agent.id, trigger: 'when deploying' });
+    const out = await mcp(admin, 'amalit_create_task', { urn: nodeUrn(sysMem, 'tasks:viaMcp'), name: 'Via MCP', content: 'steps', agent: agent.id, trigger: 'when deploying' });
     expect(out).toContain('created');
     const row = (await nodesAt('tasks:viaMcp'))[0];
     expect(row.isRunnable).toBe(true);
@@ -264,7 +264,7 @@ describe('GraphQL and MCP agree (#4864)', () => {
 
     await db.agent.update({ where: { id: agent.id }, data: { tasksIndexRef: null } });
     const gql = await code(create(admin, 'tasks:two'));
-    const viaMcp = await mcp(admin, 'hadron_create_task', { urn: nodeUrn(sysMem, 'tasks:three'), name: 'Three', content: 's', agent: agent.id, trigger: 'x' });
+    const viaMcp = await mcp(admin, 'amalit_create_task', { urn: nodeUrn(sysMem, 'tasks:three'), name: 'Three', content: 's', agent: agent.id, trigger: 'x' });
     expect(gql.code).not.toBe('OK');
     expect(viaMcp).toContain(`[${gql.code.toLowerCase()}]`);
     expect(await nodesAt('tasks:three')).toHaveLength(0);
@@ -339,7 +339,7 @@ describe('the remaining input paths of the extended door (#4864, blind F3)', () 
   it('MCP: agent without trigger (or trigger without agent) is refused before any write, with the door\'s own message', async () => {
     const before = await totals();
     for (const args of [{ agent: agent.id }, { trigger: 'when deploying' }]) {
-      const out = await mcp(admin, 'hadron_create_task', { urn: nodeUrn(sysMem, 'tasks:half'), name: 'Half', content: 's', ...args });
+      const out = await mcp(admin, 'amalit_create_task', { urn: nodeUrn(sysMem, 'tasks:half'), name: 'Half', content: 's', ...args });
       expect(out).toContain('"agent" and "trigger" go together');
     }
     expect(await totals()).toEqual(before);

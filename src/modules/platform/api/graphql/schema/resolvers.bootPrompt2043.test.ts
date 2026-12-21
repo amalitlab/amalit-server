@@ -116,13 +116,13 @@ describe('guard A: a generic write never touches a compiled node (#2043)', () =>
     expect((await db.node.findUniqueOrThrow({ where: { id: c.id } })).content).toBe('You are Basil.');
   });
 
-  it('MCP hadron_update_node and hadron_delete_node on a compiled node are refused', async () => {
+  it('MCP amalit_update_node and amalit_delete_node on a compiled node are refused', async () => {
     const c = await compiled();
     const mcp = createTestableMcpServer({ userId: admin.id, roles: [], clientId: `user:${admin.id}` });
     const urn = `hrn:node:${memory.urn}:boot:compiled`;
-    const upd = await mcp.callToolText('hadron_update_node', { urn, content: 'edited' }).catch((e: Error) => e.message);
+    const upd = await mcp.callToolText('amalit_update_node', { urn, content: 'edited' }).catch((e: Error) => e.message);
     expect(String(upd)).toContain('BOOT_PROMPT_COMPILED_WRITE');
-    const del = await mcp.callToolText('hadron_delete_node', { urn }).catch((e: Error) => e.message);
+    const del = await mcp.callToolText('amalit_delete_node', { urn }).catch((e: Error) => e.message);
     expect(String(del)).toContain('BOOT_PROMPT_COMPILED_WRITE');
     expect((await db.node.findUniqueOrThrow({ where: { id: c.id } })).deletedAt).toBeNull();
   });
@@ -214,12 +214,12 @@ describe('merge and MCP twins (#2043)', () => {
     const urn = `hrn:node:${memory.urn}:boot:source`;
     const call = (tool: string, args: Record<string, unknown>) =>
       asWorker(() => mcp.callToolText(tool, args).catch((e: Error) => `ERROR ${e.message}`));
-    expect(String(await call('hadron_update_node', { urn, content: 'edit' }))).not.toMatch(/ERROR|BOOT_PROMPT/);
+    expect(String(await call('amalit_update_node', { urn, content: 'edit' }))).not.toMatch(/ERROR|BOOT_PROMPT/);
     expect((await db.node.findUniqueOrThrow({ where: { id: s.id } })).content).toBe('edit');
-    expect(String(await call('hadron_create_node', { urn: `hrn:node:${memory.urn}:boot:new`, name: 'New', role: 'boot-prompt' })))
+    expect(String(await call('amalit_create_node', { urn: `hrn:node:${memory.urn}:boot:new`, name: 'New', role: 'boot-prompt' })))
       .not.toMatch(/ERROR|BOOT_PROMPT/);
     expect(await db.node.count({ where: { memoryId: memory.id, loc: 'boot:new', role: 'boot-prompt' } })).toBe(1);
-    expect(String(await call('hadron_delete_node', { urn }))).not.toMatch(/ERROR|BOOT_PROMPT/);
+    expect(String(await call('amalit_delete_node', { urn }))).not.toMatch(/ERROR|BOOT_PROMPT/);
     expect(await db.node.findFirst({ where: { id: s.id, deletedAt: null } })).toBeNull();
   });
 });

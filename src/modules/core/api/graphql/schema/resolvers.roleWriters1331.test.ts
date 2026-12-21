@@ -213,16 +213,16 @@ describe('every writer path honors the level (the inventory)', () => {
     expect((await state('p1'))!.content).toBe('v2');
   });
 
-  it('MCP hadron_update_node and hadron_create_node (inline writers)', async () => {
+  it('MCP amalit_update_node and amalit_create_node (inline writers)', async () => {
     await node('p1', { role: 'policy' });
     const mcp = (u: { id: string }) => createTestableMcpServer({ userId: u.id, roles: [], clientId: `user:${u.id}` });
-    const refused = await mcp(contrib).callToolText('hadron_update_node', { urn: `hrn:node:${memoryUrn}:p1`, content: 'mcp edit' });
+    const refused = await mcp(contrib).callToolText('amalit_update_node', { urn: `hrn:node:${memoryUrn}:p1`, content: 'mcp edit' });
     expect(refused).toContain('role_writer_level_required');
     expect((await state('p1'))!.content).toBe('body');
-    const created = await mcp(contrib).callToolText('hadron_create_node', { urn: `hrn:node:${memoryUrn}:p9`, name: 'p9', content: 'x', role: 'policy' });
+    const created = await mcp(contrib).callToolText('amalit_create_node', { urn: `hrn:node:${memoryUrn}:p9`, name: 'p9', content: 'x', role: 'policy' });
     expect(created).toContain('role_writer_level_required');
     expect(await state('p9')).toBeNull();
-    const ok = await mcp(admin).callToolText('hadron_update_node', { urn: `hrn:node:${memoryUrn}:p1`, content: 'admin mcp edit' });
+    const ok = await mcp(admin).callToolText('amalit_update_node', { urn: `hrn:node:${memoryUrn}:p1`, content: 'admin mcp edit' });
     expect(ok).not.toContain('role_writer_level_required');
     expect((await state('p1'))!.content).toBe('admin mcp edit');
   });

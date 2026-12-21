@@ -1,6 +1,6 @@
 /**
  * #5170 — the role-task set linter (default, no-model run) on GraphQL `agentTaskLint` and MCP
- * `hadron_agent_task_lint`. Acceptance 1-6 and 9 of the issue; 7 (`--deep`) and 8 (the CLI's text/--json/exit
+ * `amalit_agent_task_lint`. Acceptance 1-6 and 9 of the issue; 7 (`--deep`) and 8 (the CLI's text/--json/exit
  * code) are not this slice. Every pin fails on main, where the field and tool do not exist.
  *
  * Fixture: agent `eng` with a system memory and a `tasks` index; the reader takes part in an App that installs
@@ -217,14 +217,14 @@ describe('#5170 agentTaskLint', () => {
     const e = await Q.agentTaskLint({}, { ref: eng.id }, ctx(reader)).catch((x: any) => x);
     expect(e.extensions).toMatchObject({ code: 'ROLE_TASK_LINT_TOO_LARGE', limit: ROLE_TASK_LINT_MAX_TASKS });
     expect(e.extensions.count).toBeGreaterThan(ROLE_TASK_LINT_MAX_TASKS);
-    expect(await mcp('hadron_agent_task_lint', { agentRef: eng.id })).toContain('[ROLE_TASK_LINT_TOO_LARGE]');
+    expect(await mcp('amalit_agent_task_lint', { agentRef: eng.id })).toContain('[ROLE_TASK_LINT_TOO_LARGE]');
   }, 60_000);
 
-  it('MCP hadron_agent_task_lint returns the same findings as GraphQL', async () => {
+  it('MCP amalit_agent_task_lint returns the same findings as GraphQL', async () => {
     await task('tasks:a', { trigger: 'dup' });
     await task('tasks:b', { trigger: 'dup' });
     const r = await lint();
-    const text = await mcp('hadron_agent_task_lint', { agentRef: eng.id });
+    const text = await mcp('amalit_agent_task_lint', { agentRef: eng.id });
     expect(text).toContain(`${r.findings.length} finding(s), ${r.errorCount} error(s)`);
     for (const f of r.findings) expect(text).toContain(`[${f.severity.toLowerCase()}] ${f.rule} — ${f.taskUrns.join(', ')}`);
   });

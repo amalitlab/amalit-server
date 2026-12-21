@@ -38,7 +38,7 @@ import { boundSessionPrivacyFilter } from '../../modules/platform/lib/auth/sessi
 import { whoamiSessionFilter } from '../../modules/platform/mcp/whoamiSessionFilter.js';
 import { appPrincipalSessionWriteAllowed } from '../../modules/platform/lib/sessionOwnership.js';
 import { createHmac } from 'crypto';
-// Spec 049 S4 — the protected-loc gate on hadron_update_node (no lock on that path).
+// Spec 049 S4 — the protected-loc gate on amalit_update_node (no lock on that path).
 import { COMMENT_NODE_TYPE, assertNotCommentWrite, commentGovernedError, isCommentGovernedError } from '../../modules/core/lib/comments/index.js';
 import { commentHitInfo, commentHitLabel } from '../../modules/core/lib/comments/hitLabel.js';
 import { commentIdsAmong, hardDeleteThreadsOfTargets, softDeleteThreadsOfTargets } from '../../modules/core/lib/comments/lifecycle.js';
@@ -241,7 +241,7 @@ import {
 export { EDGE_DESCRIPTION_DOC };
 
 /**
- * #6070: `hadron_start_session`'s refusal when its `app` argument and the session the request names (X-Amalit-Session,
+ * #6070: `amalit_start_session`'s refusal when its `app` argument and the session the request names (X-Amalit-Session,
  * sessionless) are in different Apps (cor:acl:020:01: two references that disagree are refused with both named).
  */
 export const SESSION_APP_CONFLICT = 'session_app_conflict';
@@ -252,7 +252,7 @@ export const SESSION_APP_CONFLICT = 'session_app_conflict';
  */
 function multipleAppsWayOut(): string {
   const docsUrl = readRenamedEnv('MULTIPLE_APPS_DOCS_URL')?.trim();
-  return `${docsUrl ? `See ${docsUrl} for guidance. Or call` : 'Call'} hadron_list_apps to see your accessible Apps and hadron_set_active_app to pick one.`;
+  return `${docsUrl ? `See ${docsUrl} for guidance. Or call` : 'Call'} amalit_list_apps to see your accessible Apps and amalit_set_active_app to pick one.`;
 }
 import {
   canReadMemory,
@@ -347,7 +347,7 @@ import { checkNodeTypesFilter, NodeTypesFilterError } from '../../modules/core/l
 import { checkLocsFilter, LocsFilterError } from '../../modules/core/lib/retrieval/locList.js';
 import { lintWarningPageForNodeId, renderLintWarnings } from '../../modules/platform/lib/bootPromptLint.js';
 
-/** Most changed nodes whose lint one hadron_replace_text result checks; the rest are disclosed, never silently dropped. */
+/** Most changed nodes whose lint one amalit_replace_text result checks; the rest are disclosed, never silently dropped. */
 const REPLACE_LINT_MAX_NODES = 100;
 import { safePlainPinWarnings, renderIncludePinWarnings, includePinWarningsFor } from '../../modules/core/lib/includes/plainPinWarnings.js';
 import { includeRefusalText } from '../../modules/core/lib/includes/writeIncludes.js';
@@ -379,7 +379,7 @@ import { GraphQLError as ScopeGraphQLError } from 'graphql';
 import { resolveSearchScope, canReadScope, resolveScopeByNameInApp, type SearchScopeResolution } from '../../modules/core/lib/scopes.js';
 import { admitOperationRate } from '../../modules/auth/lib/rateLimit/index.js';
 import { transportRateIdentity } from '../../modules/auth/lib/rateLimit/identity.js';
-// Spec 049 Phase 6 — the register block on hadron_whoami's bound rows.
+// Spec 049 Phase 6 — the register block on amalit_whoami's bound rows.
 import { resolveRegister, renderDerivedBlocks } from '../../modules/platform/lib/resolveRegister.js';
 import { collapseLineBreaks } from '../../shared/lib/collapseLineBreaks.js';
 import { attendeeMentionTokens } from '../../modules/platform/lib/channelReadState.js';
@@ -470,7 +470,7 @@ export {
 } from './transportRegistry.js';
 export type { McpSessionReservation } from './transportRegistry.js';
 
-/** #7217: the largest offset hadron_find_nodes takes, GraphQL's Int maximum (cor:api:090:04, one rule on every transport). */
+/** #7217: the largest offset amalit_find_nodes takes, GraphQL's Int maximum (cor:api:090:04, one rule on every transport). */
 const MAX_FIND_NODES_OFFSET = 2147483647;
 
 // ---------------------------------------------------------------------------
@@ -489,7 +489,7 @@ function formatDuration(ms: number): string {
 }
 
 /**
- * #1617 — one open session's liveness, as `hadron_whoami` prints it: live with
+ * #1617 — one open session's liveness, as `amalit_whoami` prints it: live with
  * the instant it lapses, or lapsed since when. `lapsesAt` comes from
  * `sessionLapsesAt`, the computation the post and bind gates enforce.
  */
@@ -562,7 +562,7 @@ function verifyTeamChatMonitorCheckpoint(token: string): TeamChatMonitorCheckpoi
  * appends `(the ref at index N)`.
  */
 const MALFORMED_BATCH_REF_REFUSAL =
-  'hadron_get_nodes: the ref is neither a node id nor a fully-qualified node URN (hrn:node:<root>:<memory>:<loc>). A relative or malformed ref is a caller error, not an access outcome, so it is reported here rather than in the Unavailable list.';
+  'amalit_get_nodes: the ref is neither a node id nor a fully-qualified node URN (hrn:node:<root>:<memory>:<loc>). A relative or malformed ref is a caller error, not an access outcome, so it is reported here rather than in the Unavailable list.';
 
 /**
  * Test-only harness — invoke a registered MCP tool by name without
@@ -737,7 +737,7 @@ export function createTestableMcpServer(
      * A single PARAMETER's description (#1100).
      *
      * Tool descriptions were already testable; parameter descriptions were not,
-     * and this repo leans on them heavily — `hadron_end_session.summary` read
+     * and this repo leans on them heavily — `amalit_end_session.summary` read
      * "Summary of what was accomplished" while being display-only, which is a
      * footgun no test could see. Reads the registered zod shape rather than the
      * source text, so it tests what the CLIENT receives.
@@ -840,7 +840,7 @@ function oneLineText(name: string, max = 100): string {
  * The portal link for a worker URN, or null (#1026).
  *
  * ONE resolver for every MCP surface that prints a worker URN — the cast
- * receipt, the bind receipt, the roster, the single read, and `hadron_whoami`.
+ * receipt, the bind receipt, the roster, the single read, and `amalit_whoami`.
  * The rule those surfaces now share is flat: **wherever a worker URN is
  * printed, the link that opens it is printed with it**, so an agent never has
  * to assemble `<origin>/app/u/<urn>` itself. That is the same instruction every
@@ -880,7 +880,7 @@ export function createMcpServerInstance(
   const sessionless = opts.sessionless === true;
   /**
    * #2605: under sessionless serving a caller with no stored-selection key keeps nothing from one request to the next,
-   * so a successful `hadron_set_active_*` must not read as durable. Empty everywhere else.
+   * so a successful `amalit_set_active_*` must not read as durable. Empty everywhere else.
    */
   const namedSessionId = opts.namedSessionId;
   const namedSessionRefused = opts.namedSessionRefused === true;
@@ -981,39 +981,39 @@ export function createMcpServerInstance(
   // only costs an ambiguous caller one `session` argument.
   const ACTOR_NEUTRAL_TOOLS = new Set([
     // Reads and searches.
-    'hadron_search', 'hadron_list_memories', 'hadron_server_info', 'hadron_list_apps', 'hadron_list_scopes',
-    'hadron_scope_explain', 'hadron_list_channels', 'hadron_register_list', 'hadron_find_nodes', 'hadron_get_node',
-    'hadron_get_nodes', 'hadron_get_next_node', 'hadron_match_paths', 'hadron_agent_boot_prompt', 'hadron_list_nodes', 'hadron_get_object', 'hadron_find_objects',
-    'hadron_get_run', 'hadron_whoami', 'hadron_channel_read', 'hadron_team_chat_read', 'hadron_team_chat_search',
-    'hadron_list_workers', 'hadron_get_worker', 'hadron_team_work_items',
-    'hadron_list_comments', 'hadron_get_comment', 'hadron_team_chat_mark_read',
-    'hadron_list_recovery_nodes', 'hadron_list_recovery_edges', 'hadron_get_recovery_node',
+    'amalit_search', 'amalit_list_memories', 'amalit_server_info', 'amalit_list_apps', 'amalit_list_scopes',
+    'amalit_scope_explain', 'amalit_list_channels', 'amalit_register_list', 'amalit_find_nodes', 'amalit_get_node',
+    'amalit_get_nodes', 'amalit_get_next_node', 'amalit_match_paths', 'amalit_agent_boot_prompt', 'amalit_list_nodes', 'amalit_get_object', 'amalit_find_objects',
+    'amalit_get_run', 'amalit_whoami', 'amalit_channel_read', 'amalit_team_chat_read', 'amalit_team_chat_search',
+    'amalit_list_workers', 'amalit_get_worker', 'amalit_team_work_items',
+    'amalit_list_comments', 'amalit_get_comment', 'amalit_team_chat_mark_read',
+    'amalit_list_recovery_nodes', 'amalit_list_recovery_edges', 'amalit_get_recovery_node',
     // #1705 — agent-task reads (each takes its own optional session).
-    'hadron_task_get', 'hadron_task_list', 'hadron_team_events',
+    'amalit_task_get', 'amalit_task_list', 'amalit_team_events',
     // #1706 — availability read (its own optional session).
-    'hadron_team_availability',
+    'amalit_team_availability',
     // #1707 — the team roster read (its own optional session).
-    'hadron_team_roster',
+    'amalit_team_roster',
     // #1926 — the stall schedule read (its own optional session).
-    'hadron_stall_schedule_get',
+    'amalit_stall_schedule_get',
     // #1747 — ticker reads (each takes its own optional session; wake settings enforces the write rule itself).
-    'hadron_ticker_list', 'hadron_worker_wake_settings', 'hadron_due_wakes', 'hadron_delivery_settings_get',
+    'amalit_ticker_list', 'amalit_worker_wake_settings', 'amalit_due_wakes', 'amalit_delivery_settings_get',
     // #2024 — the Agent ticker-template list (a read through the Agent's own gate).
-    'hadron_agent_ticker_template_list', 'hadron_agent_ticker_subscription_list',
+    'amalit_agent_ticker_template_list', 'amalit_agent_ticker_subscription_list',
     // #2022 — the stop-signal list (its own optional session).
-    'hadron_stop_signal_list',
+    'amalit_stop_signal_list',
     // #1562 — the page-monitor watch list (acts as the connection's user; writes nothing).
-    'hadron_web_poll_list',
-    // #3711 — hadron_create_grant acts as the person and clears any worker binding itself (src/mcp/grantTools.ts); no session argument.
-    'hadron_create_grant',
-    'hadron_list_secrets', 'hadron_get_secret', // #3998: metadata reads, never a reveal or write.
+    'amalit_web_poll_list',
+    // #3711 — amalit_create_grant acts as the person and clears any worker binding itself (src/mcp/grantTools.ts); no session argument.
+    'amalit_create_grant',
+    'amalit_list_secrets', 'amalit_get_secret', // #3998: metadata reads, never a reveal or write.
     // Per-connection selections and key handling: nothing authored.
-    'hadron_set_active_memory', 'hadron_set_active_app', 'hadron_set_active_org', 'hadron_set_active_scope',
-    'hadron_unlock_memory', 'hadron_lock_memory',
+    'amalit_set_active_memory', 'amalit_set_active_app', 'amalit_set_active_org', 'amalit_set_active_scope',
+    'amalit_unlock_memory', 'amalit_lock_memory',
     // Binding itself: it is how a caller SAYS who it is.
-    'hadron_start_session',
+    'amalit_start_session',
     // #1956 — recovering a binding is binding: it is how a fresh context says who it is.
-    'hadron_resume_session',
+    'amalit_resume_session',
   ]);
   /**
    * #5857 (H2): the actor-neutral tools that do NOT take `session` on the sessionless path, and why. Everything else in
@@ -1028,7 +1028,7 @@ export function createMcpServerInstance(
       type: 'text' as const,
       text:
         `[session_not_bound] ${toolName}: the named session is not one of your open sessions (it may have ended, gone dormant, ` +
-        'or belong to someone else). Nothing was read or written. hadron_whoami lists your open sessions and their handles.',
+        'or belong to someone else). Nothing was read or written. amalit_whoami lists your open sessions and their handles.',
     }],
   });
   /**
@@ -1048,7 +1048,7 @@ export function createMcpServerInstance(
     );
   };
   /** Tools whose own required argument names the caller's session under another name. */
-  const SESSION_ARGUMENT: Record<string, string> = { hadron_end_session: 'id' };
+  const SESSION_ARGUMENT: Record<string, string> = { amalit_end_session: 'id' };
   /**
    * #1697 — tools with an explicit "write as the HUMAN" argument. `true`
    * there (with no session named) answers the ambiguity question itself: the
@@ -1058,7 +1058,7 @@ export function createMcpServerInstance(
    * A session named alongside it is settled as usual, and the tool refuses
    * the conflict.
    */
-  const EXPLICIT_HUMAN_ARGUMENT: Record<string, string> = { hadron_channel_post: 'asMe', hadron_team_chat_post: 'asMe' };
+  const EXPLICIT_HUMAN_ARGUMENT: Record<string, string> = { amalit_channel_post: 'asMe', amalit_team_chat_post: 'asMe' };
 
   /**
    * Settle the actor for one tool call (#1701). A named session that validates
@@ -1077,7 +1077,7 @@ export function createMcpServerInstance(
     if (typeof named === 'string' && named.length > 0) {
       // #3818 / Xenophon6764807646: end's id is a historical target, not presentation of an execution binding.
       // Preserve its existing late-metrics path. A presented header/retained binding is validated independently.
-      if (toolName === 'hadron_end_session' && toolOwnsArgument) {
+      if (toolName === 'amalit_end_session' && toolOwnsArgument) {
         const target = await db.session.findUnique({ where: { id: named }, select: { endedAt: true } });
         if (target?.endedAt) {
           publishActor({ workerId: null, agentId: null });
@@ -1099,7 +1099,7 @@ export function createMcpServerInstance(
           text:
             `[session_not_bound] ${toolName}: session "${named}" is not one of your open sessions that can ` +
             'attribute a write (it may have ended, gone dormant, or belong to someone else). Nothing was ' +
-            'written. Check hadron_whoami for your open sessions, or omit session to write as yourself on a ' +
+            'written. Check amalit_whoami for your open sessions, or omit session to write as yourself on a ' +
             'connection that is not shared.',
         }],
       };
@@ -1115,8 +1115,8 @@ export function createMcpServerInstance(
           `${await describeBoundSessions(ambiguous)}, and has carried more than one caller (a chat session ` +
           'whose own session has ended may still be calling). Your host is sharing one connection between ' +
           'several chat sessions, so the server cannot tell which of them sent this call, and will not guess. Nothing ' +
-          'was written. Pass session: "<your session id>" (hadron_whoami lists yours; it is the id ' +
-          'hadron_start_session returned to YOU), or end the sessions that are no longer in use (#1701).',
+          'was written. Pass session: "<your session id>" (amalit_whoami lists yours; it is the id ' +
+          'amalit_start_session returned to YOU), or end the sessions that are no longer in use (#1701).',
       }],
     };
   };
@@ -1329,8 +1329,8 @@ export function createMcpServerInstance(
 
   // Per-session state — this server instance is built once per MCP session
   // (see the createMcpServerInstance call sites), so this closure variable is
-  // genuinely per-session. Set via `hadron_set_active_memory`. Spec 022 D4a kept it
-  // advisory; spec cor:api:060 (hadron_run_task) is its first server-side reader,
+  // genuinely per-session. Set via `amalit_set_active_memory`. Spec 022 D4a kept it
+  // advisory; spec cor:api:060 (amalit_run_task) is its first server-side reader,
   // consuming it as the default memory scope when a by-name run gives no
   // `memory` hint. Spec-022 URN-input tools still MUST NOT fall back to it —
   // they require a fully-qualified URN.
@@ -1340,13 +1340,13 @@ export function createMcpServerInstance(
   let activeMemoryUrn: string | undefined = opts.restoredMemoryUrn;
 
   // Spec 049 Phase 1 — the EXPLICITLY selected active organization
-  // (`hadron_set_active_org`). Rung 3 of the ladder in lib/auth/activeOrg.ts:
+  // (`amalit_set_active_org`). Rung 3 of the ladder in lib/auth/activeOrg.ts:
   // a named org and an org-owned active App both outrank it, so it is only
   // consulted when neither applies. Seeded from the client's durable selection
   // (re-authorized at the boundary) like the memory above; undefined otherwise.
   let activeOrgId: string | undefined = opts.restoredOrgId;
 
-  // Spec 049 Phase 3 — the session's ACTIVE SCOPE (`hadron_set_active_scope`):
+  // Spec 049 Phase 3 — the session's ACTIVE SCOPE (`amalit_set_active_scope`):
   // rung 2 of the search ladder, outranked only by a scope named in the call.
   // Seeded from the client's durable selection (re-authorized at the boundary).
   let activeScopeId: string | undefined = opts.restoredScopeId;
@@ -1360,7 +1360,7 @@ export function createMcpServerInstance(
    * allMemories / parentRel) is a per-call choice and outranks the AMBIENT
    * rungs — a caller who named a memory must not have an ambient default
    * silently shrink it to nothing (`cor:acl:020:03` rule 5's surprise, and the
-   * `hadron_find_nodes(memoryUrn: …)` call every project's AGENTS.md makes) —
+   * `amalit_find_nodes(memoryUrn: …)` call every project's AGENTS.md makes) —
    * but a scope NAMED in the same call still applies and intersects.
    */
   const mcpSearchScope = async (
@@ -1369,7 +1369,7 @@ export function createMcpServerInstance(
   ): Promise<SearchScopeResolution | null> => {
     if (!scopeArg && hasExplicitSelector) return null;
     // A pure App key's organization is its credential (cor:api:100) — the same
-    // answer hadron_server_info gives it — so `global` resolves to it rather
+    // answer amalit_server_info gives it — so `global` resolves to it rather
     // than to the user-owned view (Codex + Copilot on PR #1161).
     let activeOrg: ActiveOrgResolution | null = null;
     if (auth.userId && !auth.impersonation) {
@@ -1455,7 +1455,7 @@ export function createMcpServerInstance(
     return lines.join('\n');
   };
 
-  // Spec 026 — has the session called `hadron_list_apps` or `hadron_set_active_app`,
+  // Spec 026 — has the session called `amalit_list_apps` or `amalit_set_active_app`,
   // or had a regime-(b) `initialize` envelope attempted? Toggles which
   // error fires when a multi-App user calls an App-scoped tool without
   // selection: typed `no_active_app` (new) vs. legacy
@@ -1504,7 +1504,7 @@ export function createMcpServerInstance(
       // AppMember mutations.
       if (engagedWithNewSurface) {
         const message =
-          `No active Amalit App. Call hadron_list_apps to see options, then hadron_set_active_app with the one you want. If you're calling from a project directory, set 'app' in '.hadron/config.json'.` +
+          `No active Amalit App. Call amalit_list_apps to see options, then amalit_set_active_app with the one you want. If you're calling from a project directory, set 'app' in '.hadron/config.json'.` +
           (isReconnect ? RECONNECT_NOTE : '');
         mcpLog('warn', 'no_active_app_typed_error', {
           userId: auth.userId,
@@ -1548,7 +1548,7 @@ export function createMcpServerInstance(
    * #1005 — make an App the session's active one, for both the in-process
    * selection map and this closure's `auth`.
    *
-   * Extracted from `hadron_set_active_app` so every pinning path writes the
+   * Extracted from `amalit_set_active_app` so every pinning path writes the
    * SAME two places. A path that set only `auth.appId` would work until the
    * next tool call re-entered `requireAppScope` on a different code path, and
    * one that set only the map would leave `auth.appId` unset for the delegating
@@ -1608,14 +1608,14 @@ export function createMcpServerInstance(
    * authorization invariant names.
    *
    * So this can only re-establish scope the caller could have set by hand with
-   * `hadron_set_active_app`; it never widens reach. A no-op when there is no
+   * `amalit_set_active_app`; it never widens reach. A no-op when there is no
    * session argument, when the session already names the pinned App, or when
    * any gate fails — the caller then falls through to `requireAppScope`'s
    * normal error.
    *
    * #1037: it also OVERRIDES an existing pin, which it previously deferred to.
    * The pin is the user's active-App SELECTION, and any later bind in another
-   * App silently re-points it — so `hadron_record_work` compared an Amalit Dev
+   * App silently re-points it — so `amalit_record_work` compared an Amalit Dev
    * Team session against Micromentor Eng Team and refused, blaming the session,
    * which was the one part that was correct. An explicitly-passed session names
    * its App unambiguously through its worker; connection state is the fallback
@@ -1637,13 +1637,13 @@ export function createMcpServerInstance(
    * `updatedAt`, and the newest UsageEvent attributed to the session
    * (`reapSessions.ts`). On the MCP desktop track a user-credential caller
    * usually has NO transport binding — the worker session is created by
-   * `hadron_start_session` mid-conversation, long after the HTTP connection was
+   * `amalit_start_session` mid-conversation, long after the HTTP connection was
    * established, so it can never appear in an `X-Amalit-Session` header. With
    * `auth.sessionId` null, every usage event is unattributed and nothing bumps
    * `updatedAt`.
    *
    * The result was a heartbeat by ACCIDENT: the only MCP-path write that
-   * touched the Session row was `hadron_record_work(kind:'pr')` denormalizing
+   * touched the Session row was `amalit_record_work(kind:'pr')` denormalizing
    * `Session.prNumber` — a display-only field update. So a worker who opens PRs
    * stayed alive and a worker who does not, notably a COORDINATOR who reads
    * chat and dispatches all day, was reaped ~24h after binding no matter how
@@ -1847,8 +1847,8 @@ export function createMcpServerInstance(
    * bind. A tool that takes one and still resolves scope from the ambient pin
    * therefore answers "No App context" for an unpinned caller, or an empty page
    * from the WRONG App for a pinned one — while advertising id/URN support.
-   * That is the same defect #1037 fixed for `hadron_start_session` and
-   * `hadron_get_worker`, reappearing in a tool that grew a worker argument
+   * That is the same defect #1037 fixed for `amalit_start_session` and
+   * `amalit_get_worker`, reappearing in a tool that grew a worker argument
    * afterwards, which is precisely how a convention decays one tool at a time.
    *
    * A bare NAME is deliberately NOT adopted: a name is unique only within an
@@ -1909,11 +1909,11 @@ export function createMcpServerInstance(
     pinActiveApp(app.id, app.organizationId, 'session');
   }
 
-  // ── hadron_search ─────────────────────────────────────────────────────────────
+  // ── amalit_search ─────────────────────────────────────────────────────────────
 
   server.tool(
-    'hadron_search',
-    "Global cross-entity search across organizations, memories, nodes, agents, apps, AI service configs, and users — returns one ranked, flat list. By default the query shape is smart-sniffed: a PK-shaped input does an exact id lookup, a URN-shaped input matches URNs, free text matches name + URN. Pass `fields` to force which fields to match (overrides the sniff) and `entityTypes` to restrict the kinds. `pk` is exact-match; the rest are case-insensitive substring — including `content` (node bodies), which is a LITERAL substring match (NOT stemmed): 'report abuse' won't match 'reports abusive behavior'. `content` is opt-in and skips encrypted memories. For a stemmed, ranked, concept/multi-word search over node text — and the cross-memory 'does anyone know about X?' probe — use hadron_find_nodes (keyword mode, allMemories: true) instead; this tool is best for locating a known entity by name/URN/id across kinds. A search leaves out the PUBLIC memories you have no tie to (your organization owns or subscribes to them, or an App you take part in reaches them); a platform role is not a tie. Reading one by URN is unchanged.",
+    'amalit_search',
+    "Global cross-entity search across organizations, memories, nodes, agents, apps, AI service configs, and users — returns one ranked, flat list. By default the query shape is smart-sniffed: a PK-shaped input does an exact id lookup, a URN-shaped input matches URNs, free text matches name + URN. Pass `fields` to force which fields to match (overrides the sniff) and `entityTypes` to restrict the kinds. `pk` is exact-match; the rest are case-insensitive substring — including `content` (node bodies), which is a LITERAL substring match (NOT stemmed): 'report abuse' won't match 'reports abusive behavior'. `content` is opt-in and skips encrypted memories. For a stemmed, ranked, concept/multi-word search over node text — and the cross-memory 'does anyone know about X?' probe — use amalit_find_nodes (keyword mode, allMemories: true) instead; this tool is best for locating a known entity by name/URN/id across kinds. A search leaves out the PUBLIC memories you have no tie to (your organization owns or subscribes to them, or an App you take part in reaches them); a platform role is not a tie. Reading one by URN is unchanged.",
     SHAPE_HADRON_SEARCH,
     async ({ query, entityTypes, fields, limit, scope }) => {
       if (!auth.clientId && !auth.appId && !auth.userId) return refusalResult('Not authenticated.');
@@ -1979,14 +1979,14 @@ export function createMcpServerInstance(
     },
   );
 
-  // ── hadron_list_memories ──────────────────────────────────────────────────────
+  // ── amalit_list_memories ──────────────────────────────────────────────────────
 
   server.tool(
-    'hadron_list_memories',
+    'amalit_list_memories',
     'List all memories this caller has access to, with URN and access level (read-only or read-write).',
     {},
     async () => {
-      // Spec 026 / D-2026-05-21-003: hadron_list_memories is advisory — it
+      // Spec 026 / D-2026-05-21-003: amalit_list_memories is advisory — it
       // works without an active App. When auth.appId is unset but
       // auth.userId is set (multi-App OAuth caller without selection),
       // getMemoryAccess unions memory access across the user's
@@ -2006,7 +2006,7 @@ export function createMcpServerInstance(
       // Fold them in here for a user. The personal-key read-only fold above is separate.
       // canReadMemory / canWriteToMemory
       // are the canonical gates, so the listing can never disagree with what
-      // hadron_get_node allows — including per-App isolation for app-scoped personal
+      // amalit_get_node allows — including per-App isolation for app-scoped personal
       // rows and the spec-034 free-standing owner-only case.
       if (auth.userId) {
         const owned = await db.memory.findMany({
@@ -2049,7 +2049,7 @@ export function createMcpServerInstance(
           ? `Scope: user · active App ${who} — this App's agent memories + org-readable memories + your personal memories and those shared with you, scoped to this App.`
           : `Scope: App key · ${who} (App-scoped) — this App's accessible memories; a user-owned App key also reads its owner's personal memories and personal shares in this App or free-standing. Private and organization-owned memory access remains restricted.`;
       } else if (auth.userId) {
-        scope = `Scope: user · no active App — the union across your Apps + org-readable memories + all your personal memories and those shared with you. Select one with hadron_set_active_app to narrow the view.`;
+        scope = `Scope: user · no active App — the union across your Apps + org-readable memories + all your personal memories and those shared with you. Select one with amalit_set_active_app to narrow the view.`;
       } else {
         scope = `Scope: ${auth.clientId ?? 'authenticated caller'}.`;
       }
@@ -2095,7 +2095,7 @@ export function createMcpServerInstance(
       try {
         vectorIndexOf = await vectorIndexForList(scopeCtx(), askable.map((m) => m.id));
       } catch (err) {
-        console.warn('[hadron_list_memories] vector index lines skipped:', err);
+        console.warn('[amalit_list_memories] vector index lines skipped:', err);
       }
 
       const lines = memories.map((m) => {
@@ -2109,7 +2109,7 @@ export function createMcpServerInstance(
         const head = `- **${safeEmitEntityUrnV2('memory', m.urn)}** — ${m.name} (${cls}${level})`;
         // Free-form metadata bag (no server-side semantics). Surfaced
         // read-only on its own indented line, only when non-null so the
-        // listing stays scannable — mirrors hadron_get_node's `Data: <json>`
+        // listing stays scannable — mirrors amalit_get_node's `Data: <json>`
         // idiom. Writing `data` is a GraphQL-only path: the MCP surface has
         // no memory-mutation tool (memories are created/edited via
         // createMemory / updateMemory). MCP also bypasses encryption (#206),
@@ -2129,10 +2129,10 @@ export function createMcpServerInstance(
     },
   );
 
-  // ── hadron_set_active_memory ──────────────────────────────────────────────────
+  // ── amalit_set_active_memory ──────────────────────────────────────────────────
 
   server.tool(
-    'hadron_set_active_memory',
+    'amalit_set_active_memory',
     'Set the active memory for this session. Subsequent tree tools will use this as the default scope. Scoped to THIS MCP connection and not persisted: if the connection is re-established (which clients do transparently, e.g. after a server restart), the selection is reset and must be set again — tools will behave as though none was ever chosen rather than erroring.',
     SHAPE_HADRON_SET_ACTIVE_MEMORY,
     async ({ memoryUrn }) => {
@@ -2161,7 +2161,7 @@ export function createMcpServerInstance(
       // #1316: an unreadable memory takes the missing branch, not "Access denied".
       const mem = await resolveVisibleMemoryByUrn(auth, memoryUrn, 'read');
       if (!mem) {
-        return refusalResult(`Memory not found. Use hadron_list_memories to see what's available.`);
+        return refusalResult(`Memory not found. Use amalit_list_memories to see what's available.`);
       }
 
       // Store the bare URN from the DB row (the canonical form for downstream
@@ -2180,7 +2180,7 @@ export function createMcpServerInstance(
       // namespaces (`mcp__hadron__*` vs `mcp__claude_ai_Hadron__*`) are
       // bound to different deployments. Cheap to surface, hard to
       // ignore in transcripts. Full diagnostic dump lives on
-      // hadron_server_info; this is the inline hint.
+      // amalit_server_info; this is the inline hint.
       const dep = getDeploymentInfo();
       return textResult(
         `Active memory set to: ${safeEmitEntityUrnV2('memory', mem.urn)} ` +
@@ -2196,7 +2196,7 @@ export function createMcpServerInstance(
       ? `[bad_user_input] ${e.message}`
       : `Error: ${e instanceof Error ? e.message : 'create failed'}`;
 
-  // ── hadron_create_memory (#2511) ──────────────────────────────────────────────
+  // ── amalit_create_memory (#2511) ──────────────────────────────────────────────
   //
   // A thin door onto the createMemory mutation: it calls the resolver, so the
   // class allowlist, the memory.create grant, the live-org-membership rule for
@@ -2207,8 +2207,8 @@ export function createMcpServerInstance(
   // memory, so the mutation refuses it exactly as it does over GraphQL.
 
   server.tool(
-    'hadron_create_memory',
-    "Create a memory. `memoryClass` is 'knowledge' (default), 'group', 'personal' or 'private'. knowledge and group are shared with an organization, so they need `org` and the organization's memory.create permission (a group's creator becomes its first owner). personal and private are owner-only: omit `org` to create one in your own namespace, or pass `org` to create it in an organization you belong to (reusing the name of a deleted organization-owned memory there also needs memory.create). Exactly the same rules as the createMemory GraphQL mutation. System and App memories are not created here. This does not select the new memory: pass its URN to hadron_set_active_memory.",
+    'amalit_create_memory',
+    "Create a memory. `memoryClass` is 'knowledge' (default), 'group', 'personal' or 'private'. knowledge and group are shared with an organization, so they need `org` and the organization's memory.create permission (a group's creator becomes its first owner). personal and private are owner-only: omit `org` to create one in your own namespace, or pass `org` to create it in an organization you belong to (reusing the name of a deleted organization-owned memory there also needs memory.create). Exactly the same rules as the createMemory GraphQL mutation. System and App memories are not created here. This does not select the new memory: pass its URN to amalit_set_active_memory.",
     SHAPE_HADRON_CREATE_MEMORY,
     async ({ name, memoryClass, org, shortDescription, description, tags, visibility }) => {
       const ctx: Context = {
@@ -2229,17 +2229,17 @@ export function createMcpServerInstance(
         );
         return textResult(
           `Memory created: ${safeEmitEntityUrnV2('memory', created.urn)} (class: ${created.class}, id: ${created.id}). ` +
-            'Use hadron_set_active_memory to work in it.',
+            'Use amalit_set_active_memory to work in it.',
         );
       } catch (e) {
-        return toolErrorResult(e, () => unstorableTextText(e) ?? createMemoryRefusalText(e), 'hadron_create_memory:resolver');
+        return toolErrorResult(e, () => unstorableTextText(e) ?? createMemoryRefusalText(e), 'amalit_create_memory:resolver');
       }
     },
   );
 
   // #2661: one creation policy, delegated to the GraphQL resolver.
   server.tool(
-    'hadron_create_app_memory',
+    'amalit_create_app_memory',
     'Create a NEW app-class memory in an App with an installed Agent. Requires the owning org ADMIN/OWNER or the actual owner of a user-owned App acting as themselves, outside a worker session. App keys, runs and impersonation are refused. No existing-memory attachment. App participants read and write it; the Agent owner gains no access. Does not select the new memory.',
     SHAPE_HADRON_CREATE_APP_MEMORY,
     async ({ app, name, shortDescription, description, tags }) => {
@@ -2255,7 +2255,7 @@ export function createMcpServerInstance(
         const created = await resolvers.Mutation.createAppMemory({}, { appRef: app, name, shortDescription, description, tags }, ctx);
         return textResult(`Memory created: ${safeEmitEntityUrnV2('memory', created.urn)} (class: app, id: ${created.id}).`);
       } catch (e) {
-        return toolErrorResult(e, () => unstorableTextText(e) ?? createMemoryRefusalText(e), 'hadron_create_app_memory:resolver');
+        return toolErrorResult(e, () => unstorableTextText(e) ?? createMemoryRefusalText(e), 'amalit_create_app_memory:resolver');
       }
     },
   );
@@ -2265,10 +2265,10 @@ export function createMcpServerInstance(
   // computed once. The reporter is never an argument: a bound worker session reports as that
   // worker, otherwise the caller's own user or App key does.
   server.tool(
-    'hadron_record_content_validation',
+    'amalit_record_content_validation',
     'Record the result of running a node\'s validation task on one revision of the node (cor:dmo:160:01). Advisory: it never edits the node or blocks a write. '
-      + 'validationTaskRef is a task the node\'s rules name now (the "Validation tasks" line of hadron_get_node lists them), and validationTaskRevision the task revision that ran. Any writer of the memory may report except the author of that node revision; '
-      + 'if you started a worker session with hadron_start_session, the report is recorded as that worker. runId makes a retry idempotent (same runId, same reporter, same revisions returns the first report); '
+      + 'validationTaskRef is a task the node\'s rules name now (the "Validation tasks" line of amalit_get_node lists them), and validationTaskRevision the task revision that ran. Any writer of the memory may report except the author of that node revision; '
+      + 'if you started a worker session with amalit_start_session, the report is recorded as that worker. runId makes a retry idempotent (same runId, same reporter, same revisions returns the first report); '
       + 'any other reuse is refused [content_validation_run_id_conflict]. A [conflict] means the node changed during the call: nothing was written, re-read it and decide whether to report again.',
     SHAPE_HADRON_RECORD_CONTENT_VALIDATION,
     async ({ nodeRef, nodeRevision, validationTaskRef, validationTaskRevision, outcome, runId, session }) => {
@@ -2300,12 +2300,12 @@ export function createMcpServerInstance(
         );
       } catch (e) {
         if (e instanceof UrnNotQualifiedError) return refusalResult(`[bad_user_input] ${refusalText(e)}`);
-        return toolErrorResult(e, () => codedRefusalText(e), 'hadron_record_content_validation:resolver');
+        return toolErrorResult(e, () => codedRefusalText(e), 'amalit_record_content_validation:resolver');
       }
     },
   );
 
-  // ── hadron_server_info ────────────────────────────────────────────────────────
+  // ── amalit_server_info ────────────────────────────────────────────────────────
   //
   // #187 / #190 — exposes the bound deployment URL + hadron-server
   // version so an agent can answer "which server am I talking to?"
@@ -2315,7 +2315,7 @@ export function createMcpServerInstance(
   // any per-tenant data. The one #1372 exception: an authenticated
   // caller with memberships and no resolved active org also gets their
   // OWN selectable organizations (urn + display name, the same
-  // authorized candidate set hadron_set_active_org refuses with), so
+  // authorized candidate set amalit_set_active_org refuses with), so
   // discovery doesn't require a deliberately wrong selection.
   //
   // Auth layering — the tool itself does NOT add gating because the MCP
@@ -2335,8 +2335,8 @@ export function createMcpServerInstance(
   // explains how to add a path-only `dbName` field.
 
   server.tool(
-    'hadron_server_info',
-    'Returns the identity of the hadron-server this MCP session is bound to: deployment URL, server version, the commit the server was built from (`commit:`, a full SHA, or `none` when the build recorded none, when the recorded value is not a full lowercase SHA, or when the caller is not signed in; it identifies a build, never a feature), the CAPABILITY tokens this build supports, and whether this connection was re-established. Useful when a caller has two MCP namespaces wired up and needs to know which one a tool call landed on (#190), and to check a feature is actually present BEFORE relying on it — a deployment behind the docs silently ignores arguments it does not know (#1006). Test for a capability token, not a version number; if the capabilities line is missing entirely the server predates this field and should not be trusted to bind workers. No arguments. Returns plain key:value lines — plus, for an authenticated caller whose active organization is unresolved (several memberships, none selected), a `Your memberships:` block listing the selectable organizations as `- <org URN> (<display name>)` per line: the happy-path discovery surface feeding hadron_set_active_org (#1372). Does NOT require an active App or any memory access.',
+    'amalit_server_info',
+    'Returns the identity of the hadron-server this MCP session is bound to: deployment URL, server version, the commit the server was built from (`commit:`, a full SHA, or `none` when the build recorded none, when the recorded value is not a full lowercase SHA, or when the caller is not signed in; it identifies a build, never a feature), the CAPABILITY tokens this build supports, and whether this connection was re-established. Useful when a caller has two MCP namespaces wired up and needs to know which one a tool call landed on (#190), and to check a feature is actually present BEFORE relying on it — a deployment behind the docs silently ignores arguments it does not know (#1006). Test for a capability token, not a version number; if the capabilities line is missing entirely the server predates this field and should not be trusted to bind workers. No arguments. Returns plain key:value lines — plus, for an authenticated caller whose active organization is unresolved (several memberships, none selected), a `Your memberships:` block listing the selectable organizations as `- <org URN> (<display name>)` per line: the happy-path discovery surface feeding amalit_set_active_org (#1372). Does NOT require an active App or any memory access.',
     {},
     async () => {
       const dep = getDeploymentInfo();
@@ -2368,14 +2368,14 @@ export function createMcpServerInstance(
           // only MCP enumeration of a caller's memberships was the
           // org_not_found refusal of a DELIBERATELY wrong selection.
           // renderMemberOrgs is the sanctioned renderer (the same authorized
-          // member set hadron_set_active_org refuses with), so this lists
+          // member set amalit_set_active_org refuses with), so this lists
           // options without widening anything.
           lines.push(
-            `active organization: unresolved — ${r.memberOrgIds.length} memberships and none selected; the scope ladder will refuse org-scoped reads with org_required until hadron_set_active_org or the call names one. Your memberships:\n${await renderMemberOrgs(r.memberOrgIds)}`,
+            `active organization: unresolved — ${r.memberOrgIds.length} memberships and none selected; the scope ladder will refuse org-scoped reads with org_required until amalit_set_active_org or the call names one. Your memberships:\n${await renderMemberOrgs(r.memberOrgIds)}`,
           );
         }
       } else if (auth.appId && !auth.userId) {
-        // A pure App key cannot call hadron_set_active_org — its organization
+        // A pure App key cannot call amalit_set_active_org — its organization
         // IS the credential (cor:api:100) — so it must be able to read it here
         // (Codex on PR #1158). A user-owned App has none.
         const app = await db.app.findUnique({
@@ -2400,11 +2400,11 @@ export function createMcpServerInstance(
     },
   );
 
-  // ── hadron_list_apps (spec 026 regime c) ──────────────────────────────────────
+  // ── amalit_list_apps (spec 026 regime c) ──────────────────────────────────────
 
   server.tool(
-    'hadron_list_apps',
-    'List the Amalit Apps you have access to. Use this to find an App to pass to hadron_set_active_app, or to check what an `app` field in `.hadron/config.json` resolves to.',
+    'amalit_list_apps',
+    'List the Amalit Apps you have access to. Use this to find an App to pass to amalit_set_active_app, or to check what an `app` field in `.hadron/config.json` resolves to.',
     {},
     async () => {
       // Auth gate first; only then mark the session "engaged" so an
@@ -2449,17 +2449,17 @@ export function createMcpServerInstance(
           : `${apps.length} accessible apps:`;
       const trailer =
         apps.length === 1
-          ? `\n\n(You only have one App, so hadron_set_active_app isn't required — it's already the active one by default.)`
+          ? `\n\n(You only have one App, so amalit_set_active_app isn't required — it's already the active one by default.)`
           : '';
       return textResult(`${header}\n\n${lines.join('\n')}${trailer}`);
     },
   );
 
-  // ── hadron_set_active_app (spec 026 regime c) ─────────────────────────────────
+  // ── amalit_set_active_app (spec 026 regime c) ─────────────────────────────────
 
   server.tool(
-    'hadron_set_active_app',
-    "Set the active Amalit App for this session. Subsequent tools (hadron_find_nodes, hadron_create_node, etc.) will use this as the App scope. Pass the App URN (e.g. 'hrn:app:acme-corp:notes') or an App name that matches exactly one App you have access to. Use hadron_list_apps to see options.",
+    'amalit_set_active_app',
+    "Set the active Amalit App for this session. Subsequent tools (amalit_find_nodes, amalit_create_node, etc.) will use this as the App scope. Pass the App URN (e.g. 'hrn:app:acme-corp:notes') or an App name that matches exactly one App you have access to. Use amalit_list_apps to see options.",
     SHAPE_HADRON_SET_ACTIVE_APP,
     async ({ app }) => {
       // Auth gate first; mark engaged only on real authenticated calls.
@@ -2469,7 +2469,7 @@ export function createMcpServerInstance(
         // can programmatically distinguish misuse from a successful no-op.
         return appSelectionError(
           APP_SELECTION_ERROR_CODES.APP_NOT_FOUND,
-          'AppKey callers already carry App identity in the credential; hadron_set_active_app is not applicable.',
+          'AppKey callers already carry App identity in the credential; amalit_set_active_app is not applicable.',
         );
       }
       if (!auth.userId) {
@@ -2487,7 +2487,7 @@ export function createMcpServerInstance(
           if (namedSessionId && await db.session.findFirst({ where: { id: namedSessionId, workerId: { not: null } }, select: { id: true } })) {
             return appSelectionError(
               APP_SELECTION_ERROR_CODES.APP_UNAVAILABLE,
-              'A worker session\'s App is fixed by the worker it is bound to; hadron_set_active_app does not move it. Nothing was changed.',
+              'A worker session\'s App is fixed by the worker it is bound to; amalit_set_active_app does not move it. Nothing was changed.',
             );
           }
           pinActiveApp(r.app.id, r.app.organizationId, 'selection');
@@ -2502,7 +2502,7 @@ export function createMcpServerInstance(
             appUrn: r.app.urn,
           });
           return textResult(
-            `Active App set to: **${safeEmitEntityUrnV2('app', r.app.urn)}** (${r.app.name}). Subsequent App-scoped tools will operate against this App. Call hadron_set_active_app again with a different identifier to switch, or hadron_list_apps to see other options.` + requestOnlyNote,
+            `Active App set to: **${safeEmitEntityUrnV2('app', r.app.urn)}** (${r.app.name}). Subsequent App-scoped tools will operate against this App. Call amalit_set_active_app again with a different identifier to switch, or amalit_list_apps to see other options.` + requestOnlyNote,
           );
         }
         case 'ambiguous': {
@@ -2523,36 +2523,36 @@ export function createMcpServerInstance(
         case 'unavailable': {
           return appSelectionError(
             APP_SELECTION_ERROR_CODES.APP_UNAVAILABLE,
-            `App '${app}' is no longer available (${r.reason}). Ask the App owner to reinstall, or pick another with hadron_list_apps.`,
+            `App '${app}' is no longer available (${r.reason}). Ask the App owner to reinstall, or pick another with amalit_list_apps.`,
           );
         }
         case 'not-member': {
           return appSelectionError(
             APP_SELECTION_ERROR_CODES.APP_NOT_FOUND,
-            `No accessible App matches '${app}'. Use hadron_list_apps to see what's available.`,
+            `No accessible App matches '${app}'. Use amalit_list_apps to see what's available.`,
           );
         }
         case 'not-found': {
           return appSelectionError(
             APP_SELECTION_ERROR_CODES.APP_NOT_FOUND,
-            `No accessible App matches '${app}'. Use hadron_list_apps to see what's available.`,
+            `No accessible App matches '${app}'. Use amalit_list_apps to see what's available.`,
           );
         }
       }
     },
   );
 
-  // ── hadron_set_active_org (spec 049 Phase 1, D-2026-09-13-003) ──────────────
+  // ── amalit_set_active_org (spec 049 Phase 1, D-2026-09-13-003) ──────────────
 
   server.tool(
-    'hadron_set_active_org',
-    'Set — or with clear:true, drop — the active ORGANIZATION for this client (spec 049 / D-2026-09-13-003): the tenancy an org-scoped read runs against (the cor:api:100 org view), persisted per client instance like hadron_set_active_app. You need it only when you belong to SEVERAL organizations and neither the call nor an org-owned active App names one; the resolution ladder is: an org named in the call › the active App\'s organization when that App is org-owned (a personal App has none) › this selection › your single membership › no membership at all ⇒ your own user-owned memories. With two or more memberships and none of those, org-scoped reads refuse with ORG_REQUIRED and list your memberships. Selecting an organization is not a search scope and attaches nothing: the org picks the tenancy, a scope (spec 049 Phase 3) picks the view. AppKey callers carry their org in the credential and cannot use this. hadron_server_info reports the currently resolved organization and which rung chose it — and, while yours is unresolved, lists your selectable organizations (#1372).',
+    'amalit_set_active_org',
+    'Set — or with clear:true, drop — the active ORGANIZATION for this client (spec 049 / D-2026-09-13-003): the tenancy an org-scoped read runs against (the cor:api:100 org view), persisted per client instance like amalit_set_active_app. You need it only when you belong to SEVERAL organizations and neither the call nor an org-owned active App names one; the resolution ladder is: an org named in the call › the active App\'s organization when that App is org-owned (a personal App has none) › this selection › your single membership › no membership at all ⇒ your own user-owned memories. With two or more memberships and none of those, org-scoped reads refuse with ORG_REQUIRED and list your memberships. Selecting an organization is not a search scope and attaches nothing: the org picks the tenancy, a scope (spec 049 Phase 3) picks the view. AppKey callers carry their org in the credential and cannot use this. amalit_server_info reports the currently resolved organization and which rung chose it — and, while yours is unresolved, lists your selectable organizations (#1372).',
     SHAPE_HADRON_SET_ACTIVE_ORG,
     async ({ org, clear }) => {
       if (auth.appId && !auth.userId) {
         return appSelectionError(
           APP_SELECTION_ERROR_CODES.ORG_NOT_FOUND,
-          'AppKey callers carry their organization in the credential; hadron_set_active_org is not applicable.',
+          'AppKey callers carry their organization in the credential; amalit_set_active_org is not applicable.',
         );
       }
       if (!auth.userId) return refusalResult('Not authenticated.');
@@ -2626,7 +2626,7 @@ export function createMcpServerInstance(
           ? ` Note: your active App is owned by ${await renderOrgLine(effective.organizationId)}, which outranks this selection while it is active — the ladder resolves to that organization until you switch or clear the App.`
           : '';
       return textResult(
-        `Active organization set to ${await renderOrgLine(r.organizationId)}${requestOnlyNote ? ' for this request.' : namedSessionId ? ' and stored on your named session.' : ' and stored for this client.'} It is the ladder's third rung: a call that names an organization, or an org-owned active App, outranks it. hadron_server_info reports what currently resolves; the scope ladder (spec 049 Phase 3) is the read surface that consumes it.${outranked}${requestOnlyNote}`,
+        `Active organization set to ${await renderOrgLine(r.organizationId)}${requestOnlyNote ? ' for this request.' : namedSessionId ? ' and stored on your named session.' : ' and stored for this client.'} It is the ladder's third rung: a call that names an organization, or an org-owned active App, outranks it. amalit_server_info reports what currently resolves; the scope ladder (spec 049 Phase 3) is the read surface that consumes it.${outranked}${requestOnlyNote}`,
       );
     },
   );
@@ -2718,11 +2718,11 @@ export function createMcpServerInstance(
 
   registerChatRegisterTools(server, { auth, scopeCtx, scopeErrorResult }); // #46 seam B
 
-  // ── hadron_set_active_scope (spec 049 Phase 3, D-2026-09-13-002) ────────────
+  // ── amalit_set_active_scope (spec 049 Phase 3, D-2026-09-13-002) ────────────
 
   server.tool(
-    'hadron_set_active_scope',
-    'Set — or with clear:true, drop — the ACTIVE SCOPE for this client (spec 049): the named search scope hadron_find_nodes / hadron_search run under when the call names no scope and no memory. Rung 2 of the ladder: a scope named in the call › this › the active App (`app`, its attached memories) › the active organization (`global`) › your user-owned memories. Persisted per client instance like hadron_set_active_app and re-authorized on restore. A scope never grants: results are its memories ∩ what you may read, and every result says which scope it ran under.',
+    'amalit_set_active_scope',
+    'Set — or with clear:true, drop — the ACTIVE SCOPE for this client (spec 049): the named search scope amalit_find_nodes / amalit_search run under when the call names no scope and no memory. Rung 2 of the ladder: a scope named in the call › this › the active App (`app`, its attached memories) › the active organization (`global`) › your user-owned memories. Persisted per client instance like amalit_set_active_app and re-authorized on restore. A scope never grants: results are its memories ∩ what you may read, and every result says which scope it ran under.',
     SHAPE_HADRON_SET_ACTIVE_SCOPE,
     async ({ scope, clear }) => {
       if (!auth.userId) return refusalResult('Not authenticated — an App key\'s scope is its App.');
@@ -2745,7 +2745,7 @@ export function createMcpServerInstance(
         row = r.winner;
       }
       if (!row || !(await canReadScope(ctx, row))) {
-        return refusalResult(`[not_found] No readable scope matches${auth.appId ? '' : ' — a bare name needs an active App; pass the scope id or select an App first'}. See hadron_list_scopes.`);
+        return refusalResult(`[not_found] No readable scope matches${auth.appId ? '' : ' — a bare name needs an active App; pass the scope id or select an App first'}. See amalit_list_scopes.`);
       }
       activeScopeId = row.id;
       await saveActiveScope(db, auth, clientKey, row.id);
@@ -2756,10 +2756,10 @@ export function createMcpServerInstance(
     },
   );
 
-  // ── hadron_create_parent_node ───────────────────────────────────────────────────
+  // ── amalit_create_parent_node ───────────────────────────────────────────────────
 
   server.tool(
-    'hadron_create_parent_node',
+    'amalit_create_parent_node',
     'Create a parent (section/category) node in the memory graph. Lightweight container for organizing nodes. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>).',
     SHAPE_HADRON_CREATE_PARENT_NODE,
     async ({ urn: rawUrn, name: rawName, description, tags, authoredWith }) => {
@@ -2787,7 +2787,7 @@ export function createMcpServerInstance(
       try {
         validateLocOrThrow(loc, 'loc');
       } catch (e) {
-        return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_create_parent_node:validateLoc');
+        return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'amalit_create_parent_node:validateLoc');
       }
 
       if (!(await canWriteToMemory(db, auth, memoryId, EXPLICIT_REF))) {
@@ -2803,7 +2803,7 @@ export function createMcpServerInstance(
       const parentKey = parentMemoryState.isEncrypted
         ? sessionKeyCache.getByMemoryId(memoryId) : null;
       if (parentMemoryState.isEncrypted && !parentKey) {
-        return textResult('This memory is encrypted and locked — call hadron_unlock_memory first (spec 041).');
+        return textResult('This memory is encrypted and locked — call amalit_unlock_memory first (spec 041).');
       }
       const storedParentContent = parentKey
         ? encryptNodeFieldsWithKey({ content }, parentKey).content : content;
@@ -2865,7 +2865,7 @@ export function createMcpServerInstance(
       // parent, so creating it under a concurrently-deleted grandparent is
       // exactly the orphan race. Serialize against an ancestor-delete by holding
       // advisory locks on the ancestor path across the upsert, matching the
-      // hadron_create_node / createNode paths. A root-level loc takes no
+      // amalit_create_node / createNode paths. A root-level loc takes no
       // ancestor lock, but still goes through the helper: it is also the
       // spec 049 S4 protected-loc gate, and a root-level Channel address
       // was otherwise overwritable here (Codex P1 on PR #1165).
@@ -2879,7 +2879,7 @@ export function createMcpServerInstance(
           await lockAncestorsForCreate(tx, memoryId, loc);
           // #1323 (@copilot, PR #1339): re-saving an EXISTING live section is
           // an authoring write of name/description/content/tags, so it takes
-          // the same revision protocol as hadron_update_node — row lock,
+          // the same revision protocol as amalit_update_node — row lock,
           // drift reconciled as its own revision, the real predecessor
           // snapshotted — instead of a bare upsert whose change the next read
           // would misattribute to a raw writer. A new row is baselined by the
@@ -2999,7 +2999,7 @@ export function createMcpServerInstance(
       }
 
       // #1061 — a section node is a node; creating or re-saving one is a write,
-      // recorded exactly as hadron_create_node's is.
+      // recorded exactly as amalit_create_node's is.
       recordNodeWrite(db, { id: sectionId, loc, memoryId }, auth);
 
       const urn = await nodeUrn(loc, memoryId);
@@ -3007,24 +3007,24 @@ export function createMcpServerInstance(
     },
   );
 
-  // ── hadron_find_nodes ─────────────────────────────────────────────────────────
+  // ── amalit_find_nodes ─────────────────────────────────────────────────────────
 
   server.tool(
-    'hadron_find_nodes',
-    'Relevance-ranked full-text search across nodes. Keyword mode (default) runs Postgres full-text search: terms are STEMMED (so "running" matches "run"), results are RANKED by field-weighted relevance (name/alias > loc/tags > description/abstract > body/data), and BODY + abstract ARE indexed. Boolean operators are supported — `(banana OR apple) AND shake`, quoted phrases, and `-term` / `NOT term` — operator words are UPPERCASE-ONLY (lowercase and/or/not are plain terms, so natural phrases search literally), and malformed boolean syntax degrades to a literal phrase search instead of erroring. A query is at most 512 characters (longer is refused, never truncated) and at most 64 terms, nested 8 deep (beyond that it runs as a literal phrase); a query that only excludes terms (`-foo`, `a OR -b`) is refused, so put at least one required term in every OR branch (`foo -bar`). A plain multi-word query ANDs its terms; if that matches nothing, the search auto-relaxes to OR (any term) and flags [degraded:and_relaxed_to_or] — so a single off-corpus word doesn\'t dead-end the query. Pass `query: "*"` (or `""`) to list every node (survey mode) — useful as a first pass before adding to a memory. mode:vector / mode:hybrid run semantic search over the memory\'s vector index; mode:regex matches a POSIX regular expression against node text. To browse the tree structure, use `hadron_list_nodes` instead. Scope with `parentRel` (a subtree), `memoryUrn` (one memory), or `memoryUrns` (a set); pass `allMemories: true` to search every memory you can read that you have a tie to (public memories your organization neither owns nor subscribes to, and no App of yours reaches, stay out unless you name them with `memoryUrn` / `memoryUrns`) — the stemmed, ranked org-wide "does anyone know about X?" probe (this is the right tool for cross-memory concept/content questions; hadron_search matches literal substrings only). Each scored hit shows its score as a percentage of the top hit; when many hits sit in a narrow band the result carries a [weak_results] note, meaning the ranking found nothing clearly relevant — treat that as "the answer is probably not here" rather than reading the whole list. Use `minScore` to drop weak hits and `limit` to widen the default 10-hit page. Every page says whether more results follow (#7217, cor:api:120:04): a `[has_more]` note means more results follow and names the `offset` to send for the next page; a `[has_more_unknown]` note means this search does not say (vector, hybrid, any `minScore`, passages), with the next `offset` if you want to look; no paging note means this is the last page. Pass `offset` (default 0) to read a later page. Soft-deleted nodes are excluded. Each hit in the default view carries a `URL:` line — the node\'s portal link; copy it verbatim when citing a source to a human rather than building a link from the URN (`brief: true` omits it, as it omits the abstract).',
+    'amalit_find_nodes',
+    'Relevance-ranked full-text search across nodes. Keyword mode (default) runs Postgres full-text search: terms are STEMMED (so "running" matches "run"), results are RANKED by field-weighted relevance (name/alias > loc/tags > description/abstract > body/data), and BODY + abstract ARE indexed. Boolean operators are supported — `(banana OR apple) AND shake`, quoted phrases, and `-term` / `NOT term` — operator words are UPPERCASE-ONLY (lowercase and/or/not are plain terms, so natural phrases search literally), and malformed boolean syntax degrades to a literal phrase search instead of erroring. A query is at most 512 characters (longer is refused, never truncated) and at most 64 terms, nested 8 deep (beyond that it runs as a literal phrase); a query that only excludes terms (`-foo`, `a OR -b`) is refused, so put at least one required term in every OR branch (`foo -bar`). A plain multi-word query ANDs its terms; if that matches nothing, the search auto-relaxes to OR (any term) and flags [degraded:and_relaxed_to_or] — so a single off-corpus word doesn\'t dead-end the query. Pass `query: "*"` (or `""`) to list every node (survey mode) — useful as a first pass before adding to a memory. mode:vector / mode:hybrid run semantic search over the memory\'s vector index; mode:regex matches a POSIX regular expression against node text. To browse the tree structure, use `amalit_list_nodes` instead. Scope with `parentRel` (a subtree), `memoryUrn` (one memory), or `memoryUrns` (a set); pass `allMemories: true` to search every memory you can read that you have a tie to (public memories your organization neither owns nor subscribes to, and no App of yours reaches, stay out unless you name them with `memoryUrn` / `memoryUrns`) — the stemmed, ranked org-wide "does anyone know about X?" probe (this is the right tool for cross-memory concept/content questions; amalit_search matches literal substrings only). Each scored hit shows its score as a percentage of the top hit; when many hits sit in a narrow band the result carries a [weak_results] note, meaning the ranking found nothing clearly relevant — treat that as "the answer is probably not here" rather than reading the whole list. Use `minScore` to drop weak hits and `limit` to widen the default 10-hit page. Every page says whether more results follow (#7217, cor:api:120:04): a `[has_more]` note means more results follow and names the `offset` to send for the next page; a `[has_more_unknown]` note means this search does not say (vector, hybrid, any `minScore`, passages), with the next `offset` if you want to look; no paging note means this is the last page. Pass `offset` (default 0) to read a later page. Soft-deleted nodes are excluded. Each hit in the default view carries a `URL:` line — the node\'s portal link; copy it verbatim when citing a source to a human rather than building a link from the URN (`brief: true` omits it, as it omits the abstract).',
     SHAPE_HADRON_FIND_NODES,
     async ({ query, mode, parentRel, memoryUrn, memoryUrns, allMemories, isRunnable, hasOpenThreads, role, objectType, nodeType, nodeTypes, nodeKind, childrenOf, locs, brief, limit, offset, minScore, expand, granularity, where, scope }) => {
       // #3113 — the shape of `nodeTypes` is judged first, before any scope work or
       // early return below, with the one validator the resolver also runs.
       try {
-        checkNodeTypesFilter({ nodeType, nodeTypes }, 'hadron_find_nodes');
+        checkNodeTypesFilter({ nodeType, nodeTypes }, 'amalit_find_nodes');
       } catch (e) {
         if (e instanceof NodeTypesFilterError) return refusalResult(e.message);
         throw e;
       }
       // #5556 — likewise `locs`, with the resolver's own validator, before any scope work or early return.
       try {
-        checkLocsFilter({ locs }, 'hadron_find_nodes');
+        checkLocsFilter({ locs }, 'amalit_find_nodes');
       } catch (e) {
         if (e instanceof LocsFilterError) return refusalResult(e.message);
         throw e;
@@ -3108,7 +3108,7 @@ export function createMcpServerInstance(
       // active memory — the caller supplies a fully-qualified URN. #188: route
       // through canReadMemory so personal/private memories (FR-016 strict
       // ownership; ADMIN/OWNER do NOT bypass) and non-admin scope gating both
-      // apply. Match hadron_get_node's "not found" phrasing so absence and
+      // apply. Match amalit_get_node's "not found" phrasing so absence and
       // denial are indistinguishable.
       if (memoryUrn) {
         try {
@@ -3123,7 +3123,7 @@ export function createMcpServerInstance(
           !(await readableOrBranch(mem.id))
         ) {
           return textResult(
-            `Memory not found or invalid. Use hadron_list_memories to see what is available.`,
+            `Memory not found or invalid. Use amalit_list_memories to see what is available.`,
           );
         }
         filterMemoryRefs = [mem.id];
@@ -3149,7 +3149,7 @@ export function createMcpServerInstance(
               !(await readableOrBranch(mem.id))
             ) {
               return {
-                error: `Memory not found or invalid. Use hadron_list_memories to see what is available.`,
+                error: `Memory not found or invalid. Use amalit_list_memories to see what is available.`,
               };
             }
             return { id: mem.id };
@@ -3229,7 +3229,7 @@ export function createMcpServerInstance(
           try {
             await admitOperationRate(ctx,db,'FAN_OUT_READS',auth.limiterIdentity ?? transportRateIdentity(auth));
           } catch(error) {
-            return toolErrorResult(error,()=>error instanceof Error ? error.message : 'Search failed.','hadron_find_nodes');
+            return toolErrorResult(error,()=>error instanceof Error ? error.message : 'Search failed.','amalit_find_nodes');
           }
           return textResult(`${scopeNoteLine(scopeRes)}\n\nFound 0 node(s) — ${memSelectors.length ? 'the memories you named are outside this scope' : 'this scope lists no memory you can read'}.`);
         }
@@ -3319,7 +3319,7 @@ export function createMcpServerInstance(
         // cancelled at its budget, goes through the #1695 boundary, so a
         // Prisma message (driver internals, the SQL shape) never reaches the
         // caller.
-        return toolErrorResult(e, () => (e instanceof Error ? e.message : 'Search failed.'), 'hadron_find_nodes');
+        return toolErrorResult(e, () => (e instanceof Error ? e.message : 'Search failed.'), 'amalit_find_nodes');
       }
       const memoryUrnOf = memoizedMemoryUrnLookup();
 
@@ -3587,7 +3587,7 @@ export function createMcpServerInstance(
     },
   );
 
-  // ── hadron_get_node ──────────────────────────────────────────────────────────
+  // ── amalit_get_node ──────────────────────────────────────────────────────────
 
   /** An event code URN — a register entry's second address (#2610, #3669, cor:urn:010:01). */
   const EVENT_CODE_REF_RE = /^(?:hrn|urn):eventcode:/;
@@ -3691,7 +3691,7 @@ export function createMcpServerInstance(
   };
 
   /**
-   * The read tail shared by hadron_get_node's two address forms — the node URN
+   * The read tail shared by amalit_get_node's two address forms — the node URN
    * path and the #2610 action-URN path — so one projection, one reconcile, one
    * usage event and one lint pass serve both of a node's addresses and cannot
    * drift (the same rule cor:api:040:01 holds the batch to).
@@ -3750,7 +3750,7 @@ export function createMcpServerInstance(
       // Spec 041: decrypt when this session holds the key; mark locked
       // otherwise (blanked fields + Locked meta line, never raw ciphertext).
       const lockState = mcpDecryptOrMark(current);
-      // Shared with hadron_get_nodes (batch) so the per-node projection can never
+      // Shared with amalit_get_nodes (batch) so the per-node projection can never
       // drift between the single-read and batch-read surfaces (cor:api:040:01).
       // #2041 — include tags resolve with the caller's own read access; `raw` skips it.
       // #5412: a branch-only node serves its stored text (an include can name any node of the memory).
@@ -3786,7 +3786,7 @@ export function createMcpServerInstance(
       // after it was written: `bindSession` takes both principal shapes, and a
       // user principal binds a session attributed to them. The real gap was
       // narrower and outlived it: a desktop caller's session is created
-      // mid-conversation by `hadron_start_session`, so it can never reach an
+      // mid-conversation by `amalit_start_session`, so it can never reach an
       // `X-Amalit-Session` header on a connection that already exists, leaving
       // `auth.sessionId` null and every event here unattributed. #1081 gives
       // that caller an explicit heartbeat instead (`heartbeatSession`).
@@ -3812,8 +3812,8 @@ export function createMcpServerInstance(
   };
 
   server.tool(
-    'hadron_get_node',
-    "Read a node by its fully-qualified URN. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). An event code URN (hrn:eventcode:<root>:<agent-slug>:<code>) is also accepted — the register entry's SECOND address, resolved to that entry and served as the same projection; the retired hrn:action spelling names nothing. Optional `contentScope` selects what the response includes: 'content' (default) — meta block + body, with the abstract substituted into the body slot when content is null/empty (a `Source: abstract-fallback` line then appears in the meta block); 'abstract' — meta block + abstract, no body; 'all' — meta block + abstract + body. When the abstract is in the response and its origin hash disagrees with the current content's hash, the meta block also carries a `Source: abstract-stale` line — treat the abstract as a possibly-outdated preview (spec 032 FR-010; on encrypted memories only while unlocked — spec 041). It means the content changed after the abstract was written, NOT that the abstract is known to be wrong. To clear it: read both, then either rewrite the abstract, or — if it still describes the node — re-save the identical text via hadron_update_node (or assert `abstractStillAccurate`). Rewriting an abstract you have not first found inaccurate is the wrong move; the marker is a prompt to check, not a verdict. Spec 031 + 032. The meta block also carries a `URL:` line — the node's portal link. To refer a human to this node, COPY that URL verbatim; never build a link yourself and never put a bare `hrn:` URN in a markdown href (it renders as a link and resolves to nothing). When the line is absent this deployment has no portal configured, so there is no link to give. A node that is an entry of the event code register also carries an `Event code URN:` line — its event code address; cite THAT (not the node URN) when naming the event code.",
+    'amalit_get_node',
+    "Read a node by its fully-qualified URN. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). An event code URN (hrn:eventcode:<root>:<agent-slug>:<code>) is also accepted — the register entry's SECOND address, resolved to that entry and served as the same projection; the retired hrn:action spelling names nothing. Optional `contentScope` selects what the response includes: 'content' (default) — meta block + body, with the abstract substituted into the body slot when content is null/empty (a `Source: abstract-fallback` line then appears in the meta block); 'abstract' — meta block + abstract, no body; 'all' — meta block + abstract + body. When the abstract is in the response and its origin hash disagrees with the current content's hash, the meta block also carries a `Source: abstract-stale` line — treat the abstract as a possibly-outdated preview (spec 032 FR-010; on encrypted memories only while unlocked — spec 041). It means the content changed after the abstract was written, NOT that the abstract is known to be wrong. To clear it: read both, then either rewrite the abstract, or — if it still describes the node — re-save the identical text via amalit_update_node (or assert `abstractStillAccurate`). Rewriting an abstract you have not first found inaccurate is the wrong move; the marker is a prompt to check, not a verdict. Spec 031 + 032. The meta block also carries a `URL:` line — the node's portal link. To refer a human to this node, COPY that URL verbatim; never build a link yourself and never put a bare `hrn:` URN in a markdown href (it renders as a link and resolves to nothing). When the line is absent this deployment has no portal configured, so there is no link to give. A node that is an entry of the event code register also carries an `Event code URN:` line — its event code address; cite THAT (not the node URN) when naming the event code.",
     SHAPE_HADRON_GET_NODE,
     async ({ urn: rawUrn, contentScope, raw }) => {
       // #2610 — an event code URN is a register entry's SECOND address, not a node
@@ -3846,7 +3846,7 @@ export function createMcpServerInstance(
       // reported below rather than silently serving the parent.
       const { memoryUrn, loc, fragment, literalLoc } = splitNodeUrnTolerant(rawUrn);
       // #5891 (cor:urn:030:02, ruling 0221; cor:api:140:03): a memory prefix held by several live memories refuses as
-      // ambiguous when this caller reads ANY claimant, the same refusal as hadron_list_nodes / hadron_find_nodes. Only
+      // ambiguous when this caller reads ANY claimant, the same refusal as amalit_list_nodes / amalit_find_nodes. Only
       // when it reads none is the ambiguity concealed (null): the node reference below then answers exactly as before,
       // 'Memory not found.' unless a moved node's alias names a node it reads. "Reads" is this door's own predicate for
       // one memory: whole-memory read, or a `branch` grant (#5412 section 5), since this door serves a node inside one.
@@ -3980,14 +3980,14 @@ export function createMcpServerInstance(
     },
   );
 
-  // ── hadron_get_nodes (batch multi-node read) ──────────────────────────────────
+  // ── amalit_get_nodes (batch multi-node read) ──────────────────────────────────
 
   server.tool(
-    'hadron_get_nodes',
-    "Batch read — return the full per-node projection (meta + edges + contentScope body, identical to hadron_get_node) for MANY nodes in one call. Two mutually-exclusive forms: (1) `refs` — an explicit list of node references, returned in input order; (2) `memoryUrn` + `locPrefix` — every readable node whose loc starts with the prefix in one memory, returned in loc order. Each `refs` entry is a node's primary key OR its fully-qualified URN, so a caller holding either form reads in ONE call. Optional `contentScope` ('content' default | 'abstract' | 'all') applies to every node, so abstract-only triage is cheap. Per-node authorization: unreadable or non-existent refs are reported in a separate Unavailable list (denied and not-found are indistinguishable) and never fail the batch. A ref whose SHAPE is wrong (relative/unqualified, or a URN of another entity kind) is a loud error instead — a caller mistake never hides among denials; that refusal names the FIRST bad ref, of either kind, by its 0-based position in `refs` as sent (before any duplicate is collapsed), ending '(the ref at index N)' (a malformed or unqualified ref and a wrong-type ref are judged in caller order, so the earlier one is named; a federated URN keeps its own refusal, which carries no position). Bounded by hard caps — exceeding the node-count cap is a loud error; the links the selected nodes show (outgoing plus incoming, only links you can read) share one cap of 2,000, the same as GraphQL nodeBatch, and over it the call is refused with `[bad_user_input]` and returns no node (read one node's links with hadron_get_node, or in pages with the CLI or GraphQL edges); exceeding the response-size cap returns a partial result flagged `truncated` (never a silent short read). Spec cor:api:040.",
+    'amalit_get_nodes',
+    "Batch read — return the full per-node projection (meta + edges + contentScope body, identical to amalit_get_node) for MANY nodes in one call. Two mutually-exclusive forms: (1) `refs` — an explicit list of node references, returned in input order; (2) `memoryUrn` + `locPrefix` — every readable node whose loc starts with the prefix in one memory, returned in loc order. Each `refs` entry is a node's primary key OR its fully-qualified URN, so a caller holding either form reads in ONE call. Optional `contentScope` ('content' default | 'abstract' | 'all') applies to every node, so abstract-only triage is cheap. Per-node authorization: unreadable or non-existent refs are reported in a separate Unavailable list (denied and not-found are indistinguishable) and never fail the batch. A ref whose SHAPE is wrong (relative/unqualified, or a URN of another entity kind) is a loud error instead — a caller mistake never hides among denials; that refusal names the FIRST bad ref, of either kind, by its 0-based position in `refs` as sent (before any duplicate is collapsed), ending '(the ref at index N)' (a malformed or unqualified ref and a wrong-type ref are judged in caller order, so the earlier one is named; a federated URN keeps its own refusal, which carries no position). Bounded by hard caps — exceeding the node-count cap is a loud error; the links the selected nodes show (outgoing plus incoming, only links you can read) share one cap of 2,000, the same as GraphQL nodeBatch, and over it the call is refused with `[bad_user_input]` and returns no node (read one node's links with amalit_get_node, or in pages with the CLI or GraphQL edges); exceeding the response-size cap returns a partial result flagged `truncated` (never a silent short read). Spec cor:api:040.",
     SHAPE_HADRON_GET_NODES,
     async ({ refs, memoryUrn, locPrefix, contentScope, raw }) => {
-      // Defensive contentScope validation — parity with hadron_get_node (covers
+      // Defensive contentScope validation — parity with amalit_get_node (covers
       // direct-handler callers that bypass the transport's zod parsing).
       if (
         contentScope !== undefined &&
@@ -4006,7 +4006,7 @@ export function createMcpServerInstance(
       // Exactly one form (FR-002: both capabilities exist; one tool, two modes).
       if (hasSet === hasPrefix) {
         return refusalResult(
-          'hadron_get_nodes: provide EITHER `refs` (an explicit set) OR `memoryUrn` + `locPrefix` (a subtree) — not both, not neither.',
+          'amalit_get_nodes: provide EITHER `refs` (an explicit set) OR `memoryUrn` + `locPrefix` (a subtree) — not both, not neither.',
         );
       }
 
@@ -4044,7 +4044,7 @@ export function createMcpServerInstance(
           });
           if (rows.length > BATCH_READ_MAX_NODES) {
             return refusalResult(
-              `hadron_get_nodes: prefix "${locPrefix}" matches more than the ${BATCH_READ_MAX_NODES}-node cap. Narrow the prefix (or page by sub-prefix); the batch read does not silently truncate.`,
+              `amalit_get_nodes: prefix "${locPrefix}" matches more than the ${BATCH_READ_MAX_NODES}-node cap. Narrow the prefix (or page by sub-prefix); the batch read does not silently truncate.`,
             );
           }
           for (const r of rows) branchNodeIds.add(r.id);
@@ -4057,7 +4057,7 @@ export function createMcpServerInstance(
         // Count cap (cor:api:040:02): take MAX+1 to detect overflow, then fail
         // loud rather than silently returning a truncated subtree.
         // #1885 (cor:dmo:050:14) — the subtree of an Agent's system memory
-        // reads as its effective memory, as hadron_list_nodes does.
+        // reads as its effective memory, as amalit_list_nodes does.
         const inheritance = await effectiveScope(db, [mem.id]);
         prefixInheritance = inheritance;
         const rows = await db.node.findMany({
@@ -4075,7 +4075,7 @@ export function createMcpServerInstance(
         markInherited(rows, inheritance.inheritedFrom);
         if (rows.length > BATCH_READ_MAX_NODES) {
           return refusalResult(
-            `hadron_get_nodes: prefix "${locPrefix}" matches more than the ${BATCH_READ_MAX_NODES}-node cap. Narrow the prefix (or page by sub-prefix); the batch read does not silently truncate.`,
+            `amalit_get_nodes: prefix "${locPrefix}" matches more than the ${BATCH_READ_MAX_NODES}-node cap. Narrow the prefix (or page by sub-prefix); the batch read does not silently truncate.`,
           );
         }
         ordered.push(...(rows as unknown as Array<ReadProjectionNode & { id: string }>));
@@ -4086,7 +4086,7 @@ export function createMcpServerInstance(
         // any work (cor:api:040:02).
         if (refs!.length > BATCH_READ_MAX_NODES) {
           return refusalResult(
-            `hadron_get_nodes: ${refs!.length} refs exceeds the ${BATCH_READ_MAX_NODES}-node cap. Split into smaller batches; the batch read does not silently truncate.`,
+            `amalit_get_nodes: ${refs!.length} refs exceeds the ${BATCH_READ_MAX_NODES}-node cap. Split into smaller batches; the batch read does not silently truncate.`,
           );
         }
         // #5268 / #6116 — a bad SHAPE is a caller mistake, not a miss, and the refusal names the failing ref by its
@@ -4106,7 +4106,7 @@ export function createMcpServerInstance(
           if (typeErr) {
             // #6469: urn-lib-js names the parsed kind `memory`; the URN a caller writes is `hrn:mem:`.
             const kindRefusal = typeErr.replace('got hrn:memory:', 'got hrn:mem:');
-            return refusalResult(`hadron_get_nodes: ${kindRefusal} (the ref at index ${i})`);
+            return refusalResult(`amalit_get_nodes: ${kindRefusal} (the ref at index ${i})`);
           }
           try {
             assertFullyQualifiedUrn(ref, 'node');
@@ -4154,7 +4154,7 @@ export function createMcpServerInstance(
           // loop only splits refs whose type screen passed.
           try {
             assertFullyQualifiedUrn(raw, 'node');
-            // Tolerant, exactly as hadron_get_node is: cor:api:040:01 promises
+            // Tolerant, exactly as amalit_get_node is: cor:api:040:01 promises
             // this batch produces the SAME per-node projection as the single
             // read, and a corrupt stored loc containing `#` readable one way
             // and a "malformed ref" the other breaks that promise for the rows
@@ -4173,7 +4173,7 @@ export function createMcpServerInstance(
         }
 
         // The per-node projection every fetch below must produce, identical to
-        // hadron_get_node's (cor:api:040:01) — kept in one place so the PK and
+        // amalit_get_node's (cor:api:040:01) — kept in one place so the PK and
         // URN paths cannot drift apart.
         const projectionInclude = readProjectionInclude;
 
@@ -4193,7 +4193,7 @@ export function createMcpServerInstance(
           // memories refuses the WHOLE batch (AmbiguousLegacyUrnError, naming no memory and no count) when this caller
           // reads ANY claimant. Only when it reads none is the ambiguity concealed (null): the group then falls to the
           // unavailable list, byte-identical to a never-existing address. "Reads" is this door's own predicate for one
-          // memory: whole read, or a `branch` grant (#5412), as hadron_get_node's (#5891).
+          // memory: whole read, or a `branch` grant (#5412), as amalit_get_node's (#5891).
           const reads = async (id: string) => branches.has(id) || await canReadMemory(db, auth, id, EXPLICIT_REF);
           const mem = await resolveReadableMemoryByUrn(mu, reads);
           const viaBranch = !!mem && branches.has(mem.id);
@@ -4288,7 +4288,7 @@ export function createMcpServerInstance(
         const movedRowById = new Map(movedRows.map((n) => [n.id, n]));
         // #1885 (cor:dmo:050:14) — a ref with no live node and no moved one
         // reads through an Agent's system memory to the nearest base that
-        // passes one down, exactly as hadron_get_node does (cor:api:040:01).
+        // passes one down, exactly as amalit_get_node does (cor:api:040:01).
         const childReadable = new Map<string, string | null>();
         for (const r of movedFallbacks) {
           const id = movedIdByRef.get(r.raw);
@@ -4382,7 +4382,7 @@ export function createMcpServerInstance(
       // stop and flag `truncated` (cor:api:040:02) — never a silent short read.
       // At least one node always renders so a single oversize node still
       // returns. One `read` UsageEvent per RETURNED node (cor:api:040:01 —
-      // per-node parity with hadron_get_node).
+      // per-node parity with amalit_get_node).
       const blocks: string[] = [];
       const omitted: string[] = [];
       // hadron-internal#40: nodes whose resolved read is over a resolution limit, with the limit (never partial text).
@@ -4424,7 +4424,7 @@ export function createMcpServerInstance(
         shownLinks += await batchShownLinkCount(auth, n, { viaBranch: byBranch, remaining: BATCH_READ_MAX_EDGES - shownLinks });
         if (shownLinks > BATCH_READ_MAX_EDGES) {
           return refusalResult(
-            `[bad_user_input] hadron_get_nodes: the selected nodes show more than ${BATCH_READ_MAX_EDGES} links, which exceeds the link cap; nothing was returned. Read one node's links with hadron_get_node, read links in pages with the CLI (amalit edge ...) or GraphQL edges(filter, limit, offset), or select fewer nodes.`,
+            `[bad_user_input] amalit_get_nodes: the selected nodes show more than ${BATCH_READ_MAX_EDGES} links, which exceeds the link cap; nothing was returned. Read one node's links with amalit_get_node, read links in pages with the CLI (amalit edge ...) or GraphQL edges(filter, limit, offset), or select fewer nodes.`,
           );
         }
         visible.push(n);
@@ -4481,7 +4481,7 @@ export function createMcpServerInstance(
         // body with provenance selected for an older revision. Only raced rows
         // fall back to the single renderer's current provenance reads.
         const provenance = n.revSeq === metadata.revSeq ? batchProvenance : undefined;
-        const lockState = mcpDecryptOrMark(n); // spec 041 — same posture as hadron_get_node
+        const lockState = mcpDecryptOrMark(n); // spec 041 — same posture as amalit_get_node
         let served = n;
         if (lockState !== 'locked' && !raw && !byBranch) {
           try {
@@ -4520,7 +4520,7 @@ export function createMcpServerInstance(
         readEvents.push({ id: n.id, loc: n.loc, memoryId: n.memoryId });
       }
       // One batched insert for all returned nodes' read events, fire-and-forget
-      // (parity with hadron_get_node's non-blocking single create). A per-node
+      // (parity with amalit_get_node's non-blocking single create). A per-node
       // create loop would fire up to BATCH_READ_MAX_NODES concurrent unawaited
       // inserts and pressure the connection pool — createMany is one round-trip
       // (PR #283 review). Only nodes that made it into the response are pushed
@@ -4558,10 +4558,10 @@ export function createMcpServerInstance(
     },
   );
 
-  // ── hadron_get_next_node ─────────────────────────────────────────────────────
+  // ── amalit_get_next_node ─────────────────────────────────────────────────────
 
   server.tool(
-    'hadron_get_next_node',
+    'amalit_get_next_node',
     'Read the next sibling node under a parent, ordered by `seq`. Returns the first child if current is omitted. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>).',
     SHAPE_HADRON_GET_NEXT_NODE,
     async ({ parent: rawParent, current: rawCurrent, raw }) => {
@@ -4650,7 +4650,7 @@ export function createMcpServerInstance(
       const node = await concealUnreadableEdgeEnds(auth, nextRow); // #1647
 
       // #1061 — this tool returns the node's full content, exactly as
-      // hadron_get_node does, so it records the same single read. Its GraphQL
+      // amalit_get_node does, so it records the same single read. Its GraphQL
       // twin (`nextNode`) gets there by delegating to `node(ref:)`; this one has
       // its own projection, so it records here.
       recordNodeRead(db, { id: node.id, loc: node.loc, memoryId: node.memoryId }, auth);
@@ -4662,13 +4662,13 @@ export function createMcpServerInstance(
         // #322: surface the target's stable PK alongside the URN.
         return `  - ${targetUrn} (id: ${e.target.id}) (${e.target.name}) — ${e.name ?? e.loc}${governedKindAnnotation((e as { governedKind?: unknown }).governedKind)}`;
       }));
-      // #186: nodeType in the meta block, mirroring hadron_get_node's format.
-      // #881 — parity with hadron_get_node, including the fallback-URN omission.
+      // #186: nodeType in the meta block, mirroring amalit_get_node's format.
+      // #881 — parity with amalit_get_node, including the fallback-URN omission.
       const nextPortalUrl = urnFellBack ? null : portalUrlForUrn(urn);
       const meta = [
         `**${node.name}**`,
         urn,
-        // #322: stable PK (immutable across move/rename) — see hadron_get_node.
+        // #322: stable PK (immutable across move/rename) — see amalit_get_node.
         `ID: ${node.id}`,
         nextPortalUrl ? `URL: ${nextPortalUrl}` : '',
         node.description ? `> ${node.description}` : '',
@@ -4685,10 +4685,10 @@ export function createMcpServerInstance(
     },
   );
 
-  // ── hadron_list_nodes ─────────────────────────────────────────────────────────
+  // ── amalit_list_nodes ─────────────────────────────────────────────────────────
 
   server.tool(
-    'hadron_list_nodes',
+    'amalit_list_nodes',
     'Browse the tree structure of an Amalit memory. Returns an indented tree view.',
     SHAPE_HADRON_LIST_NODES,
     async ({ parentRel, memoryUrn, depth, isRunnable }) => {
@@ -4699,7 +4699,7 @@ export function createMcpServerInstance(
         throw e;
       }
 
-      // Normalize parentRel once (matches the hadron_find_nodes pattern).
+      // Normalize parentRel once (matches the amalit_find_nodes pattern).
       const trimmedParentRel = parentRel?.trim();
 
       // Spec 022 (FR-003): no fallback to `activeMemoryUrn`. Caller MUST
@@ -4738,14 +4738,14 @@ export function createMcpServerInstance(
           );
           if (!mem) {
             return textResult(
-              `Memory not found or invalid. Use hadron_list_memories to see what is available.`,
+              `Memory not found or invalid. Use amalit_list_memories to see what is available.`,
             );
           }
           // #188 (Gemini): canReadMemory gate — same shape as the
-          // hadron_find_nodes memoryUrn branch.
+          // amalit_find_nodes memoryUrn branch.
           if (!branches.has(mem.id) && !(await canReadMemory(db, auth, mem.id, EXPLICIT_REF))) {
             return textResult(
-              `Memory not found or invalid. Use hadron_list_memories to see what is available.`,
+              `Memory not found or invalid. Use amalit_list_memories to see what is available.`,
             );
           }
           memoryId = mem.id;
@@ -4759,7 +4759,7 @@ export function createMcpServerInstance(
       // soft-deleted — the synthesize-parent pass below operates on the
       // filtered set.)
       // #1608 (cor:dmo:110:08) — the content tree: comments are feedback beside
-      // it, found with hadron_find_nodes nodeKind COMMENTS (GraphQL contentScope).
+      // it, found with amalit_find_nodes nodeKind COMMENTS (GraphQL contentScope).
       const where: Record<string, unknown> = { deletedAt: null, nodeType: { not: COMMENT_NODE_TYPE } };
       if (prefix) where.loc = { startsWith: prefix + ':' };
       if (memoryId) where.memoryId = memoryId;
@@ -4960,7 +4960,7 @@ export function createMcpServerInstance(
         }
         // Synthesized intermediate. Surface the gap explicitly rather
         // than silently rendering it as a real row.
-        return `${indent}├── ${nUrn} — (missing — use hadron_create_parent_node to materialize)${childInfo}`;
+        return `${indent}├── ${nUrn} — (missing — use amalit_create_parent_node to materialize)${childInfo}`;
       }));
 
       const header = `Tree: ${prefix || memoryUrn}`;
@@ -4972,7 +4972,7 @@ export function createMcpServerInstance(
   // Length cap on the raw input; then trim-then-check (empty AND
   // whitespace-only collapse to null; non-empty trimmed values persist
   // untrimmed so intentional surrounding whitespace on real paragraphs
-  // is lossless). `undefined` (key absent on hadron_update_node) is passed
+  // is lossless). `undefined` (key absent on amalit_update_node) is passed
   // through unchanged so the caller can implement "omitted = preserve"
   // by spreading conditionally. The throw is the typed-error class —
   // the MCP transport catches and surfaces the error message to the
@@ -4987,7 +4987,7 @@ export function createMcpServerInstance(
     return raw;
   }
 
-  // ── hadron_unlock_memory / hadron_lock_memory (spec 041 PR-2, closes #206) ──
+  // ── amalit_unlock_memory / amalit_lock_memory (spec 041 PR-2, closes #206) ──
 
   /**
    * #6233 (cor:sec:040:04): who holds an unlocked memory's key. Sessionful serving holds it under the transport
@@ -5004,7 +5004,7 @@ export function createMcpServerInstance(
       return {
         refusal: refusalResult(
           `[session_required] ${toolName}: on this server a memory key is held under a named session, and this call names ` +
-            'none. Pass session: "<your session id or handle>" (hadron_whoami lists them; hadron_start_session opens one), or ' +
+            'none. Pass session: "<your session id or handle>" (amalit_whoami lists them; amalit_start_session opens one), or ' +
             'the X-Amalit-Session header. Nothing was unlocked or locked.',
         ),
       };
@@ -5015,17 +5015,17 @@ export function createMcpServerInstance(
   };
 
   server.tool(
-    'hadron_unlock_memory',
-    'Unlock an encrypted PRIVATE memory for THIS session (spec 041). Supply exactly one of passphrase / dataKey; owner-only. While unlocked, reads return plaintext and writes encrypt. On a connection that holds an MCP session the key is held for that connection; on a server that holds none (sessionless), name your session (the session argument or the X-Amalit-Session header) and the key is held for that session, which a call naming none is refused for. The key lives only in server memory — never on disk — and is dropped when the session ends (or the connection closes), via hadron_lock_memory, or after the memory goes UNUSED for the key-cache idle window (#1114; 24h by default, and every read or write refreshes it, so an unlock you are actually using does not expire under you). That last case is the one to expect: after a long quiet stretch a read may report the memory locked again with no lock and no disconnect having happened — call this tool again. Key material outliving all use is a worse failure than an extra unlock, which is why the expiry exists rather than the promise being unconditional.',
+    'amalit_unlock_memory',
+    'Unlock an encrypted PRIVATE memory for THIS session (spec 041). Supply exactly one of passphrase / dataKey; owner-only. While unlocked, reads return plaintext and writes encrypt. On a connection that holds an MCP session the key is held for that connection; on a server that holds none (sessionless), name your session (the session argument or the X-Amalit-Session header) and the key is held for that session, which a call naming none is refused for. The key lives only in server memory — never on disk — and is dropped when the session ends (or the connection closes), via amalit_lock_memory, or after the memory goes UNUSED for the key-cache idle window (#1114; 24h by default, and every read or write refreshes it, so an unlock you are actually using does not expire under you). That last case is the one to expect: after a long quiet stretch a read may report the memory locked again with no lock and no disconnect having happened — call this tool again. Key material outliving all use is a worse failure than an extra unlock, which is why the expiry exists rather than the promise being unconditional.',
     SHAPE_HADRON_UNLOCK_MEMORY,
     async ({ memoryUrn, passphrase, dataKey }) => {
       // Owner-only, mirroring the GraphQL header-unlock rule (PR-514):
       // private memories are owner-only by class; an App-key session has no
       // business unlocking them, and unowned refs get a uniform not-found.
       if (!auth.userId) {
-        return refusalResult('hadron_unlock_memory requires a user-authenticated MCP connection.');
+        return refusalResult('amalit_unlock_memory requires a user-authenticated MCP connection.');
       }
-      const holding = keyHolderOf('hadron_unlock_memory');
+      const holding = keyHolderOf('amalit_unlock_memory');
       if ('refusal' in holding) return holding.refusal;
       // #2122: these two tools accept IDs per Vera's disposition (cor:api:010:01);
       // keep other tools on their existing URN-only resolver and preserve the owner gate below.
@@ -5052,35 +5052,35 @@ export function createMcpServerInstance(
         if (holding.kind === 'transport') sessionKeyCache.set(holding.holder, row.id, key);
         else if (!(await holdKeyOnNamedSession(db, holding.holder, row.id, key))) {
           // The named session ended after the request layer admitted it: nothing is held (#6233).
-          return namedSessionRefusal('hadron_unlock_memory');
+          return namedSessionRefusal('amalit_unlock_memory');
         }
       } catch (err) {
         if (err instanceof MemoryUnlockError || err instanceof SessionKeyConflictError) return refusalResult(err.message);
         // Anything not typed is a fault (#1789).
-        return toolErrorResult(err, () => String((err as Error).message), 'hadron_unlock_memory');
+        return toolErrorResult(err, () => String((err as Error).message), 'amalit_unlock_memory');
       }
       return textResult(
         holding.kind === 'named'
           ? `Memory unlocked for your named session: ${row.urn}. Reads now return plaintext; writes encrypt. ` +
-              'The key is dropped when that session ends, is superseded or expires (or call hadron_lock_memory naming it).'
+              'The key is dropped when that session ends, is superseded or expires (or call amalit_lock_memory naming it).'
           : `Memory unlocked for this session: ${row.urn}. Reads now return plaintext; writes encrypt. ` +
-              'The key is dropped when this session ends (or call hadron_lock_memory).',
+              'The key is dropped when this session ends (or call amalit_lock_memory).',
       );
     },
   );
 
   server.tool(
-    'hadron_lock_memory',
+    'amalit_lock_memory',
     'Drop THIS session\'s key for an encrypted memory (spec 041) — reads return to locked markers, writes to it are rejected. On a server that holds no MCP session (sessionless), name the session that unlocked it (the session argument or the X-Amalit-Session header). Other sessions holding the key are unaffected.',
     SHAPE_HADRON_LOCK_MEMORY,
     async ({ memoryUrn }) => {
-      const holding = keyHolderOf('hadron_lock_memory');
+      const holding = keyHolderOf('amalit_lock_memory');
       if ('refusal' in holding) return holding.refusal;
-      // Same owner gate + uniform not-found as hadron_unlock_memory
+      // Same owner gate + uniform not-found as amalit_unlock_memory
       // (PR-517 review, Codex P2): without it, the existing-vs-missing
       // response split makes lock an existence oracle for private URNs.
       if (!auth.userId) {
-        return refusalResult('hadron_lock_memory requires a user-authenticated MCP connection.');
+        return refusalResult('amalit_lock_memory requires a user-authenticated MCP connection.');
       }
       // #2122: these two tools accept IDs per Vera's disposition (cor:api:010:01);
       // keep other tools on their existing URN-only resolver and preserve the owner gate below.
@@ -5098,7 +5098,7 @@ export function createMcpServerInstance(
     },
   );
 
-  // #2044 (cor:agt:040:06): `install: { app, agent }` on hadron_create_node / hadron_update_node
+  // #2044 (cor:agt:040:06): `install: { app, agent }` on amalit_create_node / amalit_update_node
   // targets an App's install memory. Both delegate to the GraphQL createNode / updateNode, so the
   // first-customisation create, the authority anchors and the gates are the ones the portal uses.
   const writeInstallNodeViaGraphql = async (
@@ -5115,15 +5115,15 @@ export function createMcpServerInstance(
       const urn = await nodeUrn(node.loc, node.memoryId);
       return textResult(`${op === 'create' ? 'Node created' : 'Node updated'} in the App's install memory: ${urn} (id: ${node.id})${renderIncludePinWarnings(await includePinWarningsFor(ctx, node))}`);
     } catch (e) {
-      return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : `${op} failed`}`, `hadron_${op}_node:install`);
+      return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : `${op} failed`}`, `amalit_${op}_node:install`);
     }
   };
 
-  // ── hadron_create_node ───────────────────────────────────────────────────────────
+  // ── amalit_create_node ───────────────────────────────────────────────────────────
 
   server.tool(
-    'hadron_create_node',
-    'Add a NEW node to the memory graph. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). Requires write access to the memory. CREATE-ONLY: a loc that already holds a live node is REFUSED, not overwritten — use hadron_update_node to edit an existing node (#1181; same contract as the GraphQL createNode mutation). A loc holding a SOFT-DELETED node is the one exception: that row is resurrected and rewritten, so an omitted `description`, `abstract`, `content` or `tags` is CLEARED rather than carried over from the tombstone (the other fields — nodeType, objectType, isRunnable, seq, properties, data, llmModel, aiAgent — are kept when omitted). Resurrection snapshots the prior state to revision history first (#976), and encryption is honored.',
+    'amalit_create_node',
+    'Add a NEW node to the memory graph. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). Requires write access to the memory. CREATE-ONLY: a loc that already holds a live node is REFUSED, not overwritten — use amalit_update_node to edit an existing node (#1181; same contract as the GraphQL createNode mutation). A loc holding a SOFT-DELETED node is the one exception: that row is resurrected and rewritten, so an omitted `description`, `abstract`, `content` or `tags` is CLEARED rather than carried over from the tombstone (the other fields — nodeType, objectType, isRunnable, seq, properties, data, llmModel, aiAgent — are kept when omitted). Resurrection snapshots the prior state to revision history first (#976), and encryption is honored.',
     SHAPE_HADRON_CREATE_NODE,
     async ({ urn: rawUrn, authoredWith, name, nodeType, objectType, isRunnable, role: rawRole, description, abstract, content, seq, tags, properties, data: nodeData, llmModel, aiAgent, edges, install }) => {
       // #2044: an App's install memory is written through the GraphQL operation (one write path
@@ -5164,13 +5164,13 @@ export function createMcpServerInstance(
       try {
         validateLocOrThrow(loc, 'loc');
       } catch (e) {
-        return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_create_node:validateLoc');
+        return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'amalit_create_node:validateLoc');
       }
 
       if (!(await canWriteToMemory(db, auth, memoryId, EXPLICIT_REF))) {
         return refusalResult(`Write access denied for this memory.${await explainWriteRefusal(db, auth, memoryId)}`);
       }
-      // #4096: as hadron_create_parent_node — typed refusal, field named, before any write and after authorization.
+      // #4096: as amalit_create_parent_node — typed refusal, field named, before any write and after authorization.
       const unstorableCreate = unstorableTextRefusal({ name, description, abstract, content, tags, role: rawRole, nodeType, objectType, llmModel, aiAgent, properties, data: nodeData, ...edgeTextFields(edges) });
       if (unstorableCreate) return unstorableCreate;
       // #5733: a `__proto__` JSON key cannot be stored; the node core's refusal, after authorization and before any write.
@@ -5181,7 +5181,7 @@ export function createMcpServerInstance(
       if (entryRefusal) return entryRefusal;
 
       // #1201 — the GOVERNED-KIND gate, on the state this create would PRODUCE.
-      // Inline here for the same reason as on hadron_update_node: this handler
+      // Inline here for the same reason as on amalit_update_node: this handler
       // is a parity implementation of writeNodeCore (#206), not a delegate, and
       // MCP is the surface an agent actually reaches — which makes it the
       // threat this mechanism exists for rather than an afterthought. No
@@ -5309,7 +5309,7 @@ export function createMcpServerInstance(
       // keep for the payload reasons listed on it. It is the GATE that is
       // absent here, not the READ.
       //
-      // Issue #543 — hadron_create_node resurrects a SOFT-DELETED node at the
+      // Issue #543 — amalit_create_node resurrects a SOFT-DELETED node at the
       // target loc (the gate tests liveness, so a tombstone falls through).
       // Writing to it must clear deletedAt/deletedBy, matching the GraphQL
       // createNode contract (resolvers.mutation.node.ts `isResurrect`). Note
@@ -5369,7 +5369,7 @@ export function createMcpServerInstance(
         const key = sessionKeyCache.getByMemoryId(memoryId);
         if (!key) {
           return textResult(
-            'This memory is encrypted and locked — call hadron_unlock_memory first (spec 041).',
+            'This memory is encrypted and locked — call amalit_unlock_memory first (spec 041).',
           );
         }
         const enc = encryptNodeFieldsWithKey(
@@ -5433,11 +5433,11 @@ export function createMcpServerInstance(
 
       /**
        * #976 — snapshot the row this "create" is about to OVERWRITE.
-       * hadron_create_node WAS create-OR-update (#543), and its update branch
+       * amalit_create_node WAS create-OR-update (#543), and its update branch
        * used to write no NodeRevision at all, so re-minting an existing loc
        * destroyed the prior content with no recoverable history — while every
-       * sibling surface snapshots (hadron_update_node, hadron_replace_text and
-       * hadron_update_node_data via the resolver, hadron_move_node, and
+       * sibling surface snapshots (amalit_update_node, amalit_replace_text and
+       * amalit_update_node_data via the resolver, amalit_move_node, and
        * writeNodeCore's own `if (existing)` branch).
        *
        * Since #1181 a LIVE row is refused before reaching here, so the only row
@@ -5453,7 +5453,7 @@ export function createMcpServerInstance(
        * so the caller can also derive the resurrect decision from it.
        *
        * On an encrypted memory this stores the at-rest CIPHERTEXT row,
-       * deliberately — same contract as hadron_update_node. `changes` compares
+       * deliberately — same contract as amalit_update_node. `changes` compares
        * against the values this upsert will actually write, which for the
        * clobber-semantics fields (description/abstract/content/tags) is the
        * resolved `?? null` / `?? []` value, not the raw argument.
@@ -5529,7 +5529,7 @@ export function createMcpServerInstance(
       // #976: EVERY write takes the transaction now, root-level locs included.
       // Two reasons, both about the snapshot: it must commit with the write it
       // records (else a failed upsert leaves an orphan revision —
-      // hadron_move_node is the precedent), and the create-vs-overwrite
+      // amalit_move_node is the precedent), and the create-vs-overwrite
       // decision must be made under the loc's own write lock. Deciding from the
       // pre-transaction `existing` probe lost a revision under concurrency: two
       // calls both saw no row, one created it, the other overwrote it on the
@@ -5548,7 +5548,7 @@ export function createMcpServerInstance(
         // #5855: reviving a tombstone at the memory's slug loc fires the #5640 root-page clear trigger, whose `UPDATE
         // memories` can deadlock with another share holder of the row this transaction holds FOR SHARE
         // (assertMemoryEncryptionStateForWrite). A 40P01 aborts the whole transaction, so the whole transaction is re-run,
-        // as hadron_delete_node does (#5798): every gate and lock below is taken again, and nothing in it writes outside
+        // as amalit_delete_node does (#5798): every gate and lock below is taken again, and nothing in it writes outside
         // the database. Past DEADLOCK_RETRIES the 40P01 surfaces unchanged, as the internal error it was before.
         upserted = await withTaskUsed(recoveryCtx(), authoredWith, null, () => retryOnDeadlock(() => db.$transaction(async (tx) => {
           // #443: a second root allocation in one transaction is refused before ANY lock of its own is taken.
@@ -5703,7 +5703,7 @@ export function createMcpServerInstance(
         }
         if (e instanceof NodeSchemaViolation) return refusalResult(`Schema violation: ${e.message}`);
         if (e === LIVE_LOC_CONFLICT) {
-          return refusalResult(`Node already exists at "${rawUrn}" — use hadron_update_node.`);
+          return refusalResult(`Node already exists at "${rawUrn}" — use amalit_update_node.`);
         }
         if (e instanceof RoleNotDeclaredError) return refusalResult(`[role_not_declared] ${e.message}`);
         if (isLegacyMessageSeqError(e)) return refusalResult(`[seq_protected] ${e.message}`);
@@ -5734,7 +5734,7 @@ export function createMcpServerInstance(
       }
 
       // Record usage event (#796 memoryId + 046 FR-001 attribution, as in
-      // hadron_get_node's event — see the shared recorder).
+      // amalit_get_node's event — see the shared recorder).
       recordNodeWrite(db, { id: upserted.id, loc, memoryId }, auth);
 
       // Announce the write (event pivot): the git mirror subscriber re-reads
@@ -5767,11 +5767,11 @@ export function createMcpServerInstance(
     },
   );
 
-  // ── hadron_update_node ────────────────────────────────────────────────────────
+  // ── amalit_update_node ────────────────────────────────────────────────────────
 
   server.tool(
-    'hadron_update_node',
-    'Partially update an existing node. Only the fields you provide are changed — everything else is preserved. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). Pass expectedRevision from hadron_get_node to refuse atomically if the node changed since you read it.',
+    'amalit_update_node',
+    'Partially update an existing node. Only the fields you provide are changed — everything else is preserved. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). Pass expectedRevision from amalit_get_node to refuse atomically if the node changed since you read it.',
     SHAPE_HADRON_UPDATE_NODE,
     async (mcpArgs) => {
       const { urn: rawUrn, authoredWith, expectedRevision, name, nodeType, objectType, isRunnable, role: rawRole, description, abstract, content, appendContent, prependContent, separator, abstractStillAccurate, seq, tags, properties, data: nodeData, llmModel, aiAgent, edges, addEdges: rawAddEdges, removeEdges: rawRemoveEdges, reason, install } = mcpArgs;
@@ -5819,7 +5819,7 @@ export function createMcpServerInstance(
       // Auth BEFORE any node-existence probe: returning "not found" for an
       // existing-but-forbidden node while "access denied" for others would be
       // a membership oracle (Gemini review). Gate on the resolved memory.id
-      // first — matches hadron_create_node's auth-first ordering.
+      // first — matches amalit_create_node's auth-first ordering.
       if (!(await canWriteToMemory(db, auth, memory.id, EXPLICIT_REF))) {
         return refusalResult(`Write access denied for this memory.${await explainWriteRefusal(db, auth, memory.id)}`);
       }
@@ -5831,10 +5831,10 @@ export function createMcpServerInstance(
       // #4096: typed refusal for caller text carrying a NUL, after authorization and before any write.
       const unstorableUpdate = unstorableTextRefusal({ name, description, abstract, content, appendContent, prependContent, separator, tags, role: rawRole, nodeType, objectType, llmModel, aiAgent, reason, properties, data: nodeData, removeEdgeRefs: removeEdges, ...edgeTextFields(edges ?? addEdges) });
       if (unstorableUpdate) return unstorableUpdate;
-      // #5733: as hadron_create_node.
+      // #5733: as amalit_create_node.
       const reservedUpdate = reservedJsonKeyRefusal({ properties, data: nodeData, ...edgeTextFields(edges ?? addEdges) });
       if (reservedUpdate) return reservedUpdate;
-      // #4039 (B4): the same save-time check as hadron_create_node, before any write.
+      // #4039 (B4): the same save-time check as amalit_create_node, before any write.
       const entryRefusal = entryConditionRefusal(loc, nodeData);
       if (entryRefusal) return entryRefusal;
       // Spec 049 S4: an in-place update takes no lock, so the gate is explicit.
@@ -5859,7 +5859,7 @@ export function createMcpServerInstance(
       try {
         // #1606 (cor:dmo:110:04) — no generic update edits, makes or unmakes a comment.
         assertNotCommentWrite(existing?.nodeType, nodeType, 'update');
-        // #2987 (V13) — see hadron_create_node; judged only for a live row, a missing one is NODE_NOT_FOUND below.
+        // #2987 (V13) — see amalit_create_node; judged only for a live row, a missing one is NODE_NOT_FOUND below.
         if (existing && !existing.deletedAt) assertNoGenericMessageSeqWrite(existing, nodeType, seq, 'update');
         // #5453 Ask 5: the compiled-node guard alone. A worker session's update of a source or a rule needs no grant.
         assertBootPromptWriteAllowed(existing, { nodeType, role: normalizeRole(role) }, 'update');
@@ -5888,9 +5888,9 @@ export function createMcpServerInstance(
 
       // A soft-deleted node is treated as not-found here (#543), mirroring the
       // GraphQL update-mode contract (resolvers.mutation.node.ts) and every MCP
-      // read/find/list path, which all exclude deletedAt. hadron_update_node is
+      // read/find/list path, which all exclude deletedAt. amalit_update_node is
       // a partial update, not a resurrect — a caller who wants a deleted loc
-      // back must recreate it via hadron_create_node (which resurrects).
+      // back must recreate it via amalit_create_node (which resurrects).
       if (!existing || existing.deletedAt) {
         return refusalResult('Node not found');
       }
@@ -5899,7 +5899,7 @@ export function createMcpServerInstance(
       // so an unresolvable target rolls back cleanly with no source-
       // node mutation. Issue #107 review feedback.
       //
-      // Spec 022: pre-validate edge URN qualification (matches hadron_create_node).
+      // Spec 022: pre-validate edge URN qualification (matches amalit_create_node).
       let resolvedEdges: ResolvedEdge[] | null = null;
       if (edges !== undefined) {
         for (const edge of edges) {
@@ -5931,7 +5931,7 @@ export function createMcpServerInstance(
       }
 
       // #860: the additive pair. addEdges takes exactly what `edges` takes, through the same resolver; removeEdges names
-      // edges of THIS node by the identifier hadron_delete_edge takes. Both are resolved before any write.
+      // edges of THIS node by the identifier amalit_delete_edge takes. Both are resolved before any write.
       let resolvedAdds: ResolvedEdge[] | null = null;
       const updatedLinks: NewLink[] = []; // #6948: the links this call made new, for the reverse-link advice
       if (addEdges !== undefined) {
@@ -6016,7 +6016,7 @@ export function createMcpServerInstance(
       }
       if (updMemEnc?.isEncrypted && !updKey) {
         return textResult(
-          'This memory is encrypted and locked — call hadron_unlock_memory first (spec 041).',
+          'This memory is encrypted and locked — call amalit_unlock_memory first (spec 041).',
         );
       }
 
@@ -6300,7 +6300,7 @@ export function createMcpServerInstance(
             existing.abstract = embeddedPlaintext.abstract;
           }));
         } catch (e) {
-          // #2622: same as hadron_create_node — an inline writer needs its own
+          // #2622: same as amalit_create_node — an inline writer needs its own
           // typed branch for the #992 per-chat seq conflict.
           if (isChatSeqUniqueViolation(e)) {
             return refusalResult(`[chat_message_seq_conflict] ${CHAT_SEQ_CONFLICT_MESSAGE}`);
@@ -6321,7 +6321,7 @@ export function createMcpServerInstance(
           if (removing && isCommentGovernedError(e)) return refusalResult((e as Error).message);
           // #860: whatever else deleteEdge's checks refuse (a boot-prompt row, write access revoked since the preflight) reaches the
           // caller as deleteEdge's own text, through the same boundary that tool uses; anything untrusted stays a fault.
-          if (removing && e instanceof GraphQLError) return toolErrorResult(e, () => e.message, 'hadron_update_node:removeEdges');
+          if (removing && e instanceof GraphQLError) return toolErrorResult(e, () => e.message, 'amalit_update_node:removeEdges');
           if (e instanceof RoleNotDeclaredError) return refusalResult(`[role_not_declared] ${e.message}`);
           const includeText = includeRefusalText(e);
         if (includeText) return refusalResult(includeText);
@@ -6336,11 +6336,11 @@ export function createMcpServerInstance(
       }
 
       // Record usage event (#796 memoryId + 046 FR-001 attribution, as in
-      // hadron_get_node's event — see the shared recorder).
+      // amalit_get_node's event — see the shared recorder).
       recordNodeWrite(db, { id: existing.id, loc, memoryId: existing.memoryId }, auth);
 
       // Announce the write (event pivot): the git mirror subscriber re-reads
-      // and mirrors (encrypted memories punt there — see hadron_create_node).
+      // and mirrors (encrypted memories punt there — see amalit_create_node).
       if (writes) {
         void publishNodeWritten({
           nodeId: existing.id,
@@ -6374,9 +6374,9 @@ export function createMcpServerInstance(
     },
   );
 
-  // ── the GOVERNED-KIND doors: hadron_create_task / _review and their updates ──
+  // ── the GOVERNED-KIND doors: amalit_create_task / _review and their updates ──
   //
-  // #1201. `hadron_create_node` and `hadron_update_node` REFUSE a write that
+  // #1201. `amalit_create_node` and `amalit_update_node` REFUSE a write that
   // would produce a governed node; these are how an agent produces one
   // deliberately. They delegate to the kind's GraphQL door rather than
   // reimplementing the write, so the exemption is decided server-side per kind
@@ -6403,7 +6403,7 @@ export function createMcpServerInstance(
   //
   // Named `create`/`update`, not `author`: six `create_*` tools and six
   // `update_*` tools already exist here and zero `author_*` ones, and
-  // `hadron_run_task` already establishes "task" as a noun on this surface.
+  // `amalit_run_task` already establishes "task" as a noun on this surface.
   // A second verb for the same act buys nothing a reader can act on.
 
   /** The GraphQL context for a delegated door call — same shape as chatCtx below. */
@@ -6455,7 +6455,7 @@ export function createMcpServerInstance(
       delete fields.skill;
       if (agent !== undefined || trigger !== undefined) {
         if (typeof agent !== 'string' || agent.trim() === '' || typeof trigger !== 'string' || trigger.trim() === '') {
-          return textResult('hadron_create_task: "agent" and "trigger" go together: name the Agent whose tasks index lists this task and the trigger label for it.');
+          return textResult('amalit_create_task: "agent" and "trigger" go together: name the Agent whose tasks index lists this task and the trigger label for it.');
         }
         taskIndex = { agent, trigger };
       }
@@ -6474,7 +6474,7 @@ export function createMcpServerInstance(
         const empty = emptyNodeLocRefusal(rawUrn, 'loc');
         if (empty) return empty;
       }
-      return toolErrorResult(e, () => (e as Error).message, `hadron_${mode}_${kind}:parseUrn`);
+      return toolErrorResult(e, () => (e as Error).message, `amalit_${mode}_${kind}:parseUrn`);
     }
     const fragRefusal = nodeFragmentRefusal(rawUrn, fragment);
     if (fragRefusal) return refusalResult(fragRefusal);
@@ -6486,7 +6486,7 @@ export function createMcpServerInstance(
     try {
       validateLocOrThrow(loc, 'loc');
     } catch (e) {
-      return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, `hadron_${mode}_${kind}:validateLoc`);
+      return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, `amalit_${mode}_${kind}:validateLoc`);
     }
 
     // `name` is optional in the shared arg set because an UPDATE preserves it,
@@ -6495,7 +6495,7 @@ export function createMcpServerInstance(
     // Without this the omission surfaces from somewhere deeper as a Prisma or
     // validation error that names neither the field nor the tool.
     if (mode === 'create' && (typeof fields.name !== 'string' || fields.name.trim() === '')) {
-      return refusalResult(`hadron_create_${kind}: "name" is required when creating a node.`);
+      return refusalResult(`amalit_create_${kind}: "name" is required when creating a node.`);
     }
 
     // On CREATE the governed signal is set BY THE DOOR, never by the caller:
@@ -6521,7 +6521,7 @@ export function createMcpServerInstance(
         const asked = fields.role;
         if (asked != null && !(typeof asked === 'string' && roleIsOrDescendsFrom(asked, entry.signal.value))) {
           return textResult(
-            `hadron_create_${kind}: "role" must be "${entry.signal.value}" or a dotted "${entry.signal.value}.<sub-role>" (got ${JSON.stringify(asked)}).`,
+            `amalit_create_${kind}: "role" must be "${entry.signal.value}" or a dotted "${entry.signal.value}.<sub-role>" (got ${JSON.stringify(asked)}).`,
           );
         }
         signal = { role: typeof asked === 'string' ? asked : entry.signal.value };
@@ -6542,63 +6542,63 @@ export function createMcpServerInstance(
       return toolErrorResult(e, () => {
         const code = (e as { extensions?: { code?: string } }).extensions?.code;
         return code ? `[${String(code).toLowerCase()}] ${(e as Error).message}` : `Error: ${(e as Error).message}`;
-      }, `hadron_${mode}_${kind}:resolver`);
+      }, `amalit_${mode}_${kind}:resolver`);
     }
   }
 
   server.tool(
-    'hadron_create_task',
-    'Create a RUNNABLE node — a task `hadron_run_task` can execute. This is the only way to author one: `hadron_create_node` refuses a write that would produce a runnable node, because authoring something the platform will EXECUTE is not the same act as writing prose. The runnable flag is set by this tool, so you do not pass it. Use it when you are deliberately writing a procedure for an agent to run; for ordinary notes, docs or findings use hadron_create_node. To list the task on an Agent\'s task list in the same step, pass `agent` and `trigger` together: the node and one edge to the node the Agent\'s tasksIndexRef names are written in one transaction, so either both exist or neither does (the task must be created in that Agent\'s own system memory).',
+    'amalit_create_task',
+    'Create a RUNNABLE node — a task `amalit_run_task` can execute. This is the only way to author one: `amalit_create_node` refuses a write that would produce a runnable node, because authoring something the platform will EXECUTE is not the same act as writing prose. The runnable flag is set by this tool, so you do not pass it. Use it when you are deliberately writing a procedure for an agent to run; for ordinary notes, docs or findings use amalit_create_node. To list the task on an Agent\'s task list in the same step, pass `agent` and `trigger` together: the node and one edge to the node the Agent\'s tasksIndexRef names are written in one transaction, so either both exist or neither does (the task must be created in that Agent\'s own system memory).',
     taskCreateArgs,
     async (args) => callGovernedDoor('task', 'create', taskCreateArgs, args),
   );
 
   server.tool(
-    'hadron_update_task',
-    'Edit an existing RUNNABLE node. Needed because `hadron_update_node` refuses ANY edit whose result is still a runnable node — including one that changes only prose — so that a procedure the platform executes cannot be rewritten through the generic surface. Omitted fields are preserved. Pass isRunnable: false to RETIRE the task.',
+    'amalit_update_task',
+    'Edit an existing RUNNABLE node. Needed because `amalit_update_node` refuses ANY edit whose result is still a runnable node — including one that changes only prose — so that a procedure the platform executes cannot be rewritten through the generic surface. Omitted fields are preserved. Pass isRunnable: false to RETIRE the task.',
     taskUpdateArgs,
     async (args) => callGovernedDoor('task', 'update', taskUpdateArgs, args),
   );
 
   server.tool(
-    'hadron_create_review',
-    'Create a REVIEW node — a check on work performed. Reviews are not coding-specific: any work can be reviewed, and a review may be a SAFETY check, which is why removing or rewriting one is treated as an attack and why `hadron_create_node` refuses to author one. The review role is set by this tool: "review" by default, or pass a dotted review sub-role such as "review.security". Reach for this when recording what must be verified about a piece of work, not when writing up the work itself.',
+    'amalit_create_review',
+    'Create a REVIEW node — a check on work performed. Reviews are not coding-specific: any work can be reviewed, and a review may be a SAFETY check, which is why removing or rewriting one is treated as an attack and why `amalit_create_node` refuses to author one. The review role is set by this tool: "review" by default, or pass a dotted review sub-role such as "review.security". Reach for this when recording what must be verified about a piece of work, not when writing up the work itself.',
     reviewCreateArgs,
     async (args) => callGovernedDoor('review', 'create', reviewCreateArgs, args),
   );
 
   server.tool(
-    'hadron_update_review',
-    'Edit an existing REVIEW node. Needed because `hadron_update_node` refuses any edit whose result is still a review node — a safety check must not be rewritable through the generic surface. Omitted fields are preserved. Pass role: null to RETIRE the node from the review kind.',
+    'amalit_update_review',
+    'Edit an existing REVIEW node. Needed because `amalit_update_node` refuses any edit whose result is still a review node — a safety check must not be rewritable through the generic surface. Omitted fields are preserved. Pass role: null to RETIRE the node from the review kind.',
     reviewUpdateArgs,
     async (args) => callGovernedDoor('review', 'update', reviewUpdateArgs, args),
   );
 
   // ── the modules' MCP tools (#6896) ────────────────────────────────────
   //
-  // Each module that states `mcpTools` in its manifest registers its tools here, where specs' `hadron_retire_spec`
+  // Each module that states `mcpTools` in its manifest registers its tools here, where specs' `amalit_retire_spec`
   // (#3429) has always been registered: the tool-surface golden compares names in order.
   const moduleMcpHost = { server, doorCtx };
   for (const m of Object.values(moduleManifests)) if ('mcpTools' in m) m.mcpTools(moduleMcpHost);
 
-  // ── hadron_update_node_data ───────────────────────────────────────────
+  // ── amalit_update_node_data ───────────────────────────────────────────
   //
   // Shallow-MERGE a JSON patch into a node's `data` bag (issue #366).
-  // Distinct from hadron_update_node's `data` arg, which REPLACES the whole
+  // Distinct from amalit_update_node's `data` arg, which REPLACES the whole
   // bag — use this when you want to set/overwrite a few keys and keep the
   // rest. Delegates to the GraphQL updateNodeData resolver so the single-write
   // invariants (per-memory auth, encryption, revision history, git mirror) have
-  // ONE implementation; like hadron_replace_text (and unlike the inline write
+  // ONE implementation; like amalit_replace_text (and unlike the inline write
   // tools, #206) the delegated path encrypts/decrypts correctly.
 
   server.tool(
-    'hadron_update_node_data',
-    "Merge a JSON object into a node's `data` bag, preserving keys you don't mention. The patch's top-level keys are written over the node's existing data (the patch wins on collision); other keys stay as they were; a node with no data yet takes the patch as-is. The merge is SHALLOW — a nested object value is replaced wholesale, not deep-merged. Use this for partial data edits; to REPLACE the whole `data` bag instead, use hadron_update_node's `data` argument. Honors write permissions, revision history, and encryption.",
+    'amalit_update_node_data',
+    "Merge a JSON object into a node's `data` bag, preserving keys you don't mention. The patch's top-level keys are written over the node's existing data (the patch wins on collision); other keys stay as they were; a node with no data yet takes the patch as-is. The merge is SHALLOW — a nested object value is replaced wholesale, not deep-merged. Use this for partial data edits; to REPLACE the whole `data` bag instead, use amalit_update_node's `data` argument. Honors write permissions, revision history, and encryption.",
     SHAPE_HADRON_UPDATE_NODE_DATA,
     async ({ nodeUrn: rawNodeUrn, data, authoredWith }) => {
       // Build a GraphQL Context from the MCP auth, including appId + sessionId
       // so app-keyed write authorization resolves the same way it does for
-      // hadron_update_node. Both fields are load-bearing and were once omitted
+      // amalit_update_node. Both fields are load-bearing and were once omitted
       // — the #206 finding. (The `gqlCtx` helper that omitted them is gone with
       // the chatbot tools, #1141; the requirement it got wrong is not.)
       const ctx: Context = {
@@ -6627,15 +6627,15 @@ export function createMcpServerInstance(
         const urn = await nodeUrn(node.loc, node.memoryId);
         return textResult(`Node data merged: ${urn} (id: ${node.id})${renderLintWarnings(await lintWarningPageForNodeId(scopeCtx(), node.id))}`);
       } catch (e) {
-        // #4039 (B3): the entry-condition refusal keeps its code, reason and detail, as on hadron_create_node / hadron_update_node.
+        // #4039 (B3): the entry-condition refusal keeps its code, reason and detail, as on amalit_create_node / amalit_update_node.
         return toolErrorResult(e, () => e instanceof GraphQLError && e.extensions?.code === 'INVALID_ENTRY_CONDITION'
           ? codedRefusalText(e)
-          : unstorableTextText(e) ?? `Error: ${e instanceof Error ? e.message : 'update failed'}`, 'hadron_update_node_data:resolver');
+          : unstorableTextText(e) ?? `Error: ${e instanceof Error ? e.message : 'update failed'}`, 'amalit_update_node_data:resolver');
       }
     },
   );
 
-  // ── Object store (#745): hadron_create_object / _get_object / _update_object
+  // ── Object store (#745): amalit_create_object / _get_object / _update_object
   //    / _delete_object / _find_objects ─────────────────────────────────────
   //
   // The legible sugar surface over structured storage — an object IS a node.
@@ -6660,7 +6660,7 @@ export function createMcpServerInstance(
 
   registerObjectTools(server, { objectCtx });
 
-  // ── hadron_replace_text ──────────────────────────────────────────────
+  // ── amalit_replace_text ──────────────────────────────────────────────
   //
   // Bulk literal/regex search-and-replace across many nodes at once. Delegates
   // to the GraphQL searchReplaceInNodes resolver so there is ONE implementation
@@ -6670,13 +6670,13 @@ export function createMcpServerInstance(
   // resolver owns that logic.
 
   server.tool(
-    'hadron_replace_text',
+    'amalit_replace_text',
     "Search-and-replace a piece of text across MANY nodes in one call. Selection is the union of explicit node URNs and whole memories (memoryUrns), optionally narrowed to a subtree by 'prefix' (a parent loc — matches that node plus its descendants on ':' path boundaries, so 'auth' matches 'auth' and 'auth:tokens' but not 'authoring'; requires memoryUrns). Searches the chosen text fields (content, name, alias, description, abstract, tags); JSON fields are not touched. Literal substring match by default; set regex:true to treat oldText as a regular expression and newText as a replacement pattern (supports $1/$& backrefs). ALWAYS run with dryRun:true first to preview match counts before writing — this tool can rewrite a lot of nodes at once. Governed nodes and Channel addresses are protected and reported as skipped rather than searched. Multi-node runs are all-or-nothing: a node whose edited field would violate a field cap (e.g. the 2000-character abstract cap, whose refusal reports the edit's delta and remaining headroom) refuses the WHOLE batch before any write — nothing is partially applied; fix the edit and re-run. Honors write permissions, revision history (each change is undoable), and re-embeds changed nodes.",
     SHAPE_HADRON_REPLACE_TEXT,
     async ({ oldText, newText, nodeUrns, memoryUrns, prefix, fields, caseInsensitive, regex, dryRun, authoredWith }) => {
       // Build a GraphQL Context from the MCP auth. Include appId + sessionId so
       // app-keyed write authorization (requireMemoryWriteAccess) resolves the
-      // same way it does for hadron_create_node / hadron_update_node.
+      // same way it does for amalit_create_node / amalit_update_node.
       const ctx: Context = {
         db,
         readsAuthorTask: mcpReadsTask(auth), // #1329
@@ -6741,7 +6741,7 @@ export function createMcpServerInstance(
           guidance.push('Selected nodes were skipped before text scanning; 0 scanned does not mean those selected nodes were not found.');
         }
         if (result.skipCounts.governed > 0) {
-          guidance.push('Governed nodes require their own update door: tasks use hadron_update_task; reviews use hadron_update_review; specs use the CLI amalit spec commands (no MCP spec door). Other governed kinds require their owning operation. From the CLI, `amalit node update <urn>` routes a node of one governed kind (task, review or spec) through its own door by itself.');
+          guidance.push('Governed nodes require their own update door: tasks use amalit_update_task; reviews use amalit_update_review; specs use the CLI amalit spec commands (no MCP spec door). Other governed kinds require their owning operation. From the CLI, `amalit node update <urn>` routes a node of one governed kind (task, review or spec) through its own door by itself.');
         }
         // #2048: lint warnings of each boot-prompt source this call changed (a dry run changed nothing).
         const lintLines: string[] = [];
@@ -6756,25 +6756,25 @@ export function createMcpServerInstance(
             if (text) lintLines.push(`${await nodeUrn(r.loc, r.memoryId, memoryUrnOf)}:${text}`);
           }
           if (changed.length > REPLACE_LINT_MAX_NODES) {
-            lintLines.push(`Lint warnings not checked for ${changed.length - REPLACE_LINT_MAX_NODES} of ${changed.length} changed node(s); read a boot-prompt node with hadron_get_node to see its lint warnings.`);
+            lintLines.push(`Lint warnings not checked for ${changed.length - REPLACE_LINT_MAX_NODES} of ${changed.length} changed node(s); read a boot-prompt node with amalit_get_node to see its lint warnings.`);
           }
         }
         return textResult([header, coverage, ...guidance, ...lines, ...lintLines].join('\n'));
       } catch (e) {
-        return toolErrorResult(e, () => unstorableTextText(e) ?? `Error: ${e instanceof Error ? e.message : 'search-and-replace failed'}`, 'hadron_replace_text:resolver');
+        return toolErrorResult(e, () => unstorableTextText(e) ?? `Error: ${e instanceof Error ? e.message : 'search-and-replace failed'}`, 'amalit_replace_text:resolver');
       }
     },
   );
 
-  // ── hadron_update_nodes (#332) ───────────────────────────────────────
+  // ── amalit_update_nodes (#332) ───────────────────────────────────────
   //
   // The batch classification update: ONE shared patch (nodeType, tags, objectType, seq) over an explicit node list.
   // A thin wrapper over the GraphQL `updateNodes` resolver, which runs every node through the single update's own
-  // path, so there is one implementation of the write invariants and the gates of hadron_update_node apply per node.
+  // path, so there is one implementation of the write invariants and the gates of amalit_update_node apply per node.
 
   server.tool(
-    'hadron_update_nodes',
-    "Apply ONE shared classification change to an explicit list of nodes in one call: set nodeType, REPLACE the tag set, set or clear objectType, set or clear seq (at least one), with one shared `reason` recorded as every changed node's revision label. Content, name, role and every other field are NOT accepted (an argument this tool does not declare is refused, never ignored): use hadron_update_node for those. At most 50 nodes; an empty list or the same reference twice is refused before anything is read. Every gate of hadron_update_node applies to each node; a node a gate refuses is reported SKIPPED with that gate's code and never fails the batch, and a node that is missing, deleted or not visible to you is UNAVAILABLE (one answer, no reason). NOT all-or-nothing: each node is its own transaction, so earlier nodes stay written if a later one is skipped, and the result says so, one line per node in request order. Run with dryRun:true first to see every outcome without writing anything. Takes ONE authoredWith claim for the whole batch (the task you followed, or \"none\" with a reason), judged once before any node is read: a claim naming a task you do not list refuses the whole call, and so does a call with no claim where the deployment refuses unclaimed writes. A node whose role rule names an author task passes only when it names the claimed task, otherwise it is SKIPPED; a changed node no rule governs has its authorship stamp cleared to unknown (a seq-only change keeps it: seq is ordering, not authored content). A server fault on one node fails the call with an error instead of being reported as SKIPPED; the nodes handled before the fault stay written and the error does not list them. A dry run cannot rule such a fault out.",
+    'amalit_update_nodes',
+    "Apply ONE shared classification change to an explicit list of nodes in one call: set nodeType, REPLACE the tag set, set or clear objectType, set or clear seq (at least one), with one shared `reason` recorded as every changed node's revision label. Content, name, role and every other field are NOT accepted (an argument this tool does not declare is refused, never ignored): use amalit_update_node for those. At most 50 nodes; an empty list or the same reference twice is refused before anything is read. Every gate of amalit_update_node applies to each node; a node a gate refuses is reported SKIPPED with that gate's code and never fails the batch, and a node that is missing, deleted or not visible to you is UNAVAILABLE (one answer, no reason). NOT all-or-nothing: each node is its own transaction, so earlier nodes stay written if a later one is skipped, and the result says so, one line per node in request order. Run with dryRun:true first to see every outcome without writing anything. Takes ONE authoredWith claim for the whole batch (the task you followed, or \"none\" with a reason), judged once before any node is read: a claim naming a task you do not list refuses the whole call, and so does a call with no claim where the deployment refuses unclaimed writes. A node whose role rule names an author task passes only when it names the claimed task, otherwise it is SKIPPED; a changed node no rule governs has its authorship stamp cleared to unknown (a seq-only change keeps it: seq is ordering, not authored content). A server fault on one node fails the call with an error instead of being reported as SKIPPED; the nodes handled before the fault stay written and the error does not list them. A dry run cannot rule such a fault out.",
     SHAPE_HADRON_UPDATE_NODES,
     async ({ urns, nodeType, tags, objectType, seq, reason, dryRun, authoredWith }) => {
       const ctx: Context = {
@@ -6803,14 +6803,14 @@ export function createMcpServerInstance(
           `  - ${r.status} ${r.ref}${r.reason ? ` [${r.reason}]` : ''}${r.revision != null ? ` (revision ${r.revision})` : ''}`);
         return textResult([header, ...lines].join('\n'));
       } catch (e) {
-        return toolErrorResult(e, () => unstorableTextText(e) ?? `Error: ${e instanceof Error ? e.message : 'batch update failed'}`, 'hadron_update_nodes:resolver');
+        return toolErrorResult(e, () => unstorableTextText(e) ?? `Error: ${e instanceof Error ? e.message : 'batch update failed'}`, 'amalit_update_nodes:resolver');
       }
     },
   );
 
   registerEdgeTools(server, { auth, objectCtx });
 
-  // ── hadron_delete_node ────────────────────────────────────────────────────────
+  // ── amalit_delete_node ────────────────────────────────────────────────────────
   //
   // #180 Bug 1 — agents had no way to remove a node they created in error.
   // Soft-delete is the default; `hard: true` opts into the row delete.
@@ -6849,7 +6849,7 @@ export function createMcpServerInstance(
   // count runs on a fresh snapshot taken after the lock is granted.
 
   server.tool(
-    'hadron_delete_node',
+    'amalit_delete_node',
     `Delete a node. Soft-delete by default (sets deletedAt; node disappears from find/read/list and is excluded from Related / Referenced-by edge surfaces). Pass \`hard: true\` to remove the row entirely.
 
 Hard-delete cascades to Edge (both directions) and NodeRevision via FK. PendingEdge source-side rows also cascade via FK, but the target-side column is intentionally not a foreign key — those rows are deleted explicitly inside the same transaction. UsageEvent.nodeId is SetNull so audit history is preserved.
@@ -6909,7 +6909,7 @@ Refuses if the node has descendants under its URN prefix unless \`recursive: tru
       // FOR SHARE below and can deadlock with another share holder that then wants the root node's row. Re-run the
       // whole transaction on 40P01 (each attempt re-takes its locks, re-checks write access and re-reads; an aborted
       // attempt wrote nothing) instead of surfacing the deadlock as an internal error. Nothing in the body acts outside
-      // the database (the pending-edge reconcile runs after commit). hadron_update_node is NOT wrapped (out of #5798's scope).
+      // the database (the pending-edge reconcile runs after commit). amalit_update_node is NOT wrapped (out of #5798's scope).
       const result: DeleteResult = await retryOnDeadlock(() => db.$transaction(async (tx) => {
         pendingSourceMemories = []; // a retried attempt starts clean
         // Keep the dead-Channel cleanup verdict stable through the delete.
@@ -7053,7 +7053,7 @@ Refuses if the node has descendants under its URN prefix unless \`recursive: tru
       // trade-off as GraphQL deleteNode (see the comment there).
       }, { timeout: 120_000 }));
       await reconcilePendingEdgeCounts(db, pendingSourceMemories).catch((err) =>
-        console.warn('[hadron_delete_node] pending-edge count reconcile failed (the periodic repair will fix it):', err),
+        console.warn('[amalit_delete_node] pending-edge count reconcile failed (the periodic repair will fix it):', err),
       );
 
       if ('refused' in result) {
@@ -7118,13 +7118,13 @@ Refuses if the node has descendants under its URN prefix unless \`recursive: tru
     },
   );
 
-  // ── hadron_move_node ──────────────────────────────────────────────────────────
+  // ── amalit_move_node ──────────────────────────────────────────────────────────
 
   server.tool(
-    'hadron_move_node',
+    'amalit_move_node',
     `Move or rename a node, optionally across memories. The node keeps its stable ID so all edge references remain valid. Both URNs MUST be fully qualified (hrn:node:<root>:<memory>:<loc>).
 
-Collision policy: if a live node already occupies \`targetUrn\`, the call refuses with a URN_ALREADY_EXISTS error. Pass \`overwrite: true\` to soft-delete the existing target first; the evicted row is re-stamped to \`<loc>__deleted-<full-id>\` so the unique \`(loc, memoryId)\` constraint doesn't block. Hard-overwrite isn't supported — call hadron_delete_node (hard: true) on the target first if you need that.
+Collision policy: if a live node already occupies \`targetUrn\`, the call refuses with a URN_ALREADY_EXISTS error. Pass \`overwrite: true\` to soft-delete the existing target first; the evicted row is re-stamped to \`<loc>__deleted-<full-id>\` so the unique \`(loc, memoryId)\` constraint doesn't block. Hard-overwrite isn't supported — call amalit_delete_node (hard: true) on the target first if you need that.
 
 Descendants move WITH the node (#768): a node's loc-subtree (every node whose loc is prefixed by \`<loc>:\`) is rebased onto the new loc, so children's URNs follow the parent. This works within one memory OR across memories (#781) — a different memory in \`targetUrn\` relocates the whole subtree there, carrying the moved nodes' embeddings and rewriting the edges whose source moved to the destination memory. A boundary edge to a node left behind becomes a cross-memory edge (its far endpoint is access-gated on read). Edges that touch the moved subtree are kept in step (#2947): a DERIVED edge loc (one built from its endpoints and name) is re-derived from the new endpoints, an AUTHORED loc is left as written, and every edge URN the move changes keeps its OLD URN resolving; the response lists them. A collision at any DESCENDANT slot refuses the whole move (overwrite only evicts the explicitly-named target loc).
 
@@ -7175,7 +7175,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       try {
         validateLocOrThrow(toLoc, 'toLoc');
       } catch (e) {
-        return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_move_node:validateLoc');
+        return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'amalit_move_node:validateLoc');
       }
 
       const existing = await db.node.findUnique({
@@ -7228,7 +7228,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         // #5855: overwriting the root page soft-deletes it (the #5640 capture trigger) and a move onto the slug loc fires the
         // clear trigger; either trigger's `UPDATE memories` can deadlock with another share holder of that row. A 40P01
         // aborts the whole transaction, so each deadlock attempt re-runs the archive-plan loop from scratch, with its own
-        // per-attempt state and transaction budget, as hadron_delete_node does (#5798). Past DEADLOCK_RETRIES the 40P01
+        // per-attempt state and transaction budget, as amalit_delete_node does (#5798). Past DEADLOCK_RETRIES the 40P01
         // surfaces unchanged, as the internal error it was before.
         const completed = await mapMoveExpiry(() => retryOnDeadlock(() => withArchivePlanRetries(async (timeout) => {
           let relocated: MoveNodeSubtreeResult['moved'] = [];
@@ -7254,7 +7254,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
             await authorizeAttempt();
             // #664/#752: moving a node INTO a subtree is the same orphan vector as
             // creating there — lock the destination's ancestor path first (matching
-            // the GraphQL moveNode resolver and hadron_delete_node's own-loc lock),
+            // the GraphQL moveNode resolver and amalit_delete_node's own-loc lock),
             // so a concurrent non-recursive delete of a destination ancestor can't
             // count zero descendants and then let this move land under it. Taken
             // before any row-locking statement to keep advisory-before-row ordering
@@ -7533,7 +7533,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         return textResult(
           `URN_ALREADY_EXISTS: A live node already occupies "${result.targetUrn}". ` +
             `Pass overwrite: true to soft-delete it first and move into its place, ` +
-            `or use hadron_delete_node (hard: true) to compact it before retrying.`,
+            `or use amalit_delete_node (hard: true) to compact it before retrying.`,
         );
       }
 
@@ -7557,7 +7557,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         clientId: auth.clientId ?? null,
       });
 
-      // Empty sections omitted, matching hadron_get_node's pattern (PR-189
+      // Empty sections omitted, matching amalit_get_node's pattern (PR-189
       // review feedback).
       const lines: string[] = [
         `Moved "${fromUrn}" → "${toUrn}".`,
@@ -7605,8 +7605,8 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
 
 
   /**
-   * Everything a worker bind does after the session exists, shared by hadron_start_session and #1956's
-   * hadron_resume_session so a resumed binding is pinned, remembered and briefed exactly like a started one:
+   * Everything a worker bind does after the session exists, shared by amalit_start_session and #1956's
+   * amalit_resume_session so a resumed binding is pinned, remembered and briefed exactly like a started one:
    * pin the session's App, remember the binding on this connection, and render the briefing and handoff.
    * Returns the receipt suffix. Never throws: the session is already bound, and its id is what the caller cannot
    * recover on its own.
@@ -7623,7 +7623,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
     // afterwards has an unambiguous answer. Before this, a multi-App user
     // following the documented path (start_session with workerRef → team
     // chat read/post → record_work) had to have called
-    // `hadron_set_active_app` first, and the failure for not doing so was
+    // `amalit_set_active_app` first, and the failure for not doing so was
     // DEFERRED: it surfaced on whichever later call happened to need App
     // scope, reading as a client limitation rather than a missed step.
     //
@@ -7638,7 +7638,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
     // retry would then hit WORKER_TAKEN for the very session it was told
     // had failed, unable to either continue or end it. Same reasoning, and
     // the same remedy, as the briefing block below (PR #996 review). A
-    // missed pin costs one hadron_set_active_app; a withheld id is
+    // missed pin costs one amalit_set_active_app; a withheld id is
     // unrecoverable.
     if (auth.userId && session.appId && session.appId !== auth.appId) {
       try {
@@ -7683,7 +7683,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
     // #990: when a worker is bound, ALWAYS return its resolved boot
     // briefing. Binding IS briefing — an MCP host has no discovery surface
     // to go looking for the prompt afterwards, and nothing routes it to one
-    // (hadron_server_info returns deployment identity only). Returning it
+    // (amalit_server_info returns deployment identity only). Returning it
     // live also removes the reason to publish briefing NODES into the Team
     // Agent's memory (hadron-cli#443): those are copies of the briefing
     // that nothing recomputes, so they go stale silently the moment a role
@@ -7724,7 +7724,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         // #1026 — the bind is where a worker FIRST needs its own identity,
         // and it printed neither the URN nor a link. #1008 asks every
         // worker to sign what it publishes with a hyperlinked URN, so the
-        // briefing had to send it to hadron_get_worker for a string the
+        // briefing had to send it to amalit_get_worker for a string the
         // bind already had in hand. Emitting both here removes that round
         // trip at exactly the moment the need arises, and removes the
         // reason the prompts carve out an exception to "never hand-build a
@@ -7749,7 +7749,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       } catch {
         workerLine =
           `\nWorking as worker (worker id: ${session.workerId}).` +
-          '\n\n(The boot briefing could not be rendered just now — the session IS started and bound. Retry with hadron_get_node on the role agent, or start again after ending this session; do NOT retry hadron_start_session, which would refuse WORKER_TAKEN.)';
+          '\n\n(The boot briefing could not be rendered just now — the session IS started and bound. Retry with amalit_get_node on the role agent, or start again after ending this session; do NOT retry amalit_start_session, which would refuse WORKER_TAKEN.)';
       }
     }
     // #1599: the session argument is never the adjacent worker identity.
@@ -7757,11 +7757,11 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
     return `${sharedConnectionNote}\n${sessionLabel}: ${session.id} (pass as \`session\` on a write to attribute it)${workerLine}`;
   }
 
-  // ── hadron_start_session ──────────────────────────────────────────────────────
+  // ── amalit_start_session ──────────────────────────────────────────────────────
 
   server.tool(
-    'hadron_start_session',
-    'Start a plain session: a record of this stint that later tool calls can name for attribution. Your CHAT SESSION (the Claude Desktop window, the Claude Code session, the IDE chat) is not this session; ending the chat does not end it, so end it with hadron_end_session. Starting a session PINS its App as the active App for this session, so no hadron_set_active_app is needed afterwards. Pass `app` (an App id or qualified URN) to name the App in this call (#6070): it outranks a selection, which on a sessionless connection lasts only for the request that made it. A WORKER SESSION (a named teammate casting) is NOT started here: MCP does not bind workers (#3082, cor:agt:020:03). Passing workerRef or launchGrant is refused with MCP_WORKER_BINDING_UNSUPPORTED before anything is read or written; start the worker with the CLI (`amalit team session start --as <name> --tool <tool>`). A worker session the CLI started may still attribute your core tool calls here: pass its id as `session` on a write, or send it in the X-Amalit-Session header.',
+    'amalit_start_session',
+    'Start a plain session: a record of this stint that later tool calls can name for attribution. Your CHAT SESSION (the Claude Desktop window, the Claude Code session, the IDE chat) is not this session; ending the chat does not end it, so end it with amalit_end_session. Starting a session PINS its App as the active App for this session, so no amalit_set_active_app is needed afterwards. Pass `app` (an App id or qualified URN) to name the App in this call (#6070): it outranks a selection, which on a sessionless connection lasts only for the request that made it. A WORKER SESSION (a named teammate casting) is NOT started here: MCP does not bind workers (#3082, cor:agt:020:03). Passing workerRef or launchGrant is refused with MCP_WORKER_BINDING_UNSUPPORTED before anything is read or written; start the worker with the CLI (`amalit team session start --as <name> --tool <tool>`). A worker session the CLI started may still attribute your core tool calls here: pass its id as `session` on a write, or send it in the X-Amalit-Session header.',
     SHAPE_HADRON_START_SESSION,
     async ({ description, app: givenApp, type, repo, branch, prNumber, customerId, language, llmModel, family, parentSessionId, prevSessionId, workerRef: givenWorkerRef, reportsTo, force, launchGrant }) => {
       // #3082 (V7 R2, cor:agt:020:03): MCP does not bind workers. This is the FIRST statement: judged before the App
@@ -7784,7 +7784,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       // #1005: EXCEPT when the workerRef is self-describing. A worker id or an
       // `hrn:worker:<root>:<app-slug>:<slug>` URN names exactly one worker, and
       // a worker belongs to exactly one App — so the App is already known, and
-      // demanding a prior `hadron_set_active_app` asks the caller to state
+      // demanding a prior `amalit_set_active_app` asks the caller to state
       // something the argument settles. `startSession` already derives the App
       // from the worker when it has no App context, behind the same participant
       // predicate the appRef path runs, so this widens nothing: it lets the
@@ -7809,7 +7809,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           return {
             ...appScopeError,
             content: appScopeError.content.map((c, i) => (i === 0
-              ? { ...c, text: `${c.text} hadron_start_session also takes \`app\` (an App id or URN) to name the App in this call.` }
+              ? { ...c, text: `${c.text} amalit_start_session also takes \`app\` (an App id or URN) to name the App in this call.` }
               : c)),
           };
         }
@@ -7890,7 +7890,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           : '';
         return textResult(`Session started: ${session.id}${handleLine}\n> ${collapseLineBreaks(description)}${receipt}`);
       } catch (e) {
-        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'session start failed'}`, 'hadron_start_session');
+        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'session start failed'}`, 'amalit_start_session');
       }
     },
   );
@@ -7898,8 +7898,8 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
   // ── #1956: resume claims ──────────────────────────────────────────────────────
 
   off(
-    'hadron_create_resume_claim',
-    '#1956 (cor:agt:020:03): before a deliberate context reset that KEEPS your worker session open (a shed, a /clear), write a resume claim so the fresh context recovers this worker with hadron_resume_session and no arguments — no binding file, no worker name to remember. The claim is single use, lives 60 seconds from this call, and is redeemable only by you (judged by your credential; it has no id to copy). Write it as the LAST step before the reset, after your handoff or shed note. For a rotation that ENDS the session, pass resumeClaim: true to hadron_end_session instead.',
+    'amalit_create_resume_claim',
+    '#1956 (cor:agt:020:03): before a deliberate context reset that KEEPS your worker session open (a shed, a /clear), write a resume claim so the fresh context recovers this worker with amalit_resume_session and no arguments — no binding file, no worker name to remember. The claim is single use, lives 60 seconds from this call, and is redeemable only by you (judged by your credential; it has no id to copy). Write it as the LAST step before the reset, after your handoff or shed note. For a rotation that ENDS the session, pass resumeClaim: true to amalit_end_session instead.',
     SHAPE_HADRON_CREATE_RESUME_CLAIM,
     async ({ session }) => {
       const mcpCtx: Context = {
@@ -7916,19 +7916,19 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       try {
         const r = await resolvers.Mutation.createResumeClaim({}, { sessionId: session }, mcpCtx);
         return textResult(
-          `Resume claim written for session ${r.sessionId}. After the reset, call hadron_resume_session with no arguments ` +
+          `Resume claim written for session ${r.sessionId}. After the reset, call amalit_resume_session with no arguments ` +
             `before ${r.expiresAt.toISOString()} (60 seconds, once). Only you can redeem it.`,
         );
       } catch (e) {
         const code = e instanceof ScopeGraphQLError ? String(e.extensions?.code ?? '') : '';
-        return toolErrorResult(e, () => `Error${code ? ` [${code}]` : ''}: ${e instanceof Error ? e.message : 'the claim could not be written'}`, 'hadron_create_resume_claim');
+        return toolErrorResult(e, () => `Error${code ? ` [${code}]` : ''}: ${e instanceof Error ? e.message : 'the claim could not be written'}`, 'amalit_create_resume_claim');
       }
     },
   );
 
   off(
-    'hadron_resume_session',
-    '#1956 (cor:agt:020:03): recover your worker binding after a context reset — call this FIRST, with no arguments, when you do not know which worker session you are. One unused resume claim of yours binds it and returns the boot briefing and handoff, exactly as hadron_start_session would: the same open session after a shed, or the worker\'s next session after a rotation that ended the last one. Several claims are LISTED (worker name, description, session id) and nothing is bound: ask the human which, then call again with session. With no claim, if exactly one of your worker sessions is live it is resumed; several are listed, never guessed. Nothing to resume refuses NOTHING_TO_RESUME and binds nothing — then ask the human which worker you are and use hadron_start_session. A claim never overrides the worker\'s current state: if the name moved, you lost the App, or another session of the worker is live, it refuses RESUME_REFUSED. This never posts or records anything as you or anyone else.',
+    'amalit_resume_session',
+    '#1956 (cor:agt:020:03): recover your worker binding after a context reset — call this FIRST, with no arguments, when you do not know which worker session you are. One unused resume claim of yours binds it and returns the boot briefing and handoff, exactly as amalit_start_session would: the same open session after a shed, or the worker\'s next session after a rotation that ended the last one. Several claims are LISTED (worker name, description, session id) and nothing is bound: ask the human which, then call again with session. With no claim, if exactly one of your worker sessions is live it is resumed; several are listed, never guessed. Nothing to resume refuses NOTHING_TO_RESUME and binds nothing — then ask the human which worker you are and use amalit_start_session. A claim never overrides the worker\'s current state: if the name moved, you lost the App, or another session of the worker is live, it refuses RESUME_REFUSED. This never posts or records anything as you or anyone else.',
     SHAPE_HADRON_RESUME_SESSION,
     async ({ session, description, llmModel, family }) => {
       const mcpCtx: Context = {
@@ -7951,7 +7951,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         );
       } catch (e) {
         const code = e instanceof ScopeGraphQLError ? String(e.extensions?.code ?? '') : '';
-        return toolErrorResult(e, () => `Error${code ? ` [${code}]` : ''}: ${e instanceof Error ? e.message : 'resume failed'}`, 'hadron_resume_session');
+        return toolErrorResult(e, () => `Error${code ? ` [${code}]` : ''}: ${e instanceof Error ? e.message : 'resume failed'}`, 'amalit_resume_session');
       }
       if (r.outcome === 'CHOOSE') {
         const lines = (r.candidates as ResumeCandidate[]).map(
@@ -7961,7 +7961,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         );
         return textResult(
           `Several workers could be yours, so nothing was bound. Ask the human which one you are, then call ` +
-            `hadron_resume_session with session set to its id:\n${lines.join('\n')}`,
+            `amalit_resume_session with session set to its id:\n${lines.join('\n')}`,
         );
       }
       const bound = r.session!;
@@ -7974,14 +7974,14 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
     },
   );
 
-  // ── hadron_end_session ────────────────────────────────────────────────────────
+  // ── amalit_end_session ────────────────────────────────────────────────────────
 
   server.tool(
-    'hadron_end_session',
-    'End a session, and for a worker-bound one write its closing HANDOFF (#1029) — the record the next stint of this worker inherits automatically at bind. This is the CLIENT operation that ends a WORKER SESSION. The reaper can also end a session whose non-null hard expiry passes, but hadron_start_session does not set one: its worker sessions remain OPEN until this tool is called. Ending your CHAT SESSION does not end a worker session (#1034). It ends the SESSION, not any HOLD: if a person bound the worker, the name stays theirs until released (#1050) and only they can bind it again. An App-key BIND takes no hold — a fact about the bind, not a promise about the worker afterwards, since an eligible user may have forced a binding meanwhile and taken the name. Archiving the Desktop window, closing the Claude Code session, or losing the conversation any other way leaves this binding open server-side until you call this tool. While open and recently active inside its idle window, it reads LIVE and adds the WORKER_TAKEN bind block. After the idle window, that session block falls away; any human HOLD remains independent until explicit release. Call this tool deliberately when you stop working, not when the window closes — by then it is too late to write a handoff, because the context that would compose one has gone. Pass `handoff` whenever you are stopping deliberately: what landed, what is open, what is blocked, what the next driver should not repeat. Route rather than restate — point at the live artifacts instead of summarizing them, since a restatement drifts while a pointer does not. The server owns where it goes; you supply the prose. A failed handoff write REFUSES the end and leaves the session open, so retrying is safe; ending with no handoff is a deliberate choice, and the next driver is told the stint ended without one.',
+    'amalit_end_session',
+    'End a session, and for a worker-bound one write its closing HANDOFF (#1029) — the record the next stint of this worker inherits automatically at bind. This is the CLIENT operation that ends a WORKER SESSION. The reaper can also end a session whose non-null hard expiry passes, but amalit_start_session does not set one: its worker sessions remain OPEN until this tool is called. Ending your CHAT SESSION does not end a worker session (#1034). It ends the SESSION, not any HOLD: if a person bound the worker, the name stays theirs until released (#1050) and only they can bind it again. An App-key BIND takes no hold — a fact about the bind, not a promise about the worker afterwards, since an eligible user may have forced a binding meanwhile and taken the name. Archiving the Desktop window, closing the Claude Code session, or losing the conversation any other way leaves this binding open server-side until you call this tool. While open and recently active inside its idle window, it reads LIVE and adds the WORKER_TAKEN bind block. After the idle window, that session block falls away; any human HOLD remains independent until explicit release. Call this tool deliberately when you stop working, not when the window closes — by then it is too late to write a handoff, because the context that would compose one has gone. Pass `handoff` whenever you are stopping deliberately: what landed, what is open, what is blocked, what the next driver should not repeat. Route rather than restate — point at the live artifacts instead of summarizing them, since a restatement drifts while a pointer does not. The server owns where it goes; you supply the prose. A failed handoff write REFUSES the end and leaves the session open, so retrying is safe; ending with no handoff is a deliberate choice, and the next driver is told the stint ended without one.',
     SHAPE_HADRON_END_SESSION,
     async ({ id, summary, handoff, resumeClaim, inputTokens, outputTokens, turnCount, errorCount }) => {
-      // Spec 026 / D-2026-05-21-003 strict tool: paired with hadron_start_session.
+      // Spec 026 / D-2026-05-21-003 strict tool: paired with amalit_start_session.
       //
       // #1009: `id` IS the session, so scope is recoverable here with no new
       // argument at all. This is the tool the gap stranded most sharply — after
@@ -8057,7 +8057,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           await writeSessionHandoff(mcpCtx, session.id, session.workerId, handoffBody);
         } catch (e) {
           // The session-still-open guidance stays; the Cause is shown only for a typed refusal, never a fault's detail (#1789).
-          const failure = toolErrorResult(e, () => e instanceof Error ? e.message : 'unknown', 'hadron_end_session:handoff');
+          const failure = toolErrorResult(e, () => e instanceof Error ? e.message : 'unknown', 'amalit_end_session:handoff');
           return {
             ...failure,
             content: [{ type: 'text' as const, text:
@@ -8100,7 +8100,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           ? `Session ${id} had ALREADY ended${closed.endedAt ? ` at ${closed.endedAt.toISOString()}` : ''}` +
             ` (end reason: ${closed.endReason}).` +
             ' Metrics were updated; the original end time stands. You were not bound when you' +
-            ' made this call — hadron_whoami lists what you are actually driving.'
+            ' made this call — amalit_whoami lists what you are actually driving.'
           : // #1034: name the KIND of session that just ended. This receipt is
             // the last thing a driver reads before closing the window, and the
             // failure it is placed against is the reverse order — closing the
@@ -8142,11 +8142,11 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
     },
   );
 
-  // ── hadron_whoami ─────────────────────────────────────────────────────────────
+  // ── amalit_whoami ─────────────────────────────────────────────────────────────
 
   server.tool(
-    'hadron_whoami',
-    'Answer "what am I driving right now?" — your own OPEN sessions. Optional app and workerRef filters narrow the complete authorized set before paging; omit both for the existing view. Every successful answer opens with an `active memory:` line naming the memory selected on this connection, or `none` when none is set or it is no longer readable (#2515); a `signed in as:` line follows it naming you: your @handle and the orgs you belong to, or, for an App-key caller, its own App (#4290); the active-memory line describes the connection, not any session row, and is not a guarantee of where a write lands. Each session shows its App, when it started, and the worker it is bound to IF it is bound (#1016). Not every row is a worker session: a plain session says "working as: nobody". MCP does not start worker sessions (#3082); a bound row was started by the CLI, and its id passed as `session` on a core write (or sent in the X-Amalit-Session header) attributes that write to the worker. For a BOUND row, its session id is the only handle that makes the work attributable, and nothing on the wire carries it, so a host that loses it to a context compaction loses attribution with it: come here for the id. Do NOT read a successful call as evidence your binding is alive: hadron_end_session is idempotent, so neither a live nor a dead binding makes this call fail. Call this whenever you are unsure which session you are driving, or after any context loss. With includeEnded this list also returns bound rows marked [ENDED]. Read-only, and scoped to sessions you started.',
+    'amalit_whoami',
+    'Answer "what am I driving right now?" — your own OPEN sessions. Optional app and workerRef filters narrow the complete authorized set before paging; omit both for the existing view. Every successful answer opens with an `active memory:` line naming the memory selected on this connection, or `none` when none is set or it is no longer readable (#2515); a `signed in as:` line follows it naming you: your @handle and the orgs you belong to, or, for an App-key caller, its own App (#4290); the active-memory line describes the connection, not any session row, and is not a guarantee of where a write lands. Each session shows its App, when it started, and the worker it is bound to IF it is bound (#1016). Not every row is a worker session: a plain session says "working as: nobody". MCP does not start worker sessions (#3082); a bound row was started by the CLI, and its id passed as `session` on a core write (or sent in the X-Amalit-Session header) attributes that write to the worker. For a BOUND row, its session id is the only handle that makes the work attributable, and nothing on the wire carries it, so a host that loses it to a context compaction loses attribution with it: come here for the id. Do NOT read a successful call as evidence your binding is alive: amalit_end_session is idempotent, so neither a live nor a dead binding makes this call fail. Call this whenever you are unsure which session you are driving, or after any context loss. With includeEnded this list also returns bound rows marked [ENDED]. Read-only, and scoped to sessions you started.',
     SHAPE_HADRON_WHOAMI,
     async ({ limit, includeEnded, app, workerRef }) => {
       // Scoped by IDENTITY, deliberately narrower than the GraphQL `sessions`
@@ -8156,14 +8156,14 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       // of colleagues' activity. Two principal shapes have an honest answer:
       //
       //   - a USER caller owns the sessions attributed to them (`userId`), which
-      //     is the same self branch sessionScopeFilter and hadron_end_session's
+      //     is the same self branch sessionScopeFilter and amalit_end_session's
       //     write gate use; and
       //   - a PURE App-key caller (no userId) owns its App's sessions — again
-      //     exactly what hadron_end_session already lets it end.
+      //     exactly what amalit_end_session already lets it end.
       //
       // A hybrid user+App-selection principal is judged on the USER, never the
       // selection: an active-App choice must not turn co-members' sessions into
-      // "mine" (the #932 Codex P1 rule that hadron_end_session encodes).
+      // "mine" (the #932 Codex P1 rule that amalit_end_session encodes).
       //
       // Impersonation is a read-only support view of someone else's work, so
       // "what am I driving" has no meaning there — and answering with the
@@ -8203,7 +8203,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       };
       // Both reads share ONE repeatable-read snapshot (Codex P2 + Copilot on
       // the first head): as independent READ COMMITTED statements they could
-      // straddle a concurrent hadron_start_session — count sees 10, the insert
+      // straddle a concurrent amalit_start_session — count sees 10, the insert
       // lands, findMany then returns a DIFFERENT 10 that quietly drops the
       // oldest while total === length reports "not truncated". That is the
       // absence-as-reaped ambiguity this tool exists to kill, reopened in a
@@ -8234,7 +8234,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         return { ...textResult('[ambiguous_ref] More than one match among your sessions. Specify an App or use an exact App/Worker ID or URN.'), isError: true as const };
       }
       // #2515 — this connection's active-memory selection, re-authorized now
-      // through the same read gate hadron_set_active_memory uses. Read-only: a
+      // through the same read gate amalit_set_active_memory uses. Read-only: a
       // gone or unreadable selection answers `none` and is neither cleared nor
       // replaced. A genuine infrastructure error propagates as a tool failure.
       const activeMemoryLine = await (async () => {
@@ -8281,8 +8281,8 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         return textResult(
           headerLines +
           (includeEnded
-            ? 'You have no sessions. Start a plain session with hadron_start_session(description: "<task>"). A worker session starts only from the CLI (amalit team session start), never over MCP.'
-            : 'You have no open sessions. Start a plain session with hadron_start_session(description: "<task>"); pass includeEnded to see recent ended ones. A worker session starts only from the CLI (amalit team session start), never over MCP.'),
+            ? 'You have no sessions. Start a plain session with amalit_start_session(description: "<task>"). A worker session starts only from the CLI (amalit team session start), never over MCP.'
+            : 'You have no open sessions. Start a plain session with amalit_start_session(description: "<task>"); pass includeEnded to see recent ended ones. A worker session starts only from the CLI (amalit team session start), never over MCP.'),
         );
       }
 
@@ -8402,9 +8402,9 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           'Pass a row that is BOUND and still OPEN as `session` on a core write to attribute it to that worker; ' +
           'an unbound row attributes nothing and an [ENDED] one is refused when passed as the `session` argument ' +
           '(an ended id in the X-Amalit-Session header is not refused: the write succeeds and is attributed to nobody). Any session id works for ' +
-          'hadron_end_session. Re-fetch a worker\'s boot briefing with `amalit team worker get <name>`. ' +
-          'A bound row is a worker session. One created by hadron_start_session has no hard expiry and ' +
-          'stays open until hadron_end_session, no matter what happened to the chat session that started ' +
+          'amalit_end_session. Re-fetch a worker\'s boot briefing with `amalit team worker get <name>`. ' +
+          'A bound row is a worker session. One created by amalit_start_session has no hard expiry and ' +
+          'stays open until amalit_end_session, no matter what happened to the chat session that started ' +
           'it. A session created elsewhere with a non-null hard expiry can also be ended by the reaper ' +
           'when that deadline passes. While open and recently active ' +
           'inside its idle window, it reads LIVE and adds the WORKER_TAKEN bind block. After the idle ' +
@@ -8413,10 +8413,10 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
     },
   );
 
-  // ── hadron_cast_worker ────────────────────────────────────────────────────────
+  // ── amalit_cast_worker ────────────────────────────────────────────────────────
 
   off(
-    'hadron_cast_worker',
+    'amalit_cast_worker',
     'Cast a Worker (#974, spec cor:agt:020 / cor:dmo:050:11): create a named AI team member — the casting of an agent already installed in the team App under a name ("Iris"). The agent carries the persona dressing (personaRole, and the compiled boot prompt every casting of it is served); the Worker is the local named identity that does attributable work. Pass agent to cast a specific installed agent, or role to pick the single installed agent with that personaRole. The name is REQUIRED (#1050): a name stays bound to its worker within the App, so it is chosen, never derived — a nameless cast refuses WORKER_NAME_REQUIRED rather than inventing a permanent identifier nobody picked. Names are unique per App, case-insensitively, FOREVER (two Apps may each have an Iris; a name already taken here — including a retired worker\'s — refuses with WORKER_NAME_TAKEN). NFKC-normalized Unicode 16 UTS #39 skeletons (original-case and caseless) must also be distinct here, retired workers included: WORKER_NAME_CONFUSABLE names the colliding worker; display spelling is preserved. Returns the worker\'s id, name, URN (hrn:worker:<root>:<app-slug>:<slug>, #991) and resolved prompt — print the prompt as the worker\'s boot briefing, and pass the URN (or the id) as workerRef when starting sessions. Casting is a one-time mint, so record the URN: it is the ref that gets you back to this worker later. MCP accepts no instruction argument: a worker session is headless here and needs a live signed workers.staff Grant held by the worker or its role Agent, with no wider right than its holder (#3308).',
     SHAPE_HADRON_CAST_WORKER,
     async ({ role, name, agent, app, reportsTo, noTeam, session }) => {
@@ -8431,7 +8431,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       //
       // App default (Codex review): requireAppScope() must run BEFORE reading
       // auth.appId — for OAuth callers it is what copies the session's
-      // hadron_set_active_app selection into auth.appId.
+      // amalit_set_active_app selection into auth.appId.
       let appRef = app;
       if (!appRef) {
         // #1009: same session-as-App-hint recovery as the team tools.
@@ -8440,7 +8440,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         if (appScopeError) return appScopeError;
         appRef = auth.appId;
         if (!appRef) {
-          return textResult('No App context — pass the app parameter or select one with hadron_set_active_app.');
+          return textResult('No App context — pass the app parameter or select one with amalit_set_active_app.');
         }
       }
       try {
@@ -8483,7 +8483,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         );
       } catch (e) {
         if (e instanceof ScopeGraphQLError) return refusalResult(`Error: [${String(e.extensions?.code ?? 'ERROR')}] ${e.message}`);
-        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'worker casting failed'}`, 'hadron_cast_worker');
+        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'worker casting failed'}`, 'amalit_cast_worker');
       }
     },
   );
@@ -8522,7 +8522,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       );
     } catch (e) {
       if (e instanceof ScopeGraphQLError) return refusalResult(`[${String(e.extensions?.code ?? 'ERROR').toLowerCase()}] ${e.message}`);
-      return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'channel post failed'}`, 'hadron_channel_post');
+      return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'channel post failed'}`, 'amalit_channel_post');
     }
   };
 
@@ -8577,7 +8577,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           // The transcript is already authorized and loaded. Cursor ownership
           // is best-effort bookkeeping: never discard a successful read and
           // invite the caller to retry it because the follow-up write failed.
-          console.warn('[hadron_channel_read] pilot read-state advance failed:', error);
+          console.warn('[amalit_channel_read] pilot read-state advance failed:', error);
         }
       }
       // #2181: the envelope line a caller pins its next read or mark to (additive final line).
@@ -8592,7 +8592,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       return textResult(`${page.total} message(s) total, showing ${page.items.length}:\n\n${lines.join('\n\n')}${envelope}`);
     } catch (e) {
       if (e instanceof ScopeGraphQLError) return refusalResult(`[${String(e.extensions?.code ?? 'ERROR').toLowerCase()}] ${e.message}`);
-      return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'channel read failed'}`, 'hadron_channel_read');
+      return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'channel read failed'}`, 'amalit_channel_read');
     }
   };
 
@@ -8913,8 +8913,8 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
   };
 
   off(
-    'hadron_channel_post',
-    'Post a message into a Channel by id or ADDRESS — the chat-root URN hadron_list_channels prints (spec 049 — Channels are the durable, server-ordered streams hadron_list_channels shows; every App\'s default `team` Channel is what hadron_team_chat_post writes). Same contract as hadron_team_chat_post: mentions extracted server-side, replyToSeq wires a reply, session posts AS that session\'s Worker. AUTHORSHIP IS EXPLICIT (#1697, parity with the CLI\'s `channel post --session | --as-me`): with no session, a connection bound to one worker session (hadron_start_session) posts as that Worker; otherwise pass asMe: true to post as yourself, or the post is refused [authorship_required] — never silently recorded under your name. Item J: a Worker of ANOTHER App authors here only when you (its driver) may write the Channel\'s host memory — the post is then marked cross-App. A Channel you may not read is [channel_not_found].',
+    'amalit_channel_post',
+    'Post a message into a Channel by id or ADDRESS — the chat-root URN amalit_list_channels prints (spec 049 — Channels are the durable, server-ordered streams amalit_list_channels shows; every App\'s default `team` Channel is what amalit_team_chat_post writes). Same contract as amalit_team_chat_post: mentions extracted server-side, replyToSeq wires a reply, session posts AS that session\'s Worker. AUTHORSHIP IS EXPLICIT (#1697, parity with the CLI\'s `channel post --session | --as-me`): with no session, a connection bound to one worker session (amalit_start_session) posts as that Worker; otherwise pass asMe: true to post as yourself, or the post is refused [authorship_required] — never silently recorded under your name. Item J: a Worker of ANOTHER App authors here only when you (its driver) may write the Channel\'s host memory — the post is then marked cross-App. A Channel you may not read is [channel_not_found].',
     SHAPE_HADRON_CHANNEL_POST,
     async ({ channel, body, replyToSeq, session, asMe }) => {
       await heartbeatSession(session);
@@ -8924,7 +8924,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       if (session && asMe) {
         return {
           isError: true as const,
-          content: [{ type: 'text' as const, text: '[bad_user_input] hadron_channel_post: pass session OR asMe, not both — one says a Worker authors, the other that you do. Nothing was posted.' }],
+          content: [{ type: 'text' as const, text: '[bad_user_input] amalit_channel_post: pass session OR asMe, not both — one says a Worker authors, the other that you do. Nothing was posted.' }],
         };
       }
       let author = session ?? null;
@@ -8936,9 +8936,9 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
             content: [{
               type: 'text' as const,
               text:
-                '[authorship_required] hadron_channel_post: no worker session is named or bound on this connection, ' +
+                '[authorship_required] amalit_channel_post: no worker session is named or bound on this connection, ' +
                 'so this post would be recorded under YOUR name. Nothing was posted. Pass session: "<your worker ' +
-                'session id>" (hadron_whoami lists yours) to post as that Worker, or asMe: true to post as yourself (#1697).',
+                'session id>" (amalit_whoami lists yours) to post as that Worker, or asMe: true to post as yourself (#1697).',
             }],
           };
         }
@@ -8948,8 +8948,8 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
   );
 
   off(
-    'hadron_channel_read',
-    'Read a Channel by id or ADDRESS (the chat-root URN hadron_list_channels prints; spec 049). With no cursor or offset, returns the newest page, ascending by seq; sinceSeq reads forward and beforeSeq pages backward. A Channel you may not read is [channel_not_found].',
+    'amalit_channel_read',
+    'Read a Channel by id or ADDRESS (the chat-root URN amalit_list_channels prints; spec 049). With no cursor or offset, returns the newest page, ascending by seq; sinceSeq reads forward and beforeSeq pages backward. A Channel you may not read is [channel_not_found].',
     SHAPE_HADRON_CHANNEL_READ,
     async ({ channel, replyToSeq, sinceSeq, beforeSeq, mentions, teamHeadRef, untagged, limit, offset, session: rawSession, expectedIncarnation }) => {
       // A blank session is no session, for every consumer below (#1362 review).
@@ -8959,19 +8959,19 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
     },
   );
 
-  // ── hadron_team_chat_post / hadron_team_chat_read ─────────────────────────────
+  // ── amalit_team_chat_post / amalit_team_chat_read ─────────────────────────────
 
   off(
-    'hadron_team_chat_post',
-    'Post a message into the team App\'s chat (#939). The team chat is one well-known chat per team App (loc chats:team in the Team Agent\'s shared app memory), bootstrapped on first post. Mention teammates as @worker-name or @handle — mentions are extracted server-side into the message envelope. Pass session to post AS the Worker bound to that session (the driving session is recorded; the worker must not be retired). AUTHORSHIP IS EXPLICIT (#1967, the same contract as hadron_channel_post and the CLI\'s `team chat post --session | --as-me`): with no session, a connection bound to one worker session (hadron_start_session) posts as that Worker; otherwise pass asMe: true to post as yourself, or the post is refused [authorship_required] — never silently recorded under your name. A Worker of ANOTHER App authors here only when you (its driver) may write the chat\'s host memory — the post is then marked cross-App (spec 049 item J). Pass replyToSeq to reply to an earlier message. Returns the posted message\'s seq.',
+    'amalit_team_chat_post',
+    'Post a message into the team App\'s chat (#939). The team chat is one well-known chat per team App (loc chats:team in the Team Agent\'s shared app memory), bootstrapped on first post. Mention teammates as @worker-name or @handle — mentions are extracted server-side into the message envelope. Pass session to post AS the Worker bound to that session (the driving session is recorded; the worker must not be retired). AUTHORSHIP IS EXPLICIT (#1967, the same contract as amalit_channel_post and the CLI\'s `team chat post --session | --as-me`): with no session, a connection bound to one worker session (amalit_start_session) posts as that Worker; otherwise pass asMe: true to post as yourself, or the post is refused [authorship_required] — never silently recorded under your name. A Worker of ANOTHER App authors here only when you (its driver) may write the chat\'s host memory — the post is then marked cross-App (spec 049 item J). Pass replyToSeq to reply to an earlier message. Returns the posted message\'s seq.',
     SHAPE_HADRON_TEAM_CHAT_POST,
     async ({ body, replyToSeq, session, asMe, app, channel }) => {
       // #1967 (cor:agt:020:03 rev 55; Holger #12681): never default to the human, on either path. The contract and
-      // the refusal text are hadron_channel_post's (#1697), so the two tools teach one rule.
+      // the refusal text are amalit_channel_post's (#1697), so the two tools teach one rule.
       if (session && asMe) {
         return {
           isError: true as const,
-          content: [{ type: 'text' as const, text: '[bad_user_input] hadron_team_chat_post: pass session OR asMe, not both — one says a Worker authors, the other that you do. Nothing was posted.' }],
+          content: [{ type: 'text' as const, text: '[bad_user_input] amalit_team_chat_post: pass session OR asMe, not both — one says a Worker authors, the other that you do. Nothing was posted.' }],
         };
       }
       let author = session ?? null;
@@ -8983,9 +8983,9 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
             content: [{
               type: 'text' as const,
               text:
-                '[authorship_required] hadron_team_chat_post: no worker session is named or bound on this connection, ' +
+                '[authorship_required] amalit_team_chat_post: no worker session is named or bound on this connection, ' +
                 'so this post would be recorded under YOUR name. Nothing was posted. Pass session: "<your worker ' +
-                'session id>" (hadron_whoami lists yours) to post as that Worker, or asMe: true to post as yourself (#1967).',
+                'session id>" (amalit_whoami lists yours) to post as that Worker, or asMe: true to post as yourself (#1967).',
             }],
           };
         }
@@ -9003,8 +9003,8 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       await heartbeatSession(author ?? undefined);
       // Delegate to the GraphQL resolver (findings:node-write-surface-
       // invariants — MCP tools delegate, never re-implement). App default
-      // mirrors hadron_cast_worker: requireAppScope() runs BEFORE reading
-      // auth.appId so the omit-app flow honors hadron_set_active_app.
+      // mirrors amalit_cast_worker: requireAppScope() runs BEFORE reading
+      // auth.appId so the omit-app flow honors amalit_set_active_app.
       let appRef = app;
       if (!appRef) {
         // #1005: the session names its App — recover scope from it before
@@ -9014,7 +9014,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         if (appScopeError) return appScopeError;
         appRef = auth.appId;
         if (!appRef) {
-          return textResult('No App context — pass the app parameter or select one with hadron_set_active_app.');
+          return textResult('No App context — pass the app parameter or select one with amalit_set_active_app.');
         }
       }
       try {
@@ -9060,13 +9060,13 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           `Posted team-chat message #${msg.seq}${where} as ${msg.authorName ?? 'unknown'}${extras.length ? ` (${extras.join('; ')})` : ''}.`,
         );
       } catch (e) {
-        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'team-chat post failed'}`, 'hadron_team_chat_post');
+        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'team-chat post failed'}`, 'amalit_team_chat_post');
       }
     },
   );
 
   off(
-    'hadron_team_chat_read',
+    'amalit_team_chat_read',
     'Read the team App\'s chat (#939), newest page by default, ascending within the page. sinceSeq (including 0) reads forward; beforeSeq pages backward; explicit offset retains oldest-first paging. For unattended routing (#1265), pass monitor:true: the tool derives each of your LIVE Worker sessions\' cursor from ChannelReadState and its WATCH/BOTH + mentionOnly policy from the register, returns each message once with the Workers it concerns, and never routes a message back to its Worker author. It NEVER advances state merely by reading. After routing/action succeeds, call again with monitor:true and the returned acknowledge checkpoint. This makes a restart duplicate work rather than skip it. monitorFor narrows to one of your live Workers; monitoring never wakes sessions or observes another operator\'s sessions.',
     SHAPE_HADRON_TEAM_CHAT_READ,
     async ({ replyToSeq, sinceSeq, beforeSeq, mentions, teamHeadRef, untagged, limit, offset, session: rawSession, app, channel, expectedIncarnation, monitor, monitorFor, acknowledge }) => {
@@ -9101,7 +9101,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         if (appScopeError) return appScopeError;
         appRef = auth.appId;
         if (!appRef) {
-          return textResult('No App context — pass the app parameter or select one with hadron_set_active_app.');
+          return textResult('No App context — pass the app parameter or select one with amalit_set_active_app.');
         }
       }
       if (monitor) {
@@ -9160,7 +9160,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
               page,
             });
           } catch (error) {
-            console.warn('[hadron_team_chat_read] pilot read-state advance failed:', error);
+            console.warn('[amalit_team_chat_read] pilot read-state advance failed:', error);
           }
         }
         const envelope = page.channelId != null && page.channelIncarnation != null ? `\n\nchannel ${page.channelId} incarnation ${page.channelIncarnation}` : '';
@@ -9179,17 +9179,17 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           () => e instanceof ScopeGraphQLError
             ? `[${String(e.extensions?.code ?? 'ERROR').toLowerCase()}] ${e.message}`
             : `Error: ${e instanceof Error ? e.message : 'team-chat read failed'}`,
-          'hadron_team_chat_read',
+          'amalit_team_chat_read',
         );
       }
     },
   );
 
-  // ── #2299 hadron_team_chat_search ────────────────────────────────────────────
+  // ── #2299 amalit_team_chat_search ────────────────────────────────────────────
 
   off(
-    'hadron_team_chat_search',
-    'Search ONE chat\'s history (#2299, cor:agt:020:04): the team App\'s chat, or the Channel named by channel. A literal, case-insensitive substring of the message text (% _ and the backslash are ordinary characters); query is 2 to 200 characters, counted as typed. Newest first; limit defaults to 20 and is clamped to 50. Each call scans at most 1,000 messages: the result says whether the search reached the start of the history (complete) or stopped, and gives the cursor to continue with. An empty page that is not complete may continue; "no matches" is only ever a complete search. Returns message references only (seq and URN, no text): read the message with hadron_team_chat_read / hadron_channel_read to see it. It matches what a read shows, goes through the same access as a read, and NEVER moves your read position or counts as attention. A chat in an encrypted memory is refused [team_chat_search_encrypted].',
+    'amalit_team_chat_search',
+    'Search ONE chat\'s history (#2299, cor:agt:020:04): the team App\'s chat, or the Channel named by channel. A literal, case-insensitive substring of the message text (% _ and the backslash are ordinary characters); query is 2 to 200 characters, counted as typed. Newest first; limit defaults to 20 and is clamped to 50. Each call scans at most 1,000 messages: the result says whether the search reached the start of the history (complete) or stopped, and gives the cursor to continue with. An empty page that is not complete may continue; "no matches" is only ever a complete search. Returns message references only (seq and URN, no text): read the message with amalit_team_chat_read / amalit_channel_read to see it. It matches what a read shows, goes through the same access as a read, and NEVER moves your read position or counts as attention. A chat in an encrypted memory is refused [team_chat_search_encrypted].',
     SHAPE_HADRON_TEAM_CHAT_SEARCH,
     async ({ query, limit, cursor, app, channel }) => {
       try {
@@ -9202,7 +9202,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
             const appScopeError = requireAppScope();
             if (appScopeError) return appScopeError;
             appRef = auth.appId ?? undefined;
-            if (!appRef) return textResult('No App context — pass the app parameter or select one with hadron_set_active_app.');
+            if (!appRef) return textResult('No App context — pass the app parameter or select one with amalit_set_active_app.');
           }
           page = await resolvers.Query.teamChatSearch({}, { appRef, query, limit: limit ?? null, cursor: cursor ?? null }, chatCtx());
         }
@@ -9214,7 +9214,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         return textResult(`${page.items.length} match(es):\n${lines.join('\n')}${lines.length ? '\n' : ''}\n${state}${envelope}`);
       } catch (e) {
         if (e instanceof ScopeGraphQLError) return refusalResult(`[${String(e.extensions?.code ?? 'ERROR').toLowerCase()}] ${e.message}`);
-        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'team-chat search failed'}`, 'hadron_team_chat_search');
+        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'team-chat search failed'}`, 'amalit_team_chat_search');
       }
     },
   );
@@ -9229,7 +9229,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
   // session/consent guards.
   if (auth.userId && !auth.impersonation) {
     off(
-      'hadron_team_chat_mark_read',
+      'amalit_team_chat_mark_read',
       'Explicitly advance the Worker bound to your live session on one registered Channel. Use after filtered reads, which intentionally never auto-advance. Monotonic; a lower seq is a no-op and a seq beyond the Channel head is refused.',
       SHAPE_HADRON_TEAM_CHAT_MARK_READ,
       async ({ session, app, channel, seq, expectedIncarnation }) => {
@@ -9241,9 +9241,9 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           if (scopeError) return scopeError;
           appRef = auth.appId;
         }
-        if (!appRef) return textResult('No App context — pass app or select one with hadron_set_active_app.');
+        if (!appRef) return textResult('No App context — pass app or select one with amalit_set_active_app.');
         try {
-          // An omitted channel means the one hadron_team_chat_read SERVES —
+          // An omitted channel means the one amalit_team_chat_read SERVES —
           // its oldest team-space root, which need not be App.defaultChannel
           // (#1362 review, Copilot). Resolved here, with the read's own
           // locator, so the mark lands on the Channel that was read.
@@ -9260,7 +9260,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
     );
   }
 
-  // ── hadron_list_workers ───────────────────────────────────────────────────────
+  // ── amalit_list_workers ───────────────────────────────────────────────────────
 
 /**
  * Compact relative age for the roster — "3d ago" (hadron-cli#487).
@@ -9279,17 +9279,17 @@ function ageOf(at: Date, now: Date = new Date()): string {
 }
 
   off(
-    'hadron_list_workers',
-    'List the team App\'s workers — its named staff (#997). THE roster read: use it when you need to work as a teammate but do not know the names, since hadron_start_session\'s workerRef takes a name. Returns each worker\'s name, URN, role, WHO HOLDS IT, whether a session is live, and whether it is retired. #1050: a name is HELD by a person until released — a held name is not yours to take however idle it looks, and the remedy is to cast your own worker, never to end someone\'s session. An UNHELD worker is held by whoever binds it next. "session live" is a separate fact and only ever a question about your own worker. Retired workers are excluded unless includeRetired — their names stay reserved forever, so they explain a WORKER_NAME_TAKEN refusal.',
+    'amalit_list_workers',
+    'List the team App\'s workers — its named staff (#997). THE roster read: use it when you need to work as a teammate but do not know the names, since amalit_start_session\'s workerRef takes a name. Returns each worker\'s name, URN, role, WHO HOLDS IT, whether a session is live, and whether it is retired. #1050: a name is HELD by a person until released — a held name is not yours to take however idle it looks, and the remedy is to cast your own worker, never to end someone\'s session. An UNHELD worker is held by whoever binds it next. "session live" is a separate fact and only ever a question about your own worker. Retired workers are excluded unless includeRetired — their names stay reserved forever, so they explain a WORKER_NAME_TAKEN refusal.',
     SHAPE_HADRON_LIST_WORKERS,
     async ({ includeRetired, limit, offset, session, app }) => {
       // #1081 — the caller just drove this session, so it is alive. The
       // touch is explicit here rather than a side effect of whichever tool
       // happens to write the Session row (see heartbeatSession).
       await heartbeatSession(session);
-      // App default mirrors hadron_cast_worker / hadron_record_work:
+      // App default mirrors amalit_cast_worker / amalit_record_work:
       // requireAppScope() runs BEFORE reading auth.appId so the omit-app flow
-      // honors hadron_set_active_app.
+      // honors amalit_set_active_app.
       let appRef = app;
       if (!appRef) {
         // #1009: the roster read is what an agent reaches for FIRST after
@@ -9299,7 +9299,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
         if (appScopeError) return appScopeError;
         appRef = auth.appId;
         if (!appRef) {
-          return textResult('No App context — pass the app parameter or select one with hadron_set_active_app.');
+          return textResult('No App context — pass the app parameter or select one with amalit_set_active_app.');
         }
       }
       const ctx: Context = {
@@ -9329,8 +9329,8 @@ function ageOf(at: Date, now: Date = new Date()): string {
         if (page.total === 0) {
           return textResult(
             includeRetired
-              ? 'This App has no workers. Cast one with hadron_cast_worker.'
-              : 'This App has no active workers. Cast one with hadron_cast_worker, or pass includeRetired to see retired castings.',
+              ? 'This App has no workers. Cast one with amalit_cast_worker.'
+              : 'This App has no active workers. Cast one with amalit_cast_worker, or pass includeRetired to see retired castings.',
           );
         }
         if (page.items.length === 0) {
@@ -9341,7 +9341,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
         }
         // "Taken right now" + "last driven", in ONE load for the whole page
         // rather than per worker: cor:agt:020:03 derives liveness from active
-        // sessions, and this is the same signal hadron_start_session refuses
+        // sessions, and this is the same signal amalit_start_session refuses
         // WORKER_TAKEN on. It names only THAT a worker is taken, never who is
         // driving it — the driver's identity stays behind the takeover refusal,
         // which is a deliberate act rather than a listing.
@@ -9480,19 +9480,19 @@ function ageOf(at: Date, now: Date = new Date()): string {
         );
         return textResult(
           `${page.items.length} of ${page.total} worker(s):\n${lines.join('\n')}\n\n` +
-            'Work as one with hadron_start_session(description: "<task>", workerRef: "<name>") — it returns that worker\'s boot briefing.',
+            'Work as one with amalit_start_session(description: "<task>", workerRef: "<name>") — it returns that worker\'s boot briefing.',
         );
       } catch (e) {
-        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'listing workers failed'}`, 'hadron_list_workers');
+        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'listing workers failed'}`, 'amalit_list_workers');
       }
     },
   );
 
-  // ── hadron_get_worker ─────────────────────────────────────────────────────────
+  // ── amalit_get_worker ─────────────────────────────────────────────────────────
 
   off(
-    'hadron_get_worker',
-    'Read ONE worker, including its resolved BOOT BRIEFING (#1015). THE recovery read: hadron_start_session returns the briefing once, at bind time, and the briefing must never be cached — so an agent whose context was compacted has no copy and no legitimate way back to it. This is that way. It reserves nothing and mints nothing, so recovering costs neither a second session nor a force-takeover of yourself (both of which corrupt the provenance record the Worker model exists to produce). workerRef takes the same three forms as hadron_start_session — the worker\'s NAME ("Iris"), its URN (hrn:worker:<root>:<app-slug>:<slug>), or its id; an id or URN names its own App, a bare NAME needs one selected (or passed as app/session). Re-read this whenever you are unsure you are still working as the worker you bound.',
+    'amalit_get_worker',
+    'Read ONE worker, including its resolved BOOT BRIEFING (#1015). THE recovery read: amalit_start_session returns the briefing once, at bind time, and the briefing must never be cached — so an agent whose context was compacted has no copy and no legitimate way back to it. This is that way. It reserves nothing and mints nothing, so recovering costs neither a second session nor a force-takeover of yourself (both of which corrupt the provenance record the Worker model exists to produce). workerRef takes the same three forms as amalit_start_session — the worker\'s NAME ("Iris"), its URN (hrn:worker:<root>:<app-slug>:<slug>), or its id; an id or URN names its own App, a bare NAME needs one selected (or passed as app/session). Re-read this whenever you are unsure you are still working as the worker you bound.',
     SHAPE_HADRON_GET_WORKER,
     async ({ workerRef, app, session }) => {
       // #1081 — the caller just drove this session, so it is alive. The
@@ -9507,8 +9507,8 @@ function ageOf(at: Date, now: Date = new Date()): string {
       // The NAME form is the only one that needs App context — a name is unique
       // only WITHIN an App (#990), while an id or URN names exactly one worker
       // and therefore exactly one App. Same shape test, and the same reasoning,
-      // as hadron_start_session's #1005 branch: demanding a prior
-      // hadron_set_active_app for a self-describing ref asks the caller to
+      // as amalit_start_session's #1005 branch: demanding a prior
+      // amalit_set_active_app for a self-describing ref asks the caller to
       // state what the argument already settles.
       const refNamesItsApp = isId(trimmed) || hasSchemePrefix(trimmed);
 
@@ -9523,7 +9523,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
         appRef = auth.appId;
         if (!appRef) {
           return textResult(
-            `"${trimmed}" is a worker name, which is only unique within an App — pass app, pass your session, or select one with hadron_set_active_app. A worker id or URN needs none of that.`,
+            `"${trimmed}" is a worker name, which is only unique within an App — pass app, pass your session, or select one with amalit_set_active_app. A worker id or URN needs none of that.`,
           );
         }
       }
@@ -9551,7 +9551,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
         if (!worker) return refusalResult('Worker not found');
 
         // Resolved through the SAME field resolvers GraphQL serves, so this
-        // surface and the briefing hadron_start_session prints cannot drift —
+        // surface and the briefing amalit_start_session prints cannot drift —
         // and `prompt` self-guards behind the worker read gate, so routing
         // through it cannot widen access. Rendering live is the whole point:
         // a copied briefing goes stale silently the moment a role agent's
@@ -9589,8 +9589,8 @@ function ageOf(at: Date, now: Date = new Date()): string {
         const reportingHeadId = await resolvers.Worker.reportsToWorkerId(worker, {}, ctx);
 
         // Liveness is derived from real rows, never a lease (cor:agt:020:03) —
-        // the same predicate hadron_start_session refuses WORKER_TAKEN on, and
-        // hadron_list_workers reports. It answers "is someone driving this?",
+        // the same predicate amalit_start_session refuses WORKER_TAKEN on, and
+        // amalit_list_workers reports. It answers "is someone driving this?",
         // which is what an agent unsure of its own state needs to see.
         //
         // #1114/#1120 review (Codex P2): that parity claim was TRUE of the
@@ -9690,7 +9690,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
             (checkStatus ? `${renderCheckStatusLong(checkStatus)}\n` : '') +
             // Only the caller's OWN driving session is named. Whose session it
             // is otherwise stays behind the takeover refusal, which is a
-            // deliberate act rather than a listing (hadron_list_workers' rule).
+            // deliberate act rather than a listing (amalit_list_workers' rule).
             (bootPromptRef
               ? `Boot prompt pointer: ${bootPromptRef}${bootPromptTargetDeleted ? ' (TARGET DELETED: nothing can be served from it; clear or repoint it)' : ''}\n`
               : '') +
@@ -9698,7 +9698,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
               ? `Your active session: ${mine.id} (worker session id; pass as \`session\` to team tools; since ${mine.startedAt.toISOString()})\n`
               : '') +
             // Shown separately from the briefing, and labelled as the editable
-            // part, so hadron_update_worker's replace semantics have something
+            // part, so amalit_update_worker's replace semantics have something
             // correct to be given back.
             (signature != null ? `\nSignature template:\n${signature}\n` : '') +
             (trailer != null ? `\nTrailer template:\n${trailer}\n` : '') +
@@ -9718,14 +9718,14 @@ function ageOf(at: Date, now: Date = new Date()): string {
             renderWorkerContinuity(continuity as RenderableContinuity | null),
         );
       } catch (e) {
-        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'reading the worker failed'}`, 'hadron_get_worker');
+        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'reading the worker failed'}`, 'amalit_get_worker');
       }
     },
   );
 
   // #1162: one eligibility implementation across transports.
   off(
-    'hadron_delete_worker',
+    'amalit_delete_worker',
     'Remove a never-used miscast only. Empty ended and released stints alone do not count as work. Any persisted reference blocks deletion; retire workers with history. You must first verify no signed commit, trailer, PR, comment, review or published artifact attributes work to this identity and explicitly confirm. Database checks cannot establish external absence; known or uncertain history means retire. This does not scan external hosts. MCP accepts no instruction argument: a worker session is headless here and needs a live signed workers.staff Grant held by the worker or its role Agent, with no wider right than its holder (#3308).',
     SHAPE_HADRON_DELETE_WORKER,
     async ({ workerRef, confirmNoExternalAttribution }) => {
@@ -9745,11 +9745,11 @@ function ageOf(at: Date, now: Date = new Date()): string {
     },
   );
 
-  // ── hadron_update_worker ──────────────────────────────────────────────────────
+  // ── amalit_update_worker ──────────────────────────────────────────────────────
 
   off(
-    'hadron_update_worker',
-    "Amend a worker's signature and trailer templates (#1010). A worker's boot prompt is not edited here: it is the worker's own compiled boot source, changed by compile and approve (#2712). signature and trailer edit the per-worker signing templates (App managers only. This tool takes no instruction claim, so worker-session edits remain headless and refused; instructed signature edits use GraphQL updateWorker). Omit to preserve; null is refused; blank stores empty text. The name is not changed here (GraphQL renameWorker); to change the worker's agent (and with it its role) use hadron_change_worker_agent. Refuses for a retired worker.",
+    'amalit_update_worker',
+    "Amend a worker's signature and trailer templates (#1010). A worker's boot prompt is not edited here: it is the worker's own compiled boot source, changed by compile and approve (#2712). signature and trailer edit the per-worker signing templates (App managers only. This tool takes no instruction claim, so worker-session edits remain headless and refused; instructed signature edits use GraphQL updateWorker). Omit to preserve; null is refused; blank stores empty text. The name is not changed here (GraphQL renameWorker); to change the worker's agent (and with it its role) use amalit_change_worker_agent. Refuses for a retired worker.",
     SHAPE_HADRON_UPDATE_WORKER,
     async ({ workerRef, signature, trailer, app, session }) => {
       // This tool owns `session`, so the common actor gate leaves invalid names to us.
@@ -9761,7 +9761,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
       // touch is explicit here rather than a side effect of whichever tool
       // happens to write the Session row (see heartbeatSession).
       await heartbeatSession(session);
-      // Name-vs-self-describing ref handling, identical to hadron_get_worker.
+      // Name-vs-self-describing ref handling, identical to amalit_get_worker.
       // The MUTATION takes a worker id, so a name is resolved to one FIRST
       // through the read surface — which applies the staff READ gate; the
       // staffing gate that authorizes the edit itself then runs in the
@@ -9778,7 +9778,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
         appRef = auth.appId;
         if (!appRef) {
           return textResult(
-            `"${trimmed}" is a worker name, which is only unique within an App — pass app, pass your session, or select one with hadron_set_active_app.`,
+            `"${trimmed}" is a worker name, which is only unique within an App — pass app, pass your session, or select one with amalit_set_active_app.`,
           );
         }
       }
@@ -9822,16 +9822,16 @@ function ageOf(at: Date, now: Date = new Date()): string {
               : ''),
         );
       } catch (e) {
-        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'updating the worker failed'}`, 'hadron_update_worker');
+        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'updating the worker failed'}`, 'amalit_update_worker');
       }
     },
   );
 
 
-  // ── hadron_change_worker_agent ────────────────────────────────────────────────
+  // ── amalit_change_worker_agent ────────────────────────────────────────────────
 
   off(
-    'hadron_change_worker_agent',
+    'amalit_change_worker_agent',
     "Change the agent a worker casts (#2458, cor:dmo:050:11). The worker's role follows the new agent; it is never typed in. Name, slug, URN, signature, trailer, reporting line and all past records stay, and past sessions keep the agent and role they ran under. App managers only, acting as themselves. This tool takes no instruction claim, so a worker session stays headless and refused; instructed changes use GraphQL changeWorkerAgent. The new agent must be installed in the App, and the App must hold the grants for it and for every Agent its boot prompt includes from. A complete change: the worker's own boot-prompt pointer is cleared, the old agent's generated tickers end and the new agent's are made, and one worker.casting event is written. It takes effect at the worker's next bind: an open session finishes under the agent and role it was bound with. A refused change changes nothing.",
     SHAPE_HADRON_CHANGE_WORKER_AGENT,
     async ({ workerRef, agent, app, session }) => {
@@ -9839,7 +9839,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
         return { ...textResult('[session_not_bound] The named session cannot bind. Nothing was written.'), isError: true };
       }
       await heartbeatSession(session);
-      // Name-vs-self-describing ref handling, identical to hadron_update_worker: a NAME resolves through the read
+      // Name-vs-self-describing ref handling, identical to amalit_update_worker: a NAME resolves through the read
       // surface first; the resolver then decides the manager gate on the resolved row.
       const trimmed = typeof workerRef === 'string' ? workerRef.trim() : '';
       if (trimmed === '') return textResult('Pass workerRef — a worker name, URN, or id.');
@@ -9852,7 +9852,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
         appRef = auth.appId;
         if (!appRef) {
           return textResult(
-            `"${trimmed}" is a worker name, which is only unique within an App — pass app, pass your session, or select one with hadron_set_active_app.`,
+            `"${trimmed}" is a worker name, which is only unique within an App — pass app, pass your session, or select one with amalit_set_active_app.`,
           );
         }
       }
@@ -9876,16 +9876,16 @@ function ageOf(at: Date, now: Date = new Date()): string {
         );
       } catch (e) {
         // #1789: a typed refusal keeps its [code] text; anything else is a fault and gets the generic envelope.
-        return toolErrorResult(e, () => `[${String((e as GraphQLError).extensions?.code ?? 'ERROR')}] ${(e as Error).message}`, 'hadron_change_worker_agent');
+        return toolErrorResult(e, () => `[${String((e as GraphQLError).extensions?.code ?? 'ERROR')}] ${(e as Error).message}`, 'amalit_change_worker_agent');
       }
     },
   );
 
 
-  // ── hadron_set_worker_reports_to ───────────────────────────────────────────
+  // ── amalit_set_worker_reports_to ───────────────────────────────────────────
 
   off(
-    'hadron_set_worker_reports_to',
+    'amalit_set_worker_reports_to',
     "#1726 — set, hand over or clear who a worker reports to: one other, non-retired worker of the same App (never itself, never a cycle). It belongs to the casting, not to a session, so it outlasts session rotation and a dormant team; every change is a `worker.reports-to` team event. Who may change it: whoever manages the App; the worker it reports to now (handing it over or clearing it is its agreement); for a worker that reports to nobody, also a worker claiming it for itself when one person holds both, or its own holder (interim rule, pending a ruling). A worker acts through its bound session, so pass `session`. Informational: nothing is refused on the strength of it except the task authority cor:agt:050:09 gives a worker over the tasks of workers that report to it.",
     SHAPE_HADRON_SET_WORKER_REPORTS_TO,
     async ({ workerRef, reportsTo, app }) => {
@@ -9921,15 +9921,15 @@ function ageOf(at: Date, now: Date = new Date()): string {
         const to = worker.reportsToWorkerId ? await db.worker.findUnique({ where: { id: worker.reportsToWorkerId }, select: { name: true } }) : null;
         return textResult(to ? `**${worker.name}** now reports to **${to.name}**.` : `**${worker.name}** now has explicit no team.`);
       } catch (e) {
-        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'changing who the worker reports to failed'}`, 'hadron_set_worker_reports_to');
+        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'changing who the worker reports to failed'}`, 'amalit_set_worker_reports_to');
       }
     },
   );
-  // ── hadron_record_work / hadron_team_work_items ───────────────────────────────
+  // ── amalit_record_work / amalit_team_work_items ───────────────────────────────
 
   off(
-    'hadron_record_work',
-    'Record an externally visible work milestone (a PR opened, a branch pushed, an issue closed) into the team App\'s worklog (#947) — the append-only, authoritative PR-session join. Pass the session doing the work; ref accepts a github URL or short form (owner/repo#N, owner/repo@sha, owner/repo:branch, owner/repo) and is stored in ONE canonical spelling. A bare number is refused — include the repo. kind: pr also updates the session\'s displayed PR number. Correct a wrong record by recording a newer one (records are never edited). Capability note (#1398): the optional `model` argument is honored when hadron_server_info advertises the `worklog-model` capability — an older build silently DROPS the argument and records the session\'s model instead, so test for the token before relying on an explicit model report.',
+    'amalit_record_work',
+    'Record an externally visible work milestone (a PR opened, a branch pushed, an issue closed) into the team App\'s worklog (#947) — the append-only, authoritative PR-session join. Pass the session doing the work; ref accepts a github URL or short form (owner/repo#N, owner/repo@sha, owner/repo:branch, owner/repo) and is stored in ONE canonical spelling. A bare number is refused — include the repo. kind: pr also updates the session\'s displayed PR number. Correct a wrong record by recording a newer one (records are never edited). Capability note (#1398): the optional `model` argument is honored when amalit_server_info advertises the `worklog-model` capability — an older build silently DROPS the argument and records the session\'s model instead, so test for the token before relying on an explicit model report.',
     SHAPE_HADRON_RECORD_WORK,
     async ({ session, tool, kind, ref, action, detail, model, app }) => {
       // #1081 — the caller just drove this session, so it is alive. The
@@ -9938,18 +9938,18 @@ function ageOf(at: Date, now: Date = new Date()): string {
       await heartbeatSession(session);
       // Delegate to the GraphQL resolver (findings:node-write-surface-
       // invariants — MCP tools delegate, never re-implement). App default
-      // mirrors hadron_cast_worker: requireAppScope() runs BEFORE reading
-      // auth.appId so the omit-app flow honors hadron_set_active_app.
+      // mirrors amalit_cast_worker: requireAppScope() runs BEFORE reading
+      // auth.appId so the omit-app flow honors amalit_set_active_app.
       let appRef = app;
       if (!appRef) {
         // #1005: the session names its App (here it is REQUIRED), so scope is
-        // recoverable without a prior hadron_set_active_app.
+        // recoverable without a prior amalit_set_active_app.
         await adoptAppFromSession(session);
         const appScopeError = requireAppScope();
         if (appScopeError) return appScopeError;
         appRef = auth.appId;
         if (!appRef) {
-          return textResult('No App context — pass the app parameter or select one with hadron_set_active_app.');
+          return textResult('No App context — pass the app parameter or select one with amalit_set_active_app.');
         }
       }
       try {
@@ -10006,7 +10006,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
               ' What you no longer have is a LIVE binding: the team chat will refuse to author' +
               ' as this worker through it. Start a new session before doing more work as this' +
               ' worker.' +
-              ' hadron_whoami lists what you are actually driving.';
+              ' amalit_whoami lists what you are actually driving.';
           }
         } catch {
           // Swallowed: the record is committed and the receipt is decoration.
@@ -10017,13 +10017,13 @@ function ageOf(at: Date, now: Date = new Date()): string {
             endedNote,
         );
       } catch (e) {
-        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'work record failed'}`, 'hadron_record_work');
+        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'work record failed'}`, 'amalit_record_work');
       }
     },
   );
 
   off(
-    'hadron_team_work_items',
+    'amalit_team_work_items',
     'Read the team App\'s worklog (#947) — the provenance query. Two directions: which sessions produced this PR/artifact (pass ref as a github URL or owner/repo#N, owner/repo@sha, owner/repo:branch, owner/repo; an ownerless cli#793 matches every readable repo whose name ends in cli, never guesses an owner), and what has one WORKER done (pass worker, by name, id or URN — #1035; a retired worker still resolves, because retirement ends the casting, not the history). Newest first. Filter further by session, tool, or kind, and combine filters freely. Each item carries the sessionId; read the session for its transcript path.',
     SHAPE_HADRON_TEAM_WORK_ITEMS,
     async ({ ref, session, worker, tool, kind, limit, offset, app }) => {
@@ -10049,7 +10049,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
         if (appScopeError) return appScopeError;
         appRef = auth.appId;
         if (!appRef) {
-          return textResult('No App context — pass the app parameter or select one with hadron_set_active_app.');
+          return textResult('No App context — pass the app parameter or select one with amalit_set_active_app.');
         }
       }
       try {
@@ -10085,7 +10085,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
           `${page.total} record(s) total, showing ${page.items.length}:\n\n${lines.join('\n')}`,
         );
       } catch (e) {
-        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'worklog read failed'}`, 'hadron_team_work_items');
+        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'worklog read failed'}`, 'amalit_team_work_items');
       }
     },
   );
@@ -10105,18 +10105,18 @@ registerMcpServerFactory(createMcpServerInstance);
 // sharing below, so the widened shape is memoised on the (shared) source shape's identity. A shape that is not
 // shared (one that captures per-session state and stays inline) gets its own entry that dies with it.
 const SESSION_PARAM_DESCRIPTION =
-  'Your worker session id (from hadron_start_session or hadron_whoami). Attributes this write to that ' +
+  'Your worker session id (from amalit_start_session or amalit_whoami). Attributes this write to that ' +
   'session\'s worker. Optional on a connection bound to one worker; REQUIRED when the connection carries ' +
   'more than one worker\'s session (several chat sessions on one host), where a write without it is ' +
   'refused SESSION_AMBIGUOUS (#1701).';
 /**
  * #5857: the actor-neutral tools that take no `session` argument on the sessionless path.
  *   - starting and resuming bind a session, they do not run inside one;
- *   - `hadron_create_grant` acts as the person and clears any binding itself (no session argument, #3711).
+ *   - `amalit_create_grant` acts as the person and clears any binding itself (no session argument, #3711).
  * Lock and unlock left this list in #6233: on the sessionless path they hold the key under the session the call names.
  */
 export const SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS: ReadonlySet<string> = new Set([
-  'hadron_start_session', 'hadron_resume_session', 'hadron_create_grant',
+  'amalit_start_session', 'amalit_resume_session', 'amalit_create_grant',
 ]);
 const SESSION_FIELD_SCHEMA = z.string().optional().describe(SESSION_PARAM_DESCRIPTION);
 const shapeWithSession = new WeakMap<object, Record<string, unknown>>();
@@ -10126,7 +10126,7 @@ const shapeWithSession = new WeakMap<object, Record<string, unknown>>();
  * sessions answers `[session_not_bound]` and reads nothing.
  */
 const READ_SESSION_FIELD_SCHEMA = z.string().optional().describe(
-  'Your session, by id or by the handle hadron_start_session returned (hadron_whoami lists both). This call then runs in that ' +
+  'Your session, by id or by the handle amalit_start_session returned (amalit_whoami lists both). This call then runs in that ' +
   'session\'s App, memory, organization and scope instead of the ones this connection last stored, which another chat on the ' +
   'same client may have changed. A name that is not one of your open sessions is refused [session_not_bound] and nothing is read.',
 );
@@ -10199,7 +10199,7 @@ const taskUpdateArgs = {
     .boolean()
     .optional()
     .describe('Merge instead of replace (#1291). When true, the WHOLE `properties` is a PATCH, not only `exports`: named keys are replaced whole, except `exports`, which merges per host and per field (null removes a host); keys you do not name are kept, and the merge is atomic against concurrent edits. `properties` must then be an object. Omit or false: `properties` replaces the whole bag, as before.'),
-  expectedRevision: z.number().int().positive().max(2_147_483_647).optional().describe('Optional positive Revision value from hadron_get_node. A mismatch refuses atomically with [node_write_conflict].'),
+  expectedRevision: z.number().int().positive().max(2_147_483_647).optional().describe('Optional positive Revision value from amalit_get_node. A mismatch refuses atomically with [node_write_conflict].'),
   isRunnable: z
     .boolean()
     .optional()
@@ -10208,7 +10208,7 @@ const taskUpdateArgs = {
 
 const reviewUpdateArgs = {
   ...governedDoorArgs,
-  expectedRevision: z.number().int().positive().max(2_147_483_647).optional().describe('Optional positive Revision value from hadron_get_node. A mismatch refuses atomically with [node_write_conflict].'),
+  expectedRevision: z.number().int().positive().max(2_147_483_647).optional().describe('Optional positive Revision value from amalit_get_node. A mismatch refuses atomically with [node_write_conflict].'),
   role: z
     .string()
     .nullable()

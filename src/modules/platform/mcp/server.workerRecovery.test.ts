@@ -3,16 +3,16 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
  * MCP compaction recovery + the amendable casting — #1015, #1016, #1010.
  *
  * The three gaps share one root cause: on the MCP surface an agent's working
- * identity lives entirely in its context window. `hadron_start_session` hands
+ * identity lives entirely in its context window. `amalit_start_session` hands
  * back the boot briefing and the session id exactly once, and nothing on the
  * wire carries either — no worktree file, no re-read. A compaction therefore
  * silently demotes a worker to "wearing the name", and the only routes back
  * (a second session, or a `force: true` takeover of yourself) corrupt the
  * provenance record the Worker model exists to produce.
  *
- *   #1015 — hadron_get_worker: re-fetch the briefing, rendered LIVE.
- *   #1016 — hadron_whoami: recover your own session id.
- *   #1010 — hadron_update_worker: amend a casting's individuality after the
+ *   #1015 — amalit_get_worker: re-fetch the briefing, rendered LIVE.
+ *   #1016 — amalit_whoami: recover your own session id.
+ *   #1010 — amalit_update_worker: amend a casting's individuality after the
  *           work that defines it, instead of sealing it at cast time.
  *
  * Every tool delegates to the GraphQL resolvers, so these tests pin BEHAVIOUR
@@ -97,12 +97,12 @@ const startGql = (workerRef: string) =>
 const ctxFor = (userId = user.id): Context =>
   ({ db, userId, appId: app.id, roles: ['READER'], clientId: `user:${userId}` }) as Context;
 
-// #1015 — hadron_get_worker: #3082 turned the tool off over MCP. Its subject was the MCP rendering of Query.worker, whose
+// #1015 — amalit_get_worker: #3082 turned the tool off over MCP. Its subject was the MCP rendering of Query.worker, whose
 // resolver rules (lookup by name/URN/id, App scoping, WORKER_NOT_FOUND for an outsider and an absent name, retired workers)
 // are pinned by resolvers.worker.test.ts (Q.worker 'WORKER_NOT_FOUND' cases) and the briefing by resolvers.workerProfile1149.test.ts.
 
 // ---------------------------------------------------------------------------
-// #1016 — hadron_whoami
+// #1016 — amalit_whoami
 // ---------------------------------------------------------------------------
 
 describe('#5275 — session text stays on one line', () => {
@@ -114,7 +114,7 @@ describe('#5275 — session text stays on one line', () => {
       const session = await db.session.create({ data: {
         id: generateId(), workerId: iris.id, appId: app.id, userId: user.id, plan, type: 'DEVELOPER',
       } });
-      const out = await createTestableMcpServer(hybridAuth()).callToolText('hadron_whoami', {});
+      const out = await createTestableMcpServer(hybridAuth()).callToolText('amalit_whoami', {});
       const flattened = `${'a'.repeat(140)}${replacement}second part`;
       expect(out).toContain(`    plan: ${flattened}`);
       expect((await db.session.findUniqueOrThrow({ where: { id: session.id } })).plan).toBe(plan);
@@ -124,7 +124,7 @@ describe('#5275 — session text stays on one line', () => {
   it.each(breaks)(
     'start-session receipt renders a description containing %s on one line without truncating it', async (_label, separator, replacement) => {
       const description = `${'b'.repeat(140)}${separator}second part`;
-      const out = await createTestableMcpServer(hybridAuth()).callToolText('hadron_start_session', { description });
+      const out = await createTestableMcpServer(hybridAuth()).callToolText('amalit_start_session', { description });
       const id = out.match(/Session started: (\S+)/)?.[1];
       expect(id).toBeDefined();
       const flattened = `${'b'.repeat(140)}${replacement}second part`;
@@ -134,7 +134,7 @@ describe('#5275 — session text stays on one line', () => {
   );
 });
 
-describe('#1016 — hadron_whoami recovers the session id', () => {
+describe('#1016 — amalit_whoami recovers the session id', () => {
   it('reports the caller\'s open session with its worker, App, and id', async () => {
     const iris = await worker('Iris', 'iris');
     const session = await db.session.create({
@@ -144,7 +144,7 @@ describe('#1016 — hadron_whoami recovers the session id', () => {
       },
     });
 
-    const out = await createTestableMcpServer(hybridAuth()).callToolText('hadron_whoami', {});
+    const out = await createTestableMcpServer(hybridAuth()).callToolText('amalit_whoami', {});
     expect(out).toContain(session.id);
     expect(out).toContain('Iris');
     expect(out).toContain(`hrn:worker:${org.urn}:team:iris`);
@@ -160,7 +160,7 @@ describe('#1016 — hadron_whoami recovers the session id', () => {
     const session = await db.session.create({
       data: { id: generateId(), workerId: iris.id, appId: app.id, userId: user.id },
     });
-    const out = await createTestableMcpServer(reconnectedAuth()).callToolText('hadron_whoami', {});
+    const out = await createTestableMcpServer(reconnectedAuth()).callToolText('amalit_whoami', {});
     expect(out).toContain(session.id);
   });
 
@@ -173,13 +173,13 @@ describe('#1016 — hadron_whoami recovers the session id', () => {
     const theirs = await db.session.create({
       data: { id: generateId(), workerId: iris.id, appId: app.id, userId: outsider.id },
     });
-    const out = await createTestableMcpServer(hybridAuth()).callToolText('hadron_whoami', {});
+    const out = await createTestableMcpServer(hybridAuth()).callToolText('amalit_whoami', {});
     expect(out).not.toContain(theirs.id);
     expect(out).toMatch(/no open sessions/i);
   });
 
   it('does not let an active-App SELECTION turn co-members\' sessions into mine', async () => {
-    // The #932 rule hadron_end_session encodes: a hybrid principal is judged on
+    // The #932 rule amalit_end_session encodes: a hybrid principal is judged on
     // the USER, never on the App selection.
     const iris = await worker('Iris', 'iris');
     const theirs = await db.session.create({
@@ -188,7 +188,7 @@ describe('#1016 — hadron_whoami recovers the session id', () => {
     const mine = await db.session.create({
       data: { id: generateId(), appId: app.id, userId: user.id },
     });
-    const out = await createTestableMcpServer(hybridAuth()).callToolText('hadron_whoami', {});
+    const out = await createTestableMcpServer(hybridAuth()).callToolText('amalit_whoami', {});
     expect(out).toContain(mine.id);
     expect(out).not.toContain(theirs.id);
   });
@@ -197,22 +197,22 @@ describe('#1016 — hadron_whoami recovers the session id', () => {
     // This is the state a driver is in when they BELIEVE they are bound and are
     // not, so it must be visible rather than inferred from an absent line.
     // Two distinct failures live here and the row has to serve both: OMITTING
-    // the session on hadron_team_chat_post posts as the human, silently;
+    // the session on amalit_team_chat_post posts as the human, silently;
     // PASSING this unbound id refuses SESSION_NOT_WORKER_BOUND. Neither
     // produces a worker-attributed message.
     const session = await db.session.create({
       data: { id: generateId(), appId: app.id, userId: user.id },
     });
-    const out = await createTestableMcpServer(hybridAuth()).callToolText('hadron_whoami', {});
+    const out = await createTestableMcpServer(hybridAuth()).callToolText('amalit_whoami', {});
     expect(out).toContain(session.id);
     expect(out).toMatch(/NOT bound to a worker/);
     // #1034 (PR #1056 review, Codex): the closing guidance must not tell the
     // caller to post THIS row to team chat. The list deliberately includes
     // unbound sessions, so unconditional "pass the session id to
-    // hadron_team_chat_post" advice contradicts the line directly above it and
+    // amalit_team_chat_post" advice contradicts the line directly above it and
     // promises a call that is refused. Scoped advice, or none.
     expect(out).toMatch(/bound row|SESSION_NOT_WORKER_BOUND/i);
-    expect(out).not.toMatch(/^\s*Pass the session id to hadron_team_chat_post/m);
+    expect(out).not.toMatch(/^\s*Pass the session id to amalit_team_chat_post/m);
   });
 
   it('excludes ended sessions by default, and includes them on request', async () => {
@@ -225,10 +225,10 @@ describe('#1016 — hadron_whoami recovers the session id', () => {
     });
     const srv = createTestableMcpServer(hybridAuth());
 
-    const open = await srv.callToolText('hadron_whoami', {});
+    const open = await srv.callToolText('amalit_whoami', {});
     expect(open).not.toContain(ended.id);
 
-    const all = await srv.callToolText('hadron_whoami', { includeEnded: true });
+    const all = await srv.callToolText('amalit_whoami', { includeEnded: true });
     expect(all).toContain(ended.id);
     expect(all).toContain('[ENDED]');
   });
@@ -241,16 +241,16 @@ describe('#1016 — hadron_whoami recovers the session id', () => {
         deletedAt: new Date(),
       },
     });
-    const out = await createTestableMcpServer(hybridAuth()).callToolText('hadron_whoami', {});
+    const out = await createTestableMcpServer(hybridAuth()).callToolText('amalit_whoami', {});
     expect(out).not.toContain(deleted.id);
   });
 
   it('a pure App-key caller sees its own App\'s sessions', async () => {
-    // The same scope hadron_end_session already lets an App key act on.
+    // The same scope amalit_end_session already lets an App key act on.
     const appSession = await db.session.create({
       data: { id: generateId(), appId: app.id, userId: null },
     });
-    const out = await createTestableMcpServer(appKeyAuth()).callToolText('hadron_whoami', {});
+    const out = await createTestableMcpServer(appKeyAuth()).callToolText('amalit_whoami', {});
     expect(out).toContain(appSession.id);
   });
 
@@ -258,14 +258,14 @@ describe('#1016 — hadron_whoami recovers the session id', () => {
     const userSession = await db.session.create({
       data: { id: generateId(), appId: app.id, userId: user.id },
     });
-    const out = await createTestableMcpServer(appKeyAuth()).callToolText('hadron_whoami', {});
+    const out = await createTestableMcpServer(appKeyAuth()).callToolText('amalit_whoami', {});
     expect(out).not.toContain(userSession.id);
   });
 
   it('says nothing is open rather than erroring when there are no sessions', async () => {
-    const out = await createTestableMcpServer(hybridAuth()).callToolText('hadron_whoami', {});
+    const out = await createTestableMcpServer(hybridAuth()).callToolText('amalit_whoami', {});
     expect(out).toMatch(/no open sessions/i);
-    expect(out).toContain('hadron_start_session');
+    expect(out).toContain('amalit_start_session');
   });
 });
 
@@ -274,7 +274,7 @@ describe('#1016 — hadron_whoami recovers the session id', () => {
 // ---------------------------------------------------------------------------
 
 describe('#1010 — the worker read', () => {
-  // #3082: hadron_update_worker is off over MCP; its three tests (no-op update, refuse a non-staffer, refuse a pure
+  // #3082: amalit_update_worker is off over MCP; its three tests (no-op update, refuse a non-staffer, refuse a pure
   // App-key) were the MCP rendering of Mutation.updateWorker, covered by resolvers.worker.test.ts (updateWorker cases).
   describe('the GraphQL surface', () => {
     it('reads a worker by NAME through Query.worker with appRef', async () => {
@@ -355,7 +355,7 @@ describe('#1100 — ending with `summary` instead of `handoff` is called out', (
     args: Record<string, unknown>,
   ) => {
     const id = await startGql('Iris');
-    return { id, receipt: await srv.callToolText('hadron_end_session', { id, ...args }) };
+    return { id, receipt: await srv.callToolText('amalit_end_session', { id, ...args }) };
   };
 
   it('warns when a worker-bound session ends with summary set and no handoff', async () => {
@@ -404,19 +404,19 @@ describe('#1100 — ending with `summary` instead of `handoff` is called out', (
     const { id } = await endWith(srv, { summary: 'wrote it into the wrong field' });
 
     // Re-ending the SAME stint is refused, and says why.
-    const retry = await srv.callToolText('hadron_end_session', {
+    const retry = await srv.callToolText('amalit_end_session', {
       id, handoff: 'PR #1134 merged; #1100 is next.',
     });
     expect(retry).toContain('append-only');
 
     // The remedy that works: bind again and end THAT stint with the handoff.
     const second = await startGql('Iris');
-    await srv.callToolText('hadron_end_session', {
+    await srv.callToolText('amalit_end_session', {
       id: second,
       handoff: 'PR #1134 merged; #1100 is next.',
     });
 
-    // #3082: the rebind receipt (hadron_start_session) no longer renders over MCP for a worker; the handoff the next
+    // #3082: the rebind receipt (amalit_start_session) no longer renders over MCP for a worker; the handoff the next
     // stint would be handed is the stored one, read here from the worker's handoffs: branch.
     const fresh = await db.worker.findUniqueOrThrow({ where: { appId_slug: { appId: app.id, slug: 'iris' } } });
     const kept = await db.node.findMany({
@@ -428,25 +428,25 @@ describe('#1100 — ending with `summary` instead of `handoff` is called out', (
 });
 
 describe('#1029 — the handoff arrives at bind, and recovery re-fetches it', () => {
-  // #3082: three MCP-rendering tests were removed here: hadron_start_session's handoff-after-briefing render (a worker
-  // bind is refused over MCP), and hadron_get_worker's handoff and auto-expired-framing reads (tool off). The handoff
+  // #3082: three MCP-rendering tests were removed here: amalit_start_session's handoff-after-briefing render (a worker
+  // bind is refused over MCP), and amalit_get_worker's handoff and auto-expired-framing reads (tool off). The handoff
   // continuity they carried is Worker.continuity, pinned by resolvers.nodeMemoryGate2193.test.ts.
 
-  it('a retried hadron_end_session writes no second handoff and does not move endedAt', async () => {
+  it('a retried amalit_end_session writes no second handoff and does not move endedAt', async () => {
     // The MCP tool reimplements the end with its own raw update, which is how
     // the guard ended up on the GraphQL resolver only (PR #1045 review, Codex
     // P1). Both now come from the shared writer plus first-end-wins here.
     await worker('Iris', 'iris');
     const srv = createTestableMcpServer(hybridAuth());
     const s1 = await startGql('Iris');
-    await srv.callToolText('hadron_end_session', { id: s1, handoff: 'stint one' });
+    await srv.callToolText('amalit_end_session', { id: s1, handoff: 'stint one' });
     const endedAt = (await db.session.findUniqueOrThrow({ where: { id: s1 } })).endedAt;
 
     const s2 = await startGql('Iris');
-    await srv.callToolText('hadron_end_session', { id: s2, handoff: 'stint two' });
+    await srv.callToolText('amalit_end_session', { id: s2, handoff: 'stint two' });
 
     // The retry of the OLDER session.
-    const retried = await srv.callToolText('hadron_end_session', { id: s1, handoff: 'stint one' });
+    const retried = await srv.callToolText('amalit_end_session', { id: s1, handoff: 'stint one' });
     expect(retried).toContain('STILL OPEN');
 
     const fresh = await db.worker.findUniqueOrThrow({
@@ -471,11 +471,11 @@ describe('#1029 — the handoff arrives at bind, and recovery re-fetches it', ()
     await worker('Iris', 'iris');
     const srv = createTestableMcpServer(hybridAuth());
     const s1 = await startGql('Iris');
-    await srv.callToolText('hadron_end_session', { id: s1, summary: 'first' });
+    await srv.callToolText('amalit_end_session', { id: s1, summary: 'first' });
     const endedAt = (await db.session.findUniqueOrThrow({ where: { id: s1 } })).endedAt;
     expect(endedAt).not.toBeNull();
 
-    await srv.callToolText('hadron_end_session', { id: s1, summary: 'late metrics', turnCount: 9 });
+    await srv.callToolText('amalit_end_session', { id: s1, summary: 'late metrics', turnCount: 9 });
     const after = await db.session.findUniqueOrThrow({ where: { id: s1 } });
     expect(after.endedAt).toEqual(endedAt);
     expect(after.turnCount).toBe(9);
@@ -483,19 +483,19 @@ describe('#1029 — the handoff arrives at bind, and recovery re-fetches it', ()
 
   it('refuses a handoff on a session with no worker rather than dropping it', async () => {
     const srv = createTestableMcpServer(hybridAuth());
-    const bare = (await srv.callToolText('hadron_start_session', { description: 'no worker' }))
+    const bare = (await srv.callToolText('amalit_start_session', { description: 'no worker' }))
       .match(/Session started: (\S+)/)![1];
-    const out = await srv.callToolText('hadron_end_session', { id: bare, handoff: 'nowhere to go' });
+    const out = await srv.callToolText('amalit_end_session', { id: bare, handoff: 'nowhere to go' });
     expect(out).toContain('not bound to a worker');
     expect((await db.session.findUniqueOrThrow({ where: { id: bare } })).endedAt).toBeNull();
   });
 });
 
 
-// #1053 — hadron_record_work: off over MCP (#3082); the receipt wording was MCP-only. The late-attribution rule
+// #1053 — amalit_record_work: off over MCP (#3082); the receipt wording was MCP-only. The late-attribution rule
 // (cor:agt:020:05) is pinned at Mutation.recordWork in the resolver tests.
 
-describe('#1053 — hadron_end_session does not read as a fresh close when it was not', () => {
+describe('#1053 — amalit_end_session does not read as a fresh close when it was not', () => {
   it('an ALREADY-ended session says so rather than reporting a clean end', async () => {
     // end_session is idempotent (first end wins, #1050), so a plain
     // "Session ended" on a session that closed hours ago is a second false
@@ -506,10 +506,10 @@ describe('#1053 — hadron_end_session does not read as a fresh close when it wa
     const now = new Date();
     await db.session.update({ where: { id: sid }, data: { endedAt: now, autoExpiredAt: now } });
 
-    const out = await srv.callToolText('hadron_end_session', { id: sid, turnCount: 3 });
+    const out = await srv.callToolText('amalit_end_session', { id: sid, turnCount: 3 });
     expect(out).toContain('had ALREADY ended');
     expect(out).toContain('end reason: unknown');
-    expect(out).toContain('hadron_whoami');
+    expect(out).toContain('amalit_whoami');
     // Metrics still land; the original end time stands (#1050 first-end-wins).
     const after = await db.session.findUniqueOrThrow({ where: { id: sid } });
     expect(after.turnCount).toBe(3);
@@ -520,7 +520,7 @@ describe('#1053 — hadron_end_session does not read as a fresh close when it wa
     await worker('Iris', 'iris');
     const srv = createTestableMcpServer(hybridAuth());
     const sid = await startGql('Iris');
-    const out = await srv.callToolText('hadron_end_session', { id: sid });
+    const out = await srv.callToolText('amalit_end_session', { id: sid });
     // #1034: this session IS worker-bound, so the receipt names the KIND that
     // ended — a strictly stronger assertion than the bare "Session ended" this
     // pinned before, and the distinction the driver needs at exactly the moment
@@ -554,7 +554,7 @@ describe('#1053 — the reaper racing an end must not produce a fresh-close rece
         return db.session.updateMany(args as never);
       }) as never);
     try {
-      const out = await srv.callToolText('hadron_end_session', { id: sid });
+      const out = await srv.callToolText('amalit_end_session', { id: sid });
       expect(out).toContain('had ALREADY ended');
       expect(out).toContain('end reason: unknown');
       expect(out).not.toContain('Session ended: ');

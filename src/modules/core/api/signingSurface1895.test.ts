@@ -57,13 +57,13 @@ it.each([['false', 'true'], ['malformed', 'true'], ['true', undefined], ['true',
   const client = new Client({ name: 'signing-switch-probe', version: '1' });
   try {
     await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers } }));
-    const capability = await client.callTool({ name: 'hadron_server_info', arguments: {} });
+    const capability = await client.callTool({ name: 'amalit_server_info', arguments: {} });
     const capabilityText = (capability.content as Array<{text: string}>).map(c => c.text).join('\n');
     const tokens = /^capabilities: (.*)$/m.exec(capabilityText)![1].split(', ');
     expect(tokens.includes('node-signing')).toBe(signingOn);
     expect(tokens.includes('passkey-registration')).toBe(registrationOn);
     const names = (await client.listTools()).tools.map(t => t.name);
-    for (const name of ['hadron_request_signature', 'hadron_get_signing_request', 'hadron_withdraw_signing_request']) {
+    for (const name of ['amalit_request_signature', 'amalit_get_signing_request', 'amalit_withdraw_signing_request']) {
       expect(names.includes(name)).toBe(value === 'true');
       if (!signingOn) {
         const missing = await client.callTool({ name, arguments: {} }).catch(e => e);

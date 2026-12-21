@@ -52,7 +52,7 @@ export function objectSchemaFor(shape: ToolParamShape): z.ZodObject<ToolParamSha
  * A batch write needs this: a caller who names `content` or a misspelt `dry_run` must not be told "1 updated" for a call
  * that silently ignored half of what was asked (#332, acceptance 6: a field outside the closed list is refused).
  */
-export const STRICT_INPUT_TOOLS: ReadonlySet<string> = new Set(['hadron_update_nodes']);
+export const STRICT_INPUT_TOOLS: ReadonlySet<string> = new Set(['amalit_update_nodes']);
 const strictSchemaByShape = new WeakMap<object, z.ZodObject<ToolParamShape>>();
 function inputSchemaFor(name: string, shape: ToolParamShape): z.ZodObject<ToolParamShape> {
   if (!STRICT_INPUT_TOOLS.has(name)) return objectSchemaFor(shape);

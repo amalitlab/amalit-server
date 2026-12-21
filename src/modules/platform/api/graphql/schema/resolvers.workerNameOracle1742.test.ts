@@ -205,5 +205,5 @@ describe('#1742 controls: readers keep their answers', () => {
   });
 });
 
-// #3082: the 'MCP delegates' block is removed (hadron_get_worker / hadron_update_worker / hadron_set_worker_reports_to are disabled on
+// #3082: the 'MCP delegates' block is removed (amalit_get_worker / amalit_update_worker / amalit_set_worker_reports_to are disabled on
 // MCP). The same oracle closure is pinned on the resolvers by the SURFACES loop above (Query.worker, updateWorker, setWorkerReportsTo).

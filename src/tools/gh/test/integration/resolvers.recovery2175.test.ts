@@ -62,9 +62,9 @@ describe('explicit recovery reads', () => {
     const both = await Q.findNodes({}, { ...search, filter: { memoryRefs: [memoryId], includeDeleted: true, contentScope: 'BOTH', nodeType: 'comment' }, sort: 'loc', limit: 1 }, ctx());
     expect(both.hits.map((hit: any) => hit.node.id)).toEqual([live.id]);
     const mcp = createTestableMcpServer({ userId: writerId, roles: [], clientId: `user:${writerId}` });
-    expect(await mcp.callTool('hadron_get_recovery_node', { nodeRef: removed.id })).toMatchObject({ isError: true });
-    expect(JSON.parse(await mcp.callToolText('hadron_list_recovery_nodes', { memoryRef: memoryId }))).toMatchObject({ total: 0, items: [] });
-    expect(await mcp.callToolText('hadron_list_recovery_edges', { memoryRef: memoryId })).not.toContain(removed.id);
+    expect(await mcp.callTool('amalit_get_recovery_node', { nodeRef: removed.id })).toMatchObject({ isError: true });
+    expect(JSON.parse(await mcp.callToolText('amalit_list_recovery_nodes', { memoryRef: memoryId }))).toMatchObject({ total: 0, items: [] });
+    expect(await mcp.callToolText('amalit_list_recovery_edges', { memoryRef: memoryId })).not.toContain(removed.id);
     await expect(M.restoreNode({}, { nodeRef: removed.id }, ctx())).rejects.toMatchObject({ extensions: { code: 'ROLE_GOVERNED', kind: 'comment' } });
   });
   it('filters appNodes deleted inventory before its limit for readers while retaining writer recovery', async () => {
@@ -106,19 +106,19 @@ describe('explicit recovery reads', () => {
     const retained = await node('a');
     const writer = createTestableMcpServer({ userId: writerId, roles: [], clientId: `user:${writerId}` });
     const reader = createTestableMcpServer({ userId: readerId, roles: [], clientId: `user:${readerId}` });
-    expect(await reader.callTool('hadron_get_recovery_node', { nodeRef: retained.id })).toMatchObject({
+    expect(await reader.callTool('amalit_get_recovery_node', { nodeRef: retained.id })).toMatchObject({
       isError: true, content: [{ type: 'text', text: '[not_found] No deleted node you can recover at that reference.' }],
     });
-    expect(await reader.callTool('hadron_restore_node', { nodeRef: retained.id })).toMatchObject({ isError: true });
-    const raw = JSON.parse(await writer.callToolText('hadron_get_recovery_node', { nodeRef: retained.id }));
+    expect(await reader.callTool('amalit_restore_node', { nodeRef: retained.id })).toMatchObject({ isError: true });
+    const raw = JSON.parse(await writer.callToolText('amalit_get_recovery_node', { nodeRef: retained.id }));
     expect(raw.content).toBe('raw {{missing}}');
     expect(raw).not.toHaveProperty('_retainedNode');
-    const page = JSON.parse(await writer.callToolText('hadron_list_recovery_nodes', { memoryRef: memoryId, limit: null }));
+    const page = JSON.parse(await writer.callToolText('amalit_list_recovery_nodes', { memoryRef: memoryId, limit: null }));
     expect(page.total).toBe(1);
-    const restored = JSON.parse(await writer.callToolText('hadron_restore_node', { nodeRef: retained.id }));
+    const restored = JSON.parse(await writer.callToolText('amalit_restore_node', { nodeRef: retained.id }));
     expect(restored).toMatchObject({ id: retained.id, deletedAt: null });
     for (const ref of [retained.id, generateId()]) {
-      expect(await writer.callTool('hadron_get_recovery_node', { nodeRef: ref })).toMatchObject({
+      expect(await writer.callTool('amalit_get_recovery_node', { nodeRef: ref })).toMatchObject({
         isError: true, content: [{ type: 'text', text: '[not_found] No deleted node you can recover at that reference.' }],
       });
     }
@@ -657,8 +657,8 @@ describe('recoveryEdges(edgeRefs:) (#2818, renamed #5280)', () => {
     expect(read.errors).toBeUndefined();
     expect(read.data).toEqual({ recoveryEdges: { total: 2, items: direct.items.map((item: any) => ({ id: item.id })) } });
     const writer = createTestableMcpServer({ userId: writerId, roles: [], clientId: `user:${writerId}` });
-    expect(JSON.parse(await writer.callToolText('hadron_list_recovery_edges', { memoryRef: memoryId, edgeIds: set }))).toEqual(direct);
-    expect(await writer.callTool('hadron_list_recovery_edges', { memoryRef: memoryId, edgeIds: [] })).toMatchObject({
+    expect(JSON.parse(await writer.callToolText('amalit_list_recovery_edges', { memoryRef: memoryId, edgeIds: set }))).toEqual(direct);
+    expect(await writer.callTool('amalit_list_recovery_edges', { memoryRef: memoryId, edgeIds: [] })).toMatchObject({
       isError: true, content: [{ type: 'text', text: expect.stringMatching(/^\[bad_user_input\] /) }],
     });
   });
