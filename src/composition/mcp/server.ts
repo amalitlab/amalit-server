@@ -9521,13 +9521,16 @@ function ageOf(at: Date, now: Date = new Date()): string {
         }
       }
 
+      // hadron-internal#122: a pure App key reads its binding for this call, as the other hand-built contexts do.
+      const sessionFields = mcpContextSessionFields(auth);
       const ctx: Context = {
         db,
         clientId: auth.clientId ?? undefined,
         userId: auth.userId ?? undefined,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? (await explicitActingSessionId(session)),
+        ...sessionFields,
+        sessionId: sessionFields.sessionId ?? (await explicitActingSessionId(session)),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       };
