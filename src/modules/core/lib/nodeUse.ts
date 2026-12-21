@@ -6,7 +6,6 @@
  * announced is `core`'s effect slot `nodesUsed` (`../needs.ts`, where the filler's contract is); `analytics` fills it
  * with its usage record.
  */
-import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { coreNeeds, type NodeRef, type NodeUse, type NodeUser } from '../needs.js';
 import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 

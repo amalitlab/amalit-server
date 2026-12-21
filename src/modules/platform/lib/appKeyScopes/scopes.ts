@@ -8,7 +8,6 @@
 // a revocation must hold from the key's next call.
 
 import { GraphQLError } from 'graphql';
-import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 
 /**
  * The closed list. `host:operate` (#1709) is bound to one host: src/modules/team/lib/hostOperations/hostKey.ts. `grant:read` (#5321,

@@ -8,7 +8,7 @@
  *
  * Loaded on the call by `./memoryAccessRules.ts`, so registering the rules loads none of this.
  */
-import type { AgentSubscription, PrismaClient } from '../../../../generated/prisma/index.js';
+import type { AgentSubscription } from '../../../../generated/prisma/index.js';
 import type { StrictOwnerHoldBatch, StrictOwnerHoldRow } from '../../../core/needs.js';
 import { isActiveAgentSubscription } from '../agentSubscription.js';
 import { isAgentInstalled } from '../appAgent.js';

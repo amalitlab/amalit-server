@@ -1,6 +1,5 @@
 /** #1148 / ruling 0235: extra licence and text audience for a personal App's non-PUBLIC org Agent. */
 import { isLifecycleActive } from '@hadron-memory/access-control';
-import type { PrismaClient, Prisma } from '../../../../generated/prisma/index.js';
 
 import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 type AppScope = { organizationId: string | null; ownerUserId: string | null };
@@ -31,6 +30,29 @@ export async function personalOrgAgentLicenseHolds(db: Db, app: AppScope, agentI
     where: { userId_agentId: { userId: app.ownerUserId, agentId } },
   });
   return subscription !== null && isLifecycleActive(subscription);
+}
+
+/**
+ * #3464 slice B: the owner-eligibility half of {@link personalOrgAgentLicenseBatch}, apart from the subscription, so the
+ * reason `OWNER_NOT_ELIGIBLE` (cor:dmo:050:22) can be told from a missing or lapsed licence. True outside the rule. False
+ * for a non-PUBLIC organization Agent that is deleted, not ORGANIZATION-visible, or whose App owner is not a CURRENT member
+ * of that organization. One answer per check in order, the reads shared. The licence decision stays one function:
+ * `appInstallVerdictsForAgents` (appAgent.ts) combines this with the subscription.
+ */
+export async function personalOrgAgentOwnerEligibleBatch(db: Db, checks: PersonalOrgAgentCheck[]): Promise<boolean[]> {
+  const agents = await agentFacts(db, checks);
+  const out = checks.map(() => true);
+  const pending: Array<{ i: number; owner: string; org: string }> = [];
+  checks.forEach(({ app, agentId }, i) => {
+    if (app.organizationId !== null || !app.ownerUserId) return;
+    const agent = agents.get(agentId);
+    if (!agent || !agent.organizationId || agent.visibility === 'PUBLIC') return;
+    if (agent.deletedAt || agent.visibility !== 'ORGANIZATION') { out[i] = false; return; }
+    pending.push({ i, owner: app.ownerUserId, org: agent.organizationId });
+  });
+  const members = await currentMemberships(db, pending.map(p => ({ userId: p.owner, organizationId: p.org })));
+  for (const p of pending) out[p.i] = members.has(`${p.owner}:${p.org}`);
+  return out;
 }
 
 /**

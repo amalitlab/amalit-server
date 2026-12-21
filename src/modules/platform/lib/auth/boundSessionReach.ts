@@ -6,7 +6,6 @@
  * for a write, its own pre-check on the loaded row (a Worker's memory, or a row with no `user_memory_of_agent_id`, is
  * refused before this is asked).
  */
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { sessionScopedMemoryIds } from './sessionScopedMemoryIds.js';
 import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';

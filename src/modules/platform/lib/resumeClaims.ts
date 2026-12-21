@@ -25,7 +25,7 @@
  * shared lifecycle gate (`resumeOwnLapsedSessionInTx`), and starting the next one through startSession's.
  */
 import { GraphQLError } from 'graphql';
-import type { Prisma, PrismaClient, SessionType } from '../../../generated/prisma/index.js';
+import type { Prisma, SessionType } from '../../../generated/prisma/index.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { isSessionLive, loadLastEventBySession, OPEN_SESSION_SCAN_CAP, recentlyTouchedFilter } from './sessionActivity.js';
 

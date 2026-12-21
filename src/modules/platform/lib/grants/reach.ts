@@ -14,7 +14,6 @@
  *  - a grant whose holder departed (`holder_departed_at`) or whose App is soft-deleted reaches nothing.
  * The team-agent lookup is NOT used (ruling 0248: "Let's drop the lookup").
  */
-import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { isAgentInstalledAndLicensed } from '../appAgent.js';
 
 import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';

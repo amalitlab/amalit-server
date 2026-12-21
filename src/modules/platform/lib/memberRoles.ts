@@ -10,7 +10,7 @@ import { lockAppInstallations } from './appInstallations.js';
  * joinApp's categorical refusal to self-grant `owner`.
  */
 import { GraphQLError } from 'graphql';
-import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
+import type { Prisma } from '../../../generated/prisma/index.js';
 
 import type { DbClient as Db } from '../../../shared/integrations/db/dbClient.js';
 

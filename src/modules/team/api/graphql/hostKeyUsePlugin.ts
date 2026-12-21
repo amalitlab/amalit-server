@@ -1,5 +1,4 @@
 import type { ApolloServerPlugin } from '@apollo/server';
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { signingFieldUsePlugin } from '../../../core/api/graphql/signingFieldUsePlugin.js';
 import { markHostKeyUsesCollected, rootFieldsFinished } from '../../../../shared/lib/requestHostKeyUse.js';

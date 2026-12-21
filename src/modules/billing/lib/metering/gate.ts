@@ -7,7 +7,6 @@
  * Own-key work is never gated (cor:dmo:170:07: only platform-key spend is debited), embedding is never debited so never
  * stopped (cor:dmo:170:05), and work with no billable account is never debited and so never gated.
  */
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import type { OwnerRef } from '../../../auth/lib/owner.js';
 import { creditBalance } from './index.js';
 import { creditGateActive } from './switches.js';

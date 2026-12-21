@@ -29,7 +29,6 @@
  * refused.
  */
 
-import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { findEffectiveNodeIdByLoc } from '../../platform/lib/effectiveSystemMemory.js';
 import { DEFINITION_PARENT_NODE_TYPE } from '../../platform/lib/definitionParentNodeType.js';
 import { generateId } from '../../../shared/lib/id.js';

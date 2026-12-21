@@ -5,7 +5,7 @@
  * resolver with a faked GraphQL `Context`. The code below is unchanged apart from taking the client in place of a
  * `Context`; `resolvers.worker.ts` keeps the request-scoped memos (`loadAppWorkerActivity`, the single-worker path) on top.
  */
-import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
+import { Prisma } from '../../../generated/prisma/index.js';
 import { normalizeFamily } from './family.js';
 import { idleCutoffs, toNaiveUtc } from './sessionActivity.js';
 

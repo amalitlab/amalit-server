@@ -28,11 +28,7 @@
  * the call throwing.
  */
 
-import type {
-  PrismaClient,
-  MemoryShareRole,
-  MemoryShare,
-} from '../../../../generated/prisma/index.js';
+import type { MemoryShareRole, MemoryShare } from '../../../../generated/prisma/index.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { requireFutureShareEnd } from '../../lib/memoryShareEnd.js';
 import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';

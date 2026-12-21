@@ -17,7 +17,6 @@
  */
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { GraphQLError } from 'graphql';
-import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { authorizationDenied } from '../../../auth/lib/auth/authorizationDenied.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';

@@ -3,7 +3,6 @@
  * unchanged. `core`'s gate asks it through its register of access rules (`core/needs.ts`, the rule
  * `workingMemoryReach`), filled by `platform`'s record (`./memoryAccessRules.ts`).
  */
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { isOrgManagerRole, liveMembershipsOf, type MembershipReads } from '../../../auth/lib/auth/liveMemberships.js';
 import { isAppTenantRow } from '../../../core/lib/auth/appIdTenant.js';

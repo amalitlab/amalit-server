@@ -12,7 +12,7 @@ import { readActInstruction } from './resolvers.instruction.js';
 import { lockStaffingAct } from '../../../lib/auth/staffingAct.js';
 import { assertPositiveSessionTimeout } from '../../../lib/sessionTimeout.js';
 import { appendMemberRemovedEvent, appendMemberSetEvent, appendStaffingInstructionClaim, staffingActActor, staffingInstruction, eventActor } from '../../../lib/agentTasks/events.js';
-import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../../generated/prisma/index.js';
 import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
 // `team`'s record of an App key's call, asked through `platform`'s slot `hostKeys` (`platform/needs.ts`).
 import { recordedKeyCall } from '../../../lib/hostKeyNeeds.js';

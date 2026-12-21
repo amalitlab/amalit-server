@@ -20,7 +20,7 @@
 
 import { LINK_CAP_MEMORY_SELECT, agentLinkTenant, cappedLinkLevel } from '../../../lib/auth/agentMemoryLinkCap.js';
 import { GraphQLError } from 'graphql';
-import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../../generated/prisma/index.js';
 import { mintMemoryUrnV2 } from '../../../../core/lib/mintMemoryUrnV2.js';
 import { isGrantedAgentMemoryRole } from '../../../lib/appAgent.js';
 import { agentSlugFromUrn, normalizeUrnForLookup } from '../../../../../shared/lib/urn.js';

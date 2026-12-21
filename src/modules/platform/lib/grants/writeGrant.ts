@@ -22,7 +22,7 @@
  * management serializes with the write. The node write door re-runs its gate on the writing transaction
  * (`assertMemoryWriteStateStable`), which is where these locks are taken for real; outside a transaction they are plain reads.
  */
-import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../generated/prisma/index.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { isAppTenantRow } from '../../../core/lib/auth/appIdTenant.js';

@@ -4,7 +4,6 @@
  * (`readGrantReach.reachesAnyone`, `core/needs.ts`). Advisory: it decides no read and no write. Moved unchanged from that
  * file (only `export` added), so the grant tables' SQL stays in `platform`.
  */
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { grantLiveSql } from './live.js';
 import { MEMORY_READ_ACTION } from './readGrant.js';
 import { MEMORY_WRITE_ACTION, grantNamesMemorySql } from './writeGrant.js';

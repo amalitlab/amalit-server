@@ -7,7 +7,6 @@
  * that does not exist would be. A database fault propagates: it never reads as
  * unreadable. Xan's ruling on #1329, 6661007376.
  */
-import type { PrismaClient } from '../../../generated/prisma/index.js';
 import type { TaskReadGate } from '../../core/lib/authoringAttestation.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { canReadMemory, EXPLICIT_REF } from '../../core/mcp/access-control.js';

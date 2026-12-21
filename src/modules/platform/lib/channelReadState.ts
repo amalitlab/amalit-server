@@ -27,7 +27,7 @@
  * rather than decrypting per hop (accepted noise, same ruling).
  */
 
-import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
+import { Prisma } from '../../../generated/prisma/index.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { getAccessibleMemoryIds } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { generateId } from '../../../shared/lib/id.js';

@@ -15,7 +15,6 @@
  * per-user holding, and membership must be live (a revoked one grants nothing).
  */
 
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { liveMembershipsOf, type MembershipReads } from '../../../auth/lib/auth/liveMemberships.js';
 import { orgRoleAtLeast } from '../../../auth/lib/auth/orgRole.js';
 import { memoryIdFilter, type OnlyMemoryIds } from './memoryIdScope.js';

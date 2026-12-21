@@ -12,6 +12,7 @@ import { agentBaseChains } from '../../../../platform/lib/agentBase.js';
 import { registerReadableAgents } from './registerReadableAgents2732.js';
 import { OPEN_SESSION_PLACEMENT_JOIN } from '../../../../platform/lib/sessionPlacement.js';
 import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
+import { urnPrefix } from '../../../../../shared/lib/urnScheme.js';
 
 export type Candidate = {
   worker: { kind: 'WORKER'; id: string; name: string; urn: string };
@@ -64,7 +65,7 @@ function batchedRoleTasks(
     // Count Agent links, not contributed memories: an intermediate Agent with no memory still has depth.
     const depth = chainOf(agentId).indexOf(hit.inheritedFrom?.agentId ?? root.firstId);
     if (depth < 0) return miss();
-    const out = { depth, taskUrn: `hrn:node:${task.memory.urn}:${taskLoc}` };
+    const out = { depth, taskUrn: `${urnPrefix('node')}${task.memory.urn}:${taskLoc}` };
     roleTaskByAgent.set(agentId, out);
     return out;
   };

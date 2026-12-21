@@ -5,7 +5,6 @@
  * row no live Agent points at (a deleted Agent's, or one never attached), which is nobody's instructions and which the
  * rulings leave as it was. Every other class is never a definition.
  */
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { memoryAccessRules } from './memoryAccessRules.js';
 import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 

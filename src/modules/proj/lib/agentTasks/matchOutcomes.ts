@@ -15,7 +15,7 @@
  * Time is the database clock, never the process's.
  */
 
-import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../generated/prisma/index.js';
 import type { Requirements } from './matcher.js';
 
 import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';

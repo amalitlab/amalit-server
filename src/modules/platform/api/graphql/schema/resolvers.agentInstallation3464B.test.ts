@@ -1,0 +1,266 @@
+/**
+ * #3464 slice B (Q1, Holger's ruling A): `App.agentInstallation(agentRef:)` says whether an Agent is usable in this App and,
+ * when it is not, why. The lists (`Agent.apps`, `apps(filter.agentRef)`) keep naming installs that are not usable.
+ *
+ * Gate: Riana's R1-R5 and pins (AT0.5009.8), the amendment's precedence (AT0.5009.10).
+ * Fine reasons (OWNER_NOT_ELIGIBLE, LICENSE_*) go only to an org ADMIN (platform ADMIN/OWNER included) or, for a user-owned
+ * App, its owner or a current owner-role member; every other caller in the install-list audience gets LICENSE_UNAVAILABLE
+ * (APP_UNINSTALLED is an App fact and stays). An impersonated session, a worker-bound session and an App key get the coarse one.
+ */
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { PrismaClient } from '../../../../../generated/prisma/index.js';
+import { db } from '../../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { generateId } from '../../../../../shared/lib/id.js';
+import { runAsActor } from '../../../../../shared/lib/requestActor.js';
+import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+
+const App = resolvers.App as any;
+const Agent = resolvers.Agent as any;
+const ctxOf = (userId: string | null, roles: string[] = ['READER'], extra: object = {}): Context =>
+  ({ db, userId, roles, ...extra }) as Context;
+const ask = (ctx: Context, appId: string, agentRef: string) => App.agentInstallation({ id: appId }, { agentRef }, ctx);
+const status = (reason: string | null) => ({ usable: reason === null, reason });
+
+type Row = { id: string; organizationId: string | null; ownerUserId: string | null };
+let agent: Row;
+let other: Row;
+let home: { id: string; urn: string };
+let lapsed: { id: string };
+let platformAdmin: string;
+let lapsedAdmin: string;
+let lapsedReader: string;
+let homeMember: string;
+let outsider: string;
+const appIds: Record<string, string> = {};
+const tag = () => generateId().slice(-8);
+
+beforeEach(async () => {
+  await cleanDb(db);
+  const t = tag();
+  const mkOrg = (name: string, data: object = {}) =>
+    db.organization.create({ data: { id: generateId(), name, urn: `${name}-${t}`, ...data } });
+  home = await mkOrg('home');
+  lapsed = await mkOrg('lapsed');
+  const licensed = await mkOrg('licensed');
+  const nogrant = await mkOrg('nogrant');
+  const importerOnly = await mkOrg('importer-only');
+  const gone = await mkOrg('gone', { deletedAt: new Date() });
+  const mkUser = (name: string, roles: ('READER' | 'ADMIN')[] = ['READER']) =>
+    db.user.create({ data: { id: generateId(), githubUsername: `${name}-${t}`, roles } }).then((u) => u.id);
+  platformAdmin = await mkUser('padmin', ['ADMIN']);
+  lapsedAdmin = await mkUser('ladmin');
+  lapsedReader = await mkUser('lreader');
+  homeMember = await mkUser('hmember');
+  outsider = await mkUser('outsider');
+  const member = (organizationId: string, userId: string, role: 'ADMIN' | 'READER') =>
+    db.orgMember.create({ data: { id: generateId(), organizationId, userId, role } });
+  await member(lapsed.id, lapsedAdmin, 'ADMIN');
+  await member(lapsed.id, lapsedReader, 'READER');
+  await member(home.id, homeMember, 'READER');
+  const mkAgent = (name: string) => db.agent.create({
+    data: { id: generateId(), organizationId: home.id, urn: `${home.urn}:${name}`, name, visibility: 'PUBLIC' },
+  });
+  agent = await mkAgent('counted');
+  other = await mkAgent('importer');
+  const mkApp = async (key: string, orgId: string, agentId: string, data: object = {}) => {
+    const app = await db.app.create({ data: { id: generateId(), name: key, urn: `${key}-${t}:app`, organizationId: orgId, ...data } });
+    await db.appAgent.create({ data: { appId: app.id, agentId } });
+    appIds[key] = app.id;
+  };
+  await db.agentOrgGrant.create({ data: { orgId: home.id, agentId: agent.id, activatedAt: new Date(), revokedAt: new Date() } });
+  await mkApp('usableRow', home.id, agent.id);
+  await db.agentOrgGrant.create({ data: { orgId: licensed.id, agentId: agent.id, activatedAt: new Date() } });
+  await db.agentOrgGrant.create({ data: { orgId: licensed.id, agentId: other.id, activatedAt: new Date() } });
+  await mkApp('usableDerived', licensed.id, other.id);
+  await db.agentOrgGrant.create({ data: { orgId: lapsed.id, agentId: agent.id, activatedAt: new Date(), revokedAt: new Date() } });
+  await mkApp('revokedRow', lapsed.id, agent.id);
+  await mkApp('unlicensedRow', nogrant.id, agent.id);
+  await db.agentOrgGrant.create({ data: { orgId: importerOnly.id, agentId: other.id, activatedAt: new Date() } }); // the importer's, not the Agent's
+  await mkApp('unlicensedDerived', importerOnly.id, other.id);
+  await mkApp('uninstalled', home.id, agent.id, { uninstalledAt: new Date() });
+  // A derived install in the Agent's OWN organization (the App holds the importer `other`, also home's) under that organization's
+  // own REVOKED grant: main does not count it (loadAppInstallationPage admits a derived install only under an active grant, or none
+  // at all in the Agent's own organization), and neither does the reason (Gabriel's blind P2 at 3503f3c1 asked; answered with this).
+  await mkApp('sameOrgDerived', home.id, other.id);
+  await mkApp('deletedOrg', gone.id, agent.id);
+  await db.agentImport.create({
+    data: { parentAgentId: other.id, importedAgentId: agent.id, position: 1, agentOrgGrantOrgId: licensed.id, agentOrgGrantAgentId: agent.id },
+  });
+});
+afterAll(() => db.$disconnect());
+
+describe('the reason, one definition of usable (R3)', () => {
+  it.each([
+    ['usableRow', null],
+    ['usableDerived', null],
+    ['sameOrgDerived', 'LICENSE_REVOKED'], // as on main: a derived install is judged by the grant that exists, even in the Agent's own organization
+    ['revokedRow', 'LICENSE_REVOKED'],
+    ['unlicensedRow', 'LICENSE_MISSING'],
+    ['unlicensedDerived', 'LICENSE_MISSING'], // the importer's active grant licenses nothing for this App
+    ['uninstalled', 'APP_UNINSTALLED'],
+  ])('%s reads %s for a platform admin', async (key, reason) => {
+    expect(await ask(ctxOf(platformAdmin, ['ADMIN']), appIds[key]!, agent.id)).toEqual(status(reason));
+  });
+
+  it('a deleted organization\'s App has no entry at all, through the platform-admin and member arms alike (R4)', async () => {
+    expect(await ask(ctxOf(platformAdmin, ['ADMIN']), appIds.deletedOrg!, agent.id)).toBeNull();
+    expect(await ask(ctxOf(lapsedAdmin), appIds.deletedOrg!, agent.id)).toBeNull();
+  });
+
+  it('a DERIVED install reads the App holder\'s own grant, never the importer\'s (pin 3)', async () => {
+    await db.agentOrgGrant.update({
+      where: { orgId_agentId: { orgId: (await db.app.findUniqueOrThrow({ where: { id: appIds.usableDerived! } })).organizationId!, agentId: other.id } },
+      data: { revokedAt: new Date() },
+    }); // the importer's grant is now revoked; the holder's own grant for the imported Agent is still active
+    expect(await ask(ctxOf(platformAdmin, ['ADMIN']), appIds.usableDerived!, agent.id)).toEqual(status(null));
+  });
+
+  it.each([
+    ['revoked', { activatedAt: new Date(), revokedAt: new Date() }, 'LICENSE_REVOKED'],
+    ['expired', { activatedAt: new Date(), expiresAt: new Date('2000-01-01T00:00:00Z') }, 'LICENSE_EXPIRED'],
+    ['not yet activated', { activatedAt: null }, 'LICENSE_NOT_YET_ACTIVE'],
+    ['active', { activatedAt: new Date() }, null],
+  ])('a foreign org grant that is %s', async (_name, grant, reason) => {
+    await db.agentOrgGrant.update({ where: { orgId_agentId: { orgId: lapsed.id, agentId: agent.id } }, data: { revokedAt: null, ...grant } });
+    expect(await ask(ctxOf(platformAdmin, ['ADMIN']), appIds.revokedRow!, agent.id)).toEqual(status(reason));
+  });
+
+  it('precedence: a revoked and expired grant reads revoked; an uninstalled App reads uninstalled before any licence reason', async () => {
+    await db.agentOrgGrant.update({
+      where: { orgId_agentId: { orgId: lapsed.id, agentId: agent.id } },
+      data: { revokedAt: new Date(), expiresAt: new Date('2000-01-01T00:00:00Z') },
+    });
+    expect(await ask(ctxOf(platformAdmin, ['ADMIN']), appIds.revokedRow!, agent.id)).toEqual(status('LICENSE_REVOKED'));
+    await db.app.update({ where: { id: appIds.revokedRow! }, data: { uninstalledAt: new Date() } });
+    expect(await ask(ctxOf(platformAdmin, ['ADMIN']), appIds.revokedRow!, agent.id)).toEqual(status('APP_UNINSTALLED'));
+  });
+});
+
+describe('who learns which reason (pin 2, R1)', () => {
+  it('an org ADMIN reads the fine reason; a plain member reads the coarse one; an uninstalled App stays an App fact', async () => {
+    expect(await ask(ctxOf(lapsedAdmin), appIds.revokedRow!, agent.id)).toEqual(status('LICENSE_REVOKED'));
+    expect(await ask(ctxOf(lapsedReader), appIds.revokedRow!, agent.id)).toEqual(status('LICENSE_UNAVAILABLE'));
+    expect(await ask(ctxOf(homeMember), appIds.uninstalled!, agent.id)).toEqual(status('APP_UNINSTALLED'));
+  });
+
+  it('an impersonated admin gets the coarse reason (the impersonation arm)', async () => {
+    const impersonated = ctxOf(lapsedAdmin, [], { impersonation: { orgId: lapsed.id } });
+    expect(await ask(impersonated, appIds.revokedRow!, agent.id)).toEqual(status('LICENSE_UNAVAILABLE'));
+  });
+
+  it('a worker-bound session of an admin gets the coarse reason (the worker arm)', async () => {
+    const read = () => ask(ctxOf(lapsedAdmin), appIds.revokedRow!, agent.id);
+    expect(await runAsActor({ workerId: generateId(), agentId: agent.id }, read)).toEqual(status('LICENSE_UNAVAILABLE'));
+  });
+
+  it('a role change between two requests is judged on the next request (R5)', async () => {
+    expect(await ask(ctxOf(lapsedAdmin), appIds.revokedRow!, agent.id)).toEqual(status('LICENSE_REVOKED'));
+    await db.orgMember.updateMany({ where: { organizationId: lapsed.id, userId: lapsedAdmin }, data: { role: 'READER' } });
+    expect(await ask(ctxOf(lapsedAdmin), appIds.revokedRow!, agent.id)).toEqual(status('LICENSE_UNAVAILABLE'));
+  });
+
+  it('the four null cases are the same null: an unknown ref, an unreadable Agent, an Agent not installed here, and an outsider (R1, pin 1, pin 4)', async () => {
+    const t = tag();
+    const foreign = await db.organization.create({ data: { id: generateId(), name: 'fx', urn: `fx-${t}` } });
+    const hidden = await db.agent.create({
+      data: { id: generateId(), organizationId: foreign.id, urn: `fx-${t}:hidden`, name: 'hidden', visibility: 'PERSONAL' },
+    });
+    const asLapsedAdmin = ctxOf(lapsedAdmin);
+    const cases = await Promise.all([
+      ask(asLapsedAdmin, appIds.revokedRow!, generateId()), // no such Agent
+      ask(asLapsedAdmin, appIds.revokedRow!, hidden.id), // an Agent the caller cannot read
+      ask(asLapsedAdmin, appIds.revokedRow!, other.id), // a real Agent, installed in other Apps but not in this one
+      ask(ctxOf(outsider), appIds.revokedRow!, agent.id), // a caller outside the App's organization
+    ]);
+    expect(cases).toEqual([null, null, null, null]);
+  });
+
+  it('a plain member of a user-owned App reads null; its owner reads the fine reason', async () => {
+    const mine = await db.app.create({ data: { id: generateId(), name: 'p', urn: `p-${tag()}:app`, ownerUserId: outsider } });
+    await db.appAgent.create({ data: { appId: mine.id, agentId: agent.id } });
+    await db.agentSubscription.create({ data: { userId: outsider, agentId: agent.id, activatedAt: new Date(), revokedAt: new Date() } });
+    await db.appMember.create({ data: { appId: mine.id, userId: homeMember, role: 'member' } });
+    expect(await ask(ctxOf(homeMember), mine.id, agent.id)).toBeNull();
+    expect(await ask(ctxOf(outsider), mine.id, agent.id)).toEqual(status('LICENSE_REVOKED'));
+  });
+});
+
+describe('the personal App whose owner is no longer eligible (amendment 1 and 2)', () => {
+  it('the owner leaves the organization while the subscription is active: OWNER_NOT_ELIGIBLE, appCount drops, the list keeps the App', async () => {
+    const orgAgent = await db.agent.create({
+      data: { id: generateId(), organizationId: home.id, urn: `${home.urn}:orgonly`, name: 'orgonly', visibility: 'ORGANIZATION' },
+    });
+    const owner = homeMember;
+    const mine = await db.app.create({ data: { id: generateId(), name: 'owned', urn: `owned-${tag()}:app`, ownerUserId: owner } });
+    await db.appAgent.create({ data: { appId: mine.id, agentId: orgAgent.id } });
+    await db.agentSubscription.create({ data: { userId: owner, agentId: orgAgent.id, activatedAt: new Date() } });
+    // A user-owned App's fine audience is its owner or a current owner-role member: the platform role is not a claim on it.
+    const keeper = await db.user.create({ data: { id: generateId(), githubUsername: `keeper-${tag()}`, roles: ['READER'] } }).then((u) => u.id);
+    await db.orgMember.create({ data: { id: generateId(), organizationId: home.id, userId: keeper, role: 'READER' } });
+    await db.appMember.create({ data: { appId: mine.id, userId: keeper, role: 'owner' } });
+    const viewer = ctxOf(keeper);
+    expect(await ask(ctxOf(platformAdmin, ['ADMIN']), mine.id, orgAgent.id)).toBeNull();
+    expect(await ask(viewer, mine.id, orgAgent.id)).toEqual(status(null));
+    const before = await Agent.appCount(orgAgent, {}, viewer);
+    await db.orgMember.updateMany({ where: { organizationId: home.id, userId: owner }, data: { deletedAt: new Date() } });
+    expect(await ask(viewer, mine.id, orgAgent.id)).toEqual(status('OWNER_NOT_ELIGIBLE'));
+    // The owner, no longer a member, no longer reads the Agent: null, the Agent read gate is not loosened to serve a reason (R2).
+    expect(await ask(ctxOf(owner), mine.id, orgAgent.id)).toBeNull();
+    expect(await Agent.appCount(orgAgent, {}, viewer)).toBe(before - 1);
+    const listed = await Agent.apps(orgAgent, {}, viewer);
+    expect(listed.map((a: { id: string }) => a.id)).toContain(mine.id);
+  });
+});
+
+describe('parity with the lists (R2) and cost (R5)', () => {
+  it('non-null only where the list shows the install; the usable ones equal appCount while the list is longer', async () => {
+    const viewer = ctxOf(platformAdmin, ['ADMIN']);
+    const listed: Array<{ id: string }> = await Agent.apps(agent, {}, viewer);
+    const answers = await Promise.all(listed.map((a) => ask(viewer, a.id, agent.id)));
+    const unanswered = listed.filter((_, i) => answers[i] === null).map((a) => Object.keys(appIds).find((k) => appIds[k] === a.id));
+    // Listed but null: a deleted organization's App stays in a platform admin's list (the list's row arm has no organization
+    // liveness) and the field answers nothing for it (R4). It is the one such row; the SDL says so.
+    expect(unanswered).toEqual(['deletedOrg']);
+    const usable = answers.filter((s) => s !== null && s.usable).length;
+    expect(usable).toBe(await Agent.appCount(agent, {}, viewer));
+    // Independent of the field: main's count for this fixture is the row and the licensed derived install; the same-organization
+    // derived install under a revoked grant is not counted there either (usableAppCount3464 pins that on main).
+    expect(usable).toBe(2);
+    expect(listed.length).toBeGreaterThan(usable);
+    expect(answers.filter((s) => s !== null && !s.usable).every((s) => s.reason !== null)).toBe(true);
+  });
+
+  const measured = new PrismaClient({ log: [{ emit: 'event', level: 'query' }] });
+  let statements: string[] = [];
+  measured.$on('query', (e) => statements.push(e.query));
+  afterAll(() => measured.$disconnect());
+
+  it('a list of Apps reads the licences in one batch: the licence statements do not grow with the Apps', async () => {
+    const viewer = { ...ctxOf(platformAdmin, ['ADMIN']), db: measured } as Context;
+    // The reads depend on the KINDS of install asked (a derived install reads the import chain's grants), not on how many Apps ask.
+    // So the six are replicas of the two: the same two kinds, more Apps. A read per App would triple the statements.
+    const keys = ['usableRow', 'usableDerived'];
+    for (const [i, kind] of (['usableRow', 'usableDerived', 'usableRow', 'usableDerived'] as const).entries()) {
+      const src = await db.app.findUniqueOrThrow({ where: { id: appIds[kind]! }, include: { appAgents: true } });
+      const copy = await db.app.create({ data: { id: generateId(), name: `${kind}-${i}`, urn: `${kind}-copy${i}-${tag()}:app`, organizationId: src.organizationId } });
+      await db.appAgent.create({ data: { appId: copy.id, agentId: src.appAgents[0]!.agentId } });
+      appIds[`${kind}Copy${i}`] = copy.id;
+      keys.push(`${kind}Copy${i}`);
+    }
+    let counted: string[] = [];
+    const run = async (n: number) => {
+      statements = [];
+      await Promise.all(keys.slice(0, n).map((k) => App.agentInstallation({ id: appIds[k]! }, { agentRef: agent.id }, viewer)));
+      // The licence reads only: the grants and subscriptions the one batch reads. An organization read (the fine-reason admin check,
+      // once per organization per request, R5) grows with the number of distinct organizations by design and is not counted.
+      counted = statements.filter((q) => /agent_org_grants|agent_subscriptions/.test(q));
+      return counted.length;
+    };
+    const two = await run(2);
+    const twoStatements = counted;
+    const six = await run(6);
+    expect(two).toBeGreaterThan(0);
+    expect(six, `two Apps read:\n${twoStatements.join('\n')}\n\nsix Apps read:\n${counted.join('\n')}`).toBe(two); // the licence reads are one batch, however many Apps ask
+  });
+});

@@ -27,7 +27,7 @@
  * Reads only: nothing is written, and no lock is taken (the caller runs it on one repeatable-read snapshot).
  */
 
-import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../generated/prisma/index.js';
 import { composeWorkerUrn } from '../../../../shared/lib/entityRef/workerUrn.js';
 import { normalizeUrnForLookup } from '../../../../shared/lib/urn.js';
 import { HOST_LAPSE_CHECK_INS_DEFAULT, isRegistrationLive } from '../agentTasks/hosts.js';

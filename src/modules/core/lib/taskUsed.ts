@@ -12,7 +12,7 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { GraphQLError } from 'graphql';
-import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
+import type { Prisma } from '../../../generated/prisma/index.js';
 import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
 import { isMemoryReadableFresh } from '../api/graphql/schema/resolvers.helpers.js';
 import { coreNeeds } from '../needs.js';

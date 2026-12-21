@@ -26,7 +26,7 @@
  * with a registration holding it shared and waiting for its row (#4241 blind review, Diego P2-1).
  */
 
-import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../generated/prisma/index.js';
 import { normalizeFamily } from '../../../platform/lib/family.js';
 import { HOST_ID_PATTERN, isHostToken } from './types.js';
 

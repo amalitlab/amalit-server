@@ -14,7 +14,7 @@
  * identifies every row, so following the continuation returns each row once.
  */
 import { Buffer } from 'node:buffer';
-import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
+import { Prisma } from '../../../generated/prisma/index.js';
 
 import type { DbClient as Db } from '../../../shared/integrations/db/dbClient.js';
 

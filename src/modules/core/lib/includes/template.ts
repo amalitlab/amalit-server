@@ -2,7 +2,6 @@ import { spliceIncludes, type SpliceOptions } from './spliceIncludes.js';
 import { LiteralGuardCollision, makeLiteralGuard, restoreLiteralTags } from './literalGuard.js';
 import { ResolutionBudget, isContentResolutionLimitError } from './resolutionBudget.js';
 import { renderBudgeted } from './budgetedWriter.js';
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { decryptNodeFields } from '../nodeCrypto.js';
 import { sessionKeyCache } from '../sessionKeyCache.js';
 import {

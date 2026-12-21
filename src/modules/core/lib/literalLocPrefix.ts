@@ -1,4 +1,3 @@
-import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 
 import type { DbClient as Db } from '../../../shared/integrations/db/dbClient.js';
 

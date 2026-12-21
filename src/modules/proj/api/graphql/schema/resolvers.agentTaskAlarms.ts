@@ -51,7 +51,7 @@ import {
   TEAM_DARK_EVENT_TYPE,
 } from '../../../lib/agentTasks/alarmWords.js';
 import { GraphQLError, type GraphQLResolveInfo } from 'graphql';
-import type { Prisma, PrismaClient } from '../../../../../generated/prisma/index.js';
+import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { emitTaskWarnings, type TaskWarningCode } from './resolvers.taskWarnings.js';
@@ -95,6 +95,7 @@ import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { applyTeamReadStatementBudget, isPrismaBusyExhaustion, TeamReadBusyError } from '../../../lib/agentTasks/teamReadBudget.js';
 import { updateTeamEvent, upsertWorkerAvailability } from '../../../../platform/lib/agentTasks/teamLogStore.js';
 import type { DbClient } from '../../../../../shared/integrations/db/dbClient.js';
+import { hasCurrentScheme } from '../../../../../shared/lib/urnScheme.js';
 
 /**
  * #6888: what these doors ask of `team` (`proj/needs.ts`, `alarmDoors`): the host-lapse lock, the end of a live context
@@ -183,7 +184,7 @@ export async function resolveAvailabilityWorker(
     if (!workerId || !row || row.appId !== app.id) throw workerNotFound(r);
     return { workerId, app, actor };
   }
-  if (!isId(r) && !r.startsWith('hrn:')) throw badInput('Name the worker by id or URN, or pass appRef with its name.');
+  if (!isId(r) && !hasCurrentScheme(r)) throw badInput('Name the worker by id or URN, or pass appRef with its name.');
   const workerId = await resolveTaskWorkerId(ctx, '', r);
   const row = workerId ? await ctx.db.worker.findUnique({ where: { id: workerId }, select: { appId: true } }) : null;
   const app = row ? await loadApp(ctx, row.appId) : null;

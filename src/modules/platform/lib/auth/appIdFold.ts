@@ -5,7 +5,6 @@
  * (`./memoryAccessRules.ts`); `platform`'s own readers (the system record audience, the App memory scope) import it here.
  * The calls it makes inside `platform` (read grants, the App's own memory, participation) stay direct calls, as before.
  */
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { personalOrgAgentTextBatch } from './personalOrgAgentInstall.js';
 import { loadAppInstallationPage } from '../appInstallations.js';
 import { participantAppIds, participantAppWhere, userOwnedTeamSpaceIdsForMember } from './appParticipation.js';

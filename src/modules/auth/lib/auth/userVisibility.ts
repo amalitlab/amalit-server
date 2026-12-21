@@ -1,4 +1,3 @@
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 import { liveMembershipsOf, type MembershipReads } from './liveMemberships.js';
 import { LIVE_ORG_MEMBERSHIP } from './liveOrgMembership.js';

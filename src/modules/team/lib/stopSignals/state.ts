@@ -20,7 +20,7 @@
  * ordered. Never upgraded from shared to exclusive in one transaction.
  */
 
-import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../generated/prisma/index.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 
 import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';

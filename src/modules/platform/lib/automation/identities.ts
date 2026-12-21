@@ -1,5 +1,5 @@
 /** Non-secret execution identities included in automation consent (#1719). */
-import type { PrismaClient, AiServiceConfig, McpServer, HomeAssistantInstance } from '../../../../generated/prisma/index.js';
+import type { AiServiceConfig, McpServer, HomeAssistantInstance } from '../../../../generated/prisma/index.js';
 import { NoAiConfigAvailableError } from '../aiConfig.js';
 import { requestedAiConfigName, resolveRunAiConfig } from '../runner/runAiConfig.js';
 import { type OwnerRef, orgIdOf } from '../../../auth/lib/owner.js';

@@ -8,7 +8,6 @@
 import type { Express, Request, Response } from 'express';
 import { db } from '../../../shared/integrations/db/client.js';
 import { mintAppRun, publishRunRequested, RunLaunchDeniedError } from '../jobs/appRuns.js';
-import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { safeEqual } from '../../../shared/lib/constantTime.js';
 import { frameUntrustedExternalContent } from '../lib/untrustedContent.js';
 import { redactUrl } from '../../../shared/lib/webUrl.js';

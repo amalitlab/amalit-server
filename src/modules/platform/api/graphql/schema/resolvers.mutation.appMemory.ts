@@ -50,6 +50,7 @@ import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
 import { agentSlugFromUrn, normalizeUrnForLookup } from '../../../../../shared/lib/urn.js';
+import { CURRENT_SCHEME } from '../../../../../shared/lib/urnScheme.js';
 import { refusedAppUserMemoryPrincipal, heldAppUserMemoryClasses, isUserOwnerOfApp } from './appUserMemoryEligibility.js';
 import { appUserMemorySlug, APP_USER_MEMORY_MAX_TAIL } from '../../../lib/appUserMemoryName.js';
 import { withFsProjectionRollback } from '../../../../core/lib/fsProjectionRollback.js';
@@ -877,7 +878,7 @@ export async function attachableMemoriesPage(
   const literal = (text: string) => text.replace(/[\\%_]/g, (c) => `\\${c}`);
   const raw = query?.trim() ?? '';
   const needle = literal(raw);
-  const urnNeedle = literal(raw.replace(/^hrn:mem:/i, ''));
+  const urnNeedle = literal(raw.replace(new RegExp(`^${CURRENT_SCHEME}:mem:`, 'i'), ''));
   const where: Prisma.MemoryWhereInput = {
     id: { in: ids },
     deletedAt: null,

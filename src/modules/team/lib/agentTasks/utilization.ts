@@ -5,7 +5,7 @@
  * roster gate: V37). Advisory only; never a matching or authorization input. The saturation EPISODE and its alarm are
  * `saturation.ts`'s (cor:agt:060:14, :15); this read never writes.
  */
-import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../generated/prisma/index.js';
 import { loadWorkerWorkStates } from '../../../proj/lib/agentTasks/matcher.js';
 import type { ModelTier } from '../../../platform/lib/family.js';
 import { latestMatchOutcomes, type LatestMatchOutcome } from '../../../proj/lib/agentTasks/matchOutcomes.js';

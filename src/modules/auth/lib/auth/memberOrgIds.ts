@@ -18,7 +18,6 @@
  * rather than calling this helper.
  */
 
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { liveMembershipsOf, type MembershipReads } from './liveMemberships.js';
 import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 

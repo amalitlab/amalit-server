@@ -3,7 +3,6 @@
  * The manager arm preserves the existing Agent ownership gate.
  * Caps report existing writes; callers use presence for record admission.
  */
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { FULL, NONE, READ, WRITE, type GrantWithCaps } from '@hadron-memory/access-control';
 import { resolveUserApps } from '../../../auth/auth/user-app-resolution.js';
 import { getAppMemoryCandidates, participantSystemMemoryFolds } from './appIdFold.js';

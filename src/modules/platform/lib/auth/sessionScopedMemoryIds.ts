@@ -46,7 +46,6 @@ import { personalOrgAgentTextAllowed } from './personalOrgAgentInstall.js';
  * intersection with a set that was never meant to cover them.
  */
 
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { isAgentInstalledAndLicensed } from '../appAgent.js';
 import { isActiveAgentSubscription } from '../agentSubscription.js';
 import { loadSessionBinding } from '../sessionBinding.js';

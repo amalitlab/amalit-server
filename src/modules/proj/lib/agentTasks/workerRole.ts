@@ -13,7 +13,6 @@
  * after it would invert the order of writers that lock a worker and then its tasks (a retirement). A recast that
  * committed before this statement is seen; one that commits after it is ordered after the act.
  */
-import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 
 import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 

@@ -20,7 +20,7 @@ import { resolveAppInstallation, lockAppInstallation, lockAppAgentCustomization 
  * in this module serves.
  */
 import { GraphQLError } from 'graphql';
-import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
+import type { Prisma } from '../../../generated/prisma/index.js';
 import { lockWorkersForAssignment } from './agentTasks/workerLock.js';
 import { isCompiledBootPrompt } from './bootPrompt.js';
 import { currentActor, currentActorAmbiguity } from '../../../shared/lib/requestActor.js';

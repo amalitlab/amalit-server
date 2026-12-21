@@ -4,7 +4,6 @@
  * through its slot `sharedDataFields` (`core/needs.ts`); the declaration lives in the Agent's definition, which is
  * `platform`'s, so `platform` answers. The composition fills the slot with {@link declaredMemoryWideFields}.
  */
-import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { RESERVED_KEYS, type DataHostMemory } from '../../core/lib/memoryDataView.js';
 import { parseExtractionField } from './chatExtraction.js';
 import { isAgentInstalledAndLicensed } from './appAgent.js';

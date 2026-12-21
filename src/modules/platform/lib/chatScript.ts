@@ -21,7 +21,6 @@
  * Stays live by ruling Q10: the memory-wide-field list (`declaredMemoryWideFields`), read inside the
  * condition layer. A pin states it.
  */
-import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { buildPrismaMemoryLayer } from '../../core/lib/edge-conditions/prisma-memory-layer.js';
 import type { MemoryLayerHandle } from '../../core/lib/edge-conditions/scope-resolver.js';
 import type { DbClient } from '../../../shared/integrations/db/dbClient.js';

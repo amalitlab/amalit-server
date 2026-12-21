@@ -53,7 +53,7 @@ import { alarmReasonsOf, enumReasons } from '../../../lib/tickers/reasonViews.js
 import { EVENT_REASONS, FILTER_VALUE_MAX, eventReasonsOf } from '../../../lib/tickers/eventReasons.js';
 import { tickCodeOfSlug } from '../../../lib/tickers/tickCode.js';
 import { loadDeliverySettings, parseDeliverySettingsPatch, validateDeliverySettings, type DeliverySettings } from '../../../lib/tickers/deliverySettings.js';
-import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../../generated/prisma/index.js';
 import { launchAfterTeamResume } from '../../../lib/hostOperations/launch.js';
 import { type Context, getAccessibleMemoryIds, pageArgs, pageEnvelope, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import {
@@ -80,6 +80,7 @@ import { resolveWorkerRef } from '../../../../platform/lib/entityRef/workerRef.j
 import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
 import { WorkerNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveChannelRefId } from '../../../../platform/lib/entityRef/channelRef.js';
+import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { mentionTokenOf } from '../../../../platform/lib/mentionToken.js';
 import { normalizeUrnForLookup } from '../../../../../shared/lib/urn.js';
@@ -374,7 +375,7 @@ async function liveGrantFor(tx: Prisma.TransactionClient, appId: string, actor: 
 
 export async function assertNameFree(tx: Prisma.TransactionClient, appId: string, name: string, exceptId?: string): Promise<void> {
   const clash = await tx.ticker.findFirst({
-    where: { appId, deletedAt: null, name: { equals: name, mode: 'insensitive' }, ...(exceptId ? { id: { not: exceptId } } : {}) },
+    where: { appId, deletedAt: null, name: { equals: escapePrismaLikePattern(name), mode: 'insensitive' }, ...(exceptId ? { id: { not: exceptId } } : {}) },
     select: { id: true },
   });
   if (clash) throw taskError('TICKER_NAME_TAKEN', `This App already has a live ticker named "${name}" (names ignore case).`);

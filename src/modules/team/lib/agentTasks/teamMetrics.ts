@@ -17,7 +17,7 @@
  * marker (`is_project`), at any depth; being top-level makes a task nothing. Every task is placed once, under its NEAREST
  * marked proper ancestor ({@link nearestProjectSql}), or in the visible "No project" bucket (AT0) when it has none.
  */
-import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../generated/prisma/index.js';
 import { ASSIGNMENT_EVENT_TYPES, PASSIVE_EVENT_TYPES, TASK_EVENT_TYPES } from '../../../platform/lib/agentTasks/events.js';
 import { loadTeamRoster } from '../../../proj/lib/agentTasks/roster.js';
 import { ALARM_HAS_RECORDED_END_SQL, alarmEpisodeKey, endedAlarmEpisodes } from '../../../proj/lib/agentTasks/stall.js';

@@ -10,6 +10,7 @@
 import { GraphQLError } from 'graphql';
 import type { UrnKind } from '../../../../core/needs.js';
 import { parseUrnV2, composeUrnV2 } from '../../../../../shared/lib/urn.js';
+import { urnPrefix } from '../../../../../shared/lib/urnScheme.js';
 import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { parseAppEventUrn } from '../../../../platform/lib/entityRef/appEventRef.js';
 import { parseTaskHandle } from '../../../lib/agentTasks/handle.js';
@@ -31,7 +32,7 @@ export const agenttaskKind: UrnKind = {
       // Deliberate guard: a single URN segment cannot carry the colon an App-qualified handle needs, so
       // appUrn is null here today; refuse anything else rather than trust that.
       if (!leaf || leaf.appUrn !== null) return null;
-      qualified = `hrn:agenttask:${parsed.root}:${parsed.segments[0]!}:${leaf.handle}`;
+      qualified = `${urnPrefix('agenttask')}${parsed.root}:${parsed.segments[0]!}:${leaf.handle}`;
     } catch (error) {
       if (!refNamesNothing(error)) throw error;
       return null;

@@ -1,4 +1,3 @@
-import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { ownsSession } from './sessionOwnership.js';
 import { DEFAULT_SESSION_DORMANCY_DAYS, isSessionDormant, loadLastEventBySession } from './sessionActivity.js';
 import type { DbClient } from '../../../shared/integrations/db/dbClient.js';

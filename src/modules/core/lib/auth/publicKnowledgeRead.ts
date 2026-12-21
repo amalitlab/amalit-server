@@ -11,7 +11,6 @@
  * PUBLIC read is outside session confinement; all other reads and every write keep their gates. Every user principal, including an
  * impersonation, is unchanged: their PUBLIC reach is already `getOrgReadableMemoryIds`.
  */
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 /** The shape of principal the arm applies to. Structural so GraphQL contexts and MCP auth contexts both fit. */

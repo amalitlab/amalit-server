@@ -4,7 +4,6 @@
  * marker and memory encryption, every record re-verified (cached). The caller
  * has already authorized the reader for each node; this reads nothing else.
  */
-import type { PrismaClient, Prisma } from '../../../../generated/prisma/index.js';
 import { signatureRecordVerifies } from './recordVerify.js';
 import { compareSignaturesForDisplay, deriveSignatureState, rollUpSignatureState, type SignatureState } from './state.js';
 

@@ -75,50 +75,9 @@ function sources(dir = join(__dirname, '..', '..')): Array<[string, string]> {
 }
 
 describe('#7659 no cast hides a transaction as a PrismaClient', () => {
-  /**
-   * #7659 ratchet. These casts predate the change (the no-op `ctx.db as PrismaClient` ones were removed here; 35 remain
-   * ); each hides a transaction client or a widened `DbClient` as a `PrismaClient`. The type now refuses a NEW one
-   * only if this count refuses it: a file may not gain a cast, and a file not listed may have none. Remove a cast, then
-   * lower its number here. `src/shared/integrations/db/client.ts` (the extended client's own definition) is allowed.
-   */
-  const KNOWN_CASTS: Record<string, number> = {
-    'src/modules/billing/lib/metering/costCorrections.ts': 1,
-    'src/modules/billing/lib/metering/index.ts': 1,
-    'src/modules/billing/lib/metering/periodGrant.ts': 2,
-    'src/modules/core/controller/operations/erasePersonMemories.ts': 1,
-    'src/modules/core/controller/operations/restoreAsset.ts': 1,
-    'src/modules/core/controller/operations/softDeleteAsset.ts': 1,
-    'src/modules/core/jobs/backfillSystemMemoryEmbeddings.ts': 1,
-    'src/modules/core/lib/taskUsed.ts': 1,
-    'src/modules/platform/api/graphql/schema/installMemory.ts': 2,
-    'src/modules/platform/api/graphql/schema/resolvers.mutation.app.ts': 1,
-    'src/modules/platform/api/webfetchEvents.ts': 1,
-    'src/modules/platform/controller/operations/ensureAppMember.ts': 1,
-    'src/modules/platform/integrations/mailboxConnect.ts': 1,
-    'src/modules/platform/jobs/appRuns.ts': 1,
-    'src/modules/platform/lib/agentListsTask.ts': 1,
-    'src/modules/platform/lib/auth/installMemory.ts': 1,
-    'src/modules/platform/lib/bootPromptPointer.ts': 6,
-    'src/modules/platform/lib/channelReadState.ts': 1,
-    'src/modules/platform/lib/chatHomeAgent.ts': 1,
-    'src/modules/platform/lib/resumeClaims.ts': 2,
-    'src/modules/platform/lib/runner/runAuthoring.ts': 1,
-    'src/modules/proj/api/graphql/schema/resolvers.agentTask.ts': 1,
-    'src/modules/proj/lib/agentTasks/leadCadence.ts': 1,
-    'src/modules/proj/mcp/taskReadGate.ts': 1,
-    'src/modules/team/lib/agentTasks/hostDelivery.ts': 1,
-    'src/modules/team/lib/agentTasks/sweepRuns.ts': 1,
-    'src/modules/team/lib/contextReset/contextReset.ts': 1,
-  };
-  it('no file gains an `as PrismaClient` cast; only the baseline above remains (counts may only fall)', () => {
-    const seen: Record<string, number> = {};
-    for (const [p, text] of sources()) {
-      const rel = p.replace(/^.*\/src\//, 'src/');
-      if (rel === 'src/shared/integrations/db/client.ts' || /\/test\//.test(rel)) continue;
-      const n = text.split('\n').filter((line) => /\bas (unknown as )?PrismaClient\b/.test(line)).length;
-      if (n) seen[rel] = n;
-    }
-    expect(seen).toEqual(KNOWN_CASTS);
+  it('only the extended client definition in db/client.ts casts to PrismaClient (a cast split over two lines counts too)', () => {
+    const casts = sources().flatMap(([p, text]) => (/\bas\s+(unknown\s+as\s+)?PrismaClient\b/.test(text) ? [p.replace(/^.*\/src\//, 'src/')] : []));
+    expect(casts).toEqual(['src/shared/integrations/db/client.ts']);
   });
 
   it('the monitor acknowledgement builds its transaction context with withoutRequestCaches (the advanceChannelReadState site)', () => {

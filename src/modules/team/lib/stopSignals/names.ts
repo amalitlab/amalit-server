@@ -4,7 +4,6 @@
  * a refusal never names anything outside it. Missing rows fall back to the id.
  */
 
-import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { composeWorkerUrn } from '../../../../shared/lib/entityRef/workerUrn.js';
 import { normalizeUrnForLookup } from '../../../../shared/lib/urn.js';
 

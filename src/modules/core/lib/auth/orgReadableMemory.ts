@@ -35,7 +35,7 @@
 
 import { getMemberOrgIds } from '../../../auth/lib/auth/memberOrgIds.js';
 import type { MembershipReads } from '../../../auth/lib/auth/liveMemberships.js';
-import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
+import type { Prisma } from '../../../../generated/prisma/index.js';
 import { memoryAccessRules } from './memoryAccessRules.js';
 import { subscribedMemoryWhere } from './memorySubscriptionAccess.js';
 import { memoryIdFilter, type OnlyMemoryIds } from './memoryIdScope.js';

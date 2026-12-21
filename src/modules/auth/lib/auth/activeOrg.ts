@@ -37,7 +37,6 @@
  * credential (`cor:api:100`), so callers short-circuit before reaching here.
  */
 
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { getMemberOrgIds } from './memberOrgIds.js';
 import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 

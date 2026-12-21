@@ -13,7 +13,7 @@ import { readInstallBootPrompt } from '../appInstallations.js';
  * The result carries the compiled text with its platform variables still unfilled: the caller fills them from what it
  * knows (a bind knows its worker, a chat only its Agent) and records the values it used.
  */
-import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
+import type { Prisma } from '../../../../generated/prisma/index.js';
 import { newestApprovedAndSignedRevisionForServe, newestApprovedRevisionForServe } from '../../../core/lib/nodeApproval.js';
 import { resolveBootPromptPointer, type StoredBootPromptPointer } from '../bootPromptPointer.js';
 import { readCompiledRevision, sha256Hex } from '../bootCompile/provenance.js';

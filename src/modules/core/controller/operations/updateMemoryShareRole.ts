@@ -14,12 +14,7 @@
  * "record to update not found" gets translated to the typed error.
  */
 
-import {
-  Prisma,
-  type PrismaClient,
-  type MemoryShareRole,
-  type MemoryShare,
-} from '../../../../generated/prisma/index.js';
+import { Prisma, type MemoryShareRole, type MemoryShare } from '../../../../generated/prisma/index.js';
 import { requireFutureShareEnd } from '../../lib/memoryShareEnd.js';
 import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 

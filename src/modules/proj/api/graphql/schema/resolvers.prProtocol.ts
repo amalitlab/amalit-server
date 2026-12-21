@@ -5,7 +5,7 @@
  * any task row. This serializes protocol changes with one another and with existing task lifecycle
  * writes. Reads hold the graph shared and the contributing task rows shared for one coherent answer.
  */
-import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../../generated/prisma/index.js';
 import { recordedKeyCall } from '../../../../platform/lib/hostKeyNeeds.js';
 import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { mutateTask, mayDirectTask, isAssignee, notAssignee, refuseEnded, SEAT_RECEIPT_REMEDY, withReadableTask, resolveTaskRef, taskError, taskNotFound, actorManagesApp, recordInstructedManagerAct, type TaskRow, type TaskActor, type TaskApp } from './resolvers.agentTask.js';

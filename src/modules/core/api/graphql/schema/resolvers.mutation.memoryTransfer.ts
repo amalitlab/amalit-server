@@ -23,6 +23,7 @@ import { ownedBy, ownerRefOf, type OwnerRef } from '../../../../auth/lib/owner.j
 import { countsForOwnerOf } from '../../../../auth/lib/ownerLimits/countsFor.js';
 import { isUserHolding, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
 import { heldSpecRefusal } from '../../../lib/specPlacement.js';
+import { currentUrnPrefixes } from '../../../../../shared/lib/urnScheme.js';
 
 type TransferClass = 'knowledge' | 'group' | 'personal' | 'private';
 type TransferDb = Prisma.TransactionClient;
@@ -253,8 +254,8 @@ async function transferPreview(
   const entryUrns = [...new Set([memory.urn, memory.legacyUrn, ...oldAliases.map((a) => a.urn)]
     .filter((urn): urn is string => !!urn))];
   const entryPrefixes = entryUrns.flatMap((urn) => [
-    `${urn}:`, `hrn:node:${urn}:`, `${urn.replace(':', '::')}::`,
-    `hrn:node:${urn.replace(':', '::')}::`,
+    `${urn}:`, `${urn.replace(':', '::')}::`,
+    ...currentUrnPrefixes('node').flatMap((prefix) => [`${prefix}${urn}:`, `${prefix}${urn.replace(':', '::')}::`]),
   ]);
   const entryRef = { OR: entryPrefixes.map((prefix) => ({ entryNodeUrn: { startsWith: prefix } })) };
   // Only the source tenant's triggers are dependents the source owner can

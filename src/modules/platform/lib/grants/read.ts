@@ -16,7 +16,7 @@
  * The projection is ids and scalars only, with `allows` from S1a's one live function ({@link grantLiveSql}, the database
  * clock) and `state` from the one derivation (#4173, state.ts).
  */
-import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../generated/prisma/index.js';
 import { grantLiveSql } from './live.js';
 import { grantStateSql, type GrantState } from './state.js';
 import { roleAgentReachedBy } from './reach.js';

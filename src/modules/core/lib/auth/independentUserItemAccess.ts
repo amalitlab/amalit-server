@@ -1,4 +1,3 @@
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import type { MembershipReads } from '../../../auth/lib/auth/liveMemberships.js';
 import { getOrgReadableMemoryIds } from './orgReadableMemory.js';
 import { getOrgWritableMemoryIds, getSubscribedWritableMemoryIds } from './orgWritableMemory.js';

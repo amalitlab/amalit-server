@@ -9,7 +9,6 @@
  * here too until PR3 removed the `nodes` / `nodeSearch` queries.)
  */
 
-import type { PrismaClient } from '../../../generated/prisma/index.js';
 import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
 /**

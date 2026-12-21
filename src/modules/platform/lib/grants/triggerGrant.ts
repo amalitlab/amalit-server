@@ -18,7 +18,7 @@
  * own write follows in the same transaction, so a refused or failed act spends nothing and records nothing.
  */
 import { GraphQLError } from 'graphql';
-import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../generated/prisma/index.js';
 import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { boundWorkerId } from '../../../../shared/lib/boundWorker.js';
 import { currentActorAmbiguity } from '../../../../shared/lib/requestActor.js';

@@ -4,7 +4,6 @@
  * resolvers.grantActions.ts); this module owns the projection, and it is the same for every caller: the row's name, source, tool,
  * parameters, enforcement level and issuer rule. The summary template is deliberately NOT projected (ask item 11 is its own slice).
  */
-import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import type { ActionEnforcement, ActionParameter } from './actions.js';
 
 import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';

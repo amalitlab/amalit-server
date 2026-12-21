@@ -28,7 +28,7 @@
  * Pure reads. Nothing here starts, stops or changes anything.
  */
 
-import { AgentLifecycle as AgentLifecycleEnum, Prisma, SweepMode as SweepModeEnum, type PrismaClient } from '../../../../generated/prisma/index.js';
+import { AgentLifecycle as AgentLifecycleEnum, Prisma, SweepMode as SweepModeEnum } from '../../../../generated/prisma/index.js';
 import { isWorkerDormant } from '../../../platform/lib/sessionActivity.js';
 import { recordInEffect } from '../../../proj/lib/agentTasks/availability.js';
 import { loadDeliverySettings } from '../tickers/deliverySettings.js';

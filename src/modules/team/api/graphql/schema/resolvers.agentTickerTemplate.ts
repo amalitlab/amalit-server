@@ -19,6 +19,7 @@ import { cleanName, checkQuietHours, checkReasons, checkAlarmReasons, combineRea
 import { alarmReasonsOf, enumReasons } from '../../../lib/tickers/reasonViews.js';
 import { TICKER_MAX_CADENCE_SECONDS } from '../../../lib/tickers/bounds.js';
 import { lockAgentTemplates, liveTemplates, type TemplateRow } from '../../../lib/tickers/agentTickerTemplates.js';
+import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
 import {
@@ -165,7 +166,7 @@ export const agentTickerTemplateMutations = {
           );
         }
         const clash = await tx.agentTickerTemplate.findFirst({
-          where: { agentId: agent.id, deletedAt: null, name: { equals: name, mode: 'insensitive' } }, select: { id: true },
+          where: { agentId: agent.id, deletedAt: null, name: { equals: escapePrismaLikePattern(name), mode: 'insensitive' } }, select: { id: true },
         });
         if (clash) throw nameTaken(name);
         return tx.agentTickerTemplate.create({
@@ -195,7 +196,7 @@ export const agentTickerTemplateMutations = {
         if (current.revision !== expectedRevision) throw revisionMismatch(id, expectedRevision, current.revision);
         if (typeof data.name === 'string') {
           const clash = await tx.agentTickerTemplate.findFirst({
-            where: { agentId: agent.id, deletedAt: null, id: { not: current.id }, name: { equals: data.name, mode: 'insensitive' } }, select: { id: true },
+            where: { agentId: agent.id, deletedAt: null, id: { not: current.id }, name: { equals: escapePrismaLikePattern(data.name), mode: 'insensitive' } }, select: { id: true },
           });
           if (clash) throw nameTaken(data.name);
         }

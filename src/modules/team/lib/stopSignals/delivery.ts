@@ -22,7 +22,7 @@
  * launches, ticks, stall time) never depends on either key.
  */
 
-import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../generated/prisma/index.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import type { StopLevel } from './state.js';
 import { STOP_NOTICE_WITHDRAWN_EVENT, type StopNoticeKind } from './notices.js';

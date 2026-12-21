@@ -25,7 +25,7 @@
  * hrn:node:hadronmemory.com:hadron-dev-team-vera:work:2138-experiment-spec
  */
 
-import { Prisma, type PrismaClient, type SessionType } from '../../../generated/prisma/index.js';
+import { Prisma, type SessionType } from '../../../generated/prisma/index.js';
 import { isSessionLive, loadLastEventBySession, recentlyTouchedFilter } from './sessionActivity.js';
 // `team`'s pending check, asked through `platform`'s slot `pendingChecks` (`platform/needs.ts`).
 import { loadPendingReasons } from './needsCalls.js';

@@ -29,7 +29,7 @@
  * clock in a second (lock-then-judge, as `readGrantForUpdate` does for one row), and the caller takes this as its LAST lock.
  * An act no grant covers gets the DOOR'S own no-grant refusal: this module returns no grant and names none.
  */
-import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { CLOSED_VALUE_PARAMETER_TYPES, PLATFORM_ACTIONS, REFERENCE_PARAMETER_TYPES, type ActionParameter, type GrantReach } from './actions.js';
 import { GRANT_DB_NOW, chargeGrantUse, grantLiveSql } from './live.js';
