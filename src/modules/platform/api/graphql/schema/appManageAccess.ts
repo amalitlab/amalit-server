@@ -6,10 +6,10 @@
  * answers is projected by the App's own field gates.
  */
 import { platformAdminManagesPersonalApp } from '../../../lib/auth/appManagement.js';
-import { requireOwnerOrOrgRole, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { requireOwnerOrOrgRole, type Context, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 
 export async function requireAppManageAccess(
-  ctx: Context,
+  ctx: ContextBase,
   app: { organizationId: string | null; ownerUserId: string | null },
   required: 'ADMIN' | 'CONTRIBUTOR',
 ): Promise<void> {
@@ -23,7 +23,7 @@ export async function requireAppManageAccess(
  * transaction, inside it, the delete preview, each App an ambiguous old URN names), so none admits more than another.
  */
 export async function requireAppLifecycleAccess(
-  ctx: Context,
+  ctx: ContextBase,
   app: { organizationId: string | null; ownerUserId: string | null },
 ): Promise<void> {
   if (platformAdminManagesPersonalApp(ctx, app, 'app-lifecycle')) return;

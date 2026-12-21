@@ -12,7 +12,7 @@
 // the operations listing (#1894).
 
 import { Prisma } from '../../../../../generated/prisma/index.js';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import {
   actorManagesApp,
   inTaskWriteTx,
@@ -67,7 +67,7 @@ type AssignInput = {
  */
 export async function asSetupManager<T>(
   ctx: Context, appRef: string, instruction: ActInstruction | null | undefined,
-  body: (tx: Prisma.TransactionClient, txCtx: Context, app: TaskApp, actor: TaskActor) => Promise<T>,
+  body: (tx: Prisma.TransactionClient, txCtx: ContextBase, app: TaskApp, actor: TaskActor) => Promise<T>,
   /** `exclusive` for the one write that updates the anchored App row itself (a shared hold cannot be upgraded). */
   lockMode: 'shared' | 'exclusive' = 'shared',
   /** #5259: the door's own refusal (updateAgentTeamHost answers AGENT_TEAM_HOST_NOT_PERMITTED); the gate is the same. */

@@ -1,7 +1,7 @@
 import type { Agent } from '../../../../../generated/prisma/index.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { orgRoleAtLeast } from '../../../../auth/lib/auth/orgRole.js';
-import { isPlatformAdmin, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isPlatformAdmin, type Context, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 
 export type RosterGateAgent = Pick<Agent, 'id' | 'visibility' | 'deletedAt' | 'organizationId' | 'ownerUserId'>;
 
@@ -14,7 +14,7 @@ export type RosterGateAgent = Pick<Agent, 'id' | 'visibility' | 'deletedAt' | 'o
  * A database failure propagates; it never becomes an absent candidate.
  */
 export async function registerReadableAgents(
-  c: Context,
+  c: ContextBase,
   agents: Iterable<RosterGateAgent>,
 ): Promise<(agentId: string) => boolean> {
   const rows = new Map([...agents].map(a => [a.id, a]));

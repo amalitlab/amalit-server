@@ -41,7 +41,7 @@
 import { currentHadronServerId } from '../../../../../shared/lib/hadronServer.js';
 import { GraphQLError } from 'graphql';
 import { Prisma, type MemoryConfigTemplate, type MemoryConfigTemplateRule } from '../../../../../generated/prisma/index.js';
-import { type Context, isPlatformAdmin, requireOrgRole, withoutRequestCaches } from './resolvers.helpers.js';
+import { type Context, isPlatformAdmin, requireOrgRole, withoutRequestCaches, type ContextBase } from './resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
 import { resolveUserRef } from '../../../../auth/lib/entityRef/userRef.js';
@@ -130,7 +130,7 @@ function ownerTypeOf(t: OwnerColumns): TemplateOwnerType {
 }
 
 /** The MANAGE gate for a template's owner (H4). Boolean, so callers can conceal. */
-async function canManageOwner(ctx: Context, owner: OwnerColumns): Promise<boolean> {
+async function canManageOwner(ctx: ContextBase, owner: OwnerColumns): Promise<boolean> {
   if (owner.hadronServerId) {
     if (ctx.impersonation || !isPlatformAdmin(ctx)) return false;
     return !!(await ctx.db.hadronServer.findFirst({ where: { id: owner.hadronServerId, deletedAt: null }, select: { id: true } }));

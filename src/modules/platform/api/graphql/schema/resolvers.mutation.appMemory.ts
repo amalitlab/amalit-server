@@ -60,8 +60,9 @@ import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserv
 import { MemoryNotFoundError } from '../../../../core/lib/asset/gate.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
-import { type Context, holdsContentReadIndependently, memoryIdsHeldIndependently, requireOrgRole, requireOwnerOrOrgRole, MEMORY_INCLUDE, concealUnreadableDenial, withoutRequestCaches, deriveMemorySlug } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, holdsContentReadIndependently, memoryIdsHeldIndependently, requireOrgRole, requireOwnerOrOrgRole, MEMORY_INCLUDE, concealUnreadableDenial, withoutRequestCaches, deriveMemorySlug, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
+import type { DbClient } from '../../../../../shared/integrations/db/dbClient.js';
 
 /** App-associable memory classes (the DB CHECK forbids app_id only on system). */
 type AppMemoryClass = 'app' | 'knowledge' | 'personal' | 'private';
@@ -73,7 +74,7 @@ type AppMemoryClass = 'app' | 'knowledge' | 'personal' | 'private';
  * second query).
  */
 async function loadAppAndAuthorize(
-  ctx: Context,
+  ctx: ContextBase,
   appRef: string,
   klass: AppMemoryClass,
 ): Promise<{
@@ -206,7 +207,7 @@ async function withAppMemoryAuthorityTx<T>(
 }
 
 /** #2843 / cor:acl:010:01: a user tenant's ACTUAL owner, or the existing org ADMIN gate; no user-App platform bypass. */
-async function requireAppMemoryCreator(ctx: Context, app: { organizationId: string | null; ownerUserId: string | null }): Promise<void> {
+async function requireAppMemoryCreator(ctx: ContextBase, app: { organizationId: string | null; ownerUserId: string | null }): Promise<void> {
   if (app.organizationId) await requireOrgRole(ctx, app.organizationId, 'ADMIN');
   else if (!ctx.userId || app.ownerUserId !== ctx.userId) throw authorizationDenied();
 }
@@ -347,7 +348,7 @@ export function isLinkMemoryOwner(memory: LinkAuthorityMemory, userId: string): 
  * its SHARED classes (`ORG_ADMIN_DETACH_CLASSES`: knowledge, group, app; never personal or private, even one anchored in that
  * organization). Shared by detach and (#5276) the memory-side list. No platform-admin arm.
  */
-export async function isLinkMemoryOrgAdmin(db: Context['db'], memory: LinkAuthorityMemory, userId: string): Promise<boolean> {
+export async function isLinkMemoryOrgAdmin(db: DbClient, memory: LinkAuthorityMemory, userId: string): Promise<boolean> {
   if (!memory.organizationId || !(ORG_ADMIN_DETACH_CLASSES as readonly string[]).includes(memory.class)) return false;
   const admin = await db.orgMember.findFirst({
     where: { organizationId: memory.organizationId, userId, ...LIVE_ORG_MEMBERSHIP, role: { in: ['ADMIN', 'OWNER'] } },
@@ -792,7 +793,7 @@ export const appMemoryMutations = {
     //             group, app; never personal or private, even one anchored in that organization): every link of that
     //             memory in that App
     //   attacher: only their own link
-    const authority = async (c: Context): Promise<'owner' | 'attacher' | null> => {
+    const authority = async (c: ContextBase): Promise<'owner' | 'attacher' | null> => {
       const memory = await c.db.memory.findUnique({ where: { id: memoryId }, select: { organizationId: true, ownerUserId: true, userId: true, deletedAt: true, class: true } });
       const currentApp = await c.db.app.findUnique({ where: { id: appId }, select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true } });
       if (!memory || memory.deletedAt || !currentApp || currentApp.deletedAt) return null;
@@ -805,7 +806,7 @@ export const appMemoryMutations = {
       });
       return own ? 'attacher' : null;
     };
-    const denyOrHide = async (c: Context) => {
+    const denyOrHide = async (c: ContextBase) => {
       if (await holdsContentReadIndependently(withoutRequestCaches(c, c.db), memoryId)) throw authorizationDenied();
       throw notFound();
     };
@@ -924,7 +925,7 @@ async function resolveAttachApp(ctx: Context, appRef: string) {
  * door reaches this through `resolveAttachApp`, so both doors keep one admit set.
  */
 async function requireAttachAccess(
-  ctx: Context,
+  ctx: ContextBase,
   app: { id: string; organizationId: string | null; ownerUserId: string | null },
 ): Promise<void> {
   if (isUserOwnerOfApp(app, ctx.userId!)) return;

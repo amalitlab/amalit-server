@@ -6,6 +6,7 @@
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveAppTeamSpaceMemoryIds } from '../../../platform/api/graphql/schema/resolvers.helpers.app.js';
 import { ACCOUNT_USAGE_COLLECTION, parseUsageSnapshot, type UsageSnapshot } from './projection.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 /** Fourteen days of history is more than the weekly shape needs (it asks for a week plus the cycle in flight). */
 export const HISTORY_DAYS = 14;
@@ -27,12 +28,12 @@ export const PROBE_ROW_BUDGET = 100_000;
  * The snapshots per selector, as before. It DROPS `incomplete`: the only caller is the account list (`list.ts`), which reads
  * fully qualified selectors that have nothing to probe and so are never incomplete. A projection MUST use
  * {@link loadAccountUsageCensus}. Use {@link loadAccountUsageCensus} when the caller must know the census was cut short. */
-export async function loadAccountUsageHistory(db: Context['db'], appId: string, now: Date, accounts: readonly AccountSelector[], maxRows: number = MAX_SNAPSHOT_ROWS, probeBudget: number = PROBE_ROW_BUDGET): Promise<UsageSnapshot[][]> {
+export async function loadAccountUsageHistory(db: DbClient, appId: string, now: Date, accounts: readonly AccountSelector[], maxRows: number = MAX_SNAPSHOT_ROWS, probeBudget: number = PROBE_ROW_BUDGET): Promise<UsageSnapshot[][]> {
   return (await loadAccountUsageCensus(db, appId, now, accounts, maxRows, probeBudget)).map((c) => c.snaps);
 }
 
 export async function loadAccountUsageCensus(
-  db: Context['db'], appId: string, now: Date, accounts: readonly AccountSelector[], maxRows: number = MAX_SNAPSHOT_ROWS, probeBudget: number = PROBE_ROW_BUDGET,
+  db: DbClient, appId: string, now: Date, accounts: readonly AccountSelector[], maxRows: number = MAX_SNAPSHOT_ROWS, probeBudget: number = PROBE_ROW_BUDGET,
 ): Promise<AccountCensus[]> {
   const memoryIds = await resolveAppTeamSpaceMemoryIds(db, appId);
   // One result per selector, in order: two selectors with one label but different identities stay apart.

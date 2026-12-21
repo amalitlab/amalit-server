@@ -32,7 +32,7 @@ import { createHash } from 'crypto';
 import { canWriteToMemory } from '../../../../core/mcp/access-control.js';
 import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import {
   canReadApp,
   concealUnreadableDenial,
@@ -225,7 +225,7 @@ export interface QuestionLogView {
 // ─── Principals and gates ────────────────────────────────────────────────────
 
 /** The authenticated actor of this request, server-taken (§7 provenance). */
-function actorOf(ctx: Context): QuestionActor {
+function actorOf(ctx: ContextBase): QuestionActor {
   return { userId: ctx.userId ?? null, workerId: currentActor().workerId, appId: ctx.appId ?? null };
 }
 
@@ -243,7 +243,7 @@ function refuseImpersonation(ctx: Context): void {
  * of this set. Read on `ctx.db`, which is the transaction's client for a gate
  * re-checked inside one; memoized per request (a txCtx drops the memo).
  */
-function callerIdentities(ctx: Context): Promise<Set<string>> {
+function callerIdentities(ctx: ContextBase): Promise<Set<string>> {
   if (!ctx.userId) return Promise.resolve(new Set());
   return (ctx.mergedIdentityCache ??= identitiesOf(ctx.db, ctx.userId));
 }
@@ -285,7 +285,7 @@ interface DeciderReads {
 }
 
 /** The reads on `ctx.db` (a door's `txCtx`, so the transaction's client), none of them kept. */
-function directDeciderReads(ctx: Context, log: Pick<QuestionLogData, 'defaultDeciders' | 'eligibleDeciders'>, memoryId: string): DeciderReads {
+function directDeciderReads(ctx: ContextBase, log: Pick<QuestionLogData, 'defaultDeciders' | 'eligibleDeciders'>, memoryId: string): DeciderReads {
   return {
     survivorOf: async (id) => (await survivors(ctx.db, [id]))[0],
     logDeciders: async () => new Set(await survivors(ctx.db, [...log.defaultDeciders, ...log.eligibleDeciders])),
@@ -302,7 +302,7 @@ function directDeciderReads(ctx: Context, log: Pick<QuestionLogData, 'defaultDec
  * the merge-aware survivors), and be able to write the log's memory NOW as themselves with no role bypass.
  * Read-only. A door passes {@link directDeciderReads} on its `txCtx`; `viewerMayAnswer` passes its page's shared reads.
  */
-async function checkActingDecider(ctx: Context, question: Pick<QuestionData, 'deciders'>, reads: DeciderReads): Promise<DeciderCheck> {
+async function checkActingDecider(ctx: ContextBase, question: Pick<QuestionData, 'deciders'>, reads: DeciderReads): Promise<DeciderCheck> {
   const refuse = (cause: 'not-a-person' | 'not-a-decider', message: string): DeciderCheck => ({ ok: false, code: 'QUESTION_NOT_DECIDER', cause, message });
   if (ctx.impersonation) return { ok: false, code: 'QUESTION_IMPERSONATION_REFUSED', cause: 'impersonation', message: 'Questions cannot be written under impersonation.' };
   // A person is behind the request, and no App key or headless run stands in for them. `appKeyId`, not
@@ -386,18 +386,18 @@ function viewerLogReadsOf(ctx: Context, question: { memoryId: string; loc: strin
  * The worker arm needs a person behind the request (Rook's P3-3 on #1690, the #1713 interim): a
  * pure App key may bind any session of its App, so its worker id alone proves nothing.
  */
-async function isAsker(ctx: Context, d: Pick<QuestionData, 'askedBy'>): Promise<boolean> {
+async function isAsker(ctx: ContextBase, d: Pick<QuestionData, 'askedBy'>): Promise<boolean> {
   return isAskerWith(ctx, askerNeedsIdentities(ctx, d) ? await callerIdentities(ctx) : new Set(), d);
 }
 
 /** Whether judging {@link isAskerWith} on this row needs the caller's identities: a user-named asker the worker arm does not already settle. */
-function askerNeedsIdentities(ctx: Context, d: Pick<QuestionData, 'askedBy'>): boolean {
+function askerNeedsIdentities(ctx: ContextBase, d: Pick<QuestionData, 'askedBy'>): boolean {
   if (ctx.userId && d.askedBy.workerId && d.askedBy.workerId === actorOf(ctx).workerId) return false;
   return !!d.askedBy.userId && !!ctx.userId;
 }
 
 /** {@link isAsker} with the caller's identities already resolved (a list judges many rows against one set). */
-function isAskerWith(ctx: Context, identities: ReadonlySet<string>, d: Pick<QuestionData, 'askedBy'>): boolean {
+function isAskerWith(ctx: ContextBase, identities: ReadonlySet<string>, d: Pick<QuestionData, 'askedBy'>): boolean {
   const actor = actorOf(ctx);
   if (ctx.userId && d.askedBy.workerId && d.askedBy.workerId === actor.workerId) return true;
   if (d.askedBy.userId && ctx.userId && identities.has(d.askedBy.userId)) return true;
@@ -500,7 +500,7 @@ async function withQuestionEntry<T>(
   memoryId: string,
   plan: () => Promise<EntryPlan>,
   authorize: (txCtx: Context) => Promise<void>,
-  write: (tx: Tx, txCtx: Context, planned: EntryPlan) => Promise<T>,
+  write: (tx: Tx, txCtx: ContextBase, planned: EntryPlan) => Promise<T>,
   options: { afterLock?: (tx: Tx) => Promise<void>; timeout?: number } = {},
 ): Promise<T> {
   return mapDeadlockToWriteConflict(memoryId, async () => {
@@ -618,7 +618,7 @@ async function resolveGovernedNode(
  * now. Reuse the canonical write gate as that user, with no platform-admin role bypass,
  * on the door's `txCtx`, whose `db` is the transaction's client (never the pooled client or a request's cached read map).
  */
-async function assertDecidersEligible(txCtx: Context, memoryId: string, userIds: readonly string[]): Promise<void> {
+async function assertDecidersEligible(txCtx: ContextBase, memoryId: string, userIds: readonly string[]): Promise<void> {
   for (const userId of userIds) {
     const user = await txCtx.db.user.findUnique({ where: { id: userId }, select: { deletedAt: true } });
     const writable = user && !user.deletedAt &&
@@ -799,7 +799,7 @@ function requireWritable(view: QuestionView): QuestionData {
  * Lock order: the question row is already held by the approval, so this reads the log with a plain read and never locks it
  * ("a log lock is never taken while a question row is held").
  */
-export function questionApprovalGate(txCtx: Context): (tx: Tx, node: { id: string; memoryId: string }) => Promise<void> {
+export function questionApprovalGate(txCtx: ContextBase): (tx: Tx, node: { id: string; memoryId: string }) => Promise<void> {
   return async (tx, node) => {
     const row = await tx.node.findUniqueOrThrow({ where: { id: node.id }, select: QUESTION_ROW_SELECT });
     const [view] = await evaluateRows(tx, [row]);
@@ -927,7 +927,7 @@ async function lockTaskShared(tx: Tx, taskId: string): Promise<{ id: string; app
   return row ?? null;
 }
 
-async function linkedTaskId(txCtx: Context, tx: Tx, memoryId: string, taskRef: unknown): Promise<string> {
+async function linkedTaskId(txCtx: ContextBase, tx: Tx, memoryId: string, taskRef: unknown): Promise<string> {
   const refuse = (): never => invalidQuestion([{ pointer: '/taskRef', message: TASK_REF_MESSAGE }]);
   const workerId = currentActor().workerId;
   if (!workerId || typeof taskRef !== 'string' || taskRef.trim() === '') return refuse();
@@ -1979,7 +1979,7 @@ async function answerAct(
  * records nothing. The payload is ids, the code, the revision after the write and the state after it: never the
  * answer's option, text or reason. A task that is gone or no longer open gets no event, and the answer stands.
  */
-async function recordOnLinkedTask(tx: Tx, txCtx: Context, final: QuestionData, questionId: string, kind: AnswerEntry['kind']): Promise<void> {
+async function recordOnLinkedTask(tx: Tx, txCtx: ContextBase, final: QuestionData, questionId: string, kind: AnswerEntry['kind']): Promise<void> {
   if (final.taskId == null) return;
   // Under the same share lock as the ask (Beckett P2 on #4644): a task that ends concurrently either ends first (no
   // event) or waits until this answer's event has committed. The last lock this transaction takes.

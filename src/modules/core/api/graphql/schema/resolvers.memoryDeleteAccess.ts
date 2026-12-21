@@ -5,10 +5,10 @@ import { GraphQLError } from 'graphql';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import { platformAdminActsOnUserOwnedMemory } from '../../../lib/auth/platformAdminMemoryActs.js';
-import type { Context } from './resolvers.helpers.js';
+import type { Context, ContextBase } from './resolvers.helpers.js';
 
 /** #5688: the deleteMemory authorization, shared with the caller's capability field. */
-export async function requireMemoryDeleteAccess(authCtx: Context, current: Memory): Promise<void> {
+export async function requireMemoryDeleteAccess(authCtx: ContextBase, current: Memory): Promise<void> {
   if (isInstallMemoryRow(current)) {
     // #2044, R45: whoever manages the App (its owner, an OWNER-role member,
     // an org admin) deletes its install memory by hand, also after the App

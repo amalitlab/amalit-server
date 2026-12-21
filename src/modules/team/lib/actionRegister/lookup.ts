@@ -1,6 +1,6 @@
 /** Shared action-register primitives. Code is open-ended; warning emission keeps its own closed list. */
 import type { Prisma } from '../../../../generated/prisma/index.js';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { canReadMemory, filterReadableMemoryIds } from '../../../core/mcp/access-control.js';
 import { findEffectiveNodeIdByLoc, systemMemoryChain } from '../../../platform/lib/effectiveSystemMemory.js';
 import { isBootPromptItselfRole } from '../../../platform/lib/bootPrompt.js';
@@ -144,7 +144,7 @@ export class PrincipalReadability {
   cover(memoryIds: Iterable<string>): void { for (const id of memoryIds) this.covered.add(id); }
 
   /** `ctx`'s answer for `memoryId` from its own batch, or null when the memory is outside it (ask `canReadMemory`). */
-  answer(ctx: Context, memoryId: string): Promise<boolean> | null {
+  answer(ctx: ContextBase, memoryId: string): Promise<boolean> | null {
     if (!this.covered.has(memoryId)) return null;
     let batch = this.batches.get(ctx);
     if (!batch) {
@@ -168,7 +168,7 @@ export class RegisterLookup {
   private chains = new Map<string, Promise<string[]>>();
   private team: Promise<string | null> | undefined;
   readonly data: RegisterData;
-  constructor(readonly tx: Prisma.TransactionClient, readonly ctx: Context, readonly appId: string, readonly deadline: number, readonly ungatedWorker = false, readonly teamMemoryHint?: string | null, data?: RegisterData) {
+  constructor(readonly tx: Prisma.TransactionClient, readonly ctx: ContextBase, readonly appId: string, readonly deadline: number, readonly ungatedWorker = false, readonly teamMemoryHint?: string | null, data?: RegisterData) {
     // The shared rows belong to ONE bounded transaction; a lookup gating in another would read rows outside its own.
     if (data && data.tx !== tx) throw new Error('RegisterLookup: shared RegisterData belongs to another transaction');
     this.data = data ?? new RegisterData(tx);
@@ -187,7 +187,7 @@ export class RegisterLookup {
     return result;
   }
 
-  readable(ctx: Context, memoryId: string, principalKey: string): Promise<boolean> {
+  readable(ctx: ContextBase, memoryId: string, principalKey: string): Promise<boolean> {
     this.checkDeadline();
     if (this.ungatedWorker) return Promise.resolve(true);
     const key = principalKey + '\u0000' + memoryId;

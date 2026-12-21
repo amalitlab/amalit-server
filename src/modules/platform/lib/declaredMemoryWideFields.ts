@@ -8,6 +8,7 @@ import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { RESERVED_KEYS, type DataHostMemory } from '../../core/lib/memoryDataView.js';
 import { parseExtractionField } from './chatExtraction.js';
 import { isAgentInstalledAndLicensed } from './appAgent.js';
+import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
 /**
  * Field names the host Agent's extraction specs declare memory-wide.
@@ -25,7 +26,7 @@ import { isAgentInstalledAndLicensed } from './appAgent.js';
  * `memoryWideKeys` keep reading for everyone.
  */
 export async function declaredMemoryWideFields(
-  db: PrismaClient,
+  db: DbClient,
   memory: DataHostMemory,
 ): Promise<Set<string>> {
   const agentId = memory.sharedMemoryOfAgentId ?? memory.userMemoryOfAgentId;
@@ -63,7 +64,7 @@ export async function declaredMemoryWideFields(
 }
 
 async function hostAgentSystemMemoryId(
-  db: PrismaClient,
+  db: DbClient,
   memory: DataHostMemory,
 ): Promise<string | null> {
   const agentId = memory.sharedMemoryOfAgentId ?? memory.userMemoryOfAgentId;

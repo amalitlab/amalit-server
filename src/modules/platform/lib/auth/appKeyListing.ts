@@ -11,9 +11,10 @@ import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js
 import type { AppKeyListing } from '../../../core/needs.js';
 import { listAppInstallations } from '../appInstallations.js';
 import { activeAgentInstallLicenseIds, isGrantedAgentMemoryRole } from '../appAgent.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 export async function appKeyListing<I extends Prisma.MemoryInclude>(
-  db: PrismaClient, appId: string, include: I,
+  db: DbClient, appId: string, include: I,
 ): Promise<AppKeyListing<I> | null> {
   const app = await db.app.findUnique({
     where: { id: appId },

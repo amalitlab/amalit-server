@@ -6,7 +6,7 @@
  * Callers that need it judged under the App's authority anchors run it inside that transaction (`inRunTeamReadTx`);
  * on a bare client its locking reads are point-in-time.
  */
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { rootTriggerOfRun } from '../automation/rootTrigger.js';
 import { RUN_CLIENT_PREFIX, isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 
@@ -14,7 +14,7 @@ import { RUN_CLIENT_PREFIX, isRunPrincipal } from '../../../auth/lib/auth/runPri
 export type RunTeamApp = { id: string; organizationId: string | null; deletedAt?: Date | null };
 
 /** #2925 / ruling0112: read-only own-App run arm, evaluated again inside the read's anchors. */
-export async function runMayReadTeam(ctx: Context, app: RunTeamApp): Promise<boolean> {
+export async function runMayReadTeam(ctx: ContextBase, app: RunTeamApp): Promise<boolean> {
   if (!isRunPrincipal(ctx) || ctx.impersonation || app.deletedAt || ctx.appId !== app.id) return false;
   if (!ctx.organizationId || !await ctx.db.organization.findFirst({ where: { id: ctx.organizationId, deletedAt: null }, select: { id: true } })) return false;
   const rows = await ctx.db.$queryRaw<Array<{ app_id: string; status: string; organization_id: string; user_id: string | null }>>`

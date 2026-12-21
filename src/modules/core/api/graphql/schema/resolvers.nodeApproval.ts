@@ -1,6 +1,6 @@
 import { GraphQLError } from 'graphql';
 import type { ApprovalHashFields } from '../../../lib/approvalHash.js';
-import type { Context } from './resolvers.helpers.js';
+import type { Context, ContextBase } from './resolvers.helpers.js';
 import {
   isMemoryReadableCached,
   requireMemoryWriteAccess,
@@ -32,12 +32,12 @@ import {
  * author included. The ONE place that decides it, so a later MemoryConfig
  * setting changes it here and nowhere else.
  */
-export async function mayApproveNodes(ctx: Context, memoryId: string): Promise<void> {
+export async function mayApproveNodes(ctx: ContextBase, memoryId: string): Promise<void> {
   await requireMemoryWriteAccess(ctx, memoryId);
 }
 
 /** E1: no approval-derived hashes for encrypted memories, even with a cached key. */
-export async function requirePlainApprovalMemory(ctx: Context, memoryId: string): Promise<null> {
+export async function requirePlainApprovalMemory(ctx: ContextBase, memoryId: string): Promise<null> {
   const memory = await ctx.db.memory.findUniqueOrThrow({ where: { id: memoryId }, select: { isEncrypted: true } });
   if (!memory.isEncrypted) return null;
   throw new GraphQLError('Approval and integrity verification are not applicable to encrypted memories.', { extensions: { code: 'ENCRYPTED_MEMORY_NOT_APPLICABLE', memoryId } });

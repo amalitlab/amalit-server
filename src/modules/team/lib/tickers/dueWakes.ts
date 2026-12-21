@@ -31,7 +31,7 @@ import { coveringSignals, timeStoppedWorkers } from '../stopSignals/state.js';
 import { pendingStopNotices, type PendingStopNotice } from '../stopSignals/delivery.js';
 import { Prisma } from '../../../../generated/prisma/index.js';
 import { batchTiming, loadDeliverySettings } from './batchTiming.js';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { getAccessibleMemoryIds } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../../../platform/lib/auth/appParticipantRead.js';
 import { loadWorkersActivity } from '../../../platform/lib/workerActivity.js';
@@ -187,7 +187,7 @@ async function readableWorkers(
 }
 
 /** Is the holder a live user who still participates in the App (the register's attendee rule)? */
-async function holderParticipates(ctx: Context, app: AppLike, holderId: string): Promise<{ id: string; roles: string[] } | null> {
+async function holderParticipates(ctx: ContextBase, app: AppLike, holderId: string): Promise<{ id: string; roles: string[] } | null> {
   const holder = await ctx.db.user.findFirst({ where: { id: holderId, deletedAt: null }, select: { id: true, roles: true } });
   if (!holder) return null;
   const actor: Context = { db: ctx.db, userId: holder.id, roles: holder.roles } as Context;

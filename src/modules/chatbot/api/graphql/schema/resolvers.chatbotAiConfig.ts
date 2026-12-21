@@ -33,7 +33,7 @@ import { chatNotFoundError } from '../../../../platform/lib/chatNotFound.js';
 import { translateSessionExpired } from '../../../../platform/lib/channels.js';
 import { decryptNodeFields, getMemoryEncryptionInfo } from '../../../../core/lib/nodeCrypto.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import { isMemoryReadableCached, isPlatformAdmin, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isMemoryReadableCached, isPlatformAdmin, type Context, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { appViewIsMemberOnly } from '../../../../platform/api/graphql/schema/resolvers.helpers.app.js';
 import { rethrowAiConfigTyped } from '../../../../platform/api/graphql/schema/resolvers.helpers.aiConfig.js';
 
@@ -60,7 +60,7 @@ async function isMember(ctx: Context, app: AppRow): Promise<boolean> {
 }
 
 /** Manage, or platform admin: choosing a config reads no key, so the user-owned-App key exception does not apply. */
-async function mayChoose(ctx: Context, app: AppRow): Promise<boolean> {
+async function mayChoose(ctx: ContextBase, app: AppRow): Promise<boolean> {
   return isPlatformAdmin(ctx) || managesApp(ctx, app, 'manage');
 }
 

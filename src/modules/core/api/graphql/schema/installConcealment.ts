@@ -11,7 +11,7 @@ import { validateListPageInput } from '../../../../../shared/lib/listPage.js';
 import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import { isWriteBeyondRead } from '../../../mcp/access-control.js';
-import type { Context } from './resolvers.helpers.js';
+import type { Context, ContextBase } from './resolvers.helpers.js';
 
 /**
  * The RESPONSE of a write is a READ of the node, so it is held to the memory's content read audience wherever a writer
@@ -24,7 +24,7 @@ import type { Context } from './resolvers.helpers.js';
  *    (cor:dmo:050:13), but reads its content only once #1734 builds that read. Judged by the canonical content gate,
  *    so the full projection returns by itself when #1734 widens it.
  */
-export async function concealWriteBeyondRead<T extends { memoryId: string }>(ctx: Context, node: T): Promise<T> {
+export async function concealWriteBeyondRead<T extends { memoryId: string }>(ctx: ContextBase, node: T): Promise<T> {
   const memory = await ctx.db.memory.findUnique({
     where: { id: node.memoryId },
     select: { id: true, class: true, appId: true, installOfAgentId: true, isInstallMemory: true, organizationId: true, ownerUserId: true },

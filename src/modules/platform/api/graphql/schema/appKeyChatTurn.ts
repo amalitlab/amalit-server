@@ -17,7 +17,7 @@
  */
 import { isPureAppKeyShape } from '../../../../auth/lib/auth/pureAppKeyShape.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { keyMayReadAllInstalledDefinitions } from '../../../lib/auth/appIdFold.js';
 import { teamSpaceAudienceFilter } from '../../../lib/auth/teamSpace.js';
 import { chatNotFoundError } from '../../../lib/chatNotFound.js';
@@ -36,7 +36,7 @@ export type SentByApp = { appId: string; forUserId: string };
  * The key must be unrevoked now (the transaction asks again), its App live, installed and an organization's, and
  * `keyMayReadAllInstalledDefinitions` (the same rule as the App-wide definition read, #6690) holds.
  */
-export async function appKeyMayTakeChatTurns(ctx: Context): Promise<boolean> {
+export async function appKeyMayTakeChatTurns(ctx: ContextBase): Promise<boolean> {
   if (!ctx.appId || !ctx.appKeyId || ctx.userId) return false;
   if (!isPureAppKeyShape(ctx) || isRunPrincipal(ctx)) return false;
   if (ctx.requestSession?.refused || ctx.requestSession?.sessionId) return false;
@@ -46,7 +46,7 @@ export async function appKeyMayTakeChatTurns(ctx: Context): Promise<boolean> {
 }
 
 /** The App row the key's chat lookup is scoped to (an organization App: `appKeyMayTakeChatTurns` has said so). */
-export async function appKeyTenant(ctx: Context): Promise<{ id: string; organizationId: string }> {
+export async function appKeyTenant(ctx: ContextBase): Promise<{ id: string; organizationId: string }> {
   const app = await ctx.db.app.findUnique({ where: { id: ctx.appId! }, select: { id: true, organizationId: true } });
   if (!app?.organizationId) throw chatNotFoundError();
   return { id: app.id, organizationId: app.organizationId };
@@ -58,7 +58,7 @@ export async function appKeyTenant(ctx: Context): Promise<{ id: string; organiza
  * re-read here, so a chat moved or a person removed between the lookup and the write is judged on what is committed now.
  * An encrypted shared memory is not admitted: the key holds no session key to read the chat's record with.
  */
-export async function admitAppKeyChatTurn(ctx: Context, chat: { id: string; memoryId: string }): Promise<SentByApp> {
+export async function admitAppKeyChatTurn(ctx: ContextBase, chat: { id: string; memoryId: string }): Promise<SentByApp> {
   if (!(await appKeyMayTakeChatTurns(ctx))) throw chatNotFoundError();
   const tenant = await appKeyTenant(ctx);
   const row = await ctx.db.node.findFirst({

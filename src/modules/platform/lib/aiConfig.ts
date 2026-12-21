@@ -19,6 +19,7 @@ import { encryptToken } from '../../../shared/lib/tokenCrypto.js';
 import { trimmedShortName } from '../../../shared/lib/shortName.js';
 import { chatToolChoiceFor, type ChatToolChoice } from './llm/chatToolChoice.js';
 import { type OwnedRow, type OwnerRef, ownerOfWork } from '../../auth/lib/owner.js';
+import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
 // ── Typed errors (Constitution S2 — resolver layer maps name → extensions.code) ──
 
@@ -278,7 +279,7 @@ function platformLevelOpen(tenant: AiConfigTenant): boolean {
  * against the host only). Returns null when no level matches.
  */
 export async function resolveAiConfig(
-  db: PrismaClient,
+  db: DbClient,
   name: string,
   ctx: AiConfigContext,
 ): Promise<ResolvedAiConfig | null> {
@@ -330,7 +331,7 @@ export async function resolveAiConfig(
 }
 
 export async function resolveDefaultAiConfig(
-  db: PrismaClient,
+  db: DbClient,
   ctx: AiConfigContext,
 ): Promise<ResolvedAiConfig | null> {
   return resolveAiConfig(db, DEFAULT_AI_CONFIG_NAME, ctx);
@@ -413,7 +414,7 @@ export async function resolveAiConfigs(
  * back to 'default'; a 'default' miss throws NoAiConfigAvailableError.
  */
 export async function resolveAiConfigWithFallback(
-  db: PrismaClient,
+  db: DbClient,
   name: string | null | undefined,
   ctx: AiConfigContext,
 ): Promise<ResolvedAiConfig> {

@@ -87,15 +87,13 @@ import { decideChatRouting, applyChatRoutingDecision, getGoalStack } from '../..
 import { reportPartialTurn, routingRefusedReport } from '../../../lib/chatPartialTurn.js';
 import { nodesUsed } from '../../../../core/lib/nodeUse.js';
 import type { NodeRef } from '../../../../core/needs.js';
-import {
-  type Context,
+import { type Context,
   requireRole,
   requireMemoryWriteAccess,
   isMemoryWriteRefusal,
   memoryAccessFilter,
   loadReadableMemoryRecord,
-  resolveMemoryRefConcealed,
-} from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+  resolveMemoryRefConcealed, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { buildRespondToolSchema } from './resolvers.helpers.chat.js';
 import { appendRouteEntry } from '../../../lib/chatRouting.js';
 import { rethrowAiConfigTyped } from './resolvers.helpers.aiConfig.js';
@@ -121,6 +119,7 @@ import {
 import { refusedAppUserMemoryPrincipal } from './appUserMemoryEligibility.js';
 import { loadChatScript, type ChatScript, type ScriptRule } from '../../../lib/chatScript.js';
 import { conversationStageOrder } from '../../../lib/chatRouting/nextStage.js';
+import type { DbClient } from '../../../../../shared/integrations/db/dbClient.js';
 
 /**
  * How many of a chat's most recent messages `sendChatMessage` hands the model.
@@ -142,7 +141,7 @@ const MODEL_HISTORY_LIMIT = 50;
  * the deletion: FORBIDDEN while it is live, CHAT_NOT_FOUND once it is soft-deleted; the two rules together decide it
  * (Wolfgang's ruling on #6768, Rodolfo F1). Nobody the filter does not admit learns anything.
  */
-async function requireChatHostWrite(ctx: Context, memoryId: string): Promise<void> {
+async function requireChatHostWrite(ctx: ContextBase, memoryId: string): Promise<void> {
   try {
     await requireMemoryWriteAccess(ctx, memoryId);
   } catch (err) {
@@ -152,7 +151,7 @@ async function requireChatHostWrite(ctx: Context, memoryId: string): Promise<voi
 }
 
 /** #6383: whether the chat's host memory is soft-deleted (a missing row reads as not). */
-async function chatHostSoftDeleted(ctx: Context, memoryId: string): Promise<boolean> {
+async function chatHostSoftDeleted(ctx: ContextBase, memoryId: string): Promise<boolean> {
   return !!(await ctx.db.memory.findUnique({ where: { id: memoryId }, select: { deletedAt: true } }))?.deletedAt;
 }
 
@@ -226,11 +225,11 @@ function fencedChatTx(inTx: ChatTxRunner, fence?: ChatTurnFence): ChatTxRunner {
  * to; a chat held in a memory with no App serves the Agent's own pointer and has no App to record under.
  */
 export async function serveChatPrompt(
-  db: Context['db'],
+  db: DbClient,
   agent: { id: string; name: string; urn: string; personaRole: string | null },
   appId: string | null,
   llmModel: string | null,
-  caller: Context,
+  caller: ContextBase,
 ): Promise<{ text: string; served: ServedBootPrompt; variables: Record<string, string> }> {
   // The caller receives this text in systemMessage, so App participation alone cannot grant org text; a key with no
   // person is judged on the owner's licence (#3653).
@@ -478,7 +477,7 @@ export const chatMutations = {
       //   2. JWT user → find-or-create a per-user memory of the identified App for (agent, ctx.userId)
       //   3. Anything else (a userless principal outside a session) → no home (#5394 removed the legacy fallback)
       /** #4046: eligible cold homes follow live participation, within the stamped start-route limits. */
-      const coldAppWhere = async (client: Context['db'], principal: Context): Promise<Prisma.AppWhereInput | null> => {
+      const coldAppWhere = async (client: DbClient, principal: ContextBase): Promise<Prisma.AppWhereInput | null> => {
         if (!principal.userId) return null;
         const participation = await participantAppWhere(client, principal, { includeMemberships: true });
         return participation ? { AND: [
@@ -494,7 +493,7 @@ export const chatMutations = {
       // #6474: a reclaimed tombstone of the person's chat home takes the pending rows aimed at its nodes; the source
       // memories are reconciled once the chat's transaction is over (a rolled-back attempt reconciles harmlessly).
       const pendingEdgeRepairs = new PendingEdgeCountRepairs();
-      type StartTarget = { appId: string | null; targetMemoryId: string | null; sharedAppId: string | null; ensureTarget: ((client: Context['db']) => Promise<string>) | null; named?: boolean };
+      type StartTarget = { appId: string | null; targetMemoryId: string | null; sharedAppId: string | null; ensureTarget: ((client: DbClient) => Promise<string>) | null; named?: boolean };
       const namedTarget = (home: JudgedChatHome): StartTarget => ({
         appId: home.appId, targetMemoryId: home.id, sharedAppId: chatScopeLabel(home.class) === 'shared' ? home.appId : null,
         ensureTarget: null, named: true,
@@ -556,7 +555,7 @@ export const chatMutations = {
       let targetMemoryId: string | null = null;
       let prospectiveAppId: string | null = null;
       let sharedAppId: string | null = null;
-      let ensureTarget: ((client: Context['db']) => Promise<string>) | null = null;
+      let ensureTarget: ((client: DbClient) => Promise<string>) | null = null;
       if (chatScope === 'shared') {
         // Spec 017 FR-006, #5394: a shared chat runs under the identified App (an App credential included, which retired
         // SHARED_CHAT_NOT_AVAILABLE_FOR_APP_SESSIONS), which must install the Agent with a live licence, and is started by

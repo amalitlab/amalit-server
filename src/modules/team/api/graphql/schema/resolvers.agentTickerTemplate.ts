@@ -11,7 +11,7 @@
 import { GraphQLError } from 'graphql';
 import { templateTickCode } from '../../../lib/tickers/tickCode.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
-import { type Context, requireAgentAccess } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, requireAgentAccess, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveReadableAgentRef } from '../../../../platform/lib/auth/readableAgentRef.js';
 import { taskError } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
@@ -82,7 +82,7 @@ async function writeAsAgentEditor<T>(
   ctx: Context,
   agent: AgentGate,
   op: AgentManagementOp,
-  write: (tx: Prisma.TransactionClient, txCtx: Context) => Promise<T>,
+  write: (tx: Prisma.TransactionClient, txCtx: ContextBase) => Promise<T>,
 ): Promise<T> {
   return withAuthorizedTx(
     ctx,

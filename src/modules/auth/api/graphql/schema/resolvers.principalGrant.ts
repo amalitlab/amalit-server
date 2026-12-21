@@ -3,7 +3,7 @@
 // interactive-only; the enforcement gate lives in requireOrgAction
 // (src/lib/auth/orgAction.ts).
 import { GraphQLError } from 'graphql';
-import type { AuthRequest } from '../../../lib/auth/authRequest.js';
+import type { AuthRequest, AuthRequestBase } from '../../../lib/auth/authRequest.js';
 import { requireOrgRole } from '../../../lib/auth/requireOrgRole.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { toISO } from '../../../../../shared/lib/toISO.js';
@@ -65,7 +65,7 @@ function projectGrant(g: GrantRow) {
  * not be able to mint a grant that widens what its own later calls may do
  * (the ConnectionGrant self-bootstrap lesson, PR-599 review).
  */
-function isInteractiveUser(ctx: AuthRequest): boolean {
+function isInteractiveUser(ctx: AuthRequestBase): boolean {
   // #876 class sweep: the list defaults `principalId` to ctx.userId and
   // applies NO org filter when orgRef is omitted, so under impersonation it
   // returned the target's action grants in every org. Identity-scoped.

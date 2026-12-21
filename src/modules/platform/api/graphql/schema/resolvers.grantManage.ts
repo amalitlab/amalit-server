@@ -20,7 +20,7 @@
  */
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { loadApp, requireWritable, resolveTaskActor, type TaskApp } from './appAccessGate.js';
@@ -69,7 +69,7 @@ export function agentOwnRequest(row: Pick<LockedGrant, 'requestedByRunId' | 'req
 }
 
 /** An App by id or URN, or null when it is missing, malformed or soft-deleted (all one answer). Never an uninstalled-App distinction. */
-export async function resolveLiveApp(ctx: Context, appRef: string): Promise<TaskApp | null> {
+export async function resolveLiveApp(ctx: ContextBase, appRef: string): Promise<TaskApp | null> {
   let id: string;
   try {
     ({ id } = await resolveAppRef(ctx.db, appRef));
@@ -85,7 +85,7 @@ export async function resolveLiveApp(ctx: Context, appRef: string): Promise<Task
  * The person and the App, when this request is a person acting as themselves who manages the App; null otherwise (the caller turns
  * that into its own concealing answer). Used by the list, and, before its locks, by the manager arm of create.
  */
-export async function resolveGrantManager(ctx: Context, appRef: string | null | undefined): Promise<{ userId: string; app: TaskApp } | null> {
+export async function resolveGrantManager(ctx: ContextBase, appRef: string | null | undefined): Promise<{ userId: string; app: TaskApp } | null> {
   if (!appRef) return null;
   const userId = await resolveGrantPerson(ctx);
   if (!userId) return null;
@@ -95,7 +95,7 @@ export async function resolveGrantManager(ctx: Context, appRef: string | null | 
 }
 
 /** Whether `userId` is still a live member of the App's Org (any role): the issuer arm. A user-owned App has no Org: its issuer revokes as its manager. */
-async function issuerStillMember(ctx: Context, app: TaskApp, userId: string): Promise<boolean> {
+async function issuerStillMember(ctx: ContextBase, app: TaskApp, userId: string): Promise<boolean> {
   if (!app.organizationId) return false;
   const member = await ctx.db.orgMember.findFirst({ where: { organizationId: app.organizationId, userId, ...LIVE_ORG_MEMBERSHIP }, select: { userId: true } });
   return member !== null;

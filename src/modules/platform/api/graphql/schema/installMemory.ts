@@ -32,7 +32,7 @@ import { isInstallMemoryRow } from '../../../../core/lib/auth/installMemoryRow.j
 import { lockAgentDefinitionAuthority } from '../../../lib/auth/managedSystemMemory.js';
 import { liveTxContext, withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { resolveMemoryRoot, sharedMemoryName } from './chat-scope.js';
-import { canReadMemoryRecord, memoryWriteForbidden, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { canReadMemoryRecord, memoryWriteForbidden, type Context, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import type { InstallTarget } from '../../../../core/needs.js';
 import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
@@ -102,7 +102,7 @@ export async function findCallerInstallMemory(ctx: Context, install: InstallTarg
 export async function withInstallMemory<T>(
   ctx: Context,
   target: InstallTarget,
-  work: (tx: Prisma.TransactionClient, txCtx: Context, memory: { id: string }) => Promise<T>,
+  work: (tx: Prisma.TransactionClient, txCtx: ContextBase, memory: { id: string }) => Promise<T>,
   options: { create?: boolean } = {},
 ): Promise<T> {
   if (!ctx.userId || isRunPrincipal(ctx)) throw memoryWriteForbidden();
@@ -252,7 +252,7 @@ export async function installDeleteAllowed(ctx: Context, memory: InstallMemoryRe
 type InstallMemoryRef = { id: string; class: string; appId: string | null; installOfAgentId: string | null; isInstallMemory: boolean; organizationId: string | null; ownerUserId: string | null };
 
 /** The whole audience under the writer's fence: `core`'s `installedRow.fencedAudience` (#6153) and the two answers above. */
-export async function fencedInstallAudience(ctx: Context, memory: InstallMemoryRef) {
+export async function fencedInstallAudience(ctx: ContextBase, memory: InstallMemoryRef) {
   // A plan reserves nothing. The planner sets READ ONLY before supplying this
   // internal context, so a future accidental write cannot use this unfenced decision.
   if (ctx.installWritePreview) return installMemoryAudience(ctx.db as never, ctx, memory);
@@ -280,7 +280,7 @@ export async function fencedInstallAudience(ctx: Context, memory: InstallMemoryR
  * this at the TOP of its transaction (`lockInstallAuthorityFirst`), and the in-gate call above is
  * then a no-op re-acquire.
  */
-async function lockInstallAuthority(tx: Prisma.TransactionClient, ctx: Context, memory: InstallMemoryRef): Promise<boolean> {
+async function lockInstallAuthority(tx: Prisma.TransactionClient, ctx: ContextBase, memory: InstallMemoryRef): Promise<boolean> {
   const app = await tx.app.findUnique({
     where: { id: memory.appId! },
     select: { organizationId: true, ownerUserId: true },
@@ -373,7 +373,7 @@ export async function lockInstallAuthoritiesFirst(tx: Prisma.TransactionClient, 
  * a live Agent's own system memory, take its authority before any memory, node or loc lock. A plain read of the
  * identity (no lock), so an ordinary memory costs one or two indexed selects.
  */
-export async function lockInstallAuthorityFirst(tx: Prisma.TransactionClient, ctx: Context, memoryId: string): Promise<void> {
+export async function lockInstallAuthorityFirst(tx: Prisma.TransactionClient, ctx: ContextBase, memoryId: string): Promise<void> {
   const row = await tx.memory.findUnique({
     where: { id: memoryId },
     select: { id: true, class: true, appId: true, installOfAgentId: true, isInstallMemory: true, organizationId: true, ownerUserId: true },

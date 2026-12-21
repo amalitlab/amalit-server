@@ -21,6 +21,7 @@ import {
   type MemoryShare,
 } from '../../../../generated/prisma/index.js';
 import { requireFutureShareEnd } from '../../lib/memoryShareEnd.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 export class MemoryShareNotFoundError extends Error {
   constructor(memoryId: string, granteeId: string) {
@@ -32,7 +33,7 @@ export class MemoryShareNotFoundError extends Error {
 }
 
 export async function updateMemoryShareRole(
-  db: PrismaClient,
+  db: DbClient,
   args: {
     memoryId: string;
     granteeId: string;

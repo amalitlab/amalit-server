@@ -30,6 +30,7 @@ import { requireOrgRole } from './auth/appParticipantRead.js';
 import { toNaiveUtc } from './sessionActivity.js';
 import { deleteSlackToolConnection } from './slackClient.js';
 import { deleteTelegramToolConnection } from './telegramClient.js';
+import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
 export type ChatToolKind = 'slack' | 'telegram';
 /** One recorded intent: the handle the tool call needs, and the intent's own id (the attempt is claimed on it). */
@@ -144,7 +145,7 @@ export async function recordChatToolTeardown(
  * committing between the cancel re-check and the tool's delete) to re-issued ids too.
  */
 export async function recordRefusedCreateTeardown(
-  db: PrismaClient,
+  db: DbClient,
   registration: { kind: ChatToolKind; provider: string; toolConnectionId: string },
 ): Promise<ChatToolTeardown | null> {
   const table = CHAT_TOOL_TABLE[registration.kind];
@@ -176,7 +177,7 @@ export async function recordRefusedCreateTeardown(
  * the clients' invalid-identity arms (#5618).
  */
 export async function teardownRefusedCreate(
-  db: PrismaClient,
+  db: DbClient,
   registration: { kind: ChatToolKind; provider: string; toolConnectionId: string | null },
 ): Promise<void> {
   const { kind, provider, toolConnectionId } = registration;

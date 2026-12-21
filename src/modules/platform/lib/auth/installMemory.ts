@@ -37,6 +37,7 @@ import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import type { MembershipReads } from '../../../auth/lib/auth/liveMemberships.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { isInstallMemoryRow } from '../../../core/lib/auth/installMemoryRow.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 export type InstallPrincipal = {
   userId?: string | null;
@@ -148,7 +149,7 @@ async function participantAppIds(
  * the user participates in. A soft-deleted App contributes nothing.
  */
 export async function readableInstallMemoryIds(
-  db: PrismaClient,
+  db: DbClient,
   principal: InstallPrincipal,
   /** #7109: judge only these memories. */
   onlyIds?: readonly string[],
@@ -198,7 +199,7 @@ export async function writableInstallMemoryIds(
  * would show every org member the record of every App's customisation.
  */
 export async function listableInstallMemoryIds(
-  db: PrismaClient,
+  db: DbClient,
   principal: InstallPrincipal,
 ): Promise<string[]> {
   if (!principal.userId || isRunPrincipal(principal)) return [];

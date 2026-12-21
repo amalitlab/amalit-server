@@ -5,7 +5,7 @@
  * them, and Agents and their installations are `platform`'s.
  */
 import { requireAppManageAccess } from './appManageAccess.js';
-import { AGENT_INCLUDE, type Context, refArgNotFoundError, requireOwnerOrOrgRole, requireReadableAgent, resolveRequiredRefArg } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { AGENT_INCLUDE, type Context, refArgNotFoundError, requireOwnerOrOrgRole, requireReadableAgent, resolveRequiredRefArg, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
 import { type Agent, Prisma } from '../../../../../generated/prisma/index.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
@@ -32,7 +32,7 @@ export const resolveRequiredAgentRef = (
 
 /** #1148: one widened personal-install predicate; read concealment still comes from the canonical Agent gate. */
 export async function requirePersonalAppAgentInstall(
-  ctx: Context,
+  ctx: ContextBase,
   agent: Pick<Agent, 'visibility' | 'deletedAt' | 'organizationId' | 'ownerUserId'> | null,
   ref: string,
   ownerUserId: string | null,

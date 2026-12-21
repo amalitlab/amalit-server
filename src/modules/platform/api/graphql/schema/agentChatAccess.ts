@@ -1,6 +1,6 @@
 import { personalOrgAgentServeAllowed } from '../../../lib/auth/personalOrgAgentInstall.js';
 import { appInstallationWhere } from '../../../lib/appInstallations.js';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { requireOwnerOrOrgRole } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { activeAppInstallLicenseIdsForAgent } from '../../../lib/appAgent.js';
@@ -26,7 +26,7 @@ export interface ChatAgentRow {
  * a user every App they are a member of that installs the Agent.
  */
 export async function chatCarrierApps(
-  ctx: Context,
+  ctx: ContextBase,
   agentId: string,
 ): Promise<Array<{ id: string; organizationId: string | null; ownerUserId: string | null }>> {
   const candidateIds = ctx.appId && !ctx.userId
@@ -76,7 +76,7 @@ export async function chatCarrierApps(
  * discloses nothing.
  */
 export async function canChatWithAgent(
-  ctx: Context,
+  ctx: ContextBase,
   agent: ChatAgentRow,
   opts: { carriers?: ReadonlyArray<{ id: string }> } = {},
 ): Promise<boolean> {
@@ -111,7 +111,7 @@ export async function canChatWithAgent(
  * session's own user, and an anonymous session (no user) names nobody.
  * Callers refuse anything else as an unknown user.
  */
-export async function appKeyMayActFor(ctx: Context, userId: string): Promise<boolean> {
+export async function appKeyMayActFor(ctx: ContextBase, userId: string): Promise<boolean> {
   if (!ctx.appId) return false;
   if (ctx.sessionId) {
     const session = await ctx.db.session.findUnique({
@@ -142,7 +142,7 @@ export async function appKeyMayActFor(ctx: Context, userId: string): Promise<boo
  * session's memory, so a key with Agents A and B installed must not put B's
  * chat into A's session.
  */
-export async function appKeySessionMatchesAgent(ctx: Context, agentId: string): Promise<boolean> {
+export async function appKeySessionMatchesAgent(ctx: ContextBase, agentId: string): Promise<boolean> {
   if (!ctx.appId || !ctx.sessionId) return true;
   const session = await ctx.db.session.findUnique({
     where: { id: ctx.sessionId },

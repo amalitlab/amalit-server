@@ -27,7 +27,7 @@
 
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../generated/prisma/index.js';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { currentActor } from '../../../../shared/lib/requestActor.js';
 import { withAuthorizedTx } from '../../../auth/api/graphql/schema/authorizedTx.js';
 import type { AuthorityAnchor } from '../../../auth/lib/auth/authorityAnchors.js';
@@ -58,7 +58,7 @@ export async function acknowledgeWakes(args: {
    * demotion, an uninstall or an ownership change either commits first or waits.
    * It must hold the rows it reads (the holder's row, the caller's memberships).
    */
-  mayReadWorker: (proof: WakeProof, tx: Prisma.TransactionClient, txCtx: Context) => Promise<boolean>;
+  mayReadWorker: (proof: WakeProof, tx: Prisma.TransactionClient, txCtx: ContextBase) => Promise<boolean>;
   /** #5735: runs once, last in the transaction, when at least one proof was accepted as new. */
   onAccepted?: (tx: Prisma.TransactionClient, now: Date) => Promise<void>;
   /** App-key scope locks for the complete batch, before any per-worker lock. */
@@ -106,7 +106,7 @@ export async function acknowledgeWakes(args: {
     throw e;
   }
 
-  async function writeAcks(tx: Prisma.TransactionClient, txCtx: Context): Promise<AcknowledgeResult> {
+  async function writeAcks(tx: Prisma.TransactionClient, txCtx: ContextBase): Promise<AcknowledgeResult> {
     let acknowledged = 0;
     let unchanged = 0;
     // One order for every lock below, across every caller: the Apps' budget locks (the same lock `dueWakes` issues
@@ -316,7 +316,7 @@ export async function acknowledgeBatchProofs(args: {
    * Decides, per batch and INSIDE the transaction (after the worker's wake lock), that the requester may still
    * acknowledge this worker's batches: the S1 host/scope re-derivation (slice c). Same contract as `mayReadWorker`.
    */
-  mayAckBatch: (proof: BatchProof, tx: Prisma.TransactionClient, txCtx: Context) => Promise<boolean>;
+  mayAckBatch: (proof: BatchProof, tx: Prisma.TransactionClient, txCtx: ContextBase) => Promise<boolean>;
   /** #5735: runs once, last in the transaction, when at least one batch moved a mark. */
   onAccepted?: (tx: Prisma.TransactionClient, now: Date) => Promise<void>;
   now?: Date;
@@ -353,7 +353,7 @@ export async function acknowledgeBatchProofs(args: {
     throw e;
   }
 
-  async function writeBatchAcks(tx: Prisma.TransactionClient, txCtx: Context): Promise<AcknowledgeResult> {
+  async function writeBatchAcks(tx: Prisma.TransactionClient, txCtx: ContextBase): Promise<AcknowledgeResult> {
     let acknowledged = 0;
     let unchanged = 0;
     const sessionUserId = 'sessionId' in requester

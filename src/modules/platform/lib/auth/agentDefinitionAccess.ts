@@ -10,11 +10,11 @@
  * ADMIN/OWNER of an org-owned Agent's organization). Every other caller is judged exactly as before.
  */
 import { authorizationDenied } from '../../../auth/lib/auth/authorizationDenied.js';
-import { isPlatformAdmin, requireAgentAccess, type Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isPlatformAdmin, requireAgentAccess, type Context, type ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { managesAgentDefinition } from './appManagement.js';
 
 export async function requireAgentDefinitionAccess(
-  ctx: Context,
+  ctx: ContextBase,
   agent: { organizationId: string | null; ownerUserId: string | null },
 ): Promise<void> {
   await requireAgentAccess(ctx, agent, 'ADMIN');

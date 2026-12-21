@@ -1,6 +1,6 @@
 /** #3470/#3491: the one register-answer gate, shared by action answers and task warnings (cor:agt:110:03). */
 import type { Prisma } from '../../../../generated/prisma/index.js';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { RegisterLookup } from './lookup.js';
 
 export type ActionAnswer = { code: string; state: 'MAPPED' | 'UNMAPPED' | 'UNRESOLVED' | 'WITHHELD'; taskLoc: string | null; taskUrn: string | null };
@@ -10,7 +10,7 @@ export type ActionAnswer = { code: string; state: 'MAPPED' | 'UNMAPPED' | 'UNRES
  * UNMAPPED or UNRESOLVED only when the caller may read every system memory on the chains looked up, else WITHHELD.
  * Shared by action answers and task warnings so there is one gate. A throw is the caller's to turn into WITHHELD.
  */
-export async function answerWithLookup(lookup: RegisterLookup, c: Context, code: string, agentId: string): Promise<ActionAnswer> {
+export async function answerWithLookup(lookup: RegisterLookup, c: ContextBase, code: string, agentId: string): Promise<ActionAnswer> {
   const empty: ActionAnswer = { code, state: 'UNMAPPED', taskLoc: null, taskUrn: null };
   const team = await lookup.teamMemory();
   if (!team) return empty;

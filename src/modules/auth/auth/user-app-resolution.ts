@@ -37,6 +37,7 @@
  */
 
 import type { PrismaClient } from '../../../generated/prisma/index.js';
+import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
 /** Minimal App shape needed to populate the auth context downstream. */
 export interface ResolvedUserApp {
@@ -77,7 +78,7 @@ export type AppResolution =
  */
 export async function resolveUserApps(
   userId: string,
-  db: PrismaClient,
+  db: DbClient,
 ): Promise<ResolvedUserApp[]> {
   // TODO(post-Phase-1): consider per-userId caching with a short TTL
   // (e.g., 30s). Today this runs once per user-credential MCP request;
@@ -114,7 +115,7 @@ export async function resolveUserApps(
 export async function isAppSelectableBy(
   userId: string,
   appId: string,
-  db: PrismaClient,
+  db: DbClient,
 ): Promise<boolean> {
   const member = await db.appMember.findFirst({
     where: { userId, appId, app: { is: { deletedAt: null, uninstalledAt: null } } },

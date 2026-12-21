@@ -13,7 +13,7 @@
 import { GraphQLError } from 'graphql';
 import { authorizationDenied } from '../../../auth/lib/auth/authorizationDenied.js';
 import { requirePersonOnlyAct } from '../../../auth/lib/auth/personAsThemselves.js';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { requireScheduleAdmin } from '../../api/graphql/schema/resolvers.appRun.js';
 import { PLATFORM_ACTIONS, type IssuerRuleKey } from './actions.js';
 import { managesApp } from '../auth/appManagement.js';
@@ -30,7 +30,7 @@ async function requireAppManager(ctx: Context, appRef: string): Promise<void> {
 }
 
 /** #3998: a gate that depends on what the grant names (one secret) also receives the grant's stored values. */
-type IssuerGate = (ctx: Context, appRef: string, values?: unknown) => Promise<unknown>;
+type IssuerGate = (ctx: ContextBase, appRef: string, values?: unknown) => Promise<unknown>;
 
 /** The read-client issuer rule (plan R4): judged on the secret the grant names, in the App the grant is for. Any mismatch is the one refusal. */
 async function requireSecretReadIssuer(ctx: Context, appRef: string, values?: unknown): Promise<void> {
@@ -110,7 +110,7 @@ export const ISSUER_RULES: Readonly<Record<IssuerRuleKey, IssuerGate>> = {
  * App is necessary, never sufficient. An unknown action, or one whose rule has no gate, has NO issuer: it refuses everyone,
  * platform admins included. Never answers for a caller it cannot identify.
  */
-export async function requireActionIssuer(ctx: Context, actionName: string, appRef: string, values?: unknown): Promise<void> {
+export async function requireActionIssuer(ctx: ContextBase, actionName: string, appRef: string, values?: unknown): Promise<void> {
   const action = PLATFORM_ACTIONS.find((a) => a.name === actionName);
   // #3730 item 1: an OWN-property hit on the closed record only — a plain Record lookup would answer an inherited property
   // name ('toString' is a function that never refuses; '__proto__' an object that is not callable), so a rule key that only

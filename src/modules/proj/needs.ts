@@ -141,7 +141,7 @@
  */
 import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { defineNeeds } from '../../shared/lib/needs.js';
-import type { Context } from '../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../core/api/graphql/schema/resolvers.helpers.js';
 import type { EventActor } from '../platform/lib/agentTasks/events.js';
 import type { ActionAnswer } from '../platform/needs.js';
 
@@ -307,7 +307,7 @@ export interface OpenRegisterAnswers {
 export interface RegisterAnswers {
   /** Open the answers of one bounded read on `tx`, for the caller of `c`, until `deadline` (epoch ms). Reads only; no lock. */
   readonly openRegisterAnswers: (
-    tx: Prisma.TransactionClient, c: Context, appId: string, deadline: number, teamMemoryHint?: string | null,
+    tx: Prisma.TransactionClient, c: ContextBase, appId: string, deadline: number, teamMemoryHint?: string | null,
   ) => OpenRegisterAnswers;
 }
 

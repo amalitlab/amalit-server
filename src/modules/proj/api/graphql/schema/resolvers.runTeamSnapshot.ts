@@ -9,7 +9,7 @@ import { requirePersonAsThemselves, requirePersonOnlyAct } from '../../../../aut
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { automationGrantAdmission, finalAutomationGrantAdmission, lockAutomationGrantActor, refuseAutomationGrantPrincipal } from '../../../../platform/api/graphql/schema/automationGrantInstruction.js';
 import { appendCredentialInstructionEvent } from '../../../../platform/lib/agentTasks/events.js';
@@ -22,7 +22,7 @@ const anchors = (app: App) => [
   ...(app.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),
   ...(app.ownerUserId ? [{ kind: 'user' as const, id: app.ownerUserId }] : []),
 ];
-async function givingPerson(ctx: Context) {
+async function givingPerson(ctx: ContextBase) {
   if (ctx.appKeyId) throw denied();
   return requirePersonOnlyAct(ctx, 'grant.give', denied);
 }
@@ -40,11 +40,11 @@ async function appOf(ctx: Context, ref: string) {
   if (!app) throw denied();
   return app;
 }
-async function manager(ctx: Context, observed: App) {
+async function manager(ctx: ContextBase, observed: App) {
   const app = await ctx.db.app.findFirst({ where: { id: observed.id, deletedAt: null, uninstalledAt: null }, select: APP_SELECT });
   if (!app || app.organizationId !== observed.organizationId || app.ownerUserId !== observed.ownerUserId || !await managesApp(ctx, app, 'content')) throw denied();
 }
-async function triggerLive(ctx: Context, appId: string, kind: string, id: string) {
+async function triggerLive(ctx: ContextBase, appId: string, kind: string, id: string) {
   const where = { id, appId, deletedAt: null };
   const trigger = kind === 'SCHEDULE' ? await ctx.db.agentSchedule.findFirst({ where, select: { id: true } })
     : kind === 'WEBHOOK' ? await ctx.db.agentWebhook.findFirst({ where, select: { id: true } }) : null;
@@ -76,7 +76,7 @@ export const runTeamSnapshotMutations = {
     refuseAutomationGrantPrincipal(ctx);
     const row = await ctx.db.appAutomationTeamSnapshotGrant.findUnique({ where: { id }, include: { app: { select: APP_SELECT } } });
     if (!row) throw denied();
-    const allows = async (c: Context) => { await manager(c, row.app); return true; };
+    const allows = async (c: ContextBase) => { await manager(c, row.app); return true; };
     let admission = await automationGrantAdmission(ctx, row.app, instruction, allows);
     return withAuthorizedTx(ctx, anchors(row.app), async c => { admission = await automationGrantAdmission(c, row.app, instruction, allows, admission); }, async (tx, c) => {
       admission = await finalAutomationGrantAdmission(c, row.app, instruction, allows, admission);
@@ -119,7 +119,7 @@ export const runTeamSnapshotQueries = {
    */
   automationTeamSnapshotGrant: async (_: unknown, { id }: { id: string }, ctx: Context) => {
     const missing = () => new GraphQLError('Not found', { extensions: { code: 'NOT_FOUND' } });
-    const person = async (c: Context) => {
+    const person = async (c: ContextBase) => {
       if (c.appKeyId) throw missing();
       await requirePersonAsThemselves(c, missing);
     };
@@ -147,7 +147,7 @@ export const runTeamSnapshotQueries = {
   automationTeamSnapshotGrants: async (_: unknown, input: { appRef: string; triggerKind?: string | null; triggerId?: string | null; includeRevoked?: boolean | null; limit?: number | null; offset?: number | null; instruction?: ActInstruction | null }, ctx: Context) => {
     refuseAutomationGrantPrincipal(ctx);
     const app = await appOf(ctx, input.appRef);
-    const allows = async (c: Context) => { await manager(c, app); return true; };
+    const allows = async (c: ContextBase) => { await manager(c, app); return true; };
     let admission = await automationGrantAdmission(ctx, app, input.instruction, allows);
     return withAuthorizedTx(ctx, anchors(app), async c => { admission = await automationGrantAdmission(c, app, input.instruction, allows, admission); }, async (tx, c) => {
       admission = await finalAutomationGrantAdmission(c, app, input.instruction, allows, admission);

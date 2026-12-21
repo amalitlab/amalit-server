@@ -13,7 +13,7 @@ import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNot
 import { UrnNotQualifiedError, UrnParseError } from '../../../../../shared/lib/urn.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { loadGrantSignatureStatuses, type GrantSignatureStatusView, type GrantSignatureView } from '../../../lib/signing/grantStatus.js';
-import { recordedKeyRead, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { recordedKeyRead, type Context, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { countListOrOne } from '../../../../core/lib/keyCallUse.js';
 import { loadApp, resolveTaskActor } from './appAccessGate.js';
@@ -24,7 +24,7 @@ import { resolveRevisionEditor } from '../../../../core/api/graphql/schema/resol
  * key, not a run (a run carries an App and maybe a user but is not a session), not an impersonated session, and the worker
  * is live (not retired) in a live App the person can still drive (`resolveTaskActor`, the one gate every worker read shares).
  */
-export async function resolveGrantReader(ctx: Context): Promise<GrantReader | null> {
+export async function resolveGrantReader(ctx: ContextBase): Promise<GrantReader | null> {
   const bound = currentActor();
   if (!bound.workerId || !ctx.userId) return null;
   if (ctx.impersonation || appKeyCaller(ctx) || isRunPrincipal(ctx)) return null;
@@ -42,7 +42,7 @@ export async function resolveGrantReader(ctx: Context): Promise<GrantReader | nu
  * themselves: not an App key, not a run, not an impersonated session, and not a worker session (a worker reads its own App's
  * grants through `grants`; a stand-in is not the person). The caller gate only; the row scope is `listGrantsForPerson`.
  */
-export async function resolveGrantPerson(ctx: Context): Promise<string | null> {
+export async function resolveGrantPerson(ctx: ContextBase): Promise<string | null> {
   // The shared person gate (a bespoke one drifted, #3800 §10): a worker-bound session row, an ambiguous actor and a refused
   // binding are worker shapes too. An App key carries no userId (appKeyCaller), so it is refused as having no user.
   // Only the gate's OWN refusal (the sentinel below) is the empty page; an unexpected failure (a lookup outage) propagates,

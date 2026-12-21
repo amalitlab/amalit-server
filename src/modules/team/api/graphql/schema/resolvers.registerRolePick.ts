@@ -1,6 +1,6 @@
 /** #2677: one routed pick over #2608's candidates; a read only, never assignment or delivery. */
 import { Prisma } from '../../../../../generated/prisma/index.js';
-import { type Context, requireReadableAgent, withoutRequestCaches } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, requireReadableAgent, withoutRequestCaches, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { loadRoleCandidates } from './resolvers.registerRoleCandidates.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { appManagerUserIds, managesApp } from '../../../../platform/lib/auth/appManagement.js';
@@ -10,7 +10,7 @@ import { compareRank, loadWorkerWorkStates, matchable } from '../../../../proj/l
 
 type Entry = { kind: 'WORKER' | 'USER'; id: string };
 
-async function agentReadable(tx: Prisma.TransactionClient, c: Context, agentId: string): Promise<boolean> {
+async function agentReadable(tx: Prisma.TransactionClient, c: ContextBase, agentId: string): Promise<boolean> {
   const agent = await tx.agent.findUnique({ where: { id: agentId } });
   try { await requireReadableAgent(c, agent, agentId); return true; }
   catch (e) { if (e instanceof AgentNotFoundError) return false; throw e; }

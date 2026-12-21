@@ -10,6 +10,7 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { taskError, withReadableApp } from './resolvers.agentTask.js';
 import { toNaiveUtc } from '../../../../platform/lib/sessionActivity.js';
+import type { DbClient } from '../../../../../shared/integrations/db/dbClient.js';
 
 const MONTH = /^([2-9]\d{3})-(0[1-9]|1[0-2])$/;
 
@@ -58,7 +59,7 @@ const plain = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
  *   always have a freeze: a seat is assigned only at a frozen head, and a link names only a frozen one
  *   (DEFECT_HEAD_NOT_FROZEN); a missing one would compare unknown and count nothing.
  */
-async function countReviews(tx: Context['db'], appId: string, start: Date, end: Date): Promise<Counted[]> {
+async function countReviews(tx: DbClient, appId: string, start: Date, end: Date): Promise<Counted[]> {
   return tx.$queryRaw<Counted[]>(Prisma.sql`
     WITH latest AS (
       SELECT DISTINCT ON (e.task_id) e.id, e.task_id, e.payload, e.created_at

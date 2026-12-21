@@ -9,7 +9,7 @@ import { hasAppRelationship } from '../auth/appRelationship.js';
 import { isStrictOwner } from '../../../auth/lib/auth/strictOwner.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { withAuthorizedTx } from '../../../auth/api/graphql/schema/authorizedTx.js';
-import { requireOwnerOrOrgRole, type Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { requireOwnerOrOrgRole, type Context, type ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { automationVersionHash, canonicalizeAutomationJson, validateCompiledAutomation, type CompiledAutomation } from './format.js';
 
 export interface AutomationValidationContext {
@@ -17,13 +17,13 @@ export interface AutomationValidationContext {
   resolvesTool: (name: string) => boolean;
   resolvesCredential: (ref: string) => boolean;
 }
-export type AutomationValidationResolver = (ctx: Context, app: App, input: unknown) => Promise<AutomationValidationContext>;
+export type AutomationValidationResolver = (ctx: ContextBase, app: App, input: unknown) => Promise<AutomationValidationContext>;
 const refuse = (code: string, message: string): never => { throw new GraphQLError(message, { extensions: { code } }); };
 function requireHuman(ctx: Context): string {
   if (!ctx.userId || ctx.impersonation || isRunPrincipal(ctx)) return refuse('FORBIDDEN', 'An authenticated non-impersonated user is required.');
   return ctx.userId;
 }
-async function loadApp(ctx: Context, appId: string): Promise<App> {
+async function loadApp(ctx: ContextBase, appId: string): Promise<App> {
   const app = await ctx.db.app.findFirst({ where: { id: appId, deletedAt: null, uninstalledAt: null } });
   if (!app) return refuse('NOT_FOUND', 'App not found.');
   return app;
@@ -40,7 +40,7 @@ function anchorsFor(app: App) {
     ...(app.ownerUserId ? [{ kind: 'user' as const, id: app.ownerUserId }] : []),
   ];
 }
-async function validateCurrent(ctx: Context, app: App, input: unknown, resolve: AutomationValidationResolver) {
+async function validateCurrent(ctx: ContextBase, app: App, input: unknown, resolve: AutomationValidationResolver) {
   // Bound and validate structure before consulting live catalogs. The second
   // pass below is mandatory: a declared name is not proof it resolves.
   const canonical = canonicalizeAutomationJson(input);

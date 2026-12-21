@@ -9,17 +9,29 @@
  */
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import type { AuthContext, CredentialStatus } from '../../middleware/auth.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 import type { MembershipReads } from './liveMemberships.js';
 
-export interface AuthRequest extends AuthContext {
+/**
+ * #7659: the context a gate or helper takes when it may run on the request OR inside a transaction. Its `db` is a
+ * {@link DbClient}, so a gate that takes this type cannot call a client-only member (`$transaction`, `$connect`,
+ * `$disconnect`, `$on`, `$extends`): that call is a compile error at the gate. The request context ({@link AuthRequest})
+ * and a {@link TxContext} are both assignable to it.
+ */
+export interface AuthRequestBase extends AuthContext {
   /**
    * #3532 (cor:aut:010:05): what this request's own credential came to, set ONLY by the /graphql context builder.
    * Read by `Query.authenticationStatus` alone; absent everywhere else (MCP, tests, internal callers).
    */
   credentialStatus?: CredentialStatus;
-  db: PrismaClient;
+  db: DbClient;
   /** #6293: this request's own-membership reads; set only while a GraphQL query operation executes (`liveMemberships.ts`). */
   membershipReadsCache?: MembershipReads;
+}
+
+/** The request context: the base gate context with a full client, so a resolver may open its own transaction. */
+export interface AuthRequest extends AuthRequestBase {
+  db: PrismaClient;
 }
 
 /**
@@ -32,6 +44,14 @@ export interface AuthRequest extends AuthContext {
 export type WithoutRequestCaches<C> = {
   [K in keyof C as K extends string ? (K extends `${string}Cache` ? never : K) : never]: C[K];
 };
+
+/**
+ * #7659: a context bound to an interactive transaction: {@link WithoutRequestCaches} of `C`, whose `db` is the
+ * `Prisma.TransactionClient`. It is not an {@link AuthRequest}: `txCtx.db.$transaction(...)` is a compile error, and a
+ * function that needs the full client refuses it. A function that may run inside a transaction takes
+ * {@link AuthRequestBase} (or its module's own base context).
+ */
+export type TxContext<C extends AuthRequestBase = AuthRequest> = Omit<WithoutRequestCaches<C>, 'db'> & { db: Prisma.TransactionClient };
 
 /**
  * A copy of the context with EVERY request memo removed (each `*Cache` key), so
@@ -51,11 +71,14 @@ export type WithoutRequestCaches<C> = {
  * type, so such a caller is unchanged; a context that REQUIRED a memo, or a symbol-keyed field, would not be, and the
  * compiler says so instead of the return type promising a field the copy does not hold.
  *
- * `db` keeps the context's own type (`PrismaClient`) when the transaction client is given: that cast is older than
- * this file, and every holder of a transaction context relies on it. Inside a transaction, a gate that needs the
- * transaction itself takes `tx`, never `txCtx.db` (#4012).
+ * #7659: given the transaction client, the result is a {@link TxContext}: its `db` is that client and is typed as one, so
+ * no client-only call type-checks on it. Inside a transaction, a gate that needs the transaction itself takes `tx`,
+ * never `txCtx.db` (#4012).
  */
-export function withoutRequestCaches<C extends AuthRequest>(ctx: C, db?: Prisma.TransactionClient): WithoutRequestCaches<C> {
+export function withoutRequestCaches<C extends AuthRequestBase>(ctx: C, db: Prisma.TransactionClient): TxContext<C>;
+export function withoutRequestCaches<C extends AuthRequestBase>(ctx: C): WithoutRequestCaches<C>;
+export function withoutRequestCaches<C extends AuthRequestBase>(ctx: C, db: Prisma.TransactionClient | undefined): WithoutRequestCaches<C> | TxContext<C>;
+export function withoutRequestCaches<C extends AuthRequestBase>(ctx: C, db?: Prisma.TransactionClient): WithoutRequestCaches<C> | TxContext<C> {
   const fresh = Object.fromEntries(Object.entries(ctx).filter(([k]) => !k.endsWith('Cache'))) as WithoutRequestCaches<C>;
-  return db ? { ...fresh, db: db as PrismaClient } : fresh;
+  return db ? { ...fresh, db } : fresh;
 }

@@ -46,9 +46,10 @@ import { findLiveMemoryShares } from '../lib/memoryShareEnd.js';
 import { foreignIdentityScopedMemoryFilter } from '../lib/auth/memoryOwnership.js';
 import { agentDefinitionIds, isAgentDefinitionRow } from '../lib/auth/agentDefinitionRow.js';
 import { memoizedMemoryAccess } from '../lib/auth/memoryAccessMemo.js';
+import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
 export async function getMemoryAccess(
-  db: PrismaClient,
+  db: DbClient,
   auth: AuthContext,
 ): Promise<Map<string, string>> {
   // This map is only the session's verified reach. Point reads separately
@@ -221,7 +222,7 @@ export const EXPLICIT_REF: MemoryGateOptions = Object.freeze({ explicitRef: true
  *   key (#6413, as directMemoryOwner reads it), never an App's key.
  */
 async function strictOwnerCallAppId(
-  db: PrismaClient,
+  db: DbClient,
   auth: AuthContext,
   memory: { appId: string | null },
   opts: MemoryGateOptions,
@@ -286,7 +287,7 @@ interface ShareArmOptions extends MemoryGateOptions {
  * arm does not widen a selected App's view.
  */
 async function shareAdmits(
-  db: PrismaClient,
+  db: DbClient,
   auth: AuthContext,
   memory: { id: string; class: string; userId: string | null; appId: string | null; organizationId: string | null; userMemoryOfAgentId: string | null },
   opts: ShareArmOptions,
@@ -308,7 +309,7 @@ async function shareAdmits(
  * memories are ignored.
  */
 async function loadKnownShares(
-  db: PrismaClient,
+  db: DbClient,
   auth: AuthContext,
   rows: ReadonlyArray<{ id: string; class: string; userId: string | null; organizationId: string | null }>,
   roles?: ReadonlyMap<string, MemoryShareRole>,
@@ -361,7 +362,7 @@ export async function readableSharedMemoryIds(
  * AgentMemoryItem.role caps.
  */
 export async function canWriteToMemory(
-  db: PrismaClient,
+  db: DbClient,
   auth: AuthContext,
   memoryId: string,
   opts: MemoryGateOptions = {},
@@ -396,7 +397,7 @@ interface MemoryWriteRowOptions extends ShareArmOptions {
  * A batch's preloads (`access`, `definitionIds`) only replace lookups this function would otherwise make for itself.
  */
 async function canWriteToMemoryRow(
-  db: PrismaClient,
+  db: DbClient,
   auth: AuthContext,
   memory: MemoryWriteRow,
   opts: MemoryWriteRowOptions = {},
@@ -588,7 +589,7 @@ export async function filterWritableMemoryIds(
  * canonical content gate. An App's install memory keeps its own audience rules (installMemory.ts) and is not answered here.
  */
 export async function isWriteBeyondRead(
-  db: PrismaClient,
+  db: DbClient,
   auth: AuthContext,
   memoryId: string,
 ): Promise<boolean> {
@@ -666,7 +667,7 @@ function readsOwnNoAppHolding(auth: AuthContext, memory: MemoryReadRow): boolean
 
 /** Apply the canonical MCP memory-read gate to a row that is already loaded. */
 async function canReadMemoryRow(
-  db: PrismaClient,
+  db: DbClient,
   auth: AuthContext,
   memory: MemoryReadRow,
   opts: MemoryReadRowOptions = {},
@@ -823,7 +824,7 @@ async function canReadMemoryRow(
  * (added 2026-05-24) follow the same rules in this layer.
  */
 export async function canReadMemory(
-  db: PrismaClient,
+  db: DbClient,
   auth: AuthContext,
   memoryId: string,
   opts: { access?: Map<string, string> } & MemoryGateOptions = {},
@@ -850,7 +851,7 @@ export async function canReadMemory(
  * Callers with a narrower or multi-Agent App fold may pass it as `opts.access`.
  */
 export async function filterReadableMemoryIds(
-  db: PrismaClient,
+  db: DbClient,
   auth: AuthContext,
   memoryIds: Iterable<string>,
   opts: {

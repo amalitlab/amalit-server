@@ -30,6 +30,7 @@ import {
   agentSlugCandidates,
   memoryCarriesLegacyKeyFor,
 } from '../../../lib/sharedMemoryLegacyKey.js';
+import type { DbClient } from '../../../../../shared/integrations/db/dbClient.js';
 
 /** Resolved description of a chat sufficient to compute its read-set. */
 export interface ChatScopeContext {
@@ -65,7 +66,7 @@ export interface ChatScopeAttachments {
  * prompts. Strict-owner knowledge is available only to its owner.
  */
 export async function sharedChatKnowledgeMemoryIds(
-  db: PrismaClient,
+  db: DbClient,
   agentId: string,
   appId: string,
   callerUserId: string,
@@ -191,7 +192,7 @@ export async function locateAppClassMemory(args: {
   agentUrn: string;
   /** The App's organization (null for a user-owned App): a row of another tenant is not the App's home (hadron-internal#92). */
   organizationId: string | null;
-  db: PrismaClient;
+  db: DbClient;
 }): Promise<string | null> {
   const { appId, agentId, agentUrn, organizationId, db } = args;
   const keyed = await db.memory.findUnique({
@@ -295,7 +296,7 @@ export async function findOrCreateAppClassMemory(args: {
    */
   ownerUserId?: string | null;
   actingUserId: string;
-  db: PrismaClient;
+  db: DbClient;
   /** Caller holds an outer transaction; isolate expected unique conflicts with a savepoint. */
   inTransaction?: boolean;
 }): Promise<string> {
@@ -461,7 +462,7 @@ const MINT_RETRY_LIMIT = 3;
  * failing to provision the App's only writable memory.
  */
 export async function resolveMemoryRoot(
-  db: PrismaClient,
+  db: DbClient,
   args: { organizationId: string | null; ownerUserId: string | null; appUrn: string },
 ): Promise<string> {
   if (args.organizationId) {

@@ -20,7 +20,7 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { runAuthContext } from '../../modules/auth/lib/auth/runPrincipal.js';
-import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { resolvers, type Context, type ContextBase } from '../api/graphql/schema/resolvers.js';
 import { canReadMemoryRecord, MEMORY_RECORD_GATE_SELECT, requireMemoryWriteAccess, userPrincipalOnly } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 
 const HOOK_TIMEOUT = 60_000;
@@ -164,7 +164,7 @@ describe('hadron-internal#149 the shared-with-me list refuses the share arm wher
   }
 
   // SECURITY P2 on the private review: a context userPrincipalOnly narrowed keeps the refusal at the list too.
-  const listedCtx = async (ctx: Context): Promise<string[]> =>
+  const listedCtx = async (ctx: ContextBase): Promise<string[]> =>
     ((await Q.memories({}, { filter: { sharedWithMe: true } }, ctx)) as { items: Array<{ id: string }> }).items.map((m) => m.id);
   it.each(refused)('%s, narrowed by userPrincipalOnly, lists no share', async (_n, make) => {
     expect(await listedCtx(userPrincipalOnly(ctxOf(make([]))))).toEqual([]);

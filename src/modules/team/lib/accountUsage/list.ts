@@ -19,6 +19,7 @@ import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers
 import { resolveAppTeamSpaceMemoryIds } from '../../../platform/api/graphql/schema/resolvers.helpers.app.js';
 import { HISTORY_DAYS, loadAccountUsageHistory } from './load.js';
 import { ACCOUNT_USAGE_COLLECTION, newestSnapshot } from './projection.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 /** At most this many accounts per answer (V65; the bound is tunable, the flag is contract). */
 export const MAX_LISTED_ACCOUNTS = 50;
@@ -35,7 +36,7 @@ export type ListedUsageAccount = {
 };
 
 export async function listUsageAccounts(
-  db: Context['db'], appId: string, now: Date, maxAccounts: number = MAX_LISTED_ACCOUNTS, maxExamined: number = MAX_EXAMINED_IDENTITIES,
+  db: DbClient, appId: string, now: Date, maxAccounts: number = MAX_LISTED_ACCOUNTS, maxExamined: number = MAX_EXAMINED_IDENTITIES,
 ): Promise<{ asOf: Date; accounts: ListedUsageAccount[]; complete: boolean }> {
   const empty = { asOf: now, accounts: [] as ListedUsageAccount[], complete: true };
   const memoryIds = await resolveAppTeamSpaceMemoryIds(db, appId);

@@ -2,7 +2,7 @@
 // connections (spec-042 Track B, #593). Owner-only management surface; the
 // enforcement gate lives in requireEmailConnection (resolvers.helpers.connection.ts).
 import { GraphQLError } from 'graphql';
-import { type Context, safeCanonicalUrn } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, safeCanonicalUrn, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { toISO } from '../../../../../shared/lib/toISO.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
@@ -70,7 +70,7 @@ function projectGrant(g: GrantRow) {
  * (create throws; list/read return empty) so neither leaks existence.
  */
 async function loadOwnedConnection(
-  ctx: Context,
+  ctx: ContextBase,
   connectionRef: string,
 ): Promise<{ id: string; userId: string } | null> {
   if (!ctx.userId || ctx.appId) return null;

@@ -7,7 +7,7 @@
 
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
-import { type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
@@ -76,7 +76,7 @@ export async function recordInstructedManagerAct(
  * participant. ONE computation for every read and write surface, built on the
  * shared participation predicate rather than a per-resolver gate.
  */
-export async function resolveTaskActor(ctx: Context, app: TaskApp): Promise<TaskActor | null> {
+export async function resolveTaskActor(ctx: ContextBase, app: TaskApp): Promise<TaskActor | null> {
   if (app.deletedAt) return null;
   const bound = currentActor();
   if (bound.workerId) {
@@ -103,7 +103,7 @@ export async function resolveTaskActor(ctx: Context, app: TaskApp): Promise<Task
  * App may end its grants also while the App is uninstalled (not deleted), so that door names the exception —
  * impersonation and a refused binding still refuse, and every other caller keeps the uninstalled refusal.
  */
-export function requireWritable(ctx: Context, app: TaskApp, options: { allowUninstalled?: boolean } = {}): void {
+export function requireWritable(ctx: ContextBase, app: TaskApp, options: { allowUninstalled?: boolean } = {}): void {
   if (ctx.impersonation) throw forbidden('Impersonation sessions are read-only.');
   if (ctx.sessionBindingRefused) {
     throw taskError(
@@ -115,7 +115,7 @@ export function requireWritable(ctx: Context, app: TaskApp, options: { allowUnin
   if (app.uninstalledAt && !options.allowUninstalled) throw taskError('APP_UNINSTALLED', 'This App is uninstalled; its tasks are read-only.');
 }
 
-export async function loadApp(ctx: Context, appId: string): Promise<TaskApp | null> {
+export async function loadApp(ctx: ContextBase, appId: string): Promise<TaskApp | null> {
   return ctx.db.app.findUnique({ where: { id: appId }, select: APP_SELECT });
 }
 
@@ -126,7 +126,7 @@ export const appNotFound = (_appRef: string): GraphQLError => taskError('APP_NOT
  * Resolve an App ref the caller participates in. An App that does not exist
  * and one the caller may not read answer the SAME refusal (Rook P3-1).
  */
-export async function resolveParticipatedApp(ctx: Context, appRef: string): Promise<{ app: TaskApp; actor: TaskActor }> {
+export async function resolveParticipatedApp(ctx: ContextBase, appRef: string): Promise<{ app: TaskApp; actor: TaskActor }> {
   let appId: string;
   try {
     ({ id: appId } = await resolveAppRef(ctx.db, appRef));
@@ -149,7 +149,7 @@ export async function resolveParticipatedApp(ctx: Context, appRef: string): Prom
  * then is a session refused, so a key learns nothing about an App not its own.
  * Judged on `ctx.db`, which for a key's read is the read's own transaction.
  */
-export async function keyMayReadApp(ctx: Context, app: TaskApp): Promise<boolean> {
+export async function keyMayReadApp(ctx: ContextBase, app: TaskApp): Promise<boolean> {
   const key = appKeyCaller(ctx);
   if (!key || app.deletedAt || app.id !== key.appId) return false;
   const live = await ctx.db.appKey.findFirst({
@@ -174,7 +174,7 @@ export async function keyMayReadApp(ctx: Context, app: TaskApp): Promise<boolean
  * as a boolean: a participant (a person, or a worker session whose credential may still drive the App), or
  * the App's own live key. App-wide: whoever reads one of the App's tasks reads them all.
  */
-export async function mayReadAppTasks(ctx: Context, appId: string): Promise<boolean> {
+export async function mayReadAppTasks(ctx: ContextBase, appId: string): Promise<boolean> {
   const app = await loadApp(ctx, appId);
   if (!app || app.deletedAt) return false;
   if (isRunPrincipal(ctx) && !ctx.userId) return runMayReadTeam(ctx, app);
@@ -199,7 +199,7 @@ class ManagerArmRefused extends Error {}
  * A person with an instruction is judged by the same check (a present claim is validated), and records nothing.
  * `act` is `managesApp`'s (#1734): it decides only a platform admin's reach into a user-owned App.
  */
-export async function actorManagesApp(ctx: Context, app: TaskApp, actor: TaskActor, act: AppManagerAct, instructed?: ManagerInstruction): Promise<boolean> {
+export async function actorManagesApp(ctx: ContextBase, app: TaskApp, actor: TaskActor, act: AppManagerAct, instructed?: ManagerInstruction): Promise<boolean> {
   if (ctx.impersonation) return false;
   if (!instructed) return actor.kind === 'user' && managesApp(ctx, app, act);
   return admitOnHolderRight(ctx, app, actor, instructed, () => managesApp(ctx, app, act));
@@ -210,7 +210,7 @@ export async function actorManagesApp(ctx: Context, app: TaskApp, actor: TaskAct
  * Those decide first for a worker, so a worker admitted on its own arm spends no instruction and writes no record
  * (acceptance 5). A person is asked as before: whether they manage decides which authority a door reports.
  */
-export async function managerArmAfterOwn(ctx: Context, app: TaskApp, actor: TaskActor, ownArm: () => boolean): Promise<boolean> {
+export async function managerArmAfterOwn(ctx: ContextBase, app: TaskApp, actor: TaskActor, ownArm: () => boolean): Promise<boolean> {
   if (actor.kind === 'worker' && ownArm()) return false;
   return actorManagesApp(ctx, app, actor, 'manage', actor.instructed);
 }
@@ -220,7 +220,7 @@ export async function managerArmAfterOwn(ctx: Context, app: TaskApp, actor: Task
  * `instructed.admitted` only for the same worker the door is acting as.
  */
 export async function admitOnHolderRight(
-  ctx: Context, app: TaskApp, actor: TaskActor, instructed: ManagerInstruction, holderRight: () => boolean | Promise<boolean>,
+  ctx: ContextBase, app: TaskApp, actor: TaskActor, instructed: ManagerInstruction, holderRight: () => boolean | Promise<boolean>,
 ): Promise<boolean> {
   if (ctx.impersonation) return false;
   await lockCallerSession(ctx.db as Prisma.TransactionClient, ctx.sessionId);

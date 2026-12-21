@@ -14,6 +14,7 @@ import { creditGateActive } from './switches.js';
 import { databaseNow, settleAndMeasure } from './settleExpiredGrants.js';
 import { ensurePeriodGrant, periodGrantDue } from './periodGrant.js';
 import { ownerId, ownerType } from '../../../auth/lib/owner.js';
+import { type DbClient, isClient } from '../../../../shared/integrations/db/dbClient.js';
 
 /** The one refusal. Its text names no amount and no owner (cor:acl:050:05): the same words for every owner and every door. */
 export const CREDITS_EXHAUSTED_MESSAGE = 'The account has no AI credit left for work on the platform\'s own AI provider.';
@@ -69,7 +70,6 @@ export function resetCreditGateMemoForTests(): void {
 }
 
 /** Whether `db` is an interactive transaction client (it carries no `$transaction`): the gate then writes nothing. */
-const inTransaction = (db: PrismaClient): boolean => typeof (db as { $transaction?: unknown }).$transaction !== 'function';
 
 /**
  * Refuse (throw {@link CreditsExhaustedError}) when `owner`'s balance is zero or below. A null owner (work with no billable
@@ -81,9 +81,9 @@ const inTransaction = (db: PrismaClient): boolean => typeof (db as { $transactio
  * and writes nothing, adding the grant that is due (gate ruling 8a): a failing statement there would abort the caller's whole
  * transaction, and A9's grant write must never run inside one.
  */
-export async function requireCreditHeadroom(db: PrismaClient, owner: OwnerRef | null): Promise<void> {
+export async function requireCreditHeadroom(db: DbClient, owner: OwnerRef | null): Promise<void> {
   if (owner == null) return;
-  const tx = inTransaction(db);
+  const tx = !isClient(db);
   // The memo is consulted only outside a caller's transaction, and only for an unexpired positive entry.
   if (!tx) {
     const until = positiveUntil.get(memoKey(owner));
@@ -98,9 +98,8 @@ export async function requireCreditHeadroom(db: PrismaClient, owner: OwnerRef | 
     ? (await creditBalance(db, owner)) - (await settleAndMeasure(db, owner, now, { write: false })).unsettled + (await periodGrantDue(db, owner, now))
     : await db.$transaction(
         async (client) => {
-          const c = client as unknown as PrismaClient;
-          const measure = await settleAndMeasure(c, owner, now, { write: true });
-          return (await creditBalance(c, owner)) - measure.unsettled;
+          const measure = await settleAndMeasure(client, owner, now, { write: true });
+          return (await creditBalance(client, owner)) - measure.unsettled;
         },
         { isolationLevel: 'RepeatableRead' },
       );
@@ -115,7 +114,7 @@ export async function requireCreditHeadroom(db: PrismaClient, owner: OwnerRef | 
  * The gate for one piece of platform-key work: a no-op unless the switch is active and the key is the platform's. `ownerType`
  * is the resolved configuration's; only `HADRON_SERVER` is gated.
  */
-export async function gateCredit(db: PrismaClient, ownerType: string | null | undefined, owner: OwnerRef | null): Promise<void> {
+export async function gateCredit(db: DbClient, ownerType: string | null | undefined, owner: OwnerRef | null): Promise<void> {
   if (!creditGateActive() || ownerType !== 'HADRON_SERVER') return;
   await requireCreditHeadroom(db, owner);
 }

@@ -1,6 +1,6 @@
 /** Shared App-secret reach and management gates (#3997, #3999; cor:sec:020:02). */
 import { Prisma } from '../../../../generated/prisma/index.js';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../auth/appParticipantRead.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { managesApp, managesAppBatch } from '../auth/appManagement.js';
@@ -23,7 +23,7 @@ export function liveAppSql(alias: string): Prisma.Sql {
 }
 
 /** The App when it is live ({@link LIVE_APP}); null otherwise. */
-export async function loadLiveApp(ctx: Context, appId: string): Promise<AppSecretRow | null> {
+export async function loadLiveApp(ctx: ContextBase, appId: string): Promise<AppSecretRow | null> {
   return ctx.db.app.findFirst({ where: { id: appId, ...LIVE_APP }, select: { id: true, organizationId: true, ownerUserId: true } });
 }
 
@@ -32,21 +32,21 @@ export async function loadLiveApp(ctx: Context, appId: string): Promise<AppSecre
  * App key (no user), an impersonated session and a run are not members and see and change nothing. Returns the App row,
  * or null. A bound worker session is its driving person's session, so it passes when that person is a member.
  */
-export async function appMember(ctx: Context, appId: string): Promise<AppSecretRow | null> {
+export async function appMember(ctx: ContextBase, appId: string): Promise<AppSecretRow | null> {
   if (!ctx.userId || ctx.appKeyId || ctx.impersonation || isRunPrincipal(ctx)) return null;
   const app = await loadLiveApp(ctx, appId);
   if (!app) return null;
   return (await isAppParticipant(ctx, app)) ? app : null;
 }
 
-export async function requireAppMember(ctx: Context, appId: string): Promise<AppSecretRow> {
+export async function requireAppMember(ctx: ContextBase, appId: string): Promise<AppSecretRow> {
   const app = await appMember(ctx, appId);
   if (!app) throw authorizationDenied();
   return app;
 }
 
 /** Whoever manages the live App, as a person acting as themselves (cor:dmo:050:12). */
-export async function appManager(ctx: Context, appId: string): Promise<AppSecretRow | null> {
+export async function appManager(ctx: ContextBase, appId: string): Promise<AppSecretRow | null> {
   if (!ctx.userId || ctx.appKeyId || ctx.impersonation || isRunPrincipal(ctx)) return null;
   const app = await loadLiveApp(ctx, appId);
   if (!app) return null;

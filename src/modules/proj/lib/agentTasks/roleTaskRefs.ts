@@ -10,7 +10,7 @@
  * refusal names no reference. Duplicates are judged after resolving, so an id and a URN of one node count once.
  */
 import { GraphQLError } from 'graphql';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isMemoryReadableCached } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveNodeRefForCaller } from '../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
 import { EntityNotFoundError } from '../../../../shared/lib/entityRef/entityNotFound.js';
@@ -32,7 +32,7 @@ const invalid = () => new GraphQLError(
  * shape). Throws TASK_ROLE_TASK_REFS_INVALID, writing nothing, on any failure. `ctx` is the finishing transaction's
  * context, so every read sees the state the finish commits against.
  */
-export async function finishRoleTaskRefs(ctx: Context, input: unknown): Promise<StoredRoleTaskRef[] | undefined> {
+export async function finishRoleTaskRefs(ctx: ContextBase, input: unknown): Promise<StoredRoleTaskRef[] | undefined> {
   if (input === undefined || input === null) return undefined;
   if (!Array.isArray(input) || input.length > ROLE_TASK_REFS_MAX) throw invalid();
   const stored: StoredRoleTaskRef[] = [];

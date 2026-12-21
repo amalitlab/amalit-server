@@ -9,6 +9,7 @@ import { appInstallationWhere, listAppInstallationCandidates, listAppInstallatio
 
 import type { PrismaClient, Prisma } from '../../../generated/prisma/index.js';
 import { isLifecycleActive } from '@hadron-memory/access-control';
+import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -120,7 +121,7 @@ export async function hasActiveAgentInstallLicense(
 
 /** Resolve one Agent's live licenses across candidate Apps in bounded queries. */
 export async function activeAppInstallLicenseIdsForAgent(
-  db: PrismaClient,
+  db: DbClient,
   agentId: string,
   appIds: string[],
 ): Promise<Set<string>> {
@@ -133,7 +134,7 @@ export async function activeAppInstallLicenseIdsForAgent(
  * organization needs no grant. Deleted and uninstalled Apps, deleted organizations and deleted Agents give nothing.
  */
 export async function activeAppInstallLicenseIdsForAgents(
-  db: PrismaClient,
+  db: DbClient,
   agentIds: readonly string[],
   appIds: string[],
 ): Promise<Map<string, Set<string>>> {

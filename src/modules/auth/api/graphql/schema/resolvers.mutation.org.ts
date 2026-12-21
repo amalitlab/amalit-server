@@ -41,7 +41,7 @@ import {
   Prisma,
   type Role,
 } from '../../../../../generated/prisma/index.js';
-import type { AuthRequest } from '../../../lib/auth/authRequest.js';
+import type { AuthRequest, AuthRequestBase } from '../../../lib/auth/authRequest.js';
 import { isPlatformAdmin, requireRole } from '../../../lib/auth/platformRole.js';
 import { orgRoleAtLeast } from '../../../lib/auth/orgRole.js';
 import { requireOrgRole } from '../../../lib/auth/requireOrgRole.js';
@@ -106,7 +106,7 @@ async function namesCaller(db: AuthRequest['db'], userRef: string, userId: strin
  * neither does a non-member or an ex-member: each is judged by the role gate, as before. The last-owner guard is the
  * write's, not this gate's.
  */
-async function mayLeaveOnOwn(ctx: AuthRequest, orgId: string): Promise<boolean> {
+async function mayLeaveOnOwn(ctx: AuthRequestBase, orgId: string): Promise<boolean> {
   const notInPerson = new Error('not a person acting as themselves');
   let userId: string;
   try {
@@ -123,7 +123,7 @@ async function mayLeaveOnOwn(ctx: AuthRequest, orgId: string): Promise<boolean> 
 }
 
 /** The gate of `removeOrgMember`, asked before the transaction and again inside it. `self` is the caller's own id when the ref names them. */
-async function requireRemovalStanding(ctx: AuthRequest, orgId: string, self: string | null): Promise<void> {
+async function requireRemovalStanding(ctx: AuthRequestBase, orgId: string, self: string | null): Promise<void> {
   if (self && (await mayLeaveOnOwn(ctx, orgId))) return;
   await requireOrgRole(ctx, orgId, 'ADMIN');
 }

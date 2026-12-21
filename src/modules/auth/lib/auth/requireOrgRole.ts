@@ -4,7 +4,7 @@
  * `platform/lib/auth/appParticipantRead.ts` (where #3332 had extracted it without body changes); that file and
  * `core/api/graphql/schema/resolvers.helpers.ts` re-export it for their existing importers.
  */
-import type { AuthRequest } from './authRequest.js';
+import type { AuthRequest, AuthRequestBase } from './authRequest.js';
 import { authorizationDenied } from './authorizationDenied.js';
 import { liveMembershipsOf } from './liveMemberships.js';
 import { LIVE_ORG_MEMBERSHIP } from './liveOrgMembership.js';
@@ -13,7 +13,7 @@ import { cachedManagerOrgRole } from './managerOrgRoles.js';
 import { ROLE_ORDER } from './orgRole.js';
 
 export async function requireOrgRole(
-  ctx: AuthRequest,
+  ctx: AuthRequestBase,
   orgId: string,
   required: 'OWNER' | 'ADMIN' | 'CONTRIBUTOR' | 'READER',
 ): Promise<void> {

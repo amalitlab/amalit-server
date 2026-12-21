@@ -78,8 +78,7 @@ import {
   Prisma,
   type AgentVisibility,
 } from '../../../../../generated/prisma/index.js';
-import {
-  type Context,
+import { type Context,
   requireOrgRole,
   requireAgentAccess,
   requireReadableAgent,
@@ -88,8 +87,7 @@ import {
   requireMemoryWriteAccess,
   AGENT_INCLUDE,
   suppliedSlug,
-  assertNameNotBlank,
-} from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+  assertNameNotBlank, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
 import { resolveReadableAgentRefArg } from './resolvers.helpers.agentInstall.js';
 import {
@@ -2212,7 +2210,7 @@ async function loadAiConfigByRef(ctx: Context, ref: string) {
 }
 
 async function requireAgentOrgGrantRevokeRole(
-  ctx: Context,
+  ctx: ContextBase,
   subscriberOrgId: string,
   agentOwner: { organizationId: string | null; ownerUserId: string | null },
 ): Promise<void> {

@@ -55,15 +55,13 @@
  */
 import { GraphQLError } from 'graphql';
 import { Prisma, type NodeRoleRule, type PrismaClient } from '../../../../../generated/prisma/index.js';
-import {
-  type Context,
+import { type Context,
   isMemoryReadableCached,
   isMemoryReadableFresh,
   requireOrgRole,
   requireMemoryManageAccess,
   withoutRequestCaches,
-  requireCallerIdentity,
-} from './resolvers.helpers.js';
+  requireCallerIdentity, type ContextBase } from './resolvers.helpers.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { EntityNotFoundError, NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
@@ -127,7 +125,7 @@ export type MemoryGateRow = {
  * the config exactly as its target would — `requireOrgRole` already confines it
  * to the one shared org — and `requireWriter` refuses every mutation.
  */
-export async function canManageMemoryConfig(ctx: Context, memory: MemoryGateRow): Promise<boolean> {
+export async function canManageMemoryConfig(ctx: ContextBase, memory: MemoryGateRow): Promise<boolean> {
   try {
     await requireMemoryManageAccess(ctx, memory);
     return true;
@@ -149,7 +147,7 @@ export const MEMORY_GATE_SELECT = { id: true, class: true, userId: true, organiz
  * for both the manager IS the lock authority. Boolean, refusal-only, like the
  * MANAGE gate.
  */
-export async function hasLockAuthority(ctx: Context, memory: MemoryGateRow): Promise<boolean> {
+export async function hasLockAuthority(ctx: ContextBase, memory: MemoryGateRow): Promise<boolean> {
   if (memory.class === 'personal' || memory.class === 'private' || !memory.organizationId) {
     return canManageMemoryConfig(ctx, memory);
   }

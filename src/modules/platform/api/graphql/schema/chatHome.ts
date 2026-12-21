@@ -7,7 +7,7 @@ import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { activeAppInstallLicenseIdsForAgent } from '../../../lib/appAgent.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { type Context, getAccessibleMemoryIds, requireMemoryWriteAccess } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, getAccessibleMemoryIds, requireMemoryWriteAccess, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { mintAppUserMemoryAddress, isUrnUniqueViolation, conflictWithoutUrn } from './resolvers.mutation.appMemory.js';
 import type { PendingEdgeCountRepairs } from '../../../../core/lib/pendingEdgePromotion.js';
 
@@ -38,7 +38,7 @@ export type JudgedChatHome = { id: string; class: ChatHomeClass; appId: string; 
  * themselves, home class, App scope (the memory's App must install and license the Agent, and an App-scoped principal
  * may only name its own App's memories). Every miss is {@link chatHomeInvalid}.
  */
-export async function judgeChatHome(ctx: Context, memoryId: string, agentId: string): Promise<JudgedChatHome> {
+export async function judgeChatHome(ctx: ContextBase, memoryId: string, agentId: string): Promise<JudgedChatHome> {
   const row = await ctx.db.memory.findUnique({
     where: { id: memoryId },
     select: { id: true, class: true, appId: true, isEncrypted: true, deletedAt: true },

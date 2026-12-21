@@ -55,7 +55,7 @@ import { tickCodeOfSlug } from '../../../lib/tickers/tickCode.js';
 import { loadDeliverySettings, parseDeliverySettingsPatch, validateDeliverySettings, type DeliverySettings } from '../../../lib/tickers/deliverySettings.js';
 import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
 import { launchAfterTeamResume } from '../../../lib/hostOperations/launch.js';
-import { type Context, getAccessibleMemoryIds, pageArgs, pageEnvelope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, getAccessibleMemoryIds, pageArgs, pageEnvelope, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import {
   type TaskApp,
   type TaskActor,
@@ -129,18 +129,18 @@ type ExclusionRow = Prisma.WorkerTickerExclusionGetPayload<Record<string, never>
 const toPolicyActor = (a: TaskActor): PolicyActor =>
   a.kind === 'worker' ? { kind: 'worker', workerId: a.workerId, userId: a.userId } : { kind: 'user', userId: a.userId };
 
-function stamp(ctx: Context) {
+function stamp(ctx: ContextBase) {
   const a = currentActor();
   return { by: ctx.userId ?? null, byWorkerId: a.workerId, byAgentId: a.agentId };
 }
-function createdStamp(ctx: Context) {
+function createdStamp(ctx: ContextBase) {
   const s = stamp(ctx);
   return {
     createdBy: s.by, createdByWorkerId: s.byWorkerId, createdByAgentId: s.byAgentId,
     updatedBy: s.by, updatedByWorkerId: s.byWorkerId, updatedByAgentId: s.byAgentId,
   };
 }
-function updatedStamp(ctx: Context) {
+function updatedStamp(ctx: ContextBase) {
   const s = stamp(ctx);
   return { updatedBy: s.by, updatedByWorkerId: s.byWorkerId, updatedByAgentId: s.byAgentId };
 }
@@ -151,7 +151,7 @@ export async function writeInApp<T>(
   app: TaskApp,
   actor: TaskActor,
   refused: () => GraphQLError,
-  write: (tx: Prisma.TransactionClient, txCtx: Context, fresh: TaskApp, actor: TaskActor) => Promise<T>,
+  write: (tx: Prisma.TransactionClient, txCtx: ContextBase, fresh: TaskApp, actor: TaskActor) => Promise<T>,
   options: { lockMode?: 'shared' | 'exclusive'; lockWorkerIds?: readonly (string | null | undefined)[]; wakeBudgetLock?: boolean } = {},
 ): Promise<T> {
   requireWritable(ctx, app);
@@ -758,7 +758,7 @@ const crudMutations = {
  */
 async function requireSubscribersCovered(
   tx: Prisma.TransactionClient,
-  txCtx: Context,
+  txCtx: ContextBase,
   app: TaskApp,
   actor: TaskActor,
   ticker: TickerRow,
@@ -799,7 +799,7 @@ async function requireSubscribersCovered(
 /** The edit gate for a ticker, decided on the locked row inside the transaction. */
 async function requireMayEdit(
   tx: Prisma.TransactionClient,
-  txCtx: Context,
+  txCtx: ContextBase,
   app: TaskApp,
   actor: TaskActor,
   ticker: TickerRow,
@@ -1419,7 +1419,7 @@ export const tickerFieldResolvers = {
     owner: (t: TickerRow, _: unknown, ctx: Context) => actorRef(ctx, t.ownerWorkerId, t.ownerUserId),
     subscribers: async (t: TickerRow, a: { first?: number | null; after?: string | null }, ctx: Context) => {
       const take = Math.min(Math.max(a.first ?? 20, 1), 200);
-      const read = async (c: Context, hostWorkers: Prisma.WorkerWhereInput | null) => {
+      const read = async (c: ContextBase, hostWorkers: Prisma.WorkerWhereInput | null) => {
         const rows = await c.db.tickerSubscription.findMany({
           where: { tickerId: t.id, endedAt: null, ...(hostWorkers ? { worker: hostWorkers } : {}) },
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],

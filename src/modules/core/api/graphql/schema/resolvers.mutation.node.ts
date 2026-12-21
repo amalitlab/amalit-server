@@ -1,3 +1,4 @@
+import { requireClient } from '../../../../../shared/integrations/db/dbClient.js';
 import { readEdgeType } from '../../../lib/edgeType.js';
 import { assertMoveWithinSizeLimit, mapMoveExpiry, SubtreeMoveTimedOutError, SubtreeMoveTooLargeError } from '../../../lib/moveSizeLimit.js';
 import { attachEdgeSetMark, settleEdgeSetMark } from '../../../lib/edgeSetMark.js';
@@ -144,8 +145,7 @@ import {
 import { mapChatSeqConflict, isNodeIdUniqueViolation } from '../../../../../shared/lib/prismaErrors.js';
 import { assertStorableText, edgeTextFields } from '../../../../../shared/lib/unstorableTextInput.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
-import {
-  requireCallerIdentity,
+import { requireCallerIdentity,
   type Context,
   getAccessibleMemoryIds,
   throwOnInvalidCondition,
@@ -169,8 +169,7 @@ import {
   toCreateNodeInput,
   toUpdateNodeInput,
   type SearchReplaceInNodesInput,
-  type MergeNodesInput,
-} from './resolvers.helpers.js';
+  type MergeNodesInput, type ContextBase } from './resolvers.helpers.js';
 import { withInstallTarget } from '../../../lib/installTarget.js';
 import type { InstallTarget } from '../../../needs.js';
 import { concealWriteBeyondRead, INSTALL_CONCEALED } from './installConcealment.js';
@@ -369,14 +368,14 @@ export async function classifyFailedUpdate(
  * #6948: the reverse-link lookup behind the caller's GraphQL read gate, the one #6762's createEdge door uses (the
  * caller's readable memories, then edgeQueries.edge per link). Post-commit only; never fails the write.
  */
-export function graphqlReverseEdgeWarnings(ctx: Context, links: NewLink[]) {
+export function graphqlReverseEdgeWarnings(ctx: ContextBase, links: NewLink[]) {
   return reverseEdgeWarnings(ctx.db, links, tx => getAccessibleMemoryIds(withoutRequestCaches(ctx, tx)),
     async (tx, id) => !!await edgeQueries.edge(null, { ref: id }, withoutRequestCaches(ctx, tx)));
 }
 
 async function writeNodeCoreRaw(
   rawInput: NodeWriteInput,
-  ctx: Context,
+  ctx: ContextBase,
   mode: NodeWriteMode,
   // Update-by-PK anchor (updateNode's `id` selector path). When set, the
   // existence check and the UPDATE's `where` key on this immutable PK
@@ -550,7 +549,7 @@ async function writeNodeCoreRaw(
       const carriesIncludeTag = typeof input.content === 'string' && input.content.includes('{{>');
       const grantDestination: WriteDestination | undefined =
         input.edges === undefined && !carriesIncludeTag && !opts?.taskIndex ? { loc: input.loc, verb: mode } : undefined;
-      const authorizeWrite = async (authCtx: Context) => {
+      const authorizeWrite = async (authCtx: ContextBase) => {
         const gate = () => requireMemoryWriteAccess(authCtx, resolvedMemoryId, grantDestination);
         if (!conceal) {
           await gate();
@@ -1151,7 +1150,7 @@ async function writeNodeCoreRaw(
       const inWriteTransaction = <T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> =>
         opts?.transaction
           ? work(opts.transaction.tx)
-          : mapDeadlockToWriteConflict(input.memoryId, () => ctx.db.$transaction(async (tx) => {
+          : mapDeadlockToWriteConflict(input.memoryId, () => requireClient(ctx.db).$transaction(async (tx) => {
             // #2044: an install memory's authority comes before ANY memory/node/loc lock.
             await memoryAccessRules().writeAuthorityLocks.first({ tx, ctx, memoryId: input.memoryId });
             return work(tx);

@@ -6,7 +6,7 @@ import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { resolveNodeRef } from '../../../lib/entityRef/nodeRef.js';
 import { EdgeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { edgeWithin, listableMemories } from './resolvers.nodeBatchEdges.js';
-import { type Context, getAccessibleMemoryIds, memoryAccessFilter, resolveOrgScope } from './resolvers.helpers.js';
+import { type Context, getAccessibleMemoryIds, memoryAccessFilter, resolveOrgScope, type ContextBase } from './resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 
 export interface EdgeFilterInput {
@@ -21,7 +21,7 @@ export const edgeQueries = {
   // Uniform single-edge read: ref = PK | hrn:edge:<memory-urn>::<loc>.
   // Access: the edge's (denormalized, source-side) memory and the memory of each end must be readable (hadron-internal#79).
   // Denied ≡ not-found (null) — same non-disclosure posture as node(ref:).
-  edge: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
+  edge: async (_: unknown, { ref }: { ref: string }, ctx: ContextBase) => {
     let id: string;
     try {
       ({ id } = await resolveEdgeRef(ctx.db, ref));

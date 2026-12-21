@@ -55,7 +55,7 @@ import { acquireLockSet } from '../../../../core/lib/nodeSubtreeLock.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { liveTxContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { ensureInstallMemory } from './installMemory.js';
-import { isMemoryReadableFresh, isMemoryWriteRefusal, requireMemoryWriteAccess, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isMemoryReadableFresh, isMemoryWriteRefusal, requireMemoryWriteAccess, type Context, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 
 /** What is compiled: the Agent's prompt, an App's compiled Agent prompt, or one worker's. */
@@ -210,7 +210,7 @@ async function findInstallMemoryId(db: Pick<Tx, 'memory'>, appId: string, agentI
  * Every way of not passing, a memory that does not exist included, is the one {@link compileNotPermitted}. Only the
  * gate's own refusal is mapped; anything else (a database fault) passes through to the caller's handling.
  */
-async function assertSessionMayWrite(ctx: Context, memoryId: string | null): Promise<void> {
+async function assertSessionMayWrite(ctx: ContextBase, memoryId: string | null): Promise<void> {
   // Without a person behind it the session has no standing at all (as under the batch grant, Riana F4). A run is
   // refused here by name, as the person branch refuses it (bootPromptPointer.ts), so the refusal never rests on the
   // shared memory predicates happening to refuse a run (#5464 sec10 P3-3).

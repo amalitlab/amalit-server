@@ -15,9 +15,10 @@ import { getMemberOrgIds } from '../../../auth/lib/auth/memberOrgIds.js';
 import { groupMemberMemoryWhere } from './groupMemberMemory.js';
 import { memoryAccessRules } from './memoryAccessRules.js';
 import { orgReadableArms, PUBLIC_READABLE_ARM } from './orgReadableMemory.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 /** Memories the caller has a tie to, as a Memory `where` (a public memory that matches it stays in a search). */
-async function tieWhere(db: PrismaClient, caller: AuthContext): Promise<Prisma.MemoryWhereInput> {
+async function tieWhere(db: DbClient, caller: AuthContext): Promise<Prisma.MemoryWhereInput> {
   const arms: Prisma.MemoryWhereInput[] = [{ id: { in: [] } }];
   const userId = caller.userId;
   if (userId) {
@@ -37,7 +38,7 @@ async function tieWhere(db: PrismaClient, caller: AuthContext): Promise<Prisma.M
  * The memories a search that names none leaves out: PUBLIC, readable only because they are public. Use it as
  * `{ NOT: await unrelatedPublicWhere(db, caller) }` on a Memory (or `memory: { NOT: ... }` on a Node).
  */
-export async function unrelatedPublicWhere(db: PrismaClient, caller: AuthContext): Promise<Prisma.MemoryWhereInput> {
+export async function unrelatedPublicWhere(db: DbClient, caller: AuthContext): Promise<Prisma.MemoryWhereInput> {
   return { AND: [PUBLIC_READABLE_ARM, { NOT: await tieWhere(db, caller) }] };
 }
 

@@ -7,8 +7,9 @@
  */
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { coreNeeds, type EmbeddingSpend } from '../../needs.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 /** Announce one node's embedding spend and wait for the filler. Adds no error handling of its own. */
-export async function embeddingSpent(db: PrismaClient, spend: EmbeddingSpend): Promise<void> {
+export async function embeddingSpent(db: DbClient, spend: EmbeddingSpend): Promise<void> {
   await coreNeeds.use('embeddingSpent')(db, spend);
 }

@@ -11,7 +11,7 @@
  */
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
-import { type Context, withoutRequestCaches } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, withoutRequestCaches, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { blockerCycle } from '../../../lib/agentTasks/blockers.js';
 import { previewMatches, type MatchPreview, type PreviewTask } from '../../../lib/agentTasks/matchPreview.js';
 import { applyTeamReadStatementBudget, isPrismaBusyExhaustion, TEAM_READ_TX_MAX_WAIT_MS, TEAM_READ_TX_TIMEOUT_MS, TeamReadBusyError } from '../../../lib/agentTasks/teamReadBudget.js';
@@ -35,7 +35,7 @@ function linkChecker() {
   };
 }
 
-async function judgeCall(c: Context, appRef: string, tasks: PreviewItemInput[], distinct: boolean, now: Date): Promise<{ appId: string; judged: PreviewTask[] }> {
+async function judgeCall(c: ContextBase, appRef: string, tasks: PreviewItemInput[], distinct: boolean, now: Date): Promise<{ appId: string; judged: PreviewTask[] }> {
   const inApp = await resolveParticipatedApp(c, appRef);
   requireWritable(c, inApp.app);
   const tx = c.db as Prisma.TransactionClient;
