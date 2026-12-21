@@ -19,7 +19,7 @@ import {
   withAuthorizedMemoryTx,
   withAuthorizedTx,
 } from '../../modules/auth/api/graphql/schema/authorizedTx.js';
-import { isClient } from '../../shared/integrations/db/dbClient.js';
+import { isClient, requireClient } from '../../shared/integrations/db/dbClient.js';
 
 /** Compile-time pins. Never called: vitest does not typecheck, `pnpm tsc --noEmit` does. */
 export async function compileTimePins(ctx: AuthRequest, tx: Parameters<Parameters<typeof db.$transaction>[0]>[0]): Promise<void> {
@@ -62,6 +62,13 @@ describe('#7659 the transaction context at run time', () => {
       expect(isClient(txCtx.db)).toBe(false);
     });
     expect(isClient(db)).toBe(true);
+  });
+
+  it('requireClient throws for a transaction client and returns a full client as it is', async () => {
+    expect(requireClient(db)).toBe(db);
+    await db.$transaction(async (tx) => {
+      expect(() => requireClient(tx)).toThrow();
+    });
   });
 });
 

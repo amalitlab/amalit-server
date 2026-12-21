@@ -2085,8 +2085,10 @@ async function writeNodeCoreRaw(
       // skip for it, whatever key this request carries.
       // When the caller owns the transaction, delay every effect until its
       // commit succeeds. The callback uses the pooled client, never the tx.
+      // Resolved here, before the commit, so a context that is a transaction fails the write and not its response
+      // (#7771 BLIND N3): with no caller transaction this call opened its own, which needed a full client already.
+      const pooledDb = opts?.transaction?.pooledDb ?? requireClient(ctx.db);
       const afterCommit = () => {
-        const pooledDb = opts?.transaction?.pooledDb ?? requireClient(ctx.db);
         if (includeWarningContentSaved) attachIncludePinWarnings(includeWarningContext, finalNode, input.content, includeWarningStoredContent, { ...ctx, db: pooledDb }, includeWarningLifetime);
         // #6948: reverse-link advice for the links this write made new, looked up once per operation at the response.
         // A write with no GraphQL operation (an MCP or internal caller) has no response path, so it gives none.

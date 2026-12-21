@@ -288,6 +288,8 @@ export function assertAgentTaskSearch(search: AgentTaskSearch): void {
  */
 export async function listAgentTasks(db: Db, auth: AuthContext, agentId: string, ref: string, search: AgentTaskSearch = {}): Promise<AgentTaskEntry[]> {
   assertAgentTaskSearch(search);
+  // Ranking needs a full client (#7771 BLIND N2): refuse a transaction here, at the call, not later inside `rank`.
+  if (search.phrase != null) requireClient(db);
   const tasks = await openAgentTasks(db, auth, agentId, ref);
   if (search.phrase == null) return tasks.entries; // byte-identical legacy list
   // The ranker judges the same TRIMMED phrase the validation above refused at (#5408, Baylor's F3: noted as
