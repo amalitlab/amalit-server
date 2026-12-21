@@ -52,18 +52,23 @@ export function typesFromBelow(part: string, below: readonly ModuleGraphql[]): {
     ...parsed(baseTypeDefs).map(nameOf),
     ...own.filter((d) => !isExtension(d)).map(nameOf),
   ].filter((name): name is string => name !== undefined));
-  // Where each type of the modules below is stated, and by which module.
-  const stated = new Map<string, { module: ModuleGraphql; definitions: DefinitionNode[] }>();
+  // Where each type of the modules below is stated: the one module that defines it, every module that states it
+  // (the definer and those that extend it, in any order of the list), and the definitions, the definition first.
+  const stated = new Map<string, { definer?: ModuleGraphql; modules: ModuleGraphql[]; definitions: DefinitionNode[] }>();
   for (const module of below) {
     for (const definition of parsed(module.typeDefs)) {
       const name = nameOf(definition);
       if (!name || ROOT_TYPES.includes(name)) continue;
-      const entry = stated.get(name);
-      if (entry && entry.module !== module && !isExtension(definition)) {
-        throw new Error(`Two modules below define the type ${name}.`);
+      let entry = stated.get(name);
+      if (!entry) stated.set(name, entry = { modules: [], definitions: [] });
+      if (!isExtension(definition)) {
+        if (entry.definer && entry.definer !== module) throw new Error(`Two modules below define the type ${name}.`);
+        entry.definer = module;
+        entry.definitions.unshift(definition);
+      } else {
+        entry.definitions.push(definition);
       }
-      if (entry) entry.definitions.push(definition);
-      else stated.set(name, { module, definitions: [definition] });
+      if (!entry.modules.includes(module)) entry.modules.push(module);
     }
   }
   const taken: DefinitionNode[] = [];
@@ -77,10 +82,14 @@ export function typesFromBelow(part: string, below: readonly ModuleGraphql[]): {
     if (seen.has(name) || defined.has(name)) continue;
     seen.add(name);
     const entry = stated.get(name);
-    if (!entry) throw new Error(`The module's part names the type ${name}, which neither it nor a module below it defines.`);
+    if (!entry?.definer) throw new Error(`The module's part names the type ${name}, which neither it nor a module below it defines.`);
     taken.push(...entry.definitions);
-    const fields = (entry.module.resolvers as Record<string, unknown>)[name];
-    if (fields !== undefined) resolvers[name] = fields;
+    // Every module that states the type gives the resolvers of its own fields; a field two of them resolve is refused.
+    const maps = entry.modules
+      .map((module) => (module.resolvers as Record<string, unknown>)[name])
+      .filter((fields) => fields !== undefined);
+    if (maps.length === 1) resolvers[name] = maps[0];
+    else if (maps.length > 1) resolvers[name] = mergeResolverMaps(name, ...(maps as object[]));
     queue.push(...namedTypesIn(entry.definitions));
   }
   return { typeDefs: taken.length ? print({ kind: Kind.DOCUMENT, definitions: taken } as DocumentNode) : '', resolvers };
