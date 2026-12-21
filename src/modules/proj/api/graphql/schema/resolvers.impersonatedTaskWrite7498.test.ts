@@ -8,8 +8,10 @@
  * check keeps its own tests. Red first: delete the `if (ctx.impersonation) throw ...` line of `requireWritable`, the
  * `APP_UNINSTALLED` throw, and the matching pins fail. `actorManagesApp` is guarded three deep: its own
  * `if (ctx.impersonation) return false` (and the same line in `admitOnHolderRight`) and the `caller.impersonation` clause of
- * `planManagesApp` behind it. Deleting only the gate lines leaves the pin green (managesApp still answers false); the pin
- * fails only when all three are gone, so it guards the outcome, not one line.
+ * `planManagesApp` behind it. With the real `managesApp` the first layer cannot be seen here: the pin below goes red only when
+ * all three are gone, so it guards the outcome. The first layer alone is pinned in
+ * platform/api/graphql/schema/actorManagesAppImpersonation7498.test.ts (managesApp stubbed to true); `admitOnHolderRight`'s
+ * line is unpinned (amalit-server#7818).
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
