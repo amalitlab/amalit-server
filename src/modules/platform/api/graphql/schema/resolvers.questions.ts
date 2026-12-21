@@ -412,7 +412,7 @@ function validateReason(reason: string): string {
 }
 
 /** The write gate, typed (§6.1: memory writers, agents included). */
-async function requireQuestionWrite(ctx: Context, memoryId: string): Promise<void> {
+async function requireQuestionWrite(ctx: ContextBase, memoryId: string): Promise<void> {
   try {
     await requireMemoryWriteAccess(ctx, memoryId);
   } catch (error) {
@@ -425,7 +425,7 @@ async function requireQuestionWrite(ctx: Context, memoryId: string): Promise<voi
 
 /** Is the caller an `owner`-role member of the live, installed App this memory belongs to? */
 async function isOwnerRoleAppMember(
-  ctx: Context,
+  ctx: ContextBase,
   memory: { class: string; appId: string | null },
 ): Promise<boolean> {
   if (memory.class === 'personal' || memory.class === 'private') return false;
@@ -568,7 +568,7 @@ async function plannedLoc(ctx: Context, target: { id: string; loc: string }): Pr
  * open the memory's record is answered as if it did not exist (#1316) —
  * decided on the raw denial, before it is typed.
  */
-async function requireLogManage(ctx: Context, memoryId: string, concealRef?: string): Promise<void> {
+async function requireLogManage(ctx: ContextBase, memoryId: string, concealRef?: string): Promise<void> {
   const memory = await ctx.db.memory.findUniqueOrThrow({
     where: { id: memoryId },
     select: { id: true, class: true, userId: true, organizationId: true, ownerUserId: true, appId: true, userMemoryOfAgentId: true, createdBy: true },
@@ -1396,7 +1396,7 @@ export const questionMutations = {
     refuseImpersonation(ctx);
     const reason = validateReason(args.reason);
     const target = await resolveGovernedNode(ctx, args.ref, QUESTION_ROLE, questionMissing);
-    const requireAdmin = async (c: Context) => {
+    const requireAdmin = async (c: ContextBase) => {
       if (!isPlatformAdmin(c)) throw questionError('QUESTION_FORBIDDEN', 'Only a platform admin may purge a question.');
     };
     await requireAdmin(ctx);

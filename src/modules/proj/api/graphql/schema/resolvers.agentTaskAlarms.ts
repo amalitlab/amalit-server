@@ -94,6 +94,7 @@ import { projNeeds } from '../../../needs.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { applyTeamReadStatementBudget, isPrismaBusyExhaustion, TeamReadBusyError } from '../../../lib/agentTasks/teamReadBudget.js';
 import { updateTeamEvent, upsertWorkerAvailability } from '../../../../platform/lib/agentTasks/teamLogStore.js';
+import type { DbClient } from '../../../../../shared/integrations/db/dbClient.js';
 
 /**
  * #6888: what these doors ask of `team` (`proj/needs.ts`, `alarmDoors`): the host-lapse lock, the end of a live context
@@ -657,7 +658,7 @@ export const agentTaskAlarmMutations = {
   },
 };
 
-async function appRoleListsView(db: Context['db'], appId: string): Promise<AppRoleListsView> {
+async function appRoleListsView(db: DbClient, appId: string): Promise<AppRoleListsView> {
   const row = await db.agentTaskStallSchedule.findUnique({
     where: { appId },
     select: { defectLinkRoles: true, registerPickRoles: true, reviewWithdrawRoles: true },
@@ -670,12 +671,12 @@ async function appRoleListsView(db: Context['db'], appId: string): Promise<AppRo
   };
 }
 
-async function externalTasksReportView(db: Context['db'], appId: string) {
+async function externalTasksReportView(db: DbClient, appId: string) {
   const row = await db.app.findUnique({ where: { id: appId }, select: { externalTasksExist: true, externalTasksReportedAt: true } });
   return { appId, exist: row?.externalTasksExist ?? null, reportedAt: row?.externalTasksReportedAt ?? null };
 }
 
-async function saturationWakeRolesView(db: Context['db'], appId: string) {
+async function saturationWakeRolesView(db: DbClient, appId: string) {
   const row = await db.agentTaskStallSchedule.findUnique({ where: { appId }, select: { saturationWakeRoles: true } });
   return { appId, roles: row?.saturationWakeRoles ?? [] };
 }

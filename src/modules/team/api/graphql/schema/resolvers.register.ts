@@ -50,7 +50,7 @@ import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/
 
 type RegisterRoleInput = 'WATCH' | 'POST' | 'BOTH';
 
-async function readableEntry(ctx: Context, ref: string): Promise<RegisterEntry | null> {
+async function readableEntry(ctx: ContextBase, ref: string): Promise<RegisterEntry | null> {
   const row = await ctx.db.registerEntry.findFirst({
     where: { id: ref.trim(), deletedAt: null },
     include: { channel: { select: { memoryId: true } } },
@@ -59,7 +59,7 @@ async function readableEntry(ctx: Context, ref: string): Promise<RegisterEntry |
   return (await canReadRegisterEntry(ctx, row)) ? row : null;
 }
 
-async function writableEntry(ctx: Context, ref: string): Promise<RegisterEntry> {
+async function writableEntry(ctx: ContextBase, ref: string): Promise<RegisterEntry> {
   if (ctx.impersonation) throw forbiddenError();
   const row = await readableEntry(ctx, ref);
   if (!row) throw new GraphQLError('No match for registerEntryRef.', { extensions: { code: 'NOT_FOUND' } });

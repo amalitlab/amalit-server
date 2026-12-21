@@ -2229,7 +2229,7 @@ async function resolveRelocationTarget(
  */
 async function updateNodeCore(
   input: UpdateNodeInput,
-  ctx: Context,
+  ctx: ContextBase,
   op: string,
   opts?: {
     ownsKind?: GovernedKind;
@@ -2337,7 +2337,7 @@ async function updateNodeCore(
 }
 
 /** #1213: resolve the complete writer memory set before a caller-owned node/loc lock, using the same read gate as inline writes. */
-async function nodeWriteCoordinationMemories(ctx: Context, memoryId: string, input: Pick<UpdateNodeInput, 'role' | 'isRunnable' | 'edges'>,
+async function nodeWriteCoordinationMemories(ctx: ContextBase, memoryId: string, input: Pick<UpdateNodeInput, 'role' | 'isRunnable' | 'edges'>,
   ownsKind?: GovernedKind): Promise<string[]> {
   if (!mayChangeGovernance('update', input, ownsKind) && input.edges === undefined) return [];
   const ids = new Set([memoryId]);
@@ -2635,7 +2635,7 @@ function shallowMergeProperties(existing: unknown, patch: Record<string, unknown
  * and roles after its authority wait. Keep the existing ordinary-memory
  * context contract; this cut does not change those doors' principal model.
  */
-export async function nodeDoorTxContext(ctx: Context, tx: Prisma.TransactionClient, memoryIds: readonly string[], preview = false): Promise<Context> {
+export async function nodeDoorTxContext(ctx: Context, tx: Prisma.TransactionClient, memoryIds: readonly string[], preview = false): Promise<ContextBase> {
   // Writes refresh under authority/credential locks. A plan validates the same
   // live credential facts in its read-only repeatable-read snapshot (#3424).
   const install = await tx.memory.findFirst({ where: { isInstallMemory: true, class: 'system',

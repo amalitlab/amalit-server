@@ -137,7 +137,7 @@ export function inheritable(row: Pick<EntryRow, 'nodeType' | 'role'>): boolean {
  */
 export class PrincipalReadability {
   private readonly covered = new Set<string>();
-  private readonly batches = new Map<Context, { ids: ReadonlySet<string>; readable: Promise<Set<string>> }>();
+  private readonly batches = new Map<ContextBase, { ids: ReadonlySet<string>; readable: Promise<Set<string>> }>();
   constructor(private readonly tx: Prisma.TransactionClient) {}
 
   /** Declare memories this transaction will ask about. A principal's batch covers what was declared before its first question. */

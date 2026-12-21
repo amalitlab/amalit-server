@@ -17,7 +17,7 @@
 //                   bound to that session never qualifies (#8091).
 
 import type { Prisma } from '../../../../generated/prisma/index.js';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { managesApp } from '../../../platform/lib/auth/appManagement.js';
 import { mayStillDriveWorkerApp } from '../../../platform/lib/ownWorkerSessions.js';
 import { BROADCAST_MENTION_TOKENS } from '../../../platform/lib/mentionToken.js';
@@ -33,7 +33,7 @@ import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js
  * behind this post. A message committed while authorized keeps its stamp after a
  * later revocation, as before.
  */
-export type StampAuthority = { app: { id: string; organizationId: string | null; ownerUserId: string | null }; live: Context };
+export type StampAuthority = { app: { id: string; organizationId: string | null; ownerUserId: string | null }; live: ContextBase };
 
 /**
  * PHASE 1, before anything that takes a Worker row lock in the append (a lapsed session's resume takes it FOR UPDATE):

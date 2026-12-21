@@ -129,7 +129,7 @@ export async function cloneBlockers(db: Db, sourceAgentId: string, audience: Clo
 type AgentOwnerRow = { organizationId: string | null; ownerUserId: string | null };
 
 /** A gate that throws FORBIDDEN, read as a boolean: any other error still propagates. */
-async function gateAllows(gate: (ctx: Context, agent: AgentOwnerRow) => Promise<unknown>, ctx: ContextBase, agent: AgentOwnerRow): Promise<boolean> {
+async function gateAllows(gate: (ctx: ContextBase, agent: AgentOwnerRow) => Promise<unknown>, ctx: ContextBase, agent: AgentOwnerRow): Promise<boolean> {
   try {
     await gate(ctx, agent);
     return true;

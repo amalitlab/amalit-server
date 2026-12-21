@@ -104,11 +104,11 @@ export function renderIncludePinWarnings(warnings: readonly IncludePinWarning[] 
 // Response metadata is held outside the Node object and keyed by the exact
 // request Context. A later query, another target or a reused object in another
 // request cannot inherit it. Ordinary reads never invoke a history lookup.
-const generations = new WeakMap<Context, object>();
-const results = new WeakMap<Context, WeakMap<object, Promise<IncludePinWarning[] | null>>>();
-const collected = new WeakMap<Context, { path: string; pending: Promise<IncludePinWarning[] | null> }[]>();
-const paths = new WeakMap<Context, string>();
-const projections = new WeakMap<Context, WeakMap<object, object>>();
+const generations = new WeakMap<ContextBase, object>();
+const results = new WeakMap<ContextBase, WeakMap<object, Promise<IncludePinWarning[] | null>>>();
+const collected = new WeakMap<ContextBase, { path: string; pending: Promise<IncludePinWarning[] | null> }[]>();
+const paths = new WeakMap<ContextBase, string>();
+const projections = new WeakMap<ContextBase, WeakMap<object, object>>();
 export function resetIncludePinWarnings(ctx: Context): void {
   generations.set(ctx, {});
   results.delete(ctx); collected.delete(ctx); paths.delete(ctx); projections.delete(ctx);

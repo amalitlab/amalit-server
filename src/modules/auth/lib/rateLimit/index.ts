@@ -4,6 +4,7 @@ import type { Prisma, PrismaClient, RateLimitPolicy, RateLimitManifest } from '.
 import { DEFAULTS, RATE_CLASSES, RateConfigurationError, readRateKeys, keyFingerprint, seedLimits, type FieldClass } from './config.js';
 import type { RateIdentity } from './identity.js';
 import { generateId } from '../../../../shared/lib/id.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 export { RateConfigurationError } from './config.js';
 export type { FieldClass } from './config.js';
@@ -227,7 +228,7 @@ export async function admitRate(db: PrismaClient, fieldClass: FieldClass, identi
 // opening admission transactions, so one wide operation cannot occupy the pool
 // with connections all waiting on its own principal. Every alias still charges.
 const operationAdmissions=new WeakMap<object,Promise<void>>();
-export async function admitOperationRate(operation: object, db: PrismaClient, fieldClass: FieldClass, identity: RateIdentity) {
+export async function admitOperationRate(operation: object, db: DbClient, fieldClass: FieldClass, identity: RateIdentity) {
   const previous=operationAdmissions.get(operation) ?? Promise.resolve();
   let release!:()=>void;
   const done=new Promise<void>(r=>release=r);
@@ -257,7 +258,7 @@ export async function cleanupRateBuckets(db: PrismaClient, take = 200) {
  * IP). A refused attempt is not counted. Same keyed, aliased, locked buckets as admitRateInTx. An unavailable store
  * admits (a read class, as FAN_OUT_READS); a bad keyring or manifest refuses like every other admission.
  */
-export async function admitRegexSearchRate(db: PrismaClient, identity: RateIdentity): Promise<void> {
+export async function admitRegexSearchRate(db: DbClient, identity: RateIdentity): Promise<void> {
   await admitConstantWindow(db, REGEX_SEARCH_CLASS, REGEX_SEARCH_PER_WINDOW, REGEX_SEARCH_WINDOW_SECONDS, identity);
 }
 
@@ -336,7 +337,7 @@ export function regexSlotKey(identity: RateIdentity): string {
 }
 /** Takes the caller's fleet-wide slot in `tx` or refuses; given to `run` by {@link withRegexSearchSlot}. */
 export type RegexSlot = (tx: Prisma.TransactionClient) => Promise<void>;
-export async function withRegexSearchSlot<T>(db: PrismaClient, identity: RateIdentity, budgetMs: number, run: (takeSlot: RegexSlot) => Promise<T>): Promise<T> {
+export async function withRegexSearchSlot<T>(db: DbClient, identity: RateIdentity, budgetMs: number, run: (takeSlot: RegexSlot) => Promise<T>): Promise<T> {
   const key = regexSlotKey(identity);
   const refusal = () => new RateLimited(REGEX_SEARCH_CLASS, Math.max(1, Math.ceil(budgetMs / 1000)));
   if (regexInFlight.has(key)) throw refusal();

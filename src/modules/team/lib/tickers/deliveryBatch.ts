@@ -176,7 +176,7 @@ function readDeliveryReaders(ctx: ContextBase): Promise<DeliveryReaders> {
  * for that context: the transaction it belongs to has failed with it.
  */
 export function deliveryReadersMemo(): (ctx: ContextBase) => Promise<DeliveryReaders> {
-  const byCtx = new WeakMap<Context, Promise<DeliveryReaders>>();
+  const byCtx = new WeakMap<ContextBase, Promise<DeliveryReaders>>();
   return (ctx) => {
     let readers = byCtx.get(ctx);
     if (!readers) { readers = readDeliveryReaders(ctx); byCtx.set(ctx, readers); }

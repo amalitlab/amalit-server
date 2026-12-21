@@ -13,7 +13,7 @@ import { resolveTaskRef } from '../../../../proj/api/graphql/schema/resolvers.ag
 import { readableInstructionMessageApp } from './resolvers.teamChat.js';
 
 /** #3307: reuse the actual task/channel read gates on the transaction's caller, then narrow to this App. */
-export async function readActInstruction(ctx: Context, appId: string, instruction: ActInstruction): Promise<boolean> {
+export async function readActInstruction(ctx: ContextBase, appId: string, instruction: ActInstruction): Promise<boolean> {
   if (instruction.kind === 'TASK') {
     if (!/^hrn:agenttask:/i.test(instruction.ref)) return false;
     const taskId = await resolveTaskRef(ctx, instruction.ref);
@@ -45,7 +45,7 @@ export async function requireInstructedActKeepingRuns(
   appId: string,
   claim: ActInstruction | null | undefined,
   allowsHolder: () => Promise<boolean>,
-  readReference: (ctx: Context, appId: string, instruction: ActInstruction) => Promise<boolean>,
+  readReference: (ctx: ContextBase, appId: string, instruction: ActInstruction) => Promise<boolean>,
   refuse: () => Error,
 ): Promise<ActAdmission> {
   if (!isLegacyRunPrincipal(ctx)) return requireInstructedAct(ctx, appId, claim, allowsHolder, readReference, refuse);

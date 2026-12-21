@@ -424,7 +424,7 @@ function isOpenThreadUniqueViolation(error: unknown): boolean {
  */
 async function anchorFields(
   tx: Tx,
-  txCtx: Context,
+  txCtx: ContextBase,
   target: { id: string; memoryId: string; revSeq: number; name: string; abstract: string | null; content: string | null },
   revision: number,
   key: EncryptionKey | null,
@@ -464,7 +464,7 @@ async function anchorFields(
 /** Insert one comment (node + meta + governed edge) inside the caller's transaction. */
 async function insertComment(
   tx: Tx,
-  ctx: Context,
+  ctx: ContextBase,
   args: {
     memoryId: string;
     targetNodeId: string;
@@ -620,7 +620,7 @@ async function changeComment(
   ref: string,
   gate: Gate,
   op: CommentOp,
-  apply: (row: LockedComment, actorKey: string, tx: Tx, txCtx: Context) => CommentChange | Promise<CommentChange>,
+  apply: (row: LockedComment, actorKey: string, tx: Tx, txCtx: ContextBase) => CommentChange | Promise<CommentChange>,
   expectedRevision: number,
 ): Promise<CommentView> {
   const { authorKey, node, key } = await prepareWrite(ctx, ref, 'comment', gate);

@@ -117,7 +117,7 @@ export async function requireRegisterOwnerWrite(ctx: ContextBase, owner: Registe
  * and whatever its memory access admits.
  */
 export async function canReadRegisterEntry(
-  ctx: Context,
+  ctx: ContextBase,
   row: RegisterOwnerColumns & { channel: { memoryId: string } },
 ): Promise<boolean> {
   const accessible = await getAccessibleMemoryIds(ctx);

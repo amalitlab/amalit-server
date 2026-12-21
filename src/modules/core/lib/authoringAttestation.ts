@@ -42,7 +42,7 @@
  */
 import { GraphQLError } from 'graphql';
 import type { NodeRoleRule, Prisma } from '../../../generated/prisma/index.js';
-import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../api/graphql/schema/resolvers.helpers.js';
 import { isMemoryReadableFresh } from '../api/graphql/schema/resolvers.helpers.js';
 import { lockMemoryConfigShared, resolveNodeRoleRule } from './governedRole.js';
 import type { NodeAuthorshipStamp } from './nodeAuthorship.js';
@@ -179,7 +179,7 @@ export class AuthoringAttestationError extends GraphQLError {
  * principal: git sync, whose report carries only the code, or a system write.
  */
 export function attestedAuthoring(
-  reader: Context | null,
+  reader: ContextBase | null,
   authoredWith?: AuthoredWithInput | null,
   surface: AttestationSurface = 'graphql',
   readsTask?: TaskReadGate,
@@ -197,7 +197,7 @@ export function attestedAuthoring(
  * {@link attestedAuthoring} and never see it.
  */
 export function authoringFromRequest(
-  ctx: Context,
+  ctx: ContextBase,
   authoredWith?: AuthoredWithInput | null,
 ): AuthoringContext {
   if (ctx.portalHumanUserId && ctx.portalHumanUserId === ctx.userId) {

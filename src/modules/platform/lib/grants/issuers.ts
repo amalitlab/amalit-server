@@ -23,7 +23,7 @@ import { MANAGED_MEMORY_SELECT, managesGrantMemory } from './memoryManager.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 
 /** #3823: whoever manages the App (the gate the boot-prompt actions' signer faces; the node-specific part is judged where the grant is spent). */
-async function requireAppManager(ctx: Context, appRef: string): Promise<void> {
+async function requireAppManager(ctx: ContextBase, appRef: string): Promise<void> {
   const { id } = await resolveAppRef(ctx.db, appRef);
   const app = await ctx.db.app.findFirst({ where: { id, deletedAt: null }, select: { id: true, organizationId: true, ownerUserId: true } });
   if (!app || !(await managesApp(ctx, app, 'grant-give'))) throw authorizationDenied();
@@ -33,7 +33,7 @@ async function requireAppManager(ctx: Context, appRef: string): Promise<void> {
 type IssuerGate = (ctx: ContextBase, appRef: string, values?: unknown) => Promise<unknown>;
 
 /** The read-client issuer rule (plan R4): judged on the secret the grant names, in the App the grant is for. Any mismatch is the one refusal. */
-async function requireSecretReadIssuer(ctx: Context, appRef: string, values?: unknown): Promise<void> {
+async function requireSecretReadIssuer(ctx: ContextBase, appRef: string, values?: unknown): Promise<void> {
   const id = values && typeof values === 'object' && !Array.isArray(values) ? (values as Record<string, unknown>).secret : undefined;
   if (typeof id !== 'string') throw authorizationDenied();
   const { id: appId } = await resolveAppRef(ctx.db, appRef);
@@ -55,7 +55,7 @@ function valueOf(values: unknown, name: string): unknown {
  *    `managesGrantMemory`). A member who only reads one cannot, and one unmanaged memory refuses the whole grant.
  * Unknown, deleted, unmanaged, empty and mixed values are the one refusal.
  */
-async function requireMemoryReadApprover(ctx: Context, appRef: string, values?: unknown): Promise<void> {
+async function requireMemoryReadApprover(ctx: ContextBase, appRef: string, values?: unknown): Promise<void> {
   const v = valueOf(values, 'memory');
   const ids = Array.isArray(v) ? v : [v];
   if (ids.length === 0 || !ids.every((x): x is string => typeof x === 'string' && x !== '*') || !ctx.userId) throw authorizationDenied();
@@ -81,7 +81,7 @@ async function requireMemoryReadApprover(ctx: Context, appRef: string, values?: 
  * form, so a value naming the App's organization is refused here as at creation. Unknown, deleted, unmanaged and empty values are the
  * one refusal.
  */
-async function requireMemoryWriteApprover(ctx: Context, appRef: string, values?: unknown): Promise<void> {
+async function requireMemoryWriteApprover(ctx: ContextBase, appRef: string, values?: unknown): Promise<void> {
   const v = valueOf(values, 'memory');
   const ids = Array.isArray(v) ? v : [v];
   if (ids.length === 0 || !ids.every((x): x is string => typeof x === 'string' && x !== '*') || !ctx.userId) throw authorizationDenied();

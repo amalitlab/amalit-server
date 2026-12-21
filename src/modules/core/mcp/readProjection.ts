@@ -30,7 +30,7 @@ import { canReadMemory, EXPLICIT_REF, filterReadableMemoryIds } from './access-c
 import { isAbstractUnverified } from '../lib/contentHash.js';
 import { sessionKeyCache } from '../lib/sessionKeyCache.js';
 import { decryptNodeFieldsWithKey } from '../lib/nodeCrypto.js';
-import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../api/graphql/schema/resolvers.helpers.js';
 import type { ValidationTaskSet } from '../lib/contentValidationReport.js';
 import { safeCanonicalUrn } from '../api/graphql/schema/resolvers.helpers.js';
 import { edgeDisplayOrder } from '../lib/edgeOrder.js';
@@ -129,7 +129,7 @@ export async function loadCurrentReadProjection(
   byBranch = false,
 ): Promise<ReadProjectionNode | null> {
   return withReconciledNodeRead(db, nodeId, authorizedMemoryId, async (tx, mayReconcile) => {
-    let fresh: Context;
+    let fresh: ContextBase;
     try {
       fresh = await (mayReconcile ? liveTxContext : liveReadSnapshotContext)({ ...auth, db }, tx);
     } catch (error) {

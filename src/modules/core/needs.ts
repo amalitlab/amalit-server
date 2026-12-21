@@ -1521,7 +1521,7 @@ export type TaskSkillExportInput = { name: string; description: string };
 /** What the task door's create asks the Agent side for: see "What a task create adds for the Agent side" above. */
 export interface TaskCreateExtras {
   /** The inline edge that lists a task created in `memoryId` in the Agent's task list: its target node and its name. */
-  indexEdge(ctx: Context, memoryId: string, index: TaskIndexInput): Promise<{ targetId: string; name: string }>;
+  indexEdge(ctx: ContextBase, memoryId: string, index: TaskIndexInput): Promise<{ targetId: string; name: string }>;
   /** The properties to store once the skill export is switched on: the caller's bag with an enabled block merged in. */
   withSkillExport(properties: unknown, skill: TaskSkillExportInput, node: { loc: string; content: string }): Promise<Record<string, unknown>>;
 }

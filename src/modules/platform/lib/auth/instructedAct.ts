@@ -12,7 +12,7 @@ export type StaffActAdmission = ActAdmission | {
   kind: 'granted-worker'; userId: string; workerId: string; agentId: string | null; grantId: string;
 };
 export const INSTRUCTION_REF_MAX = 512;
-type ReadInstruction = (ctx: Context, appId: string, instruction: ActInstruction) => Promise<boolean>;
+type ReadInstruction = (ctx: ContextBase, appId: string, instruction: ActInstruction) => Promise<boolean>;
 
 /**
  * #3307 / cor:dmo:050:12: an instruction is a recorded claim, not a grant. The request user must hold the

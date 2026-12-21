@@ -78,7 +78,7 @@ import {
   deserializeJson,
 } from '../../../../shared/integrations/db/provider.js';
 import {
-  type Context,
+  type Context, type ContextBase,
   loadEdgeEndpointNode,
   isMemoryReadableCached,
   canReadMemoryRecord,
@@ -1027,7 +1027,7 @@ const orgAgentsOf = tickBatch<string, OrgAgentRow[]>(async (ctx, organizationIds
 }, []);
 type OrgAgentRow = Prisma.AgentGetPayload<{ include: typeof AGENT_INCLUDE }>;
 
-const aiConfigOwnerRefs = new WeakMap<Context, Map<string, AiConfigOwnerRef>>();
+const aiConfigOwnerRefs = new WeakMap<ContextBase, Map<string, AiConfigOwnerRef>>();
 
 const aiConfigOwnerBatch = tickBatch<string, AiConfigOwnerInfo | null>(async (ctx, keys) => {
   const known = aiConfigOwnerRefs.get(ctx);

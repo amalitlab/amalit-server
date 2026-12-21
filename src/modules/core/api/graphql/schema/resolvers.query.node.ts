@@ -1,3 +1,4 @@
+import { requireClient } from '../../../../../shared/integrations/db/dbClient.js';
 import { openThreadsWhere } from '../../../lib/comments/openThreads.js';
 import { admitOperationRate, withRegexSearchSlot } from '../../../../auth/lib/rateLimit/index.js';
 import { unrelatedPublicWhere } from '../../../lib/auth/unrelatedPublicMemory.js';
@@ -1467,7 +1468,7 @@ export const nodeQueries = {
         // #2514: object queries promise an exact count before paging. Ordinary
         // search remains uncounted; reuse the already admitted scope and filters.
         const total = includeTotal ? await provider.filterCount({
-          db: ctx.db, memoryIds: scopeIds, filter: sqlFilter,
+          db: requireClient(ctx.db), memoryIds: scopeIds, filter: sqlFilter,
           includeDeleted: !!f.includeDeleted, excludeNodeIds: inheritance.excludeNodeIds,
         }) : null;
         // A `where` predicate (JSONB the Prisma query can't express) OR a
@@ -1482,7 +1483,7 @@ export const nodeQueries = {
             sort === 'seq' ? 'seq' : sort === 'updatedAt' ? 'updatedAt' : (sort == null || sort === 'relevance') && f.childrenOf != null ? 'seq' : undefined;
           // #7093: one row past the page says whether more exist; its id is split off here and it is never read.
           const { page: ids, hasMore } = pageOf(await provider.filterSearch({
-            db: ctx.db, memoryIds: scopeIds, filter: sqlFilter,
+            db: requireClient(ctx.db), memoryIds: scopeIds, filter: sqlFilter,
             includeDeleted: !!f.includeDeleted, sort: browseSort,
             propertySort: sortProperty ?? undefined, offset: off, limit: finalLimit + 1,
           }));
@@ -1611,7 +1612,7 @@ export const nodeQueries = {
         if (f.where != null && simById != null) {
           const allowed = new Set(
             await provider.filterWhere({
-              db: ctx.db, ids: candidateIds, memoryIds: scopeIds,
+              db: requireClient(ctx.db), ids: candidateIds, memoryIds: scopeIds,
               where: f.where, includeDeleted: !!f.includeDeleted, tombstoneMemoryIds: recoverableIds,
             }),
           );
@@ -1761,7 +1762,7 @@ export const nodeQueries = {
       // ── LEXICAL modes: keyword (FTS) / regex — filter + sort + page in SQL ──
       if (effectiveMode === 'keyword' || effectiveMode === 'regex') {
         const common = {
-          db: ctx.db, memoryIds: scopeIds, fields: lexFields, weighting, filter: sqlFilter,
+          db: requireClient(ctx.db), memoryIds: scopeIds, fields: lexFields, weighting, filter: sqlFilter,
           includeDeleted: !!f.includeDeleted, sort: lexSort,
           // #7093: one row past the page, split off by pageOf at the top of hydrateInOrder (every reader of `common` goes
           // through it) before anything reads it. The hybrid keyword half builds its own arguments and is not affected.
@@ -1847,7 +1848,7 @@ export const nodeQueries = {
       // and mislabel a vector-found result as `and_relaxed_to_or`.
       const runKeywordRanked = async (opts: { relax?: boolean; limit?: number; statementTimeoutMs?: number } = {}) => {
         const args = {
-          db: ctx.db, memoryIds: scopeIds, fields: lexFields, weighting, filter: sqlFilter,
+          db: requireClient(ctx.db), memoryIds: scopeIds, fields: lexFields, weighting, filter: sqlFilter,
           includeDeleted: !!f.includeDeleted, sort: 'relevance' as const, offset: 0, limit: opts.limit ?? fetchN,
           statementTimeoutMs: opts.statementTimeoutMs,
         };
@@ -1905,7 +1906,7 @@ export const nodeQueries = {
         // review, Codex): filter before paging so a floor drops sub-threshold
         // chunks rather than silently returning them.
         const rawChunks = await runVector((limit, onWindow) =>
-          provider.vectorSearchChunks({ db: ctx.db, queryEmbedding: qvec, memoryIds: indexedIds, limit, onWindow, contentScope, hasOpenThreads: f.hasOpenThreads, syntheticCommentMemoryIds, filter: sqlFilter, includeDeleted: !!f.includeDeleted, excludeNodeIds: inheritance.excludeNodeIds, deadlineAt: vectorDeadlineAt }),
+          provider.vectorSearchChunks({ db: requireClient(ctx.db), queryEmbedding: qvec, memoryIds: indexedIds, limit, onWindow, contentScope, hasOpenThreads: f.hasOpenThreads, syntheticCommentMemoryIds, filter: sqlFilter, includeDeleted: !!f.includeDeleted, excludeNodeIds: inheritance.excludeNodeIds, deadlineAt: vectorDeadlineAt }),
         );
         const scoredChunks = scoreFloor == null ? rawChunks : rawChunks.filter((c) => c.score >= scoreFloor);
         const candidateParentIds = [...new Set(scoredChunks.map((c) => c.nodeId))];
@@ -1915,7 +1916,7 @@ export const nodeQueries = {
         if (f.where != null) {
           whereAllowed = new Set(
             await provider.filterWhere({
-              db: ctx.db, ids: candidateParentIds,
+              db: requireClient(ctx.db), ids: candidateParentIds,
               memoryIds: scopeIds, where: f.where, includeDeleted: !!f.includeDeleted,
               tombstoneMemoryIds: recoverableIds,
             }),
@@ -1987,7 +1988,7 @@ export const nodeQueries = {
         return { hits: [], passages, total: null, hasMore: null, reason: chunkEnv.reason, degraded: chunkEnv.degraded };
       }
 
-      const vectorOpts = { db: ctx.db, queryEmbedding: qvec, memoryIds: indexedIds, contentScope, hasOpenThreads: f.hasOpenThreads, syntheticCommentMemoryIds, filter: sqlFilter, includeDeleted: !!f.includeDeleted, excludeNodeIds: inheritance.excludeNodeIds, deadlineAt: vectorDeadlineAt };
+      const vectorOpts = { db: requireClient(ctx.db), queryEmbedding: qvec, memoryIds: indexedIds, contentScope, hasOpenThreads: f.hasOpenThreads, syntheticCommentMemoryIds, filter: sqlFilter, includeDeleted: !!f.includeDeleted, excludeNodeIds: inheritance.excludeNodeIds, deadlineAt: vectorDeadlineAt };
 
       /**
        * #4779 (P3-4) — the hybrid ranking for a page of `pageN` nodes, CERTIFIED (`certifiedHybridRanking`): both legs are

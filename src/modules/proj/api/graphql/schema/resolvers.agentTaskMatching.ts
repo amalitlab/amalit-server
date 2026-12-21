@@ -121,7 +121,7 @@ async function readTeamRoster(ctx: Context, appRef: string) {
   return withRosterAppRead(ctx, appRef, projectTeamRoster);
 }
 
-async function projectTeamRoster(readCtx: Context, app: TaskApp) {
+async function projectTeamRoster(readCtx: ContextBase, app: TaskApp) {
   const tx = readCtx.db;
   const asOf = new Date();
   const [entries, checks] = await Promise.all([
@@ -202,7 +202,7 @@ export type RosterHolder = { id: string; handle: string | null; name: string | n
  * User row (findings:broadening-read-gate-leaks-nested-objects).
  */
 async function loadRosterWorkingState(
-  readCtx: Context,
+  readCtx: ContextBase,
   tx: Prisma.TransactionClient,
   workerIds: string[],
   workingStateVisible: boolean,

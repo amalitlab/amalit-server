@@ -454,7 +454,7 @@ export async function inHostKeyTickerReadTx<T>(
 export async function withHostKeyTickerApp<T>(
   ctx: Context,
   appRef: string,
-  body: (txCtx: Context, app: TaskApp, hostId: string) => Promise<T>,
+  body: (txCtx: ContextBase, app: TaskApp, hostId: string) => Promise<T>,
 ): Promise<T> {
   const key = appKeyCaller(ctx);
   let appId: string;
@@ -4257,7 +4257,7 @@ const hasOpenChild = tickBatch<string, boolean>(async (ctx, ids) => {
  * own App, the App's own key inside one read transaction, or a participant, decided once per distinct App). An id that
  * is missing or unreadable is absent from the map and its caller answers as a missing task does.
  */
-async function readableTasks(ctx: Context, ids: string[]): Promise<Map<string, TaskRow>> {
+async function readableTasks(ctx: ContextBase, ids: string[]): Promise<Map<string, TaskRow>> {
   const out = new Map<string, TaskRow>();
   const fill = (rows: TaskRow[]) => { for (const r of rows) out.set(r.id, r); };
   if (isRunPrincipal(ctx) && !ctx.userId) {
@@ -4288,7 +4288,7 @@ async function readableTasks(ctx: Context, ids: string[]): Promise<Map<string, T
 const readableTask = tickBatch<string, TaskRow | null>(readableTasks, null);
 
 /** A sanitized party projection — never the User object (#552: no other tenant's identity fields). Batched per request (#3867). */
-export async function partyView(ctx: Context, workerId: string | null, userId: string | null): Promise<PartyView | null> {
+export async function partyView(ctx: ContextBase, workerId: string | null, userId: string | null): Promise<PartyView | null> {
   if (workerId) {
     const party = await workerPartyOf(ctx, workerId);
     return party ?? { kind: 'WORKER', id: workerId, name: null, urn: null };

@@ -2528,7 +2528,7 @@ export async function loadAppWorkerActivity(
  * check of THAT channel counts.
  */
 export async function loadAppWorkerCheckStatuses(
-  ctx: Context,
+  ctx: ContextBase,
   appId: string,
   opts?: { memoize?: boolean; now?: Date },
 ): Promise<Map<string, WorkerCheckStatus>> {
@@ -2894,7 +2894,7 @@ export async function loadAppModelGroups(ctx: Context, appId: string, memoize = 
   return pending;
 }
 
-export async function maySeeWorkerInternals(ctx: Context, appId: string): Promise<boolean> {
+export async function maySeeWorkerInternals(ctx: ContextBase, appId: string): Promise<boolean> {
   type Cache = Map<string, Promise<boolean>>;
   const holder = ctx as Context & { workerInternalsCache?: Cache };
   const cache = (holder.workerInternalsCache ??= new Map());

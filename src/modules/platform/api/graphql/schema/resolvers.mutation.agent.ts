@@ -369,7 +369,7 @@ async function fencedPromotionCtx(
   tx: Prisma.TransactionClient,
   observed: PromotionOwner,
   locked: PromotionOwner | null,
-): Promise<Context> {
+): Promise<ContextBase> {
   if (locked && (locked.organizationId !== observed.organizationId
     || locked.ownerUserId !== observed.ownerUserId || locked.userId !== observed.userId)) {
     throw new PromotionOwnerDriftError();

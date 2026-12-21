@@ -208,7 +208,7 @@ export async function activeAppInstallLicenseIdsForAgents(
  * {@link listAppInstallationCandidates}; {@link activeAppInstallLicenseIdsForAgents} decides each.
  */
 export async function countUsableAppInstallations(
-  db: PrismaClient,
+  db: DbClient,
   agentIds: readonly string[],
 ): Promise<Map<string, number>> {
   // One Agent takes the one-statement form; an Agent installed nowhere then costs nothing more.

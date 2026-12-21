@@ -1,6 +1,6 @@
 /** #3998: client metadata is grant-derived; sealed attribution never authorizes a current person. */
 import { Prisma } from '../../../../generated/prisma/index.js';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { pageArgs, pageEnvelope } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { boundWorkerId } from '../../../../shared/lib/boundWorker.js';
 import { currentActor } from '../../../../shared/lib/requestActor.js';
@@ -133,7 +133,7 @@ export interface ReadClientPageRequest extends PageWindow, ReadClientViewer { se
  * full ids only for the current issuer or holder. The person and the managed Apps are read once, and each distinct window and
  * viewer is one statement, whatever the number of secrets. The manager flag is judged per App. Answers in the order asked.
  */
-export async function readClientPages(ctx: Context, requests: readonly ReadClientPageRequest[]) {
+export async function readClientPages(ctx: ContextBase, requests: readonly ReadClientPageRequest[]) {
   const userId = await currentPerson(ctx);
   if (!userId) return requests.map(() => pageEnvelope<ReturnType<typeof projectClient>>([], 0, 0));
   const managed = await appsManaged(ctx, [...new Set(requests.map((r) => r.appId))]);
