@@ -27,6 +27,24 @@ describe('signJwt + verifyJwt', () => {
   });
 });
 
+describe('#7572 issuer and audience literals', () => {
+  // Signed with jose and literal values, not signJwt: a round trip reads the same
+  // constant on both sides, so it cannot see the value change. Tokens already
+  // issued stop verifying if either value moves.
+  it('verifies a token with iss "hadron-server" and aud "hadron"', async () => {
+    const secret = new TextEncoder().encode(process.env.JWT_SECRET!);
+    const token = await new SignJWT(PAYLOAD)
+      .setProtectedHeader({ alg: 'HS256' })
+      .setIssuedAt()
+      .setIssuer('hadron-server')
+      .setAudience('hadron')
+      .setExpirationTime('7d')
+      .sign(secret);
+
+    await expect(verifyJwt(token)).resolves.toMatchObject({ sub: PAYLOAD.sub });
+  });
+});
+
 describe('verifyJwt error cases', () => {
   it('throws on a tampered token (wrong secret)', async () => {
     // Sign with a different secret manually

@@ -12,7 +12,7 @@
 // @ts-expect-error — plain .mjs script, no type declarations by design
 import * as closeOut from './merge-train-operator-close-out-train.mjs';
 
-const REPO = 'amalitlab/hadron-server';
+const REPO = 'amalitlab/amalit-server';
 const HOME = '/var/tmp/mt-test';
 const TRAIN = 'train-20261206-1';
 const BATCH = 'abcdef0123456789abcdef0123456789abcdef01';
@@ -277,12 +277,12 @@ describe('#6052 close-out: --apply', () => {
     expect(body).toContain('— Maren, merge-train-operator');
     const ev = r.writes().find((c) => c[0] === 'gh' && c[1] === 'issue' && c[3] === '5001')!;
     const evBody = ev[ev.indexOf('--body') + 1];
-    expect(evBody).toContain(`Closed by hadron-server#6001, landed on main in merge ${M1.slice(0, 10)}`);
+    expect(evBody).toContain(`Closed by amalit-server#6001, landed on main in merge ${M1.slice(0, 10)}`);
     expect(evBody).toContain('Seats at the landed head: local APPROVE, qa PASS.');
     expect(evBody).toContain('Known limits: QA ran no live stack.');
     const fin = r.writes().find((c) => c[3] === 'finish' && c[4] === 'id-6001')!;
     expect(fin.slice(5)).toEqual([
-      '--outcome', 'delivered', '--summary', `hadron-server#6001 landed on main, merge ${M1.slice(0, 10)} (${TRAIN})`,
+      '--outcome', 'delivered', '--summary', `amalit-server#6001 landed on main, merge ${M1.slice(0, 10)} (${TRAIN})`,
       '--evidence', `https://github.com/${REPO}/commit/${M1}`,
       '--worked-from', 'hrn:node:hadronmemory.com:merge-train-operator-system:tasks:run-a-merge-train',
     ]);

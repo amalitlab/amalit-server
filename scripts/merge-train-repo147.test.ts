@@ -12,14 +12,15 @@ import { rejectInvalidTasks } from './merge-train-operator-reject-invalid-tasks.
 import * as train from './merge-train.mjs';
 
 describe('hadron-internal#147 merge-train repository names', () => {
-  it('the default repository is amalitlab/hadron-server, in every script that exports one', () => {
-    expect(DEFAULT_REPO).toBe('amalitlab/hadron-server');
+  it('the default repository is amalitlab/amalit-server (#7594), in every script that exports one', () => {
+    expect(DEFAULT_REPO).toBe('amalitlab/amalit-server');
     expect(train.DEFAULT_REPO).toBe(DEFAULT_REPO);
   });
 
   it('a PR URL is read under the given owner first, then its other names; any other owner has one name', () => {
     expect(pullRequestUrls('amalitlab/hadron-server', 7)).toEqual([
       'https://github.com/amalitlab/hadron-server/pull/7',
+      'https://github.com/amalitlab/amalit-server/pull/7', // the repository's own rename (#4534)
       'https://github.com/hadron-memory/hadron-server/pull/7',
     ]);
     expect(pullRequestUrls('hadron-memory/hadron-cli', 9)).toEqual([
