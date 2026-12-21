@@ -18,7 +18,7 @@
  *           signature?, engine?: { name, version?, signatures? } }
  *
  * Configured by env:
- *   SCAN_TOOL_URL    e.g. http://hadrontool-scan:8080 (required)
+ *   SCAN_TOOL_URL    e.g. http://amatool-scan:8080 (required)
  *   SCAN_TOOL_TOKEN  shared bearer token (optional; sent when set)
  *
  * Error posture: unlike the send-shaped clients this one never throws for

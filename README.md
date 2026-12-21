@@ -149,7 +149,7 @@ You need a local PostgreSQL with pgvector installed and a superuser role (the te
 step is needed: the test run builds a template database from an empty one for the schema in
 your checkout and clones it for each worker, and it never touches the database named in
 your `.env`. If you have little memory or share the machine, limit the workers with
-`HADRON_TEST_MAX_WORKERS=2`.
+`AMALIT_TEST_MAX_WORKERS=2`.
 
 Other checks that CI runs:
 

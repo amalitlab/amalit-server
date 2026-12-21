@@ -17,7 +17,7 @@ the "Production database" section.
 | DB | Purpose | Owner | Connection string |
 |---|---|---|---|
 | `hadron` | Local development — **the canonical dev DB.** `.env` `DATABASE_URL` points here; the app, `prisma/seed.ts`, and `prisma db push` all use it. | `holger` | `postgresql://holger@localhost:5432/hadron` |
-| `hadron_test` | Vitest's base name. **Parallel mode (default) never reads it** (#1922): each run clones `hadron_test_s<fingerprint>`, a template globalSetup builds from EMPTY for the checkout's schema. Serial mode (`HADRON_TEST_PARALLEL=0`) runs against `hadron_test` itself, rebuilt by `pnpm db:test-setup`. | `holger` | `postgresql://holger@localhost:5432/hadron_test` |
+| `hadron_test` | Vitest's base name. **Parallel mode (default) never reads it** (#1922): each run clones `hadron_test_s<fingerprint>`, a template globalSetup builds from EMPTY for the checkout's schema. Serial mode (`AMALIT_TEST_PARALLEL=0`) runs against `hadron_test` itself, rebuilt by `pnpm db:test-setup`. | `holger` | `postgresql://holger@localhost:5432/hadron_test` |
 | `hadron_dev` | **Deprecated / unused.** Older docs + the `db:dev-reset` script pointed here while `.env` actually used `hadron`; that split caused a long-running "phantom drift" confusion. Don't rely on it. | `holger` | `postgresql://holger@localhost:5432/hadron_dev` |
 
 Both `hadron` and `hadron_test` are managed via `prisma db push` (no migration
@@ -98,14 +98,14 @@ dev DB or `hadron_test`. Use distinct names and ports for concurrent stacks.
 # src/shared/test/perWorkerDb.ts and dropped at teardown) — ~6-7x faster than the old
 # serial mode. The clones come from `hadron_test_s<fingerprint>`, which
 # globalSetup builds from empty for this checkout's schema (#1922), so no setup
-# step is needed. Set HADRON_TEST_PARALLEL=0 to fall back to the single-DB
+# step is needed. Set AMALIT_TEST_PARALLEL=0 to fall back to the single-DB
 # serial mode (e.g. to debug a suspected cross-file ordering issue); that mode
 # needs `pnpm db:test-setup` after any schema change. A test that
 # opens its OWN raw pg connection must read `process.env.DATABASE_URL` (the
 # per-worker URL), NOT `TEST_DATABASE_URL`, or it splits across two DBs.
 #
-# #1137: HADRON_TEST_RUN_ID remains the bare vitest-main PID. globalSetup
-# overwrites HADRON_TEST_RUN_SCOPE from Linux boot identity + PID namespace
+# #1137: AMALIT_TEST_RUN_ID remains the bare vitest-main PID. globalSetup
+# overwrites AMALIT_TEST_RUN_SCOPE from Linux boot identity + PID namespace
 # device/inode; workers inherit it unchanged. DBs use
 # `<base>_r<scope>_p<pid>_<pool|tpl>` and graph roots use
 # `<tmpdir>/hadron-test-graph-runs/r<scope>_p<pid>`. Shared loopback or Unix
@@ -124,7 +124,7 @@ dev DB or `hadron_test`. Use distinct names and ports for concurrent stacks.
 # when the host's tmpfs inode cap is tight.
 #
 # On a shared host, cap the forks (each holds its own Postgres clone) with
-# HADRON_TEST_MAX_WORKERS=<positive int>. Unset keeps vitest's default; an
+# AMALIT_TEST_MAX_WORKERS=<positive int>. Unset keeps vitest's default; an
 # invalid value warns and keeps it too (src/shared/test/dbWorkers.ts testMaxWorkers).
 #
 # A WHOLE-SUITE `pnpm test` LEAVES OUT THE SLOW TESTS listed in
@@ -136,11 +136,11 @@ dev DB or `hadron_test`. Use distinct names and ports for concurrent stacks.
 #   src/modules/auth/lib/rateLimit` runs every test in there), so run the files your change
 #   touches by name. `--dir`, `-t`, `--changed`, `vitest related` and watch mode
 #   name no file this way and still leave the slow tests out;
-# - with `pnpm test:all` (HADRON_TEST_SLOW=1): everything. CI sets it on every
+# - with `pnpm test:all` (AMALIT_TEST_SLOW=1): everything. CI sets it on every
 #   suite job and the local merge train (scripts/merge-train-test.mjs) on its
 #   runs, so the merge gate is unchanged;
-# - with `pnpm test:slow` (HADRON_TEST_SLOW=only): just the listed tests.
-# HADRON_TEST_SLOW=0 leaves them out even of a run that names files; any other
+# - with `pnpm test:slow` (AMALIT_TEST_SLOW=only): just the listed tests.
+# AMALIT_TEST_SLOW=0 leaves them out even of a run that names files; any other
 # value refuses to start. Renaming or deleting a listed test fails its file
 # until the list entry is fixed.
 pnpm test

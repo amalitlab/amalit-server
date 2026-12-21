@@ -254,6 +254,6 @@ describe('#851 port file (what the probe reads)', () => {
     expect(DEFAULT_PORT_FILE).toBe('/tmp/hadron-server.port');
     expect(portFilePath({} as NodeJS.ProcessEnv)).toBe(DEFAULT_PORT_FILE);
     const dockerfile = readFileSync(new URL('../../../Dockerfile', import.meta.url), 'utf8');
-    expect(dockerfile).toContain("process.env.AMALIT_PORT_FILE||'/tmp/hadron-server.port'");
+    expect(dockerfile).toContain("[process.env.AMALIT_PORT_FILE,process.env.HADRON_PORT_FILE].find(v=>v&&v.trim())||'/tmp/hadron-server.port'");
   });
 });

@@ -1,13 +1,14 @@
+import { readRenamedEnv } from './src/shared/lib/renamedEnv.js';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 import { PARALLEL_DBS, testMaxWorkers } from './src/shared/test/dbWorkers.js';
 import { commandNamesFiles } from './src/shared/test/slowTestCommand.js';
-import { SLOW_TEST_ENV, SLOW_TEST_MODE_ENV, resolveSlowTestMode, slowTestFiles } from './src/shared/test/slowTests.js';
+import { SLOW_TEST_MODE_ENV, resolveSlowTestMode, slowTestFiles } from './src/shared/test/slowTests.js';
 
 // The slow-test switch (src/shared/test/slowTests.ts): a whole-suite run leaves out the tests listed in
-// src/shared/test/slowTestList.ts. A run that names files, HADRON_TEST_SLOW=1 (CI) and `pnpm test:slow` run them.
+// src/shared/test/slowTestList.ts. A run that names files, AMALIT_TEST_SLOW=1 (CI) and `pnpm test:slow` run them.
 // Resolved once here, in the main process, and handed to each worker through `env` below.
-const SLOW_TEST_MODE = resolveSlowTestMode(process.env[SLOW_TEST_ENV], commandNamesFiles(process.argv));
+const SLOW_TEST_MODE = resolveSlowTestMode(readRenamedEnv('TEST_SLOW'), commandNamesFiles(process.argv));
 
 // Production runs under plain Node ESM, where `import 'graphql'` resolves to the package's CommonJS entry (it has no
 // `exports` map, so Node ignores its `module` field). Vite prefers `module` (index.mjs): a second copy of graphql, whose
@@ -30,16 +31,16 @@ export default defineConfig({
     exclude: ['dist/**', '**/node_modules/**', '.claude/**', '.vlx-worktrees/**', 'scripts/e2e/**', 'scripts/objectstore/**/*.test.mjs', 'scripts/passkey-spike/**',
       // hadron-server#7101: the database-operation budget runs on its own (vitest.dbops.config.ts, `pnpm test:dbops`).
       '**/*.dbops.test.ts'],
-    // HADRON_TEST_SLOW=only collects just the files that hold a listed slow test (their other tests are skipped).
+    // AMALIT_TEST_SLOW=only collects just the files that hold a listed slow test (their other tests are skipped).
     ...(SLOW_TEST_MODE === 'only' ? { include: slowTestFiles() } : {}),
     pool: 'forks',
     // Parallel by default: perWorkerDb.ts points each worker at its own cloned
     // DB (hadron_test_<VITEST_POOL_ID>), so files no longer race and can run
     // concurrently at vitest's default fork concurrency (~cores-2).
-    // HADRON_TEST_PARALLEL=0 restores the old single-DB serial behavior.
+    // AMALIT_TEST_PARALLEL=0 restores the old single-DB serial behavior.
     fileParallelism: PARALLEL_DBS,
-    // HADRON_TEST_MAX_WORKERS caps the fork count on a shared host; unset keeps vitest's default.
-    maxWorkers: testMaxWorkers(process.env.HADRON_TEST_MAX_WORKERS),
+    // AMALIT_TEST_MAX_WORKERS caps the fork count on a shared host; unset keeps vitest's default.
+    maxWorkers: testMaxWorkers(readRenamedEnv('TEST_MAX_WORKERS')),
     // slowTestsSetup.ts comes first: its beforeEach skips a left-out test before any other hook does work for it.
     setupFiles: ['./src/shared/test/slowTestsSetup.ts', './src/shared/test/perWorkerDb.ts', './src/shared/test/graphRootSetup.ts', './src/modules/analytics/test/drainUsage.ts', './src/composition/test/registerHooks.ts'],
     // CHECK constraints declared in migrations don't survive `prisma db push`

@@ -6,9 +6,10 @@
  * call answers the same with and without the projection, so the measurement is of equal work.
  *
  * Method: T calls of resolveNodeRef for a relative target that resolves nowhere, (a) with no projection, (b) with a projection of
- * N nodes elsewhere. Same query count; the difference is the projection's own cost. Medians of 5 rounds, ms (a one-round smoke when HADRON_MEASURE_3581 is not 1).
+ * N nodes elsewhere. Same query count; the difference is the projection's own cost. Medians of 5 rounds, ms (a one-round smoke when AMALIT_MEASURE_3581 is not 1).
  * Also the end-to-end plan time for a subtree of N nodes whose contents link to N distinct unresolved targets.
  */
+import { readRenamedEnv } from '../../../../shared/lib/renamedEnv.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
@@ -19,11 +20,11 @@ import { resolveNodeRef, type NodeRefProjection } from './nodeRef.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;
-/** CI runs a small smoke so the harness cannot rot; the full measurement is `HADRON_MEASURE_3581=1 pnpm vitest run <this file>`. */
-const FULL = process.env.HADRON_MEASURE_3581 === '1';
+/** CI runs a small smoke so the harness cannot rot; the full measurement is `AMALIT_MEASURE_3581=1 pnpm vitest run <this file>`. */
+const FULL = readRenamedEnv('MEASURE_3581') === '1';
 const results: Record<string, unknown>[] = [];
 afterAll(() => {
-  if (process.env.HADRON_OBSERVER_OUT) { mkdirSync(process.env.HADRON_OBSERVER_OUT, { recursive: true }); writeFileSync(`${process.env.HADRON_OBSERVER_OUT}/3581-measure.json`, JSON.stringify(results, null, 2)); }
+  if (readRenamedEnv('OBSERVER_OUT')) { mkdirSync(readRenamedEnv('OBSERVER_OUT'), { recursive: true }); writeFileSync(`${readRenamedEnv('OBSERVER_OUT')}/3581-measure.json`, JSON.stringify(results, null, 2)); }
 });
 const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]!;
 let memoryId: string;
