@@ -84,8 +84,35 @@ describe('#7478 a malformed spec citation on a question is a typed refusal', () 
     });
   }
 
-  it('the refusal comes before any write: no question was created', async () => {
-    await call('hadron_ask_question', { logRef: logId, ...ASK, blocks: [{ spec: 'cor:a\u0000b' }] });
+  // #7538: a good item before the bad one, so the pointer is the bad item's own index.
+  it.each(LISTS)('#7538 %s: the pointer names the bad item, not the first', async (list) => {
+    const items = [{ spec: 'cor:api:260' }, { ref: 'hadron-server#7478' }, { spec: 'cor:a\u0000b' }];
+    const err = await M.askQuestion(null, { logRef: logId, input: { ...ASK, [list]: items } }, gqlCtx()).catch((e) => e);
+    expect(err.extensions?.pointers, err.message).toEqual([expect.objectContaining({ pointer: `/${list}/2/spec` })]);
+  });
+
+  // #7538: an id that names nothing is what a read would refuse first, so the answer shows that no read ran.
+  it('#7538 the refusal comes before any read: an unknown log id and an unknown question id answer QUESTION_INVALID', async () => {
+    const bad = [{ spec: 'cor:a\u0000b' }];
+    const unknown = generateId();
+    const attempts = [
+      (blocks: unknown) => M.askQuestion(null, { logRef: unknown, input: { ...ASK, blocks } }, gqlCtx()),
+      (blocks: unknown) => M.amendQuestion(null, { ref: unknown, input: { blocks }, expectedRevision: 1, reason: 'cite' }, gqlCtx()),
+    ];
+    for (const attempt of attempts) {
+      // The control: with a good spec the same id is refused by the read, so it really names nothing.
+      const read = await attempt([{ spec: 'cor:api:260' }]).catch((e) => e);
+      expect(read.extensions?.code, read.message).toBeDefined();
+      expect(read.extensions.code).not.toBe('QUESTION_INVALID');
+      const err = await attempt(bad).catch((e) => e);
+      expect(err.extensions?.code, err.message).toBe('QUESTION_INVALID');
+    }
+  });
+
+  it('the refusal comes before any write: the call is refused and no question was created', async () => {
+    const res = await call('hadron_ask_question', { logRef: logId, ...ASK, blocks: [{ spec: 'cor:a\u0000b' }] });
+    expect(res.isError, res.content[0].text).toBe(true);
+    expect(res.content[0].text).toMatch(/^\[question_invalid\] /);
     expect(await db.node.count({ where: { memoryId: memory.id, role: 'question' } })).toBe(0);
   });
 

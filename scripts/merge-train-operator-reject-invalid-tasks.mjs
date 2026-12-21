@@ -3,7 +3,7 @@
 // Own file; the saved merge-train scripts are not touched. Dry run unless --apply.
 // Run from your own bound worktree (team commands answer null elsewhere).
 //   merge-train-operator-reject-invalid-tasks.mjs --operator Maren [--apply]
-// Per PENDING task "Merge hadron-server#<n>": the PR must be open; the build task is the task carrying the PR whose
+// Per PENDING task "Merge amalit-server#<n>" (or, before the rename, "Merge hadron-server#<n>"): the PR must be open; the build task is the task carrying the PR whose
 // handle is an ancestor of the merge task's handle; `pr readiness <build> --head <PR head> --json` must answer
 // ready === false. Anything else (closed PR, no build task, an error, ready true, ready null) is left alone.
 // The reject is `task hand-back --code refused` (an assignee cannot cancel): the task is started first, then
