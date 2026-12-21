@@ -1,6 +1,6 @@
 /**
  * hadron-server#7097 — one log line per GraphQL request and per MCP tool call, written when the response closes, with
- * a warning above `HADRON_SLOW_REQUEST_MS`.
+ * a warning above `AMALIT_SLOW_REQUEST_MS`.
  *
  * The fields are a closed list (the issue's "Fields, exhaustive"): surface, name, operation type, caller kind, session,
  * outcome, HTTP status, duration, `db_ops`, `db_ms`, `db_rows` and the server-minted request id, plus the fields every
@@ -12,6 +12,7 @@
  * Writing the line never changes the response: it runs after the response has closed, and a logger that throws is
  * caught here and dropped.
  */
+import { readRenamedEnv } from '../renamedEnv.js';
 import { performance } from 'node:perf_hooks';
 import type { NextFunction, Request, Response } from 'express';
 import { log } from '../log/index.js';
@@ -19,21 +20,21 @@ import { currentRequestId } from '../requestContext.js';
 import { emitRequestSpans, type RequestLineRecord } from './spans.js';
 import { newWorkScope, runInWorkScope, type WorkScope, type WorkSurface } from './workScope.js';
 
-/** The default of `HADRON_SLOW_REQUEST_MS`. */
+/** The default of `AMALIT_SLOW_REQUEST_MS`. */
 export const DEFAULT_SLOW_REQUEST_MS = 2000;
 
 let slowThreshold: number | null = null;
 
 /**
- * `HADRON_SLOW_REQUEST_MS`: a plain integer from 1 to 3,600,000 milliseconds; unset or empty is 2000. Anything else
+ * `AMALIT_SLOW_REQUEST_MS`: a plain integer from 1 to 3,600,000 milliseconds; unset or empty is 2000. Anything else
  * throws, without echoing the value, and the server reads it at boot, so a malformed value refuses boot.
  */
 export function readSlowRequestMs(env: NodeJS.ProcessEnv = process.env): number {
-  const raw = env.HADRON_SLOW_REQUEST_MS?.trim();
+  const raw = readRenamedEnv('SLOW_REQUEST_MS', env)?.trim();
   if (!raw) return DEFAULT_SLOW_REQUEST_MS;
   const value = /^[0-9]{1,7}$/.test(raw) ? Number(raw) : NaN;
   if (!(value >= 1 && value <= 3_600_000)) {
-    throw new Error('HADRON_SLOW_REQUEST_MS must be a whole number of milliseconds from 1 to 3600000 (the value set is not shown).');
+    throw new Error('AMALIT_SLOW_REQUEST_MS must be a whole number of milliseconds from 1 to 3600000 (the value set is not shown).');
   }
   return value;
 }

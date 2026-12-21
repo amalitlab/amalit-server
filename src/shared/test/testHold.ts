@@ -1,14 +1,14 @@
 /**
  * #7306: honour a host test hold before the vitest run provisions anything.
  *
- * The host (a shared CI box) may set `HADRON_TEST_HOLD_FILE` while a merge train runs its full suite.
+ * The host (a shared CI box) may set `AMALIT_TEST_HOLD_FILE` while a merge train runs its full suite.
  * `globalSetup` calls this first, so every vitest path (`pnpm test`, a focused `vitest run`, a bare
  * `npx vitest`) waits, not just callers of the host's own wrapper scripts.
  *
- * - `HADRON_TEST_HOLD_FILE` unset: no wait; local dev and CI are unchanged.
- * - File present and its trimmed content is not `HADRON_TEST_HOLD_TOKEN`: wait, polling every 10 s,
+ * - `AMALIT_TEST_HOLD_FILE` unset: no wait; local dev and CI are unchanged.
+ * - File present and its trimmed content is not `AMALIT_TEST_HOLD_TOKEN`: wait, polling every 10 s,
  *   with one log line. The holder itself (matching token) never waits.
- * - `HADRON_TEST_HOLD_MAX_WAIT_S` (default 2700; whole seconds, 0 to 86400) bounds the wait; past it this throws.
+ * - `AMALIT_TEST_HOLD_MAX_WAIT_S` (default 2700; whole seconds, 0 to 86400) bounds the wait; past it this throws.
  *   It never runs anyway. `0` means do not wait: a live hold fails the run at once. It is parsed only once a
  *   hold is live, so a typo cannot break runs on a host with no hold; with a hold live it throws.
  * - A hold file that cannot be read (a directory, EACCES) throws: a loud error, not a silent run.
@@ -17,6 +17,7 @@
  *
  * Only runs that have not started wait; nothing here stops a run already in flight.
  */
+import { readRenamedEnv } from '../lib/renamedEnv.js';
 import { readFileSync } from 'node:fs';
 
 export const HOLD_POLL_MS = 10_000;
@@ -47,7 +48,7 @@ function maxWaitSeconds(raw: string | undefined): number {
   const n = /^\d{1,6}$/.test(t) ? Number(t) : NaN;
   if (!Number.isInteger(n) || n > HOLD_MAX_WAIT_CAP_S) {
     throw new Error(
-      `HADRON_TEST_HOLD_MAX_WAIT_S must be whole seconds from 0 to ${HOLD_MAX_WAIT_CAP_S}, got "${raw}".`,
+      `AMALIT_TEST_HOLD_MAX_WAIT_S must be whole seconds from 0 to ${HOLD_MAX_WAIT_CAP_S}, got "${raw}".`,
     );
   }
   return n;
@@ -55,9 +56,9 @@ function maxWaitSeconds(raw: string | undefined): number {
 
 export async function waitForTestHold(deps: TestHoldDeps = {}): Promise<void> {
   const env = deps.env ?? process.env;
-  const file = env.HADRON_TEST_HOLD_FILE?.trim();
+  const file = readRenamedEnv('TEST_HOLD_FILE', env)?.trim();
   if (!file) return;
-  const token = env.HADRON_TEST_HOLD_TOKEN?.trim();
+  const token = readRenamedEnv('TEST_HOLD_TOKEN', env)?.trim();
   const log = deps.log ?? ((l: string) => console.log(l));
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
@@ -69,7 +70,7 @@ export async function waitForTestHold(deps: TestHoldDeps = {}): Promise<void> {
   };
 
   if (!isHeld()) return;
-  const maxS = maxWaitSeconds(env.HADRON_TEST_HOLD_MAX_WAIT_S);
+  const maxS = maxWaitSeconds(readRenamedEnv('TEST_HOLD_MAX_WAIT_S', env));
   const start = now();
   const deadline = start + maxS * 1000;
   let lastLog = start;
@@ -78,7 +79,7 @@ export async function waitForTestHold(deps: TestHoldDeps = {}): Promise<void> {
     const t = now();
     if (t >= deadline) {
       throw new Error(
-        `HADRON_TEST_HOLD_FILE ${file} was still held after ${maxS} s (HADRON_TEST_HOLD_MAX_WAIT_S); not starting the run.`,
+        `AMALIT_TEST_HOLD_FILE ${file} was still held after ${maxS} s (AMALIT_TEST_HOLD_MAX_WAIT_S); not starting the run.`,
       );
     }
     if (t - lastLog >= HOLD_HEARTBEAT_MS) {

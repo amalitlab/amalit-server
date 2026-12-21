@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const env = { ...process.env, HADRON_DIAG_KEY: 'synthetic-not-a-key' };
+const env = { ...process.env, AMALIT_DIAG_KEY: 'synthetic-not-a-key' };
 const drive = (nodeArgs, script) =>
   spawnSync(process.execPath, [...nodeArgs, script, 'http://127.0.0.1:1', 'idle', '0'], { env, encoding: 'utf8', timeout: 20_000 });
 const withLink = (fn) => {

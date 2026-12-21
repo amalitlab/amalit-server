@@ -10,7 +10,7 @@ import { toolRegistrationKey } from './toolRegistrationKey.js';
  * PROVIDER DISPATCH follows the PROVIDER_TOOLS pattern; v1 knows `telegram`.
  *
  * Configured by env:
- *   TELEGRAM_TOOL_URL    e.g. http://hadrontool-telegram:8080 (required)
+ *   TELEGRAM_TOOL_URL    e.g. http://amatool-telegram:8080 (required)
  *   TELEGRAM_TOOL_TOKEN  shared bearer token (optional; sent when set)
  *
  * Error surface: TELEGRAM_TOOL_NOT_CONFIGURED / TELEGRAM_TOOL_UNREACHABLE / TELEGRAM_TOOL_ERROR as GraphQL

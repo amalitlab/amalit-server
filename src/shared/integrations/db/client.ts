@@ -259,7 +259,7 @@ export const db = basePrisma.$extends({
     //
     // #7099: with telemetry on, an operation counted there may also become a span of its trace (telemetry/spans.ts).
     //
-    // #7098: a background job's pass and its steps are work scopes too (jobLine.ts). `HADRON_LOG_DETAIL=statements`
+    // #7098: a background job's pass and its steps are work scopes too (jobLine.ts). `AMALIT_LOG_DETAIL=statements`
     // writes one `db.op` line per operation, in a scope or not: model, operation, time, rows and where it ran, never
     // its arguments or SQL text.
     async $allOperations({ model, operation, args, query }) {

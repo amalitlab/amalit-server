@@ -19,7 +19,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 
-const TOOL_URL = 'http://hadrontool-resend.test:8080';
+const TOOL_URL = 'http://amatool-resend.test:8080';
 const TOOL_TOKEN = 'shared-token';
 /** The org's Resend key as an admin stored it: it travels in the request body, and nowhere else. */
 const API_KEY = 're_org_secret_4865';

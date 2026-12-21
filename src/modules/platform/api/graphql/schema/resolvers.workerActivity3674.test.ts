@@ -1,4 +1,5 @@
 /** #3674: a named worker read must not aggregate the other workers' session histories. */
+import { readRenamedEnv } from '../../../../../shared/lib/renamedEnv.js';
 import { ApolloServer } from '@apollo/server';
 import { afterAll, beforeEach, expect, it } from 'vitest';
 import { Prisma } from '../../../../../generated/prisma/index.js';
@@ -115,7 +116,7 @@ it('diagnoses aggregate work on synthetic long histories without a timing-depend
   const plans:Record<string,unknown>={};
   for(const [label,sql] of [['app',broad],['worker',narrow]] as const)
     plans[label]=await db.$queryRawUnsafe('EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) '+sql.text,...sql.values);
-  if (process.env.HADRON_WORKER_ACTIVITY_DIAGNOSTICS === '1') process.stdout.write('ACTIVITY3674_DIAGNOSTIC '+JSON.stringify({syntheticSessions:2004,workers:4,timings,plans})+'\n');
+  if (readRenamedEnv('WORKER_ACTIVITY_DIAGNOSTICS') === '1') process.stdout.write('ACTIVITY3674_DIAGNOSTIC '+JSON.stringify({syntheticSessions:2004,workers:4,timings,plans})+'\n');
 });
 
 it('the request floor selecting only identity does no activity fold',async()=>{

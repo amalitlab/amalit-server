@@ -110,7 +110,7 @@ afterEach(async () => {
   restoreLog();
   await shutdownSpanSink();
   vi.restoreAllMocks();
-  for (const k of ['MCP_SERVING_MODE', 'WEBFETCH_TOOL_URL', 'HADRON_ENCRYPTION_KEY', 'SECRET_ROOT_KEY']) {
+  for (const k of ['MCP_SERVING_MODE', 'WEBFETCH_TOOL_URL', 'AMALIT_ENCRYPTION_KEY', 'SECRET_ROOT_KEY']) {
     if (savedEnv[k] === undefined) delete process.env[k];
     else process.env[k] = savedEnv[k];
   }
@@ -231,7 +231,7 @@ describe('#7099 telemetry changes no response', () => {
 
 describe('#7099 planted markers reach no span', () => {
   it('a regex pattern, a task phrase, a secret value through reveal and use, a credential, a traceparent and an operation name', async () => {
-    process.env.HADRON_ENCRYPTION_KEY = '11'.repeat(32);
+    process.env.AMALIT_ENCRYPTION_KEY = '11'.repeat(32);
     process.env.SECRET_ROOT_KEY = '22'.repeat(32);
     process.env.WEBFETCH_TOOL_URL = `http://127.0.0.1:${(sidecar.address() as AddressInfo).port}`;
     await upsertPlatformActions(db);

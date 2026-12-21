@@ -17,7 +17,7 @@ import { decryptBytesAad, encryptBytesAad, encryptionKeyFromHex } from '../../sr
 import { mintStampSigningKey, stampKeyAad, stampVerificationKey } from '../../src/modules/core/lib/signing/stampKeys.js';
 import { main, type RewrapToolIo } from './rewrap-stamp-signing-keys.js';
 
-const ROOT_A = '0'.repeat(64); // what vitest.config.ts pins as HADRON_ENCRYPTION_KEY
+const ROOT_A = '0'.repeat(64); // what vitest.config.ts pins as AMALIT_ENCRYPTION_KEY
 const ROOT_B = 'b'.repeat(64);
 
 const mint = () => db.$transaction((tx) => mintStampSigningKey(tx));
@@ -56,13 +56,13 @@ const rootPair = (mode = 0o600) => Promise.all([rootFile(ROOT_A, mode), rootFile
 
 beforeEach(async () => {
   await cleanDb(db);
-  process.env.HADRON_ENCRYPTION_KEY = ROOT_A;
+  process.env.AMALIT_ENCRYPTION_KEY = ROOT_A;
   lines = [];
 });
 afterEach(async () => {
   await Promise.allSettled(paths.map((p) => rm(join(p, '..'), { recursive: true, force: true })));
   paths = [];
-  process.env.HADRON_ENCRYPTION_KEY = ROOT_A;
+  process.env.AMALIT_ENCRYPTION_KEY = ROOT_A;
 });
 
 describe('#2973 rewrap tool — root input (Bob P2-C: never argv)', () => {
@@ -144,13 +144,13 @@ describe('#2973 rewrap tool — the run (atomic, idempotent, verified; Bob P3-1)
     // Honest AAD, but wrapped under a THIRD root — ciphertext neither the from-root nor the to-root can open,
     // the seed-proof shape an attacker plants (a row wrapped under either explicit root unwraps fine by design).
     const ROOT_C = 'c'.repeat(64);
-    process.env.HADRON_ENCRYPTION_KEY = ROOT_C;
+    process.env.AMALIT_ENCRYPTION_KEY = ROOT_C;
     try {
       await db.stampSigningKey.create({
         data: { id: id + 1, keyMaterial: encryptBytesAad(Buffer.alloc(32, 9), stampKeyAad(id + 1)) },
       });
     } finally {
-      process.env.HADRON_ENCRYPTION_KEY = ROOT_A;
+      process.env.AMALIT_ENCRYPTION_KEY = ROOT_A;
     }
     const [from, to] = await rootPair();
     expect(await main(['--from-root-file', from, '--to-root-file', to], io())).toBe(1);

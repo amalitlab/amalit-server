@@ -27,7 +27,7 @@ const create = (userId: string, name = 'service-token', value: unknown = 's2-can
   }, context(userId));
 
 beforeEach(async () => {
-  process.env.HADRON_ENCRYPTION_KEY = '11'.repeat(32);
+  process.env.AMALIT_ENCRYPTION_KEY = '11'.repeat(32);
   process.env.SECRET_ROOT_KEY = '22'.repeat(32);
   await cleanDb(db);
   ownerId = (await db.user.create({ data: { email: `${generateId()}@s2.test` } })).id;

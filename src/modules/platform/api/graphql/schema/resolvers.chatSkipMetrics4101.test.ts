@@ -27,7 +27,7 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 it('counts absent/false/non-boolean direct calls by kind, true routes normally, and no private payload is logged', async () => {
-  vi.stubEnv('HADRON_CHAT_ON_COMPLETE_SKIP_METRICS', 'true');
+  vi.stubEnv('AMALIT_CHAT_ON_COMPLETE_SKIP_METRICS', 'true');
   let now = 1_000_000; vi.spyOn(performance, 'now').mockImplementation(() => now);
   const info = vi.spyOn(console, 'info').mockImplementation(() => {});
   for (const [fields, kind] of [[{}, 'absent'], [{ goal_reached: false }, 'false'], [{ goal_reached: 'SECRET RAW FLAG' }, 'non_boolean'], [{ goal_reached: true }, null]] as const) {

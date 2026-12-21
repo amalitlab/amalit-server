@@ -1,6 +1,6 @@
 /**
  * #2973 C1 — root-rotation re-wrap of the stamp-key registry (`stamp_signing_keys`), the tool the
- * HADRON_ENCRYPTION_KEY rotation runbook calls BEFORE switching the configured root (Bob P2-3/P2-C,
+ * AMALIT_ENCRYPTION_KEY rotation runbook calls BEFORE switching the configured root (Bob P2-3/P2-C,
  * delta reviews of 77c9fda85b and deef730133).
  *
  *   DATABASE_URL=<owner url> pnpm tsx scripts/db/rewrap-stamp-signing-keys.ts \
