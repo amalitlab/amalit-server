@@ -124,6 +124,8 @@ describe('portal continuation, switch on', () => {
     const [c] = plain.cookies;
     expect(c!.name).toBe('amalit_pending_signin');
     expect(c!.opts).toMatchObject({ httpOnly: true, sameSite: 'lax', secure: false, path: '/auth/passkey', maxAge: 600_000 });
+    // #4534: its former name is expired with the same flags and no lifetime.
+    expect(plain.cleared).toEqual([{ name: 'hadron_pending_signin', opts: { httpOnly: true, sameSite: 'lax', secure: false, path: '/auth/passkey' } }]);
     const tls = await beginPending(userId, portalContinuation(sha('portal-nonce')), { secure: true });
     expect(tls.cookies).toHaveLength(1);
     expect(tls.cookies[0]!.opts).toMatchObject({ httpOnly: true, sameSite: 'lax', secure: true });
