@@ -674,7 +674,12 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // `X-Amalit-Operation-Key`; each `X-Hadron-*` name is still accepted. When a request carries both, the `X-Amalit-*` one decides, even if it is empty or wrong; the
 // other is not read. Messages, tool descriptions and `SESSION_NAME_CONFLICT`'s `data.header` name the new spelling. The server's cookies are `amalit_*` and
 // `_amalit_csrf`, with the same rule for the `hadron_*` ones, which every set and clear also expires. No migration.
-export const HADRON_SERVER_VERSION = '0.115.0';
+// 0.116.0 — ADDITIVE (GraphQL and MCP) (#1777 D1777-fence): a node writer takes the memory row before its node rows, so the cycle with a
+// subtree move is gone. A deadlock victim answers the retryable `MEMORY_WRITE_CONFLICT` on `mergeMemories` (with `partialMerge` when batches
+// had committed), `extractParentNodeToMemory` and `searchReplaceInSpecNodes`, and `[memory_write_conflict]` on `hadron_create_parent_node`,
+// `hadron_create_node`, `hadron_update_node` and `hadron_move_node` (create and move still re-run a lost deadlock first). Tool and field
+// descriptions say so. No migration.
+export const HADRON_SERVER_VERSION = '0.116.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
