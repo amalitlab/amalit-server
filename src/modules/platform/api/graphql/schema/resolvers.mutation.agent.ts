@@ -44,6 +44,7 @@ import {
   publishAgentImport,
   SelfImportError,
   MultiLevelImportError,
+  AgentImportUserParentUnsupportedError,
   MissingGrantError,
   PositionConflictError,
 } from '../../../controller/operations/publishAgentImport.js';
@@ -1828,6 +1829,7 @@ export const agentMutations = {
         if (
           e instanceof SelfImportError ||
           e instanceof MultiLevelImportError ||
+          e instanceof AgentImportUserParentUnsupportedError ||
           e instanceof MissingGrantError ||
           e instanceof PositionConflictError
         ) {
