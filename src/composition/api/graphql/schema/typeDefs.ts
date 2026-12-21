@@ -13399,7 +13399,7 @@ const restTypeDefs = `#graphql
     """
     #1705 — create an agent task (hrn:node:hadronmemory.com:specs:cor:agt:050:06 root, :07 child). Writes
     task.created, and task.assigned when an assignee is named. A worker acts
-    through its session (X-Hadron-Session); a person acts as themselves.
+    through its session (X-Amalit-Session); a person acts as themselves.
     A root task's creator may name its owner at creation — any participating
     worker or person (#1757, hrn:node:hadronmemory.com:specs:cor:agt:050:01, ruled 2026-10-11).
     Typed refusals: TASK_NOT_FOUND (a parent the caller cannot read, or in
@@ -18060,7 +18060,7 @@ const restTypeDefs = `#graphql
     Multi-user-agent session lifecycle (renamed to avoid collision with
     the developer/guided startSession and endSession mutations).
     Supply a base64-encoded 32-byte key beside the operation through the
-    x-hadron-operation-key header when identifyUserMethod is SECRET.
+    x-amalit-operation-key header when identifyUserMethod is SECRET.
     The key is verified for an existing encrypted memory and held only
     after the new session commits; USER_ID mode rejects key supply.
     Only one key-consuming operation may use the header in a request;
@@ -18100,7 +18100,7 @@ const restTypeDefs = `#graphql
 
     """
     Link this App's live plaintext anonymous memory to a real user.
-    Providing x-hadron-operation-key in the request header claims private
+    Providing x-amalit-operation-key in the request header claims private
     ownership and encrypts live nodes; remaining fields and history complete
     in bounded passes. Only one key-consuming operation may use the header
     per request; a second is BAD_UNLOCK_INPUT. After a committed claim,
@@ -18151,10 +18151,10 @@ const restTypeDefs = `#graphql
     material is ever in the error.
 
     The secret travels beside the operation, never in it (hrn:node:hadronmemory.com:specs:cor:sec:040:04, #1796).
-    The strict owner sends exactly one of dataKey or passphrase in an x-hadron-memory-keys entry
+    The strict owner sends exactly one of dataKey or passphrase in an x-amalit-memory-keys entry
     naming this memory; on a first encryption that entry establishes the verifier, and it counts only
     when encryptMemory is the operation's sole root field. The owning App sends its key in
-    x-hadron-operation-key, for completion only.
+    x-amalit-operation-key, for completion only.
 
     Accepts the entity's ID or URN.
     """

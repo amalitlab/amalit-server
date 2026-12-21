@@ -13,9 +13,11 @@
 import type { Express, Request, Response } from 'express';
 import { db } from '../../../shared/integrations/db/client.js';
 import { peekFreshSignIn } from '../lib/passkeys/freshSignIn.js';
+import { CEREMONY_BROWSER_COOKIE } from './freshSignInRoutes.js';
 import { createHash } from 'node:crypto';
 import { ceremonyShell } from './ceremonyShell.js';
 import { passkeyRpId } from '../lib/signing/config.js';
+import { readRenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
 
 export const CEREMONY_SCRIPT_PATH = '/passkeys/assets/ceremony.js';
 
@@ -50,7 +52,7 @@ const METHOD_NAMES: Record<string, string> = { github: 'GitHub', google: 'Google
 
 /** This browser's live fresh sign-in, if exactly one (spends nothing). */
 async function liveSignIn(req: Request) {
-  const raw = /(?:^|;\s*)hadron_ceremony_browser=([^;]+)/.exec(req.headers.cookie ?? '')?.[1];
+  const raw = readRenamedCookie(req, CEREMONY_BROWSER_COOKIE);
   return raw ? peekFreshSignIn(db, { browserNonceHash: createHash('sha256').update(raw).digest('hex') }) : null;
 }
 
