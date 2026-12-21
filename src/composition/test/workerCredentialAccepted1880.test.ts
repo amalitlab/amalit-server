@@ -17,6 +17,7 @@ import { serveAgentBootPrompt } from '../../modules/platform/test/servedBootProm
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { provideAuthNeeds } from '../hooks.js';
+import { WORKER_CREDENTIAL_SURFACE } from '../workerCredentialSurface.js';
 import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixture.js';
 
 const M = resolvers.Mutation as any;
@@ -204,6 +205,15 @@ describe('#1880 S3: only what a worker may do (deny by default)', () => {
       expect(said(await tool(mode, a.raw, 'hadron_set_active_app', { app: appId })), mode).toContain('[worker_credential_surface]');
       expect(said(await tool(mode, a.raw, 'hadron_team_chat_post', { app: appId, body: 'hi', asMe: true })), mode).toContain('[worker_credential_surface]');
     }
+  });
+
+  it('the table names only tools this server has, and none of a person\'s', async () => {
+    delete process.env.MCP_SERVING_MODE;
+    const r = await http('/mcp', key, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, { 'mcp-session-id': await open(key) });
+    const tools: string[] = r.json.result.tools.map((x: { name: string }) => x.name);
+    expect(Object.keys(WORKER_CREDENTIAL_SURFACE.tool).filter((t) => !tools.includes(t))).toEqual([]);
+    const persons = ['hadron_start_session', 'hadron_resume_session', 'hadron_create_resume_claim', 'hadron_create_grant', 'hadron_set_active_app', 'hadron_answer_question', 'hadron_create_memory'];
+    expect(persons.filter((t) => !tools.includes(t) || t in WORKER_CREDENTIAL_SURFACE.tool)).toEqual([]);
   });
 
   it('an instructed act stays open with its claim, and closed without one and to a session a host launched (ruling 0096)', async () => {

@@ -1,5 +1,7 @@
-/** #1880 (S3): the closed table against the real schema and the real tools, so a rename or a new door cannot slip past it. */
-import { readFileSync } from 'node:fs';
+/**
+ * #1880 (S3): the closed table against the real schema, so a rename or a new door cannot slip past it. Its tools are held
+ * against a running server's own list in `test/workerCredentialAccepted1880.test.ts`.
+ */
 import { buildSchema, getNamedType, isInputObjectType, type GraphQLInputType } from 'graphql';
 import { describe, expect, it } from 'vitest';
 import { typeDefs } from './api/graphql/schema/typeDefs.js';
@@ -7,8 +9,6 @@ import { WORKER_CREDENTIAL_SURFACE, workerCredentialToolRefusal } from './worker
 
 const schema = buildSchema(typeDefs);
 const roots = { query: schema.getQueryType()!.getFields(), mutation: schema.getMutationType()!.getFields() };
-const golden = JSON.parse(readFileSync(new URL('./mcp/__golden__/toolSurface2260.json', import.meta.url), 'utf8')) as Record<string, Array<[string, string]>>;
-const tools = [...new Set(Object.values(golden).flat().map(([name]) => name))];
 const table = WORKER_CREDENTIAL_SURFACE as Record<'query' | 'mutation' | 'tool', Record<string, { own?: string }>>;
 
 /** Every argument path of a field, input objects opened. */
@@ -23,8 +23,6 @@ describe('#1880 S3: the closed table', () => {
     for (const kind of ['query', 'mutation'] as const) {
       expect(Object.keys(table[kind]).filter((f) => !f.startsWith('__') && !(f in roots[kind])), kind).toEqual([]);
     }
-    expect(tools.length).toBeGreaterThan(100);
-    expect(Object.keys(table.tool).filter((t) => !tools.includes(t))).toEqual([]);
   });
 
   it('holds every mutation that takes an instruction claim (cor:dmo:050:12)', () => {
@@ -43,7 +41,6 @@ describe('#1880 S3: the closed table', () => {
     expect(never.filter((f) => !(f in roots.mutation))).toEqual([]);
     expect(never.filter((f) => f in table.mutation)).toEqual([]);
     for (const t of ['hadron_start_session', 'hadron_resume_session', 'hadron_create_resume_claim', 'hadron_create_grant', 'hadron_set_active_app', 'hadron_answer_question']) {
-      expect(tools).toContain(t);
       expect(t in table.tool, t).toBe(false);
     }
   });
