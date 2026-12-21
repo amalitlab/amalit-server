@@ -20,7 +20,7 @@ import { jsonObjectInput } from '../../../shared/lib/jsonObjectInput.js';
 export const EDGE_DESCRIPTION_DOC =
   'Longer gloss carried for API consumers (GraphQL, `amalit edge list --json`). NOT rendered on node reads: '
   + 'Related:/Referenced by: show the edge `name`, so put the label you want seen in `name`.';
-const EDGE_TYPE_DOC = '#721 — the edge\'s type, a free string (trimmed, never empty); omit it for "relation". "next" is reserved for flow routing, which still routes on the name in this release.';
+const EDGE_TYPE_DOC = '#721 — the edge\'s type, a free string (trimmed, never empty, at most 64 characters); omit it for "relation". "next" is reserved for flow routing, which still routes on the name in this release.';
 
 /** #1328 — the claim, as every MCP node writer takes it. */
 export const AUTHORED_WITH_ARG = z.object({

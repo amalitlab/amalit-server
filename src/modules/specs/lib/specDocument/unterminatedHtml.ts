@@ -65,6 +65,8 @@ const MAX_RESTARTS = 32;
 let scansRun = 0;
 /** #5332 — a raw-text element's (or `plaintext`) start: it takes the rest of the page as text once a reader emits it. */
 const RAW_TEXT_START = /<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext)(?=[\s/>]|$)/i;
+/** #7543 — the same start, global, for {@link firstLiveRawStart}: read synchronously and `lastIndex` set before each use, so one instance serves every call. */
+const RAW_TEXT_START_ALL = new RegExp(RAW_TEXT_START.source, 'gi');
 /** #6412: this whitelist intentionally excludes quotes, apostrophes and parentheses in text; other tails keep the prior result. */
 const BARE_RAW_PLAIN_TAIL = /^\r?\n(?:(?:<div(?: class="[A-Za-z0-9 _-]+")?>[\p{L}\p{M}\p{N} .,!?:;\t-]*<\/div>|<p>[\p{L}\p{M}\p{N} .,!?:;\t-]*<\/p>)(?:\r?\n|$))+(?:\r?\n\p{L}[\p{L}\p{M}\p{N} .,!?:;\t-]*(?:\r?\n)?)?$/u;
 // #5384: the span between a bare declaration bracket `<![` and its first `>` (exclusive) ends in a raw-text start's name and attributes (or a
@@ -158,7 +160,10 @@ function beforeReachesStart(before: string, bareBang: boolean, lineRest: string 
 /** #7543 — the most lines of a paragraph {@link paragraphReachesStart} reads between the blank run and the start. */
 const PARAGRAPH_LINES_MAX = 4;
 /** #7543 — a line that is plain paragraph text to every reader: it opens with a letter or a character reference (an escaped start) and holds no `<`, `>`, backtick or backslash. */
-const PLAIN_PARAGRAPH_LINE = /^ {0,3}(?:&lt;|\p{L})[^<>`\\\r\n]*\r?$/u;
+const PLAIN_LINE_TEXT = /(?:&lt;|\p{L})[^<>`\\\r\n]*/u.source;
+const PLAIN_PARAGRAPH_LINE = new RegExp(`^ {0,3}${PLAIN_LINE_TEXT}\\r?$`, 'u');
+/** #7543 — the same line up to the start (`head`): it has no CR, the start's own line goes on behind it. */
+const PLAIN_PARAGRAPH_HEAD = new RegExp(`^ {0,3}${PLAIN_LINE_TEXT}$`, 'u');
 /**
  * #7543 — behind a bare `<!` and a blank run, whether the start sits in the paragraph that the blank run opens: one to {@link PARAGRAPH_LINES_MAX} plain lines
  * (`before` up to the start's own line, which begins at `last + 1`), then the start's line up to the start (`head`, plain too, or up to three blanks). Every reader
@@ -166,14 +171,15 @@ const PLAIN_PARAGRAPH_LINE = /^ {0,3}(?:&lt;|\p{L})[^<>`\\\r\n]*\r?$/u;
  * A line that could open another block (a list marker, a heading, a quote, a fence, a tag, a table row) is no plain line: the walk stays as on main for it.
  */
 function paragraphReachesStart(before: string, last: number, head: string): boolean {
-  if (!/^ {0,3}$/.test(head) && !/^ {0,3}(?:&lt;|\p{L})[^<>`\\\r\n]*$/u.test(head)) return false;
+  if (!/^ {0,3}$/.test(head) && !PLAIN_PARAGRAPH_HEAD.test(head)) return false;
   let end = last;
-  for (let n = 0; n < PARAGRAPH_LINES_MAX; n += 1) {
+  // One read past the last plain line: the blank line that opens the paragraph is the read that ends it, so a paragraph of PARAGRAPH_LINES_MAX lines needs MAX + 1 reads.
+  for (let n = 0; n <= PARAGRAPH_LINES_MAX; n += 1) {
     const start = before.lastIndexOf('\n', end - 1) + 1;
     const line = before.slice(start, end);
     if (/^[ \t]*\r?$/.test(line)) return n > 0;
     if (!PLAIN_PARAGRAPH_LINE.test(line)) return false;
-    if (start === 0) return false;
+    // No `start === 0` case: `before` opens with the bare `<!`'s line break, so the line at 0 is blank and returned above.
     end = start - 1;
   }
   return false;
@@ -326,9 +332,8 @@ function firstLiveRawStart(body: string, bareBang: boolean): RegExpExecArray | n
   if (first === null || !bareBang) return first;
   const tag = body.slice(first.index);
   if (CM_OPEN_TAG.test(tag) || /\n {0,3}$/.test(body.slice(0, first.index)) || !TYPE1_NAMES.has(first[1].toLowerCase()) || !/^<[A-Za-z]+[ \t][^<>\r\n]*</.test(tag)) return first;
-  const next = new RegExp(RAW_TEXT_START.source, 'gi');
-  next.lastIndex = first.index + first[0].length;
-  const later = next.exec(body);
+  RAW_TEXT_START_ALL.lastIndex = first.index + first[0].length;
+  const later = RAW_TEXT_START_ALL.exec(body);
   return later ?? first;
 }
 

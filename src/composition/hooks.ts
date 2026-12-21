@@ -75,6 +75,7 @@
  * | `teamHosts`, `hostKeyUseReads`, `postStamps`, `actionAnswers`, `pendingChecks`, all required | `team` (its own functions, for App key scopes, a team-chat post, the task-match instruction and the worker check status) |
  * | `hostKeys`, required | `team` (which App keys are host keys, and the record of a host key's use; for the session write gate and `updateApp`) |
  * | `projectZero`, `modelGroups`, both required | `proj` (its own functions: the App's reserved project `AT0` made in `createApp`'s transaction, and the model groups a worker shows) |
+ * | `taskRefs`, required | `proj` (its `resolveTaskRef`: the task a reference names, for the instruction and question-task doors) |
  *
  * | Slot of `proj` (`needs.ts`) | Filled by |
  * |---|---|
@@ -99,7 +100,7 @@ import { dbClientNeeds } from '../shared/integrations/db/needs.js';
 import {
   platformNeeds, type GeneratedTickersNeed, type LaunchGrantsNeed, type RoleRepoAffinityNeed, type StopSignalsNeed,
   type UsageActivityRead, type WorkerResetsNeed, type WorkerTerminalNeed,
-  type ActionAnswersNeed, type HostKeyUseReadsNeed, type HostKeysNeed, type ModelGroupsNeed, type PendingChecksNeed, type PostStampsNeed, type ProjectZeroNeed, type TeamHostsNeed,
+  type ActionAnswersNeed, type HostKeyUseReadsNeed, type HostKeysNeed, type ModelGroupsNeed, type PendingChecksNeed, type PostStampsNeed, type ProjectZeroNeed, type TaskRefsNeed, type TeamHostsNeed,
 } from '../modules/platform/needs.js';
 import { appStopSignalLive, coveringSignals, liveSql, lockStopFence, timeStoppedWorkers } from '../modules/team/lib/stopSignals/state.js';
 import { reconcileStopCoverage } from '../modules/team/lib/stopSignals/lifecycle.js';
@@ -116,6 +117,7 @@ import { workerTerminalView, type StoredWorkerTerminal } from '../modules/team/l
 import { isLiveTeamHost } from '../modules/team/lib/hostOperations/teamHosts.js';
 import { ensureProjectZero } from '../modules/proj/lib/agentTasks/projectZero.js';
 import { effectiveModelGroups, matchingModelGroupNames } from '../modules/proj/lib/agentTasks/modelGroups.js';
+import { resolveTaskRef } from '../modules/proj/api/graphql/schema/resolvers.agentTask.js';
 import { appKeyHostUses, appKeyHostUsesPage } from '../modules/team/api/graphql/schema/resolvers.hostOperation.js';
 import { lockStampAuthority, wakeStampsFor } from '../modules/team/lib/tickers/postStamp.js';
 import { askingAgentId } from '../modules/team/api/graphql/schema/resolvers.actionRegisterIndex.js';
@@ -296,6 +298,7 @@ const teamActionAnswers: ActionAnswersNeed = Object.freeze({ askingAgentId, reso
 const teamPendingChecks: PendingChecksNeed = Object.freeze({ loadPendingReasons });
 const projProjectZero: ProjectZeroNeed = Object.freeze({ ensureProjectZero });
 const projModelGroups: ModelGroupsNeed = Object.freeze({ effectiveModelGroups, matchingModelGroupNames });
+const projTaskRefs: TaskRefsNeed = Object.freeze({ resolveTaskRef });
 const teamHostKeys: HostKeysNeed = Object.freeze({ keyEverHeldHostOperate, recordHostKeyUseApart, recordedKeyCall });
 /** `workers.terminal` is JSON that only `team` writes; the filler names its type and does nothing else. */
 const teamWorkerTerminal: WorkerTerminalNeed = Object.freeze<WorkerTerminalNeed>({
@@ -334,6 +337,8 @@ export function providePlatformNeeds(): void {
   // `proj`'s two slots (`platform/needs.ts`, "Two slots of `proj`"): its own functions as they are, on the client the caller hands them.
   platformNeeds.provide('projectZero', 'proj', async () => projProjectZero);
   platformNeeds.provide('modelGroups', 'proj', async () => projModelGroups);
+  // `taskRefs` (`platform/needs.ts`, "`taskRefs`"): `proj`'s `resolveTaskRef` as it is (hadron-server#7497).
+  platformNeeds.provide('taskRefs', 'proj', async () => projTaskRefs);
 }
 
 /**
@@ -349,11 +354,11 @@ export function provideAnalyticsNeeds(): void {
  * built on the call, as the test setup builds them (`test/registerHooks.ts`), not at module load: a binding read at load
  * is a snapshot, one read on the call is the file's own value.
  */
-const teamMatcherTickSteps = (): MatcherTickSteps => Object.freeze<MatcherTickSteps>({
+const buildTeamMatcherTickSteps = (): MatcherTickSteps => Object.freeze<MatcherTickSteps>({
   sweepLostHosts, sweepExpiredStopSignals, contextCapTick, startDesiredWorkers,
 });
 /** `team`'s steps of the stall tick, its own functions as they are (`proj/needs.ts`). */
-const teamStallTickSteps = (): StallTickSteps => Object.freeze<StallTickSteps>({
+const buildTeamStallTickSteps = (): StallTickSteps => Object.freeze<StallTickSteps>({
   evaluateHostDelivery, evaluateDarkWorkers, evaluateStaleSweeps, evaluateTeamDark, evaluateRelaunchStuck,
   sweepSessionEndRequests, sweepUnreportedHostOperations, sweepContextResets,
 });
@@ -361,7 +366,7 @@ const teamStallTickSteps = (): StallTickSteps => Object.freeze<StallTickSteps>({
  * `team`'s answers about stopped and held workers, its own functions and values as they are (`proj/needs.ts`, #6889).
  * `exemptPending` is a copy: `ReadonlySet` is a type, and `team`'s own `EXEMPT_PENDING` is not for `proj` to change.
  */
-const teamStoppedAndHeld = (): StoppedAndHeld => Object.freeze<StoppedAndHeld>({
+const buildTeamStoppedAndHeld = (): StoppedAndHeld => Object.freeze<StoppedAndHeld>({
   lockStopFence, coveringSignals, timeStoppedWorkers, liveSql, pendingSessionEndSql: PENDING_SESSION_END_SQL, heldWorkerSql,
   loadLaunchable, loadPendingReasons, exemptPending: new Set(EXEMPT_PENDING),
 });
@@ -387,9 +392,9 @@ const teamRegisterAnswers: RegisterAnswers = Object.freeze<RegisterAnswers>({ op
  * setup fills them under the same name (`test/registerHooks.ts`).
  */
 export function provideProjNeeds(): void {
-  projNeeds.provide('matcherTickSteps', 'team', async () => teamMatcherTickSteps());
-  projNeeds.provide('stallTickSteps', 'team', async () => teamStallTickSteps());
-  projNeeds.provide('stoppedAndHeld', 'team', async () => teamStoppedAndHeld());
+  projNeeds.provide('matcherTickSteps', 'team', async () => buildTeamMatcherTickSteps());
+  projNeeds.provide('stallTickSteps', 'team', async () => buildTeamStallTickSteps());
+  projNeeds.provide('stoppedAndHeld', 'team', async () => buildTeamStoppedAndHeld());
   projNeeds.provide('alarmDoors', 'team', async () => teamAlarmDoors);
   projNeeds.provide('registerAnswers', 'team', async () => teamRegisterAnswers);
   projNeeds.provide('assigneeStops', 'team', async () => teamAssigneeStops);
