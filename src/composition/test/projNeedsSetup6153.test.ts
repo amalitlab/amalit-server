@@ -8,9 +8,6 @@
  * The first test loads nothing of the composition's hooks, so what it reads is what the setup provided. The second
  * loads the composition's hooks file in a fresh module graph and reads what it provided. The third holds that the
  * composition builds the three records of #7386 on the call, not at load (amalit-server#7698).
- *
- * The first test loads nothing of the composition's hooks, so what it reads is what the setup provided. The second
- * loads the composition's hooks file in a fresh module graph and reads what it provided.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { projNeeds } from '../../modules/proj/needs.js';
@@ -111,15 +108,12 @@ describe("proj's slots are filled by team, with team's own functions", () => {
       const sweep = await import('../../modules/team/lib/agentTasks/hosts.js');
       const stop = await import('../../modules/team/lib/stopSignals/state.js');
       const dark = await import('../../modules/team/lib/agentTasks/darkWorker.js');
-      const replaced = [
-        vi.spyOn(sweep, 'sweepLostHosts').mockResolvedValue(undefined as never),
-        vi.spyOn(dark, 'evaluateDarkWorkers').mockResolvedValue(undefined as never),
-        vi.spyOn(stop, 'lockStopFence').mockResolvedValue(undefined as never),
-      ];
+      vi.spyOn(sweep, 'sweepLostHosts').mockResolvedValue(undefined as never);
+      vi.spyOn(dark, 'evaluateDarkWorkers').mockResolvedValue(undefined as never);
+      vi.spyOn(stop, 'lockStopFence').mockResolvedValue(undefined as never);
       expect((await composed.use('matcherTickSteps')()).sweepLostHosts).toBe(sweep.sweepLostHosts);
       expect((await composed.use('stallTickSteps')()).evaluateDarkWorkers).toBe(dark.evaluateDarkWorkers);
       expect((await composed.use('stoppedAndHeld')()).lockStopFence).toBe(stop.lockStopFence);
-      for (const spy of replaced) expect(spy).toBeDefined();
     } finally {
       vi.restoreAllMocks();
       vi.resetModules();
