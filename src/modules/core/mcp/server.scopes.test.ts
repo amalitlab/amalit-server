@@ -14,6 +14,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { registerScopeTools } from './scopeTools.js';
+import { scopeQueries } from '../api/graphql/schema/resolvers.scope.js';
 
 let org: { id: string; urn: string };
 let admin: { id: string };
@@ -92,6 +93,35 @@ describe('scope tools', () => {
     const page = await asAdmin.callToolText('hadron_list_scopes', {});
     expect(page.match(/app-owned by hrn:app:\S+/g)).toEqual([`app-owned by hrn:app:${app.urn}`, `app-owned by hrn:app:${app.urn}`]);
     expect(page).toContain(`**by-org** — organization-owned by hrn:org:${org.urn} · id `);
+  });
+
+  it('names a removed owner by its URN too: an App and an Agent', async () => {
+    const asAdmin = server(admin.id);
+    const agent = await db.agent.findFirstOrThrow({ where: { organizationId: org.id } });
+    const gone = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Gone', urn: `${org.urn}:gone` } });
+    for (const [name, owner] of [['of-app', { appId: gone.id }], ['of-agent', { agentId: agent.id }]] as const) {
+      await db.scope.create({ data: { id: generateId(), name, ...owner, memories: { create: [{ memoryId: mem1.id, position: 0 }] } } });
+    }
+    await db.app.update({ where: { id: gone.id }, data: { deletedAt: new Date() } });
+    await db.agent.update({ where: { id: agent.id }, data: { deletedAt: new Date() } });
+    const rows = await db.scope.findMany({ orderBy: { name: 'desc' } });
+    const list = vi.spyOn(scopeQueries, 'scopes').mockResolvedValue({ items: rows, total: rows.length } as never);
+    try {
+      const page = await asAdmin.callToolText('hadron_list_scopes', {});
+      expect(page).toContain(`**of-app** — app-owned by hrn:app:${gone.urn} · id `);
+      expect(page).toContain(`**of-agent** — agent-owned by hrn:agent:${agent.urn} · id `);
+    } finally { list.mockRestore(); }
+  });
+
+  // #7499: core's tools are handed the connection's own `auth`, never a copy: another tool may select an App on it.
+  it("follows an App selected on the same connection after the tools were registered", async () => {
+    const second = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Second', urn: `${org.urn}:second` } });
+    await db.appMember.create({ data: { appId: second.id, userId: admin.id, role: 'owner' } });
+    const conn = server(admin.id);
+    expect(await conn.callToolText('hadron_create_scope', { name: 'first', memoryUrns: [mem1.id] })).toContain(`app-owned by hrn:app:${app.urn} `);
+    await conn.callToolText('hadron_set_active_app', { app: `hrn:app:${second.urn}` });
+    expect(await conn.callToolText('hadron_list_scopes', {})).toContain("No scopes in this App's context");
+    expect(await conn.callToolText('hadron_create_scope', { name: 'second', memoryUrns: [mem1.id] })).toContain(`app-owned by hrn:app:${second.urn} `);
   });
 
   it('returns success with only scope identity if rendering a committed create fails', async () => {
