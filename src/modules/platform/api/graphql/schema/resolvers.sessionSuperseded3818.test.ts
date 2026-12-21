@@ -175,6 +175,26 @@ it.each([true])('keeps the typed refusal and gated details on the Apollo HTTP en
   } finally { await wire.stop(); }
 });
 
+it('answers another person naming a superseded session on the Apollo envelope as an unknown name: data, no error, no detail (#7757)', async () => {
+  const { a, b } = await displaced();
+  const token = await signJwt({ sub: stranger.id, roles: ['READER'] });
+  const req = { headers: { authorization: `Bearer ${token}`, 'x-hadron-session': a.id } } as unknown as Request;
+  const wire = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
+  await wire.start();
+  try {
+    const headers = new HeaderMap(); headers.set('content-type', 'application/json');
+    const result = await wire.executeHTTPGraphQLRequest({
+      httpGraphQLRequest: { method: 'POST', headers, search: '', body: { query: '{ __typename }' } },
+      context: async () => ({ db, ...await resolveAuthContext(req, db) }),
+    });
+    if (result.body.kind !== 'complete') throw new Error('incremental response');
+    const envelope = JSON.parse(result.body.string);
+    expect(envelope.errors).toBeUndefined();
+    expect(envelope.data).toEqual({ __typename: 'Query' });
+    expect(result.body.string).not.toContain(b.id);
+  } finally { await wire.stop(); }
+});
+
 it('keeps MCP end id as an explicit historical target, without presenting it as an execution binding', async () => {
   const { a, b } = await displaced();
   const mcp = createTestableMcpServer({ userId: owner.id, roles: ['READER'] });

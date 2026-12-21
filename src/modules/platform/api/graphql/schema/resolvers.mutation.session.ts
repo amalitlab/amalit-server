@@ -2118,7 +2118,7 @@ export const sessionMutations = {
     ) => {
       // #7757 (ruling QVB): the id may be the session's handle, resolved by the one order (id first) among the caller's own
       // open sessions; a name that resolves to nothing stays as given and meets the gate below as it always did.
-      const id = (await resolveNamedSessionOutcome(ctx.db, ctx as never, named)).binding?.sessionId ?? named;
+      const id = (await resolveNamedSessionOutcome(ctx.db, ctx, named)).binding?.sessionId ?? named;
       // #931: same write gate as updateSession — this was previously ungated,
       // so any authenticated principal holding a session id could end it and
       // overwrite its summary (and free another driver's persona, since

@@ -277,6 +277,24 @@ describe('#7757 a write under an unresolvable session is refused, and nothing is
     expect((await graphql(CREATE, createInput('shadow:gql:ended'), HANDLE)).body.errors).toBeUndefined();
   });
 
+  it('a header naming another person\'s session, or none at all, does not stop /mcp initialize (the request opens; its writes are refused)', async () => {
+    const foreign = await db.session.findFirstOrThrow({ where: { handle: FOREIGN_HANDLE } });
+    for (const header of [foreign.id, 'no-such-handle']) {
+      const init = await fetch(`${baseUrl}/mcp`, {
+        method: 'POST', headers: authHeaders(header),
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: '7757i', version: '1' } } }),
+      });
+      expect(init.status, header).toBe(200);
+      const sid = init.headers.get('mcp-session-id')!;
+      const write = await fetch(`${baseUrl}/mcp`, {
+        method: 'POST', headers: { ...authHeaders(header), 'mcp-session-id': sid },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'hadron_create_node', arguments: { urn: uri(`init:${header}`), name: 'i' } } }),
+      });
+      expect(isError(await write.text()), header).toBe(true);
+      expect(await attributionAt(`init:${header}`)).toBeNull();
+    }
+  });
+
   it('a mutation that mixes an exempt field with a write is still refused under a stale header', async () => {
     const mixed = await graphql(
       'mutation($i: CreateNodeInput!, $id: ID!) { endSession(id: $id) { id } createNode(input: $i) { id } }',
