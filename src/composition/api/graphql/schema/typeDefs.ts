@@ -3625,6 +3625,13 @@ const restTypeDefs = `#graphql
     "#4224 (S3 of #4229): the App's sweep switch (setAppSweepMode). OFF by default."
     sweepMode: SweepMode
     """
+    #6618 (hrn:node:hadronmemory.com:specs:cor:agt:050:34): the App's own dark-team window in seconds, the stored value
+    updateApp(teamDarkWindowSeconds:) sets: from 600 to 86400, 1800 when never set. Separate from the per-worker
+    dark-alarm window. Withheld from a plain member of the App (null, not "unset"; hrn:node:hadronmemory.com:specs:cor:dmo:050:02),
+    who reads the same window as TeamHealth.windowSeconds. Every other reader of the App, and the App's own key, read the value.
+    """
+    teamDarkWindowSeconds: Int
+    """
     #2109 — whether the current caller manages this App: its owner, an owner-role
     member, a live ADMIN or OWNER of its organization, or a platform admin for an
     organization-owned App. A known fact for an App the caller can read, so false
