@@ -58,7 +58,7 @@ const gateCallers = new WeakMap<AuthContext, { sessionId: string | undefined; re
  * request projection), so every arm below and every rule it asks reads one binding. A caller with a user is returned as
  * it is: its own floor is `mcpRequestSessionContext`'s, read where each arm needs it (#2123).
  */
-function gateCaller(auth: AuthContext): AuthContext {
+export function gateCaller(auth: AuthContext): AuthContext {
   if (auth.userId || !auth.appId) return auth;
   const binding = mcpGateSessionBinding(auth);
   const sessionId = binding.sessionId ?? undefined;
@@ -83,7 +83,7 @@ function sameOtherFields(auth: AuthContext, copy: AuthContext): boolean {
 }
 
 /** hadron-internal#122: a pure App key whose binding was refused: it is bound to no session, and reaches nothing. */
-function refusedKeyBinding(auth: AuthContext): boolean {
+export function refusedKeyBinding(auth: AuthContext): boolean {
   return Boolean(auth.appId) && !auth.userId && auth.sessionBindingRefused === true;
 }
 
