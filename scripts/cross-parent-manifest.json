@@ -1943,7 +1943,7 @@
     "GrantUsesPage.items": {
       "target": "GrantUse",
       "class": "child-gated",
-      "test": "src/modules/platform/api/graphql/schema/resolvers.grantUseNote6518.test.ts::R3: an issuer who does not manage the App is handed the grant by revokeGrant, but not its notes"
+      "test": "src/modules/platform/api/graphql/schema/resolvers.grantUseNote6518.test.ts::an issuer who does not manage the App is handed the grant by revokeGrant, but not its notes"
     },
     "GrantsPage.items": {
       "class": "parent-implies-child",
