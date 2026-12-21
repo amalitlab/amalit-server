@@ -1,4 +1,4 @@
-import { readRenamedEnv } from '../../../../shared/lib/renamedEnv.js';
+import { decryptToken } from '../../../../shared/lib/tokenCrypto.js';
 import { checkoutPathExists, confinedCheckoutPath, ensureCheckoutDirectory } from '../localFs/confinedCheckoutPath.js';
 import { refuseStagedCheckoutLinks } from './stagedCheckoutLinks.js';
 /**
@@ -18,7 +18,6 @@ import { refuseStagedCheckoutLinks } from './stagedCheckoutLinks.js';
  * be failed retroactively because a repository was unreachable.
  */
 
-import { createDecipheriv } from 'crypto';
 import { mkdtempSync, renameSync, rmSync } from 'fs';
 import { basename, dirname, join } from 'path';
 import { GRAPHS_PATH } from '../../../../shared/config.js';
@@ -517,19 +516,6 @@ async function restoreRemote(localPath: string, originalUrl: string): Promise<vo
   } catch (err) {
     console.error('[git-mirror] Failed to restore the origin URL; the checkout may still hold an installation token until the next successful restore. A config.lock can block future restores; safe recovery requires proven ownership.', mirrorFailureMetadata(err, 'restore', 'REMOTE_RESTORE'));
   }
-}
-
-function decryptToken(ciphertext: string): string {
-  const key = readRenamedEnv('ENCRYPTION_KEY');
-  if (!key) throw new Error('AMALIT_ENCRYPTION_KEY env var is required');
-  const keyBuf = Buffer.from(key, 'hex');
-  const buf = Buffer.from(ciphertext, 'base64');
-  const iv = buf.subarray(0, 12);
-  const tag = buf.subarray(12, 28);
-  const data = buf.subarray(28);
-  const decipher = createDecipheriv('aes-256-gcm', keyBuf, iv);
-  decipher.setAuthTag(tag);
-  return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
 }
 
 /** #3042: first-placeholder replacement, nonempty client segment; final branch validation remains authoritative. */
