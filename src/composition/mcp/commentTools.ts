@@ -27,7 +27,7 @@ import { z } from 'zod';
 import { GraphQLError } from 'graphql';
 import { publicErrorExtensions } from '../../shared/lib/errorDiagnostics.js';
 import type { AmalitMcpServer as McpServer } from '../../shared/mcp/amalitMcpServer.js';
-import { mcpDelegatedPrincipal } from '../../modules/auth/mcp/requestSession.js';
+import { mcpContextSessionFields, mcpDelegatedPrincipal } from '../../modules/auth/mcp/requestSession.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { commentFieldResolvers, type CommentView } from '../../modules/core/api/graphql/schema/resolvers.comments.js';
 import { userUrn } from '../../modules/auth/lib/userHandle.js';
@@ -179,7 +179,7 @@ export function registerCommentTools(server: McpServer, deps: { db: PrismaClient
     // re-checks it is still unrevoked at the write (as #1864's signing tools do).
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
     appId: auth.appId ?? undefined,
-    sessionId: auth.sessionId ?? undefined,
+    ...mcpContextSessionFields(auth),
     roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined,
     impersonation: auth.impersonation,

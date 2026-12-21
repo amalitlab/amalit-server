@@ -9,7 +9,7 @@ import {
   assertInstructionPlacement, assertTaskRoleRunnable, instructionPlacementRefusalText, isTaskRoleNotRunnableRefusal, TASK_ROLE_NOT_RUNNABLE_MESSAGE,
 } from '../../modules/core/lib/instructionRoles.js';
 import { assertSpecPlacement } from '../../modules/core/lib/specPlacement.js';
-import { mcpDelegatedPrincipal, mcpRequestSessionContext } from '../../modules/auth/mcp/requestSession.js';
+import { mcpAppKeyBindingRefused, mcpContextSessionFields, mcpDelegatedPrincipal, mcpRequestSessionContext } from '../../modules/auth/mcp/requestSession.js';
 import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from '../../modules/core/mcp/branchRead.js';
 import { unrelatedPublicWhere, withoutUnrelatedPublic } from '../../modules/core/lib/auth/unrelatedPublicMemory.js';
 import { branchAdmitsLoc } from '../../modules/core/lib/auth/locPrefix.js';
@@ -1155,7 +1155,7 @@ export function createMcpServerInstance(
           args[shapeIndexNeutral] = shape;
         }
         args[index] = async (input: unknown, extra: unknown) => {
-          if (namedSessionRefused) return namedSessionRefusal(name);
+          if (namedSessionRefused || mcpAppKeyBindingRefused(auth)) return namedSessionRefusal(name);
           if (addsSession && input && typeof input === 'object') {
             const { session: _named, ...rest } = input as Record<string, unknown>;
             input = rest;
@@ -1207,7 +1207,9 @@ export function createMcpServerInstance(
       args[cbIndex] = (input: unknown, extra: unknown) =>
         runInChildActorScope(async () => {
           // #5857: a named session that did not validate is refused before the gate reads or writes anything.
-          if (namedSessionRefused) return namedSessionRefusal(name);
+          // hadron-internal#122 (cor:aut:020:02): so is a pure App key's on a sessionful connection, named on `initialize`
+          // or on this request (read per call: `auth` is the connection's, refreshed per request), never served unbound.
+          if (namedSessionRefused || mcpAppKeyBindingRefused(auth)) return namedSessionRefusal(name);
           // #2176: this tool call's own validated user (auth is the connection's, refreshed per request),
           // published in the call's own scope like its Worker, so a batch sibling cannot overwrite it.
           publishUser(auth.userId ?? null);
@@ -2216,7 +2218,7 @@ export function createMcpServerInstance(
         userId: auth.userId ?? undefined,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
+        ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       };
@@ -2673,7 +2675,7 @@ export function createMcpServerInstance(
     userId: auth.userId ?? undefined,
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
     appId: auth.appId ?? undefined,
-    sessionId: auth.sessionId ?? undefined,
+    ...mcpContextSessionFields(auth),
     roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined,
     ...mcpDelegatedPrincipal(auth),
@@ -3202,7 +3204,7 @@ export function createMcpServerInstance(
         appId: auth.appId ?? undefined,
         // #5412: the key, so findNodes judges the App's read grants (whole and branch) from the same key the pre-gates did.
         appKeyId: auth.appKeyId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
+        ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         ...mcpDelegatedPrincipal(auth),
@@ -6411,7 +6413,7 @@ export function createMcpServerInstance(
     // re-checks it (consistency with the other delegating contexts).
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
     appId: auth.appId ?? undefined,
-    sessionId: auth.sessionId ?? undefined,
+    ...mcpContextSessionFields(auth),
     roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined,
     ...mcpDelegatedPrincipal(auth),
@@ -6603,7 +6605,7 @@ export function createMcpServerInstance(
         userId: auth.userId ?? undefined,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
+        ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         ...mcpDelegatedPrincipal(auth),
@@ -6643,7 +6645,7 @@ export function createMcpServerInstance(
     userId: auth.userId ?? undefined,
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
     appId: auth.appId ?? undefined,
-    sessionId: auth.sessionId ?? undefined,
+    ...mcpContextSessionFields(auth),
     roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined,
     ...mcpDelegatedPrincipal(auth),
@@ -6675,7 +6677,7 @@ export function createMcpServerInstance(
         userId: auth.userId ?? undefined,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
+        ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         ...mcpDelegatedPrincipal(auth),
@@ -6775,7 +6777,7 @@ export function createMcpServerInstance(
         userId: auth.userId ?? undefined,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
+        ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         ...mcpDelegatedPrincipal(auth),
@@ -7823,7 +7825,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         userId: auth.userId ?? undefined,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
+        ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       };
@@ -7899,7 +7901,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         userId: auth.userId ?? undefined,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
+        ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         impersonation: auth.impersonation ?? undefined,
@@ -7928,7 +7930,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         userId: auth.userId ?? undefined,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
+        ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         impersonation: auth.impersonation ?? undefined,
@@ -8040,7 +8042,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           userId: auth.userId ?? undefined,
           apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
           appId: auth.appId ?? undefined,
-          sessionId: auth.sessionId ?? undefined,
+          ...mcpContextSessionFields(auth),
           roles: auth.roles as Context['roles'],
           organizationId: auth.organizationId ?? undefined,
         };
@@ -8441,7 +8443,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           userId: auth.userId ?? undefined,
           apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
           appId: auth.appId ?? undefined,
-          sessionId: auth.sessionId ?? undefined,
+          ...mcpContextSessionFields(auth),
           roles: auth.roles as Context['roles'],
           organizationId: auth.organizationId ?? undefined,
         };
@@ -8487,7 +8489,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
     userId: auth.userId ?? undefined,
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
     appId: auth.appId ?? undefined,
-    sessionId: auth.sessionId ?? undefined,
+    ...mcpContextSessionFields(auth),
     roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined,
   });
@@ -9018,7 +9020,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
             userId: auth.userId ?? undefined,
             apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
             appId: auth.appId ?? undefined,
-            sessionId: auth.sessionId ?? undefined,
+            ...mcpContextSessionFields(auth),
             roles: auth.roles as Context['roles'],
             organizationId: auth.organizationId ?? undefined,
           },
@@ -9299,7 +9301,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
         userId: auth.userId ?? undefined,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
+        ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       };
@@ -9723,7 +9725,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
       const ctx: Context = {
         db, userId: auth.userId ?? undefined, appId: auth.appId ?? undefined,
         clientId: auth.clientId ?? undefined, apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
-        sessionId: auth.sessionId ?? undefined, organizationId: auth.organizationId ?? undefined,
+        ...mcpContextSessionFields(auth), organizationId: auth.organizationId ?? undefined,
         roles: auth.roles as Context['roles'],
       };
       try {
@@ -9896,7 +9898,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
         userId: auth.userId ?? undefined,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
+        ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       };
@@ -9957,7 +9959,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
             impersonation: auth.impersonation ?? undefined,
             apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
             appId: auth.appId ?? undefined,
-            sessionId: auth.sessionId ?? undefined,
+            ...mcpContextSessionFields(auth),
             roles: auth.roles as Context['roles'],
             organizationId: auth.organizationId ?? undefined,
           },
@@ -10062,7 +10064,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
             userId: auth.userId ?? undefined,
             apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
             appId: auth.appId ?? undefined,
-            sessionId: auth.sessionId ?? undefined,
+            ...mcpContextSessionFields(auth),
             roles: auth.roles as Context['roles'],
             organizationId: auth.organizationId ?? undefined,
           },

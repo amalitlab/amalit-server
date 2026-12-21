@@ -31,3 +31,33 @@ export function mcpRequestSessionContext(auth: AuthContext): Pick<AuthContext, '
       : auth.requestSession ? auth.requestSession.refused : auth.sessionBindingRefused === true,
   };
 }
+
+/**
+ * hadron-internal#122: the session binding an MCP memory gate judges a call by. It reads {@link mcpRequestSessionContext}
+ * (so a session named on a later request counts exactly as one named on `initialize`), and for a principal with no user
+ * it keeps the connection's own binding as a floor: a request that names no session leaves the call bound to the session,
+ * or refused on the binding, that `initialize` gave it. A request that names a session decides for itself, bound or
+ * refused. A floor can only narrow: no reading here unbinds a call that `initialize` bound.
+ */
+export function mcpGateSessionBinding(auth: AuthContext): Pick<AuthContext, 'sessionId' | 'sessionBindingRefused'> {
+  const request = mcpRequestSessionContext(auth);
+  if (auth.userId || request.sessionId || request.sessionBindingRefused === true) return request;
+  return { sessionId: auth.sessionId, sessionBindingRefused: auth.sessionBindingRefused === true };
+}
+
+/** hadron-internal#122: a pure App key (an App, no user, no impersonation) whose binding for this call was refused. */
+export function mcpAppKeyBindingRefused(auth: AuthContext): boolean {
+  return Boolean(auth.appId) && !auth.userId && !auth.impersonation && mcpGateSessionBinding(auth).sessionBindingRefused === true;
+}
+
+/**
+ * hadron-internal#122: the session fields of a GraphQL context an MCP tool builds by hand. A pure App key gets the gate's
+ * binding ({@link mcpGateSessionBinding}): the session it is bound to for this call, or the refusal, so the resolver it
+ * delegates to confines it as the MCP gates do. A caller with a user keeps the connection's stored session as before
+ * (hadron-internal#123 owns that shape).
+ */
+export function mcpContextSessionFields(auth: AuthContext): { sessionId: string | undefined; sessionBindingRefused?: true } {
+  if (auth.userId || !auth.appId) return { sessionId: auth.sessionId ?? undefined };
+  const binding = mcpGateSessionBinding(auth);
+  return { sessionId: binding.sessionId ?? undefined, ...(binding.sessionBindingRefused === true ? { sessionBindingRefused: true as const } : {}) };
+}
