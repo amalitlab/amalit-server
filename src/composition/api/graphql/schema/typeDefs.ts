@@ -3,17 +3,6 @@ import { coreTypeDefs } from '../../../../modules/core/api/graphql/schema/typeDe
 import { baseTypeDefs } from '../../../../shared/api/graphql/schema/typeDefs.js';
 import { METRICS_DEFAULT_WINDOW_DAYS, METRICS_GROUP_CAP, METRICS_IDS_CAP, METRICS_MAX_WINDOW_DAYS } from '../../../../modules/team/lib/agentTasks/teamMetricsCaps.js';
 /**
- * #4464 stage 1 — the deprecation notice for the App's own `role`, applied to
- * exactly three places: the `App.role` field and the `role` arg of
- * `createApp` and `updateApp`. ONE edit point by design: all three
- * annotations move with this constant. The notice period is 30 days from merge
- * (proposed on #4464 on 2026-11-18, confirmed by the LOCAL review per the
- * issue's rule), so the removal date is fixed at 2026-12-21.
- */
-export const APP_ROLE_DEPRECATION_NOTICE =
-  'Deprecated (#4464): App.role is a constant READER and the role input is accepted and ignored; the field and the input will be removed no earlier than 2026-12-21.';
-
-/**
  * The #3340 run-refusal sentence shared by the app-key surfaces (appKeys,
  * revokeAppKey, revokeAppGrant, revokeAppKeyScope). One interpolated constant
  * instead of four pasted copies kept in sync only by the guard (#4479, F5).
@@ -2249,7 +2238,6 @@ const restTypeDefs = `#graphql
     """
     sharedMemory: Memory
     appType: AppType!
-    role: AppMembershipRole! @deprecated(reason: "${APP_ROLE_DEPRECATION_NOTICE}")
     description: String
     agentTools: [String!]
     # 036-ai-service-config: the three AI fields below are registry-backed
@@ -2464,6 +2452,8 @@ const restTypeDefs = `#graphql
     NOT_ALLOWED
     "It sits in an encrypted system memory, so its terms cannot be read."
     REQUEST_UNREADABLE
+    "#6406 (hrn:node:hadronmemory.com:specs:cor:acl:140:02): it asks for an act described in words (act.described). An agent ships no request for one; a person who manages the App, or a worker, asks for it."
+    DESCRIBED_ACT
   }
 
   """
@@ -6083,7 +6073,7 @@ const restTypeDefs = `#graphql
     appRef: String
     "A registered action's dotted name, such as schedule.create."
     action: String!
-    "Exactly the action's declared parameters, each a string or a list of at most 100 distinct strings per parameter (an id, never a URN; hrn:node:hadronmemory.com:specs:cor:acl:140:01). Any other key or shape is refused. Never put a secret here."
+    "Exactly the action's declared parameters, each a string or a list of at most 100 distinct strings per parameter (an id, never a URN; hrn:node:hadronmemory.com:specs:cor:acl:140:01). Any other key or shape is refused. For act.described (#6406, hrn:node:hadronmemory.com:specs:cor:acl:140:02) the one value, act, is the words of the act: one string of 1 to 2,000 Unicode code points, not blank and not only *, with no control character but a line feed and no invisible or direction-changing character; refused, never repaired, and stored, shown and signed exactly as written. Such a grant must state expiresAt or maxUses, or it is refused (GRANT_TERMS_INVALID); Amalit does not enforce it, and it unlocks nothing the server enforces. Never put a secret here."
     values: JSON!
     "Who holds the grant, with the limits on each kind. WORKER: a live worker of the App, never for secret.use. AGENT: an agent installed and licensed in the App. APP: the App itself (holderRef is its id), only for memory.read, memory.write and secret.use, and only on the person arm (appRef; a bound worker session cannot name it); memory.read and memory.write are held by APP and by nothing else. USER: a live person, only for secret.reveal. These limit the holder and the action; they do not let every caller name every kind. For a WORKER or AGENT holder, a bound worker session may name only itself (WORKER) or its own role agent (AGENT); a person who manages the App (appRef) may name any holder that passes these limits. Any other holder is refused (GRANT_HOLDER_NOT_ALLOWED)."
     holderKind: GrantHolderKind!
@@ -10360,7 +10350,7 @@ const restTypeDefs = `#graphql
     """
     withdrawGrant(ref: ID!): Grant!
     """
-    #6405 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, the use-recording door, Proposed; QFR A) — record that you are about to use a grant for an act the server cannot see (an action whose level is HARNESS_INSTRUCTION, such as prod.read). Call it BEFORE you act; the harness honours the grant, this call keeps its count. Only a bound worker session in its own App may call it, and only for a grant that reaches it: the worker holds it, or its role agent does where the action's reach allows. values names EVERY parameter of the grant's action, each as one string, exactly as you are about to act (for prod.read: target and query-shape); the server judges them against the signed terms in the same transaction that spends the use, so a grant for target=logs does not cover target=database. detail is your own words about the act: 1 to 500 characters, never a secret, with no control, invisible or direction-changing character, except tab, line breaks, the zero-width joiner and non-joiner, and the text and emoji variation selectors. In one transaction the grant row is locked, one use is added and one USE event is written; two racing calls on a one-use grant record once, and the other reads GRANT_SPENT.
+    #6405 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, the use-recording door, Proposed; QFR A) — record that you are about to use a grant for an act the server cannot see (an action whose level is HARNESS_INSTRUCTION, such as prod.read). Call it BEFORE you act; the harness honours the grant, this call keeps its count. Only a bound worker session in its own App may call it, and only for a grant that reaches it: the worker holds it, or its role agent does where the action's reach allows. values names EVERY parameter of the grant's action, each as one string, exactly as you are about to act (for prod.read: target and query-shape); the server judges them against the signed terms in the same transaction that spends the use, so a grant for target=logs does not cover target=database. For act.described (#6406) the one value, act, is the signed words exactly as the grant shows them (one other character is GRANT_NOT_COVERING), and detail says what you are about to do and to what: the server compares only the words, and the worker judges whether they cover the act. detail is your own words about the act: 1 to 500 characters, never a secret, with no control, invisible or direction-changing character, except tab, line breaks, the zero-width joiner and non-joiner, and the text and emoji variation selectors. In one transaction the grant row is locked, one use is added and one USE event is written; two racing calls on a one-use grant record once, and the other reads GRANT_SPENT.
 
     A record is your own account made before you act; it is not proof the act happened and not an execution log. Refusals, in this order, each writing nothing: BAD_USER_INPUT (values or detail malformed in shape); GRANT_NOT_FOUND (unknown, another App's, not held by or not reaching you, a person's, or called by anything but a worker session: one answer for all, so the call is no existence oracle); GRANT_NOT_RECORDABLE (a SERVER- or CREDENTIAL-enforced grant: only its own door spends it); GRANT_PENDING; GRANT_SPENT; GRANT_EXPIRED; GRANT_REVOKED; GRANT_WITHDRAWN; GRANT_HOLDER_GONE; GRANT_NOT_STARTED (signed, start time not yet come); then, for a grant that is live, BAD_USER_INPUT (values that do not name exactly the action's parameters, which the holder signed, so naming them discloses nothing) and GRANT_NOT_COVERING (a value outside the signed terms). The session is judged once more just before the use is spent, so one that ended or expired while the call waited answers GRANT_NOT_FOUND there, after the others.
     """
@@ -11940,7 +11930,6 @@ const restTypeDefs = `#graphql
       """
       urn: String
       appType: AppType
-      role: AppMembershipRole @deprecated(reason: "${APP_ROLE_DEPRECATION_NOTICE}")
       description: String
       agentTools: [String!]
       aiProvider: String
@@ -11992,7 +11981,6 @@ const restTypeDefs = `#graphql
       """
       urn: String
       appType: AppType
-      role: AppMembershipRole @deprecated(reason: "${APP_ROLE_DEPRECATION_NOTICE}")
       description: String
       agentTools: [String!]
       aiProvider: String
@@ -12035,7 +12023,6 @@ const restTypeDefs = `#graphql
       name: String
       urn: String
       appType: AppType
-      role: AppMembershipRole @deprecated(reason: "${APP_ROLE_DEPRECATION_NOTICE}")
       description: String
       agentTools: [String!]
       aiProvider: String

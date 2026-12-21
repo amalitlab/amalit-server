@@ -126,7 +126,7 @@ export const ORGANIZATIONS_DOCUMENT = `query Organizations($limit: Int, $offset:
       memories { id urn name class visibility agent { id } organization { id name } }
       agents { ${AGENT_FIELDS} }
       apps {
-        id name urn organizationId role agentTools expiresAt createUserPermission agentId availableMemberRoles
+        id name urn organizationId agentTools expiresAt createUserPermission agentId availableMemberRoles
         agent { id urn name memoryItems { id role memory { id urn } } installationPolicy { maxMembers } }
         agents { id urn name personaRole }
         appAgents { installMethod createdAt agent { id } importer { id } }

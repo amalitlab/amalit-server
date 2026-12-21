@@ -1,5 +1,4 @@
 kind	file	count
-import	src/modules/platform/api/graphql/schema/resolvers.appProperties.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.query.agent.ts	1
 import	src/modules/platform/controller/operations/chatTurn.ts	1
 import	src/modules/platform/controller/operations/testAiServiceConfig.ts	3
