@@ -62,6 +62,25 @@ beforeEach(async () => {
   target = await mkMemory('target', beta);
 });
 
+/** A client on which Rita's membership of the source organization ends after a door's first check and before its transaction. */
+function endsBeforeTransaction(): { client: PrismaClient; ended: () => boolean } {
+  let ended = false;
+  const client = new Proxy(db, {
+    get(real, prop) {
+      const value = Reflect.get(real, prop, real);
+      if (prop !== '$transaction') return typeof value === 'function' ? value.bind(real) : value;
+      return async (...args: unknown[]) => {
+        if (!ended) {
+          ended = true;
+          await db.orgMember.updateMany({ where: { organizationId: acme, userId: user.rita! }, data: { deletedAt: new Date() } });
+        }
+        return (value as (...a: unknown[]) => unknown).apply(real, args);
+      };
+    },
+  }) as PrismaClient;
+  return { client, ended: () => ended };
+}
+
 type Door = (ctx: Context, src: Src) => Promise<unknown>;
 const TO = 'hrn:mem:beta157:copy';
 const DOORS: Record<string, Door> = {
@@ -102,24 +121,10 @@ for (const [name, door] of Object.entries(DOORS)) {
     });
 
     it('is asked again inside the transaction', async () => {
-      // Rita's membership of the source organization ends after the first check and before the transaction's own.
-      let ended = false;
-      const client = new Proxy(db, {
-        get(real, prop) {
-          const value = Reflect.get(real, prop, real);
-          if (prop !== '$transaction') return typeof value === 'function' ? value.bind(real) : value;
-          return async (...args: unknown[]) => {
-            if (!ended) {
-              ended = true;
-              await db.orgMember.updateMany({ where: { organizationId: acme, userId: user.rita! }, data: { deletedAt: new Date() } });
-            }
-            return (value as (...a: unknown[]) => unknown).apply(real, args);
-          };
-        },
-      }) as PrismaClient;
+      const { client, ended } = endsBeforeTransaction();
       const before = await state();
       await expect(door(as(user.rita!, client), shared)).rejects.toMatchObject(REFUSED);
-      expect(ended).toBe(true);
+      expect(ended()).toBe(true);
       expect(await state()).toEqual(before);
     });
   });
@@ -161,6 +166,10 @@ describe('the other doors that carry content between memories', () => {
     await db.node.update({ where: { id: shared.sec }, data: { content: 'edited in Beta' } });
     const before = await state();
     await expect(M.restoreNodeRevision({}, { nodeRevRef: rev.id }, as(user.pat!))).rejects.toMatchObject(REFUSED);
+    expect(await state()).toEqual(before);
+    const { client, ended } = endsBeforeTransaction();
+    await expect(M.restoreNodeRevision({}, { nodeRevRef: rev.id }, as(user.rita!, client))).rejects.toMatchObject(REFUSED);
+    expect(ended()).toBe(true);
     expect(await state()).toEqual(before);
     await expect(M.restoreNodeRevision({}, { nodeRevRef: rev.id }, as(user.raj!))).resolves.toBeTruthy();
   });
