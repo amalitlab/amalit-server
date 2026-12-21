@@ -15,6 +15,8 @@ on:
       - 'src/modules/core/lib/signing/**'
       - 'src/modules/platform/lib/signing/**'
       - 'src/modules/auth/auth/**'
+      - 'src/modules/auth/api/*.ts'
+      - 'src/modules/auth/module.ts'
       - 'src/composition/server.ts'
       - 'prisma/schema.prisma'
   merge_group:
@@ -27,6 +29,8 @@ on:
       - 'src/modules/core/lib/signing/**'
       - 'src/modules/platform/lib/signing/**'
       - 'src/modules/auth/auth/**'
+      - 'src/modules/auth/api/*.ts'
+      - 'src/modules/auth/module.ts'
       - 'src/composition/server.ts'
       - 'prisma/schema.prisma'
 
