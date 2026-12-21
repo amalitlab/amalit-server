@@ -80,6 +80,7 @@ import { resolveWorkerRef } from '../../../../platform/lib/entityRef/workerRef.j
 import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
 import { WorkerNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveChannelRefId } from '../../../../platform/lib/entityRef/channelRef.js';
+import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { mentionTokenOf } from '../../../../platform/lib/mentionToken.js';
 import { normalizeUrnForLookup } from '../../../../../shared/lib/urn.js';
@@ -374,7 +375,7 @@ async function liveGrantFor(tx: Prisma.TransactionClient, appId: string, actor: 
 
 export async function assertNameFree(tx: Prisma.TransactionClient, appId: string, name: string, exceptId?: string): Promise<void> {
   const clash = await tx.ticker.findFirst({
-    where: { appId, deletedAt: null, name: { equals: name, mode: 'insensitive' }, ...(exceptId ? { id: { not: exceptId } } : {}) },
+    where: { appId, deletedAt: null, name: { equals: escapePrismaLikePattern(name), mode: 'insensitive' }, ...(exceptId ? { id: { not: exceptId } } : {}) },
     select: { id: true },
   });
   if (clash) throw taskError('TICKER_NAME_TAKEN', `This App already has a live ticker named "${name}" (names ignore case).`);
