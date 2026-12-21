@@ -106,6 +106,9 @@ WRAPPED.add(UrnParseError).add(UrnNotQualifiedError);
 /**
  * Library functions that neither return a scheme nor throw an error whose text names one. Bare values and slugs are
  * among them: `inEmittedScheme` must never see a bare `<root>:<slug>`, whose root may be any handle.
+ * `normalizeUrnForLookup` and `legacyMemoryUrnToCanonical` invent no scheme but hand back their input's
+ * (`normalizeUrnForLookup('ama:node:o:m:a')` is `ama:node:o:m:a`): give them stored bare values, never a client's URN
+ * whose result is returned.
  */
 export const WRITES_NO_SCHEME: ReadonlySet<string> = new Set([
   'hasSchemePrefix', 'normalizeUrnForLookup', 'legacyMemoryUrnToCanonical', 'agentSlugFromUrn', 'deriveSlugFromName',

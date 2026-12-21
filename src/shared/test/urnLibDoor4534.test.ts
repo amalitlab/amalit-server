@@ -24,7 +24,7 @@ describe('#4534: the URN library has one door', () => {
   it('no file in src/ but urn.ts and urnScheme.ts imports the library', () => {
     const files = readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts') && !f.startsWith('generated/'));
     expect(files.length).toBeGreaterThan(500);
-    const direct = files.filter((f) => !DOORS.includes(f) && /from '@(?:amalit|hadron-memory)\/urn-lib-js'/.test(readFileSync(join(SRC, f), 'utf8')));
+    const direct = files.filter((f) => !DOORS.includes(f) && /(?:from\s*|import\s*\(\s*|require\s*\(\s*)['"`]@(?:amalit|hadron-memory)\/urn-lib-js['"`]/.test(readFileSync(join(SRC, f), 'utf8')));
     expect(direct).toEqual([]);
   }, 60_000);
 
