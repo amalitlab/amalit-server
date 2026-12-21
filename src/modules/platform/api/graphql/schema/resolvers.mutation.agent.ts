@@ -796,6 +796,10 @@ export const agentMutations = {
         // 007-entity-id-or-urn: orgId may be ID, bare URN, or prefixed URN.
         const { id } = await resolveOrgRef(ctx.db, orgId);
         await requireOrgRole(ctx, id, 'ADMIN');
+        // hadron-internal#144 (QUR A; cor:dmo:050:13): creating an organization's Agent at PUBLIC is the change to PUBLIC
+        // through the other door that writes visibility, so it takes the same definition gate as updateAgent's: the
+        // platform role alone does not make it. Judged here, before the system memory is resolved or anything is written.
+        if (visibility === 'PUBLIC') await requireAgentDefinitionAccess(ctx, { organizationId: id, ownerUserId: null });
         const org = await ctx.db.organization.findUniqueOrThrow({ where: { id }, select: { urn: true } });
         resolvedOrgId = id;
         namespace = org.urn;
