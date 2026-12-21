@@ -874,6 +874,8 @@ async function writeNodeCoreRaw(
         description: string | null;
         isRunnable: boolean | null;
         type: string | undefined;
+        /** #721 slice 2: the priority the write-time shim took from a bare `next.<index>` name. */
+        priority: number | undefined;
       }> | null = null;
       if (input.edges !== undefined) {
         resolvedEdges = [];
@@ -1287,6 +1289,7 @@ async function writeNodeCoreRaw(
               locAuthored: isAuthoredLoc(edge.loc),
               name: edge.name,
               ...(edge.type !== undefined ? { type: edge.type } : {}),
+              ...(edge.priority !== undefined ? { priority: edge.priority } : {}), // #721 slice 2: from the write-time shim
               description: edge.description,
               isRunnable: edge.isRunnable,
               createdBy,
