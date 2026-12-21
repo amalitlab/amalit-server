@@ -1,3 +1,4 @@
+import { readRenamedEnv } from '../../../../shared/lib/renamedEnv.js';
 import { checkoutPathExists, confinedCheckoutPath, ensureCheckoutDirectory } from '../localFs/confinedCheckoutPath.js';
 import { refuseStagedCheckoutLinks } from './stagedCheckoutLinks.js';
 /**
@@ -519,8 +520,8 @@ async function restoreRemote(localPath: string, originalUrl: string): Promise<vo
 }
 
 function decryptToken(ciphertext: string): string {
-  const key = process.env.HADRON_ENCRYPTION_KEY;
-  if (!key) throw new Error('HADRON_ENCRYPTION_KEY env var is required');
+  const key = readRenamedEnv('ENCRYPTION_KEY');
+  if (!key) throw new Error('AMALIT_ENCRYPTION_KEY env var is required');
   const keyBuf = Buffer.from(key, 'hex');
   const buf = Buffer.from(ciphertext, 'base64');
   const iv = buf.subarray(0, 12);

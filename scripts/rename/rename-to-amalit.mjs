@@ -108,8 +108,15 @@ function rewrite(text, rules) {
   return out + free(text.slice(at));
 }
 
+/**
+ * Tracked paths whose name is kept. `noHadronCliHint7381.test.ts` forbids quoting the OLD `hadron` binary, so renaming it
+ * to `noAmalitCliHint7381` would make the name say the opposite (#7571).
+ */
+const KEEP_PATH_NAME = new Set(['src/shared/test/noHadronCliHint7381.test.ts']);
+
 /** A tracked path's new name, or the same path. Directories keep their names unless a part is a renamed code name. */
 function renamePath(path) {
+  if (KEEP_PATH_NAME.has(path)) return path;
   return path
     .split('/')
     .map((part) => rewrite(part, [[/\bhadron(?=[A-Z])/g, 'amalit'], [/(?<=[a-z0-9])Hadron/g, 'Amalit']]))

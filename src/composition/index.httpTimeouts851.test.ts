@@ -33,7 +33,7 @@ beforeEach(() => {
   state.server = undefined;
   state.listenCallback = true;
   portDir = mkdtempSync(join(tmpdir(), 'hadron-851-idx-'));
-  process.env.HADRON_PORT_FILE = join(portDir, 'port');
+  process.env.AMALIT_PORT_FILE = join(portDir, 'port');
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
   delete process.env.HTTP_KEEP_ALIVE_TIMEOUT_MS;
   delete process.env.HTTP_HEADERS_TIMEOUT_MS;
@@ -42,7 +42,7 @@ beforeEach(() => {
 afterEach(() => {
   delete process.env.HTTP_KEEP_ALIVE_TIMEOUT_MS;
   delete process.env.HTTP_HEADERS_TIMEOUT_MS;
-  delete process.env.HADRON_PORT_FILE;
+  delete process.env.AMALIT_PORT_FILE;
   rmSync(portDir, { recursive: true, force: true });
   vi.restoreAllMocks();
 });
@@ -63,27 +63,27 @@ describe('#851 index wiring', () => {
   });
 
   it('writes the bound port for the HEALTHCHECK, and clears a stale one first', async () => {
-    writeFileSync(process.env.HADRON_PORT_FILE!, '9999\n');
+    writeFileSync(process.env.AMALIT_PORT_FILE!, '9999\n');
     await import('./index.js');
     await new Promise((r) => setTimeout(r, 10));
-    expect(readFileSync(process.env.HADRON_PORT_FILE!, 'utf8').trim()).toBe('4321');
+    expect(readFileSync(process.env.AMALIT_PORT_FILE!, 'utf8').trim()).toBe('4321');
   });
 
   it('removes a stale port file at start, before the server is listening (a previous run\'s port is never read)', async () => {
     state.listenCallback = false; // the socket never reports listening: only the start-up clear can have run
-    writeFileSync(process.env.HADRON_PORT_FILE!, '9999\n');
+    writeFileSync(process.env.AMALIT_PORT_FILE!, '9999\n');
     await import('./index.js');
     await new Promise((r) => setTimeout(r, 10));
-    expect(() => readFileSync(process.env.HADRON_PORT_FILE!, 'utf8')).toThrow();
+    expect(() => readFileSync(process.env.AMALIT_PORT_FILE!, 'utf8')).toThrow();
   });
 
   it('warns, naming the path, when the port file cannot be written (the probe would silently fall back)', async () => {
-    process.env.HADRON_PORT_FILE = join(portDir, 'no-such-dir', 'port');
+    process.env.AMALIT_PORT_FILE = join(portDir, 'no-such-dir', 'port');
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     await import('./index.js');
     await new Promise((r) => setTimeout(r, 10));
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(String(warn.mock.calls[0][0])).toContain(process.env.HADRON_PORT_FILE);
+    expect(String(warn.mock.calls[0][0])).toContain(process.env.AMALIT_PORT_FILE);
     expect(String(warn.mock.calls[0][0])).toMatch(/fall back to PORT, then 4000/);
   });
 

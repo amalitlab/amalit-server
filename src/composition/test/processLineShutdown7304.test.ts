@@ -30,8 +30,8 @@ describe('#7304 the server starts the process line and flushes it at shutdown', 
         cwd: process.cwd(),
         env: {
           ...process.env, ...LOOPS_OFF,
-          NODE_ENV: 'development', LOG_LEVEL: 'info', HADRON_LOG_DETAIL: 'off', PORT: '0',
-          HADRON_PORT_FILE: join(dir, 'port'), STOPPING_DRAIN_WINDOW_MS: '0',
+          NODE_ENV: 'development', LOG_LEVEL: 'info', AMALIT_LOG_DETAIL: 'off', PORT: '0',
+          AMALIT_PORT_FILE: join(dir, 'port'), STOPPING_DRAIN_WINDOW_MS: '0',
           // Vitest sets BASE_URL to '/', which the server refuses.
           BASE_URL: 'http://127.0.0.1:4000', FRONTEND_URL: 'http://127.0.0.1:5173', RESEND_API_KEY: '',
         },

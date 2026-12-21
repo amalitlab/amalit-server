@@ -1,3 +1,4 @@
+import { readRenamedEnv } from '../../shared/lib/renamedEnv.js';
 import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.js';
 
 /**
@@ -613,7 +614,7 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // page size used after the clamp. Pages that end for a stated reason (no_vector_index, stopped_early,
 // embedding_unavailable, empty_vector_query, a scope with no readable memory) are unchanged. No SDL change, no migration.
 // 0.103.0 — ADDITIVE (GraphQL and MCP) (#5961, cor:api:020:01; Holger's QCE answer B): `ServerInfo.commit` and a `commit:` line
-// on `hadron_server_info`, the 40-hex SHA the image was built from (the `HADRON_COMMIT_SHA` build argument), for a signed-in
+// on `hadron_server_info`, the 40-hex SHA the image was built from (the `AMALIT_COMMIT_SHA` build argument), for a signed-in
 // caller (a person or a key) only; anonymous, unset or malformed answers null (MCP: `none`). Identifies a build, never a feature:
 // test capability tokens, not the commit. No migration.
 // 0.104.0 — BEHAVIOUR (#3464 Q2, Holger's ruling B): `Agent.appCount` counts
@@ -759,7 +760,7 @@ const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/;
  * #5961 (cor:api:020:01) — the commit the running image was built from, or null when the build recorded none (a local
  * checkout, a test run) or recorded anything but 40 lowercase hex: a short SHA, padding, upper case or any other text
  * is never echoed, so a misconfigured build argument cannot put arbitrary text on the surface. The value comes from the
- * `HADRON_COMMIT_SHA` build argument, which the Dockerfile keeps in the image environment; nothing else is a source.
+ * `AMALIT_COMMIT_SHA` build argument, which the Dockerfile keeps in the image environment; nothing else is a source.
  * It is trusted deployment metadata: this function checks only its shape, never where it came from, so whoever sets
  * the build argument (or the process environment) decides which SHA is reported.
  *
@@ -768,7 +769,7 @@ const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/;
  * (it is fixed for the process's life in an image), which keeps the check in one place.
  */
 export function buildCommit(): string | null {
-  const raw = process.env.HADRON_COMMIT_SHA;
+  const raw = readRenamedEnv('COMMIT_SHA');
   return raw !== undefined && COMMIT_SHA_PATTERN.test(raw) ? raw : null;
 }
 

@@ -19,7 +19,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 
 const BASE = 'https://hadron.example.test';
 let ownerId: string; let workerId: string; let personClientId: string; let workerClientId: string; let secretId: string; let appId: string;
-const ENV_KEYS = ['BASE_URL', 'HADRON_ENCRYPTION_KEY', 'SECRET_ROOT_KEY'] as const;
+const ENV_KEYS = ['BASE_URL', 'AMALIT_ENCRYPTION_KEY', 'SECRET_ROOT_KEY'] as const;
 let savedEnv: Record<string, string | undefined> = {};
 let agentId: string;
 const ctxOf = (userId: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: [], ...extra } as unknown as Context);
@@ -32,7 +32,7 @@ const byId = (rows: Row[], id: string) => rows.find((r) => r.clientId === id);
 beforeEach(async () => {
   savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
   process.env.BASE_URL = BASE;
-  process.env.HADRON_ENCRYPTION_KEY = '11'.repeat(32);
+  process.env.AMALIT_ENCRYPTION_KEY = '11'.repeat(32);
   process.env.SECRET_ROOT_KEY = '22'.repeat(32);
   await cleanDb(db); await upsertPlatformActions(db);
   ownerId = (await db.user.create({ data: { email: `${generateId()}@4545.test` } })).id;
