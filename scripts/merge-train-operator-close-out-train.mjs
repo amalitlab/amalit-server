@@ -31,9 +31,9 @@ import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { DEFAULT_REPO, dedupeTasksById, jsonIn, mergeTaskTitle, pullRequestUrls, repositoryFullNames } from './merge-train-repo.mjs';
+import { DEFAULT_REPO, dedupeTasksById, jsonIn, mergeTaskTitle, pullRequestUrls, repositoryFullNames, SAFE_NAME, trainHome } from './merge-train-repo.mjs';
 
-export { DEFAULT_REPO };
+export { DEFAULT_REPO, trainHome };
 export const RUNTASK = 'hrn:node:hadronmemory.com:merge-train-operator-system:tasks:run-a-merge-train';
 export const USAGE = 'usage: merge-train-operator-close-out-train.mjs --operator <worker> --train <id> --suite <file> --prs <n,n,...> [--dropped n:reason,...] [--worktree <path>] [--accept <item,...>] [--apply]';
 
@@ -41,15 +41,10 @@ export const USAGE = 'usage: merge-train-operator-close-out-train.mjs --operator
 export const execRunner = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'pipe'] });
 export const realFs = { exists: existsSync, read: (p) => readFileSync(p, 'utf8'), write: (p, s) => writeFileSync(p, s), realpath: (p) => realpathSync(p) };
 export const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-/** Where the state files live: $TRAIN_HOME, default /var/tmp/mt. */
-export const trainHome = (env) => env.TRAIN_HOME ?? '/var/tmp/mt';
 
 /** The JSON in a command's output (see merge-train-repo.mjs, shared with the reject script). */
 export const json = jsonIn;
 const rowsOf = (x) => (Array.isArray(x) ? x : x?.tasks ?? x?.items ?? []);
-
-/** A name usable as a file-name component and an argument: no path separator, no leading dash. */
-const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 /**
  * The parsed flags, or null when a required one is missing or malformed (#6498): a flag given in place of a value, a

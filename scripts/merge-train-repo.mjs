@@ -121,3 +121,9 @@ export function jsonIn(s) {
   if (v === null) throw new Error('the answer is null (an unbound session answers null: run from your bound worktree)');
   return v;
 }
+
+/** Where the operator scripts' state files live: $TRAIN_HOME, default /var/tmp/mt. */
+export const trainHome = (env) => env.TRAIN_HOME ?? '/var/tmp/mt';
+
+/** A name usable as a file-name component and an argument: no path separator, no leading dash. */
+export const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
