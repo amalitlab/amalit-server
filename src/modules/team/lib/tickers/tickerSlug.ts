@@ -23,6 +23,19 @@ export function tickerSlugBase(name: string): string {
   }
 }
 
+/**
+ * #7753: the slug atom a ticker name MINTS, which always satisfies `chk_tickers_shape` (`^[a-z0-9][a-z0-9-]{0,99}$`).
+ * {@link tickerSlugBase} keeps `_` and `.` (legal in a URN atom, not in a ticker slug) and drops an accented letter whole;
+ * here a letter loses its accent first (`Éclair` is `eclair`), and each run of any other character outside `[a-z0-9-]` is
+ * one hyphen (`Weekly_run` is `weekly-run`). A name with nothing left takes {@link TICKER_SLUG_FALLBACK}, as before.
+ * `tickerSlugBase` itself is unchanged: the tick codes backfilled from it (#2733) are stored values.
+ */
+export function tickerSlugAtom(name: string): string {
+  const base = tickerSlugBase(name.normalize('NFD').replace(/\p{M}+/gu, '').replace(/[_.]+/g, '-'));
+  const atom = base.replace(/[^a-z0-9-]+/g, '-').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '');
+  return atom === '' ? TICKER_SLUG_FALLBACK : atom;
+}
+
 type TickerSlugDb = {
   ticker: {
     findMany: (args: {
@@ -34,7 +47,7 @@ type TickerSlugDb = {
 
 /** The first slug free for `name` in `appId`, counting deleted tickers. Advisory. */
 export async function nextFreeTickerSlug(db: TickerSlugDb, appId: string, name: string): Promise<string> {
-  const base = tickerSlugBase(name);
+  const base = tickerSlugAtom(name);
   const rows = await db.ticker.findMany({
     where: { appId, OR: [{ slug: base }, { slug: { startsWith: `${base}-` } }] },
     select: { slug: true },
