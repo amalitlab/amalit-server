@@ -37,6 +37,8 @@ const EXEMPT_AUDIT_COLUMNS = new Set([
   // automation run-as/signer rule above.
   // #3668 — a grant's events are append-only history: who created, activated, revoked or used one is sealed.
   'grant_events.actor_user_id',
+  // #6518 — who blanked a use's note is the same sealed event history: the append-only trigger admits that one UPDATE and no other.
+  'grant_events.detail_blanked_by_user_id',
   'signing_requests.requester_user_id',
   'signing_requests.named_signer_id',
   'node_signatures.signer_id',
@@ -89,7 +91,7 @@ describe('mergeUsers audit actor registry', () => {
           OR (table_name = 'automation_adoption_events' AND column_name = 'actor_user_id')
           OR (table_name = 'app_automation_team_snapshot_grants' AND column_name = 'granted_by')
           OR (table_name = 'app_automation_team_snapshot_grant_events' AND column_name = 'actor_user_id')
-          OR (table_name = 'grant_events' AND column_name = 'actor_user_id')
+          OR (table_name = 'grant_events' AND column_name IN ('actor_user_id', 'detail_blanked_by_user_id'))
           OR (table_name = 'signing_requests' AND column_name IN ('requester_user_id', 'named_signer_id'))
           OR (table_name = 'node_signatures' AND column_name = 'signer_id')
           OR (table_name = 'grant_signing_requests' AND column_name = 'requester_user_id')

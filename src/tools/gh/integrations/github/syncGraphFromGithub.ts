@@ -1,4 +1,4 @@
-import { readRenamedEnv } from '../../../../shared/lib/renamedEnv.js';
+import { decryptToken } from '../../../../shared/lib/tokenCrypto.js';
 import { confinedCheckoutPath, checkoutPathExists, ensureCheckoutDirectory } from '../localFs/confinedCheckoutPath.js';
 import type { SyncNotAttemptedReason } from './syncNotAttempted.js';
 import { acquireSyncRunLock } from './syncRunLock.js';
@@ -15,7 +15,6 @@ import { BOOT_PROMPT_NODE_TYPE, NOT_COMPILED_BOOT_PROMPT_WHERE, RETIRED_COMPILED
 import { currentActor } from '../../../../shared/lib/requestActor.js';
 import { assertIncludesWritable, prospectiveNodeId, includeRefusalCode, storedIncludeTags, syncDerivedIncludesEdges } from '../../../../modules/core/lib/includes/writeIncludes.js';
 import { runAsSystem } from '../../../../shared/lib/requestActor.js';
-import { createDecipheriv } from 'crypto';
 import { COMMENT_NODE_TYPE } from '../../../../modules/core/lib/comments/index.js';
 import { isQuestionFamilyRole } from '../../../../modules/platform/lib/questions/index.js';
 import { hardDeleteThreadsOfTargets } from '../../../../modules/core/lib/comments/lifecycle.js';
@@ -41,7 +40,7 @@ import { GRAPHS_PATH } from '../../../../shared/config.js';
 import { pathUnderGraphsRoot } from '../localFs/pathUnderGraphsRoot.js';
 import { InvalidNodeNameError, loadGraphFromFs, type UnreadableFile } from '../localFs/loadGraphFromFs.js';
 import { deriveEdgeLoc, isAuthoredLoc, rekeyDerivedEdgeLoc } from '../../../../modules/core/lib/edgeLoc.js';
-import { DEFAULT_EDGE_TYPE } from '../../../../modules/core/lib/edgeType.js';
+import { DEFAULT_EDGE_TYPE, EDGE_TYPE_MAX_LENGTH } from '../../../../modules/core/lib/edgeType.js';
 import { derivedEdgeLocForUpsert } from '../../../../modules/core/lib/edgeLocLookup.js';
 import { validateEdgeCondition } from '../../../../modules/core/lib/edge-conditions/validator.js';
 import { entryConditionOf, validateEntryCondition } from '../../../../modules/core/lib/edge-conditions/entryCondition.js';
@@ -71,19 +70,6 @@ import {
   ensureCurrentNodeRevisionInTransaction,
   revisionStateHashRefreshMarker,
 } from '../../../../modules/core/lib/nodeRevisionSnapshot.js';
-
-function decryptToken(ciphertext: string): string {
-  const key = readRenamedEnv('ENCRYPTION_KEY');
-  if (!key) throw new Error('AMALIT_ENCRYPTION_KEY env var is required');
-  const keyBuf = Buffer.from(key, 'hex');
-  const buf = Buffer.from(ciphertext, 'base64');
-  const iv = buf.subarray(0, 12);
-  const tag = buf.subarray(12, 28);
-  const data = buf.subarray(28);
-  const decipher = createDecipheriv('aes-256-gcm', keyBuf, iv);
-  decipher.setAuthTag(tag);
-  return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
-}
 
 // spec 047: `organization` is nullable (a user-owned memory has no org). Git
 // sync is org-scoped, so the sync fn returns early when it's null.
@@ -663,6 +649,12 @@ const syncGraphFromGithubAsSystem = async (
         const validation = validateEntryCondition(condition);
         if (!validation.ok) {
           throw new GitSyncRefusalError(`Git sync node loc "${n.loc}" has an invalid entry condition (${validation.error.code}): ${validation.error.message}`);
+        }
+      }
+      // #6933: a file's `type:` over the cap refuses the whole sync the same way, for an edge to be parked as well.
+      for (const e of edges) {
+        if (e.type !== undefined && e.type.length > EDGE_TYPE_MAX_LENGTH) {
+          throw new GitSyncRefusalError(`Git sync edge from "${e.sourceLoc}" has a type of ${e.type.length} characters; at most ${EDGE_TYPE_MAX_LENGTH} are allowed.`);
         }
       }
       // Hold every endpoint memory key in one stable order for the ENTIRE

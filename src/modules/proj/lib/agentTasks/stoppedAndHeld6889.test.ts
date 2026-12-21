@@ -55,6 +55,9 @@ async function heldBy(tx: Prisma.TransactionClient): Promise<Held> {
 
 let original: StoppedAndHeld;
 let calls: Call[];
+/** Puts the setup's filler back; set by `beforeEach`. */
+let restore: () => void = () => {};
+afterEach(() => restore());
 
 /** Fill the slot with the setup's record, each function member recording its call; `replace` swaps members. */
 function wrapSlot(replace: Partial<StoppedAndHeld> = {}): void {
@@ -69,7 +72,8 @@ function wrapSlot(replace: Partial<StoppedAndHeld> = {}): void {
       // The two members an assignment calls inside its transaction: write down what the backend holds on the way in.
       return (async () => {
         const client = args[0] as Prisma.TransactionClient;
-        if ('$transaction' in client === false) call.held = await heldBy(client);
+        // The shared client is not a transaction: its backend is whichever the pool hands out, so nothing is read from it.
+        if (client !== (db as unknown)) call.held = await heldBy(client);
         return (own as (...a: unknown[]) => unknown)(...args);
       })();
     };
@@ -90,9 +94,9 @@ beforeEach(async () => {
   const setupFiller = projNeeds.use('stoppedAndHeld');
   original = await setupFiller();
   restore = () => projNeeds.provide('stoppedAndHeld', 'team', setupFiller);
-  const n = Math.floor(Math.random() * 1_000_000);
-  const org = await db.organization.create({ data: { name: 'Slot', urn: `slot6889-${n}.example` } });
-  mia = await db.user.create({ data: { githubId: 700_000 + n, githubUsername: `s25-mia-${n}`, roles: ['READER'] } });
+  // Fixed ids: `cleanDb` empties the tables above, so nothing else holds them.
+  const org = await db.organization.create({ data: { name: 'Slot', urn: `slot6889.example` } });
+  mia = await db.user.create({ data: { githubId: 706_889, githubUsername: 's25-mia-6889', roles: ['READER'] } });
   agent = await db.agent.create({ data: { organizationId: org.id, name: 'Team Agent', urn: `${org.urn}:agent` }, select: { id: true } });
   app = await db.app.create({ data: { organizationId: org.id, name: 'Team', urn: `${org.urn}:team` }, select: { id: true } });
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
@@ -100,9 +104,6 @@ beforeEach(async () => {
   baloo = await worker('Baloo');
   liam = await worker('Liam');
 });
-
-let restore: () => void = () => {};
-afterEach(() => restore());
 
 function worker(name: string) {
   return db.worker.create({
@@ -156,9 +157,11 @@ describe('#6889 an assignment takes the stop fence through the slot, at its plac
     for (const lock of atFence.advisory) expect(atCover.advisory).toContain(lock);
     const added = atCover.advisory.filter((l) => !atFence.advisory.includes(l));
     expect(added).toContain(graph);
-    // Three shared ones at least: the fence, the task graph and the reporting lines. The worker's own lock is not shared.
-    expect(added.filter((l) => l.endsWith(':ShareLock')).length).toBeGreaterThanOrEqual(3);
-    expect(added.length + atCover.rowLocked.filter((r) => r === 'workers').length).toBeGreaterThanOrEqual(4);
+    // Exactly three shared ones: the fence, the task graph and the reporting lines. One more advisory lock is added
+    // (the worker's own, not shared), and the worker's row is locked.
+    expect(added.filter((l) => l.endsWith(':ShareLock'))).toHaveLength(3);
+    expect(added).toHaveLength(4);
+    expect(atCover.rowLocked.filter((r) => r === 'workers')).toHaveLength(1);
   });
 
   it('the fence member alone adds one shared advisory lock and nothing else', async () => {
@@ -177,7 +180,7 @@ describe('#6889 an assignment takes the stop fence through the slot, at its plac
   it('a stall raise takes the fence before anything else, through the slot', async () => {
     wrapSlot();
     const task = await queued();
-    const candidate: StallCandidate = { rule: 'not-started', taskId: task.id, appId: app.id, episodeStart: NOW, dueAt: NOW, windowMinutes: 1, assignee: null } as StallCandidate;
+    const candidate: StallCandidate = { rule: 'not-started', taskId: task.id, appId: app.id, episodeStart: NOW, dueAt: NOW, windowMinutes: 1, assignee: null };
     expect(await raiseStallAlarm(db, candidate, NOW)).toBeNull();
     const fences = calls.filter((c) => c.member === 'lockStopFence');
     expect(fences.map((c) => c.args.slice(1))).toEqual([[app.id, 'shared']]);

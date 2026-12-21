@@ -6,7 +6,8 @@
  * back afterwards. What the pins hold:
  *
  * - **one lookup per bounded read**, opened on that read's transaction with its deadline, for the App asked about,
- *   with no team memory known the first time;
+ *   with no team memory known the first time, and the memory that first read answered handed to the request's next read
+ *   (hadron-server#7539), a known "none" (null) as well;
  * - **each code is asked once, in order, for the caller's Agent**, and each answer is stored as the warning's register
  *   outcome: mapped with the task, unmapped, unresolved, or withheld;
  * - **a failed answer withholds that code and every code after it**, and is never an error to the call;
@@ -99,19 +100,21 @@ describe("#6891 a task warning's register answer is the answer of the slot", () 
     ]);
   });
 
-  it('a second read in one request hands the team memory the first read found back to the slot (#7563)', async () => {
-    fillSlot((code) => ({ code, state: 'UNMAPPED', taskLoc: null, taskUrn: null }));
-    const shared = ctx() as TaskWarningsContext; // one request: both emits share its `taskWarningState`
-    await asAgent(async () => {
-      await emitTaskWarnings(shared, null, appId, { codes: ['task.create.no-source'] });
-      await emitTaskWarnings(shared, null, appId, { codes: ['task.cancel.open-children'] });
+  for (const known of ['team-memory-id', null] as const) {
+    it(`the request's second read hands the team memory the first read answered (${known === null ? 'none' : 'a memory'}), and asks for it no more (#7563)`, async () => {
+      fillSlot((code) => ({ code, state: 'UNMAPPED', taskLoc: null, taskUrn: null }), known);
+      const request = ctx() as TaskWarningsContext;
+      // Two writes of one request, each with an ungated code the other did not ask: two bounded reads.
+      await asAgent(() => emitTaskWarnings(request, null, appId, { codes: ['task.create.no-source'] }));
+      await asAgent(() => emitTaskWarnings(request, null, appId, { codes: ['task.finish.open-children'] }));
+      expect(opened).toHaveLength(2);
+      expect(opened[0]!.args[4]).toBeUndefined();
+      expect(opened[0]!.teamMemoryAsked).toBe(1);
+      expect(opened[1]!.args[4]).toBe(known);
+      expect(opened[1]!.teamMemoryAsked).toBe(0);
+      expect(opened.map((o) => o.asked)).toEqual([[['task.create.no-source', agentId]], [['task.finish.open-children', agentId]]]);
     });
-    expect(opened).toHaveLength(2);
-    expect(opened[0]!.args[4]).toBeUndefined(); // nothing known on the first read
-    expect(opened[0]!.teamMemoryAsked).toBe(1);
-    expect(opened[1]!.args[4]).toBe('team-memory-id'); // the memory the first read stored, passed on rather than dropped
-    expect(opened[1]!.teamMemoryAsked).toBe(0); // and so not asked for again
-  });
+  }
 
   it('a second read hands back a null team memory as null, not as unknown: an App with no team memory is not looked up again (#7638)', async () => {
     fillSlot((code) => ({ code, state: 'UNMAPPED', taskLoc: null, taskUrn: null }), null);
