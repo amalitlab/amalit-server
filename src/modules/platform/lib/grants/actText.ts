@@ -34,10 +34,10 @@ export function isActText(value: unknown): value is string {
 }
 
 /**
- * One character the signer would see as empty space: white space but a line feed (written `\n`), blank braille, and U+1D159 (a musical
- * notehead that shows nothing). About how the words are SHOWN only; {@link isActText} decides which are admitted.
+ * One character the signer would see as empty space: white space but a line feed (written `\n`), and the characters that draw nothing: blank
+ * braille, U+FFFC (object replacement), U+13441 and U+13442 (hieroglyph blanks), U+16FE4 (Khitan filler) and U+1D159 (null notehead). About how the words are SHOWN only; {@link isActText} decides which are admitted.
  */
-const BLANK = '(?!\\n)[\\s\\u2800\\u{1d159}]';
+const BLANK = '(?!\\n)[\\s\\u2800\\ufffc\\u{13441}\\u{13442}\\u{16fe4}\\u{1d159}]';
 const SEEN = `(?!${BLANK})[^]`;
 /** In this order: a lone ordinary space between two seen characters; an escaped character; a run of one blank. */
 const SHOWN = new RegExp(`(?<=${SEEN}) (?=${SEEN})|[\\\\"\\n]|(${BLANK})\\1*`, 'gu');
@@ -45,7 +45,7 @@ const SHOWN = new RegExp(`(?<=${SEEN}) (?=${SEEN})|[\\\\"\\n]|(${BLANK})\\1*`, '
 /**
  * The words as the signer reads them, as data: between double quotes, a backslash as `\\`, a double quote as `\"`, a line feed as `\n`,
  * and every blank but a lone ordinary space between two seen characters as `\u{2800}`, a run of one blank as `\u{2800 x1900}`: with its
- * count, so that padding can neither look like the end of the words nor push the rest of them off the signer's screen.
+ * count. So padding never looks like empty space or like the end of the words. (Long words can still need scrolling, as visible text.)
  * So the only unescaped double quote is the closing one, no character of the words can end the quoted part or start a new line of the
  * platform's own text, and the exact words can be read back (no two different words are written the same). For {@link isActText} words
  * only. Display only: the stored, signed and compared words are untouched.
