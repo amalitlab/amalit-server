@@ -15,10 +15,10 @@ datasource db {
   extensions = [vector]
 }
 
-// ─── Hadron entity model ──────────────────────────────────────────────
+// ─── Amalit entity model ──────────────────────────────────────────────
 //
 // This schema is the **canonical** source of entity definitions for the
-// Hadron platform. The legacy Entities.md (in the sister `hadron-concept`
+// Amalit platform. The legacy Entities.md (in the sister `hadron-concept`
 // repo, at hadron-specs/General/Entities.md) was folded into this file on
 // 2026-05-11 and deleted; do not recreate it.
 //
@@ -859,7 +859,7 @@ model OrgMember {
 }
 
 /// A knowledge graph: a named container of Nodes and the Edges between them, with its own URN, owner, access
-/// rules and settings. Everything an agent or a person stores in Hadron is stored in a memory.
+/// rules and settings. Everything an agent or a person stores in Amalit is stored in a memory.
 ///
 /// Ownership: exactly one of `organizationId` and `ownerUserId` is set (`chk_memory_owner_xor`), so a memory
 /// belongs to an organization or directly to a user.
@@ -1058,7 +1058,7 @@ model Memory {
   /// Versioned last completed sync outcome; null after a clean sync (or before any sync).
   lastSyncReport       String?           @map("last_sync_report")
   /// #5640 (hrn:node:hadronmemory.com:specs:cor:int:010:01, Decided answer A) — when this memory's root page (the node at the
-  /// slug loc) was deleted in Hadron: the repository must keep no front page until a live node
+  /// slug loc) was deleted in Amalit: the repository must keep no front page until a live node
   /// exists at the slug loc again, with NO time limit, so the state must outlast the soft-deleted
   /// tombstone that #5204's push check reads. Kept by the triggers in
   /// prisma/git-mirror-obligation-invariants.sql (set on the slug-loc node's soft or hard delete,
@@ -2869,7 +2869,7 @@ model MemorySubscription {
   @@map("memory_subscriptions")
 }
 
-/// One running Hadron server instance, hosted or self-hosted. The row gives the server an identity that
+/// One running Amalit server instance, hosted or self-hosted. The row gives the server an identity that
 /// server-owned things can belong to and be addressed by.
 ///
 /// Relationships: owns the server-level AiServiceConfigs (the last step of the configuration lookup), the
@@ -3699,7 +3699,7 @@ model PrincipalGrant {
   @@map("principal_grants")
 }
 
-/// One installation of the Hadron Slack app in a Slack workspace, owned by an Organization. It tells the server
+/// One installation of the Amalit Slack app in a Slack workspace, owned by an Organization. It tells the server
 /// which organization and which App a message or command from that workspace belongs to.
 ///
 /// Relationships: belongs to an Organization and is deleted with it. `defaultApp` is the App that serves
@@ -3717,7 +3717,7 @@ model PrincipalGrant {
 model SlackConnection {
   id               String    @id @default(cuid())
   organizationId   String    @map("organization_id")
-  /// The Hadron App that serves commands from this workspace.
+  /// The Amalit App that serves commands from this workspace.
   defaultAppId     String    @map("default_app_id")
   /// The slackClient dispatch key ('slack' today).
   provider         String    @default("slack")
@@ -3783,7 +3783,7 @@ model SlackEventReceipt {
   @@map("slack_event_receipts")
 }
 
-/// One Telegram bot registered for a Hadron App (#597, Telegram phase 2). The bot token is held ENCRYPTED IN THE
+/// One Telegram bot registered for an Amalit App (#597, Telegram phase 2). The bot token is held ENCRYPTED IN THE
 /// TELEGRAM TOOL (hadrontool-telegram), never in core: createTelegramConnection forwards it once and this row keeps
 /// only the identity the tool derived.
 ///
@@ -3951,7 +3951,7 @@ model WebFetchEventReceipt {
 /// Behaviour:
 /// - The row grants nothing by itself. Every call goes through the action-policy chain as
 ///   `tool.mcp__<slug>__<tool>` and uses the run's action budget.
-/// - The server is reached through a stateless capability tool that knows nothing about Hadron
+/// - The server is reached through a stateless capability tool that knows nothing about Amalit
 ///   (hrn:node:hadronmemory.com:specs:cor:int:030:01). This row holds what that tool is given per call: the URL
 ///   and the static request headers.
 /// - `headersEncrypted` is write-only: readers see only whether headers are set.
@@ -4121,7 +4121,7 @@ model ResendSender {
   id              String   @id @default(cuid())
   organizationId  String   @unique(map: "resend_senders_organization_id_uniq") @map("organization_id")
   /// Fixed sender identity accepted by Resend, e.g.
-  /// `Hadron Agent <agent@example.com>`. Not secret.
+  /// `Amalit Agent <agent@example.com>`. Not secret.
   fromAddress     String   @map("from_address")
   /// AES-256-GCM-encrypted Resend sending-access API key
   /// (src/lib/tokenCrypto.ts). WRITE-ONLY on the API surface.
@@ -4468,7 +4468,7 @@ model App {
   @@index([urn])
   @@index([ownerUserId])
   @@index([legacyUrn])
-  /// #4937 (hrn:node:hadronmemory.com:specs:cor:agt:050:31): the App's latest report of whether work exists OUTSIDE Hadron
+  /// #4937 (hrn:node:hadronmemory.com:specs:cor:agt:050:31): the App's latest report of whether work exists OUTSIDE Amalit
   /// (GitHub issues and the like), made by an App manager through `reportExternalTasks`. NULL = never reported, and the
   /// lead cadence alarm does not exist for such an App. The platform never learns what the external tasks are, and there
   /// is no staleness rule: the latest report counts however old it is.
@@ -6079,7 +6079,7 @@ model SecretEvent {
   @@map("secret_events")
 }
 
-/// The list of personal-data paths and tools an App's managers wrote: what the agent harness hooks watch for. Hadron
+/// The list of personal-data paths and tools an App's managers wrote: what the agent harness hooks watch for. Amalit
 /// ships no default; an App with no row has no list and its hooks record nothing.
 ///
 /// Relationships: one row per App (the App's id is the primary key), deleted with the App.
@@ -11591,6 +11591,12 @@ model GrantEvent {
   /// #6405 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, the use-recording door): on a USE event, the agent's own account of the act it
   /// is about to do, 1 to 500 characters (chk_grant_events_shape). NULL on every other event and on a use no door described.
   detail       String?
+  /// #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, QHB and QHM answer A): when whoever manages the App blanked this USE
+  /// event's note (database clock), and who. Both NULL, or both set on a USE event whose detail is NULL (chk_grant_events_shape);
+  /// set once, by the one UPDATE hadron_append_only_grant_event admits, and never changed again. The blanker carries no foreign
+  /// key, like the other actor ids of this sealed history.
+  detailBlankedAt       DateTime? @map("detail_blanked_at") @db.Timestamp(3)
+  detailBlankedByUserId String?   @map("detail_blanked_by_user_id")
 
   app App @relation(fields: [appId], references: [id], onDelete: Cascade)
 

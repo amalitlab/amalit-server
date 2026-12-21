@@ -1,4 +1,8 @@
-/** #3449: App-defined action grammar (cor:agt:110:01); never a platform event code. */
+/**
+ * #3449: App-defined action grammar (cor:agt:110:01); never a platform event code. Moved down from
+ * `team/lib/actionRegister/appCode.ts` (#6890): `proj`'s task doors judge a task's action code, and the grammar is
+ * pure words, with no state of `team`'s.
+ */
 import { GraphQLError } from 'graphql';
 import { MAX_ATOM_LEN, parseUrnV2, validateAtomShape } from '../../../../shared/lib/urn.js';
 import { emitEntityUrnV2 } from '../../../../shared/lib/urnEmit.js';

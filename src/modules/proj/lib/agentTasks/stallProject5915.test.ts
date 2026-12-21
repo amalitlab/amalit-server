@@ -100,7 +100,7 @@ const assignedToAnne = (assignedAt: string, extra: TaskData = {}) =>
 const startedByAnne = (startedAt: string, extra: TaskData = {}) =>
   assignedToAnne('09:30', { status: 'started', startedAt: at(startedAt), ...extra });
 
-/** A Hadron call by `w` through its worker session at `t` (cor:agt:050:12). */
+/** An Amalit call by `w` through its worker session at `t` (cor:agt:050:12). */
 async function drive(w: { id: string }, t: string) {
   await db.session.create({
     data: { id: generateId(), appId: app.id, workerId: w.id, agentId, startedAt: at(t), updatedAt: at(t) },

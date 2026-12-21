@@ -88,6 +88,15 @@ export function isEmailUserRef(ref: string): boolean {
   return trimmed.includes('@') && !/^(hrn|urn):/i.test(trimmed);
 }
 
+/**
+ * hadron-internal#117 (cor:api:140:00): an argument outside that rule's exception names a person by id or
+ * `hrn:user:` URN. Call it before anything is looked up, so the refusal is by shape alone and the same whether or not
+ * an account exists. A bare handle is left to `resolveUserRef`.
+ */
+export function assertUserRefIsNotEmail(ref: string): void {
+  if (isEmailUserRef(ref)) throw new UrnNotQualifiedError(ref, undefined, 'user');
+}
+
 export async function resolveUserRefOrEmail(
   db: Pick<PrismaClient, 'user'>,
   ref: string,

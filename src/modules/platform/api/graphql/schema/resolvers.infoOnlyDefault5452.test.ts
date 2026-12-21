@@ -21,7 +21,7 @@ import { upsertAbstractVector, upsertChunkVectors } from '../../../../core/servi
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { runContext } from '../../../jobs/appRunDeps.js';
-import { hadronFindNodes } from '../../../lib/runner/tools/memorySearchTools.js';
+import { amalitFindNodes } from '../../../lib/runner/tools/memorySearchTools.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -199,10 +199,10 @@ describe('#5452 the run search tool', () => {
     await db.agentMemoryItem.create({ data: { agentId: agent.id, memoryId: kb.id, role: 'read' } });
     const run = await db.appRun.create({ data: { id: generateId(), organizationId: org.id, appId: app.id, agentId: agent.id, userId: reader, triggerKind: 'MANUAL', entryNodeUrn: `hrn:node:${org.urn}:kb:flow`, status: 'RUNNING' } });
     const c = { db, run, principal: runContext(db, run), log: vi.fn() } as never;
-    const urns = async (extra: Record<string, unknown>) => ((await hadronFindNodes.execute(c, { query: 'harbor', memoryUrn: `hrn:mem:${kb.urn}`, ...extra })) as { hits: Array<{ urn: string }> }).hits.map((h) => h.urn.split(':').pop());
+    const urns = async (extra: Record<string, unknown>) => ((await amalitFindNodes.execute(c, { query: 'harbor', memoryUrn: `hrn:mem:${kb.urn}`, ...extra })) as { hits: Array<{ urn: string }> }).hits.map((h) => h.urn.split(':').pop());
     expect(await urns({})).toEqual(['info']);
     expect(await urns({ nodeTypes: ['record'] })).toEqual(['record']);
-    await expect(hadronFindNodes.execute(c, { query: 'harbor', surprise: 1 } as never)).rejects.toThrow();
+    await expect(amalitFindNodes.execute(c, { query: 'harbor', surprise: 1 } as never)).rejects.toThrow();
   });
 });
 

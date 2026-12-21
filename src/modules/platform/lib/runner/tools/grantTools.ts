@@ -45,7 +45,7 @@ function project(g: GrantView) {
   };
 }
 
-export const hadronListGrants: RunToolDef = {
+export const amalitListGrants: RunToolDef = {
   name: 'hadron_list_grants', cost: 0,
   description: 'List the grants this run holds in this App (held by its agent or by the App), newest first, in every state (pending, active, revoked, expired, spent). ' +
     'Each grant shows its terms and whether it allows an act right now (allows). Act only on a grant that allows. ' +
@@ -87,7 +87,7 @@ const createCode = (c: string, message: string) => new GraphQLError(message, { e
  * FLOW AUTHORS: where signing is off the tool does not exist, so a hop whose node declares `hadron_create_grant` fails as an unknown tool when it runs (validation is per hop, not at publish).
  * Duplicate-pending is Holger's open call (cor:acl:140:01): a run that asks twice makes two pending rows.
  */
-export const hadronCreateGrant: RunToolDef = {
+export const amalitCreateGrant: RunToolDef = {
   name: 'hadron_create_grant', cost: 1,
   description: 'Ask for a grant for THIS agent in THIS App. The grant is created PENDING: it allows nothing until a person signs it, and you cannot sign it. ' +
     'Name the action, its values (exactly the action\'s declared parameters), and a reason that tells the signer why. Optionally give startsAt, expiresAt (ISO date-times) and maxUses. ' +
@@ -140,7 +140,7 @@ export const hadronCreateGrant: RunToolDef = {
  * FLOW AUTHORS: where signing is off the tool does not exist, so a hop whose node declares `hadron_withdraw_grant` fails as an
  * unknown tool when it runs (validation is per hop, not at publish).
  */
-export const hadronWithdrawGrant: RunToolDef = {
+export const amalitWithdrawGrant: RunToolDef = {
   name: 'hadron_withdraw_grant', cost: 1,
   description: 'Withdraw a PENDING grant THIS agent asked for through a run in THIS App (from hadron_list_grants or hadron_create_grant). ' +
     'A grant that was activated cannot be withdrawn; it must be revoked by a person instead. You cannot withdraw another agent\'s grant, ' +
@@ -162,4 +162,4 @@ export const hadronWithdrawGrant: RunToolDef = {
   },
 };
 
-export const GRANT_TOOLS: readonly RunToolDef[] = [hadronListGrants, hadronCreateGrant, hadronWithdrawGrant];
+export const GRANT_TOOLS: readonly RunToolDef[] = [amalitListGrants, amalitCreateGrant, amalitWithdrawGrant];

@@ -75,21 +75,21 @@ async function say(body: string, c: { id: string; chatRootNodeId: string; memory
 const QUERY = `query($app: ID!) { teamChatMessages(appRef: $app) { items { seq body } total } }`;
 const CHANNEL_QUERY = `query($ch: ID!) { channelMessages(channelRef: $ch) { items { seq body } total } }`;
 
-async function gql(key: string, query: string, variables: Record<string, string>, hadronSession?: string): Promise<{ status: number; body: any }> {
+async function gql(key: string, query: string, variables: Record<string, string>, amalitSession?: string): Promise<{ status: number; body: any }> {
   const res = await fetch(`${baseUrl}/graphql`, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
       authorization: `Bearer ${key}`,
-      ...(hadronSession ? { 'x-hadron-session': hadronSession } : {}),
+      ...(amalitSession ? { 'x-hadron-session': amalitSession } : {}),
     },
     body: JSON.stringify({ query, variables }),
   });
   return { status: res.status, body: await res.json() };
 }
 
-async function readTeamChat(key: string, hadronSession?: string): Promise<{ status: number; body: any }> {
-  return gql(key, QUERY, { app: app.id }, hadronSession);
+async function readTeamChat(key: string, amalitSession?: string): Promise<{ status: number; body: any }> {
+  return gql(key, QUERY, { app: app.id }, amalitSession);
 }
 
 const sessionRow = () => db.session.findUniqueOrThrow({ where: { id: sessionId } });

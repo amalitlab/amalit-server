@@ -5,8 +5,8 @@ import { hasUnstorableJsonText } from '../../../../platform/lib/agentTasks/refer
 import { ALARM_HAS_RECORDED_END_SQL, effectiveWindows, waitingInEffect as waitingMarkInEffect } from '../../../lib/agentTasks/stall.js';
 import { appendAppActionEvent } from '../../../../platform/lib/agentTasks/events.js';
 import { escapePrismaLikePattern } from '../../../../core/lib/literalLocPrefix.js';
-import { requireAppActionCode } from '../../../../team/lib/actionRegister/appCode.js';
-import { resolveActionAnswer } from '../../../../team/lib/actionRegister/answer.js';
+import { requireAppActionCode } from '../../../lib/agentTasks/appActionCode.js';
+import { resolveActionAnswer } from '../../../../platform/lib/needsCalls.js';
 import { runMayReadTeam } from '../../../../platform/lib/auth/runTeamRead.js';
 import { retryOnSerializationFailure } from '../../../../../shared/lib/serializableRetry.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
@@ -106,7 +106,6 @@ import {
 } from '../../../../platform/lib/agentTasks/runSettings.js';
 import { GraphQLError } from 'graphql';
 import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
-import { lockWakeBudget } from '../../../../team/lib/tickers/dueWakes.js';
 import { tickBatch } from '../../../../core/api/graphql/schema/tickBatch.js';
 import { type Context, withoutRequestCaches, pageArgs, pageEnvelope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
@@ -134,8 +133,6 @@ import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/act
 import { appendManagerInstructionEvent, PLATFORM_ACTOR, type ManagerAct, type ManagerActSubject } from '../../../../platform/lib/agentTasks/events.js';
 import { lockCallerSession, readActInstruction, requireInstructedActKeepingRuns } from '../../../../platform/api/graphql/schema/resolvers.instruction.js';
 import { lockAppReportsTo } from '../../../../platform/lib/workerReportsTo.js';
-import { lockStopFence } from '../../../../team/lib/stopSignals/state.js';
-import { refuseStoppedAssignee } from '../../../../team/lib/stopSignals/enforce.js';
 import type { AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { mayStillDriveWorkerApp } from '../../../../platform/lib/ownWorkerSessions.js';
 import { isAgentInstalledAndLicensed } from '../../../../platform/lib/appAgent.js';
@@ -143,12 +140,15 @@ import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorized
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { touchSessionIfLive } from '../../../../platform/lib/sessionActivity.js';
 import { appKeyCaller, refuseSessionBound } from '../../../../platform/lib/appKeyScopes/scopes.js';
-import { countListOrOne, keyHostId, recordedKeyCall, runAsSelfRecordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js';
-import { fieldReadHasOperation, operationFieldReadCall } from '../../../../core/api/graphql/schema/signingKeyUse5815.js';
-import { launchForAssignment } from '../../../../team/lib/hostOperations/launch.js';
-import { requestSessionEnd, withdrawSessionEndRequests } from '../../../../team/lib/hostOperations/sessionEnd.js';
+import { countListOrOne } from '../../../../core/lib/keyCallUse.js';
+import { recordedKeyCall } from '../../../../platform/lib/hostKeyNeeds.js';
+import { isWorkerResetting } from '../../../../platform/lib/workerWriteNeeds.js';
+import { operationFieldReadCall } from '../../../../core/api/graphql/schema/signingKeyUse5815.js';
+import {
+  eventPayloadFor, keyHostId, launchForAssignment, lockStopFence, lockWakeBudget, refuseStoppedAssignee, requestContextResetSafely,
+  requestSessionEnd, runAsSelfRecordedKeyCall, withdrawSessionEndRequests,
+} from '../../../lib/agentTasks/taskWriteNeeds.js';
 import { lockWorkersForAssignment } from '../../../../platform/lib/agentTasks/workerLock.js';
-import { isWorkerResetting, requestContextResetSafely } from '../../../../team/lib/contextReset/contextReset.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 import {
   appendTaskEvent,
@@ -1165,8 +1165,8 @@ export async function inTaskWriteTx<T>(
     lockWorkerPool?: Set<string>;
     /**
      * #4167: the App anchor and the in-transaction re-check admit an UNINSTALLED (not deleted) App — only
-     * `revokeGrant`, whose manager arm the ruling widens. A deleted App still refuses everywhere, and every
-     * other task write keeps the liveness check.
+     * `revokeGrant`, whose manager arm the ruling widens, and `blankGrantUseNote` (#6518, manager-only, the same widening:
+     * Wolfgang on PR #7536). A deleted App still refuses everywhere, and every other task write keeps the liveness check.
      */
     allowUninstalledApp?: boolean;
     /** #5899: take the App's wake-budget lock before the worker rows (wake issuance's order: budget, then worker). */
@@ -4528,7 +4528,7 @@ export const agentTaskFieldResolvers = {
       // it, not a call of its own: it joins the operation's per-request settlement (a door of the operation records its row;
       // else the operation's one null-count row is written at its end), whichever of the two resolves first. Outside a GraphQL
       // request there is no operation to join, so the read records for itself as any call does.
-      return fieldReadHasOperation() ? operationFieldReadCall(ctx, () => runAsSelfRecordedKeyCall(source)) : source();
+      return operationFieldReadCall(ctx, () => runAsSelfRecordedKeyCall(source), { outside: source });
     },
     /** #2553: the per-App handle. Never null in the database; the column is optional only in the client type. */
     handle: (t: TaskRow) => t.handle!,
@@ -4664,7 +4664,6 @@ export const agentTaskFieldResolvers = {
     },
     // #2755: a dark-worker alarm's evidence is for a reader of the worker's internals; every other payload is as written.
     payload: async (e: { type: string; appId: string; payload: unknown }, _: unknown, ctx: Context) => {
-      const { eventPayloadFor } = await import('../../../../team/lib/agentTasks/darkWorker.js');
       return eventPayloadFor(e, ctx);
     },
     severity: (e: { severity: string | null }) => (e.severity === 'alarm' ? 'ALARM' : null),

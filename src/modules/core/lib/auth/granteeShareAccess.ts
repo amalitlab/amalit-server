@@ -1,4 +1,4 @@
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
+import type { MemoryShareRole, PrismaClient } from '../../../../generated/prisma/index.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { findLiveMemoryShare } from '../memoryShareEnd.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
@@ -23,11 +23,29 @@ export function refusedShareArm(auth: AuthContext): boolean {
  * recognized unbound user credential (a sign-in JWT, a user or OAuth `hdr_user` key, the GraphQL portal's own principal)
  * that the refusal half ({@link refusedShareArm}) does not refuse. The credential half is MCP's alone: every MCP principal
  * comes from the auth middleware, while GraphQL also runs on contexts the server builds for a person. The credential half
- * of MCP's `directMemoryOwner` too.
+ * of MCP's `directMemoryOwner` too. A type predicate (#6958): a caller it admits carries a user id, so no caller after it
+ * needs a non-null assertion.
  */
-export function actsAsThemselves(auth: AuthContext): boolean {
+export function actsAsThemselves(auth: AuthContext): auth is AuthContext & { userId: string } {
   return !!auth.userId && (auth.signInCredential === true || !!auth.apiKeyId || auth.portalHumanUserId === auth.userId) &&
     !refusedShareArm(auth);
+}
+
+/**
+ * #6958 (P3-8): what {@link granteeShareAccess} reads, so a transaction or an extended client is accepted as well as the
+ * shared client.
+ */
+export type GranteeShareDb = Pick<PrismaClient, 'orgMember' | '$queryRaw'>;
+
+/**
+ * #6958: the grantee's shares and memberships, read once for a batch and passed to {@link granteeShareAccess} in place
+ * of its two lookups. `roles` holds the grantee's LIVE shares among the batch's memories (`findLiveMemoryShares`, the end
+ * time judged in the statement that read them): a memory absent from it has no live share. `liveOrgIds` holds the
+ * organizations, among those of the shared memories, of which the grantee is a live member.
+ */
+export interface KnownGranteeShares {
+  roles: ReadonlyMap<string, MemoryShareRole>;
+  liveOrgIds: ReadonlySet<string>;
 }
 
 /**
@@ -51,9 +69,10 @@ export function actsAsThemselves(auth: AuthContext): boolean {
  * Moved here from `resolvers.helpers.ts` by #6352 (which re-exports it), so the MCP gate asks this copy, not a second.
  *
  * @param opts.requireWrite when true, only a `writer` share qualifies.
+ * @param opts.known the grantee's live shares and memberships, read once for a batch (#6958); unset, they are looked up.
  */
 export async function granteeShareAccess(
-  db: PrismaClient,
+  db: GranteeShareDb,
   userId: string,
   memory: {
     id: string;
@@ -61,16 +80,20 @@ export async function granteeShareAccess(
     organizationId: string | null;
     userMemoryOfAgentId: string | null;
   },
-  opts?: { requireWrite?: boolean },
+  opts?: { requireWrite?: boolean; known?: KnownGranteeShares },
 ): Promise<boolean> {
   if (memory.class !== 'personal') return false;
-  // #6561: a share past its end time admits nobody (one statement, the database clock).
-  const share = await findLiveMemoryShare(db, memory.id, userId);
+  // #6561: a share past its end time admits nobody (one statement, the database clock). #6958: a batch has read the
+  // grantee's live shares already, with the same clock condition, and passes them in.
+  const share = opts?.known
+    ? (opts.known.roles.has(memory.id) ? { role: opts.known.roles.get(memory.id)! } : null)
+    : await findLiveMemoryShare(db, memory.id, userId);
   if (!share) return false;
   if (opts?.requireWrite && share.role !== 'writer') return false;
   // Free-standing (org-less) personal memory — the share alone admits.
   if (memory.organizationId === null) return true;
   // Org-owned — the grantee must still be a current member of the org.
+  if (opts?.known) return opts.known.liveOrgIds.has(memory.organizationId);
   const member = await db.orgMember.findFirst({
     where: { organizationId: memory.organizationId, userId, ...LIVE_ORG_MEMBERSHIP },
     select: { userId: true },

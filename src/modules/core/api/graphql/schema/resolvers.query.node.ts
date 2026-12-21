@@ -1326,8 +1326,15 @@ export const nodeQueries = {
       const threadWhere = openThreadsWhere(f.hasOpenThreads, syntheticCommentMemoryIds);
       // #3951: an internal node-type exclusion list (never from a caller) in place of the default, in both forms.
       const typeExclusions = excludeNodeTypes && excludeNodeTypes.length > 0 ? [...excludeNodeTypes] : null;
-      // #3951: internal subtree exclusions (never from a caller), the same rule in the Prisma and the SQL form.
-      const subtrees = (excludeSubtrees ?? []).filter((t) => typeof t.memoryId === 'string' && typeof t.loc === 'string' && t.loc !== '');
+      // #3951: internal subtree exclusions (never from a caller), the same rule in the Prisma and the SQL form. #7385 F13: a
+      // malformed entry is a bug in the internal caller, and dropping it would widen the search to what it meant to leave
+      // out, so it throws instead.
+      const subtrees = (excludeSubtrees ?? []).map((t) => {
+        if (t == null || typeof t.memoryId !== 'string' || typeof t.loc !== 'string' || t.loc === '') {
+          throw new Error('findNodes excludeSubtrees: every entry needs a memoryId and a non-empty loc (an internal argument).');
+        }
+        return t;
+      });
       const subtreeWhere = subtrees.map((t) => ({
         NOT: { memoryId: t.memoryId, loc: { startsWith: escapePrismaLikePattern(`${t.loc}:`) } },
       }));

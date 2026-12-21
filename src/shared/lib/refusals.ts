@@ -27,7 +27,7 @@ export function notFoundError(code: `${string}_NOT_FOUND`, message: string): Gra
 
 /**
  * #6607: the App has no such end user and may not create one now (hrn:node:hadronmemory.com:specs:cor:api:260:01). One code
- * and one message per policy for every kind of miss (never used, deleted, another App's, a Hadron account's), and the supplied
+ * and one message per policy for every kind of miss (never used, deleted, another App's, an Amalit account's), and the supplied
  * external id is never quoted (hrn:node:hadronmemory.com:specs:cor:api:140:01): it may be an email address. The advice differs
  * because under DENY `createAppUser` refuses too (hrn:node:hadronmemory.com:specs:cor:dmo:050:02).
  */

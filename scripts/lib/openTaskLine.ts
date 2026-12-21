@@ -6,7 +6,7 @@
  * them or between host/model-family adapters (an adapter only types what it is handed).
  *
  * The count is the delivered Worker's own assigned tasks in the wake's App, PENDING or STARTED: the same set as
- * `hadron team task mine`. It comes from the existing `agentTasks` read under the script's own credential; no
+ * `amalit team task mine`. It comes from the existing `agentTasks` read under the script's own credential; no
  * server field is added. Unknown is never zero: a refused, malformed, truncated or over-budget read yields no line
  * at all, so the wake still goes out and never claims "none". Zero also yields no line (quiet). The number is what
  * this read observed at send, not a snapshot atomic with a later `task mine`.
@@ -89,5 +89,5 @@ export function openTaskLine(
 ): string {
   const n = countOpenTasks(run, hadronCli, app, workerId, budgetMs, now, until, onUnknown);
   if (!n) return '';
-  return ` You have ${n} open task${n === 1 ? '' : 's'} (as read when this was sent); run \`hadron team task mine\`.`;
+  return ` You have ${n} open task${n === 1 ? '' : 's'} (as read when this was sent); run \`amalit team task mine\`.`;
 }

@@ -1,16 +1,16 @@
 # hadron-server
 
-The server behind [Hadron](https://hadronmemory.com), a platform for structured memory for people and AI agents.
+The server behind [Amalit](https://hadronmemory.com), a platform for structured memory for people and AI agents.
 It serves a GraphQL API, an [MCP](https://modelcontextprotocol.io) endpoint, and the background jobs that keep both
 running, on top of PostgreSQL with the pgvector extension.
 
 This repository is public and AGPL-3.0-licensed (see [LICENSE](LICENSE)). It is the server only:
 the web portal and the command-line client live in their own repositories.
 
-> **Public and private material.** Everything in this repository is public. Hadron itself,
+> **Public and private material.** Everything in this repository is public. Amalit itself,
 > including the team's internal memories and some linked repositories, requires a login.
 > References in code comments to issue numbers (`#1234`) point at this repository's GitHub
-> issues; references to "specs" or Hadron memories may not be readable without an account.
+> issues; references to "specs" or Amalit memories may not be readable without an account.
 > A change should never depend on you being able to open one of those.
 
 ## What is in here

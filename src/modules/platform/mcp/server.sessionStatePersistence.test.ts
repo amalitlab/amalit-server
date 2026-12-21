@@ -4,7 +4,7 @@
  * `activeAppByMcpSession` and `activeMemoryUrn` live for exactly one MCP
  * transport session, and clients re-initialize transparently after a restart,
  * so both silently evaporated (#1005). #1009 made the loss legible and
- * recoverable for callers holding a Hadron session id; this covers everyone
+ * recoverable for callers holding an Amalit session id; this covers everyone
  * else — above all plain memory work, which has no session to recover from and
  * whose only prior remedy was re-selecting after every restart.
  *
@@ -127,7 +127,7 @@ describe('#1012 — the selection survives a reconnect', () => {
   });
 
   it('hadron_set_active_memory persists by PK, so a RENAME cannot strand it', async () => {
-    // The surface with no other remedy: active-memory has no Hadron session to
+    // The surface with no other remedy: active-memory has no Amalit session to
     // recover from, so before this a reconnect meant re-selecting forever.
     const key = 'cli-1';
     await server(key).callToolText('hadron_set_active_memory', { memoryUrn: memory.urn });

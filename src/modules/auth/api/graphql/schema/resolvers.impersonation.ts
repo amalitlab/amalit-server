@@ -25,6 +25,7 @@ import { USER_API_KEY_LABEL_MAX_LEN } from '../../../middleware/auth.js';
 import type { AuthRequest } from '../../../lib/auth/authRequest.js';
 import { isPlatformAdmin } from '../../../lib/auth/platformRole.js';
 import { resolveOrgRefArg, resolveUserRefArg } from './refArgs.js';
+import { assertUserRefIsNotEmail } from '../../../lib/entityRef/userRef.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { requirePersonAsThemselves } from '../../../lib/auth/personAsThemselves.js';
 import { lockAuthorityAnchors } from '../../../lib/auth/authorityAnchors.js';
@@ -116,10 +117,9 @@ export const impersonationMutations = {
     // Person-only (cor:acl:100): no user, an impersonation, a run principal, a worker-bound session and a refused
     // session binding are all refused, before anything is looked up.
     await requirePersonAsThemselves(ctx, forbidden);
+    assertUserRefIsNotEmail(userRef);
 
     const orgId = await resolveOrgRefArg(ctx.db, { ref: orgRef });
-    const targetId = await resolveUserRefArg(ctx.db, { ref: userRef });
-    if (targetId === ctx.userId) throw badInput('You cannot impersonate yourself.');
 
     // Caller authority: platform ADMIN/OWNER is OWNER-equivalent; otherwise a
     // live ADMIN/OWNER membership in the named org is required.
@@ -132,6 +132,10 @@ export const impersonationMutations = {
     if (!platformAdmin && callerOrgRole !== 'ADMIN' && callerOrgRole !== 'OWNER') {
       throw forbidden();
     }
+
+    // hadron-internal#117: the target is looked up only for a caller who holds the authority above.
+    const targetId = await resolveUserRefArg(ctx.db, { ref: userRef });
+    if (targetId === ctx.userId) throw badInput('You cannot impersonate yourself.');
 
     // Target: a live user AND a live member of the org. The caller is an org
     // admin (or platform admin), entitled to see the member list — a precise

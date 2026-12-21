@@ -12,7 +12,7 @@
 // start). A PR comment gives the reason.
 //
 // hadron-server#6052: authored by Maren (merge-train-operator) on 2026-12-03 at Holger's request and saved in
-// tasks:set-up-the-merge-train with no source commit; moved here so it has one. The `gh` and `hadron` calls go through
+// tasks:set-up-the-merge-train with no source commit; moved here so it has one. The `gh` and `amalit` calls go through
 // an injected runner (`run(cmd, args)` returns stdout and throws on a non-zero exit, as execFileSync does), so
 // scripts/merge-train-operator-reject-invalid-tasks6052.test.ts drives it with fake output.
 import { execFileSync } from 'node:child_process';
@@ -48,7 +48,7 @@ export function parseArgs(argv) {
 export function rejectInvalidTasks(run, { operator, apply = false, repo = DEFAULT_REPO, log = console.log }) {
   const tryRun = (cmd, args) => { try { return run(cmd, args); } catch { return null; } };
 
-  const mine = json(run('hadron', ['team', 'task', 'mine', '--json']));
+  const mine = json(run('amalit', ['team', 'task', 'mine', '--json']));
   const tasks = (Array.isArray(mine) ? mine : mine.tasks ?? mine.items ?? [])
     .filter((t) => t.status === 'PENDING' && /^Merge hadron-server#\d+/.test(t.title));
   if (!tasks.length) { log('no unstarted merge tasks'); return { checked: 0, rejected: 0 }; }
@@ -62,13 +62,13 @@ export function rejectInvalidTasks(run, { operator, apply = false, repo = DEFAUL
     // Under every name the owner has had (hadron-internal#147: refs recorded before the rename name hadron-memory).
     // A task listed under two names of the owner is one task (dedupeTasksById).
     const rows = dedupeTasksById(pullRequestUrls(repo, n).flatMap((url) => {
-      const list = tryRun('hadron', ['team', 'task', 'list', '--ref', url, '--ref-kind', 'pull-request', '--json']);
+      const list = tryRun('amalit', ['team', 'task', 'list', '--ref', url, '--ref-kind', 'pull-request', '--json']);
       const all = list ? json(list) : null;
       return Array.isArray(all) ? all : all?.tasks ?? all?.items ?? [];
     }));
     const build = rows.map((x) => x.handle).filter((h) => h && isAncestor(h, t.handle)).sort((a, b) => a.length - b.length)[0];
     if (!build) { log(`leave   #${n} ${t.handle}: no build task found`); continue; }
-    const rd = tryRun('hadron', ['team', 'pr', 'readiness', build, '--head', p.head, '--json']);
+    const rd = tryRun('amalit', ['team', 'pr', 'readiness', build, '--head', p.head, '--json']);
     const r = rd ? json(rd) : null;
     if (!r || r.ready !== false) { log(`leave   #${n} ${t.handle}: readiness ${r ? r.ready : 'unreadable'}`); continue; }
     const seats = (r.slots ?? []).map((s) => `${s.slot}=${s.verdict ?? s.state}@${(s.head ?? 'none').slice(0, 8)}${s.counts ? '' : ' (does not count)'}`).join(', ') || 'none';
@@ -77,8 +77,8 @@ export function rejectInvalidTasks(run, { operator, apply = false, repo = DEFAUL
     if (!apply) continue;
     const body = `Merge task ${t.handle} rejected: \`pr readiness\` ${build} does not read READY at head ${p.head}. Seats: ${seats}. A PR with readiness false does not go on a train. Restore a READY reading at the head and a ready call; the work comes back as a new completion task.\n\n— ${operator}, merge-train-operator`;
     const c = run('gh', ['pr', 'comment', String(n), '-R', repo, '--body', body]).trim().split('\n').pop();
-    run('hadron', ['team', 'task', 'start', t.handle]);
-    run('hadron', ['team', 'task', 'hand-back', t.handle, '--code', 'refused', '--text', `#${n} not READY at ${p.head.slice(0, 8)} (readiness ${build} false; seats: ${seats}). Comment: ${c}`.slice(0, 1900)]);
+    run('amalit', ['team', 'task', 'start', t.handle]);
+    run('amalit', ['team', 'task', 'hand-back', t.handle, '--code', 'refused', '--text', `#${n} not READY at ${p.head.slice(0, 8)} (readiness ${build} false; seats: ${seats}). Comment: ${c}`.slice(0, 1900)]);
     log(`  rejected #${n}: ${c}`);
   }
   log(`${tasks.length} unstarted checked, ${rejected} ${apply ? 'rejected' : 'would be rejected'}`);

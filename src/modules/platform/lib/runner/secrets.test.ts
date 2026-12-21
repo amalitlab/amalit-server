@@ -13,7 +13,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { encryptToken } from '../../../../shared/lib/tokenCrypto.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { assertUrlWithinPrefix, loadWebFetchAuthSecret, resolveRunSecret } from './secrets.js';
-import { hadronReadSecret } from './tools/secretTools.js';
+import { amalitReadSecret } from './tools/secretTools.js';
 import type { RunToolContext } from './tools/types.js';
 
 function enc(payload: unknown): string {
@@ -127,7 +127,7 @@ describe('resolveRunSecret — the CSS cascade', () => {
 describe('hadron_read_secret', () => {
   it('returns the decrypted value + winning scope, and the trail line never carries the value', async () => {
     await seedGeneric('user', user.id, 'sk-super-secret');
-    const out = await hadronReadSecret.execute(ctx, { name: 'api-key' });
+    const out = await amalitReadSecret.execute(ctx, { name: 'api-key' });
     expect(out).toEqual({
       name: 'api-key',
       kind: 'generic',
@@ -141,10 +141,10 @@ describe('hadron_read_secret', () => {
   });
 
   it('fails loud on an unresolvable name and on a bad scope', async () => {
-    await expect(hadronReadSecret.execute(ctx, { name: 'nope' })).rejects.toThrow(
+    await expect(amalitReadSecret.execute(ctx, { name: 'nope' })).rejects.toThrow(
       /no secret named "nope"/,
     );
-    await expect(hadronReadSecret.execute(ctx, { name: 'x', scope: 'planet' })).rejects.toThrow(
+    await expect(amalitReadSecret.execute(ctx, { name: 'x', scope: 'planet' })).rejects.toThrow(
       /"scope" must be one of/,
     );
   });
@@ -160,17 +160,17 @@ describe('hadron_read_secret', () => {
         valueEncrypted: enc({ type: 'bearer', token: 'inject-only-secret' }),
       },
     });
-    await expect(hadronReadSecret.execute(ctx, { name: 'poll-cred' })).rejects.toThrow(
+    await expect(amalitReadSecret.execute(ctx, { name: 'poll-cred' })).rejects.toThrow(
       /kind "webfetch-auth"\) is inject-only/,
     );
     // A nearer inject-only secret shadows a farther readable one LOUD (the
     // cascade contract), so it can't be bypassed by name collision.
     await seedGeneric('org', org.id, 'readable-at-org', 'poll-cred');
-    await expect(hadronReadSecret.execute(ctx, { name: 'poll-cred' })).rejects.toThrow(
+    await expect(amalitReadSecret.execute(ctx, { name: 'poll-cred' })).rejects.toThrow(
       /inject-only/,
     );
     // Pinning the readable org scope reaches the generic secret.
-    const pinned = await hadronReadSecret.execute(ctx, { name: 'poll-cred', scope: 'org' });
+    const pinned = await amalitReadSecret.execute(ctx, { name: 'poll-cred', scope: 'org' });
     expect(pinned).toMatchObject({ scope: 'org', value: 'readable-at-org' });
   });
 });

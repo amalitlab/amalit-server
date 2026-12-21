@@ -16,7 +16,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { isResendToolConfigured, sendResendEmail } from '../../resendToolClient.js';
 import { runContext } from '../../../jobs/appRunDeps.js';
 import { evaluatePolicyChain, parsePolicyLink } from '@hadron-memory/access-control';
-import { hadronSendEmail, resolveRunTools } from '../../../../../composition/lib/runner/tools/index.js';
+import { amalitSendEmail, resolveRunTools } from '../../../../../composition/lib/runner/tools/index.js';
 import { maskEmailAddress, MAX_EMAIL_SUBJECT_CHARS, MAX_EMAIL_TEXT_CHARS } from './emailTools.js';
 import { encryptResendApiKey } from '../../resendSenders.js';
 import type { AppRun } from '../../../../../generated/prisma/index.js';
@@ -129,7 +129,7 @@ describe('hadron_send_email input and config guards', () => {
   it.each(['not-email', 'two@example.com,other@example.com', 'x@y'])('rejects invalid recipient %s', async (to) => {
     await mintTicket();
     const run = await mintRun();
-    await expect(hadronSendEmail.execute(toolCtx(run), { to, subject: 'Hi', text: 'Body' })).rejects.toThrow(
+    await expect(amalitSendEmail.execute(toolCtx(run), { to, subject: 'Hi', text: 'Body' })).rejects.toThrow(
       /valid email/,
     );
     expect(sendResendEmail).not.toHaveBeenCalled();
@@ -139,17 +139,17 @@ describe('hadron_send_email input and config guards', () => {
   it('rejects invalid subject and body lengths before governance', async () => {
     const run = await mintRun();
     const ctx = toolCtx(run);
-    await expect(hadronSendEmail.execute(ctx, { to: TO, subject: 'bad\nsubject', text: 'Body' })).rejects.toThrow(
+    await expect(amalitSendEmail.execute(ctx, { to: TO, subject: 'bad\nsubject', text: 'Body' })).rejects.toThrow(
       /subject/,
     );
     await expect(
-      hadronSendEmail.execute(ctx, { to: TO, subject: 'x'.repeat(MAX_EMAIL_SUBJECT_CHARS + 1), text: 'Body' }),
+      amalitSendEmail.execute(ctx, { to: TO, subject: 'x'.repeat(MAX_EMAIL_SUBJECT_CHARS + 1), text: 'Body' }),
     ).rejects.toThrow(/subject/);
-    await expect(hadronSendEmail.execute(ctx, { to: TO, subject: 'Hi', text: '' })).rejects.toThrow(/text/);
-    await expect(hadronSendEmail.execute(ctx, { to: TO, subject: '   ', text: 'Body' })).rejects.toThrow(/subject/);
-    await expect(hadronSendEmail.execute(ctx, { to: TO, subject: 'Hi', text: ' \n ' })).rejects.toThrow(/text/);
+    await expect(amalitSendEmail.execute(ctx, { to: TO, subject: 'Hi', text: '' })).rejects.toThrow(/text/);
+    await expect(amalitSendEmail.execute(ctx, { to: TO, subject: '   ', text: 'Body' })).rejects.toThrow(/subject/);
+    await expect(amalitSendEmail.execute(ctx, { to: TO, subject: 'Hi', text: ' \n ' })).rejects.toThrow(/text/);
     await expect(
-      hadronSendEmail.execute(ctx, { to: TO, subject: 'Hi', text: 'x'.repeat(MAX_EMAIL_TEXT_CHARS + 1) }),
+      amalitSendEmail.execute(ctx, { to: TO, subject: 'Hi', text: 'x'.repeat(MAX_EMAIL_TEXT_CHARS + 1) }),
     ).rejects.toThrow(/text/);
     expect(sendResendEmail).not.toHaveBeenCalled();
   });
@@ -157,7 +157,7 @@ describe('hadron_send_email input and config guards', () => {
   it('trims subject and body before sending', async () => {
     await mintTicket();
     const run = await mintRun();
-    await hadronSendEmail.execute(toolCtx(run), { to: TO, subject: '  Hi  ', text: '  Body\n' });
+    await amalitSendEmail.execute(toolCtx(run), { to: TO, subject: '  Hi  ', text: '  Body\n' });
     expect(sendResendEmail).toHaveBeenCalledWith(
       expect.objectContaining({ subject: 'Hi', text: 'Body' }),
       expect.any(Object),
@@ -168,7 +168,7 @@ describe('hadron_send_email input and config guards', () => {
     await mintTicket();
     vi.mocked(isResendToolConfigured).mockReturnValue(false);
     const run = await mintRun();
-    await expect(hadronSendEmail.execute(toolCtx(run), { to: TO, subject: 'Hi', text: 'Body' })).rejects.toThrow(
+    await expect(amalitSendEmail.execute(toolCtx(run), { to: TO, subject: 'Hi', text: 'Body' })).rejects.toThrow(
       /not configured/,
     );
     expect(await quotaUsed('app')).toBeNull();
@@ -179,7 +179,7 @@ describe('hadron_send_email input and config guards', () => {
     await mintTicket();
     await db.resendSender.delete({ where: { organizationId: orgId } });
     const run = await mintRun();
-    await expect(hadronSendEmail.execute(toolCtx(run), { to: TO, subject: 'Hi', text: 'Body' })).rejects.toMatchObject({
+    await expect(amalitSendEmail.execute(toolCtx(run), { to: TO, subject: 'Hi', text: 'Body' })).rejects.toMatchObject({
       extensions: { code: 'RESEND_SENDER_NOT_CONFIGURED' },
     });
     expect(sendResendEmail).not.toHaveBeenCalled();
@@ -191,7 +191,7 @@ describe('hadron_send_email input and config guards', () => {
     await db.resendSender.update({ where: { organizationId: orgId }, data: { enabled: false } });
     process.env.RESEND_PLATFORM_ORG_IDS = orgId;
     const run = await mintRun();
-    await expect(hadronSendEmail.execute(toolCtx(run), { to: TO, subject: 'Hi', text: 'Body' })).rejects.toThrow(
+    await expect(amalitSendEmail.execute(toolCtx(run), { to: TO, subject: 'Hi', text: 'Body' })).rejects.toThrow(
       /disabled/,
     );
     expect(await quotaUsed('app')).toBeNull();
@@ -204,7 +204,7 @@ describe('hadron_send_email governed send', () => {
     const run = await mintRun();
     const ctx = toolCtx(run);
     const input = { to: TO, subject: 'Deploy finished', text: 'Everything is healthy.' };
-    const out = (await hadronSendEmail.execute(ctx, input)) as Record<string, unknown>;
+    const out = (await amalitSendEmail.execute(ctx, input)) as Record<string, unknown>;
 
     expect(out).toMatchObject({ sent: true, id: 'email_123', to: maskEmailAddress(TO) });
     expect(await quotaUsed('app')).toBe(1);
@@ -217,7 +217,7 @@ describe('hadron_send_email governed send', () => {
     expect(sent.idempotencyKey).toMatch(new RegExp(`^email:${run.id}:[0-9a-f]{32}$`));
 
     await mintTicket();
-    await hadronSendEmail.execute(ctx, input);
+    await amalitSendEmail.execute(ctx, input);
     expect(vi.mocked(sendResendEmail).mock.calls[1][0].idempotencyKey).toBe(sent.idempotencyKey);
   });
 
@@ -226,7 +226,7 @@ describe('hadron_send_email governed send', () => {
     process.env.RESEND_PLATFORM_ORG_IDS = `other-org, ${orgId}`;
     await mintTicket();
     const run = await mintRun();
-    await hadronSendEmail.execute(toolCtx(run), { to: TO, subject: 'Hi', text: 'Body' });
+    await amalitSendEmail.execute(toolCtx(run), { to: TO, subject: 'Hi', text: 'Body' });
     expect(sendResendEmail).toHaveBeenCalledTimes(1);
     expect(vi.mocked(sendResendEmail).mock.calls[0][1]).toBeUndefined();
   });
@@ -235,7 +235,7 @@ describe('hadron_send_email governed send', () => {
     const orgTicket = await mintTicket(false);
     const appTicket = await mintTicket(true);
     const run = await mintRun();
-    await hadronSendEmail.execute(toolCtx(run), { to: TO, subject: 'Hi', text: 'Body' });
+    await amalitSendEmail.execute(toolCtx(run), { to: TO, subject: 'Hi', text: 'Body' });
     expect((await db.actionTicket.findUniqueOrThrow({ where: { id: appTicket } })).consumedAt).not.toBeNull();
     expect((await db.actionTicket.findUniqueOrThrow({ where: { id: orgTicket } })).consumedAt).toBeNull();
   });
@@ -244,7 +244,7 @@ describe('hadron_send_email governed send', () => {
     await mintTicket();
     await setEmailLimit('app', 0);
     const run = await mintRun();
-    const out = (await hadronSendEmail.execute(toolCtx(run), { to: TO, subject: 'Hi', text: 'Body' })) as Record<
+    const out = (await amalitSendEmail.execute(toolCtx(run), { to: TO, subject: 'Hi', text: 'Body' })) as Record<
       string,
       unknown
     >;
@@ -257,7 +257,7 @@ describe('hadron_send_email governed send', () => {
     await mintTicket();
     await setEmailLimit('org', 0);
     const run = await mintRun();
-    const out = (await hadronSendEmail.execute(toolCtx(run), { to: TO, subject: 'Hi', text: 'Body' })) as Record<
+    const out = (await amalitSendEmail.execute(toolCtx(run), { to: TO, subject: 'Hi', text: 'Body' })) as Record<
       string,
       unknown
     >;
@@ -268,7 +268,7 @@ describe('hadron_send_email governed send', () => {
 
   it('refunds both quotas when no comm.outbound ticket exists', async () => {
     const run = await mintRun();
-    const out = (await hadronSendEmail.execute(toolCtx(run), { to: TO, subject: 'Hi', text: 'Body' })) as Record<
+    const out = (await amalitSendEmail.execute(toolCtx(run), { to: TO, subject: 'Hi', text: 'Body' })) as Record<
       string,
       unknown
     >;
@@ -289,7 +289,7 @@ describe('hadron_send_email failure and privacy posture', () => {
       }),
     );
     const run = await mintRun();
-    const out = (await hadronSendEmail.execute(toolCtx(run), { to: TO, subject: 'Hi', text: 'Body' })) as Record<
+    const out = (await amalitSendEmail.execute(toolCtx(run), { to: TO, subject: 'Hi', text: 'Body' })) as Record<
       string,
       unknown
     >;
@@ -307,7 +307,7 @@ describe('hadron_send_email failure and privacy posture', () => {
     );
     const run = await mintRun();
     await expect(
-      hadronSendEmail.execute(toolCtx(run), { to: TO, subject: 'Hi', text: 'Body' }),
+      amalitSendEmail.execute(toolCtx(run), { to: TO, subject: 'Hi', text: 'Body' }),
     ).rejects.toThrow(/unreachable/);
     expect((await db.actionTicket.findUniqueOrThrow({ where: { id: ticketId } })).consumedAt).not.toBeNull();
     expect(await quotaUsed('app')).toBe(1);
@@ -320,7 +320,7 @@ describe('hadron_send_email failure and privacy posture', () => {
     const ctx = toolCtx(run);
     const subject = 'private subject';
     const text = 'private body';
-    await hadronSendEmail.execute(ctx, { to: TO, subject, text });
+    await amalitSendEmail.execute(ctx, { to: TO, subject, text });
     const trail = vi.mocked(ctx.log).mock.calls.map(([message]) => message).join('\n');
     expect(trail).toContain(maskEmailAddress(TO));
     expect(trail).not.toContain(TO);

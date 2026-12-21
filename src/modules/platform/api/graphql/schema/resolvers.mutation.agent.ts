@@ -71,6 +71,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { seedAgentSkeleton } from '../../../lib/agentSkeleton.js';
 import { isLifecycleActive } from '@hadron-memory/access-control';
 import { GraphQLError } from 'graphql';
+import { assertUserRefIsNotEmail } from '../../../../auth/lib/entityRef/userRef.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
 import { type InputJsonValue } from '../../../../../generated/prisma/runtime/library.js';
 import {
@@ -1887,12 +1888,14 @@ export const agentMutations = {
       { userRef, agentRef }: { userRef: string; agentRef: string },
       ctx: Context,
     ) => {
-      // #764: agentRef/userRef accept id / URN / (user) handle / email. Resolve
+      // #764: agentRef/userRef accept id / URN / (user) handle; an email is
+      // refused by shape (hadron-internal#117). Resolve
       // the agent + owner-gate FIRST, then resolve the user. #4142 (S6 chunk F)
       // dropped the deprecated userId/agentId aliases: the refs are required,
       // so agentRef goes through the collapsed single-ref form — its blank-ref
       // BAD_USER_INPUT refusal included.
       // #1944: an Agent the caller can't read answers as absent.
+      assertUserRefIsNotEmail(userRef);
       const agent = await resolveReadableAgentRefArg(ctx, agentRef);
       const resolvedAgentId = agent.id;
       await requireAgentAccess(ctx, agent, 'ADMIN');
@@ -1918,13 +1921,14 @@ export const agentMutations = {
           }
           await requireAgentAccess(txCtx, current, 'ADMIN');
         },
-        (tx) => tx.agentSubscription.update({
-          where: { userId_agentId: { userId: resolvedUserId, agentId: resolvedAgentId } },
-          data: {
-            revokedAt: new Date(),
-            revokedBy: ctx.userId ?? null,
-          },
-        }),
+        async (tx) => {
+          const where = { userId_agentId: { userId: resolvedUserId, agentId: resolvedAgentId } };
+          // hadron-internal#117: nothing to revoke is a refusal, not a failed update.
+          if (!(await tx.agentSubscription.findUnique({ where, select: { userId: true } }))) {
+            throw new GraphQLError('That user has no subscription to this agent.', { extensions: { code: 'NOT_FOUND' } });
+          }
+          return tx.agentSubscription.update({ where, data: { revokedAt: new Date(), revokedBy: ctx.userId ?? null } });
+        },
         { lockMode: 'exclusive' },
       );
 

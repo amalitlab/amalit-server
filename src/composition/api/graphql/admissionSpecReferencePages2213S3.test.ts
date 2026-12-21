@@ -19,7 +19,7 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { typeDefs } from './schema/typeDefs.js';
 import { pageArgs } from '../../../modules/core/api/graphql/schema/resolvers.helpers.js';
-import { hadronListEstimator } from './admissionComplexity.js';
+import { amalitListEstimator } from './admissionComplexity.js';
 import { resolvers } from './schema/resolvers.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../test/startServerFixture.js';
 
@@ -88,7 +88,7 @@ describe.each(FIELDS)('%s serves the cap over real HTTP (cor:api:120:04)', (fiel
 
 describe.each(FIELDS)('drift guard: admission sizes %s by the resolver\'s pageArgs', (field, args) => {
   const schema = buildSchema(typeDefs);
-  const est = hadronListEstimator({ maxCost: 200000, listFactor: 10 });
+  const est = amalitListEstimator({ maxCost: 200000, listFactor: 10 });
   const literalArgs = args.replace('$m', '"m"');
   const cost = (limit: string) => getComplexity({
     schema, query: parse(`{ ${field}(${literalArgs}${limit}) { items { kind } } }`), variables: {},

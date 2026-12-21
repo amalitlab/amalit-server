@@ -10,7 +10,7 @@
  * (`reportExternalTasks`, an App manager's call; `apps.external_tasks_exist`). An App that never reported (null) or whose
  * latest report says none (false) raises no NEW alarm. There is no setting and no staleness rule: an old report is still the
  * latest. A report of none does not end an open episode (an episode ends only as below). Clocks are kept for every lead
- * either way, so the first report, or a flip to exists, alarms at once for a lead already idle for the window. Hadron tasks
+ * either way, so the first report, or a flip to exists, alarms at once for a lead already idle for the window. Amalit tasks
  * play no part: no clause reads queued tasks.
  *
  * WHO. Every LEAD: a worker that at least one worker reports to, not retired (cor:agt:020:12), as defined once in

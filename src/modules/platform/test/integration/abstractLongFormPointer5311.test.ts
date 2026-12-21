@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { parse, type InputObjectTypeDefinitionNode } from 'graphql';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
-import { hadronCreateNode, hadronUpdateNode } from '../../lib/runner/tools/nodeTools.js';
+import { amalitCreateNode, amalitUpdateNode } from '../../lib/runner/tools/nodeTools.js';
 
 const POINTER = 'for the long form use `content`';
 
@@ -19,7 +19,7 @@ const inputAbstractDescription = (typeName: string): string => {
   return (field?.description?.value ?? '').replace(/\s+/g, ' ');
 };
 
-const toolAbstractDescription = (tool: typeof hadronCreateNode): string => {
+const toolAbstractDescription = (tool: typeof amalitCreateNode): string => {
   const props = (tool.inputSchema as { properties?: Record<string, { description?: string }> }).properties ?? {};
   return props.abstract?.description ?? '';
 };
@@ -34,7 +34,7 @@ describe('#5311: the abstract cap names where the long form goes', () => {
     });
   }
 
-  for (const tool of [hadronCreateNode, hadronUpdateNode]) {
+  for (const tool of [amalitCreateNode, amalitUpdateNode]) {
     it(`runner tool ${tool.name} abstract states the cap and the pointer`, () => {
       const text = toolAbstractDescription(tool);
       expect(text).toContain('max 2000 chars');

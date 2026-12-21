@@ -60,7 +60,6 @@ import { failLoginCallback, type LoginFailureReason } from '../modules/auth/auth
 import { mountDevLoginRoutes } from '../modules/auth/auth/devLogin.js';
 import { mountPasskeyCeremonyRoutes } from '../modules/auth/api/passkeyCeremonyRoutes.js';
 import { mountActConfirmationRoutes } from '../modules/auth/api/actConfirmationRoutes.js';
-import { mountSigningCeremonyRoutes } from '../modules/core/api/signingCeremonyRoutes.js';
 import { mountSecretChangeCeremonyRoutes } from '../modules/platform/api/secretChangeCeremonyRoutes.js';
 import { mountGrantSigningCeremonyRoutes } from '../modules/platform/api/grantSigningCeremonyRoutes.js';
 import { mountGrantSelectionSigningCeremonyRoutes } from '../modules/platform/api/grantSelectionSigningCeremonyRoutes.js';
@@ -98,7 +97,7 @@ import { loadOwnerDefaultMonthlyGrant } from '../modules/billing/lib/metering/pe
 import { nodeContentMaxBytes } from '../modules/core/lib/nodeContentLimit.js';
 import { complexityAdmissionPlugin } from './api/graphql/admissionComplexity.js';
 import { deploymentSchema, moduleEndpoints } from './api/graphql/schema/deploymentSchema.js';
-import { modules } from './modules.js';
+import { moduleManifests, modules } from './modules.js';
 import { moduleGraphqlPaths } from '../shared/lib/moduleManifest.js';
 import {
   formatGraphQLError,
@@ -121,7 +120,6 @@ import { finishMcpRequestWork } from './mcp/requestWorkName.js';
 import { respondInternalFault } from '../shared/lib/internalFault.js';
 import { internalFaultErrorHandler } from './lib/internalFaultErrorHandler.js';
 import { handleMcpRequest, handleMcpDelete, handleMcpSessionlessRequest, mcpServingMode, startMcpTransportSweepLoop } from './mcp/server.js';
-import { startAnonymousMemoryCleanupLoop } from '../modules/core/jobs/cleanupAnonymousMemories.js';
 import { startSecretChangeSweepLoop } from '../modules/platform/jobs/sweepSecretChanges.js';
 import { startPasskeyCeremonySweepLoop } from '../modules/auth/jobs/sweepPasskeyCeremonies.js';
 import { startMergeConsentSweepLoop } from '../modules/auth/jobs/sweepMergeConsents.js';
@@ -134,16 +132,9 @@ import { secretSweepDisabledReason, startSecretSweepLoop } from '../modules/plat
 import { startGitMirrorObligationSweepLoop } from '../tools/gh/jobs/sweepGitMirrorObligations.js';
 import { startOauthClientGcLoop } from '../modules/auth/jobs/gcOauthClients.js';
 import { startGrantLapseSweepLoop } from '../modules/platform/jobs/sweepGrantLapse.js';
-import { startAssetJanitorLoop } from '../modules/core/jobs/janitorAssets.js';
-import { startAssetScanSweepLoop } from '../modules/core/jobs/scanPendingAssets.js';
-import { checkPgvectorAtBoot } from '../modules/core/services/embedding/vectors.js';
-import { startOrphanObjectReaperLoop } from '../modules/core/jobs/reapOrphanAssetObjects.js';
-import { startAssetBytesSweepLoop } from '../modules/core/jobs/sweepAssetBytes.js';
-import { startSessionKeySweepLoop } from '../modules/core/lib/sessionKeyCache.js';
 import { startAppKeyCacheSweepLoop } from '../modules/platform/lib/secrets/appKeys.js';
 import { startSessionReaperLoop } from '../modules/platform/jobs/reapSessions.js';
-import { startPendingEdgePromotionSweepLoop } from '../modules/core/jobs/promotePendingEdges.js';
-import { startEmbeddingWorkerLoop, startEmbeddingBusListener, stopEmbeddingWorkerOutcome, assertEmbeddingObligationsReconciled } from '../modules/core/jobs/embedNodes.js';
+import { stopEmbeddingWorkerOutcome } from '../modules/core/jobs/embedNodes.js';
 import { stopEmbeddingPublisherOutcome } from '../modules/core/services/embedding/enqueue.js';
 import { settleStep, type EmbeddingStopOutcomes } from '../shared/lib/shutdownSteps.js';
 import { startGitMirrorSubscriber } from '../tools/gh/integrations/github/nodeWrittenSubscriber.js';
@@ -157,7 +148,6 @@ import {
 import { requestFirstEncryptionStorage, requestKeyStorage } from '../modules/core/lib/requestKeys.js';
 import { OPERATION_KEY_HEADER, requestOperationKeyStorage, stageRequestOperationKey } from '../shared/lib/requestOperationKey.js';
 import { emptyActor, requestActorStorage } from '../shared/lib/requestActor.js';
-import { isEmbeddingConfigured } from '../modules/core/lib/embedding/index.js';
 import { getBusClient } from '../shared/lib/bus/index.js';
 import { startAppRunBusListener, startAppRunSweepLoop } from '../modules/platform/jobs/appRuns.js';
 import { makeProdRunDeps } from '../modules/platform/jobs/appRunDeps.js';
@@ -169,7 +159,6 @@ import { mountWebhookRoutes } from '../modules/platform/api/webhooks.js';
 import { mountHealthRoutes, type ReadinessSource } from './api/health.js';
 import { mountCapabilitiesRoute } from './api/capabilities.js';
 import { mountModuleEndpointsRoute } from './api/moduleEndpoints.js';
-import { mountPublicAssetRoutes } from '../modules/core/api/assetPublic.js';
 import { mountEmailEventRoutes } from '../modules/platform/api/emailEvents.js';
 import { mountSlackEventRoutes } from '../modules/platform/api/slackEvents.js';
 import { mountTelegramEventRoutes } from '../modules/platform/api/telegramEvents.js';
@@ -188,7 +177,6 @@ import {
 } from '../modules/platform/integrations/googleDrive/auth.js';
 import { mountMailboxConnectRoutes } from '../modules/platform/integrations/mailboxConnect.js';
 import { mapSessionOutcomeResult, recordSessionOutcome } from '../modules/platform/lib/sessionOutcome.js';
-import { INDEXED_MEMORY_WHERE } from '../modules/core/lib/embedding/indexing.js';
 
 /**
  * #557: named once, because the raw-body capture in the body parser and the
@@ -541,7 +529,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     if (!(await persistStateOrFail(res, state, { provider: 'github', data: { redirect, returnTo, clientState } }))) {
       return;
     }
-    res.redirect(buildAuthUrl(state));
+    // #6772: the sign-in choice after "Switch account" asks for GitHub's account picker; nothing else does.
+    res.redirect(buildAuthUrl(state, { selectAccount: req.query.select_account === '1' }));
   });
 
   app.get('/auth/github/callback', authRate, async (req, res) => {
@@ -735,7 +724,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     if (!(await persistStateOrFail(res, state, { provider: 'google', data: { redirect, returnTo, clientState, providerNonceHash: nonceHash } }))) {
       return;
     }
-    res.redirect(buildGoogleAuthUrl(state, nonce));
+    // #6772: the sign-in choice after "Switch account" asks for Google's account chooser; nothing else does.
+    res.redirect(buildGoogleAuthUrl(state, nonce, { selectAccount: req.query.select_account === '1' }));
   });
 
   app.get('/auth/google/callback', authRate, async (req, res) => {
@@ -1208,7 +1198,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   mountDevLoginRoutes(app, db);
   mountPasskeyCeremonyRoutes(app);
   // #1632 S2b-2 (cor:dmo:130:08): the signing ceremony page; mounted only when the signing switch is on (#1895).
-  mountSigningCeremonyRoutes(app);
+  moduleManifests.core.routes.signingCeremony(app);
   // #3649 slice C: the grant signing ceremony, on the same switch.
   mountGrantSigningCeremonyRoutes(app);
   mountGrantSelectionSigningCeremonyRoutes(app);
@@ -1521,7 +1511,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
    *
    * ## This RESTORES the design rather than reversing it
    *
-   * The 2026-02-21 usage-data design is often quoted as "Hadron doesn't care
+   * The 2026-02-21 usage-data design is often quoted as "Amalit doesn't care
    * who sends it", which reads as deliberately open. That sentence is a lossy
    * summary. The design document it summarizes specifies:
    *
@@ -2039,10 +2029,9 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // Spec 040 §8 — webhook triggers (/hooks/<secret>/<name>?hpt=...).
   mountWebhookRoutes(app, db);
 
-  // Unauthenticated asset hotlinks (GET /assets/:id). Deliberately
-  // public and deliberately temporary — see the header of
-  // src/api/assetPublic.ts before touching or extending it.
-  mountPublicAssetRoutes(app, db);
+  // Unauthenticated asset hotlinks (GET /assets/:id): core's mount (`modules/core/module.ts`), at its place among the
+  // routes. Deliberately public and deliberately temporary — see the header of api/assetPublic.ts.
+  moduleManifests.core.routes.publicAssets(app);
 
   // #1906: /health runs SELECT 1 through this pool, so a wedged pool reads
   // unhealthy. #2998: /ready adds the first startup and the shutdown signal
@@ -2052,12 +2041,6 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
 
   // #430: interval-only retries of recorded Git failures; helper skips tests and the disable flag.
   startGitMirrorObligationSweepLoop(db);
-
-  // Background job: purge expired anonymous memories hourly.
-  // Skipped in test environments to avoid leaking timers.
-  if (process.env.NODE_ENV !== 'test' && process.env.DISABLE_ANON_CLEANUP !== 'true') {
-    startAnonymousMemoryCleanupLoop(db);
-  }
 
   // #1770 — retention for account-merge consent requests: a retired request
   // is deleted 30 days after the later of its expiry and consumption
@@ -2135,50 +2118,6 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     startPasskeyRegistrationNoticeLoop(db);
   }
 
-  // Background job: purge soft-deleted assets past their 24h recovery
-  // window (object first, then the row). Before this the janitor had no
-  // schedule at all — it only ran when someone invoked the file by hand,
-  // so expired assets' bytes accumulated in the bucket indefinitely.
-  if (process.env.NODE_ENV !== 'test' && process.env.DISABLE_ASSET_JANITOR !== 'true') {
-    startAssetJanitorLoop(db);
-  }
-
-  // #896 — retry sweep for assets stuck in scanStatus PENDING (inline
-  // scan at complete-upload is the primary path; this settles rows the
-  // inline pass couldn't). No-ops per run when SCAN_TOOL_URL is unset.
-  if (
-    process.env.NODE_ENV !== 'test' &&
-    process.env.DISABLE_ASSET_SCAN_SWEEP !== 'true'
-  ) {
-    startAssetScanSweepLoop(db);
-  }
-
-  // Background job (#889): daily sweep for object-store objects with no
-  // Asset row — the catch-all for every leak path the retention janitor
-  // cannot see (cascaded rows, encrypted memories, abandoned uploads).
-  // Deletes on the ABSENCE of a row, so it is dry-run until an operator
-  // sets ASSET_ORPHAN_REAP_ENABLED=true.
-  if (
-    process.env.NODE_ENV !== 'test' &&
-    process.env.DISABLE_ASSET_ORPHAN_SWEEP !== 'true'
-  ) {
-    startOrphanObjectReaperLoop(db);
-  }
-
-  // #2772: read the pgvector version once so the `vector.iterative_scan_unsupported` line (older than 0.8.0)
-  // appears at startup. It never throws and never refuses to start: an older version just uses the exact scan.
-  if (process.env.NODE_ENV !== 'test') void checkPgvectorAtBoot(db);
-
-  // Background job (#1140): hourly bounded sweep for Asset rows whose bytes are
-  // missing from object storage — the mirror of the orphan sweep. Read-only
-  // against the store; raises the `asset.bytes_missing` alarm.
-  if (
-    process.env.NODE_ENV !== 'test' &&
-    process.env.DISABLE_ASSET_BYTES_SWEEP !== 'true'
-  ) {
-    startAssetBytesSweepLoop(db);
-  }
-
   // Background job (#930, narrowed by #1114): end sessions past `expiresAt`,
   // stamping `autoExpiredAt`. Inactivity no longer ends anything — liveness is
   // derived at read time — so this loop honours the hard-expiry promise and
@@ -2216,61 +2155,17 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     startAccountLoginExpirySweepLoop(db);
   }
 
-  // PendingEdge rows retargeted to stable node ids are durable retry work.
-  // The inline timer is only a latency optimization; this sweep recovers the
-  // relationship after a restart or transient promotion failure.
-  if (
-    process.env.NODE_ENV !== 'test' &&
-    process.env.DISABLE_PENDING_EDGE_SWEEP !== 'true'
-  ) {
-    startPendingEdgePromotionSweepLoop(db);
-  }
-
-  // #1114 — the session-key cache's TTL sweep, on its OWN timer.
-  // Deliberately NOT gated on DISABLE_SESSION_REAPER: an eviction policy for
-  // process-held key material must not be reachable through another
-  // subsystem's off switch (#1120 review, Codex P2).
-  if (process.env.NODE_ENV !== 'test') {
-    startSessionKeySweepLoop();
-  }
-
   // #3996 — the App secret key cache's sweep, on its OWN timer for the same reason: it is never behind
   // DISABLE_SECRET_SWEEP (or any sibling flag), so unwrapped App keys cannot outlive SECRET_APP_KEY_CACHE_TTL_MS.
   if (process.env.NODE_ENV !== 'test') {
     startAppKeyCacheSweepLoop();
   }
 
-  // 033 — embedding worker sweep (retries / restarts / backfill). Skipped in
-  // tests (which drive embedNode/drainEmbeddingQueue directly). Warns if any
-  // memory is vector-indexed but no embedding endpoint is configured.
-  if (process.env.NODE_ENV !== 'test' && process.env.DISABLE_EMBED_WORKER !== 'true') {
-    // No legacy timestamp-only work may slip into the new token worker. Serving writes
-    // remains available with explicit pending status if operator reconciliation is needed.
-    let embeddingReady = false;
-    try { await assertEmbeddingObligationsReconciled(db); embeddingReady = true; }
-    catch (error) { console.error('[embed-worker] admission stays closed:', error); }
-    if (embeddingReady) startEmbeddingWorkerLoop(db);
-    // Same-process bus listener (spec 039): near-instant retries + backfill
-    // drains via embed.wake.v1. No-op (null) when NATS_URL is unset — the
-    // sweep loop above is the standalone fallback (D-2026-06-17-004).
-    if (embeddingReady) startEmbeddingBusListener(db).catch((err) => {
-      // A subscribe/consumer failure (broker auth, incompatible durable)
-      // must not become an unhandled rejection that can take boot down —
-      // the sweep loop above keeps draining regardless (PR-489 review,
-      // Codex P2 + Gemini).
-      console.error('[embed-worker] failed to start bus listener (sweep continues):', err);
-    });
-    void db.memory
-      .count({ where: { ...INDEXED_MEMORY_WHERE, deletedAt: null } })
-      .then((n) => {
-        if (n > 0 && !isEmbeddingConfigured()) {
-          console.warn(
-            `[embed-worker] ${n} memory(ies) have vectorIndexEnabled but EMBEDDING_API_URL is unset — ` +
-              `nodes will queue (embeddingPendingAt) but not embed until an endpoint is configured.`,
-          );
-        }
-      })
-      .catch(() => {});
+  // #6896: core's jobs (`modules/core/jobs/coreJobs.ts`), in their order, here, where the last of them stood: the
+  // embedding worker, whose start is awaited, so the jobs below still start after it. Each is off in tests and
+  // behind its own switch, as it was here.
+  for (const job of moduleManifests.core.jobs) {
+    if (job.disabledReason() === null) await job.start();
   }
 
   // Event pivot: the git mirror consumes evt.node.written.v1. Registers its

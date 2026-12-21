@@ -23,8 +23,8 @@ describe('#3451 shared OAuth branding', () => {
       const header = document.querySelector('main > header.hadron-header');
       expect(header).not.toBeNull();
       expect(header!.nextElementSibling?.tagName).toBe('H1');
-      expect(header!.textContent?.trim()).toBe('Hadron');
-      expect(header!.querySelector('img')?.getAttribute('alt')).toBe('Hadron');
+      expect(header!.textContent?.trim()).toBe('Amalit');
+      expect(header!.querySelector('img')?.getAttribute('alt')).toBe('Amalit');
       expect(header!.querySelector('img')?.getAttribute('width')).toBe('48');
       expect(header!.innerHTML).toBe(parseHTML(render(SIGNIN_PROMPT_TEMPLATE)).document.querySelector('header.hadron-header')!.innerHTML);
       for (const resource of document.querySelectorAll('img, source, script[src], link[href]')) {
@@ -124,7 +124,7 @@ describe('#3451 shared OAuth branding', () => {
     expect(document.querySelector('form')?.getAttribute('action')).toBe('/oauth/authorize');
     const img = header.querySelector('img')!, source = header.querySelector('source')!;
     expect(img.getAttribute('width')).toBe('48'); expect(img.getAttribute('height')).toBe('48');
-    expect(img.getAttribute('alt')).toBe('Hadron');
+    expect(img.getAttribute('alt')).toBe('Amalit');
     expect(source.getAttribute('media')).toBe('(prefers-color-scheme: dark)');
     const dark = source.getAttribute('srcset')!, light = img.getAttribute('src')!;
     expect(dark).not.toBe(light);

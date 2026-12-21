@@ -7,7 +7,7 @@
  * `activeAppByMcpSession` and `activeMemoryUrn` live for exactly one MCP
  * TRANSPORT session. Clients re-initialize transparently after a server
  * restart, so both silently evaporate mid-conversation. #1009 made that loss
- * legible, and recoverable for callers holding a Hadron session id
+ * legible, and recoverable for callers holding an Amalit session id
  * (`adoptAppFromSession`). This module is the remedy for everyone the session
  * anchor does not reach — most importantly plain memory work, which has no
  * session at all and whose only prior remedy was "re-select after every

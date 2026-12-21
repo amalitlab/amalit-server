@@ -17,7 +17,7 @@ import { createTestableMcpServer } from '../mcp/server.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { assertSpecPlacement } from '../../modules/core/lib/specPlacement.js';
 import { runContext } from '../../modules/platform/jobs/appRunDeps.js';
-import { hadronCreateNode, hadronUpdateNode } from '../../modules/platform/lib/runner/tools/nodeTools.js';
+import { amalitCreateNode, amalitUpdateNode } from '../../modules/platform/lib/runner/tools/nodeTools.js';
 import type { RunToolContext } from '../../modules/platform/lib/runner/tools/types.js';
 import { mergeMemoryGraph } from '../../modules/core/controller/operations/mergeMemories.js';
 
@@ -195,10 +195,10 @@ describe('#6248 node doors, in every covered memory', () => {
       triggerKind: 'MANUAL', entryNodeUrn: nodeUrn(x, 'entry'), status: 'RUNNING',
     } as never });
     const tool = { log: () => {}, db, run, principal: runContext(db, run) } as unknown as RunToolContext;
-    const ask = (def: typeof hadronCreateNode, loc: string, tags: string[]) => gql(def.execute(tool, { urn: nodeUrn(x, loc), name: 'n', tags }) as Promise<unknown>);
+    const ask = (def: typeof amalitCreateNode, loc: string, tags: string[]) => gql(def.execute(tool, { urn: nodeUrn(x, loc), name: 'n', tags }) as Promise<unknown>);
     return {
-      create: (loc: string, tags: string[]) => ask(hadronCreateNode, loc, tags),
-      update: (loc: string, tags: string[]) => ask(hadronUpdateNode, loc, tags),
+      create: (loc: string, tags: string[]) => ask(amalitCreateNode, loc, tags),
+      update: (loc: string, tags: string[]) => ask(amalitUpdateNode, loc, tags),
     };
   }
   it.each(['appShared', 'appKnowledge', 'personal'] as const)('%s: the run tools refuse a spec where the run may write', async (name) => {

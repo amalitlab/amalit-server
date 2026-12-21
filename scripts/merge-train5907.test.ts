@@ -23,16 +23,16 @@ describe('#5907 record', () => {
     const calls: string[] = [];
     const run = (cmd: string, args: string[]) => {
       calls.push([cmd, ...args].join(' '));
-      if (cmd === 'hadron' && args[0] === 'team' && args[1] === 'session' && args[2] === 'whoami')
+      if (cmd === 'amalit' && args[0] === 'team' && args[1] === 'session' && args[2] === 'whoami')
         return { code: 0, stdout: JSON.stringify({ workerName: 'Maren', workerId: 'worker-id', checked: true, active: true }), stderr: '' };
-      if (cmd === 'hadron' && args[0] === 'team' && args[1] === 'worker')
+      if (cmd === 'amalit' && args[0] === 'team' && args[1] === 'worker')
         return { code: 0, stdout: JSON.stringify({ id: 'worker-id', urn: 'hrn:worker:acme.com:team:maren', portalUrl: 'https://hadronmemory.com/app/u/hrn:worker:acme.com:team:maren' }), stderr: '' };
-      if (cmd === 'hadron' && args[0] === 'team' && args[1] === 'events') {
+      if (cmd === 'amalit' && args[0] === 'team' && args[1] === 'events') {
         const id = args[args.indexOf('--task') + 1];
         const number = id === 'build5812' ? 5812 : 5832;
         return { code: 0, stdout: JSON.stringify({ events: [{ payload: { head: batch.prHeads[number as 5812 | 5832], pullRequest: `https://github.com/amalitlab/hadron-server/pull/${number}` } }] }), stderr: '' };
       }
-      if (cmd === 'hadron' && args[0] === 'team' && args[1] === 'task' && args[2] === 'list') {
+      if (cmd === 'amalit' && args[0] === 'team' && args[1] === 'task' && args[2] === 'list') {
         const parent = args.includes('--parent') ? args[args.indexOf('--parent') + 1] : '';
         const url = args.includes('--ref') ? args[args.indexOf('--ref') + 1] : args[args.indexOf('--source') + 1];
         const number = parent ? Number(parent.slice(5)) : Number(url.split('/').at(-1));
@@ -51,9 +51,9 @@ describe('#5907 record', () => {
         if (args.includes('POST')) { comments.get(n)!.push(args[args.indexOf('-f') + 1].slice(5)); return { code: 0, stdout: '{}', stderr: '' }; }
         return { code: 0, stdout: JSON.stringify(comments.get(n)!.map(body => ({ body, assoc: 'MEMBER' }))), stderr: '' };
       }
-      if (cmd === 'hadron' && args[0] === 'team' && args[1] === 'chat' && args[2] === 'read')
+      if (cmd === 'amalit' && args[0] === 'team' && args[1] === 'chat' && args[2] === 'read')
         return { code: 0, stdout: JSON.stringify({ messages: messages.map(body => ({ body, at: '2026-12-02T15:01:00Z' })), prevBefore: null, readState: { suspectedStale: false } }), stderr: '' };
-      if (cmd === 'hadron' && args[0] === 'team' && args[1] === 'chat' && args[2] === 'post') {
+      if (cmd === 'amalit' && args[0] === 'team' && args[1] === 'chat' && args[2] === 'post') {
         messages.push(args[3]); return { code: 0, stdout: '{}', stderr: '' };
       }
       throw new Error(`unexpected command ${cmd} ${args.join(' ')}`);
@@ -90,7 +90,7 @@ describe('#5907 record', () => {
       const output: string[] = [], errors: string[] = [];
       expect(train.main(['record', '--result', path, '--signature', '— [Maren, Operator](https://hadronmemory.com/app/u/hrn:worker:acme.com:team:maren) · Model'], { run: w.run, out: (s: string) => output.push(s), err: (s: string) => errors.push(s), recordLockRoot: LOCKS })).toBe(0);
       expect(errors).toEqual([]);
-      expect(output.join('\n')).toContain(`hadron team task finish ${TASK1}`);
+      expect(output.join('\n')).toContain(`amalit team task finish ${TASK1}`);
       expect(w.messages).toHaveLength(1);
     } finally { unlinkSync(path); unlinkSync(join(dir, 'merge-train-push.json')); rmdirSync(dir); }
   });
@@ -149,7 +149,7 @@ describe('#5907 record', () => {
   it('finds an earlier batch announcement across chat pages without posting again', () => {
     const w = world();
     const run = (cmd: string, args: string[]) => {
-      if (cmd === 'hadron' && args[2] === 'read') {
+      if (cmd === 'amalit' && args[2] === 'read') {
         const page = args.includes('--before')
           ? { messages: [{ body: `Merge train batch ${HEAD}: prior announcement`, at: '2026-12-02T15:01:00Z' }], prevBefore: null, readState: { suspectedStale: false } }
           : { messages: [{ body: 'other work', at: '2026-12-02T15:02:00Z' }], prevBefore: 12, readState: { suspectedStale: false } };
@@ -165,7 +165,7 @@ describe('#5907 record', () => {
     const w = world();
     const run = (cmd: string, args: string[]) => {
       const r = w.run(cmd, args);
-      if (cmd === 'hadron' && args[2] === 'list' && args.includes('--ref')) {
+      if (cmd === 'amalit' && args[2] === 'list' && args.includes('--ref')) {
         const page = JSON.parse(r.stdout);
         const merge = page.tasks.find((t: { id: string }) => t.id === TASK1);
         page.tasks.push({ ...merge, id: 'another-merge', handle: 'AT0.3.1' });
@@ -208,7 +208,7 @@ describe('#5907 record', () => {
       const run = (cmd: string, args: string[]) => {
         if (kind === 'comments' && cmd === 'gh' && args[1].includes('/issues/5812/comments'))
           return { code: 0, stdout: JSON.stringify({ wrong: 'shape' }), stderr: '' };
-        if (kind === 'chat' && cmd === 'hadron' && args[2] === 'read')
+        if (kind === 'chat' && cmd === 'amalit' && args[2] === 'read')
           return { code: 0, stdout: JSON.stringify({ messages: [] }), stderr: '' };
         return w.run(cmd, args);
       };

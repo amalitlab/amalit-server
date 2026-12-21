@@ -1,0 +1,118 @@
+/**
+ * hadron-server#6890 (slice 26 of #6864): `proj`'s task doors reach `team`'s launch, session end, context reset, stop
+ * check, wake budget lock, host key doors and event payload view through slots of `proj` (`modules/proj/needs.ts`,
+ * "The task doors' slots"), filled by `team` with its own functions as they are. What this file holds:
+ *
+ * - the test setup and the composition fill each of the seven slots under `team`'s name, with a frozen record whose
+ *   members are `team`'s own functions, nothing added and nothing removed;
+ * - an empty slot refuses: a call through it rejects, it never reads as "nothing to do";
+ * - `resolvers.agentTask.ts` and `lib/agentTasks/matcher.ts` import no file of `team`, statically or dynamically.
+ *
+ * The first test loads nothing of the composition's hooks, so what it reads is what the setup provided. The second
+ * loads the composition's hooks file in a fresh module graph and reads what it provided.
+ */
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it, vi } from 'vitest';
+import { projNeeds } from '../../modules/proj/needs.js';
+
+const TASK_SLOTS = ['assigneeStops', 'wakeBudget', 'assignmentLaunch', 'sessionEnds', 'contextResets', 'hostKeyDoors', 'eventPayloads'] as const;
+type TaskSlot = (typeof TASK_SLOTS)[number];
+
+/** `team`'s own functions, as `team` defines them: what each slot must hold, not what a test substitutes. */
+async function teamFunctions(): Promise<Record<TaskSlot, Record<string, unknown>>> {
+  const enforce = await import('../../modules/team/lib/stopSignals/enforce.js');
+  const dueWakes = await import('../../modules/team/lib/tickers/dueWakes.js');
+  const launch = await import('../../modules/team/lib/hostOperations/launch.js');
+  const sessionEnd = await import('../../modules/team/lib/hostOperations/sessionEnd.js');
+  const contextReset = await import('../../modules/team/lib/contextReset/contextReset.js');
+  const hostKey = await import('../../modules/team/lib/hostOperations/hostKey.js');
+  const darkWorker = await import('../../modules/team/lib/agentTasks/darkWorker.js');
+  return {
+    assigneeStops: { refuseStoppedAssignee: enforce.refuseStoppedAssignee },
+    wakeBudget: { lockWakeBudget: dueWakes.lockWakeBudget },
+    assignmentLaunch: { launchForAssignment: launch.launchForAssignment },
+    sessionEnds: { requestSessionEnd: sessionEnd.requestSessionEnd, withdrawSessionEndRequests: sessionEnd.withdrawSessionEndRequests },
+    contextResets: { requestContextResetSafely: contextReset.requestContextResetSafely },
+    hostKeyDoors: { keyHostId: hostKey.keyHostId, runAsSelfRecordedKeyCall: hostKey.runAsSelfRecordedKeyCall },
+    eventPayloads: { eventPayloadFor: darkWorker.eventPayloadFor },
+  };
+}
+
+function expectSameMembers(slot: string, record: object, teamOwn: Record<string, unknown>) {
+  expect(Object.isFrozen(record), slot).toBe(true);
+  expect(Object.keys(record).sort(), slot).toEqual(Object.keys(teamOwn).sort());
+  for (const [member, fn] of Object.entries(teamOwn)) expect((record as Record<string, unknown>)[member], `${slot}.${member}`).toBe(fn);
+}
+
+async function expectFilledByTeam(needs: typeof projNeeds) {
+  const providers = needs.providers() as Record<string, string[]>;
+  for (const slot of TASK_SLOTS) expect(providers[slot], slot).toEqual(['team']);
+  expect(needs.unfilled()).toEqual([]);
+  const own = await teamFunctions();
+  for (const slot of TASK_SLOTS) {
+    const read = (needs.use as (s: string) => () => Promise<object>)(slot);
+    expectSameMembers(slot, await read(), own[slot]);
+  }
+}
+
+describe('an empty task-door slot refuses, it never answers "nothing to do" (#6890)', () => {
+  it('each slot is required: emptied, it is named unfilled, `use` throws NeedsUnfilledError, and a call through it rejects', async () => {
+    // Loaded here, before the composition test below resets the module graph: a module loaded after that reset would
+    // be a second register and a second error class, not the ones the setup filled.
+    const { NeedsUnfilledError } = await import('../../shared/lib/needs.js');
+    const calls = await import('../../modules/proj/lib/agentTasks/taskWriteNeeds.js');
+    const restore = projNeeds.clearForTests();
+    try {
+      for (const slot of TASK_SLOTS) {
+        expect(projNeeds.unfilled(), slot).toContain(`proj.${slot}`);
+        expect(() => (projNeeds.use as (s: string) => unknown)(slot), slot).toThrow(NeedsUnfilledError);
+      }
+      // The calls the task doors make: each rejects, so the door fails; none answers as if there were nothing to do.
+      const tx = {} as never;
+      await expect(calls.refuseStoppedAssignee(tx, 'app', 'worker', new Date())).rejects.toThrow(NeedsUnfilledError);
+      await expect(calls.lockWakeBudget(tx, 'app')).rejects.toThrow(NeedsUnfilledError);
+      await expect(calls.launchForAssignment(tx, { appId: 'a', taskId: 't', workerId: 'w' })).rejects.toThrow(NeedsUnfilledError);
+      await expect(calls.requestSessionEnd(tx, {} as never)).rejects.toThrow(NeedsUnfilledError);
+      await expect(calls.withdrawSessionEndRequests(tx, 'w', new Date())).rejects.toThrow(NeedsUnfilledError);
+      await expect(calls.requestContextResetSafely(tx, {} as never)).rejects.toThrow(NeedsUnfilledError);
+      await expect(calls.keyHostId(tx, { appKeyId: 'k', appId: 'a' })).rejects.toThrow(NeedsUnfilledError);
+      await expect(calls.runAsSelfRecordedKeyCall(async () => 1)).rejects.toThrow(NeedsUnfilledError);
+      await expect(calls.eventPayloadFor({ type: 't', appId: 'a', payload: {} }, {} as never)).rejects.toThrow(NeedsUnfilledError);
+      await expect(calls.lockStopFence(tx, 'app', 'shared')).rejects.toThrow(NeedsUnfilledError);
+    } finally {
+      restore();
+    }
+  });
+});
+
+describe("proj's task-door slots are filled by team, with team's own functions (#6890)", () => {
+  it('in the test setup', async () => {
+    await expectFilledByTeam(projNeeds);
+  });
+
+  it('in the composition', async () => {
+    vi.resetModules();
+    try {
+      await import('../hooks.js');
+      const { projNeeds: composed } = await import('../../modules/proj/needs.js');
+      await expectFilledByTeam(composed);
+    } finally {
+      vi.resetModules();
+    }
+  });
+});
+
+describe("proj's task doors import no file of team (#6890)", () => {
+  const files = [
+    '../../modules/proj/api/graphql/schema/resolvers.agentTask.ts',
+    '../../modules/proj/lib/agentTasks/matcher.ts',
+  ];
+  for (const rel of files) {
+    it(rel.replace('../../modules/', ''), () => {
+      const text = readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
+      const specifiers = [...text.matchAll(/(?:from\s+|import\(\s*)'([^']+)'/g)].map((m) => m[1]);
+      expect(specifiers.filter((s) => /(^|\/)team\//.test(s))).toEqual([]);
+    });
+  }
+});

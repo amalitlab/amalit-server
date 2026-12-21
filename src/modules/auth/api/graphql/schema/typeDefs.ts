@@ -125,6 +125,15 @@ export const authTypeDefs = `#graphql
   type User {
     "Live organization memberships, visible only to the person and platform admins. Empty under impersonation, App keys, runs and worker sessions. Unpaged, ordered by membership creation."
     organizationMemberships: [UserOrganizationMembership!]!
+    """
+    True when \`organizationMemberships\` was withheld from the caller, so an empty list there means "hidden", not "no
+    organizations" (#7504, hrn:node:hadronmemory.com:specs:cor:dmo:040:03). True for an App key, an App run, a worker session, an admin acting as the
+    person, and another person's profile read by anyone who is not a platform admin. False for the person reading their
+    own record and for a platform admin, also when the list is empty. It says only that the WHOLE list was withheld:
+    an organization that was deleted or a membership that has ended is left out of a list that was shown, and this
+    stays false then. The list and this flag come from one decision.
+    """
+    organizationMembershipsWithheld: Boolean!
     "Live shared memberships only; null for unsupported viewers or deleted users, empty for no intersection. Default 20, cap 200, nonnegative offset, organization id order. Impersonation stays in its one organization. Pages are live across requests."
     sharedOrganizations(limit: Int, offset: Int): SharedOrganizationsPage
     id: ID!
@@ -392,7 +401,7 @@ export const authTypeDefs = `#graphql
   }
 
   """
-  A company or team that owns one or more Hadron memories.
+  A company or team that owns one or more Amalit memories.
   """
   type Organization {
     id: ID!
@@ -746,6 +755,9 @@ export const authTypeDefs = `#graphql
     read gates remain applicable. Every mutation except
     stopImpersonation is rejected. Every request re-validates the session
     row, so stopping it (or demoting the admin) kills the token immediately.
+    userRef is a user id, handle or hrn:user:<handle> URN; an email is refused
+    (URN_NOT_QUALIFIED). The caller's authority is judged before the target is
+    looked up.
     """
     startImpersonation(orgRef: String!, userRef: String!, reason: String): StartImpersonationResult!
     """

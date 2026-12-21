@@ -39,6 +39,8 @@ const ALLOWED_IMPORTERS: Record<string, string[]> = {
     // These two use `writeNodeFile` and `removeNodeFile` only.
     'src/tools/gh/integrations/github/mirrorNodeMove.ts',
     'src/tools/gh/jobs/sweepGitMirrorObligations.ts',
+    // Uses `preflightNodeFile` only: filesystem path checks, no database and no `git`.
+    'src/tools/gh/integrations/github/pushMemoryToGit.ts',
   ],
   [`${MIRROR}/syncGraphFromGithub.ts`]: [
     'src/composition/controller/controller.ts',

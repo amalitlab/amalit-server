@@ -14,7 +14,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { typeResolvers } from '../../../../composition/api/graphql/schema/resolvers.types.js';
-import { hadronUpdateNode } from '../../lib/runner/tools/nodeTools.js';
+import { amalitUpdateNode } from '../../lib/runner/tools/nodeTools.js';
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<Record<string, unknown>>>;
 
@@ -114,7 +114,7 @@ describe('#1336 no other path mints HUMAN', () => {
     const org = await db.memory.findUniqueOrThrow({ where: { id: memoryId }, select: { organizationId: true } });
     const run = { principal: portal(), db, run: { id: 'run', organizationId: org.organizationId } } as never;
     const args = { urn: 'hrn:node:human-org:mem:a', content: 'by run' };
-    expect(await refusedWith(hadronUpdateNode.execute(run, args))).toBe('AUTHORING_ATTESTATION_MISSING');
+    expect(await refusedWith(amalitUpdateNode.execute(run, args))).toBe('AUTHORING_ATTESTATION_MISSING');
     expect(await stored('a')).toMatchObject({ authorshipKind: 'TASK', authoredByHuman: null });
   });
 

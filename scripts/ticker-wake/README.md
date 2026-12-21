@@ -31,7 +31,7 @@ logged them as not on the roster. Each pass now reads every live ticker of the
 App and its live subscribers (`tickers { subscribers }`, paged), and lists
 Orca's terminals. A worker is reachable on this host when exactly one worktree
 among those terminals carries its CLI binding
-(`<git-dir>/hadron-team-session.json`, written by `hadron team session start`),
+(`<git-dir>/hadron-team-session.json`, written by `amalit team session start`),
 and that binding names the worker's CURRENT session (George's #2161 P2, Ada
 #26314). The script reads the worker's newest session from the server
 (`sessions(workerRef, limit: 1)`, newest first). It must be open, be that
@@ -73,12 +73,12 @@ subscriber read stops the pass, as a failed `dueWakes` read does.
   the pass stops; updating the checkout on orca1 is a separate host grant, and
   `once --dry` comes first.
 - **Nudge (#2138 §5.2).** One line that names the exact commands, checked
-  against the released CLI v0.26.0: run `hadron team chat read --mentions-me
-  --limit 1` (it prints `cursor #C; channel head #H`), then `hadron team chat
+  against the released CLI v0.26.0: run `amalit team chat read --mentions-me
+  --limit 1` (it prints `cursor #C; channel head #H`), then `amalit team chat
   read --mentions-me --since C --all` and act on the tagged messages it
   returns; only if that read succeeded and you saw all of its output (if your
   tool truncated or saved it, read the rest first; if you can't, don't mark),
-  `hadron team chat mark-read --through H` with the H that read printed; then
+  `amalit team chat mark-read --through H` with the H that read printed; then
   continue your in-progress work; end your turn only if you have none (a tick
   lands mid-build too, so it never tells a worker to stop; Diego, #28498).
   Never an unfiltered
@@ -100,7 +100,7 @@ subscriber read stops the pass, as a failed `dueWakes` read does.
   moves the read cursor and stamps the channel check that #2154's evidence
   resolver reads (Codex turns that obeyed the older text read with their own
   `--since` and never marked read, Yuri #26114). A task
-  assignment also names the task (`hadron team task get <id>`, or `task list`
+  assignment also names the task (`amalit team task get <id>`, or `task list`
   for several). A `live-check` ticker fires an ordinary TICK reason, so it is
   delivered exactly like any tick.
 - **Reasons.** TICK, or TICK joined with MENTION: nudge once, then ack. Since
@@ -122,7 +122,7 @@ subscriber read stops the pass, as a failed `dueWakes` read does.
   cursor stalls or 50 pages pass, the wake is held. If that read fails, the
   alarm is not found, its rule is not a plain rule, or someone already
   acknowledged it, the wake is held for the next pass. The nudge tells the
-  receiver to act and then run `hadron team alarm ack <eventId>`: delivery is
+  receiver to act and then run `amalit team alarm ack <eventId>`: delivery is
   never an acknowledgement (cor:agt:050:20), so only the receiver can stop the
   climb. A finished child names the child task. `END_SESSION` stays left alone,
   because it needs the host poller, which isn't running. Any other task event,
@@ -404,7 +404,7 @@ existing receipt remediation remain separate; rollout requires Hugo's actual gra
 
 ## Open-task line (#2613)
 
-Every wake this script types ends with ` You have N open task(s) (as read when this was sent); run `hadron team task mine`.` when the delivered worker holds assigned PENDING or STARTED tasks in the wake App (the same set as `hadron team task mine`). The count comes from the existing `agentTasks` read under this script's credential, shared in `scripts/lib/openTaskLine.ts`. Zero adds nothing; a refused, malformed or over-budget read also adds nothing and never says "none", and logs ONE diagnostic per delivery attempt naming only the worker and a closed reason (`refused`, `malformed`, `timeout` or `page_cap`), never anything the read returned (#2630). The count is the read as of send: it is read before the final gates and is never revalidated after them. Existing wake text is unchanged ahead of the added line. Merging deploys nothing. Fresh/recovery briefs and the future in-poller delivery (hadron-cli#907) are out of scope; that delivery needs the same line.
+Every wake this script types ends with ` You have N open task(s) (as read when this was sent); run `amalit team task mine`.` when the delivered worker holds assigned PENDING or STARTED tasks in the wake App (the same set as `amalit team task mine`). The count comes from the existing `agentTasks` read under this script's credential, shared in `scripts/lib/openTaskLine.ts`. Zero adds nothing; a refused, malformed or over-budget read also adds nothing and never says "none", and logs ONE diagnostic per delivery attempt naming only the worker and a closed reason (`refused`, `malformed`, `timeout` or `page_cap`), never anything the read returned (#2630). The count is the read as of send: it is read before the final gates and is never revalidated after them. Existing wake text is unchanged ahead of the added line. Merging deploys nothing. Fresh/recovery briefs and the future in-poller delivery (hadron-cli#907) are out of scope; that delivery needs the same line.
 
 ## Hold reasons (`holds.log`, #2746)
 

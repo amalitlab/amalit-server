@@ -14,7 +14,9 @@ import * as settle from '../hostOperations/settle.js';
 
 describe('#6888 the alarm settings\' bounds are proj\'s words', () => {
   it('each bound has the value it had', () => {
-    expect({ ...words }).toEqual({
+    // hadron-server#6891 added the list of subscribable alarm types to the file; `projWords6891.test.ts` holds it.
+    const { SUBSCRIBABLE_ALARM_TYPES: _subscribable, ...bounds } = words;
+    expect(bounds).toEqual({
       HOST_LAPSE_CHECK_INS_DEFAULT: 3, HOST_LAPSE_CHECK_INS_MIN: 2, HOST_LAPSE_CHECK_INS_MAX: 10,
       SESSION_END_GRACE_DEFAULT_MINUTES: 10, SESSION_END_GRACE_MIN_MINUTES: 1, SESSION_END_GRACE_MAX_MINUTES: 1440,
       HOST_REPORT_TIMEOUT_DEFAULT_MINUTES: 60, HOST_REPORT_TIMEOUT_MIN_MINUTES: 5, HOST_REPORT_TIMEOUT_MAX_MINUTES: 1440,

@@ -66,9 +66,9 @@ const run = (cmd, args) => {
     return ok({});
   }
   if (cmd === 'gh' && m) return { code: 0, stdout: JSON.stringify((load().comments[m[1]] ?? []).map((body) => ({ body, assoc: 'MEMBER' }))), stderr: '' };
-  if (cmd === 'hadron' && args[2] === 'read')
+  if (cmd === 'amalit' && args[2] === 'read')
     return ok({ messages: load().messages.map((body) => ({ body, at: '2026-12-01T00:01:00Z' })), prevBefore: null, readState: { suspectedStale: false } });
-  if (cmd === 'hadron' && args[2] === 'post') {
+  if (cmd === 'amalit' && args[2] === 'post') {
     hold();
     appendFileSync(statePath + '.writes.' + label, 'chat\\n');
     const s = load(); s.messages.push(args[3]); save(s);
@@ -231,8 +231,8 @@ describe('#6180 record lock: ownership and release (in process)', () => {
       const m = a[1]?.match(/\/issues\/(\d+)\/comments/);
       if (cmd === 'gh' && m && a.includes('POST')) { (comments[m[1]] ??= []).push(a[a.indexOf('-f') + 1].slice(5)); return ok({}); }
       if (cmd === 'gh' && m) return ok((comments[m[1]] ?? []).map((body) => ({ body, assoc: 'MEMBER' })));
-      if (cmd === 'hadron' && a[2] === 'read') return ok({ messages: messages.map((body) => ({ body, at: '2026-12-01T00:01:00Z' })), prevBefore: null, readState: { suspectedStale: false } });
-      if (cmd === 'hadron' && a[2] === 'post') { messages.push(a[3]); return ok({}); }
+      if (cmd === 'amalit' && a[2] === 'read') return ok({ messages: messages.map((body) => ({ body, at: '2026-12-01T00:01:00Z' })), prevBefore: null, readState: { suspectedStale: false } });
+      if (cmd === 'amalit' && a[2] === 'post') { messages.push(a[3]); return ok({}); }
       throw new Error(`unexpected command ${cmd} ${a.join(' ')}`);
     };
     return { run, calls, comments, messages, batch: b };
@@ -247,14 +247,14 @@ describe('#6180 record lock: ownership and release (in process)', () => {
 
   it('releases the lock when record refuses partway (a data error after the lock is taken)', () => {
     const w = world();
-    const run = (cmd: string, a: string[]) => (cmd === 'hadron' && a[2] === 'post' ? { code: 1, stdout: '', stderr: 'x' } : w.run(cmd, a));
+    const run = (cmd: string, a: string[]) => (cmd === 'amalit' && a[2] === 'post' ? { code: 1, stdout: '', stderr: 'x' } : w.run(cmd, a));
     expect(() => train.recordTrain(run, w.batch, REPO, { recordLockRoot: lockRoot })).toThrow(/announcement failed/);
     expect(readdirSync(lockRoot)).toEqual([]);
   });
 
   it('releases the lock when the runner throws an unexpected error', () => {
     const w = world();
-    const run = (cmd: string, a: string[]) => { if (cmd === 'hadron' && a[2] === 'read') throw new Error('runner exploded'); return w.run(cmd, a); };
+    const run = (cmd: string, a: string[]) => { if (cmd === 'amalit' && a[2] === 'read') throw new Error('runner exploded'); return w.run(cmd, a); };
     expect(() => train.recordTrain(run, w.batch, REPO, { recordLockRoot: lockRoot })).toThrow(/runner exploded/);
     expect(readdirSync(lockRoot)).toEqual([]);
   });
@@ -293,7 +293,7 @@ describe('#6180 record lock: ownership and release (in process)', () => {
     const name = train.recordLockName(REPO, HEAD);
     const theirs = '{"pid":424242}\n';
     const run = (cmd: string, a: string[]) => {
-      if (cmd === 'hadron' && a[2] === 'post') { rmSync(join(lockRoot, name)); writeFileSync(join(lockRoot, name), theirs); }
+      if (cmd === 'amalit' && a[2] === 'post') { rmSync(join(lockRoot, name)); writeFileSync(join(lockRoot, name), theirs); }
       return w.run(cmd, a);
     };
     let result: { finishCommands: string[] } | undefined;
@@ -320,7 +320,7 @@ describe('#6180 record lock: ownership and release (in process)', () => {
     // Captured here and asserted below: an assertion thrown inside the runner would be handled as a failed post.
     let beforeRelease: { outcome: string; runnerCalls: number } | undefined;
     const run = (cmd: string, a: string[]) => {
-      if (cmd === 'hadron' && a[2] === 'post') {
+      if (cmd === 'amalit' && a[2] === 'post') {
         rmSync(join(lockRoot, name));
         writeFileSync(join(lockRoot, name), '{"pid":424242}\n');
         beforeRelease = { outcome: recordThird(), runnerCalls: third.calls.length };
@@ -338,7 +338,7 @@ describe('#6180 record lock: ownership and release (in process)', () => {
     const name = train.recordLockName(REPO, HEAD);
     let seen: Record<string, unknown> | undefined;
     const run = (cmd: string, a: string[]) => {
-      if (cmd === 'hadron' && a[2] === 'post') seen = JSON.parse(readFileSync(join(lockRoot, name), 'utf8'));
+      if (cmd === 'amalit' && a[2] === 'post') seen = JSON.parse(readFileSync(join(lockRoot, name), 'utf8'));
       return w.run(cmd, a);
     };
     train.recordTrain(run, w.batch, REPO, { recordLockRoot: lockRoot });
@@ -350,7 +350,7 @@ describe('#6180 record lock: ownership and release (in process)', () => {
   it('a lock removed during the run is reported, not recreated or failed over (BLIND F3)', () => {
     const w = world();
     const name = train.recordLockName(REPO, HEAD);
-    const run = (cmd: string, a: string[]) => { if (cmd === 'hadron' && a[2] === 'post') rmSync(join(lockRoot, name)); return w.run(cmd, a); };
+    const run = (cmd: string, a: string[]) => { if (cmd === 'amalit' && a[2] === 'post') rmSync(join(lockRoot, name)); return w.run(cmd, a); };
     let result: { finishCommands: string[] } | undefined;
     const err = stderrOf(() => { result = train.recordTrain(run, w.batch, REPO, { recordLockRoot: lockRoot }); });
     expect(result!.finishCommands).toHaveLength(2);
@@ -362,7 +362,7 @@ describe('#6180 record lock: ownership and release (in process)', () => {
     const w = world();
     const name = train.recordLockName(REPO, HEAD);
     const run = (cmd: string, a: string[]) => {
-      if (cmd === 'hadron' && a[2] === 'post') { rmSync(join(lockRoot, name)); writeFileSync(join(lockRoot, name), 'x'); return { code: 1, stdout: '', stderr: 'x' }; }
+      if (cmd === 'amalit' && a[2] === 'post') { rmSync(join(lockRoot, name)); writeFileSync(join(lockRoot, name), 'x'); return { code: 1, stdout: '', stderr: 'x' }; }
       return w.run(cmd, a);
     };
     const err = stderrOf(() => { expect(() => train.recordTrain(run, w.batch, REPO, { recordLockRoot: lockRoot })).toThrow(/announcement failed/); });

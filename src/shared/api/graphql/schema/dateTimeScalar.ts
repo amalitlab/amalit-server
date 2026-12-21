@@ -27,7 +27,7 @@
 // scalar — hadron-cli (genqlient) needs a `DateTime: string` binding.
 //
 // The guarantee is "parseable by Date.parse", not "byte-for-byte ISO UTC":
-// values Hadron mints go through `Date.toISOString()`, while a provider
+// values Amalit mints go through `Date.toISOString()`, while a provider
 // pass-through value (calendar / mail / drive) keeps the provider's own
 // representation so a non-UTC offset survives. Anything unparseable is
 // rejected rather than forwarded — see serializeDateTime.
@@ -58,7 +58,7 @@ function fromEpochMillis(millis: number, raw: unknown): string {
  * Coerce a resolver's return value to a timestamp string every client can parse.
  *
  * The contract is `Date.parse`-able, which is what #205 is actually about.
- * Hadron-minted values (Prisma `Date`s) always come out as ISO 8601 UTC. A
+ * Amalit-minted values (Prisma `Date`s) always come out as ISO 8601 UTC. A
  * string is only passed through when it already parses — that preserves the
  * representation a provider chose, including a non-UTC offset that
  * round-tripping through `toISOString()` would flatten to Z.
@@ -123,7 +123,7 @@ export const dateTimeScalar = new GraphQLScalarType({
   name: 'DateTime',
   description:
     'A timestamp string, e.g. "2026-07-30T12:34:56.789Z". Guaranteed parseable ' +
-    'by Date.parse / new Date() — never epoch milliseconds. Values Hadron mints ' +
+    'by Date.parse / new Date() — never epoch milliseconds. Values Amalit mints ' +
     'are ISO 8601 UTC; a value passed through from an external provider keeps ' +
     "that provider's representation (which may carry a non-UTC offset).",
   serialize: serializeDateTime,

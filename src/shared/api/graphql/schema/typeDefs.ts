@@ -12,7 +12,7 @@ export const baseTypeDefs = `#graphql
   """
   A timestamp string, e.g. '2026-07-30T12:34:56.789Z'.
 
-  Guaranteed parseable by Date.parse / new Date(). Values Hadron mints are
+  Guaranteed parseable by Date.parse / new Date(). Values Amalit mints are
   ISO 8601 UTC; a value passed through from an external provider (calendar,
   mail, drive) keeps that provider's representation, which may carry a
   non-UTC offset — so compare instants, don't compare these as strings.

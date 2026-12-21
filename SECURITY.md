@@ -14,5 +14,5 @@ with you.
 ## Scope
 
 This policy covers this repository (`hadron-server`). Reports about other
-Hadron repositories belong in those repositories, under the same private
+Amalit repositories belong in those repositories, under the same private
 route.

@@ -43,14 +43,57 @@ function keys(mapping, indentation, key) {
 // text. An unterminated quote fails loudly. Newlines inside a quoted string are kept, so line numbers still line up.
 // An alias is `*name` where a node starts too, with an optional tag (`!!str *x`): `rm -rf *tmp` in a plain scalar is text.
 const NODE_START = /(^|\n|[[{,])[ \t]*$|:[ \t]+$|(^|\n|[ \t])[?-][ \t]+$/;
-function structure(mapping) {
+// #7495: a tag (`!!str`) or an anchor (`&a`), in any order, may sit between the node start and its quote or block scalar.
+const DECORATIONS = /(?<=^|[\s[{,])(?:![^\s,\]}]*|&[^\s,\]}]+)[ \t]+/g;
+const atNodeStart = out => NODE_START.test(out.replace(new RegExp(`(?:${DECORATIONS.source})+$`), ''));
+// A key with a plain value (`key: text`): its deeper-indented lines continue that scalar, so a quote there is text.
+const PLAIN_VALUE = /^([ \t]*(?:[-?][ \t]+)*)[^\s:#\[{"'|>&!*-][^:]*:[ \t]+[^\s\[{"'|>&!*#]/;
+const lineIndent = line => line.match(/^[ \t]*/)[0].length;
+// `where` and the line of the opening quote are named in the refusal; none of the YAML text is.
+function structure(mapping, where = 'the mapping') {
   let out = '';
+  let depth = 0; // flow collections opened where a node starts (a bracket in plain text is not one)
+  let plain = null; // the key column of the plain scalar the lines below continue, or null
+  const startOfLine = () => out.slice(out.lastIndexOf('\n') + 1);
   for (let i = 0; i < mapping.length; i++) {
     const c = mapping[i];
-    if (c === '#' && (i === 0 || /\s/.test(mapping[i - 1]))) {
+    if (c === '\n') {
+      const line = startOfLine();
+      const value = PLAIN_VALUE.exec(line);
+      // Inside a flow collection (`{`/`[` still open) a line is no plain `key: value` of the block structure.
+      if (depth > 0) plain = null;
+      else if (value) plain = value[1].length;
+      else if (line.trim() && !(plain !== null && lineIndent(line) > plain)) plain = null;
+      out += c;
+    } else if (c === '#' && (i === 0 || /\s/.test(mapping[i - 1]))) {
       while (i < mapping.length && mapping[i] !== '\n') i++;
-      out += '\n';
-    } else if ((c === '"' || c === "'") && NODE_START.test(out)) {
+      i--; // the newline itself is handled by the first branch, so the line state sees this line
+    } else if ((c === '[' || c === '{') && atNodeStart(out)) {
+      depth++;
+      out += c;
+    } else if ((c === ']' || c === '}') && depth > 0) {
+      depth--;
+      out += c;
+    } else if ((c === '|' || c === '>') && atNodeStart(out) && /^[+\-1-9]{0,2}[ \t]*(#[^\n]*)?(\r?\n|$)/.test(mapping.slice(i + 1))) {
+      // A block scalar: its body (the lines indented deeper than the key) is text, not structure. Newlines are kept.
+      // The parent's column: the key's for `- k: |`, the dash's for a bare `- |` (a body there is indented past the dash).
+      const line = startOfLine();
+      const prefix = line.replace(/^([ \t]*(?:[-?][ \t]+)*).*$/, '$1');
+      const key = /:/.test(line.slice(prefix.length)) ? prefix.length : prefix.search(/[-?][ \t]+$/) >= 0 ? prefix.search(/[-?][ \t]+$/) : lineIndent(line);
+      out += c;
+      i = mapping.indexOf('\n', i);
+      if (i === -1) break;
+      while (true) {
+        const end = mapping.indexOf('\n', i + 1);
+        const line = mapping.slice(i + 1, end === -1 ? mapping.length : end);
+        if (line.trim() && lineIndent(line) <= key) break;
+        out += '\n';
+        i = end === -1 ? mapping.length : end;
+        if (end === -1) break;
+      }
+      i--;
+    } else if ((c === '"' || c === "'") && atNodeStart(out) && !(plain !== null && /^[ \t]*$/.test(startOfLine()) && startOfLine().length > plain)) {
+      const opened = mapping.slice(0, i).split('\n').length;
       let text = '';
       let closed = false;
       for (i++; i < mapping.length; i++) {
@@ -58,7 +101,7 @@ function structure(mapping) {
         if (mapping[i] === c) { if (c === "'" && mapping[i + 1] === "'") { text += "''"; i++; continue; } closed = true; break; }
         text += mapping[i];
       }
-      assert.ok(closed, 'the mapping has an unterminated quoted string, so the guard cannot read it');
+      assert.ok(closed, `${where} has an unterminated quoted string opened at line ${opened}, so the guard cannot read it`);
       out += (text === '<<' ? '<<' : '""') + text.replace(/[^\n]/g, '');
     } else out += c;
   }
@@ -67,7 +110,7 @@ function structure(mapping) {
 
 function refuseMergeKeyOrAlias(mapping, where) {
   const written = mapping.replace(/\r/g, '').split('\n');
-  structure(mapping).split('\n').forEach((line, i) => {
+  structure(mapping, where).split('\n').forEach((line, i) => {
     assert.ok(!/(^|[\s{,])<<\s*:/.test(line), `${where} must not use a YAML merge key (<<): ${written[i]?.trim()}`);
     assert.ok(!/(^[ \t]*|:[ \t]+|-[ \t]+|[[{,][ \t]*)(![^\s,\]}]*[ \t]+)?\*[^\s,\]}]+/.test(line), `${where} must not use a YAML alias (*name): ${written[i]?.trim()}`);
   });
@@ -248,4 +291,69 @@ test('readiness is an explicit GET 200 and unknown routes remain 404', async () 
   assert.equal((await fetch(`${base}/__test/status`)).status, 404);
   assert.equal((await fetch(`${base}/unknown`)).status, 404);
   assert.equal((await fetch(`${base}/__test/ready`, { method: 'POST' })).status, 404);
+});
+
+// #7495: the tokenizer's known gaps, read against the functions above (not a full YAML parser; the node-regressions lane has no
+// install, so `yaml` is not importable). Each fixture is a mapping as the guard reads it.
+const WHERE = 'the provider-mock healthcheck';
+const refuses = (mapping, pattern) => assert.throws(() => refuseMergeKeyOrAlias(mapping, WHERE), pattern);
+const accepts = mapping => assert.doesNotThrow(() => refuseMergeKeyOrAlias(mapping, WHERE));
+
+test('#7495 gap 1: a tag or an anchor before a quote still reads the string, so a # inside it hides nothing', () => {
+  refuses('    inline: {n: !!str "x # y", <<: *off}', /merge key/);
+  refuses("    inline: {n: &a 'x # y', <<: *off}", /merge key/);
+  refuses('    inline: {n: &a !!str "x # y", <<: *off}', /merge key/);
+  refuses('    inline: {n: !!str "x # y", z: *off}', /alias/);
+  // Controls: the same shapes without a merge key or alias pass, and the untagged form is refused as before.
+  accepts('    inline: {n: !!str "x # y"}');
+  accepts("    inline: {n: &a 'x # y'}");
+  refuses('    inline: {n: "x # y", <<: *off}', /merge key/);
+});
+
+test('#7495 gap 2: quote-looking text in a block or multi-line plain scalar does not open a string', () => {
+  // A line-leading quote in one block scalar, closed by the next one's, used to swallow the merge key between them.
+  refuses('    a: |\n      "\n    <<: *off\n    b: |\n      "', /merge key/);
+  refuses('    a: first\n      "x\n    <<: *off\n    b: second\n      y"', /merge key/);
+  // A lone leading quote in a block scalar is text, not an unterminated string.
+  accepts('    a: |\n      "just one');
+  accepts('    a: >-\n      it is a "\n    b: 1');
+  // Text in a scalar that looks like a merge key or alias is text; the same line outside the scalar is refused.
+  accepts('    a: |\n      <<: *off\n    b: 1');
+  refuses('    a: |\n      text\n    <<: *off', /merge key/);
+});
+
+test('#7495 gap 3: an unterminated quote names the mapping and the line, and quotes none of the YAML', () => {
+  let message = '';
+  try { refuseMergeKeyOrAlias('    ok: 1\n    note: "zzq\n    x: 1', WHERE); } catch (error) { message = error.message; }
+  assert.match(message, /unterminated quoted string/);
+  assert.match(message, /the provider-mock healthcheck/);
+  assert.match(message, /line 2/);
+  assert.doesNotMatch(message, /zzq|x: 1/);
+});
+
+test('#7495 review: a block scalar under a sequence item ends at the key\'s column, not the dash\'s', () => {
+  refuses('    list:\n      - k: |\n          text\n        <<: *off', /merge key/);
+  refuses('    list:\n      - k: |\n          text\n        z: *off', /alias/);
+  accepts('    list:\n      - k: |\n          <<: *off\n        z: 1');
+});
+
+test('#7495 review: the plain-scalar skip does not apply inside a multi-line flow collection', () => {
+  refuses('    inline: {\n      a: 1,\n        "x # y": 2, <<: *off }', /merge key/);
+  refuses("    inline: {\n      a: 1,\n        'x # y': *off }", /alias/);
+  refuses('    inline: [\n      a: 1,\n        "x # y", *off ]', /alias/);
+  accepts('    inline: {\n      a: 1,\n        "x # y": 2 }');
+});
+
+test('#7495 review 2: a bare `- |` block scalar ends at the dash\'s column', () => {
+  refuses('    list:\n      - |\n        "\n    <<: *off\n    other:\n      - |\n        "', /merge key/);
+  refuses('    list:\n      - !!str |\n        "\n    <<: *off\n    other:\n      - |\n        "', /merge key/);
+  accepts('    list:\n      - |\n        <<: *off\n      - x');
+});
+
+test('#7495 review 2: a bracket that is plain text does not count as an open flow collection', () => {
+  // A stray `}` in a plain scalar must not close the flow collection below it (the multi-line flow case stays refused) ...
+  refuses('    a: foo}\n    b: {\n      c: 1,\n        "x # y": 2, <<: *off }', /merge key/);
+  // ... and a stray `{` or `[` must not switch the plain-continuation skip off for the rest of the mapping.
+  refuses('    a: foo{\n    b: first\n      "x\n    <<: *off\n    c: second\n      y"', /merge key/);
+  refuses('    a: foo[\n    b: first\n      "x\n    <<: *off\n    c: second\n      y"', /merge key/);
 });

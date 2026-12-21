@@ -567,7 +567,7 @@ export const agentTaskAlarmMutations = {
   },
 
   /**
-   * #4937 (hrn:node:hadronmemory.com:specs:cor:agt:050:31): report whether work exists OUTSIDE Hadron for the App (GitHub
+   * #4937 (hrn:node:hadronmemory.com:specs:cor:agt:050:31): report whether work exists OUTSIDE Amalit for the App (GitHub
    * issues and the like). Until an App's first report the lead cadence alarm does not exist for it; once the latest report
    * says `exist: true` it does. Whoever manages the App (hrn:node:hadronmemory.com:specs:cor:dmo:050:12), through the
    * stall schedule's door exactly: `resolveParticipatedApp` (a non-participant gets APP_NOT_FOUND, the missing App's
@@ -582,7 +582,7 @@ export const agentTaskAlarmMutations = {
     { appRef, exist, instruction }: { appRef: string; exist: unknown; instruction?: ActInstruction | null },
     ctx: Context,
   ) => {
-    if (typeof exist !== 'boolean') throw badInput('exist is true when work exists outside Hadron and false when none does.');
+    if (typeof exist !== 'boolean') throw badInput('exist is true when work exists outside Amalit and false when none does.');
     const participated = await resolveParticipatedApp(ctx, appRef);
     const { app } = participated;
     const actor = withInstruction(participated.actor, instruction);

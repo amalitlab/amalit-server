@@ -316,10 +316,12 @@ export interface PendingChecksNeed {
 }
 
 /**
- * What a host key did, as the callers of this slot record it: a refused session write, a refused App write, and a read
- * (hadron-server#6888: `proj`'s `teamHealth` door for the App's own key records through this slot). `team` knows more.
+ * What a host key did, as the callers of this slot record it: a refused session write, a refused App write, a read
+ * (hadron-server#6888: `proj`'s `teamHealth` door for the App's own key; hadron-server#6890: `proj`'s task doors) and a
+ * task write (hadron-server#6890: `proj`'s task doors; hadron-server#6891: `proj`'s defect-link door, which never admits
+ * a key, records only its refusal). `team` knows more.
  */
-export type PlatformHostKeyAction = 'session' | 'app_write' | 'read';
+export type PlatformHostKeyAction = 'session' | 'app_write' | 'read' | 'task_write';
 
 /** Host keys (cor:agt:070:04, cor:agt:070:07). See "`hostKeys`" at the head of this file. */
 export interface HostKeysNeed {

@@ -24,13 +24,15 @@ import { Prisma } from '../../../../generated/prisma/index.js';
 import { readGrantForUpdate } from './live.js';
 import { grantStateSql } from './state.js';
 
-export type GrantManageCode = 'GRANT_NOT_MANAGER' | 'GRANT_NOT_FOUND' | 'GRANT_NOT_REQUESTER' | 'GRANT_NOT_PENDING';
+export type GrantManageCode = 'GRANT_NOT_MANAGER' | 'GRANT_NOT_FOUND' | 'GRANT_NOT_REQUESTER' | 'GRANT_NOT_PENDING' | 'GRANT_USE_HAS_NO_NOTE';
 
 const MESSAGES: Record<GrantManageCode, string> = {
   GRANT_NOT_MANAGER: 'Only whoever manages this App, a grant\'s issuer or a held worker on a validated instruction can do that, and the grant must exist.',
   GRANT_NOT_FOUND: 'Grant not found.',
   GRANT_NOT_REQUESTER: 'Only the one who asked for a grant can withdraw it.',
   GRANT_NOT_PENDING: 'A grant that has been activated cannot be withdrawn; revoke it instead.',
+  // #6518: told only to whoever manages the App, after the gate; every other caller gets GRANT_NOT_MANAGER.
+  GRANT_USE_HAS_NO_NOTE: 'This use was recorded without a note, so there is nothing to blank.',
 };
 
 /** A refusal of a manage call. The text is fixed per code: it never carries an id or a submitted value. */

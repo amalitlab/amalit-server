@@ -7,7 +7,7 @@
  */
 import { z } from 'zod';
 import { signingSurfacePolicy } from '../../modules/auth/lib/signing/surface.js';
-import type { HadronMcpServer as McpServer } from '../../shared/mcp/hadronMcpServer.js';
+import type { AmalitMcpServer as McpServer } from '../../shared/mcp/amalitMcpServer.js';
 import type { PrismaClient } from '../../generated/prisma/index.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import type { Context } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';

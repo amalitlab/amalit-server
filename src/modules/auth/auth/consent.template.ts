@@ -18,6 +18,11 @@
  *     ← `handleAuthorizePost`.
  *   - The hidden `_csrf` input MUST match the cookie set by the
  *     `generateCsrfToken` call in the GET handler.
+ *   - #6772: a second form (`#switch-account`, after the decision form, hidden fields only) POSTs to
+ *     `/oauth/authorize/switch` with the same `_csrf` and the whole authorize query, including `response_type`; its
+ *     `login_provider` and `code_delivery` fields are spliced in at `{{switchOptionalFields}}` only when the request
+ *     carried them. Its inputs use single spaces, so the decision form's `state` line stays unique (the code-page
+ *     variant replaces that line).
  */
 
 import { HADRON_HEADER, HADRON_HEADER_STYLE } from './hadron-header.template.js';
@@ -47,6 +52,8 @@ export const CONSENT_TEMPLATE = `<!doctype html>
       --code-bg: #f0f0f0;
       --deny-border: #ccc;
       --deny-hover: #f0f0f0;
+      /* #6772 — the "Switch account" link: a pair, so dark mode keeps AA contrast on the card. */
+      --link: #0a66ff;
       /* #559 — the honest-grant notice. A matched PAIR like every other colour
          here (#318): the block sets a background, so it must pin its own text
          colour or a forced-dark pass recolours the inherited text against an
@@ -64,6 +71,7 @@ export const CONSENT_TEMPLATE = `<!doctype html>
         --code-bg: #333;
         --deny-border: #555;
         --deny-hover: #333;
+        --link: #6ea8ff;
         --warn-bg: #3a2c14;
         --warn-border: #8a6524;
         --warn-text: #f2ddba;
@@ -129,6 +137,14 @@ export const CONSENT_TEMPLATE = `<!doctype html>
     button[name="decision"][value="approve"]:hover { background: #0855d0; }
     button[name="decision"][value="deny"]      { background: transparent; color: var(--text); border: 1px solid var(--deny-border); }
     button[name="decision"][value="deny"]:hover { background: var(--deny-hover); }
+    /* #6772 — the "Not you? Switch account" control: a small line under the decision, a link-styled button. */
+    /* #6772 — "Not you? Switch account" sits on the "Signed in as" line, next to what it corrects; its button submits
+       the #switch-account form below by the form attribute. Link-styled, with a 24px hit area (WCAG 2.5.8). */
+    form#switch-account { display: none; }
+    button.switch {
+      padding: 0.25rem 0; border: 0; background: none;
+      font: inherit; color: var(--link); text-decoration: underline; cursor: pointer;
+    }
   </style>
 ${HADRON_HEADER_STYLE}
 </head>
@@ -136,8 +152,8 @@ ${HADRON_HEADER_STYLE}
   <main>
     ${HADRON_HEADER}
     <h1>Authorize {{clientName}}</h1>
-    <p id="signed-in-as">Signed in as <strong>{{account}}</strong></p>
-    <p>The application <strong>{{clientName}}</strong> is requesting access to your Hadron account.</p>
+    <p id="signed-in-as">Signed in as <strong>{{account}}</strong> <span class="switch-line">Not you? <button type="submit" form="switch-account" class="switch">Switch account</button></span></p>
+    <p>The application <strong>{{clientName}}</strong> is requesting access to your Amalit account.</p>
     <p>Returns to: <code>{{redirectAnchor}}</code></p>
     <ul>
       <li>Scope: <code>{{scope}}</code></li>
@@ -158,6 +174,18 @@ ${HADRON_HEADER_STYLE}
       <input type="hidden" name="state"                 value="{{state}}">
       <button type="submit" name="decision" value="deny">Deny</button>
       <button type="submit" name="decision" value="approve">Approve</button>
+    </form>
+    <form method="post" action="/oauth/authorize/switch" autocomplete="off" id="switch-account">
+      <input type="hidden" name="_csrf" value="{{csrfToken}}">
+      <input type="hidden" name="response_type" value="code">
+      <input type="hidden" name="client_id" value="{{clientId}}">
+      <input type="hidden" name="redirect_uri" value="{{redirectUri}}">
+      <input type="hidden" name="code_challenge" value="{{codeChallenge}}">
+      <input type="hidden" name="code_challenge_method" value="{{codeChallengeMethod}}">
+      <input type="hidden" name="resource" value="{{resource}}">
+      <input type="hidden" name="scope" value="{{scope}}">
+      <input type="hidden" name="state" value="{{state}}">
+      {{switchOptionalFields}}
     </form>
   </main>
 </body>

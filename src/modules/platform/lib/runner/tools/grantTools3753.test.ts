@@ -18,7 +18,7 @@ import { admitAndExecuteTool, ToolDeniedError } from '../toolAdmission.js';
 import { grantCreateMutations } from '../../../api/graphql/schema/resolvers.grantCreate.js';
 import { dropTestActions, seedReadableNodes, seedWorld, type World } from '../../grants/grantFixtures3668.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../workerSignature.js';
-import { hadronCreateGrant, hadronListGrants, resolveRunTools } from '../../../../../composition/lib/runner/tools/index.js';
+import { amalitCreateGrant, amalitListGrants, resolveRunTools } from '../../../../../composition/lib/runner/tools/index.js';
 import type { AppRun } from '../../../../../generated/prisma/index.js';
 import type { RunToolContext } from './types.js';
 
@@ -40,7 +40,7 @@ async function mintRun(appId: string, agentId: string | null, over: Record<strin
 }
 const ctxOf = (run: AppRun): RunToolContext => ({ log: vi.fn(), db, run, principal: runContext(db, run) });
 const entry = () => ({ entryNode: pubNode });
-const ask = (run: AppRun, args: Record<string, unknown> = {}) => hadronCreateGrant.execute(ctxOf(run), { action: 'schedule.create', values: entry(), reason: 'nightly digest', ...args }) as Promise<{ id: string; status: string }>;
+const ask = (run: AppRun, args: Record<string, unknown> = {}) => amalitCreateGrant.execute(ctxOf(run), { action: 'schedule.create', values: entry(), reason: 'nightly digest', ...args }) as Promise<{ id: string; status: string }>;
 const rows = () => db.$queryRawUnsafe<any[]>('SELECT * FROM grants ORDER BY created_at');
 const events = () => db.$queryRawUnsafe<any[]>('SELECT * FROM grant_events');
 async function refused(p: Promise<unknown>): Promise<string | undefined> {
@@ -148,15 +148,15 @@ describe('hadron_create_grant (#3753)', () => {
     const run = await mintRun(w.appId, w.agentId);
     const other = await mintRun(w.appId, w.agentId);
     const wrongRun = { ...ctxOf(run), principal: runContext(db, other) };
-    expect(await refused(hadronCreateGrant.execute(wrongRun, { action: 'schedule.create', values: entry(), reason: 'x' }))).toBe('APP_NOT_FOUND');
+    expect(await refused(amalitCreateGrant.execute(wrongRun, { action: 'schedule.create', values: entry(), reason: 'x' }))).toBe('APP_NOT_FOUND');
     const app2Run = await mintRun(w.app2Id, w.agentId);
     const wrongApp = { ...ctxOf(run), principal: runContext(db, app2Run) };
-    expect(await refused(hadronCreateGrant.execute(wrongApp, { action: 'schedule.create', values: entry(), reason: 'x' }))).toBe('APP_NOT_FOUND');
+    expect(await refused(amalitCreateGrant.execute(wrongApp, { action: 'schedule.create', values: entry(), reason: 'x' }))).toBe('APP_NOT_FOUND');
     // #3919: AppRun.agentId is required, so an agentless run can only be built by hand; the guard is kept for such a context.
     const noAgent = { ...ctxOf(run), run: { ...run, agentId: null } as unknown as AppRun };
-    expect(await refused(hadronCreateGrant.execute(noAgent, { action: 'schedule.create', values: entry(), reason: 'x' }))).toBe('APP_NOT_FOUND');
+    expect(await refused(amalitCreateGrant.execute(noAgent, { action: 'schedule.create', values: entry(), reason: 'x' }))).toBe('APP_NOT_FOUND');
     const notRun = { ...ctxOf(run), principal: { ...runContext(db, run), clientId: 'other' } };
-    expect(await refused(hadronCreateGrant.execute(notRun as never, { action: 'schedule.create', values: entry(), reason: 'x' }))).toBe('APP_NOT_FOUND');
+    expect(await refused(amalitCreateGrant.execute(notRun as never, { action: 'schedule.create', values: entry(), reason: 'x' }))).toBe('APP_NOT_FOUND');
     expect(await rows()).toHaveLength(0);
   });
 
@@ -189,27 +189,27 @@ describe('hadron_create_grant (#3753)', () => {
   });
 
   it('B12: the policy chain gates tool.hadron_create_grant at cost 1; a denial writes nothing', async () => {
-    expect(hadronCreateGrant.policyAction ?? `tool.${hadronCreateGrant.name}`).toBe('tool.hadron_create_grant');
-    expect(hadronCreateGrant.policyAction ?? `tool.${hadronCreateGrant.name}`).not.toBe(hadronListGrants.policyAction ?? `tool.${hadronListGrants.name}`);
-    expect(hadronCreateGrant.cost).toBe(1);
+    expect(amalitCreateGrant.policyAction ?? `tool.${amalitCreateGrant.name}`).toBe('tool.hadron_create_grant');
+    expect(amalitCreateGrant.policyAction ?? `tool.${amalitCreateGrant.name}`).not.toBe(amalitListGrants.policyAction ?? `tool.${amalitListGrants.name}`);
+    expect(amalitCreateGrant.cost).toBe(1);
     const run = await mintRun(w.appId, w.agentId);
     const seen: Array<[string, number]> = [];
-    await expect(admitAndExecuteTool(hadronCreateGrant, { action: 'schedule.create', values: entry(), reason: 'x' }, { toolCtx: ctxOf(run), onToolCall: async (a, c) => { seen.push([a, c]); return false; } })).rejects.toBeInstanceOf(ToolDeniedError);
+    await expect(admitAndExecuteTool(amalitCreateGrant, { action: 'schedule.create', values: entry(), reason: 'x' }, { toolCtx: ctxOf(run), onToolCall: async (a, c) => { seen.push([a, c]); return false; } })).rejects.toBeInstanceOf(ToolDeniedError);
     expect(seen).toEqual([['tool.hadron_create_grant', 1]]);
     expect(await rows()).toHaveLength(0);
-    await admitAndExecuteTool(hadronCreateGrant, { action: 'schedule.create', values: entry(), reason: 'x' }, { toolCtx: ctxOf(run), onToolCall: async () => true });
+    await admitAndExecuteTool(amalitCreateGrant, { action: 'schedule.create', values: entry(), reason: 'x' }, { toolCtx: ctxOf(run), onToolCall: async () => true });
     expect(await rows()).toHaveLength(1);
   });
 
   it('B17: through the kernel path a refusal keeps its code and the values stay out of the log', async () => {
     const run = await mintRun(w.appId, w.agentId);
     const c = ctxOf(run);
-    await expect(admitAndExecuteTool(hadronCreateGrant, { action: 'schedule.create', values: { entryNode: 'bad id' }, reason: 'secretish' }, { toolCtx: c, onToolCall: async () => true }))
+    await expect(admitAndExecuteTool(amalitCreateGrant, { action: 'schedule.create', values: { entryNode: 'bad id' }, reason: 'secretish' }, { toolCtx: c, onToolCall: async () => true }))
       .rejects.toMatchObject({ name: 'ToolExecutionError' });
     await ask(run).then(() => undefined);
     expect(c.log as ReturnType<typeof vi.fn>).not.toHaveBeenCalled();
     const c2 = ctxOf(run);
-    await hadronCreateGrant.execute(c2, { action: 'schedule.create', values: entry(), reason: 'do not log me' });
+    await amalitCreateGrant.execute(c2, { action: 'schedule.create', values: entry(), reason: 'do not log me' });
     const lines = (c2.log as ReturnType<typeof vi.fn>).mock.calls.map((x) => String(x[0]));
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(/^requested grant \S+ for schedule\.create$/);
@@ -250,7 +250,7 @@ describe('hadron_create_grant (#3753)', () => {
   it('the principal must name THIS run AND this run\'s App: a principal with the right client id but another App is refused', async () => {
     const run = await mintRun(w.appId, w.agentId);
     const wrongApp = { ...runContext(db, run), appId: w.app2Id };
-    expect(await refused(hadronCreateGrant.execute({ ...ctxOf(run), principal: wrongApp as never }, { action: 'schedule.create', values: entry(), reason: 'x' }))).toBe('APP_NOT_FOUND');
+    expect(await refused(amalitCreateGrant.execute({ ...ctxOf(run), principal: wrongApp as never }, { action: 'schedule.create', values: entry(), reason: 'x' }))).toBe('APP_NOT_FOUND');
     expect(await rows()).toHaveLength(0);
   });
 
@@ -279,11 +279,11 @@ describe('hadron_create_grant (#3753)', () => {
     const run = await mintRun(w.appId, w.agentId, { userId: w.user2Id });
     const person = { ...runContext(db, run), clientId: undefined };
     for (const principal of [person, { ...runContext(db, run), clientId: 'user:x' }, { ...runContext(db, run), clientId: `run:${generateId()}` }]) {
-      expect(await refused(hadronCreateGrant.execute({ ...ctxOf(run), principal: principal as never }, { action: 'schedule.create', values: entry(), reason: 'x' }))).toBe('APP_NOT_FOUND');
+      expect(await refused(amalitCreateGrant.execute({ ...ctxOf(run), principal: principal as never }, { action: 'schedule.create', values: entry(), reason: 'x' }))).toBe('APP_NOT_FOUND');
     }
     expect(await rows()).toHaveLength(0);
-    expect(Object.keys((hadronCreateGrant.inputSchema as any).properties).sort()).toEqual(['action', 'expiresAt', 'maxUses', 'reason', 'startsAt', 'values']);
-    expect((hadronCreateGrant.inputSchema as any).additionalProperties).toBe(false);
+    expect(Object.keys((amalitCreateGrant.inputSchema as any).properties).sort()).toEqual(['action', 'expiresAt', 'maxUses', 'reason', 'startsAt', 'values']);
+    expect((amalitCreateGrant.inputSchema as any).additionalProperties).toBe(false);
   });
 
   it('core run arm: a run row of another App, or naming another agent, is refused by the core itself (the locked run row, not the caller, decides)', async () => {

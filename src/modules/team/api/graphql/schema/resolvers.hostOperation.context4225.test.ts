@@ -94,7 +94,7 @@ describe('a host reports context size with the terminal report', () => {
     expect(t.contextTokens).toBe(183_412);
     expect(t.contextMeasuredAt).toEqual(measuredAt);
     const roster = await Q.teamRoster({}, { appRef: app.id }, ctx(manager.id));
-    const view = F.TeamRosterEntry.terminal(roster.workers.find((e: any) => e.workerId === kit.id));
+    const view = await F.TeamRosterEntry.terminal(roster.workers.find((e: any) => e.workerId === kit.id));
     expect(view.contextTokens).toBe(183_412);
     expect(view.contextMeasuredAt).toEqual(measuredAt);
   });

@@ -1,5 +1,5 @@
 /**
- * #4111 test support: a SOURCE cluster with the full Hadron schema and an agent_team_events history keyed by that
+ * #4111 test support: a SOURCE cluster with the full Amalit schema and an agent_team_events history keyed by that
  * cluster's xids, and a TARGET cluster provisioned with the operator prerequisites P1/P2 (restore_admin, owner and
  * serve roles, a superuser-made template holding `vector`). Throwaway clusters only.
  */

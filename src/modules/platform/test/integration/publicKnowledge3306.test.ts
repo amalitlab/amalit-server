@@ -11,7 +11,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../appWithKey.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { runAuthContext } from '../../../auth/lib/auth/runPrincipal.js';
-import { hadronReadNode, hadronCreateNode } from '../../lib/runner/tools/nodeTools.js';
+import { amalitReadNode, amalitCreateNode } from '../../lib/runner/tools/nodeTools.js';
 import { canReadMemory, canWriteToMemory, filterReadableMemoryIds, getMemoryAccess, EXPLICIT_REF } from '../../../core/mcp/access-control.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { getAccessibleMemoryIds } from '../../../core/api/graphql/schema/resolvers.helpers.js';
@@ -69,7 +69,7 @@ describe('#3306 PUBLIC knowledge for a principal with no user', () => {
     expect(node).toMatchObject({ content: 'secret pub' });
   });
   it('RED: a userless run reads it through hadron_read_node', async () => {
-    expect(await hadronReadNode.execute(f.tool, { urn: urn(f.pub) })).toMatchObject({ content: 'secret pub' });
+    expect(await amalitReadNode.execute(f.tool, { urn: urn(f.pub) })).toMatchObject({ content: 'secret pub' });
   });
   it.each(['key', 'run'] as const)('RED: the MCP point gate admits it for the %s principal, read-only', async who => {
     const principal = who === 'key' ? f.keyPrincipal : f.runPrincipal;
@@ -87,7 +87,7 @@ describe('#3306 PUBLIC knowledge for a principal with no user', () => {
     const principal = who === 'key' ? f.keyPrincipal : f.runPrincipal;
     const agent = await db.agent.create({ data: { id: generateId(), organizationId: f.orgA.id, urn: `${f.orgA.urn}:ag-${who}`, name: 'Ag' } });
     await db.appAgent.create({ data: { appId: f.app.id, agentId: agent.id } });
-    const attempt = () => rejection(hadronCreateNode.execute({ ...f.tool, principal: principal as never }, { urn: urn(f.pub, 'docs:new'), name: 'new' }));
+    const attempt = () => rejection(amalitCreateNode.execute({ ...f.tool, principal: principal as never }, { urn: urn(f.pub, 'docs:new'), name: 'new' }));
     const before = await attempt();
     await db.agentMemoryItem.create({ data: { agentId: agent.id, memoryId: f.pub.id, role: 'read-write' } });
     const withItem = await attempt();
@@ -108,8 +108,8 @@ describe('#3306 PUBLIC knowledge for a principal with no user', () => {
     });
     it.each(['orgVisible', 'appScoped', 'group', 'deleted'] as const)('%s stays refused to a userless run exactly like an unknown memory', async name => {
       const memory = f[name];
-      const bad = await rejection(hadronReadNode.execute(f.tool, { urn: urn(memory) }));
-      const unknown = await rejection(hadronReadNode.execute(f.tool, { urn: `hrn:node:${f.orgB.urn}:nosuchmemory:${LOC}` }));
+      const bad = await rejection(amalitReadNode.execute(f.tool, { urn: urn(memory) }));
+      const unknown = await rejection(amalitReadNode.execute(f.tool, { urn: `hrn:node:${f.orgB.urn}:nosuchmemory:${LOC}` }));
       expect(bad).not.toBeNull();
       expect(bad!.message.replace(memory.urn, 'X')).toBe(unknown!.message.replace(`${f.orgB.urn}:nosuchmemory`, 'X'));
     });

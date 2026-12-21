@@ -6,7 +6,7 @@
  * `objectCtx` stays defined in `createMcpServerInstance`: the node tools and the object tools share it, so it arrives
  * through `deps` rather than being copied.
  */
-import type { HadronMcpServer as McpServer } from '../../shared/mcp/hadronMcpServer.js';
+import type { AmalitMcpServer as McpServer } from '../../shared/mcp/amalitMcpServer.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { textResult } from '../../shared/mcp/textResult.js';
