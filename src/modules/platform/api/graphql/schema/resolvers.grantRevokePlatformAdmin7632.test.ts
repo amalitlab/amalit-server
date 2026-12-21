@@ -199,7 +199,7 @@ describe('#7632: what stays refused on a person\'s App, each the one answer an u
     const adminWorkerSession = (await db.session.create({ data: { id: generateId(), appId: w.appId, userId: adminId, workerId: w.workerId, agentId: w.agentId } })).id;
     const person = { db, userId: adminId, roles: ['ADMIN'] };
     const unknown = await grantManageMutations.revokeGrant(null, { ref: generateId() }, person as never).catch((e) => e);
-    const instruction = { kind: 'LIVE_CHAT', ref: 'live-chat-1' };
+    const instruction = { kind: 'LIVE_CHAT' as const, ref: 'live-chat-1' };
     const e = await grantManageMutations.revokeGrant(null, { ref: g, instruction }, { ...person, sessionId: adminWorkerSession } as never).catch((x) => x);
     expect(e).toMatchObject({ extensions: { code: 'GRANT_NOT_MANAGER' } });
     expect(e.message).toBe(unknown.message);
