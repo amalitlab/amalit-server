@@ -2515,7 +2515,7 @@ export function closeFenceAtEnd(text: string): string {
   return text;
 }
 
-/** #7241 — {@link closeFenceAtEnd} without its warning: the closed text (the text itself where nothing needs closing), or null where no closing lines work. `legacy` is the pass before #7376 (and #7583) and must stay byte-identical to it. */
+/** #7241 — {@link closeFenceAtEnd} without its warning: the closed text (the text itself where nothing needs closing), or null where no closing lines work. `legacy` is main's pass before #7376 and must stay byte-identical to it. */
 function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
   closeScans = 0;
   if (!/`{3}|~{3}/.test(text)) return text;
