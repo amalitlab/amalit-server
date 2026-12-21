@@ -33,7 +33,7 @@ function box(over: { configEnv?: boolean } = {}): Box {
   const home = join(root, 'home'); mkdirSync(home);
   const config = join(root, 'config'); const projects = join(config, 'projects', 'proj'); mkdirSync(projects, { recursive: true });
   const stateDir = join(root, 'state');
-  const env: Record<string, string> = { HOME: home, HADRON_SHED_REMINDER_STATE_DIR: stateDir, PATH: process.env.PATH ?? '' };
+  const env: Record<string, string> = { HOME: home, AMALIT_SHED_REMINDER_STATE_DIR: stateDir, PATH: process.env.PATH ?? '' };
   if (over.configEnv !== false) env.CLAUDE_CONFIG_DIR = config;
   return { root, home, config, projects, stateDir, env, transcript: join(projects, `${SID}.jsonl`) };
 }

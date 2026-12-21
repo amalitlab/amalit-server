@@ -12,6 +12,7 @@
  * Per FR-014: encrypts `storage_key` at rest for encrypted memories.
  */
 
+import { readRenamedEnv } from '../../../../shared/lib/renamedEnv.js';
 import { assetLimitCaller, requireAssetBytesHeadroom } from '../../lib/asset/ownerBytes.js';
 import { countsForOwnerOf } from '../../../auth/lib/ownerLimits/countsFor.js';
 import type { Asset, PrismaClient } from '../../../../generated/prisma/index.js';
@@ -140,11 +141,11 @@ export async function completeAssetUpload(
   }
   // Scan posture (#896). When the scan tool is configured, the row is
   // born PENDING and scanned INLINE right below — the scanner wins and
-  // HADRON_ASSET_SCAN_AUTO_CLEAN is ignored, so flipping the hatch off
+  // AMALIT_ASSET_SCAN_AUTO_CLEAN is ignored, so flipping the hatch off
   // is safe the moment SCAN_TOOL_URL is live.
   //
   // When no scanner is configured, the legacy hatch still applies: born
-  // CLEAN under HADRON_ASSET_SCAN_AUTO_CLEAN=true (the 2026-08-06 prod
+  // CLEAN under AMALIT_ASSET_SCAN_AUTO_CLEAN=true (the 2026-08-06 prod
   // unblock — without it every upload is permanently undownloadable,
   // since nothing else transitions PENDING → CLEAN and
   // `mintAssetDownloadUrl` gates on CLEAN). Do not remove the hatch as
@@ -152,7 +153,7 @@ export async function completeAssetUpload(
   // turning it off without a scanner silently breaks every download.
   const scannerConfigured = isScanConfigured();
   const autoClean =
-    !scannerConfigured && process.env.HADRON_ASSET_SCAN_AUTO_CLEAN === 'true';
+    !scannerConfigured && readRenamedEnv('ASSET_SCAN_AUTO_CLEAN') === 'true';
 
   // Promote the VERIFIED bytes to the key the Asset will reference.
   //

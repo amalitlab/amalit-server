@@ -165,14 +165,14 @@ it('signing keyset does not repeat a row when a newer request is inserted before
 it('legacy arrays stay independent of cursor encryption configuration', async () => {
     await pollRows(['a', 'b']); jobs(['a', 'b']);
     await db.signingRequest.createMany({ data: Array.from({ length: 2 }, () => ({ id: generateId(), nodeId, revision: 1, requesterUserId: userId, approvalHash: 'a'.repeat(64), payloadVersion: 'hadron-signature-v3', state: 'open', expiresAt: new Date(Date.now() + 3600000) })) });
-    const key = process.env.HADRON_ENCRYPTION_KEY;
-    delete process.env.HADRON_ENCRYPTION_KEY;
+    const key = process.env.AMALIT_ENCRYPTION_KEY;
+    delete process.env.AMALIT_ENCRYPTION_KEY;
     try {
         expect(await Q.webPolls(null, { orgRef: orgId, first: 1 }, ctx())).toHaveLength(1);
         expect(await N.signingRequests({ id: nodeId }, { first: 1 }, ctx())).toHaveLength(1);
     } finally {
-        if (key === undefined) delete process.env.HADRON_ENCRYPTION_KEY;
-        else process.env.HADRON_ENCRYPTION_KEY = key;
+        if (key === undefined) delete process.env.AMALIT_ENCRYPTION_KEY;
+        else process.env.AMALIT_ENCRYPTION_KEY = key;
     }
 });
 
@@ -218,12 +218,12 @@ it('canonical signing filters agree with effectiveRequestState for every stored 
 it('canonical poll pages and run-tool report the existing missing cursor-key configuration error', async () => {
     await pollRows(['a', 'b']); jobs(['a', 'b']);
     const run = await db.appRun.findUniqueOrThrow({ where: { id: runId } });
-    const original = process.env.HADRON_ENCRYPTION_KEY;
-    delete process.env.HADRON_ENCRYPTION_KEY;
+    const original = process.env.AMALIT_ENCRYPTION_KEY;
+    delete process.env.AMALIT_ENCRYPTION_KEY;
     try {
-        await expect(Q.webPollsPage(null, { orgRef: orgId, first: 1 }, ctx())).rejects.toThrow('HADRON_ENCRYPTION_KEY env var is required');
-        await expect(webPollList.execute({ db, run, principal: ctx(), log: () => {} }, { first: 1 })).rejects.toThrow('HADRON_ENCRYPTION_KEY env var is required');
+        await expect(Q.webPollsPage(null, { orgRef: orgId, first: 1 }, ctx())).rejects.toThrow('AMALIT_ENCRYPTION_KEY env var is required');
+        await expect(webPollList.execute({ db, run, principal: ctx(), log: () => {} }, { first: 1 })).rejects.toThrow('AMALIT_ENCRYPTION_KEY env var is required');
     } finally {
-        if (original === undefined) delete process.env.HADRON_ENCRYPTION_KEY; else process.env.HADRON_ENCRYPTION_KEY = original;
+        if (original === undefined) delete process.env.AMALIT_ENCRYPTION_KEY; else process.env.AMALIT_ENCRYPTION_KEY = original;
     }
 });

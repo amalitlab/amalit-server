@@ -11,7 +11,7 @@ export function requireImportMetaMain(nodeMain) {
   if (typeof nodeMain !== 'boolean') throw new Error(UNSUPPORTED_NODE);
 }
 requireImportMetaMain(import.meta.main);   // first, before anything else runs
-// Load driver for #2589. One principal (HADRON_DIAG_KEY from the env, never printed).
+// Load driver for #2589. One principal (AMALIT_DIAG_KEY from the env, never printed).
 // Workloads: churn (W1/W2: initialize with no Mcp-Session-Id, never closed), closed (C1: DELETE after),
 // idle (C2), held (C3: N sessions held open). Output is counts only.
 // #4448: the held workload also probes request latency on a held session (tools/list round trips),
@@ -396,8 +396,8 @@ export function loadRecordOk(text, workload) {
 
 if (isMainModule(import.meta.main)) {
   const [base, workload, durS] = process.argv.slice(2);
-  const key = process.env.HADRON_DIAG_KEY;
-  if (!key) { console.error('HADRON_DIAG_KEY is required'); process.exit(2); }
+  const key = process.env.AMALIT_DIAG_KEY;
+  if (!key) { console.error('AMALIT_DIAG_KEY is required'); process.exit(2); }
   // 25 mirrors the server default (src/mcp/transportBounds.ts DEFAULT_MAX_SESSIONS_PER_PRINCIPAL)
   // and compose.patch's ${DIAG_SESSION_CAP:-25}; scripts/ is standalone, so the constant cannot be
   // imported — computed once for run() and the line (#4453 BLIND review).

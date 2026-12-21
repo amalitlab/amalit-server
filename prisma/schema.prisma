@@ -722,7 +722,7 @@ model Organization {
   githubAppId                  String?   @map("github_app_id")
   /// AES-256-GCM-encrypted GitHub App private key. Plaintext never
   /// stored or shown after initial entry. Encryption key:
-  /// HADRON_ENCRYPTION_KEY env var.
+  /// AMALIT_ENCRYPTION_KEY env var.
   githubAppPrivateKeyEncrypted String?   @map("github_app_private_key_encrypted")
   createdAt                    DateTime  @default(now()) @map("created_at")
   createdBy                    String?   @map("created_by")
@@ -894,7 +894,7 @@ model OrgMember {
 /// `Organization.githubAppPrivateKeyEncrypted`.
 ///
 /// Token encryption: `sourceTokenEncrypted` is encrypted with AES-256-GCM under the server's
-/// `HADRON_ENCRYPTION_KEY`. The plaintext is never stored or shown again after it is entered; to replace an
+/// `AMALIT_ENCRYPTION_KEY`. The plaintext is never stored or shown again after it is entered; to replace an
 /// expired or revoked token the user enters a new one. Rotating the server key means re-encrypting every stored
 /// token in one migration.
 ///
@@ -1038,7 +1038,7 @@ model Memory {
   /// (hrn:node:hadronmemory.com:specs:cor:acl:080:02).
   listedOnMarketplace  Boolean           @default(false) @map("listed_on_marketplace")
   /// Whether the memory's contents (including asset bytes) are
-  /// encrypted at rest using AES-256-GCM under HADRON_ENCRYPTION_KEY.
+  /// encrypted at rest using AES-256-GCM under AMALIT_ENCRYPTION_KEY.
   isEncrypted          Boolean           @default(false) @map("is_encrypted")
   // 005-agent-subscription (2026-04-30): four-way memory typology. Required
   // post-migration; backfilled by the migration's UPDATE statements.
@@ -1263,7 +1263,7 @@ model Asset {
   /// Verified at complete-upload time against `HeadObject.contentLength`.
   sizeBytes     Int             @map("size_bytes")
   // Object-store key. Encrypted at rest (AES-256-GCM under
-  // HADRON_ENCRYPTION_KEY) when the memory is encrypted; plaintext
+  // AMALIT_ENCRYPTION_KEY) when the memory is encrypted; plaintext
   // otherwise. See src/lib/asset/encryption.ts.
   /// Object-store key shape: `{orgUrn}/{memoryUrn-segment}/{assetId}.{ext}`.
   /// Encrypted at rest when the memory is encrypted; plaintext otherwise.
@@ -4030,7 +4030,7 @@ model Secret {
   /// redaction by construction, same as the aiConfig / HA / Resend / MCP
   /// registries. Rotation is overwrite (updateSecret), no versioning (v1).
   valueEncrypted String?  @map("value_encrypted")
-  /// Key-rotation lineage headroom; unused (null) while HADRON_ENCRYPTION_KEY
+  /// Key-rotation lineage headroom; unused (null) while AMALIT_ENCRYPTION_KEY
   /// is the only key.
   keyId          String?  @map("key_id")
   createdAt      DateTime @default(now()) @map("created_at")
@@ -6226,9 +6226,9 @@ model SecretOwnerTombstone {
 /// has stamps can never be deleted.
 ///
 /// Behaviour:
-/// - A key is 32 random bytes with one purpose. It is never derived from `HADRON_ENCRYPTION_KEY`: keeping an old root
+/// - A key is 32 random bytes with one purpose. It is never derived from `AMALIT_ENCRYPTION_KEY`: keeping an old root
 ///   key around would keep a key that decrypts everything, while an old stamp key can only verify stamps.
-/// - `keyMaterial` is the key wrapped with AES-256-GCM under `HADRON_ENCRYPTION_KEY`, with the additional data
+/// - `keyMaterial` is the key wrapped with AES-256-GCM under `AMALIT_ENCRYPTION_KEY`, with the additional data
 ///   `hadron:stamp-key:v1:<id>`. A ciphertext copied in from any other use fails its tag, and a plaintext that is not
 ///   exactly 32 bytes makes the row unusable.
 /// - Minting a stamp uses the newest key that is not retired, and creates the first key when there is none
@@ -6241,7 +6241,7 @@ model SecretOwnerTombstone {
 model StampSigningKey {
   id          Int       @id @default(autoincrement())
   /// base64(iv[12] | gcm-tag[16] | ciphertext), AES-256-GCM under
-  /// `HADRON_ENCRYPTION_KEY` with the row's AAD; the plaintext must be exactly
+  /// `AMALIT_ENCRYPTION_KEY` with the row's AAD; the plaintext must be exactly
   /// 32 bytes or the row is unusable (fail closed).
   keyMaterial String    @map("key_material")
   createdAt   DateTime  @default(dbgenerated("(clock_timestamp() AT TIME ZONE 'UTC'::text)")) @map("created_at")

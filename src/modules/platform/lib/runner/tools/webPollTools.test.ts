@@ -88,7 +88,7 @@ async function seedContext(): Promise<{ ctx: RunToolContext; credentialName: str
 }
 
 beforeEach(async () => {
-  process.env.HADRON_ENCRYPTION_KEY = '11'.repeat(32);
+  process.env.AMALIT_ENCRYPTION_KEY = '11'.repeat(32);
   await cleanDb(db);
   vi.clearAllMocks();
   vi.mocked(createPoll).mockResolvedValue({

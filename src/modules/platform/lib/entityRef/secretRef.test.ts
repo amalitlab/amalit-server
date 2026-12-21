@@ -57,7 +57,7 @@ describe('resolveSecretRef', () => {
   const secretIds: Record<string, string> = {};
 
   beforeEach(async () => {
-    process.env.HADRON_ENCRYPTION_KEY = '11'.repeat(32);
+    process.env.AMALIT_ENCRYPTION_KEY = '11'.repeat(32);
     await cleanDb(db);
     org = await db.organization.create({ data: { id: generateId(), name: 'secretref', urn: 'secretref.test' } });
     user = await db.user.create({ data: { id: generateId(), email: 'u@secretref.test', name: 'U', handle: 'holgerx' } });
