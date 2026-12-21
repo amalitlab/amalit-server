@@ -3,11 +3,11 @@
  * `encryptedNoticeOf`, the one reading the GraphQL `findObjects` resolver already uses, not a hand-rolled
  * `result.encryptedLeftOut || result.degraded`. The real resolver has already narrowed its answer through the helper, so a result the
  * two gates read differently cannot come from a real call (spec FIT, issuecomment-7292532579): these pins stub
- * `resolvers.Query.findObjects` to hand the handler one directly. Output for anything the real resolver returns is unchanged; the
+ * `objectQueries.findObjects` to hand the handler one directly. Output for anything the real resolver returns is unchanged; the
  * byte-identity pin below holds on the old gate and the new one alike.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
+import { objectQueries } from '../api/graphql/schema/resolvers.object.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 
@@ -15,7 +15,7 @@ const auth: AuthContext = { userId: 'u5676', roles: ['READER'], clientId: 'user:
 const MEM = 'hrn:mem:fo5676.example:enc';
 
 async function callWith(result: Record<string, unknown>): Promise<string> {
-  vi.spyOn(resolvers.Query as any, 'findObjects').mockResolvedValue(result);
+  vi.spyOn(objectQueries as any, 'findObjects').mockResolvedValue(result);
   return createTestableMcpServer(auth).callToolText('hadron_find_objects', { memoryUrn: MEM, type: 'rec' });
 }
 
