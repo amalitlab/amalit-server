@@ -130,6 +130,10 @@ describe('#7034 hadron_get_node: a moved node inside a branch grant, by its old 
   });
 
   // #7686 item 1: the node's CURRENT memory is deleted. `memoryReadTargetRefusal` answers `deleted` for it, so the grant admits nothing.
+  // Mutation check (#7686, #7731): the answer is held by three layers at once, so only the three removed TOGETHER turn these red
+  // (all five cases): the alias lookup's live-memory filter (`nodeRef.ts` `memory: { deletedAt: null }`), `memoryReadTargetRefusal`'s skip
+  // and the giver's own-read check (both `readGrant.ts`, in the `(b)` loop). Each alone, or the two grant layers together, still answers
+  // missing, as Elena's four single mutants showed.
   it.each(OLD)('old address in a memory that is %s: the node\'s current memory is deleted: answers like a missing node', async (old) => {
     const w = await world(old, inBranch);
     await db.memory.update({ where: { id: w.xId }, data: { deletedAt: new Date() } });
@@ -138,6 +142,8 @@ describe('#7034 hadron_get_node: a moved node inside a branch grant, by its old 
     expect(clean(await get(w.oldUrn), w.oldUrn)).toBe(clean(missing, w.missingUrn));
   });
 
+  // Mutation check (#7686, #7731): raising `if (candidates.size > 1)` in `nodeRef.ts` (the old-address candidates) turns this red; the
+  // `moved.length > 1` at `nodeRef.ts:353` and `matches.length > 1` in `legacyAlias.ts` are other doors and do not decide this one.
   // #7686 item 4 (#6509): the old address names two nodes, one the caller cannot read and one that is a branch-only moved node.
   // The caller reads one claimant, so the address refuses as ambiguous (not served, and nothing of the other claimant).
   it('an old address held by two nodes, one of them inside the caller\'s branch grant: refused as ambiguous', async () => {
