@@ -417,7 +417,7 @@ import {
   applyIncludesInTransaction,
   replaceOutgoingEdgesInTransaction,
   addOutgoingEdgesInTransaction,
-  liveOutgoingLinkKeys,
+  liveOutgoingLinks,
   mcpReverseEdgeWarnings,
 } from '../../modules/core/mcp/edgeWriters.js';
 import { renderReverseEdgeAdvice, type NewLink } from '../../modules/core/lib/reverseEdgeWarning.js';
@@ -6235,7 +6235,7 @@ export function createMcpServerInstance(
             // #860: removals first, then additions, in this one transaction; a refused item aborts all of it.
             if (removeTargets !== null || resolvedAdds !== null) {
               // #6948: the set as this call found it, before its removals, so a link removed and added back is not new.
-              const existedBefore = resolvedAdds !== null ? await liveOutgoingLinkKeys(tx, updated.id) : null;
+              const existedBefore = resolvedAdds !== null ? await liveOutgoingLinks(tx, updated.id) : null;
               if (removeTargets !== null && removeTargets.length > 0) {
                 const txCtx = await nodeDoorTxContext(objectCtx(), tx, [updated.memoryId]);
                 removing = true;

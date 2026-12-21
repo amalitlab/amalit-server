@@ -297,7 +297,7 @@ describe('#6948 no false, failed or refused advice', () => {
     const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       const links = [{ sourceId: bId, targetId: aId, name: 'contrasts-with', memoryId, loc: 'n:b:contrasts-with:n:a' }];
-      expect(await reverseEdgeWarnings(db, links, async () => [memoryId], async () => { throw new Error('private'); })).toEqual([]);
+      expect(await reverseEdgeWarnings(db, links, async () => [memoryId], async () => { throw new Error('private'); }, async () => false)).toEqual([]);
       expect(log).toHaveBeenCalledWith(JSON.stringify({ event: 'edge.create.reverse_warning.unavailable' }));
       expect(JSON.stringify(log.mock.calls)).not.toContain('private');
     } finally { log.mockRestore(); }
@@ -333,7 +333,7 @@ describe('#6948 blind seat AT0.15728.1.2: keys, bounds and logged faults', () =>
     const readable = vi.fn(async () => [memoryId]);
     const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      expect(await reverseEdgeWarnings(db, links, readable, async () => true)).toEqual([]);
+      expect(await reverseEdgeWarnings(db, links, readable, async () => true, async () => false)).toEqual([]);
       expect(readable).not.toHaveBeenCalled();
       expect(log).toHaveBeenCalledWith(JSON.stringify({ event: 'edge.create.reverse_warning.skipped' }));
     } finally { log.mockRestore(); }
@@ -466,14 +466,13 @@ describe('#7327 blind seat: a dropped or failing lookup is logged by a fixed eve
 });
 
 describe('#7327 a same-name link the caller may not read does not suppress the advice (the lookup\'s duplicate read)', () => {
-  // The writers skip a name the node already holds anywhere (their own "before" read), so the lookup's own duplicate read is
-  // pinned on the lookup itself, with real rows and the gates as arguments.
+  // The duplicate read is pinned on the lookup itself, with real rows and the gates as arguments.
   async function lookup(readableMemories: string[], canRead: (edgeId: string) => boolean) {
     const { reverseEdgeWarnings } = await import('../../modules/core/lib/reverseEdgeWarning.js');
     const reverse = await link(aId, bId, 'contrasts-with'); // the readable reverse link
     const made = await link(bId, aId, 'contrasts-with'); // the link this call made
     const out = await reverseEdgeWarnings(db, [{ sourceId: bId, targetId: aId, name: 'contrasts-with', memoryId, loc: made.loc }],
-      async () => readableMemories, async (_tx, id) => canRead(id));
+      async () => readableMemories, async (_tx, id) => canRead(id), async () => false);
     return { out, reverse, made };
   }
   const duplicateIn = async (mem: string) => (await db.edge.create({ data: { id: generateId(), memoryId: mem, sourceId: bId, targetId: aId, loc: '0-dup', name: 'contrasts-with' } })).id;

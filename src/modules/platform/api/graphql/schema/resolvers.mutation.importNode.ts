@@ -6,8 +6,9 @@
 //     status STORED. No background job — `jobId` stays null and the
 //     FETCH_PENDING status value is reserved so async can arrive later
 //     behind the same API shape.
-//   - Server-fetched HTML runs Readability (src/lib/articleExtract.ts) and
-//     falls back to the whole page when no article is found.
+//   - Server-fetched HTML runs Readability (../../../lib/articleExtract.ts, in a
+//     child process with a time limit) and falls back to the whole page when
+//     no article is found or the extraction does not finish.
 //   - Conflict = UPDATE IN PLACE: delegation to writeNodeCore mode 'upsert'
 //     (the internal-callers-only mode) — full write invariants apply
 //     (NodeRevision snapshot = undo, encryption, hash, re-embed, git mirror).
@@ -201,7 +202,7 @@ export const importNodeMutations = {
     let extractedTitle: string | undefined;
     if (hasUrl) {
       const fetched = await fetchWebPage(input.url as string);
-      const article = extractArticle(fetched.html, fetched.finalUrl);
+      const article = await extractArticle(fetched.html, fetched.finalUrl);
       content = article?.contentHtml ?? fetched.html;
       extractedTitle = article?.title;
       contentType = 'text/html';
