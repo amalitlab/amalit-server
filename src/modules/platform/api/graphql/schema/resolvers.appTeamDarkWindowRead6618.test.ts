@@ -74,4 +74,19 @@ describe('#6618 App.teamDarkWindowSeconds', () => {
     expect(MEMBER_WITHHELD_APP_COLUMNS).toContain('teamDarkWindowSeconds');
     expect((resolvers as any).App.teamDarkWindowSeconds).toBeTypeOf('function');
   });
+
+  // #7654: the field's description is the contract a client reads; it must say who gets null and where the rule lives,
+  // and must not restate a bound or default that the setter owns (a copy drifts).
+  it('its description names who reads null, says null is withheld, cites the rule, and states no bound or default (#7654)', async () => {
+    const r = await apollo.executeOperation({ query: '{ __type(name: "App") { fields { name description } } }' }, { contextValue: as(owner.id) });
+    const fields = ((r as any).body.singleResult.data.__type.fields as { name: string; description: string | null }[]);
+    const d = fields.find((f) => f.name === 'teamDarkWindowSeconds')?.description ?? '';
+    expect(d).toMatch(/plain member/);
+    expect(d).toMatch(/outside/i);
+    expect(d).toMatch(/null/);
+    expect(d).toMatch(/withheld/);
+    expect(d).toContain('MEMBER_WITHHELD_APP_COLUMNS');
+    expect(d).not.toMatch(/\b(600|1800|86400)\b/);
+    expect(d).not.toMatch(/from \d+ to \d+/);
+  });
 });
