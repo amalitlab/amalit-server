@@ -16,7 +16,7 @@ import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { actorManagesApp, loadApp, requireWritable, resolveTaskActor, taskError } from './appAccessGate.js';
-import { inTaskWriteTx } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
+import { inTaskWriteTx } from './taskWriteTx.js';
 import { managesApp, platformAdminManagesPersonalApp } from '../../../lib/auth/appManagement.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { requirePersonOnlyAct, type PersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
