@@ -3630,9 +3630,13 @@ const restTypeDefs = `#graphql
     sweepMode: SweepMode
     """
     #6618 (hrn:node:hadronmemory.com:specs:cor:agt:050:34): the App's own dark-team window in seconds, the stored value
-    updateApp(teamDarkWindowSeconds:) sets: from 600 to 86400, 1800 when never set. Separate from the per-worker
-    dark-alarm window. Withheld from a plain member of the App (null, not "unset"; hrn:node:hadronmemory.com:specs:cor:dmo:050:02),
-    who reads the same window as TeamHealth.windowSeconds. Every other reader of the App, and the App's own key, read the value.
+    updateApp(teamDarkWindowSeconds:) sets; that mutation owns the bounds and the default. Separate from the per-worker
+    dark-alarm window. null means withheld, not "unset". Three readers get null (the rule is MEMBER_WITHHELD_APP_COLUMNS,
+    hrn:node:hadronmemory.com:specs:cor:dmo:050:02): a plain member of a user-owned App, that is, a user who reads it without
+    owning it or holding an owner role in it; a platform admin who manages a user-owned App by that role alone, including the
+    one who just set the window through updateApp; and a user who reads an organization's App without reading the
+    organization and holds no owner role in the App (an outside plain member). A plain member reads the same window as
+    TeamHealth.windowSeconds. Every other reader of the App, and the App's own key, read the stored value.
     """
     teamDarkWindowSeconds: Int
     """
@@ -14003,7 +14007,8 @@ const restTypeDefs = `#graphql
     the matcher (hrn:node:hadronmemory.com:specs:cor:agt:050:02). The optional reason text is trimmed and limited to
     2,000 characters; it stays on the task. The event carries only the code. Worker owner, creator and root owner
     recipients are woken once except the rejecting worker; people read the event and task. Unknown tasks, other assignees and ended tasks are
-    refused with TASK_NOT_FOUND, TASK_NOT_ASSIGNEE and TASK_ENDED respectively.
+    refused with TASK_NOT_FOUND, TASK_NOT_ASSIGNEE and TASK_ENDED respectively. A task whose ancestry is a cycle, or more than
+    32 ancestors deep (legacy or corrupted data), is refused with TASK_ANCESTRY_INVALID; nothing changes on that refusal.
     """
     rejectAgentTask(taskRef: ID!, reason: AgentTaskHandBackInput!): AgentTask!
 
@@ -17932,6 +17937,11 @@ const restTypeDefs = `#graphql
     licence refusal is MissingGrantError, and only a PUBLIC Agent of
     another org with no grant is answered with "Subscribe to it first".
 
+    A parent Agent with no organization (a user-owned Agent) cannot import
+    (#7667; built as, not ruled: the licence model is organization-to-organization):
+    refused with AGENT_IMPORT_USER_PARENT_UNSUPPORTED, after the read and
+    definition gates, and nothing is written. It is not FORBIDDEN: nobody may.
+
     Accepts the entity's ID or URN for both Agent ids.
     """
     publishAgentImport(
@@ -17941,7 +17951,7 @@ const restTypeDefs = `#graphql
       required: Boolean = true
     ): AgentImport!
 
-    "Publish an import and report visible install grant requests (#5525)."
+    "Publish an import and report visible install grant requests (#5525). Refuses exactly as publishAgentImport does, including AGENT_IMPORT_USER_PARENT_UNSUPPORTED for a user-owned parent (#7667)."
     publishAgentImportWithGrantReport(parentAgentRef: ID!, importedAgentRef: ID!, position: Int!, required: Boolean = true): PublishAgentImportWithGrantReportPayload!
 
     """

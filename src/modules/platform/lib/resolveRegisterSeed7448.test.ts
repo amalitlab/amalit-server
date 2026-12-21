@@ -1,0 +1,79 @@
+/**
+ * #7448 (the seeding of #6398): the read positions of an everyone entry are seeded by ONE statement for any number of workers, so the channel
+ * lock (held to the end of the transaction) covers one round trip, not one per 500 rows. What is stored does not change: these rows read the
+ * table, not the number of statements. 1, 500 and 501 are the edges of the old batches; 5,000 is the size the issue measured.
+ */
+import { describe, it, expect, beforeEach } from 'vitest';
+import { db } from '../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../shared/test/helpers.js';
+import { generateId } from '../../../shared/lib/id.js';
+import { ensureChannelWithRoot } from './channels.js';
+import { initializeNewRegisterHeads } from './resolveRegister.js';
+import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
+
+let appId: string;
+let agentId: string;
+let channelId: string;
+
+const everyone = (channel: string) => ({ appId, organizationId: null, channelId: channel, attendeeWorkerId: null, attendeeAgentId: null });
+
+async function castWorkers(n: number): Promise<string[]> {
+  const ids = Array.from({ length: n }, () => generateId());
+  await db.worker.createMany({ data: ids.map((id, i) => ({ ...WORKER_SIGNATURE_DEFAULTS, id, appId, agentId, name: `W${i}`, slug: `w${i}` })) });
+  return ids;
+}
+
+beforeEach(async () => {
+  await cleanDb(db);
+  const t = `${Date.now()}-${Math.floor(Math.random() * 100_000)}`;
+  const org = await db.organization.create({ data: { id: generateId(), name: 'seed', urn: `seed-${t}` } });
+  const user = await db.user.create({ data: { id: generateId(), githubId: 744800, githubUsername: `seed-${t}` } });
+  const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Team', urn: `${org.urn}:team` } });
+  appId = app.id;
+  const agent = await db.agent.create({
+    data: { id: generateId(), organizationId: org.id, name: 'agent', urn: `${org.urn}:agent`, visibility: 'ORGANIZATION', personaRole: 'engineer' },
+  });
+  agentId = agent.id;
+  await db.appAgent.create({ data: { appId, agentId } });
+  const mem = await db.memory.create({
+    data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:shared`, name: 'shared', class: 'app', appId, sharedMemoryOfAgentId: agentId },
+  });
+  channelId = (await ensureChannelWithRoot(db, { memoryId: mem.id, loc: 'chats:team', name: 'team', createdBy: user.id })).channel.id;
+  await db.channel.update({ where: { id: channelId }, data: { lastSeq: 7 } });
+});
+
+describe('#7448 one statement seeds every position', () => {
+  it.each([1, 500, 501, 5000])('%i workers: one row each, at the head, with the channel incarnation, nothing twice', async (n) => {
+    const workers = await castWorkers(n);
+    const channel = await db.channel.findUniqueOrThrow({ where: { id: channelId } });
+    await db.$transaction(tx => initializeNewRegisterHeads(tx, everyone(channelId)), { timeout: 60_000 });
+    const rows = await db.channelReadState.findMany({ where: { channelId } });
+    expect(rows.map(r => r.workerId).sort()).toEqual([...workers].sort());
+    expect(new Set(rows.map(r => r.id)).size).toBe(n);
+    for (const r of rows) {
+      expect(r.lastSeenSeq).toBe(7);
+      expect(r.channelIncarnation).toBe(channel.incarnation);
+      expect(r.id).toMatch(/^[0-9a-f]{32}$/);
+    }
+  }, 120_000);
+
+  it('a position a worker already has keeps its place; a re-run seeds nothing new', async () => {
+    const workers = await castWorkers(501);
+    await db.channelReadState.create({ data: { id: generateId(), workerId: workers[0], channelId, lastSeenSeq: 2, channelIncarnation: 1 } });
+    await db.$transaction(tx => initializeNewRegisterHeads(tx, everyone(channelId)), { timeout: 60_000 });
+    expect(await db.channelReadState.count({ where: { channelId } })).toBe(501);
+    expect((await db.channelReadState.findFirstOrThrow({ where: { workerId: workers[0], channelId } })).lastSeenSeq).toBe(2);
+    expect((await db.channelReadState.findFirstOrThrow({ where: { workerId: workers[500], channelId } })).lastSeenSeq).toBe(7);
+    const before = (await db.channelReadState.findMany({ where: { channelId }, orderBy: { id: 'asc' } })).map(r => [r.id, r.lastSeenSeq]);
+    await db.channel.update({ where: { id: channelId }, data: { lastSeq: 9 } });
+    await db.$transaction(tx => initializeNewRegisterHeads(tx, everyone(channelId)), { timeout: 60_000 });
+    expect((await db.channelReadState.findMany({ where: { channelId }, orderBy: { id: 'asc' } })).map(r => [r.id, r.lastSeenSeq])).toEqual(before);
+  }, 120_000);
+
+  it('a soft-deleted channel gets no position, however many workers', async () => {
+    await castWorkers(501);
+    await db.channel.update({ where: { id: channelId }, data: { deletedAt: new Date() } });
+    await db.$transaction(tx => initializeNewRegisterHeads(tx, everyone(channelId)), { timeout: 60_000 });
+    expect(await db.channelReadState.count({ where: { channelId } })).toBe(0);
+  }, 120_000);
+});
