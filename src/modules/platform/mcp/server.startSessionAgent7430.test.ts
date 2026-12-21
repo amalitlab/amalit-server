@@ -226,6 +226,12 @@ describe('#7430 criterion 6: who may bind', () => {
     expect((await sessionOf(await start(authOf(outsider), { agent: 'own' }))).agentId).toBe(own.id);
   });
 
+  it('(a) an App still selected after the caller lost it takes no bind, not even of an Agent they own', async () => {
+    const before = await state();
+    expect(await start(authOf(outsider, { appId: team.id }), { agent: own.id })).toContain('App not found');
+    expect(await state()).toEqual(before);
+  });
+
   it('(b) a PUBLIC Agent the caller neither manages nor has installed is refused', async () => {
     await expectRefused(authOf(member), { app: team.urn, agent: pub.id });
     await expectRefused(authOf(member), { agent: pub.id });
