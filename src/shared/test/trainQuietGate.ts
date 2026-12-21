@@ -118,3 +118,19 @@ export function assertNoTrainQuietHold(deps: TrainQuietDeps = {}): void {
   const hold = liveTrainQuietHold(deps);
   if (hold) throw new Error(trainQuietRefusal(hold.train));
 }
+
+/**
+ * #7535: what `globalSetup` calls. A throw from `globalSetup` makes vitest print `No test files found, exiting with code
+ * 1` with its filter lines first, then the refusal as an Unhandled Error with a stack of about 23 lines, so the first
+ * lines read as if the test file were missing. This writes the refusal as the one line to stderr and exits 1 with no
+ * stack. A hold that does not apply, or any fault in the check, still changes nothing ({@link liveTrainQuietHold} never
+ * throws).
+ */
+export function exitIfTrainQuietHold(
+  deps: TrainQuietDeps & { write?: (text: string) => void; exit?: (code: number) => never } = {},
+): void {
+  const hold = liveTrainQuietHold(deps);
+  if (!hold) return;
+  (deps.write ?? ((text: string) => void process.stderr.write(text)))(`${trainQuietRefusal(hold.train)}\n`);
+  (deps.exit ?? ((code: number) => process.exit(code)))(1);
+}
