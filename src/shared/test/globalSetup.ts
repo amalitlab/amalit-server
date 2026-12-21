@@ -32,13 +32,14 @@ import { assertGeneratedPrismaClient } from './generatedClient.js';
 import { prepareRunGraphRoot, removeRunGraphRoot } from './graphRoot.js';
 import { assertBaseMatchesSchema, ensureSchemaTemplate } from './schemaTemplate.js';
 import { waitForTestHold } from './testHold.js';
-import { assertNoTrainQuietHold } from './trainQuietGate.js';
+import { exitIfTrainQuietHold } from './trainQuietGate.js';
 
 export async function setup() {
   // #7306: first of all, so a host test hold also stops this run's provisioning.
   await waitForTestHold();
   // #7502: a merge train's quiet hold on orca1 refuses the run; no hold file, or any fault, changes nothing.
-  assertNoTrainQuietHold();
+  // #7535: the refusal is one line on stderr and exit 1, not a throw (vitest frames a throw as a missing test file).
+  exitIfTrainQuietHold();
 
   // #6401: before anything is provisioned, and before any test file fails on the import.
   assertGeneratedPrismaClient();

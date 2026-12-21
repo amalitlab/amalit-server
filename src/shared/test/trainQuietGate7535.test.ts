@@ -10,7 +10,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ANCESTOR_STEPS, ancestorPids, liveTrainQuietHold } from './trainQuietGate.js';
+import { ANCESTOR_STEPS, ancestorPids, exitIfTrainQuietHold, liveTrainQuietHold } from './trainQuietGate.js';
 
 let dir: string;
 const children: ChildProcess[] = [];
@@ -105,3 +105,25 @@ describe('#7535 the ancestor walk is deeper than one parent', () => {
   });
 });
 
+describe('#7535 exitIfTrainQuietHold', () => {
+  const run = (env: Record<string, string | undefined> = {}) => {
+    const written: string[] = [];
+    const codes: number[] = [];
+    const exit = ((code: number) => { codes.push(code); }) as (code: number) => never;
+    exitIfTrainQuietHold({ env: { TRAIN_QUIET_DIR: dir, ...env }, warn: () => {}, write: t => written.push(t), exit });
+    return { written, codes };
+  };
+
+  it('a live hold writes the one-line refusal and exits 1', () => {
+    writeFileSync(join(dir, 'hold.json'), JSON.stringify({ train: 'train7535', pid: liveStranger(), since: '2026-12-20T17:00:00Z' }));
+    expect(run()).toEqual({ written: [`${REFUSAL}\n`], codes: [1] });
+  });
+
+  it('no hold, an exempt run or a malformed file writes nothing and does not exit', () => {
+    expect(run()).toEqual({ written: [], codes: [] });
+    writeFileSync(join(dir, 'hold.json'), JSON.stringify({ train: 'train7535', pid: liveStranger() }));
+    expect(run({ TRAIN_QUIET_OVERRIDE: '1' })).toEqual({ written: [], codes: [] });
+    writeFileSync(join(dir, 'hold.json'), '{"train": ');
+    expect(run()).toEqual({ written: [], codes: [] });
+  });
+});
