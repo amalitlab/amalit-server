@@ -126,7 +126,7 @@ export class SessionKeyCache {
 
   /**
    * Look up the key for a given memory; null if none is available. The
-   * CURRENT REQUEST's staged keys (x-hadron-memory-keys header, spec 041)
+   * CURRENT REQUEST's staged keys (x-amalit-memory-keys header, spec 041)
    * take precedence and are visible only inside that request's async
    * context — a concurrent request for the same memory sees nothing
    * (PR-514 review, Codex P1). Session-lived keys come from the global map.

@@ -88,10 +88,9 @@ import {
   encryptMemoryTargetRef,
   stageRequestMemoryKeys,
   MemoryUnlockError,
-  REQUEST_KEYS_HEADER,
 } from '../modules/core/lib/memoryUnlock.js';
 import { requestFirstEncryptionStorage, requestKeyStorage } from '../modules/core/lib/requestKeys.js';
-import { OPERATION_KEY_HEADER, requestOperationKeyStorage, stageRequestOperationKey } from '../shared/lib/requestOperationKey.js';
+import { requestOperationKeyStorage, stageRequestOperationKey } from '../shared/lib/requestOperationKey.js';
 import { emptyActor, requestActorStorage } from '../shared/lib/requestActor.js';
 import { getBusClient } from '../shared/lib/bus/index.js';
 import { startAppRunBusListener, startAppRunSweepLoop } from '../modules/platform/jobs/appRuns.js';
@@ -122,6 +121,7 @@ import {
 } from '../modules/platform/integrations/googleDrive/auth.js';
 import { mountMailboxConnectRoutes } from '../modules/platform/integrations/mailboxConnect.js';
 import { mapSessionOutcomeResult, recordSessionOutcome } from '../modules/platform/lib/sessionOutcome.js';
+import { readRenamedHeader } from '../shared/lib/renamedRequestNames.js';
 
 /**
  * #557: named once, because the raw-body capture in the body parser and the
@@ -342,8 +342,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // Spec 025-oauth-for-mcp FR-016: mount cookie-parser globally so
   // downstream handlers can READ cookies via `req.cookies` (notably
   // Phase 2's /oauth/authorize consent screen, which checks for the
-  // server-domain `hadron_token` cookie). Cookie *writing* via
-  // `res.cookie(...)` is provided by Express itself and doesn't need
+  // server-domain `amalit_token` cookie). Cookie *writing* goes
+  // through `setRenamedCookie` (#4534) and doesn't need
   // this middleware; we mount it now so it's ready for Phase 2.
   // Replaces PR 137's hand-rolled `parseCookies` (R-3).
   app.use(cookieParser());
@@ -519,7 +519,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
             throw error;
           }
           noteCaller(callerKind(auth), auth.sessionId ? 'bound' : auth.sessionBindingRefused ? 'refused' : 'none');
-          stageRequestOperationKey(req.headers[OPERATION_KEY_HEADER], auth);
+          stageRequestOperationKey(readRenamedHeader(req, 'operation-key'), auth);
           // Stage caller-held unlock keys from the request header. Every
           // encrypt/decrypt call site consults sessionKeyCache.getByMemoryId,
           // which checks the request store first — this is the whole
@@ -527,7 +527,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
           // before any resolver.
           await stageRequestMemoryKeys(
             db,
-            req.headers[REQUEST_KEYS_HEADER],
+            readRenamedHeader(req, 'memory-keys'),
             (auth as { userId?: string | null }).userId,
             {
               impersonated: !!(auth as { impersonation?: unknown }).impersonation,
@@ -577,7 +577,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
    *
    * It was reachable with none, so possession of a session id was enough to
    * overwrite a session's `outcome`, `outcomeRef` and arbitrary `outcomeMeta`
-   * — and ids travel in the `x-hadron-session` header, in logs and in client
+   * — and ids travel in the `x-amalit-session` header, in logs and in client
    * state, which makes "knows the id" a weak boundary.
    *
    * ## This RESTORES the design rather than reversing it

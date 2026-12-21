@@ -9,6 +9,7 @@ import express, { type Express } from 'express';
 import { decodeJwt } from 'jose';
 import { db } from '../../../shared/integrations/db/client.js';
 import { respondInternalFault } from '../../../shared/lib/internalFault.js';
+import { setRenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
 import { buildAuthRateAdmission } from '../auth/authRate.js';
 import { AUTH_COOKIE_NAME } from '../auth/cookieName.js';
 import { verifiedLoginEvidence } from '../auth/loginEvidence.js';
@@ -56,7 +57,7 @@ export function mountProviderSignInRoutes(app: Express): void {
   // Spec 025-oauth-for-mcp FR-007: the pending login state carries the OAuth
   // state-CSRF token plus an optional `returnTo` (Option-C). When
   // `returnTo` is set, the callback writes a server-domain
-  // `hadron_token` cookie and redirects to `returnTo` instead of
+  // `amalit_token` cookie and redirects to `returnTo` instead of
   // bouncing the JWT through the frontend.
   //
   // The state store is DB-backed (`src/modules/auth/auth/pendingLoginState.ts`,
@@ -157,7 +158,7 @@ export function mountProviderSignInRoutes(app: Express): void {
     // session-fixation vector this change closes (an attacker mints a code for
     // their own account by hitting this backend URL directly, then lures a
     // victim to /auth/callback?code=… within the TTL). Option-C (`return_to`)
-    // is exempt — it sets the hadron_token cookie on this server's origin and
+    // is exempt — it sets the amalit_token cookie on this server's origin and
     // mints NO handoff code, so there is nothing to bind.
     if (!returnTo && !clientState) {
       res.status(400).json({
@@ -257,7 +258,7 @@ export function mountProviderSignInRoutes(app: Express): void {
       // Spec 025 FR-007 Option-C: when `returnTo` is set in the
       // pending state, the caller wants to remain on the server
       // domain (e.g., Phase 2's /oauth/authorize consent screen).
-      // Set the JWT as an HttpOnly `hadron_token` cookie on the
+      // Set the JWT as an HttpOnly `amalit_token` cookie on the
       // server's own origin and redirect to the server-local path.
       // The predicate in /auth/github already validated returnTo.
       //
@@ -267,7 +268,7 @@ export function mountProviderSignInRoutes(app: Express): void {
       // together; the cookie's HttpOnly bit prevents a stale token
       // from being read after expiry by JavaScript anyway.
       //
-      // **`path: '/'`** is a deliberately broad scope: hadron_token
+      // **`path: '/'`** is a deliberately broad scope: amalit_token
       // is the universal session cookie. /mcp does NOT consume
       // cookies (resolveAuthContext reads Authorization headers
       // only; see src/middleware/auth.ts), so this doesn't bypass
@@ -280,7 +281,7 @@ export function mountProviderSignInRoutes(app: Express): void {
       if (pending.returnTo) {
         const { exp } = decodeJwt(jwt);
         const maxAge = exp ? exp * 1000 - Date.now() : 7 * 24 * 60 * 60 * 1000;
-        res.cookie(AUTH_COOKIE_NAME, jwt, {
+        setRenamedCookie(res, AUTH_COOKIE_NAME, jwt, {
           httpOnly: true,
           secure: process.env.NODE_ENV === 'production',
           sameSite: 'lax',
@@ -436,7 +437,7 @@ export function mountProviderSignInRoutes(app: Express): void {
       if (pending.returnTo) {
         const { exp } = decodeJwt(jwt);
         const maxAge = exp ? exp * 1000 - Date.now() : 7 * 24 * 60 * 60 * 1000;
-        res.cookie(AUTH_COOKIE_NAME, jwt, {
+        setRenamedCookie(res, AUTH_COOKIE_NAME, jwt, {
           httpOnly: true,
           secure: process.env.NODE_ENV === 'production',
           sameSite: 'lax',
@@ -604,7 +605,7 @@ export function mountProviderSignInRoutes(app: Express): void {
       if (pending.returnTo) {
         const { exp } = decodeJwt(jwt);
         const maxAge = exp ? exp * 1000 - Date.now() : 7 * 24 * 60 * 60 * 1000;
-        res.cookie(AUTH_COOKIE_NAME, jwt, {
+        setRenamedCookie(res, AUTH_COOKIE_NAME, jwt, {
           httpOnly: true,
           secure: process.env.NODE_ENV === 'production',
           sameSite: 'lax',

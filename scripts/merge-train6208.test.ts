@@ -200,7 +200,9 @@ describe('#6208 build: origin must name the batch repository', () => {
   it('shows a refused github.com URL by its normalized repository, and a local path as it is', () => {
     const fx = fixture();
     const say = (url: string) => { git(fx.clone, 'remote', 'set-url', 'origin', url); try { train.build(runner(fx).run, buildOpts(fx)); } catch (e) { return (e as Error).message; } return ''; };
-    expect(say('https://bob:hunter2@github.com/Someone/Hadron-Server.git')).toContain('github.com/someone/hadron-server');
+    const github = say('https://bob:hunter2@github.com/Someone/Hadron-Server.git');
+    expect(github).toContain('github.com/someone/hadron-server');
+    expect(github).not.toMatch(/hunter2|bob/);
     expect(say('/srv/mirror/hadron-server.git')).toContain('/srv/mirror/hadron-server.git');
   });
 
@@ -221,8 +223,7 @@ describe('#6208 build: origin must name the batch repository', () => {
 
   it('answers a missing repository with a DataError, not a TypeError', () => {
     const run = () => ({ code: 0, stdout: 'https://github.com/amalitlab/hadron-server.git\n', stderr: '' });
-    expect(() => train.assertOriginIsRepo(run, '.', undefined)).toThrow(/does not name|repository/);
-    expect(() => train.assertOriginIsRepo(run, '.', undefined)).not.toThrow(TypeError);
+    expect(() => train.assertOriginIsRepo(run, '.', undefined)).toThrow('the batch repository is not set; cannot check that origin names it');
   });
 
   it('says which forms are accepted', () => {

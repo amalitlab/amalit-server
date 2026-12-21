@@ -9,6 +9,7 @@ import type { Express } from 'express';
 import { decodeJwt } from 'jose';
 import { db } from '../../../shared/integrations/db/client.js';
 import { respondInternalFault } from '../../../shared/lib/internalFault.js';
+import { setRenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
 import { buildAuthRateAdmission } from '../auth/authRate.js';
 import { AUTH_COOKIE_NAME } from '../auth/cookieName.js';
 import { verifiedLoginEvidence } from '../auth/loginEvidence.js';
@@ -118,7 +119,7 @@ export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, 
       // carries NO clientStateHash by design — the magic link opens out-of-band
       // (on iOS, the system browser OUTSIDE the app's auth session), so binding
       // to the requesting browser is impossible. The Option-C branch below
-      // mints no handoff code (it sets the hadron_token cookie on THIS origin
+      // mints no handoff code (it sets the amalit_token cookie on THIS origin
       // and redirects to the validated server-local return_to), so there is
       // nothing to bind — the same exemption the github/google/apple Option-C
       // legs document. An unbound token WITHOUT a return_to still fails closed
@@ -144,7 +145,7 @@ export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, 
       // which dead-ended every user without a passkey. Nothing on a sign-in path begins a passkey step now: a valid magic
       // link signs the user in (hrn:node:hadronmemory.com:specs:cor:aut:030:01).
       // #804 Option-C: same contract as the github/google/apple callbacks —
-      // set the JWT as an HttpOnly `hadron_token` cookie on THIS server's
+      // set the JWT as an HttpOnly `amalit_token` cookie on THIS server's
       // origin and 302 to the validated server-local return_to (the original
       // /oauth/authorize URL), which then renders consent and completes the
       // standard code+PKCE dance. Cookie maxAge derived from the JWT exp so
@@ -160,7 +161,7 @@ export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, 
         });
         const { exp } = decodeJwt(jwt);
         const maxAge = exp ? exp * 1000 - Date.now() : 7 * 24 * 60 * 60 * 1000;
-        res.cookie(AUTH_COOKIE_NAME, jwt, {
+        setRenamedCookie(res, AUTH_COOKIE_NAME, jwt, {
           httpOnly: true,
           secure: process.env.NODE_ENV === 'production',
           sameSite: 'lax',

@@ -70,7 +70,7 @@ const post = (route: string, body: Record<string, string>, cookieBinding: string
     method: 'POST',
     headers: {
       'content-type': 'application/x-www-form-urlencoded',
-      ...(cookieBinding ? { cookie: `hadron_connect_bind=${cookieBinding}` } : {}),
+      ...(cookieBinding ? { cookie: `amalit_connect_bind=${cookieBinding}` } : {}),
     },
     body: new URLSearchParams(body),
     redirect: 'manual',
@@ -138,7 +138,7 @@ describe('POST /auth/{provider}', () => {
     // The page is fetched with no cookie jar of the victim's: the attacker holds the token and its binding.
     const page = await fetch(url(nonce), { redirect: 'manual' });
     const token = fieldOf(await page.text(), 'token');
-    const attackerBinding = /hadron_connect_bind=([0-9a-f]{32})/.exec(page.headers.get('set-cookie') ?? '')![1];
+    const attackerBinding = /amalit_connect_bind=([0-9a-f]{32})/.exec(page.headers.get('set-cookie') ?? '')![1];
     expect((await post('gmail', { nonce, token }, null)).status).toBe(400);
     expect((await post('gmail', { nonce, token }, 'cd'.repeat(16))).status).toBe(400);
     expect((await post('gmail', { nonce, token }, 'not-a-binding')).status).toBe(400);
@@ -152,7 +152,7 @@ describe('POST /auth/{provider}', () => {
     const nonce = await mint();
     const first = await fetch(url(nonce), { redirect: 'manual' });
     const cookie = first.headers.get('set-cookie')!;
-    expect(cookie).toMatch(/^hadron_connect_bind=[0-9a-f]{32}; Path=\/auth\/gmail; Max-Age=120; HttpOnly; SameSite=Strict/);
+    expect(cookie).toMatch(/^amalit_connect_bind=[0-9a-f]{32}; Path=\/auth\/gmail; Max-Age=120; HttpOnly; SameSite=Strict/);
     const again = await fetch(url(nonce), { redirect: 'manual', headers: { cookie: cookie.split(';')[0] } });
     expect(fieldOf(await again.text(), 'token')).toBe(fieldOf(await first.text(), 'token'));
   });

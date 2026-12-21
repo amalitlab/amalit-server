@@ -167,7 +167,7 @@ export async function stampTeamChannelChecks(db: Db, workerId: string): Promise<
 /**
  * #2138 follow-up — WHY a read that arrived with a session did not count as a check. Log-only diagnostics (the
  * `channel.check.miss` AppLog entry); no behaviour hangs on it.
- *  - BINDING_REFUSED: the request NAMED a session (X-Hadron-Session) but the server refused the binding, so it was served as a
+ *  - BINDING_REFUSED: the request NAMED a session (X-Amalit-Session) but the server refused the binding, so it was served as a
  *    session-less read (the caller is not told).
  *  - SESSION_NOT_OWN_LIVE: the session is not the caller's own live Worker session.
  *  - SESSION_REVIVE_REFUSED: the session had lapsed and could not be resumed.
