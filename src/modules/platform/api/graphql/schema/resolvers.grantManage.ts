@@ -113,7 +113,7 @@ export const grantManageQueries = {
   appGrants: async (_p: unknown, { appRef, limit, offset }: { appRef: string; limit?: number | null; offset?: number | null }, ctx: Context) => {
     const manager = await resolveGrantManager(ctx, appRef);
     if (!manager) return { items: [], total: 0 };
-    // A use note is 'content' (#6518, #194186): the platform role alone lists a person's App's grants but not their notes.
+    // A use note is 'content' (#1734, cor:dmo:050:12): the platform role alone lists a person's App's grants but not their notes.
     const readsNotes = await managesApp(ctx, manager.app, 'content');
     return listGrantsForManager(ctx.db, manager.app.id, { take: clampListTake(limit), skip: Math.max(0, offset ?? 0) }, readsNotes);
   },
@@ -190,8 +190,8 @@ export const grantManageMutations = {
    * `revokeGrant` gives, so the call reveals nothing. Only the manager is told GRANT_USE_HAS_NO_NOTE (a use recorded without a note).
    * An event already blanked is returned as it is: the first blanking stands, judged on the locked event row, so two racing calls
    * record one. Any grant state (ended ones too: a leaked secret does not depend on the grant being live), and an UNINSTALLED (not
-   * deleted) App as well: the same manager-only widening as revokeGrant's (#4167), ruled for this door by Wolfgang on PR #7536
-   * (blind F1, answer A), so a leaked secret never waits for a reinstall. A deleted App answers as an unknown event.
+   * deleted) App as well: the same manager-only widening as revokeGrant's (#4167), ruled for this door on PR #7536,
+   * so a leaked secret never waits for a reinstall. A deleted App answers as an unknown event.
    */
   blankGrantUseNote: async (_p: unknown, { eventId }: { eventId: string }, ctx: Context) => {
     const event = typeof eventId === 'string' ? await ctx.db.grantEvent.findUnique({ where: { id: eventId }, select: { appId: true, action: true } }) : null;
@@ -207,7 +207,7 @@ export const grantManageMutations = {
         // The caller's session row is fenced and the memberships locked before the judgement, as revokeGrant does.
         await lockCallerSession(tx, txCtx.sessionId);
         await lockAppManagerMemberships(tx, person, fresh);
-        // A note is 'content' (#6518, Wolfgang #194186; cor:dmo:050:12): the platform role alone never blanks, nor reads, one on a person's App.
+        // A note is 'content' (#1734, cor:dmo:050:12): the platform role alone never blanks, nor reads, one on a person's App.
         if ((await resolveGrantPerson(txCtx)) !== person || !(await managesApp(txCtx, fresh, 'content'))) throw notManager();
         // The event row is the last lock: two racing calls are ordered here, and the second reads the first's stamp.
         const [row] = await tx.$queryRaw<Array<{ grant_id: string; app_id: string; action: string; has_note: boolean; blanked: boolean }>>`
@@ -226,6 +226,7 @@ export const grantManageMutations = {
       }, { allowUninstalledApp: true });
     } catch (e) {
       if (e instanceof GrantManageRefusal) throw manageRefusal(e.code === 'GRANT_USE_HAS_NO_NOTE' ? e : new GrantManageRefusal('GRANT_NOT_MANAGER'));
+      // Reachable, as in revokeGrant: a membership that lapsed between the two gates is told as APP_UNINSTALLED on an uninstalled App.
       if (e instanceof GraphQLError && e.extensions?.code === 'APP_UNINSTALLED') throw notManager();
       throw e;
     }

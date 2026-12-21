@@ -230,7 +230,7 @@ export async function listGrantUses(db: Db, grantId: string, page: { take: numbe
     select: { id: true, at: true, workerId: true, sessionId: true, runId: true, detail: true, detailBlankedAt: true, detailBlankedByUserId: true },
   });
   // An erased blanker reads null, as an erased revoker does (cor:acl:140:08); the sealed id is never echoed.
-  // Only a manager reads the blanker (the field resolver nulls it for anyone else), so only a manager's page looks it up (blind F5).
+  // Only a manager reads the blanker (the field resolver nulls it for anyone else), so only a manager's page looks it up.
   const blankers = asManager ? [...new Set(rows.map((r) => r.detailBlankedByUserId).filter((u): u is string => u !== null))] : [];
   const live = new Set(blankers.length === 0 ? [] : (await db.user.findMany({ where: { id: { in: blankers }, deletedAt: null }, select: { id: true } })).map((u) => u.id));
   return {
@@ -279,10 +279,9 @@ export async function listGrantsForPerson(db: Db, userId: string, page: { take?:
  * it. WHO may call is the caller's gate (the resolver judges `managesApp` as a person); this module owns the row scope: the
  * App's own rows only, a soft-deleted App concealing its grants as everywhere. Each item carries the audit facts (revoker,
  * the holder's departure) and is marked ({@link markManagerAudience}) so its nested signature list is the manager's.
- */
-/**
+ *
  * `readsNotes` (required, so a caller must choose): whether the caller also reads the grants' use notes, a 'content' act of the #1734 table
- * (#6518, Wolfgang #194186; cor:dmo:050:12): the caller asks `managesApp(…, 'content')`, which the platform role alone does not give on a
+ * (#6518; cor:dmo:050:12): the caller asks `managesApp(…, 'content')`, which the platform role alone does not give on a
  * person's App. Without it the manager reads the grants and an empty `uses` page.
  */
 export async function listGrantsForManager(db: Db, appId: string, page: { take?: number; skip?: number }, readsNotes: boolean): Promise<{ items: GrantView[]; total: number }> {
