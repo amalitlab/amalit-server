@@ -50,16 +50,14 @@ export const SPEC_LINT_MAX_FINDINGS = 200;
 const SENTENCE_MAX_CHARS = 300;
 const CONSTRUCT_MAX_CHARS = 60;
 /**
- * #7388 — the longest body (the part above the closing `---`) whose end is judged. The assembly's pass can take time quadratic in the text (a
- * run of `> <pre>` lines: 1.5 s at this length), and a `specLint` read has neither the document's byte cap nor its call cost. A longer body
- * gets a WARNING that says it was not checked, never a silent pass. The largest spec of the platform corpus is 100,486 characters (2026-12-21).
+ * #7388 — the longest body (the part above the closing `---`) whose end is judged. A longer one gets a WARNING that says it was not checked,
+ * never a silent pass. The largest spec of the platform corpus is 100,486 characters (2026-12-21).
  */
 export const BODY_END_MAX_CHARS = 128_000;
 /**
- * #7388 (BLIND P2) — the time one request may spend judging body ends. The length cap holds for one spec, and one request can read many, or one
- * under many aliases. Once it is spent, the request's remaining specs get the "not checked" WARNING; the first is always judged, so reading a
- * spec alone gives its answer. Time, not length: 200 of the largest real specs hold more text than the few hostile bodies that take as long.
- * Judging the whole platform corpus (701 specs) took 2.3 s, and a page is at most 200 of them.
+ * #7388 — the time one request may spend judging body ends: it can read many specs, or one under many aliases. Once it is spent, the request's
+ * remaining specs get the "not checked" WARNING; the first is always judged, so reading a spec alone gives its answer. The 200 largest specs of
+ * the platform corpus take about a tenth of a second together.
  */
 export const BODY_END_REQUEST_BUDGET_MS = 2_000;
 export interface BodyEndBudget { spentMs: number; now: () => number }
