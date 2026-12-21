@@ -18,6 +18,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Client } from 'pg';
+import { Prisma } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode, createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -137,13 +138,27 @@ describe('#5855 GraphQL doors map a trigger deadlock to their typed conflict', (
     expect(await flagOf()).toBeNull();
   });
 
-  it('moveNode onto the slug loc answers MEMORY_WRITE_CONFLICT; the node stays where it was and the flag stays', async () => {
+  // #1777 D1777-fence: the subtree move now takes the memory row BEFORE its node rows, so the forced cycle below (the
+  // door holding the node row while it waits on B's share lock) can no longer form on this door: B's update of the node
+  // row waits on nothing the door holds. The mapping is still the net under any ordering we have not found, so the
+  // victim is injected: the first transaction aborts with the 40P01 Prisma reports for a raw statement.
+  it('moveNode onto the slug loc answers MEMORY_WRITE_CONFLICT when its transaction is the deadlock victim; the node stays where it was', async () => {
     const rootId = await tombstonedRoot();
     await db.node.delete({ where: { id: rootId } }); // no row at the slug loc; the flag stays set
     expect(await flagOf()).not.toBeNull();
     const mover = await createDbNode(db, { id: generateId(), loc: 'elsewhere', memoryId, name: 'elsewhere' });
-    const answer = await raceDoor(mover.id, () =>
-      M.moveNode!({}, { sourceRef: mover.id, targetUrn: `${memoryUrn}:${SLUG}` }, ctx()));
+    const victimDb = new Proxy(db, {
+      get(target, key) {
+        if (key === '$transaction') {
+          return () => Promise.reject(new Prisma.PrismaClientKnownRequestError('deadlock detected', { code: 'P2010', clientVersion: 'test', meta: { code: '40P01' } }));
+        }
+        const value = Reflect.get(target, key, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    }) as Context['db'];
+    const answer = await Promise.allSettled([
+      M.moveNode!({}, { sourceRef: mover.id, targetUrn: `${memoryUrn}:${SLUG}` }, { ...ctx(), db: victimDb }),
+    ]).then(([r]) => r!);
     expectTypedConflict(answer, 'MEMORY_WRITE_CONFLICT');
     expect((await db.node.findUniqueOrThrow({ where: { id: mover.id } })).loc).toBe('elsewhere');
     expect(await flagOf()).not.toBeNull();

@@ -262,7 +262,9 @@ describe('searchReplaceInSpecNodes', () => {
     expect(await db.nodeRevision.count({ where: { nodeId: spec.id } })).toBe(0);
   });
 
-  it('waits for selected node rows before locking the corpus memory row', async () => {
+  // #1777 D1777-fence: the corpus memory row comes BEFORE the selected node rows (the order every node writer takes). The
+  // holder owns the memory row; the apply waits on it and holds no node row yet.
+  it('takes the corpus memory row before the selected node rows', async () => {
     const spec = await node('pas:010:04');
     const preview = await call(request([spec.id]));
     let signalHeld!: () => void;
@@ -270,7 +272,7 @@ describe('searchReplaceInSpecNodes', () => {
     const held = new Promise<void>((resolve) => { signalHeld = resolve; });
     const mayRelease = new Promise<void>((resolve) => { release = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${spec.id} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM memories WHERE id = ${draft.id} FOR UPDATE`;
       signalHeld();
       await mayRelease;
     }, { timeout: 20_000 });
@@ -281,14 +283,14 @@ describe('searchReplaceInSpecNodes', () => {
         const waiting = await db.$queryRaw<Array<{ pid: number }>>`
           SELECT pid FROM pg_stat_activity
           WHERE datname = current_database() AND wait_event_type = 'Lock'
-            AND query LIKE '%nodes%' AND pid <> pg_backend_pid()
+            AND query LIKE '%memories%' AND pid <> pg_backend_pid()
         `;
         expect(waiting.length).toBeGreaterThan(0);
       }, { timeout: 5_000, interval: 25 });
       await db.$transaction(async (tx) => {
         await tx.$executeRaw`SET LOCAL lock_timeout = '500ms'`;
         const rows = await tx.$queryRaw<Array<{ id: string }>>`
-          SELECT id FROM memories WHERE id = ${draft.id} FOR SHARE
+          SELECT id FROM nodes WHERE id = ${spec.id} FOR UPDATE
         `;
         expect(rows).toHaveLength(1);
       });
