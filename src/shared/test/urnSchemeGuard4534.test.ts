@@ -31,6 +31,8 @@ const SCHEME_GLUED_TO_VALUE = /(?<![A-Za-z0-9_])(?:hrn|urn):(?:[a-z]+:+)?\0/i;
 const SCHEME_AS_CLASSES = /\[[HhUu]{2}\]\[[Rr]{2}\]\[[Nn]{2}\]/;
 /** In a pattern the colon may stand outside a group: `(?:hrn|urn):`. */
 const SCHEME_IN_PATTERN = /hrn|(?<![A-Za-z0-9_])urn\)*:/i;
+/** What every check below needs somewhere in the file. Only such a file is parsed; a bare `urn` would match each `return`. */
+const MAY_SPELL_SCHEME = /hrn|urn\)*:|\[[Rr]{2}\]/i;
 const MATCHING_METHODS = new Set(['startsWith', 'endsWith', 'includes', 'indexOf', 'lastIndexOf', 'replace', 'replaceAll', 'split', 'match', 'matchAll', 'search']);
 
 /** Whether the literal is an argument of a text-matching method or of `RegExp`. */
@@ -75,10 +77,10 @@ describe('#4534: the URN scheme is spelled in one place', () => {
     expect(files.length).toBeGreaterThan(500);
     const found = files.filter((f) => f !== SCHEME_FILE).flatMap((f) => {
       const source = readFileSync(join(SRC, f), 'utf8');
-      return /hrn|urn|\[[Hh]/i.test(source) ? offenders(source).map((o) => `src/${f}:${o}`) : [];
+      return MAY_SPELL_SCHEME.test(source) ? offenders(source).map((o) => `src/${f}:${o}`) : [];
     });
     expect(found).toEqual([]);
-  });
+  }, 60_000);
 
   it.each([
     ['a prefix test', "x.startsWith('hrn:node:')"],
@@ -96,6 +98,7 @@ describe('#4534: the URN scheme is spelled in one place', () => {
     ['the bare scheme word', "const s = 'hrn';"],
     ['SQL', "db.$queryRaw`SELECT 1 FROM t WHERE urn LIKE 'hrn:mem:%'`"],
   ])('refuses %s', (_name, source) => {
+    expect(MAY_SPELL_SCHEME.test(source)).toBe(true);
     expect(offenders(source).length).toBeGreaterThan(0);
   });
 
