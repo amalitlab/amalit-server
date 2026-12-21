@@ -39,6 +39,11 @@ describe('readRenamedEnv (#4534)', () => {
     expect(line).not.toContain('secret-value');
   });
 
+  it('#7577 raises no notice for values that differ only in surrounding whitespace, and returns the value as set', () => {
+    expect(readRenamedEnv('PORT_FILE', { AMALIT_PORT_FILE: ' pad\n', HADRON_PORT_FILE: 'pad' })).toBe(' pad\n');
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it('prefers the new name when both are set, and says so only when they differ', () => {
     expect(readRenamedEnv('PORT_FILE', { AMALIT_PORT_FILE: '/a', HADRON_PORT_FILE: '/a' })).toBe('/a');
     expect(warn).not.toHaveBeenCalled();
@@ -87,8 +92,37 @@ describe('readRenamedEnv (#4534)', () => {
     expect(() => encryptToken('x')).toThrow('AMALIT_ENCRYPTION_KEY must be 64 hex characters');
   });
 
+  // A member or bracket read (`env.X`, `deps.env.X`, `opts.env['X']`), or a destructuring pattern assigned from any `env` or
+  // `<object>.env` (#7581 F2, #7692: `deps.env`, `opts.env`), whose braces may nest one level (a default such as `= {}`).
+  const braced = String.raw`(?:[^{}]|\{[^{}]*\})*`;
+  const direct = new RegExp(
+    String.raw`\benv(?:\??\.|\[\s*['"\`])(?:AMALIT|HADRON)_[A-Z0-9_]+|` +
+    String.raw`\{${braced}\b(?:AMALIT|HADRON)_[A-Z0-9_]+\b${braced}\}\s*(?::[^=;{}]+)?=\s*(?:[\w$]+\??\.)*env\b`,
+  );
+
+  it.each([
+    'const { HADRON_PORT_FILE } = process.env;',
+    "const {\n  PORT,\n  AMALIT_LOG_DETAIL: detail = '',\n} = process.env;",
+    'const { AMALIT_PORT_FILE }: NodeJS.ProcessEnv = env;',
+    'const { AMALIT_PORT_FILE } = deps.env;',
+    'const { HADRON_PORT_FILE: file } = opts.env;',
+    "const { AMALIT_PORT_FILE = '', HADRON_PORT_FILE: { x } = {} } = deps.env;",
+    "const { PORT, AMALIT_LOG_DETAIL = { level: 'a' }.level } = process.env;",
+    'const { PORT, AMALIT_X: { y } = {}, Z } = env;',
+    "const v = deps.env['HADRON_PORT_FILE'];",
+  ])('#7581 F2, #7692: the guard sees the destructured or member read %j', (source) => {
+    expect(direct.test(source)).toBe(true);
+  });
+
+  it.each(['const { PORT } = opts.env;', "const o = { AMALIT_X: { y: 1 } };\nconst { A } = deps.env;"])(
+    '#7692: the guard lets %j pass', (source) => { expect(direct.test(source)).toBe(false); },
+  );
+
+  it('#7581 F2: the guard lets an object that only sets the variables pass', () => {
+    expect(direct.test("const child = { AMALIT_PORT_FILE: '/p' };\nconst { PORT } = process.env;")).toBe(false);
+  });
+
   it('is the only way server source reads these variables', () => {
-    const direct = /\benv(?:\??\.|\[\s*['"`])(?:AMALIT|HADRON)_[A-Z0-9_]+/;
     const sources = readdirSync('src', { recursive: true, encoding: 'utf8' })
       .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !/(^|\/)test\//.test(f));
     expect(sources.length).toBeGreaterThan(500);

@@ -3630,9 +3630,13 @@ const restTypeDefs = `#graphql
     sweepMode: SweepMode
     """
     #6618 (hrn:node:hadronmemory.com:specs:cor:agt:050:34): the App's own dark-team window in seconds, the stored value
-    updateApp(teamDarkWindowSeconds:) sets: from 600 to 86400, 1800 when never set. Separate from the per-worker
-    dark-alarm window. Withheld from a plain member of the App (null, not "unset"; hrn:node:hadronmemory.com:specs:cor:dmo:050:02),
-    who reads the same window as TeamHealth.windowSeconds. Every other reader of the App, and the App's own key, read the value.
+    updateApp(teamDarkWindowSeconds:) sets; that mutation owns the bounds and the default. Separate from the per-worker
+    dark-alarm window. null means withheld, not "unset". Three readers get null (the rule is MEMBER_WITHHELD_APP_COLUMNS,
+    hrn:node:hadronmemory.com:specs:cor:dmo:050:02): a plain member of a user-owned App, that is, a user who reads it without
+    owning it or holding an owner role in it; a platform admin who manages a user-owned App by that role alone, including the
+    one who just set the window through updateApp; and a user who reads an organization's App without reading the
+    organization and holds no owner role in the App (an outside plain member). A plain member reads the same window as
+    TeamHealth.windowSeconds. Every other reader of the App, and the App's own key, read the stored value.
     """
     teamDarkWindowSeconds: Int
     """
@@ -3809,6 +3813,18 @@ const restTypeDefs = `#graphql
     of a user-owned App reads the list as the owning user does (ruling 0260, #3765).
     """
     agents: [Agent!]
+    """
+    #3464 (Holger's ruling A, Q1): whether this Agent is usable in this App and, when it is not, why. Agent.apps and
+    apps(filter: {agentRef}) list every install, usable or not; this answers per install. Null when the caller is outside
+    the audience of those lists, when the Agent is unknown, unreadable or not installed in this App, and for a deleted
+    organization's App: all the same null, so the field is no existence oracle. Where an Agent read was lost, null as well:
+    the Agent read gate is not loosened to serve a reason. usable is reason == null. The fine reasons are told only to
+    an organization ADMIN (a platform ADMIN or OWNER included) or, for a user-owned App, its owner or a current owner-role
+    member; every other caller reads LICENSE_UNAVAILABLE for a licence cause (an App key, an impersonated session and a
+    worker-bound session included). It carries no date, grantor or id. A deleted organization's App, which a platform
+    admin's list may still show, also reads null.
+    """
+    agentInstallation(agentRef: ID!): AgentInstallationStatus
     "Key inventory, only for whoever manages the App as themselves, never through a worker session, instructed or not: a nested field carries no instruction, so an instructed worker lists through appKeys / appKeysPage (hrn:node:hadronmemory.com:specs:cor:dmo:050:05; hrn:node:hadronmemory.com:specs:cor:dmo:050:12 S6)."
     keys: [AppKey!]!
     createdAt: DateTime!
@@ -3872,6 +3888,30 @@ const restTypeDefs = `#graphql
 
   """#3435 — how an App installs an Agent: by an AppAgent row, or derived from a direct import of an installed Agent."""
   enum InstallMethod { ROW DERIVED }
+
+  """#3464 — whether an Agent is usable in an App, and the reason when it is not."""
+  type AgentInstallationStatus {
+    "True when the install is installed, licensed and live: exactly when reason is null."
+    usable: Boolean!
+    "Null when usable. Which values a caller reads is on App.agentInstallation."
+    reason: AgentInstallationUnusableReason
+  }
+
+  """
+  #3464 — why an install is not usable, first that holds: APP_UNINSTALLED, OWNER_NOT_ELIGIBLE (hrn:node:hadronmemory.com:specs:cor:dmo:050:22: a personal
+  App whose owner is no longer eligible for an organization Agent, by its visibility or the owner's membership),
+  LICENSE_MISSING, LICENSE_REVOKED, LICENSE_EXPIRED, LICENSE_NOT_YET_ACTIVE. LICENSE_UNAVAILABLE stands for every licence
+  cause, and for OWNER_NOT_ELIGIBLE, to a caller who may not read the fine reasons. A deleted organization's App has no value.
+  """
+  enum AgentInstallationUnusableReason {
+    APP_UNINSTALLED
+    LICENSE_UNAVAILABLE
+    OWNER_NOT_ELIGIBLE
+    LICENSE_MISSING
+    LICENSE_REVOKED
+    LICENSE_EXPIRED
+    LICENSE_NOT_YET_ACTIVE
+  }
 
   type CreateAppWithGrantReportPayload { app: App!, grantRequests: InstallGrantRequestsReport! }
   type AddAgentToAppWithGrantReportPayload { app: App!, grantRequests: InstallGrantRequestsReport! }
@@ -7788,7 +7828,7 @@ const restTypeDefs = `#graphql
     loc: String
     description: String
     isRunnable: Boolean
-    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the edge's type, a free string. Omit it for relation; next is reserved for flow routing, which nothing routes on yet. Trimmed; an empty string is BAD_USER_INPUT."
+    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the edge's type, a free string. Omit it for relation; next is reserved for flow routing, which nothing routes on yet. Trimmed; an empty string, or one over 64 characters (#6933), is BAD_USER_INPUT."
     type: String
   }
 
@@ -8825,7 +8865,7 @@ const restTypeDefs = `#graphql
     detail: String
     "#6518 (QHL answer A): when whoever manages the App blanked the note; null when it never was."
     detailBlankedAt: DateTime
-    "#6518 (QHL answer A): who blanked the note, as a user id. Only the App's manager reads it; every other reader answers null, and it reads null once that account is erased."
+    "#6518 (QHL answer A): who blanked the note, as a user id. Only the App's manager reads it; every other reader answers null. It names the account that blanked, even after that account is merged into another (event history is sealed); it reads null only once that account is erased."
     detailBlankedByUserId: ID
   }
 
@@ -9252,7 +9292,7 @@ const restTypeDefs = `#graphql
     loc: String
     description: String
     isRunnable: Boolean
-    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the edge's type, a free string. Omit it for relation; next is reserved for flow routing, which nothing routes on yet. Trimmed; an empty string is BAD_USER_INPUT."
+    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the edge's type, a free string. Omit it for relation; next is reserved for flow routing, which nothing routes on yet. Trimmed; an empty string, or one over 64 characters (#6933), is BAD_USER_INPUT."
     type: String
   }
 
@@ -18756,7 +18796,7 @@ const restTypeDefs = `#graphql
   }
 
   type WakeReason {
-    "The tick's role-task guidance, gated for the reader on every read; null for other reasons (hrn:node:hadronmemory.com:specs:cor:agt:080:23)."
+    "The tick's role-task guidance, gated for the reader on every read; null for other reasons. A host key is also told a MAPPED task of a worker on its own host, without gaining read on it (hrn:node:hadronmemory.com:specs:cor:agt:080:23)."
     action: TickAction
     kind: WakeKind!
     ticker: Ticker

@@ -18,6 +18,16 @@ describe('scrubSentryEvent', () => {
     expect(JSON.stringify(scrubSentryEvent(event))).not.toContain('first-encryption-secret');
   });
 
+  it.each([
+    ['x-amalit-memory-keys', '[{"dataKey":"new-memory-secret"}]', 'new-memory-secret'],
+    ['x-amalit-operation-key', 'new-operation-secret', 'new-operation-secret'],
+    ['x-hadron-memory-keys', '[{"dataKey":"former-memory-secret"}]', 'former-memory-secret'],
+    ['x-hadron-operation-key', 'former-operation-secret', 'former-operation-secret'],
+  ])('#4534: %s never reaches Sentry (the scrubber is an allow-list, this pins it under both names)', (name, value, secret) => {
+    const event = { request: { headers: { [name]: value, 'x-amalit-session': 'sess-1' } } } as unknown as ErrorEvent;
+    expect(JSON.stringify(scrubSentryEvent(event))).not.toContain(secret);
+  });
+
   afterEach(async () => {
     await Sentry.close(2_000);
   });

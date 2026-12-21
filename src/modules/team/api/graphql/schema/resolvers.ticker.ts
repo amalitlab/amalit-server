@@ -81,6 +81,7 @@ import { resolveWorkerRef } from '../../../../platform/lib/entityRef/workerRef.j
 import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
 import { WorkerNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveChannelRefId } from '../../../../platform/lib/entityRef/channelRef.js';
+import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { mentionTokenOf } from '../../../../platform/lib/mentionToken.js';
 import { normalizeUrnForLookup } from '../../../../../shared/lib/urn.js';

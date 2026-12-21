@@ -79,6 +79,7 @@ import {
   mintUserApiKeyInTx,
   type OAuthScope,
 } from '../middleware/auth.js';
+import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
 import { respondInternalFault, respondOAuthServerError } from '../../../shared/lib/internalFault.js';
 import { clearRenamedCookie, expireFormerCookie, readRenamedParsedCookie, setRenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
 
@@ -795,6 +796,7 @@ function buildAuthorizeCsrfProtection(): DoubleCsrfUtilities {
   });
   // #4534: the library reads `req.cookies[CSRF_COOKIE]` itself, so a browser that still holds only the former cookie (a
   // consent page opened before the rename) has it put under the current name first, by the one lookup.
+  // This covers the two wrapped functions below only (`generateCsrfToken`, `doubleCsrfProtection`); a direct `validateRequest` call does not adopt it.
   const adoptFormerCookie = (req: Request) => {
     const value = readRenamedParsedCookie(req, CSRF_COOKIE);
     if (value !== undefined) (req.cookies as Record<string, unknown>)[CSRF_COOKIE] = value;
@@ -1858,7 +1860,7 @@ async function handleAuthorizeEmailCodePost(req: Request, res: Response): Promis
   try {
     const config = reviewDemoConfig()!;
     const user = await db.user.findFirst({
-      where: { email: { equals: config.email, mode: 'insensitive' }, deletedAt: null },
+      where: { email: { equals: escapePrismaLikePattern(config.email), mode: 'insensitive' }, deletedAt: null },
     });
     if (!user) {
       fail();
