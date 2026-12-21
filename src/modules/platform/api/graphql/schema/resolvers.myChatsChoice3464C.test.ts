@@ -79,6 +79,9 @@ beforeEach(async () => {
   const named = await db.memory.create({ data: { id: generateId(), organizationId: orgId, urn: `m3464c-named-${tag()}`, name: 'n', class: 'private', userId: member } });
   await db.agentMemoryItem.create({ data: { agentId: B, memoryId: named.id } });
   await add('named-legacy', named, B);
+  // a recorded Agent counts only while the home has an App: a readable App-less named home with one answers nobody.
+  const namedRecorded = await db.memory.create({ data: { id: generateId(), organizationId: orgId, urn: `m3464c-namedrec-${tag()}`, name: 'nr', class: 'private', userId: member } });
+  await add('named-recorded-no-app', namedRecorded, null, B);
   // (A shared pointer and a personal pointer cannot share a home: chk_memory_shared_agent_scope keeps a shared pointer to App-class rows.)
   // no Agent at all: nobody answers it, so no list has it.
   await add('no-agent', await space('no-agent'), null);
