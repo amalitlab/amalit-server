@@ -83,6 +83,15 @@ beforeEach(async () => {
   const named = await db.memory.create({ data: { id: generateId(), organizationId: orgId, urn: `m3464c-named-${tag()}`, name: 'n', class: 'private', userId: member } });
   await db.agentMemoryItem.create({ data: { agentId: B, memoryId: named.id } });
   await add('named-legacy', named, B);
+  // a GROUP home the caller is a member of, recorded to B with a legacy link to A: the recorded Agent answers. A group the
+  // caller is NOT a member of lists nowhere, whatever its choice.
+  const group = await db.memory.create({ data: { id: generateId(), organizationId: orgId, urn: `m3464c-group-${tag()}`, name: 'g', class: 'group', visibility: 'GROUP', appId } });
+  await db.memoryMember.create({ data: { memoryId: group.id, userId: member, role: 'reader' } });
+  await db.agentMemoryItem.create({ data: { agentId: A, memoryId: group.id } });
+  await add('group-recorded', group, B, B);
+  const foreignGroup = await db.memory.create({ data: { id: generateId(), organizationId: orgId, urn: `m3464c-fgroup-${tag()}`, name: 'fg', class: 'group', visibility: 'GROUP', appId } });
+  await db.memoryMember.create({ data: { memoryId: foreignGroup.id, userId: (await db.user.create({ data: { handle: `g3464c-${tag()}` } })).id, role: 'reader' } });
+  await chat(foreignGroup.id, 'chats:group-not-member', B); // the turn would answer B, but this caller does not read the home
   // a recorded Agent counts only while the home has an App: a readable App-less named home with one answers nobody.
   const namedRecorded = await db.memory.create({ data: { id: generateId(), organizationId: orgId, urn: `m3464c-namedrec-${tag()}`, name: 'nr', class: 'private', userId: member } });
   await add('named-recorded-no-app', namedRecorded, null, B);
@@ -109,8 +118,9 @@ describe('#3464 slice C: the list and the turn choose the same Agent', () => {
     const byAgent = (id: string) => homes.filter((h) => h.expected === id).map((h) => `chats:${h.name}`).sort();
     expect(await listed(A)).toEqual(byAgent(A));
     expect(await listed(B)).toEqual(byAgent(B));
+    expect(await listed(B)).not.toContain('chats:group-not-member');
     expect(byAgent(A)).toEqual(['chats:home-without-app', 'chats:legacy-both']);
-    expect(byAgent(B)).toEqual(['chats:legacy-b', 'chats:legacy-deleted', 'chats:legacy-recorded', 'chats:named-legacy', 'chats:personal', 'chats:recorded', 'chats:shared']);
+    expect(byAgent(B)).toEqual(['chats:group-recorded', 'chats:legacy-b', 'chats:legacy-deleted', 'chats:legacy-recorded', 'chats:named-legacy', 'chats:personal', 'chats:recorded', 'chats:shared']);
   });
 
   it('myChatsPage items, total and a count-only page share the same where', async () => {

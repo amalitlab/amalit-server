@@ -170,7 +170,7 @@ async function myChatsScope(ctx: Context, agentRef: string): Promise<Prisma.Node
     loc: { startsWith: 'chats:' },
     NOT: { loc: { contains: ':messages' } },
     deletedAt: null,
-    // #1196: every Channel root, whatever its address, is the last AND operand above (the loc rule only knew `chats:team`).
+    // #1196: every Channel root, whatever its address, is excluded by the `excludeChannelRoots` operand of the AND above (the loc rule only knew `chats:team`).
   };
 }
 
