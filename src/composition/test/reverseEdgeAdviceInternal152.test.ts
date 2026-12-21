@@ -133,4 +133,17 @@ describe('hadron-internal#152 the lookup on a link the node already held', () =>
     const links = Array.from({ length: REVERSE_EDGE_LINK_LIMIT + 1 }, (_, i) => ({ ...made([memoryId], `l${i}`), name: i ? `n${i}` : 'r' }));
     expect(await reverseEdgeWarnings(db, links, readable, yes, async () => false)).toEqual([]);
   });
+
+  it('the gate alone does not admit an earlier link whose memory is outside the readable set', async () => {
+    const { reverseEdgeWarnings } = await import('../../modules/core/lib/reverseEdgeWarning.js');
+    const out = await reverseEdgeWarnings(db, [made(['not-in-the-set'])], readable, yes, yes);
+    expect(out.map(w => w.code)).toEqual(['edge.create.reverse-exists']);
+  });
+
+  it('a link sent again is not one this call made, so it is still named as the reverse of a new one', async () => {
+    const { reverseEdgeWarnings } = await import('../../modules/core/lib/reverseEdgeWarning.js');
+    const resent = { sourceId: aId, targetId: bId, name: 'r', memoryId, loc: reverseLoc, heldIn: [memoryId] };
+    const out = await reverseEdgeWarnings(db, [resent, { ...made([], 'fresh'), heldIn: undefined }], readable, yes, yes);
+    expect(out).toEqual([expect.objectContaining({ edgeUrn: edgeUrnOf(reverseLoc) })]);
+  });
 });
