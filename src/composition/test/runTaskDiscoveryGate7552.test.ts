@@ -133,7 +133,7 @@ describe('#7552 a caller who is not a platform admin keeps the second row gate',
 });
 
 // #7726: this case hands the gate a set that is NOT the whole live set, on purpose, so the brand is asserted by hand.
-const asWhole = (roles: ReadonlyMap<string, string>) => roles as unknown as WholeLiveShares;
+const assumeWholeForTest = (roles: ReadonlyMap<string, string>) => roles as unknown as WholeLiveShares;
 
 describe('#7552 filterReadableMemoryIds fails closed on a share set that misses a live share', () => {
   it('denies a shared memory the handed-in shareRoles does not hold, and admits it when the set holds it', async () => {
@@ -141,8 +141,8 @@ describe('#7552 filterReadableMemoryIds fails closed on a share set that misses 
     const shared = await personal(ana);
     await db.memoryShare.create({ data: { memoryId: shared.id, granteeId: reader.id, grantorId: ana.id, role: 'reader' } });
     const auth = authOf(reader);
-    expect([...await filterReadableMemoryIds(db, auth, [shared.id], { shareRoles: asWhole(new Map()) })]).toEqual([]);
-    expect([...await filterReadableMemoryIds(db, auth, [shared.id], { shareRoles: asWhole(new Map([[shared.id, 'reader']])) })]).toEqual([shared.id]);
+    expect([...await filterReadableMemoryIds(db, auth, [shared.id], { shareRoles: assumeWholeForTest(new Map()) })]).toEqual([]);
+    expect([...await filterReadableMemoryIds(db, auth, [shared.id], { shareRoles: assumeWholeForTest(new Map([[shared.id, 'reader']])) })]).toEqual([shared.id]);
     expect([...await filterReadableMemoryIds(db, auth, [shared.id])]).toEqual([shared.id]);
   }, 60_000);
 });

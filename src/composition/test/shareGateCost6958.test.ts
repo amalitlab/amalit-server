@@ -148,12 +148,17 @@ describe('#6958 the MCP share gates read the shares once and cost the same at an
     expect(await mcp.callToolText('hadron_run_task', hint)).toContain('No memory matches');
     // #7552: only the reads of `memories` are counted, so an unrelated added read (a node, a key, a session) does not break the pin,
     // while a second row gate or a skipped load does. #7726: every read method of the memory model is watched, so a gate that reads
-    // with `findFirst`, `findUnique` or `count` is counted too; raw SQL (`$queryRaw`) is not. Beyond the accessible set: its rows' names
+    // with `findFirst`, `findUnique` or `count` is counted too; raw SQL (`$queryRaw`), a `$transaction` client and another model's `include` are not. Beyond the accessible set: its rows' names
     // and the admin's own personal and private rows, two loads, no second gate.
     const readMethods = ['findMany', 'findFirst', 'findFirstOrThrow', 'findUnique', 'findUniqueOrThrow', 'count', 'aggregate', 'groupBy'] as const;
     const memoryReads = async (f: () => Promise<unknown>) => {
-      const spies = readMethods.map((method) => vi.spyOn(db.memory, method as 'findMany'));
-      try { await f(); return spies.reduce((n, spy) => n + spy.mock.calls.length, 0); } finally { for (const spy of spies) spy.mockRestore(); }
+      const spies: Array<ReturnType<typeof vi.spyOn>> = [];
+      try {
+        // The cast only satisfies spyOn's overloads: every name here is a read method of the model delegate.
+        for (const method of readMethods) spies.push(vi.spyOn(db.memory, method as 'findMany'));
+        await f();
+        return spies.reduce((n, spy) => n + spy.mock.calls.length, 0);
+      } finally { for (const spy of spies) spy.mockRestore(); }
     };
     const discovery = await memoryReads(() => mcp.callToolText('hadron_run_task', hint));
     const accessible = await memoryReads(() => getAccessibleMemoryIds(db, admin));
@@ -194,8 +199,9 @@ describe('#7726 shareRoles is the whole live set, by type', () => {
       const partial: WholeLiveShares = await findLiveMemoryShares(db, grantee, ['m1']);
       const options = (o: NonNullable<Parameters<typeof filterReadableMemoryIds>[3]>) => o;
       options({ shareRoles: whole });
-      // @ts-expect-error a hand-built map is not the whole set
-      options({ shareRoles: new Map<string, MemoryShareRole>([['m1', 'READER']]) });
+      const handBuilt = new Map<string, MemoryShareRole>([['m1', 'reader']]);
+      // @ts-expect-error a hand-built map is not the whole set (the map itself is valid: the brand is the only error)
+      options({ shareRoles: handBuilt });
       return partial;
     };
     expect(_types).toBeTypeOf('function');

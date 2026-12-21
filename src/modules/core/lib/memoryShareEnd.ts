@@ -47,7 +47,9 @@ export type WholeLiveShares = ReadonlyMap<string, MemoryShareRole> & { readonly 
  * personal memory shared with the grantee (the candidates of a share listing). An ended share is left out here, so a batch
  * that passes this map on admits exactly what a point read of each share admits.
  */
+/** The grantee's whole live set (every live share on a live personal memory): the brand is compile-time only, and says the set was read for this call. */
 export async function findLiveMemoryShares(db: Db, granteeId: string): Promise<WholeLiveShares>;
+/** The grantee's live shares among the given memories only: a plain map, never a `shareRoles` for a row gate. */
 export async function findLiveMemoryShares(db: Db, granteeId: string, memoryIds: readonly string[]): Promise<Map<string, MemoryShareRole>>;
 export async function findLiveMemoryShares(
   db: Db,
