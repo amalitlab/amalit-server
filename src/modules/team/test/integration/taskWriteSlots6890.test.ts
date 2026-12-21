@@ -96,6 +96,16 @@ async function workerRowIsFree(workerId: string): Promise<boolean> {
     throw e;
   }
 }
+/** The `pg_locks` entry (key and mode, as `heldBy` prints it) of the App's reports-to lock, taken shared as a task write takes it. */
+async function reportsToLockKey(appId: string): Promise<string> {
+  return db.$transaction(async (tx) => {
+    const before = (await heldBy(tx)).advisory;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${'worker-reports-to:' + appId}))`;
+    const added = (await heldBy(tx)).advisory.filter((l) => !before.includes(l));
+    if (added.length !== 1) throw new Error(`expected one new advisory lock, saw ${added.length}`);
+    return added[0];
+  });
+}
 const callsOf = (member: string) => calls.filter((c) => c.member === member);
 
 let app: { id: string };
@@ -228,7 +238,7 @@ describe('task doors ask team through proj\'s slots, in the write\'s own transac
 });
 
 describe('the order and the causes the task doors ask team about (#7500, from #7494\'s blind seat)', () => {
-  it('wakeBudget: a worker ending its own ticker takes the wake-budget lock after the worker locks and before the worker row', async () => {
+  it('wakeBudget: a worker ending its own ticker takes the wake-budget lock after the reports-to lock and before the worker row', async () => {
     const ticker = await db.ticker.create({
       data: { id: generateId(), appId: app.id, name: 'Beat', slug: `beat-${generateId().slice(-8)}`, ownerUserId: manager.id, tickCode: 'tick.t7500', cadenceSeconds: 600, anchorAt: new Date(Date.now() - 3_600_000), reasons: ['every-tick'] },
     });
@@ -241,8 +251,10 @@ describe('the order and the causes the task doors ask team about (#7500, from #7
     expect(budget, 'a worker ending its own subscription asks for the wake budget').toBeDefined();
     expect(budget.inTx).toBe(true);
     expect(budget.args[1]).toBe(app.id);
-    // Before it: the worker locks are held (the per-worker assignment lock sits ahead of the budget) ...
-    expect(budget.held!.advisory.length).toBeGreaterThan(0);
+    // Before it: the App's reports-to lock is held (a task write takes it ahead of the worker locks and the member row).
+    // This write names no worker locks and no pool (a ticker end passes only the budget option), so that lock is what
+    // the budget sits behind; a budget taken ahead of it leaves it out of the held set.
+    expect(budget.held!.advisory).toContain(await reportsToLockKey(app.id));
     // ... the budget is exactly one more advisory lock ...
     expect(budget.heldAfter!.advisory.filter((l) => !budget.held!.advisory.includes(l))).toHaveLength(1);
     // ... and the worker's own row is not taken yet.
