@@ -76,7 +76,8 @@ function sources(dir = join(__dirname, '..', '..')): Array<[string, string]> {
 
 describe('#7659 no cast hides a transaction as a PrismaClient', () => {
   it('only the extended client definition in db/client.ts casts to PrismaClient (a cast split over two lines counts too)', () => {
-    const casts = sources().flatMap(([p, text]) => (/\bas\s+(unknown\s+as\s+)?PrismaClient\b/.test(text) ? [p.replace(/^.*\/src\//, 'src/')] : []));
+    // Test doubles under a `test/` folder (a plain object posing as a client) are not production code.
+    const casts = sources().flatMap(([p, text]) => (!/\/test\//.test(p) && /\bas\s+(unknown\s+as\s+)?PrismaClient\b/.test(text) ? [p.replace(/^.*\/src\//, 'src/')] : []));
     expect(casts).toEqual(['src/shared/integrations/db/client.ts']);
   });
 
