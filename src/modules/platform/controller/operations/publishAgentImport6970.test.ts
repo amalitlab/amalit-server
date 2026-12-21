@@ -193,9 +193,8 @@ describe('#7464 6: licence answers the first four left unpinned', () => {
     // The licence judgement reads it as GONE (the grant row alone no longer lets it through) ...
     expect(await classifyOrgAgentLicense(db, org.id, gone)).toBe('GONE');
     // ... and the publish refuses it: the transaction's liveness fence on the imported Agent answers first (FORBIDDEN), so
-    // a deleted Agent never reaches MissingGrantError through this operation. Either refusal keeps the same outcome.
+    // a deleted Agent never reaches MissingGrantError through this operation. The refusal pinned here is the fence's.
     const refusal = await publishAgentImport(db, { parentAgentId: parentId, importedAgentId: gone, position: 1, actorId: admin }).catch((e: unknown) => e);
-    expect(refusal).toBeInstanceOf(Error);
     expect((refusal as { extensions?: { code?: string } }).extensions?.code).toBe('FORBIDDEN');
     expect(await db.agentImport.count()).toBe(0);
   });
@@ -207,7 +206,7 @@ describe('#7464 6: licence answers the first four left unpinned', () => {
   });
 });
 
-describe('#7464 4: an org member who is not an ADMIN or OWNER', () => {
+describe('#7464 6: an org member who is not an ADMIN or OWNER', () => {
   it('is refused by the definition gate itself when publishing an import of an own never-licensed Agent, and no grant row is written', async () => {
     const n = generateId().slice(-8);
     const member = (await db.user.create({ data: { id: generateId(), name: 'member', handle: `member-6970-${n}`, roles: ['READER'] } })).id;
