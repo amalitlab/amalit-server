@@ -92,7 +92,8 @@ describe('readRenamedEnv (#4534)', () => {
     expect(() => encryptToken('x')).toThrow('AMALIT_ENCRYPTION_KEY must be 64 hex characters');
   });
 
-  const direct = /\benv(?:\??\.|\[\s*['"`])(?:AMALIT|HADRON)_[A-Z0-9_]+/;
+  // A member or bracket read, or (#7581 F2) a destructuring pattern assigned from `env` or `process.env`.
+  const direct = /\benv(?:\??\.|\[\s*['"`])(?:AMALIT|HADRON)_[A-Z0-9_]+|\{[^{}]*\b(?:AMALIT|HADRON)_[A-Z0-9_]+\b[^{}]*\}\s*(?::[^=;{}]+)?=\s*(?:process\.)?env\b/;
 
   it.each([
     'const { HADRON_PORT_FILE } = process.env;',
