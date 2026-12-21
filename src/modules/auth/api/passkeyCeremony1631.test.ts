@@ -40,8 +40,8 @@ describe('#1631 enabled ceremony refuses bearer-only callers', () => {
       await boot();
       for (const auth of <Array<Record<string, string>>>[
         { authorization: `Bearer ${token}` },
-        { cookie: `hadron_token=${token}` },
-        { authorization: `Bearer ${token}`, cookie: `hadron_token=${token}` },
+        { cookie: `amalit_token=${token}` },
+        { authorization: `Bearer ${token}`, cookie: `amalit_token=${token}` },
       ]) {
         const response = await fetch(`${base}${path}`, {
           method: 'POST', headers: { 'content-type': 'application/json', ...auth }, body: '{}',

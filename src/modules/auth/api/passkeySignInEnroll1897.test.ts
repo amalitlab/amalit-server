@@ -88,11 +88,11 @@ async function githubLeg(next = 'sign-in'): Promise<{ browser: string; nextCooki
     method: 'POST', redirect: 'manual',
     headers: { 'content-type': 'application/x-www-form-urlencoded', origin: ORIGIN }, body: `next=${next}`,
   });
-  const browser = cookieNamed(start, 'hadron_ceremony_browser');
-  const nextCookie = cookieNamed(start, 'hadron_ceremony_next');
+  const browser = cookieNamed(start, 'amalit_ceremony_browser');
+  const nextCookie = cookieNamed(start, 'amalit_ceremony_next');
   const state = new URL(start.headers.get('location')!).searchParams.get('state')!;
   const cb = await realFetch(`${base}/auth/github/callback?code=c&state=${state}`, { redirect: 'manual' });
-  const leg = cookieNamed(cb, 'hadron_ceremony_leg');
+  const leg = cookieNamed(cb, 'amalit_ceremony_leg');
   const ok = await realFetch(`${base}/passkeys/sign-in/confirm`, {
     method: 'POST', redirect: 'manual',
     headers: { 'content-type': 'application/x-www-form-urlencoded', origin: ORIGIN, cookie: `${browser}; ${nextCookie}; ${leg}` }, body: '',
@@ -104,7 +104,7 @@ async function githubLeg(next = 'sign-in'): Promise<{ browser: string; nextCooki
 async function register(browser: string, key: SoftPasskey) {
   const ch = await post('/passkeys/register/challenge', {});
   const { ceremonyId } = await ch.json() as { ceremonyId: string };
-  const ceremony = cookieNamed(ch, 'hadron_ceremony');
+  const ceremony = cookieNamed(ch, 'amalit_ceremony');
   const start = await post('/passkeys/register/start', { ceremonyId }, `${ceremony}; ${browser}`);
   expect(start.status).toBe(200);
   const opts = await start.json() as { publicKey: { challenge: string } };
@@ -150,7 +150,7 @@ describe('a person with no passkey', () => {
     const { pending } = await begin();
     const ch = await post('/passkeys/register/challenge', {});
     const { ceremonyId } = await ch.json() as { ceremonyId: string };
-    const ceremony = cookieNamed(ch, 'hadron_ceremony');
+    const ceremony = cookieNamed(ch, 'amalit_ceremony');
     const start = await post('/passkeys/register/start', { ceremonyId }, `${ceremony}; ${pending}`);
     expect(start.status).toBe(403);
     expect(await db.passkeyCredential.count()).toBe(0);
@@ -171,7 +171,7 @@ describe('a person with no passkey', () => {
 
   it('the second confirmation leads back to the registration page with next=sign-in', async () => {
     const leg = await githubLeg('sign-in');
-    expect(leg.nextCookie).toBe('hadron_ceremony_next=sign-in');
+    expect(leg.nextCookie).toBe('amalit_ceremony_next=sign-in');
     expect(leg.confirmBody).toContain('href="/passkeys/register?next=sign-in"');
     expect(leg.confirmBody).toContain('You have not been signed in');
     // An unknown next never becomes an open redirect.
@@ -217,10 +217,10 @@ describe('a person with no passkey', () => {
     const { pending } = await begin();
     const start = await post('/passkeys/sign-in/email', { email: EMAIL, next: 'sign-in' });
     expect(start.status).toBe(200);
-    const browser = cookieNamed(start, 'hadron_ceremony_browser');
-    const next = cookieNamed(start, 'hadron_ceremony_next');
+    const browser = cookieNamed(start, 'amalit_ceremony_browser');
+    const next = cookieNamed(start, 'amalit_ceremony_next');
     expect(browser).toBeTruthy();
-    expect(next).toBe('hadron_ceremony_next=sign-in');
+    expect(next).toBe('amalit_ceremony_next=sign-in');
     expect(sent).toHaveLength(1);
     expect(sent[0]!.to).toBe(EMAIL);
     const token = new URL(sent[0]!.url).searchParams.get('token')!;
@@ -305,7 +305,7 @@ describe('a person with no passkey', () => {
     }, pending);
     expect(done.status).toBe(200);
     expect((await done.json() as { next: string }).next).toBe(returnTo);
-    expect(cookieNamed(done, 'hadron_token')).toBeTruthy();
+    expect(cookieNamed(done, 'amalit_token')).toBeTruthy();
   });
 
   it('the pending flow dies after thirty minutes: the page is the invalid page, and a fresh link then goes straight to an assertion', async () => {

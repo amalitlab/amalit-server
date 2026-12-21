@@ -1,5 +1,5 @@
 /**
- * Binding a request to a worker session: the `X-Hadron-Session` header, the session a sessionless `/mcp` request
+ * Binding a request to a worker session: the `X-Amalit-Session` header, the session a sessionless `/mcp` request
  * names, and the one ownership check behind every binding (#934, #5857, #3818).
  *
  * Moved here from `auth/middleware/auth.ts` by #6153 (slice B of the `auth` pilot), no statement changed. A session
@@ -19,6 +19,7 @@ import { refuseSupersededSession, supersededRefusalOf } from './sessionSupersede
 import { loadSessionBinding, type SessionBinding } from './sessionBinding.js';
 import { ownsSession } from './sessionOwnership.js';
 import { normalizeSessionHandle } from './sessionHandle.js';
+import { readRenamedHeader } from '../../../shared/lib/renamedRequestNames.js';
 
 /** The credential step, then the session binding: the context a request runs with. Bearer token only (see `auth`). */
 export async function resolveAuthContext(req: Request, db: PrismaClient): Promise<AuthContext> {
@@ -37,7 +38,7 @@ export async function resolveAuthContextWithStatus(
 
 /** Apply the execution header only after a transport has accepted the credential. */
 export async function bindPresentedSession(req: Request, db: PrismaClient, ctx: AuthContext): Promise<void> {
-  const header = req.headers['x-hadron-session'];
+  const header = readRenamedHeader(req, 'session');
   const sessionId = Array.isArray(header) ? header[0] : header;
   if (sessionId) await bindSession(db, ctx, sessionId);
   // #2176: the validated user behind this request's writes, from the SAME resolved context
@@ -144,7 +145,7 @@ export async function bindNamedSession(
 }
 
 /**
- * Bind the `X-Hadron-Session` header to the resolved principal (#934, amending
+ * Bind the `X-Amalit-Session` header to the resolved principal (#934, amending
  * `cor:aut:020:02`) — ONE binding path for both principal shapes, so the honor
  * conditions (active: not ended, not past a hard expiry) can never drift:
  *

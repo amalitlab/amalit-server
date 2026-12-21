@@ -4,7 +4,7 @@
  *
  * - The consent page carries a small second form that POSTs to `/oauth/authorize/switch`, CSRF-protected like the
  *   consent POST, with the whole authorize query. The endpoint re-validates the query as a fresh GET does, clears only
- *   `hadron_token`, and answers with the sign-in choice page: every configured provider and email, even when the
+ *   `amalit_token`, and answers with the sign-in choice page: every configured provider and email, even when the
  *   request names a provider or is for `/mcp`. The GitHub and Google links ask the provider for its account picker
  *   (`prompt=select_account` on the provider's URL); a first visit does not.
  * - Each link returns to the authorize URL rebuilt from the validated values, with no switch marker.
@@ -52,7 +52,7 @@ afterEach(() => { vi.unstubAllEnvs(); });
 const mkUser = async (handle: string, email: string | null = `${handle}@example.com`) =>
   (await db.user.create({ data: { id: generateId(), handle, email, roles: ['READER'] } })).id;
 const cookieOf = async (userId: string, extra: Record<string, unknown> = {}) =>
-  `hadron_token=${await signJwt({ sub: userId, roles: [], ...extra })}`;
+  `amalit_token=${await signJwt({ sub: userId, roles: [], ...extra })}`;
 const pkce = () => {
   const verifier = randomBytes(32).toString('base64url');
   return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') };
@@ -75,7 +75,7 @@ const formFields = (html: string, selector: string): Record<string, string> | nu
   return fields;
 };
 const csrfCookieOf = (res: Response) =>
-  res.headers.getSetCookie().map((c) => c.match(/^_hadron_csrf=([^;]+)/)?.[1]).find(Boolean);
+  res.headers.getSetCookie().map((c) => c.match(/^_amalit_csrf=([^;]+)/)?.[1]).find(Boolean);
 
 /** The consent page for `cookie`: its decision form, its switch form and the CSRF cookie it set. */
 async function consent(q: Query, cookie: string) {
@@ -98,7 +98,7 @@ async function switchFrom(q: Query, cookie: string) {
   const page = await consent(q, cookie);
   expect(page.res.status).toBe(200);
   if (!page.switchForm) throw new Error('the consent page has no switch form (form action="/oauth/authorize/switch")');
-  const res = await post('/oauth/authorize/switch', page.switchForm, `${cookie}; _hadron_csrf=${page.csrf}`);
+  const res = await post('/oauth/authorize/switch', page.switchForm, `${cookie}; _amalit_csrf=${page.csrf}`);
   return { page, res, html: await res.text() };
 }
 
@@ -129,7 +129,7 @@ describe('#6772 switch account on the OAuth consent page', () => {
     const again = await consent(Object.fromEntries(new URLSearchParams(returnToOf(before.html).split('?')[1])), cookieB);
     expect(again.html).toContain('Signed in as <strong>@bee-6772 (bee-6772@example.com)</strong>');
     expect(again.html).not.toContain('onerror=alert(6772)');
-    const approved = await post('/oauth/authorize', { ...again.decision!, decision: 'approve' }, `${cookieB}; _hadron_csrf=${again.csrf}`);
+    const approved = await post('/oauth/authorize', { ...again.decision!, decision: 'approve' }, `${cookieB}; _amalit_csrf=${again.csrf}`);
     expect(approved.status).toBe(302);
     const codes = await db.authCode.findMany();
     expect(codes.map((c) => c.userId)).toEqual([b]);
@@ -153,13 +153,14 @@ describe('#6772 switch account on the OAuth consent page', () => {
     expect(await db.authCode.count()).toBe(0);
   });
 
-  it('pin 3: the switch clears hadron_token and nothing else; it refuses without CSRF, refuses GET, and an invalid query signs nobody out', async () => {
+  it('pin 3: the switch clears amalit_token and nothing else; it refuses without CSRF, refuses GET, and an invalid query signs nobody out', async () => {
     const cookie = await cookieOf(await mkUser('pin3-6772'));
     const { page, res } = await switchFrom(baseQuery(), cookie);
     expect(res.status).toBe(200);
     const set = res.headers.getSetCookie();
-    expect(set.map((c) => c.split('=')[0])).toEqual(['hadron_token']);
-    expect(set[0]).toMatch(/^hadron_token=;/);
+    // #4534: and the cookie's former name, so it cannot answer once the current one is gone.
+    expect(set.map((c) => c.split('=')[0])).toEqual(['amalit_token', 'hadron_token']);
+    expect(set[0]).toMatch(/^amalit_token=;/);
     expect(set[0]).toMatch(/Expires=Thu, 01 Jan 1970 00:00:00 GMT/);
     expect(set[0]).toMatch(/Path=\/(;|$)/);
     expect(set[0]).toMatch(/HttpOnly/);
@@ -167,23 +168,23 @@ describe('#6772 switch account on the OAuth consent page', () => {
     expect(set[0]).not.toMatch(/Domain=/);
 
     // No CSRF token: refused, nothing cleared.
-    const noCsrf = await post('/oauth/authorize/switch', { ...page.switchForm!, _csrf: '' }, `${cookie}; _hadron_csrf=${page.csrf}`);
+    const noCsrf = await post('/oauth/authorize/switch', { ...page.switchForm!, _csrf: '' }, `${cookie}; _amalit_csrf=${page.csrf}`);
     expect(noCsrf.status).toBe(403);
-    expect(noCsrf.headers.getSetCookie().filter((c) => c.startsWith('hadron_token='))).toEqual([]);
+    expect(noCsrf.headers.getSetCookie().filter((c) => c.startsWith('amalit_token='))).toEqual([]);
     // A GET switch link is refused by design, and clears nothing.
     const viaGet = await get(`/oauth/authorize/switch?${new URLSearchParams(page.switchForm!)}`, cookie);
     expect([404, 405]).toContain(viaGet.status);
-    expect(viaGet.headers.getSetCookie().filter((c) => c.startsWith('hadron_token='))).toEqual([]);
+    expect(viaGet.headers.getSetCookie().filter((c) => c.startsWith('amalit_token='))).toEqual([]);
     // An invalid query (each in turn) is refused as a fresh GET refuses it, and signs nobody out.
     const fresh = await consent(baseQuery(), cookie);
-    const withCsrf = `${cookie}; _hadron_csrf=${fresh.csrf}`;
+    const withCsrf = `${cookie}; _amalit_csrf=${fresh.csrf}`;
     const invalid: Query[] = [{ client_id: `dcr_${'0'.repeat(32)}` }, { redirect_uri: 'https://evil.example/cb' }, { code_challenge_method: 'plain' },
       { response_type: 'token' }, { code_challenge: 'short' }, { resource: '' }, { scope: 'mcp nope' }, { login_provider: 'myspace' },
       { code_delivery: 'junk' }, { state: 'x'.repeat(4097) }];
     for (const bad of invalid) {
       const refused = await post('/oauth/authorize/switch', { ...fresh.switchForm!, ...bad }, withCsrf);
       expect(refused.status, JSON.stringify(bad)).not.toBe(200);
-      expect(refused.headers.getSetCookie().filter((c) => c.startsWith('hadron_token=')), JSON.stringify(bad)).toEqual([]);
+      expect(refused.headers.getSetCookie().filter((c) => c.startsWith('amalit_token=')), JSON.stringify(bad)).toEqual([]);
     }
   });
 
@@ -192,7 +193,7 @@ describe('#6772 switch account on the OAuth consent page', () => {
     vi.stubEnv('NODE_ENV', 'production');
     const { res } = await switchFrom(baseQuery(), cookie);
     expect(res.status).toBe(200);
-    const cleared = res.headers.getSetCookie().filter((c) => c.startsWith('hadron_token='));
+    const cleared = res.headers.getSetCookie().filter((c) => c.startsWith('amalit_token='));
     expect(cleared).toHaveLength(1);
     expect(cleared[0]).toMatch(/; Secure(;|$)/);
     // #7540 item 5: production changes only the Secure flag; the path and the host-only scope are what they were.
@@ -207,12 +208,12 @@ describe('#6772 switch account on the OAuth consent page', () => {
       // A charset express.urlencoded refuses (415) before the CSRF check runs.
       const res = await fetch(`${base}${path}`, {
         method: 'POST', redirect: 'manual',
-        headers: { 'content-type': 'application/x-www-form-urlencoded; charset=koi8-r', cookie: `${cookie}; _hadron_csrf=${page.csrf}` },
+        headers: { 'content-type': 'application/x-www-form-urlencoded; charset=koi8-r', cookie: `${cookie}; _amalit_csrf=${page.csrf}` },
         body: new URLSearchParams(page.switchForm!).toString(),
       });
       expect(res.status, path).toBe(415);
       expect(await res.text(), path).not.toContain('This page is out of date');
-      expect(res.headers.getSetCookie().filter((c) => c.startsWith('hadron_token=')), path).toEqual([]);
+      expect(res.headers.getSetCookie().filter((c) => c.startsWith('amalit_token=')), path).toEqual([]);
     }
   });
 
@@ -228,7 +229,7 @@ describe('#6772 switch account on the OAuth consent page', () => {
     const again = await consent(Object.fromEntries(new URLSearchParams(back.split('?')[1])), cookieB);
     expect(again.res.status).toBe(200);
     expect(again.decision).toMatchObject({ client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', resource: OTHER_RESOURCE, scope: 'account', state: q.state });
-    const approved = await post('/oauth/authorize', { ...again.decision!, decision: 'approve' }, `${cookieB}; _hadron_csrf=${again.csrf}`);
+    const approved = await post('/oauth/authorize', { ...again.decision!, decision: 'approve' }, `${cookieB}; _amalit_csrf=${again.csrf}`);
     expect(approved.status).toBe(302);
     const loc = new URL(approved.headers.get('location')!);
     expect(loc.searchParams.get('state')).toBe(q.state);
@@ -248,7 +249,7 @@ describe('#6772 switch account on the OAuth consent page', () => {
     expect(again.res.headers.get('location')).toBeNull();
     expect(again.html).toContain('Signed in as <strong>@pin5-b-6772');
     expect(await db.authCode.count()).toBe(0);
-    const denied = await post('/oauth/authorize', { ...again.decision!, decision: 'deny' }, `${cookieB}; _hadron_csrf=${again.csrf}`);
+    const denied = await post('/oauth/authorize', { ...again.decision!, decision: 'deny' }, `${cookieB}; _amalit_csrf=${again.csrf}`);
     expect(denied.status).toBe(302);
     const loc = new URL(denied.headers.get('location')!);
     expect(loc.searchParams.get('error')).toBe('access_denied');
@@ -262,23 +263,23 @@ describe('#6772 switch account on the OAuth consent page', () => {
     const tab1 = await consent(baseQuery(), cookieA);
     expect(tab1.res.headers.get('cache-control')).toBe('no-store');
     const tab2 = await switchFrom(baseQuery(), cookieA);
-    // Back button straight after the switch: the browser holds no hadron_token now.
-    const signedOut = await post('/oauth/authorize', { ...tab1.decision!, decision: 'approve' }, `_hadron_csrf=${tab1.csrf}`);
+    // Back button straight after the switch: the browser holds no amalit_token now.
+    const signedOut = await post('/oauth/authorize', { ...tab1.decision!, decision: 'approve' }, `_amalit_csrf=${tab1.csrf}`);
     // The other tab, after signing in as B: its form is for A.
-    const otherTab = await post('/oauth/authorize', { ...tab1.decision!, decision: 'approve' }, `${cookieB}; _hadron_csrf=${tab1.csrf}`);
+    const otherTab = await post('/oauth/authorize', { ...tab1.decision!, decision: 'approve' }, `${cookieB}; _amalit_csrf=${tab1.csrf}`);
     // A switch form from the stale page, as B.
-    const staleSwitch = await post('/oauth/authorize/switch', tab2.page.switchForm!, `${cookieB}; _hadron_csrf=${tab2.page.csrf}`);
+    const staleSwitch = await post('/oauth/authorize/switch', tab2.page.switchForm!, `${cookieB}; _amalit_csrf=${tab2.page.csrf}`);
     for (const res of [signedOut, otherTab, staleSwitch]) {
       expect(res.status).toBe(403);
       expect(res.headers.get('location')).toBeNull();
       expect(res.headers.get('cache-control')).toBe('no-store');
-      expect(res.headers.getSetCookie().filter((c) => c.startsWith('hadron_token='))).toEqual([]);
+      expect(res.headers.getSetCookie().filter((c) => c.startsWith('amalit_token='))).toEqual([]);
       const link = parseHTML(await res.text()).document.querySelector('a#start-again');
       expect(link?.getAttribute('href')).toBe(authorizePath(baseQuery()));
     }
     expect(await db.authCode.count()).toBe(0);
     // A stale form whose values do not validate gets no link.
-    const tampered = await post('/oauth/authorize', { ...tab1.decision!, decision: 'approve', redirect_uri: 'https://evil.example/cb' }, `${cookieB}; _hadron_csrf=${tab1.csrf}`);
+    const tampered = await post('/oauth/authorize', { ...tab1.decision!, decision: 'approve', redirect_uri: 'https://evil.example/cb' }, `${cookieB}; _amalit_csrf=${tab1.csrf}`);
     expect(tampered.status).toBe(403);
     const tamperedHtml = await tampered.text();
     expect(parseHTML(tamperedHtml).document.querySelector('a#start-again')).toBeNull();
@@ -308,7 +309,7 @@ describe('#6772 switch account on the OAuth consent page', () => {
     const browser2 = await cookieOf(a);
     // Browser 2 approves first: the account gets a key.
     const page2 = await consent(q, browser2);
-    const approved = await post('/oauth/authorize', { ...page2.decision!, decision: 'approve' }, `${browser2}; _hadron_csrf=${page2.csrf}`);
+    const approved = await post('/oauth/authorize', { ...page2.decision!, decision: 'approve' }, `${browser2}; _amalit_csrf=${page2.csrf}`);
     const code = new URL(approved.headers.get('location')!).searchParams.get('code')!;
     const token = await fetch(`${base}/oauth/token`, {
       method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -397,7 +398,7 @@ describe('#6772 switch account on the OAuth consent page', () => {
     const cookieB = await cookieOf(await mkUser('pin9-b-6772'));
     const again = await consent(Object.fromEntries(new URLSearchParams(back.split('?')[1])), cookieB);
     expect(again.decision).toMatchObject({ code_delivery: 'page', state });
-    const approved = await post('/oauth/authorize', { ...again.decision!, decision: 'approve' }, `${cookieB}; _hadron_csrf=${again.csrf}`);
+    const approved = await post('/oauth/authorize', { ...again.decision!, decision: 'approve' }, `${cookieB}; _amalit_csrf=${again.csrf}`);
     expect(approved.status).toBe(200);
     expect(approved.headers.get('location')).toBeNull();
     expect(await db.authCode.count()).toBe(1);
