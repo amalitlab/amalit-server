@@ -42,7 +42,7 @@ const text = (t: string, isError = false) => ({ ...(isError ? { isError: true as
 export function registerGrantTools(server: McpServer, { db, auth }: { db: PrismaClient; auth: AuthContext }): void {
   if (!signingSurfacePolicy().signing) return;
   const ctxOf = (): Context => ({
-    db, transport: 'mcp', clientId: auth.clientId ?? undefined, userId: auth.userId ?? undefined, apiKeyId: auth.apiKeyId ?? undefined,
+    db, transport: 'mcp', clientId: auth.clientId ?? undefined, userId: auth.userId ?? undefined, workerCredential: auth.workerCredential, apiKeyId: auth.apiKeyId ?? undefined,
     signInId: auth.signInId, appId: auth.appId ?? undefined, appKeyId: auth.appKeyId ?? undefined, roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined, impersonation: auth.impersonation, sessionBindingRefused: mcpRequestSessionContext(auth).sessionBindingRefused,
     // No sessionId: a worker-bound connection's session is deliberately not carried.

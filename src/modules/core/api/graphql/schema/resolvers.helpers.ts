@@ -559,6 +559,7 @@ export function userPrincipalOnly(ctx: Context): Context {
     signInId: ctx.signInId,
     oauthScopes: ctx.oauthScopes,
     impersonation: ctx.impersonation,
+    workerCredential: ctx.workerCredential,
     // #6352: the binding is dropped, its share refusal is not (Rook's P3-B on #6774).
     ...(shareArmRefusedTo(ctx) ? { shareArmRefused: true as const } : {}),
   };

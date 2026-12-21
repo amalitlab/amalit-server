@@ -113,7 +113,7 @@ export function registerStopSignalTools(server: McpServer, deps: { db: PrismaCli
     db,
     transport: 'mcp',
     clientId: auth.clientId ?? undefined,
-    userId: auth.userId ?? undefined,
+    userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
     appId: auth.appId ?? undefined,
     appKeyId: auth.appKeyId ?? undefined,

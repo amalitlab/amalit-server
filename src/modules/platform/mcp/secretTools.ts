@@ -32,7 +32,7 @@ async function metadata(row: SecretRow, ctx: Context) {
 /** Both tools call the same GraphQL read gates/rate admission; no new authority is inferred from an MCP connection. */
 export function registerSecretTools(server: McpServer, { db, auth }: { db: PrismaClient; auth: AuthContext }): void {
   const context = (): Context => ({
-    db, transport: 'mcp', userId: auth.userId ?? undefined, appId: auth.appId ?? undefined, appKeyId: auth.appKeyId ?? undefined,
+    db, transport: 'mcp', userId: auth.userId ?? undefined, workerCredential: auth.workerCredential, appId: auth.appId ?? undefined, appKeyId: auth.appKeyId ?? undefined,
     clientId: auth.clientId ?? undefined, roles: auth.roles as Context['roles'], impersonation: auth.impersonation,
     organizationId: auth.organizationId ?? undefined, apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId ?? undefined,
     ...mcpDelegatedPrincipal(auth),

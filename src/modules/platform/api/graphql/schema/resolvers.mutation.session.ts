@@ -3719,6 +3719,7 @@ export const sessionMutations = {
         roles: ctx.roles,
         organizationId: ctx.organizationId,
         impersonation: ctx.impersonation,
+        workerCredential: ctx.workerCredential,
       };
 
       const loadAndRender = async (targetNodeUrn: string) => {

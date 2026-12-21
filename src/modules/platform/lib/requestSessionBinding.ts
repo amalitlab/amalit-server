@@ -56,10 +56,6 @@ export function otherSessionRefusal(): GraphQLError {
   );
 }
 
-export function isOtherSessionRefusal(error: unknown): error is GraphQLError {
-  return error instanceof GraphQLError && error.extensions?.code === WORKER_CREDENTIAL_OTHER_SESSION;
-}
-
 /**
  * #1880 (S3): the credential IS the binding. Its session comes from the credential, so a request needs no header; one that
  * names the same session changes nothing, and one that names another is refused ({@link otherSessionRefusal}). A session that

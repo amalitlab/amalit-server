@@ -752,7 +752,7 @@ export function registerRunTools(server: McpServer, deps: RunToolsDeps): void {
           const ctx: Context = {
             db,
             clientId: auth.clientId ?? undefined,
-            userId: auth.userId ?? undefined,
+            userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
             apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
             appId: auth.appId ?? undefined,
             roles: auth.roles as Context['roles'],

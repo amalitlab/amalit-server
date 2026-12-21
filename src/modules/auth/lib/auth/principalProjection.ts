@@ -7,7 +7,7 @@ const AUTH_CONTEXT_KEYS = [
   'limiterIdentity', 'login', 'clientId', 'userId', 'appId', 'appKeyId',
   'sessionId', 'sessionBindingRefused', 'requestSession', 'roles', 'organizationId',
   'signInId', 'apiKeyId', 'signInCredential', 'portalHumanUserId', 'oauthScopes',
-  'oauthClientId', 'impersonation',
+  'oauthClientId', 'impersonation', 'workerCredential',
 ] as const satisfies readonly (keyof AuthContext)[];
 type MissingAuthContextKey = Exclude<keyof AuthContext, (typeof AUTH_CONTEXT_KEYS)[number]>;
 const allAuthContextKeysAreConsidered: MissingAuthContextKey extends never ? true : never = true;
@@ -23,6 +23,7 @@ export function projectAuthContext(auth: AuthContext): AuthContext {
     signInId: auth.signInId, apiKeyId: auth.apiKeyId, signInCredential: auth.signInCredential,
     portalHumanUserId: auth.portalHumanUserId, oauthScopes: auth.oauthScopes,
     oauthClientId: auth.oauthClientId, impersonation: auth.impersonation,
+    workerCredential: auth.workerCredential,
   } satisfies AuthContext & Record<keyof AuthContext, unknown>;
   return projected;
 }
