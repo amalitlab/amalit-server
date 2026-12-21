@@ -24,9 +24,6 @@ export async function example() {
     await tx.user.findFirst();
   });
 }`;
-/** Where `${declarations}` begins in `source`: four spaces in. */
-const FIRST_LINE = 4;
-const INDENT = 4;
 
 function runCli(declarations: string, options: { json?: boolean; extra?: Record<string, string> } = {}) {
   const json = options.json ?? true;
@@ -67,9 +64,27 @@ describe('#7560 a marker never evicts a real client path', () => {
   });
 });
 
+describe('#7560 the other branches of the eviction at the bound', () => {
+  it('a real path longer than every real path held, with no marker held, is not admitted', () => {
+    const inv = runCli(`const o = { ${wide(128)}, z: { a: tx } };`);
+    expect(inv.truncatedPaths).toEqual([expect.objectContaining({ path: 'z.a' })]);
+  });
+  it('with two markers held, a real path takes the place of the longest marker (`n.y!` before `m!`)', () => {
+    // `m: other.y` holds `m!` (1 segment), `n: other` holds `n.y!` (2 segments); 126 real paths and the two markers fill the bound.
+    const inv = runCli(`const other = { y: 1 }; const o = { ${wide(126)}, m: other.y, n: other, r: tx }; await o.r.user.create({ data: {} });`);
+    expect(inv.roots[0].writes).toEqual(['User']);
+    expect(inv.truncatedPaths).toEqual([expect.objectContaining({ path: 'n.y!' })]);
+  });
+  it('a marker is not admitted when a marker as long is held, and no real path is given up for it', () => {
+    // 127 real paths and two markers of the same length: one marker goes (the entry names it; which of the two is the tie rule's), never a real one.
+    const inv = runCli(`const other = { y: 1 }; const o = { ${wide(127)}, n: other, m: other };`);
+    expect(inv.truncatedPaths).toEqual([expect.objectContaining({ path: expect.stringMatching(/^[mn]\.y!$/) })]);
+  });
+});
+
 describe('#7560 which of two equally long paths is evicted', () => {
   it('a shorter path evicts the first-discovered of the longest (ties keep the earliest-discovered path out)', () => {
-    // 127 one-segment paths, then p0.deep and p1.deep are both two segments; `direct` is shorter than both and arrives last.
+    // 126 one-segment paths, then a.deep and b.deep are both two segments (128 in all); `direct` is shorter than both and arrives last.
     const inv = runCli(`const o = { ${wide(126, 'q')}, a: { deep: tx }, b: { deep: tx }, direct: tx };`);
     expect(inv.truncatedPaths).toEqual([expect.objectContaining({ path: 'a.deep' })]);
   });
