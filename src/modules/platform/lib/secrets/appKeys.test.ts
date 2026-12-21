@@ -263,9 +263,9 @@ describe('the root (R18)', () => {
     expect(err).toBeInstanceOf(SecretKeyUnavailableError);
     expect(JSON.stringify([err.message, err.extensions, err.stack?.split('\n')[0]])).not.toContain('not-the-root-value');
   });
-  it('is not HADRON_ENCRYPTION_KEY: that variable alone does not open App secrets', async () => {
+  it('is not AMALIT_ENCRYPTION_KEY: that variable alone does not open App secrets', async () => {
     delete process.env.SECRET_ROOT_KEY;
-    expect(process.env.HADRON_ENCRYPTION_KEY).toBeTruthy();
+    expect(process.env.AMALIT_ENCRYPTION_KEY).toBeTruthy();
     await refused(ensure(appA));
   });
 });

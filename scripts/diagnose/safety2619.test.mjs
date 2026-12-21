@@ -15,7 +15,7 @@ async function driver(status,sid,workload='closed') {
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
  try {
   return await new Promise((resolve,reject)=>{
-   const p=spawn(process.execPath,[join(here,'load.mjs'),`http://127.0.0.1:${server.address().port}`,workload,'0.01'],{env:{...process.env,HADRON_DIAG_KEY:'synthetic'}});
+   const p=spawn(process.execPath,[join(here,'load.mjs'),`http://127.0.0.1:${server.address().port}`,workload,'0.01'],{env:{...process.env,AMALIT_DIAG_KEY:'synthetic'}});
    let stdout='';let stderr='';p.stdout.on('data',b=>stdout+=b);p.stderr.on('data',b=>stderr+=b);p.on('error',reject);p.on('close',code=>resolve({code,stdout,stderr}));
   });
  } finally {await new Promise(r=>server.close(r));}

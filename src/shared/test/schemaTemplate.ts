@@ -22,7 +22,7 @@
  *   different schemas get different templates, and a checkout never writes to
  *   one it did not fingerprint. Templates idle for {@link TEMPLATE_MAX_IDLE_MS}
  *   are dropped.
- * - **Serial mode** (`HADRON_TEST_PARALLEL=0`, for setups without CREATE
+ * - **Serial mode** (`AMALIT_TEST_PARALLEL=0`, for setups without CREATE
  *   DATABASE): the suite runs against the base itself, so `pnpm db:test-setup`
  *   rebuilds it from an empty `public` schema and stamps the fingerprint on it,
  *   and `globalSetup` refuses a base whose stamp does not match the checkout.

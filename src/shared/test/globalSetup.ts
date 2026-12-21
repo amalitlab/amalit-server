@@ -74,7 +74,7 @@ export async function setup() {
 async function setupDatabases(): Promise<(() => Promise<void>) | undefined> {
 
   // SERIAL MODE touches the test database and NOTHING ELSE (#1136 review, Codex
-  // P2). `HADRON_TEST_PARALLEL=0` is the escape hatch for a setup that has no
+  // P2). `AMALIT_TEST_PARALLEL=0` is the escape hatch for a setup that has no
   // CREATE DATABASE infrastructure — including a role that can reach the test
   // database but not the `postgres` maintenance one — so opening a maintenance
   // connection up front would have broken exactly the configuration the hatch
@@ -97,7 +97,7 @@ async function setupDatabases(): Promise<(() => Promise<void>) | undefined> {
   // Scope tokens protect Linux PID-namespace sharing of local endpoints (#1137).
   // Remote Postgres remains outside the supported locality model.
   if (!isLocalDbHost()) {
-    throw new Error('Parallel test databases require a local loopback/Unix-socket Postgres endpoint. Remote ownership is unsupported; use HADRON_TEST_PARALLEL=0.');
+    throw new Error('Parallel test databases require a local loopback/Unix-socket Postgres endpoint. Remote ownership is unsupported; use AMALIT_TEST_PARALLEL=0.');
   }
 
   // Serialize provisioning against other lock-honouring runs (#1091). Since

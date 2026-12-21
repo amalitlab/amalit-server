@@ -10,7 +10,7 @@ import { GraphQLError } from 'graphql';
  * tool's env).
  *
  * Configured by env:
- *   TWILIO_TOOL_URL    e.g. http://hadrontool-twilio:8080 (required)
+ *   TWILIO_TOOL_URL    e.g. http://amatool-twilio:8080 (required)
  *   TWILIO_TOOL_TOKEN  shared bearer token (optional; sent when set)
  *
  * Error surface: SMS_TOOL_NOT_CONFIGURED / SMS_TOOL_UNREACHABLE /

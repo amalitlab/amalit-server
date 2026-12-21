@@ -131,10 +131,10 @@ describe('the slots of `auth`', () => {
 
 describe('re-recording the deletion\'s statement order', () => {
   it('is refused on a CI machine, and allowed elsewhere', () => {
-    expect(recordingRequested({ HADRON_RECORD_DELETION_ORDER: '1' })).toBe(true);
+    expect(recordingRequested({ AMALIT_RECORD_DELETION_ORDER: '1' })).toBe(true);
     expect(recordingRequested({})).toBe(false);
     expect(recordingRequested({ CI: 'true' })).toBe(false);
-    expect(() => recordingRequested({ HADRON_RECORD_DELETION_ORDER: '1', CI: 'true' })).toThrow(/CI/);
-    expect(() => recordingRequested({ HADRON_RECORD_DELETION_ORDER: '1', CI: '1' })).toThrow(/CI/);
+    expect(() => recordingRequested({ AMALIT_RECORD_DELETION_ORDER: '1', CI: 'true' })).toThrow(/CI/);
+    expect(() => recordingRequested({ AMALIT_RECORD_DELETION_ORDER: '1', CI: '1' })).toThrow(/CI/);
   });
 });
