@@ -44,7 +44,7 @@ const ALLOWED_IMPORTERS: Record<string, string[]> = {
   ],
   [`${MIRROR}/syncGraphFromGithub.ts`]: [
     'src/composition/controller/controller.ts',
-    'src/composition/mcp/validateTools.ts',
+    'src/composition/mcp/syncGraphTool.ts',
     'src/composition/server.ts',
     'src/tools/gh/api/graphql/schema/resolvers.mutation.gitMirror.ts',
     'src/tools/gh/controller/startup.ts',
