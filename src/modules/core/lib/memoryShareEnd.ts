@@ -53,7 +53,7 @@ export async function findLiveMemoryShares(
   db: Db,
   granteeId: string,
   memoryIds?: readonly string[],
-): Promise<Map<string, MemoryShareRole>> {
+): Promise<ReadonlyMap<string, MemoryShareRole>> {
   if (memoryIds !== undefined && memoryIds.length === 0) return new Map();
   const rows = await db.$queryRaw<Array<{ memory_id: string; role: MemoryShareRole }>>(memoryIds !== undefined
     ? Prisma.sql`
