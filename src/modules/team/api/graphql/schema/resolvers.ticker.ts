@@ -72,6 +72,7 @@ import {
   inHostKeyTickerReadTx,
   withHostKeyTickerApp,
 } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
+import { writeInApp } from '../../../../platform/api/graphql/schema/taskWriteTx.js';
 import { recordingRefusal } from './resolvers.hostOperation.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import { recordHostKeyUseApart } from '../../../lib/hostOperations/hostKey.js';
@@ -143,19 +144,6 @@ function createdStamp(ctx: Context) {
 function updatedStamp(ctx: Context) {
   const s = stamp(ctx);
   return { updatedBy: s.by, updatedByWorkerId: s.byWorkerId, updatedByAgentId: s.byAgentId };
-}
-
-/** Run a write on an App under the shared transaction gate; a refusal is concealed as `refused()`. */
-export async function writeInApp<T>(
-  ctx: Context,
-  app: TaskApp,
-  actor: TaskActor,
-  refused: () => GraphQLError,
-  write: (tx: Prisma.TransactionClient, txCtx: Context, fresh: TaskApp, actor: TaskActor) => Promise<T>,
-  options: { lockMode?: 'shared' | 'exclusive'; lockWorkerIds?: readonly (string | null | undefined)[]; wakeBudgetLock?: boolean } = {},
-): Promise<T> {
-  requireWritable(ctx, app);
-  return inTaskWriteTx(ctx, app, actor, refused, (tx, txCtx, fresh) => write(tx, txCtx, fresh, actor), options);
 }
 
 // ── Validation ────────────────────────────────────────────────────────────

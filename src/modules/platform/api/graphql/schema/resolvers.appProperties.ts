@@ -22,7 +22,7 @@ import { requireAppRead, type Context } from '../../../../core/api/graphql/schem
 import { managesApp } from '../../../lib/auth/appManagement.js';
 import { actorManagesApp, recordInstructedManagerAct, resolveParticipatedApp, taskError, withInstruction } from './appAccessGate.js';
 import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
-import { writeInApp } from '../../../../team/api/graphql/schema/resolvers.ticker.js';
+import { writeInApp } from './taskWriteTx.js';
 import { appendAppPropertiesChangedEvent, eventActor } from '../../../lib/agentTasks/events.js';
 import {
   changedTopLevelKeys,
