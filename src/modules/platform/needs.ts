@@ -104,7 +104,7 @@
  * | | `resolveActionAnswer` | reads the action register as the caller (cor:agt:110:03), in a bounded read of its own, after the caller's commit | none |
  * | `pendingChecks` | `loadPendingReasons` | reads | none |
  *
- * **Two slots of `proj` (hadron-server#6882, slice 18).** `proj`, above `platform`, owns the task tables. Two things
+ * **Three slots of `proj` (hadron-server#6882, slice 18; `taskRefs` added by #7497).** `proj`, above `platform`, owns the task tables. Three things
  * `platform` shows or does touch them, so each is asked here; the other helpers of `proj` that `platform` used were
  * `platform`'s by their idea and moved down (the run settings, the activity marks, the post-limit alarm with its alarm
  * chain, the availability predicate, the task URN's composer, the host-token format).
@@ -361,7 +361,7 @@ export interface WorkerTerminalNeed {
   workerTerminalView: (stored: unknown) => unknown;
 }
 
-/** An App's reserved project `AT0` (cor:agt:050:01). See "Two slots of `proj`" at the head of this file. */
+/** An App's reserved project `AT0` (cor:agt:050:01). See "Three slots of `proj`" at the head of this file. */
 export interface ProjectZeroNeed {
   /** Create the App's `AT0` in the caller's transaction; its row id, or null when the App has no owner yet. */
   ensureProjectZero: (tx: Tx, appId: string, owner: { userId?: string | null; workerId?: string | null } | null) => Promise<string | null>;
@@ -381,7 +381,7 @@ export interface TaskRefsNeed {
   resolveTaskRef: (ctx: Context, ref: unknown, inApp?: string) => Promise<string | null>;
 }
 
-/** Model groups. See "Two slots of `proj`" at the head of this file. */
+/** Model groups. See "Three slots of `proj`" at the head of this file. */
 export interface ModelGroupsNeed {
   effectiveModelGroups: (db: Db, appId: string, agentId: string | null) => Promise<EffectiveModelGroup[]>;
   matchingModelGroupNames: (groups: EffectiveModelGroup[], model: string | null | undefined) => string[];

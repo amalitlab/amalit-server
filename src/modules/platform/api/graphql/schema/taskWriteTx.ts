@@ -76,7 +76,7 @@ export async function inTaskWriteTx<T>(
   /**
    * `lockMode: 'exclusive'` for a writer that UPDATEs the anchored App row itself: it cannot upgrade a shared hold
    * without deadlocking its peers. `stopFence` (#2022): the App's stop fence, taken after the anchors and BEFORE the
-   * reportsTo graph lock (src/lib/stopSignals/state.ts, the lock order). Every task write holds it shared, so an
+   * reportsTo graph lock (`team`'s lib/stopSignals/state.ts, the lock order). Every task write holds it shared, so an
    * assignment decision and a stop signal change are ordered; a stop signal writer asks for it exclusive.
    */
   options: {
@@ -84,7 +84,7 @@ export async function inTaskWriteTx<T>(
     stopFence?: 'shared' | 'exclusive';
     taskGraph?: 'shared' | 'exclusive';
     /**
-     * #2162: the workers whose per-worker assignment lock this write takes (src/lib/agentTasks/workerLock.ts), right
+     * #2162: the workers whose per-worker assignment lock this write takes (`platform`'s lib/agentTasks/workerLock.ts), right
      * after the reportsTo graph and BEFORE the app_members and workers rows below, so every task write takes it in
      * one order with the matcher, a session bind and a context reset's steps (Dan, #29368: inside `write()` it would
      * come after the worker row and cycle).
@@ -141,7 +141,7 @@ export async function inTaskWriteTx<T>(
           await lockStopFence(tx, app.id, options.stopFence ?? 'shared');
           await lockTaskGraph(tx, app.id, options.taskGraph ?? 'shared');
           // #1726: the reportsTo graph, SHARED, before any membership or worker
-          // row (src/lib/workerReportsTo.ts, the lock protocol). The chain arm
+          // row (`platform`'s lib/workerReportsTo.ts, the lock protocol). The chain arm
           // of cor:agt:050:09 then reads a graph no writer can change before
           // this commits.
           await lockAppReportsTo(tx, app.id, 'shared');
