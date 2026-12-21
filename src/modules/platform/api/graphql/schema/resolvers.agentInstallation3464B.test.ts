@@ -230,9 +230,16 @@ describe('parity with the lists (R2) and cost (R5)', () => {
 
   it('a list of Apps reads the licences in one batch: the licence statements do not grow with the Apps', async () => {
     const viewer = { ...ctxOf(platformAdmin, ['ADMIN']), db: measured } as Context;
-    // The first two are one row install and one derived install: the derived path reads the import chain's grants, so a first pair of
-    // row installs only would read fewer statements than the six, for a reason that has nothing to do with batching.
-    const keys = ['usableRow', 'usableDerived', 'revokedRow', 'unlicensedRow', 'unlicensedDerived', 'uninstalled'];
+    // The reads depend on the KINDS of install asked (a derived install reads the import chain's grants), not on how many Apps ask.
+    // So the six are replicas of the two: the same two kinds, more Apps. A read per App would triple the statements.
+    const keys = ['usableRow', 'usableDerived'];
+    for (const [i, kind] of (['usableRow', 'usableDerived', 'usableRow', 'usableDerived'] as const).entries()) {
+      const src = await db.app.findUniqueOrThrow({ where: { id: appIds[kind]! }, include: { appAgents: true } });
+      const copy = await db.app.create({ data: { id: generateId(), name: `${kind}-${i}`, urn: `${kind}-copy${i}-${tag()}:app`, organizationId: src.organizationId } });
+      await db.appAgent.create({ data: { appId: copy.id, agentId: src.appAgents[0]!.agentId } });
+      appIds[`${kind}Copy${i}`] = copy.id;
+      keys.push(`${kind}Copy${i}`);
+    }
     let counted: string[] = [];
     const run = async (n: number) => {
       statements = [];
