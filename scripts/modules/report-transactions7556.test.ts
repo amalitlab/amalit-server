@@ -76,10 +76,11 @@ describe('#7556 (1) the swap ends on a cycle at the bound', () => {
 });
 
 describe('#7556 (2) what an evicted path leaves behind', () => {
-  // `o` is full with p0.deep (two segments) among 127 one-segment paths in the first pass. `child: z` carries nothing yet
-  // (z is declared after it), so the shorter path `child` arrives in the second pass and evicts p0.deep. `y` was read
-  // from `o.p0.deep` in the first pass, before the eviction.
-  const declarations = `var o = { p0: { deep: tx }, ${wide(126, 'q')}, child: z }; const y = o.p0.deep; var z = tx;`;
+  // `o` is full with p0.deep (two segments) among 127 one-segment paths in the first pass. `...z` adds nothing yet (z is declared
+  // after it), so the shorter path `direct` arrives in the second pass and evicts p0.deep. A spread, not a property, because a
+  // property holding no client is a marker, and a path that arrives takes a marker's slot before a real path's (#7560).
+  // `y` was read from `o.p0.deep` in the first pass, before the eviction.
+  const declarations = `var o = { p0: { deep: tx }, ${wide(127, 'q')}, ...z }; const y = o.p0.deep; var z = { direct: tx };`;
   it('a binding derived before the eviction keeps what it derived: a write through it is reported', () => {
     const inv = runCli(`${declarations} ${write('y')}`);
     expect(inv.roots[0].writes).toEqual(['User']);
